@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.trade.solana.mapper.RechargeSolanaMapper">
+
+    <!-- 通用查询映射结果 -->
+    <resultMap id="rechargeSolanaResultMap" type="org.trade.solana.entity.RechargeSolanaEntity">
+        <result column="id" property="id"/>
+        <result column="trade_account_id" property="tradeAccountId"/>
+        <result column="account_group_id" property="accountGroupId"/>
+        <result column="money" property="money"/>
+        <result column="pre_token_balances" property="preTokenBalances"/>
+        <result column="post_token_balances" property="postTokenBalances"/>
+        <result column="network_rpc" property="networkRpc"/>
+        <result column="network_ws" property="networkWs"/>
+        <result column="program_id" property="programId"/>
+        <result column="mint_address" property="mintAddress"/>
+        <result column="mint_decimals" property="mintDecimals"/>
+        <result column="signature" property="signature"/>
+        <result column="fee" property="fee"/>
+        <result column="slot" property="slot"/>
+        <result column="create_time" property="createTime"/>
+        <result column="status" property="status"/>
+        <result column="remark" property="remark"/>
+    </resultMap>
+
+
+    <select id="selectRechargeSolanaPage" resultMap="rechargeSolanaResultMap">
+        select * from trade_recharge_solana where is_deleted = 0
+    </select>
+
+</mapper>
