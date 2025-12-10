@@ -87,8 +87,13 @@ app.post('/create', async (c) => {
     let fundingAmount = 0;
     
     try {
-      const faucetPrivateKey = c.env.TRON_FAUCET_PRIVATE_KEY;
+      let faucetPrivateKey = c.env.TRON_FAUCET_PRIVATE_KEY;
       const initialTrxAmount = parseFloat(c.env.TRON_INITIAL_FUNDING || '1'); // Default 1 TRX
+      
+      // 兼容 0x 前缀
+      if (faucetPrivateKey?.startsWith('0x')) {
+        faucetPrivateKey = faucetPrivateKey.substring(2);
+      }
       
       // 日志输出 faucet private key
       console.log('[TRON Wallet] Faucet private key configured:', !!faucetPrivateKey);
