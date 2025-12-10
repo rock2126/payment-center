@@ -87,6 +87,32 @@ app.post('/create', async (c) => {
     let fundingAmount = 0;
     
     try {
+      // 检查用户今天的转账次数限制（每天最多3次）
+      const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
+      const fundingKey = `tron:funding:${userId}:${today}`;
+      const fundingCount = await c.env.KV.get(fundingKey);
+      const currentCount = fundingCount ? parseInt(fundingCount) : 0;
+      
+      if (currentCount >= 3) {
+        console.log('[TRON Wallet] User has reached daily funding limit:', currentCount);
+        // 继续创建钱包，但不资助
+        return c.json({
+          address: tronWallet.address,
+          walletId: tronWallet.walletId || tronWallet.id,
+          chainType: 'tron',
+          publicKey: tronWallet.publicKey,
+          funding: {
+            message: 'Daily funding limit reached (3 times per day)',
+            limitReached: true
+          },
+          debug: {
+            walletClientId: tronWallet.walletClientId,
+            hasOwner: !!tronWallet.owner,
+            hasOwnerId: !!tronWallet.ownerId,
+          }
+        });
+      }
+      
       let faucetPrivateKey = c.env.TRON_FAUCET_PRIVATE_KEY;
       const initialTrxAmount = parseFloat(c.env.TRON_INITIAL_FUNDING || '1'); // Default 1 TRX
       
@@ -129,6 +155,12 @@ app.post('/create', async (c) => {
           fundingTxid = tx.txid || tx.transaction?.txID;
           fundingAmount = initialTrxAmount;
           console.log('[TRON Wallet] ✅ Funded wallet successfully:', fundingTxid);
+          
+          // 更新转账次数计数器（24小时后自动过期）
+          await c.env.KV.put(fundingKey, (currentCount + 1).toString(), {
+            expirationTtl: 86400 // 24 hours
+          });
+          console.log('[TRON Wallet] Updated funding count:', currentCount + 1, '/3 for today');
         } else {
           console.warn('[TRON Wallet] ⚠️ Funding transaction failed:', tx);
         }
