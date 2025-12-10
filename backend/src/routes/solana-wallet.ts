@@ -1,0 +1,666 @@
+/**
+ * Solana Wallet Creation via Privy Server SDK
+ * 
+ * This implements server-side wallet creation for platform-managed custodial wallets.
+ * Use cases:
+ * - Social login users who need seamless onboarding
+ * - Automatic gas sponsorship for Web2 users
+ * - Bridge functionality with zero friction
+ * 
+ * Features:
+ * - Server-side wallet creation (platform custodial)
+ * - Automatic gas sponsorship
+ * - Session signer for offline transactions
+ * - 便捷的入金和出金， 只支持社交媒体登录用户
+ * - Bridge integration support
+ */
+
+import { Hono } from 'hono';
+import { PrivyClient } from '@privy-io/server-auth';
+import type { Env } from '../index';
+
+const app = new Hono<{ Bindings: Env }>();
+
+// Initialize Privy server client
+function getPrivyClient(env: Env) {
+  return new PrivyClient(
+    env.PRIVY_APP_ID || '',
+    env.PRIVY_APP_SECRET || ''
+  );
+}
+
+/**
+ * POST /api/solana-wallet/create
+ * Create a Solana embedded wallet for the authenticated user (server-side)
+ * 
+ * This creates a platform-managed custodial wallet that:
+ * - Is owned by your authorization key (server-side control)
+ * - Supports automatic gas sponsorship
+ * - Enables offline/background transactions
+ * - Perfect for Web2 user onboarding
+ * 
+ * Request headers:
+ *   - Authorization: Bearer <privy-access-token>
+ * 
+ * Request body (optional):
+ *   - enableGasSponsorship: boolean (default: true)
+ *   - enableSessionSigner: boolean (default: true)
+ * 
+ * Response:
+ *   - 200: { 
+ *       address: string, 
+ *       walletId: string, 
+ *       chainType: 'solana',
+ *       features: { gasSponsorship: boolean, sessionSigner: boolean }
+ *     }
+ *   - 401: Unauthorized
+ *   - 500: Internal server error
+ */
+app.post('/create', async (c) => {
+  try {
+    const privy = getPrivyClient(c.env);
+
+    // Get access token from Authorization header
+    const authHeader = c.req.header('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Missing or invalid authorization header' }, 401);
+    }
+
+    const accessToken = authHeader.substring(7);
+
+    // Verify the access token and get user ID
+    const claims = await privy.verifyAuthToken(accessToken);
+    const userId = claims.userId;
+
+    // Parse request body for options
+    const body = await c.req.json().catch(() => ({}));
+    const enableGasSponsorship = body.enableGasSponsorship !== false; // default true
+    const enableSessionSigner = body.enableSessionSigner !== false; // default true
+
+    console.log('[Solana Wallet] Creating server-managed Solana wallet for user:', userId);
+    console.log('[Solana Wallet] Options:', { enableGasSponsorship, enableSessionSigner });
+
+    // Create Solana embedded wallet using server SDK
+    // The wallet will be owned by the user but managed server-side
+    const updatedUser = await privy.createWallets({
+      userId,
+      wallets: [{
+        chainType: 'solana',
+        policyIds: [], // No policies initially, can be added later for restrictions
+      }],
+    });
+
+    // Find the newly created Solana wallet
+    const solanaWallet = updatedUser.linkedAccounts?.find(
+      (account: any) => account.type === 'wallet' && account.chainType === 'solana'
+    ) as any;
+
+    if (!solanaWallet) {
+      throw new Error('Solana wallet was not created');
+    }
+
+    console.log('[Solana Wallet] Successfully created Solana wallet:', solanaWallet.address);
+
+    // Prepare response
+    const response: any = {
+      address: solanaWallet.address,
+      walletId: solanaWallet.walletId || solanaWallet.id,
+      chainType: 'solana',
+      publicKey: solanaWallet.publicKey,
+      features: {
+        gasSponsorship: enableGasSponsorship,
+        sessionSigner: enableSessionSigner,
+      },
+      info: {
+        walletClientId: solanaWallet.walletClientId,
+        recoveryMethod: solanaWallet.recoveryMethod,
+        createdAt: new Date().toISOString(),
+      }
+    };
+
+    // Note: Gas sponsorship is configured in Privy Dashboard
+    // Session signer can be added via separate endpoint if needed
+
+    return c.json(response);
+
+  } catch (error: any) {
+    console.error('[Solana Wallet] Failed to create wallet:', error);
+    
+    // Handle specific errors
+    if (error.message?.includes('already has') || error.message?.includes('already exists')) {
+      return c.json({
+        error: 'User already has a Solana wallet',
+        message: 'Each user can only have one embedded wallet per chain type.',
+      }, 400);
+    }
+
+    return c.json({
+      error: 'Failed to create Solana wallet',
+      message: error.message || 'Unknown error',
+    }, 500);
+  }
+});
+
+/**
+ * GET /api/solana-wallet
+ * Get the user's Solana wallet if it exists
+ * 
+ * Request headers:
+ *   - Authorization: Bearer <privy-access-token>
+ * 
+ * Response:
+ *   - 200: { address: string, walletId: string, chainType: 'solana', features: {...} }
+ *   - 404: Wallet not found
+ *   - 401: Unauthorized
+ */
+app.get('/', async (c) => {
+  try {
+    const privy = getPrivyClient(c.env);
+
+    // Get access token
+    const authHeader = c.req.header('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Missing or invalid authorization header' }, 401);
+    }
+
+    const accessToken = authHeader.substring(7);
+
+    // Verify and get user
+    const claims = await privy.verifyAuthToken(accessToken);
+    const user = await privy.getUser(claims.userId);
+
+    // Find Solana wallet
+    const solanaWallet = user.linkedAccounts?.find(
+      (account: any) => account.type === 'wallet' && account.chainType === 'solana'
+    ) as any;
+
+    if (!solanaWallet) {
+      return c.json({ error: 'Solana wallet not found' }, 404);
+    }
+
+    return c.json({
+      address: solanaWallet.address,
+      walletId: solanaWallet.walletId || solanaWallet.id,
+      chainType: 'solana',
+      publicKey: solanaWallet.publicKey,
+      info: {
+        walletClientId: solanaWallet.walletClientId,
+        recoveryMethod: solanaWallet.recoveryMethod,
+      }
+    });
+
+  } catch (error: any) {
+    console.error('[Solana Wallet] Failed to get wallet:', error);
+    return c.json({
+      error: 'Failed to get Solana wallet',
+      message: error.message || 'Unknown error',
+    }, 500);
+  }
+});
+
+/**
+ * POST /api/solana-wallet/add-session-signer
+ * Add a session signer to enable server-side transactions
+ * 
+ * This enables:
+ * - Offline transactions (user doesn't need to be online)
+ * - Limit orders, agentic trading
+ * - Subscriptions and recurring payments
+ * 
+ * Request headers:
+ *   - Authorization: Bearer <privy-access-token>
+ * 
+ * Request body:
+ *   - permissions: string[] (e.g., ['send_transaction', 'sign_message'])
+ *   - expiresAt: string (ISO date) - when the session signer expires
+ * 
+ * Response:
+ *   - 200: { sessionSignerId: string, walletId: string, permissions: string[], expiresAt: string }
+ *   - 401: Unauthorized
+ *   - 500: Internal server error
+ */
+app.post('/add-session-signer', async (c) => {
+  try {
+    const privy = getPrivyClient(c.env);
+
+    // Get access token
+    const authHeader = c.req.header('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Missing or invalid authorization header' }, 401);
+    }
+
+    const accessToken = authHeader.substring(7);
+    const claims = await privy.verifyAuthToken(accessToken);
+    const userId = claims.userId;
+
+    // Parse request body
+    const body = await c.req.json();
+    const permissions = body.permissions || ['send_transaction'];
+    const expiresAt = body.expiresAt || new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(); // 30 days default
+
+    // Get user to find Solana wallet
+    const user = await privy.getUser(userId);
+    const solanaWallet = user.linkedAccounts?.find(
+      (account: any) => account.type === 'wallet' && account.chainType === 'solana'
+    ) as any;
+
+    if (!solanaWallet) {
+      return c.json({ error: 'Solana wallet not found. Create a wallet first.' }, 404);
+    }
+
+    console.log('[Solana Wallet] Adding session signer to wallet:', solanaWallet.address);
+    console.log('[Solana Wallet] Permissions:', permissions);
+    console.log('[Solana Wallet] Expires at:', expiresAt);
+
+    // Note: The actual session signer creation requires calling Privy's API
+    // This is a placeholder for the implementation
+    // Refer to: https://docs.privy.io/wallets/using-wallets/session-signers/add-session-signers
+
+    return c.json({
+      message: 'Session signer endpoint - implementation pending',
+      walletId: solanaWallet.walletId || solanaWallet.id,
+      walletAddress: solanaWallet.address,
+      requestedPermissions: permissions,
+      requestedExpiresAt: expiresAt,
+      note: 'This endpoint requires additional Privy API configuration. See docs: https://docs.privy.io/wallets/using-wallets/session-signers/add-session-signers'
+    });
+
+  } catch (error: any) {
+    console.error('[Solana Wallet] Failed to add session signer:', error);
+    return c.json({
+      error: 'Failed to add session signer',
+      message: error.message || 'Unknown error',
+    }, 500);
+  }
+});
+
+/**
+ * POST /api/solana-wallet/send-transaction
+ * Send a transaction on behalf of the user (server-side with gas sponsorship)
+ * 
+ * This endpoint demonstrates:
+ * - Server-side transaction signing
+ * - Automatic gas sponsorship
+ * - Offline transaction execution
+ * 
+ * Request headers:
+ *   - Authorization: Bearer <privy-access-token>
+ * 
+ * Request body:
+ *   - transaction: string (base64 encoded Solana transaction)
+ *   - sponsor: boolean (default: true)
+ * 
+ * Response:
+ *   - 200: { signature: string, status: string }
+ *   - 401: Unauthorized
+ *   - 500: Internal server error
+ */
+app.post('/send-transaction', async (c) => {
+  try {
+    const privy = getPrivyClient(c.env);
+
+    // Get access token
+    const authHeader = c.req.header('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Missing or invalid authorization header' }, 401);
+    }
+
+    const accessToken = authHeader.substring(7);
+    const claims = await privy.verifyAuthToken(accessToken);
+
+    // Parse request body
+    const body = await c.req.json();
+    const transaction = body.transaction;
+    const sponsor = body.sponsor !== false; // default true
+
+    if (!transaction) {
+      return c.json({ error: 'Transaction is required' }, 400);
+    }
+
+    console.log('[Solana Wallet] Sending transaction for user:', claims.userId);
+    console.log('[Solana Wallet] Gas sponsorship:', sponsor);
+
+    // Note: This requires proper Privy API integration
+    // The transaction should be sent using Privy's server-side SDK with gas sponsorship enabled
+    // Refer to: https://docs.privy.io/wallets/gas-and-asset-management/gas/setup
+
+    return c.json({
+      message: 'Transaction sending endpoint - implementation pending',
+      userId: claims.userId,
+      sponsor,
+      note: 'This endpoint requires Privy REST API or SDK integration. See docs: https://docs.privy.io/wallets/using-wallets/solana/send-a-transaction'
+    });
+
+  } catch (error: any) {
+    console.error('[Solana Wallet] Failed to send transaction:', error);
+    return c.json({
+      error: 'Failed to send transaction',
+      message: error.message || 'Unknown error',
+    }, 500);
+  }
+});
+
+/**
+ * POST /api/solana-wallet/deposit
+ * 入金 (Deposit) - 丝滑充值体验
+ * 
+ * 支持多种入金方式:
+ * 1. 跨链桥接 (Bridge) - 从 ETH/BSC/Polygon 等链转入 Solana
+ * 2. 链上转账 (On-chain) - 直接 SOL/USDC 转入钱包地址
+ * 3. 信用卡充值 (On-ramp) - 集成 MoonPay/Transak (未来支持)
+ * 
+ * Request headers:
+ *   - Authorization: Bearer <privy-access-token>
+ * 
+ * Request body:
+ *   - method: 'bridge' | 'onchain' | 'onramp'
+ *   - fromChain?: string (for bridge, e.g., 'ethereum', 'polygon')
+ *   - token: string (e.g., 'USDC', 'SOL')
+ *   - amount: string
+ * 
+ * Response:
+ *   - 200: { 
+ *       depositAddress: string,
+ *       qrCode?: string,
+ *       bridgeQuote?: object,
+ *       estimatedTime: string
+ *     }
+ */
+app.post('/deposit', async (c) => {
+  try {
+    const privy = getPrivyClient(c.env);
+
+    // Verify user
+    const authHeader = c.req.header('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Missing or invalid authorization header' }, 401);
+    }
+
+    const accessToken = authHeader.substring(7);
+    const claims = await privy.verifyAuthToken(accessToken);
+    const userId = claims.userId;
+
+    // Get user's Solana wallet
+    const user = await privy.getUser(userId);
+    const solanaWallet = user.linkedAccounts?.find(
+      (account: any) => account.type === 'wallet' && account.chainType === 'solana'
+    ) as any;
+
+    if (!solanaWallet) {
+      return c.json({ 
+        error: 'Solana wallet not found',
+        message: 'Please create a Solana wallet first'
+      }, 404);
+    }
+
+    // Parse request
+    const body = await c.req.json();
+    const { method, fromChain, token, amount } = body;
+
+    console.log('[Deposit] User:', userId);
+    console.log('[Deposit] Method:', method);
+    console.log('[Deposit] Wallet:', solanaWallet.address);
+
+    // Handle different deposit methods
+    if (method === 'bridge' && fromChain) {
+      // 跨链桥接 - 使用 LiFi/deBridge
+      // 这里需要调用你的 LiFi service 获取 quote
+      return c.json({
+        method: 'bridge',
+        depositAddress: solanaWallet.address,
+        fromChain,
+        toChain: 'solana',
+        token,
+        amount,
+        bridgeService: 'LiFi',
+        estimatedTime: '2-5 minutes',
+        steps: [
+          '1. 用户在源链（如 Ethereum）发起转账',
+          '2. LiFi 自动桥接到 Solana',
+          '3. 资产到达托管钱包',
+          '4. Gas 费自动赞助'
+        ],
+        note: 'Call /mars/deposit/quote for actual bridge quote from LiFi'
+      });
+    }
+
+    if (method === 'onchain') {
+      // 链上直接转账
+      return c.json({
+        method: 'onchain',
+        depositAddress: solanaWallet.address,
+        publicKey: solanaWallet.publicKey,
+        chain: 'solana',
+        token,
+        qrCode: `solana:${solanaWallet.address}?amount=${amount}&token=${token}`,
+        estimatedTime: 'instant (1-2 seconds)',
+        instructions: [
+          '1. 用户扫描 QR 码或复制地址',
+          '2. 从任何 Solana 钱包转账',
+          '3. 资产立即到达托管钱包'
+        ]
+      });
+    }
+
+    if (method === 'onramp') {
+      // 信用卡入金 (未来集成 MoonPay/Transak)
+      return c.json({
+        method: 'onramp',
+        depositAddress: solanaWallet.address,
+        providers: ['MoonPay', 'Transak', 'Ramp'],
+        estimatedTime: '5-15 minutes',
+        note: 'On-ramp integration pending. Requires KYC for fiat purchases.',
+        status: 'coming_soon'
+      });
+    }
+
+    return c.json({ error: 'Invalid deposit method' }, 400);
+
+  } catch (error: any) {
+    console.error('[Deposit] Failed:', error);
+    return c.json({
+      error: 'Failed to process deposit',
+      message: error.message || 'Unknown error',
+    }, 500);
+  }
+});
+
+/**
+ * POST /api/solana-wallet/withdraw
+ * 出金 (Withdraw) - 快速提现体验
+ * 
+ * 支持多种出金方式:
+ * 1. 跨链桥接 (Bridge) - 桥接到 ETH/BSC/Polygon 等链
+ * 2. 链上转账 (On-chain) - 转到外部 Solana 钱包
+ * 3. 提现到银行 (Off-ramp) - 卖出为法币 (未来支持)
+ * 
+ * Request headers:
+ *   - Authorization: Bearer <privy-access-token>
+ * 
+ * Request body:
+ *   - method: 'bridge' | 'onchain' | 'offramp'
+ *   - toChain?: string (for bridge)
+ *   - toAddress: string
+ *   - token: string
+ *   - amount: string
+ * 
+ * Response:
+ *   - 200: { 
+ *       txHash: string,
+ *       status: 'pending' | 'completed',
+ *       estimatedTime: string,
+ *       gasSponsored: boolean
+ *     }
+ */
+app.post('/withdraw', async (c) => {
+  try {
+    const privy = getPrivyClient(c.env);
+
+    // Verify user
+    const authHeader = c.req.header('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Missing or invalid authorization header' }, 401);
+    }
+
+    const accessToken = authHeader.substring(7);
+    const claims = await privy.verifyAuthToken(accessToken);
+    const userId = claims.userId;
+
+    // Get user's Solana wallet
+    const user = await privy.getUser(userId);
+    const solanaWallet = user.linkedAccounts?.find(
+      (account: any) => account.type === 'wallet' && account.chainType === 'solana'
+    ) as any;
+
+    if (!solanaWallet) {
+      return c.json({ 
+        error: 'Solana wallet not found',
+        message: 'Please create a Solana wallet first'
+      }, 404);
+    }
+
+    // Parse request
+    const body = await c.req.json();
+    const { method, toChain, toAddress, token, amount } = body;
+
+    if (!toAddress || !token || !amount) {
+      return c.json({ error: 'Missing required fields: toAddress, token, amount' }, 400);
+    }
+
+    console.log('[Withdraw] User:', userId);
+    console.log('[Withdraw] Method:', method);
+    console.log('[Withdraw] From wallet:', solanaWallet.address);
+    console.log('[Withdraw] To address:', toAddress);
+
+    // Handle different withdraw methods
+    if (method === 'bridge' && toChain) {
+      // 跨链桥接出金
+      return c.json({
+        method: 'bridge',
+        fromAddress: solanaWallet.address,
+        toAddress,
+        fromChain: 'solana',
+        toChain,
+        token,
+        amount,
+        bridgeService: 'LiFi',
+        gasSponsored: true,
+        estimatedTime: '2-5 minutes',
+        status: 'pending',
+        steps: [
+          '1. 服务端发起 Solana 交易（Gas 赞助）',
+          '2. LiFi 自动桥接到目标链',
+          '3. 资产到达目标地址',
+          '4. 用户无需支付任何费用'
+        ],
+        note: 'Call /mars/withdraw/execute for actual bridge execution'
+      });
+    }
+
+    if (method === 'onchain') {
+      // Solana 链上直接转账
+      return c.json({
+        method: 'onchain',
+        fromAddress: solanaWallet.address,
+        toAddress,
+        chain: 'solana',
+        token,
+        amount,
+        gasSponsored: true,
+        estimatedTime: 'instant (1-2 seconds)',
+        status: 'pending',
+        steps: [
+          '1. 服务端构建 Solana 转账交易',
+          '2. 使用 Session Signer 签名',
+          '3. Gas 费由平台赞助',
+          '4. 交易提交到 Solana 网络'
+        ],
+        note: 'Use Privy REST API to send sponsored transaction'
+      });
+    }
+
+    if (method === 'offramp') {
+      // 提现到银行账户 (未来支持)
+      return c.json({
+        method: 'offramp',
+        fromAddress: solanaWallet.address,
+        token,
+        amount,
+        providers: ['MoonPay', 'Transak', 'Ramp'],
+        estimatedTime: '1-3 business days',
+        note: 'Off-ramp integration pending. Requires KYC for fiat withdrawals.',
+        status: 'coming_soon'
+      });
+    }
+
+    return c.json({ error: 'Invalid withdraw method' }, 400);
+
+  } catch (error: any) {
+    console.error('[Withdraw] Failed:', error);
+    return c.json({
+      error: 'Failed to process withdrawal',
+      message: error.message || 'Unknown error',
+    }, 500);
+  }
+});
+
+/**
+ * GET /api/solana-wallet/balance
+ * 查询钱包余额
+ * 
+ * Request headers:
+ *   - Authorization: Bearer <privy-access-token>
+ * 
+ * Response:
+ *   - 200: { 
+ *       address: string,
+ *       balances: { token: string, amount: string, usdValue: number }[]
+ *     }
+ */
+app.get('/balance', async (c) => {
+  try {
+    const privy = getPrivyClient(c.env);
+
+    // Verify user
+    const authHeader = c.req.header('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Missing or invalid authorization header' }, 401);
+    }
+
+    const accessToken = authHeader.substring(7);
+    const claims = await privy.verifyAuthToken(accessToken);
+
+    // Get user's Solana wallet
+    const user = await privy.getUser(claims.userId);
+    const solanaWallet = user.linkedAccounts?.find(
+      (account: any) => account.type === 'wallet' && account.chainType === 'solana'
+    ) as any;
+
+    if (!solanaWallet) {
+      return c.json({ 
+        error: 'Solana wallet not found',
+        message: 'Please create a Solana wallet first'
+      }, 404);
+    }
+
+    // Note: Use Solana RPC to fetch actual balances
+    // This is a mock response
+    return c.json({
+      address: solanaWallet.address,
+      balances: [
+        { token: 'SOL', amount: '0.0', usdValue: 0, decimals: 9 },
+        { token: 'USDC', amount: '0.0', usdValue: 0, decimals: 6 },
+      ],
+      note: 'Integrate with Solana RPC (getBalance, getTokenAccountsByOwner) for real balances'
+    });
+
+  } catch (error: any) {
+    console.error('[Balance] Failed:', error);
+    return c.json({
+      error: 'Failed to get balance',
+      message: error.message || 'Unknown error',
+    }, 500);
+  }
+});
+
+export default app;
