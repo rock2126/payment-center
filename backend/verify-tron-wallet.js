@@ -1,16 +1,38 @@
 async function verifyWallet() {
   const { TronWeb } = await import('tronweb');
 
-  const privateKey = '9641d5dfcce966859bc422a2dfada9e6052163d8ad2309965a37d0643765a472';
+  const privateKey = '36df18a1cabde896b2c0cc02359e9c7e6d11cd4e9f36418519e5ae1fe6c1e1d7';
   const ankrApiKey = '6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3';
 
   const tronWeb = new TronWeb({
-    fullHost: `https://rpc.ankr.com/premium-http/tron/${ankrApiKey}`,
+    fullHost: 'https://api.trongrid.io',
   });
 
   const address = tronWeb.address.fromPrivateKey(privateKey);
 
-console.log('\n✅ TRON 钱包配置成功！');
+  // 查询余额
+  try {
+    const balance = await tronWeb.trx.getBalance(address);
+    const trxBalance = tronWeb.fromSun(balance);
+    
+    console.log('\n✅ TRON 钱包配置成功！');
+    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+    console.log('');
+    console.log('💰 账户余额:', trxBalance, 'TRX');
+    console.log('');
+    if (trxBalance >= 50) {
+      console.log('✅ 余额充足，可以资助新钱包！');
+    } else if (trxBalance > 0) {
+      console.log('⚠️  余额不足 50 TRX，需要充值才能资助新钱包');
+    } else {
+      console.log('❌ 账户未激活或余额为 0，需要充值！');
+    }
+  } catch (error) {
+    console.log('\n✅ TRON 钱包配置成功！');
+    console.log('⚠️  无法查询余额:', error.message);
+  }
+
+console.log('');
 console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 console.log('');
 console.log('🔑 私钥已设置为 Cloudflare Workers Secrets:');

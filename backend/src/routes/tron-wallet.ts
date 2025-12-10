@@ -108,10 +108,11 @@ app.post('/create', async (c) => {
         console.log('[TRON Wallet] Funding new wallet with', initialTrxAmount, 'TRX...');
         
         const { TronWeb } = await import('tronweb');
-        const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${c.env.ANKR_API_KEY || '6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3'}`;
         
+        // 使用 TronGrid 免费 API（Ankr premium 需要付费认证）
         const tronWeb = new TronWeb({
-          fullHost: ankrRpcUrl,
+          fullHost: 'https://api.trongrid.io',
+          headers: { 'TRON-PRO-API-KEY': c.env.TRONGRID_API_KEY || '' },
           privateKey: faucetPrivateKey,
         });
         
