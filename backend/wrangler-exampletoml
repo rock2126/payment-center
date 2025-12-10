@@ -74,10 +74,13 @@ BSC_TESTNET_RPC_URL = "https://bsc-testnet.infura.io/v3/402b910bd7e24d2a866ac48a
 # Privy Configuration (for TRON wallet creation)
 PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
 PRIVY_CLIENT_ID = "client-WY6ME6viJ5LPg8qjzwjdh7MzPpZWJfPv1yBeGEmz9o1Qk"
-SESSION_SIGNER_ID = "hy983tfo584tf3i4ca1to3by"
+SESSION_SIGNER_ID = "fdfl30hvw9b8uybjukk3nawh"
 # Note: PRIVY_APP_SECRET should be set as a secret, not in vars
 # Run: wrangler secret put PRIVY_APP_SECRET
-# Value: 4VfRurX7CwNeHVUx9StRmwnJSgPQCDdU2nrZfbZyoi25JSAJeKY9PJS1cjGbyNWGK3naAzZHkAGtYWxBtLtPL8Aq
+# Value: 4VfRurX7CwNeHVUx9StRmwnJSgPQCDdU2nrZfbZyoi25JSAJeKAY9PJS1cjGbyNWGK3naAzZHkAGtYWxBtLtPL8Aq
+# Session Signer Private Key should be set as a secret:
+# Run: wrangler secret put SESSION_SIGNER_PRIVATE_KEY
+# Value: MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgZaK3ETrYuGxFRHIQUm5Ts4ZFnUpt1jHiK0VYLUx67p6hRANCAAQLUfA8+s91K6Fqc5FogSNyGQSKCcorfX1Lyji5x5qXrObjaZ2qxRVlScHdUh1YCJIbSL2yaz5nnpfkNfVOeZH4
 
 # TRON Network Configuration
 TRONGRID_API_KEY = "7bcda08c-dc0e-4aec-9645-d153d5ea258d"
