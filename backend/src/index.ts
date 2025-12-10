@@ -3,7 +3,8 @@ import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
 import { prettyJSON } from 'hono/pretty-json';
 import { timing } from 'hono/timing';
-import { createDexRoutes } from './dex/routes';
+// DISABLED: DEX routes cause startup timeout
+// import { createDexRoutes } from './dex/routes';
 import { D1Agent } from './mcp/routes';
 import { createDBRoutes } from './database/routes';
 import { createCacheRoutes } from './cache/routes';
@@ -13,7 +14,8 @@ import { createCacheRoutes } from './cache/routes';
 // import { neon } from '@neondatabase/serverless';
 
 import { createIndexerRoutes } from './containers';
-import { createMarsRoutes } from './mars/routes';
+// DISABLED: Mars routes may cause startup timeout
+// import { createMarsRoutes } from './mars/routes';
 import { createNeonCommissionRoutes } from './neon/commission-routes';
 // import { runIncrementalSync, getIndexerHealth } from './services/substreamsIndexer';
 // import { collectVaultHistoricalData } from './services/vaultHistoricalCollector';
@@ -100,11 +102,13 @@ app.get('/health', (c) => {
 });
 
 // Mount sub-routes
-app.route('/dex', createDexRoutes());
+// DISABLED: DEX routes cause startup timeout due to GraphQL client initialization
+// app.route('/dex', createDexRoutes());
 app.route('/mcp', createDBRoutes());
 app.route('/cache', createCacheRoutes());
-app.route('/mars', createMarsRoutes());
-app.route('/v1/api/mars', createMarsRoutes()); // V1 API compatibility
+// DISABLED: Mars routes may also cause startup timeout
+// app.route('/mars', createMarsRoutes());
+// app.route('/v1/api/mars', createMarsRoutes()); // V1 API compatibility
 app.route('/api/neon', createNeonCommissionRoutes());
 app.route('/api/tron-wallet', tronWalletRoutes); // TRON wallet creation (Privy Tier 2)
 app.route('/api/tron-transaction', tronTransactionRoutes); // TRON transaction signing (Privy Tier 2)

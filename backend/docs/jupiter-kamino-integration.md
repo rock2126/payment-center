@@ -183,7 +183,7 @@ backend/
 - **简单交互流程**: 前端 → Workers API → 返回签名交易 → 前端执行
 - **自动化决策**: 收益优化、风险评估、协议选择都在后端自动完成
 
-### 前端调用示例 (极简交互)
+### 前端调用示例
 ```typescript
 // pages/DepositFlow/index.tsx - 用户存取款页面
 const MarsLiquidPage = () => {
