@@ -82,10 +82,10 @@ app.post('/sign', async (c) => {
     const privyNode = getPrivyNodeClient(c.env);
     const { walletId, transactionHash, publicKey } = await c.req.json();
 
-    // Validate inputs
-    if (!walletId || !transactionHash || !publicKey) {
+    // Validate inputs (publicKey is optional, not used by Privy rawSign)
+    if (!walletId || !transactionHash) {
       return c.json({ 
-        error: 'Missing required fields: walletId, transactionHash, publicKey' 
+        error: 'Missing required fields: walletId, transactionHash' 
       }, 400);
     }
 
@@ -101,7 +101,7 @@ app.post('/sign', async (c) => {
     console.log('[TronTransaction] Signing transaction:', {
       walletId,
       transactionHash: transactionHash.substring(0, 20) + '...',
-      publicKey: publicKey.substring(0, 20) + '...',
+      publicKey: publicKey ? publicKey.substring(0, 20) + '...' : 'not provided',
       hasAccessToken: !!userAccessToken
     });
 
