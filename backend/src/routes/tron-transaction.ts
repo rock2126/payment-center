@@ -243,10 +243,10 @@ app.post('/sponsor-and-sign', async (c) => {
     const privyNode = getPrivyNodeClient(c.env);
     const { walletId, transaction, publicKey } = await c.req.json();
 
-    // Validate inputs
-    if (!walletId || !transaction || !publicKey) {
+    // Validate inputs (publicKey is optional - Privy Tier 2 wallets don't have it)
+    if (!walletId || !transaction) {
       return c.json({ 
-        error: 'Missing required fields: walletId, transaction, publicKey' 
+        error: 'Missing required fields: walletId, transaction' 
       }, 400);
     }
 
