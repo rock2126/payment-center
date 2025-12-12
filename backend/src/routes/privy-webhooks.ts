@@ -219,6 +219,17 @@ async function handleWalletCreated(
             continue;
           }
 
+          // 🔥 每日限制：每个用户每天只能获得一次 ETH 资助
+          const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
+          const dailyLimitKey = `ethereum:funding:${payload.user.id}:${today}`;
+          const existingCount = await env.KV.get(dailyLimitKey);
+          const currentCount = existingCount ? parseInt(existingCount, 10) : 0;
+
+          if (currentCount >= 1) {
+            console.log(`⏭️  Daily ETH funding limit reached for user ${payload.user.id} (${currentCount}/1)`);
+            continue;
+          }
+
           // 获取用户 VIP 等级
           const vipKey = `user:vip:${payload.user.id}`;
           const vipData = await env.KV.get(vipKey);
@@ -256,7 +267,7 @@ async function handleWalletCreated(
           await tx.wait();
           console.log(`✅ Ethereum wallet sponsored successfully: ${address}`);
 
-          // 记录充值成功
+          // 记录充值成功到钱包
           await env.KV.put(
             sponsoredKey,
             JSON.stringify({
@@ -267,6 +278,13 @@ async function handleWalletCreated(
               timestamp: new Date().toISOString(),
             }),
             { expirationTtl: 86400 * 365 } // 1年保留
+          );
+
+          // 记录每日充值次数
+          await env.KV.put(
+            dailyLimitKey,
+            String(currentCount + 1),
+            { expirationTtl: 86400 } // 24小时过期
           );
 
         } catch (error) {
