@@ -27,7 +27,7 @@ interface BridgeOrder {
 
 interface DeBridgeOrderStatus {
   orderId: string
-  status: 'Created' | 'Fulfilled' | 'SentUnlock' | 'OrderCancelled' | 'ClaimedUnlock'
+  status: 'Created' | 'Fulfilled' | 'SentUnlock' | 'ClaimedUnlock' | 'OrderCancelled'
   externalCallState?: string
   orderStruct: {
     makerOrderNonce: number
@@ -294,7 +294,7 @@ export async function checkPendingOrders(env: any) {
       console.log(`[DeBridge Monitor] Full DeBridge response:`, JSON.stringify(debridgeStatus, null, 2))
 
       // 检查订单是否完成
-      if (debridgeStatus.status === 'Fulfilled' || debridgeStatus.status === 'SentUnlock') {
+      if (debridgeStatus.status === 'Fulfilled' || debridgeStatus.status === 'SentUnlock' || debridgeStatus.status === 'ClaimedUnlock') {
         console.log(`[DeBridge Monitor] ✅ Order fulfilled: ${orderId}`)
         console.log(`[DeBridge Monitor] Actual amount: ${debridgeStatus.orderStruct.takeOffer.amount}`)
 
