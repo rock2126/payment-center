@@ -265,19 +265,8 @@ export async function checkPendingOrders(env: any) {
         continue
       }
 
-      // 检查重试次数
-      if (order.retryCount >= MAX_RETRY_COUNT) {
-        console.error(`[DeBridge Monitor] ❌ Order exceeded max retries: ${orderId}`)
-        order.status = 'failed'
-        order.lastError = 'Exceeded max retry count'
-        order.updatedAt = Date.now()
-        await kv.put(orderKey, JSON.stringify(order))
-        failed++
-        continue
-      }
-
       // 查询 DeBridge 订单状态
-      console.log(`[DeBridge Monitor] 📡 Checking order: ${orderId} (attempt ${order.retryCount + 1}/${MAX_RETRY_COUNT})`)
+      console.log(`[DeBridge Monitor] 📡 Checking order: ${orderId} (attempt ${order.retryCount + 1})`)
       
       const debridgeStatus = await queryDeBridgeOrder(orderId)
 
