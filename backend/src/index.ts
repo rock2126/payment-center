@@ -24,6 +24,7 @@ import tronTransactionRoutes from './routes/tron-transaction';
 import solanaWalletRoutes from './routes/solana-wallet';
 import privyWebhooksRoutes from './routes/privy-webhooks';
 import walletSponsorRoutes from './routes/wallet-sponsor';
+import debridgeMonitorRoutes, { checkPendingOrders } from './routes/debridge-monitor';
 
 export interface Env {
 	D1_DATABASE?: D1Database;
@@ -126,6 +127,7 @@ app.route('/api/tron-transaction', tronTransactionRoutes); // TRON transaction s
 app.route('/api/solana-wallet', solanaWalletRoutes); // Solana wallet - server-side custodial with social login
 app.route('/webhooks', privyWebhooksRoutes); // Privy webhooks handler (event logging)
 app.route('/api/wallet-sponsor', walletSponsorRoutes); // On-demand wallet sponsorship (gas funding)
+app.route('/api/debridge-monitor', debridgeMonitorRoutes); // DeBridge order monitoring and auto-recharge
 
 // Mount indexer routes (Durable Object container control)
 app.route('/indexer', createIndexerRoutes());
@@ -210,7 +212,7 @@ export default {
 		try {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
-			case "*/1 * * * *": // Every 1 minute - Substreams batch indexing & cache warming & user positions sync
+			case "*/1 * * * *": // Every 1 minute - Substreams batch indexing & cache warming & user positions sync & DeBridge monitoring
 				console.log("🔄 Running Substreams incremental sync...");
 				try {
 					const { runIncrementalSync } = await import('./services/substreamsIndexer');
@@ -218,7 +220,18 @@ export default {
 					console.log(`✅ Synced ${stats.blocksProcessed} blocks, ${stats.eventsIndexed} events in ${stats.duration}ms`);
 				} catch (error) {
 					console.error("❌ Incremental sync failed:", error);
-				}// 					console.log("🔥 Running cache warming...");
+				}
+				
+				// 🔥 DeBridge 订单监控
+				console.log("🔍 Checking DeBridge pending orders...");
+				try {
+					const result = await checkPendingOrders(env);
+					console.log(`✅ DeBridge check: ${result.fulfilled} fulfilled, ${result.failed} failed, ${result.stillPending} still pending`);
+				} catch (error) {
+					console.error("❌ DeBridge order check failed:", error);
+				}
+				
+// 					console.log("🔥 Running cache warming...");
 // 					await runCacheWarming(env);
 					
 				// User positions sync (update positions for active users)
