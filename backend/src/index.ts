@@ -22,6 +22,8 @@ import { createNeonCommissionRoutes } from './neon/commission-routes';
 import tronWalletRoutes from './routes/tron-wallet';
 import tronTransactionRoutes from './routes/tron-transaction';
 import solanaWalletRoutes from './routes/solana-wallet';
+import privyWebhooksRoutes from './routes/privy-webhooks';
+import walletSponsorRoutes from './routes/wallet-sponsor';
 
 export interface Env {
 	D1_DATABASE?: D1Database;
@@ -55,6 +57,15 @@ export interface Env {
 	TRON_FAUCET_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_FAUCET_PRIVATE_KEY
 	TRON_INITIAL_FUNDING?: string; // Initial TRX amount for new wallets
 	MAX_SPONSORED_TX_PER_DAY?: string; // Rate limit for sponsored transactions
+	// Ethereum Faucet (for new wallet funding)
+	ETHEREUM_FAUCET_PRIVATE_KEY?: string; // Set via: wrangler secret put ETHEREUM_FAUCET_PRIVATE_KEY
+	ETHEREUM_RPC_URL?: string; // Ethereum RPC endpoint
+	ETHEREUM_INITIAL_FUNDING?: string; // Initial ETH amount for new wallets (default: 0.001 ETH)
+	// Solana Faucet (for new wallet funding)
+	SOLANA_FAUCET_PRIVATE_KEY?: string; // Set via: wrangler secret put SOLANA_FAUCET_PRIVATE_KEY
+	SOLANA_INITIAL_FUNDING?: string; // Initial SOL amount for new wallets (default: 0.01 SOL)
+	// Privy Webhooks
+	PRIVY_WEBHOOK_SIGNING_KEY?: string; // Set via: wrangler secret put PRIVY_WEBHOOK_SIGNING_KEY
 }
 
 // Export Durable Objects for wrangler
@@ -113,6 +124,8 @@ app.route('/api/neon', createNeonCommissionRoutes());
 app.route('/api/tron-wallet', tronWalletRoutes); // TRON wallet creation (Privy Tier 2)
 app.route('/api/tron-transaction', tronTransactionRoutes); // TRON transaction signing (Privy Tier 2)
 app.route('/api/solana-wallet', solanaWalletRoutes); // Solana wallet - server-side custodial with social login
+app.route('/webhooks', privyWebhooksRoutes); // Privy webhooks handler (event logging)
+app.route('/api/wallet-sponsor', walletSponsorRoutes); // On-demand wallet sponsorship (gas funding)
 
 // Mount indexer routes (Durable Object container control)
 app.route('/indexer', createIndexerRoutes());
