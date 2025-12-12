@@ -120,10 +120,14 @@ app.get('/submit', async (c: Context) => {
       await kv.put(PENDING_ORDERS_KEY, JSON.stringify(pendingOrders), {
         expirationTtl: 86400 * 3
       })
+      console.log(`[DeBridge Monitor] 📝 Updated pending list in KV: ${PENDING_ORDERS_KEY}`)
+    } else {
+      console.log(`[DeBridge Monitor] ⚠️ Order already in pending list: ${orderId}`)
     }
 
     console.log(`[DeBridge Monitor] ✅ Order saved: ${orderId}`)
     console.log(`[DeBridge Monitor] Total pending orders: ${pendingOrders.length}`)
+    console.log(`[DeBridge Monitor] Pending order IDs:`, pendingOrders)
 
     return c.json({
       success: true,
@@ -221,6 +225,84 @@ app.post('/check', async (c: Context) => {
 })
 
 /**
+ * 调试：查看 KV 存储内容
+ * GET /api/debridge-monitor/debug/kv
+ */
+app.get('/debug/kv', async (c: Context) => {
+  try {
+    const kv = c.env.KV
+    if (!kv) {
+      throw new Error('KV namespace not available')
+    }
+
+    // 读取 pending orders 列表
+    const pendingOrdersRaw = await kv.get(PENDING_ORDERS_KEY)
+    const pendingOrders: string[] = pendingOrdersRaw ? JSON.parse(pendingOrdersRaw) : []
+
+    // 读取每个订单的详细信息
+    const orderDetails = []
+    for (const orderId of pendingOrders) {
+      const orderKey = `${KV_PREFIX}:${orderId}`
+      const orderRaw = await kv.get(orderKey)
+      if (orderRaw) {
+        orderDetails.push(JSON.parse(orderRaw))
+      } else {
+        orderDetails.push({ orderId, status: 'NOT_FOUND_IN_KV' })
+      }
+    }
+
+    return c.json({
+      success: true,
+      data: {
+        pendingOrdersKey: PENDING_ORDERS_KEY,
+        pendingOrdersCount: pendingOrders.length,
+        pendingOrderIds: pendingOrders,
+        orderDetails
+      }
+    })
+  } catch (error: any) {
+    console.error('[DeBridge Monitor] Debug KV failed:', error)
+    return c.json({
+      success: false,
+      msg: error.message
+    }, 500)
+  }
+})
+
+/**
+ * 调试：直接查看某个订单
+ * GET /api/debridge-monitor/debug/order/:orderId
+ */
+app.get('/debug/order/:orderId', async (c: Context) => {
+  try {
+    const { orderId } = c.req.param()
+    const kv = c.env.KV
+    if (!kv) {
+      throw new Error('KV namespace not available')
+    }
+
+    const orderKey = `${KV_PREFIX}:${orderId}`
+    const orderRaw = await kv.get(orderKey)
+
+    return c.json({
+      success: true,
+      data: {
+        orderId,
+        orderKey,
+        exists: !!orderRaw,
+        order: orderRaw ? JSON.parse(orderRaw) : null
+      }
+    })
+  } catch (error: any) {
+    console.error('[DeBridge Monitor] Debug order failed:', error)
+    return c.json({
+      success: false,
+      msg: error.message
+    }, 500)
+  }
+})
+
+/**
  * 重置订单状态为 pending（用于调试）
  * POST /api/debridge-monitor/reset/:orderId
  */
@@ -252,7 +334,9 @@ app.post('/reset/:orderId', async (c: Context) => {
     order.lastError = undefined
     order.updatedAt = Date.now()
     
-    await kv.put(orderKey, JSON.stringify(order))
+    await kv.put(orderKey, JSON.stringify(order), {
+      expirationTtl: 86400 * 3 // 保持 3 天 TTL
+    })
 
     console.log(`[DeBridge Monitor] ✅ Order reset to pending: ${orderId}`)
 
@@ -283,16 +367,20 @@ export async function checkPendingOrders(env: any) {
   }
 
   console.log('[DeBridge Monitor] 🔍 Starting order check...')
+  console.log(`[DeBridge Monitor] KV key for pending orders: ${PENDING_ORDERS_KEY}`)
 
   // 获取待处理订单列表
   const pendingOrdersRaw = await kv.get(PENDING_ORDERS_KEY)
+  console.log(`[DeBridge Monitor] Raw pending orders data:`, pendingOrdersRaw)
+  
   if (!pendingOrdersRaw) {
-    console.log('[DeBridge Monitor] No pending orders')
-    return { checked: 0, fulfilled: 0, failed: 0 }
+    console.log('[DeBridge Monitor] No pending orders found in KV')
+    return { checked: 0, fulfilled: 0, failed: 0, stillPending: 0 }
   }
 
   const pendingOrderIds: string[] = JSON.parse(pendingOrdersRaw)
   console.log(`[DeBridge Monitor] Found ${pendingOrderIds.length} pending orders`)
+  console.log(`[DeBridge Monitor] Pending order IDs:`, pendingOrderIds)
 
   let checked = 0
   let fulfilled = 0
@@ -326,7 +414,9 @@ export async function checkPendingOrders(env: any) {
         // DeBridge API 查询失败，增加重试次数
         order.retryCount++
         order.updatedAt = Date.now()
-        await kv.put(orderKey, JSON.stringify(order))
+        await kv.put(orderKey, JSON.stringify(order), {
+          expirationTtl: 86400 * 3 // 保持 3 天 TTL
+        })
         console.warn(`[DeBridge Monitor] ⚠️ DeBridge API failed, retry count: ${order.retryCount}`)
         continue
       }
@@ -347,10 +437,7 @@ export async function checkPendingOrders(env: any) {
           
           const rechargeResponse = await fetch(rechargeUrl, {
             method: 'GET',
-            headers: {
-              'Content-Type': 'application/json'
-            },
-            signal: AbortSignal.timeout(15000) // 15秒超时
+            signal: AbortSignal.timeout(10000) // 10秒超时，充值可能需要更长时间
           })
 
           if (rechargeResponse.ok) {
@@ -373,19 +460,25 @@ export async function checkPendingOrders(env: any) {
         }
 
         order.updatedAt = Date.now()
-        await kv.put(orderKey, JSON.stringify(order))
+        await kv.put(orderKey, JSON.stringify(order), {
+          expirationTtl: 86400 * 3 // 保持 3 天 TTL
+        })
       } else if (debridgeStatus.status === 'OrderCancelled') {
         console.error(`[DeBridge Monitor] ❌ Order cancelled: ${orderId}`)
         order.status = 'failed'
         order.lastError = 'Order cancelled on DeBridge'
         order.updatedAt = Date.now()
-        await kv.put(orderKey, JSON.stringify(order))
+        await kv.put(orderKey, JSON.stringify(order), {
+          expirationTtl: 86400 * 3 // 保持 3 天 TTL
+        })
         failed++
       } else {
         // 订单仍在处理中
         order.retryCount++
         order.updatedAt = Date.now()
-        await kv.put(orderKey, JSON.stringify(order))
+        await kv.put(orderKey, JSON.stringify(order), {
+          expirationTtl: 86400 * 3 // 保持 3 天 TTL
+        })
         console.log(`[DeBridge Monitor] ⏳ Order still pending: ${orderId} (status: ${debridgeStatus.status})`)
       }
     } catch (error: any) {
@@ -410,7 +503,15 @@ export async function checkPendingOrders(env: any) {
     }
   }
 
-  await kv.put(PENDING_ORDERS_KEY, JSON.stringify(stillPending))
+  // 只在列表真的有变化时才更新（避免覆盖其他进程的写入）
+  if (stillPending.length !== pendingOrderIds.length) {
+    console.log(`[DeBridge Monitor] 📝 Updating pending list: ${pendingOrderIds.length} -> ${stillPending.length}`)
+    await kv.put(PENDING_ORDERS_KEY, JSON.stringify(stillPending), {
+      expirationTtl: 86400 * 3 // 保持 3 天 TTL
+    })
+  } else {
+    console.log(`[DeBridge Monitor] ⏭️ Pending list unchanged, skip update`)
+  }
 
   const summary = { checked, fulfilled, failed, stillPending: stillPending.length }
   console.log('[DeBridge Monitor] 📊 Check summary:', summary)
