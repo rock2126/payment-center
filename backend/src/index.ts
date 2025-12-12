@@ -230,9 +230,6 @@ export default {
 				} catch (error) {
 					console.error("❌ DeBridge order check failed:", error);
 				}
-				
-// 					console.log("🔥 Running cache warming...");
-// 					await runCacheWarming(env);
 					
 				// User positions sync (update positions for active users)
 				console.log("📊 Syncing user positions...");

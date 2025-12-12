@@ -171,10 +171,22 @@ app.get('/status/:orderId', async (c: Context) => {
 
     const order: BridgeOrder = JSON.parse(orderRaw)
 
+    // 如果订单已完成，查询 DeBridge 获取实际到账金额
+    let actualAmount: string | null = null
+    if (order.status === 'fulfilled') {
+      const debridgeStatus = await queryDeBridgeOrder(orderId)
+      if (debridgeStatus && debridgeStatus.orderStruct?.takeOffer?.amount) {
+        actualAmount = debridgeStatus.orderStruct.takeOffer.amount
+      }
+    }
+
     return c.json({
       success: true,
       code: 200,
-      data: order
+      data: {
+        ...order,
+        actualAmount // 实际到账金额（仅当订单完成时可用）
+      }
     })
   } catch (error: any) {
     console.error('[DeBridge Monitor] Failed to query order:', error)
@@ -284,24 +296,14 @@ export async function checkPendingOrders(env: any) {
       // 检查订单是否完成
       if (debridgeStatus.status === 'Fulfilled' || debridgeStatus.status === 'SentUnlock') {
         console.log(`[DeBridge Monitor] ✅ Order fulfilled: ${orderId}`)
+        console.log(`[DeBridge Monitor] Actual amount: ${debridgeStatus.orderStruct.takeOffer.amount}`)
 
-        // 调用充值逻辑
-        const rechargeSuccess = await processRecharge(env, order, debridgeStatus)
-
-        if (rechargeSuccess) {
-          order.status = 'fulfilled'
-          order.updatedAt = Date.now()
-          await kv.put(orderKey, JSON.stringify(order))
-          fulfilled++
-          console.log(`[DeBridge Monitor] 💰 Recharge completed for order: ${orderId}`)
-        } else {
-          // 充值失败，增加重试次数
-          order.retryCount++
-          order.lastError = 'Recharge failed'
-          order.updatedAt = Date.now()
-          await kv.put(orderKey, JSON.stringify(order))
-          console.error(`[DeBridge Monitor] ❌ Recharge failed for order: ${orderId}`)
-        }
+        // 更新订单状态为已完成（充值由前端调用）
+        order.status = 'fulfilled'
+        order.updatedAt = Date.now()
+        await kv.put(orderKey, JSON.stringify(order))
+        fulfilled++
+        console.log(`[DeBridge Monitor] Order marked as fulfilled, waiting for frontend recharge`)
       } else if (debridgeStatus.status === 'OrderCancelled') {
         console.error(`[DeBridge Monitor] ❌ Order cancelled: ${orderId}`)
         order.status = 'failed'
@@ -360,67 +362,6 @@ async function queryDeBridgeOrder(orderId: string): Promise<DeBridgeOrderStatus 
   } catch (error: any) {
     console.error('[DeBridge API] Request failed:', error)
     return null
-  }
-}
-
-/**
- * 处理充值逻辑
- * 调用现有的 /api/trade-solana/recharge/swap 接口
- */
-async function processRecharge(env: any, order: BridgeOrder, debridgeStatus: DeBridgeOrderStatus): Promise<boolean> {
-  try {
-    console.log('[DeBridge Monitor] 💰 Processing recharge:', {
-      orderId: order.orderId,
-      toAddress: order.toAddress,
-      amount: order.amount,
-      token: order.token,
-      takeOfferAmount: debridgeStatus.orderStruct.takeOffer.amount
-    })
-
-    // 使用 DeBridge 返回的实际到账金额（更准确）
-    const actualAmount = debridgeStatus.orderStruct.takeOffer.amount
-    console.log('[DeBridge Monitor] Using amount:', actualAmount)
-
-    // 构建充值 URL
-    const rechargeUrl = `https://client-test.mullet.top/api/trade-solana/recharge/swap?toAddress=${order.toAddress}&amount=${actualAmount}`
-
-    console.log('[DeBridge Monitor] 📡 Calling recharge API:', rechargeUrl)
-
-    const response = await fetch(rechargeUrl, {
-      method: 'GET',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (compatible; Cloudflare-Worker/1.0)',
-        'Host': 'client-test.mullet.top',
-        'Accept': '*/*',
-        'Connection': 'keep-alive'
-      }
-    })
-
-    if (!response.ok) {
-      const errorText = await response.text()
-      console.error('[DeBridge Monitor] Recharge API error:', {
-        status: response.status,
-        statusText: response.statusText,
-        url: rechargeUrl,
-        error: errorText
-      })
-      return false
-    }
-
-    const result = await response.json()
-    console.log('[DeBridge Monitor] Recharge API response:', result)
-
-    if (result.code === 200 && result.success === true) {
-      console.log('[DeBridge Monitor] ✅ Recharge successful')
-      return true
-    } else {
-      console.error('[DeBridge Monitor] Recharge API returned error:', result.msg)
-      return false
-    }
-  } catch (error: any) {
-    console.error('[DeBridge Monitor] Recharge failed:', error)
-    return false
   }
 }
 
