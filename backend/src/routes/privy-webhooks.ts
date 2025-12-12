@@ -61,20 +61,30 @@ interface WebhookPayload {
 /**
  * 验证 webhook 签名
  * 
- * Privy 使用 HMAC-SHA256 签名确保请求真实性：
- * 1. 从 HTTP Header 获取 privy-webhook-signature
- * 2. 计算 payload 的 HMAC-SHA256
- * 3. 对比签名是否一致
+ * Privy 使用 Svix 进行 webhook 签名验证：
+ * 1. 从 HTTP Headers 获取 svix-id, svix-timestamp, svix-signature
+ * 2. 构建签名内容：${svix_id}.${svix_timestamp}.${body}
+ * 3. 使用 HMAC-SHA256 计算签名（secret 需要去掉 whsec_ 前缀并 base64 解码）
+ * 4. 对比签名是否一致
+ * 
+ * 文档：https://docs.svix.com/receiving/verifying-payloads/how-manual
  */
 async function verifyWebhookSignature(
   request: Request,
   signingKey: string
 ): Promise<boolean> {
   try {
-    // 1. 获取签名 header
-    const signature = request.headers.get('privy-webhook-signature');
-    if (!signature) {
-      console.warn('[verifyWebhookSignature] No signature header found');
+    // 1. 获取 Svix headers
+    const svixId = request.headers.get('svix-id');
+    const svixTimestamp = request.headers.get('svix-timestamp');
+    const svixSignature = request.headers.get('svix-signature');
+
+    if (!svixId || !svixTimestamp || !svixSignature) {
+      console.warn('[verifyWebhookSignature] Missing Svix headers:', {
+        svixId: !!svixId,
+        svixTimestamp: !!svixTimestamp,
+        svixSignature: !!svixSignature
+      });
       return false;
     }
 
@@ -82,11 +92,24 @@ async function verifyWebhookSignature(
     const clonedRequest = request.clone();
     const body = await clonedRequest.text();
 
-    // 3. 使用 signing key 计算 HMAC-SHA256
+    // 3. 构建签名内容：${svix_id}.${svix_timestamp}.${body}
+    const signedContent = `${svixId}.${svixTimestamp}.${body}`;
+
+    // 4. 提取并解码 secret（去掉 whsec_ 前缀，base64 解码）
+    const secretBase64 = signingKey.split('_')[1];
+    if (!secretBase64) {
+      console.error('[verifyWebhookSignature] Invalid signing key format (expected whsec_xxx)');
+      return false;
+    }
+
+    // Base64 解码 secret
+    const secretBytes = Uint8Array.from(atob(secretBase64), c => c.charCodeAt(0));
+
+    // 5. 使用 HMAC-SHA256 计算签名
     const encoder = new TextEncoder();
     const key = await crypto.subtle.importKey(
       'raw',
-      encoder.encode(signingKey),
+      secretBytes,
       { name: 'HMAC', hash: 'SHA-256' },
       false,
       ['sign']
@@ -95,21 +118,25 @@ async function verifyWebhookSignature(
     const hmac = await crypto.subtle.sign(
       'HMAC',
       key,
-      encoder.encode(body)
+      encoder.encode(signedContent)
     );
 
-    // 4. 转换为 hex 字符串
-    const hmacHex = Array.from(new Uint8Array(hmac))
-      .map(b => b.toString(16).padStart(2, '0'))
-      .join('');
+    // 6. 转换为 base64
+    const hmacBase64 = btoa(String.fromCharCode(...new Uint8Array(hmac)));
 
-    // 5. 对比签名
-    const isValid = hmacHex === signature;
-    
+    // 7. 解析 svix-signature（格式：v1,<signature> v1,<signature>）
+    const signatures = svixSignature.split(' ').map(sig => {
+      const parts = sig.split(',');
+      return parts.length === 2 ? parts[1] : null;
+    }).filter(Boolean);
+
+    // 8. 对比签名（任何一个匹配即可）
+    const isValid = signatures.some(sig => sig === hmacBase64);
+
     if (!isValid) {
       console.error('[verifyWebhookSignature] Signature mismatch:', {
-        expected: hmacHex,
-        received: signature
+        computed: hmacBase64,
+        received: signatures
       });
     }
 
