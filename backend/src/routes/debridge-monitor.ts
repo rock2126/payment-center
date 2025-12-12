@@ -337,14 +337,43 @@ export async function checkPendingOrders(env: any) {
       // 检查订单是否完成
       if (debridgeStatus.status === 'Fulfilled' || debridgeStatus.status === 'SentUnlock' || debridgeStatus.status === 'ClaimedUnlock') {
         console.log(`[DeBridge Monitor] ✅ Order fulfilled: ${orderId}`)
-        console.log(`[DeBridge Monitor] Actual amount: ${debridgeStatus.orderStruct.takeOffer.amount}`)
+        const actualAmount = debridgeStatus.orderStruct.takeOffer.amount
+        console.log(`[DeBridge Monitor] Actual amount: ${actualAmount}`)
 
-        // 更新订单状态为已完成（充值由前端调用）
-        order.status = 'fulfilled'
+        // 🔥 自动调用充值 API
+        try {
+          const rechargeUrl = `https://client-test.mullet.top/api/trade-solana/recharge/swap?toAddress=${order.toAddress}&amount=${actualAmount}`
+          console.log(`[DeBridge Monitor] 📡 Calling recharge API:`, rechargeUrl)
+          
+          const rechargeResponse = await fetch(rechargeUrl, {
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json'
+            },
+            signal: AbortSignal.timeout(15000) // 15秒超时
+          })
+
+          if (rechargeResponse.ok) {
+            const rechargeData = await rechargeResponse.json()
+            console.log(`[DeBridge Monitor] ✅ Auto-recharge successful:`, rechargeData)
+            order.status = 'fulfilled'
+            fulfilled++
+          } else {
+            const errorText = await rechargeResponse.text()
+            console.error(`[DeBridge Monitor] ❌ Recharge API failed: ${rechargeResponse.status}`, errorText)
+            order.status = 'failed'
+            order.lastError = `Recharge API error: ${rechargeResponse.status}`
+            failed++
+          }
+        } catch (rechargeError: any) {
+          console.error(`[DeBridge Monitor] ❌ Recharge request failed:`, rechargeError)
+          order.status = 'failed'
+          order.lastError = `Recharge failed: ${rechargeError.message}`
+          failed++
+        }
+
         order.updatedAt = Date.now()
         await kv.put(orderKey, JSON.stringify(order))
-        fulfilled++
-        console.log(`[DeBridge Monitor] Order marked as fulfilled, waiting for frontend recharge`)
       } else if (debridgeStatus.status === 'OrderCancelled') {
         console.error(`[DeBridge Monitor] ❌ Order cancelled: ${orderId}`)
         order.status = 'failed'
@@ -366,12 +395,20 @@ export async function checkPendingOrders(env: any) {
   }
 
   // 更新待处理订单列表（移除已完成和失败的）
-  const stillPending = pendingOrderIds.filter(async (id) => {
+  const stillPending: string[] = []
+  for (const id of pendingOrderIds) {
     const orderRaw = await kv.get(`${KV_PREFIX}:${id}`)
-    if (!orderRaw) return false
+    if (!orderRaw) {
+      console.log(`[DeBridge Monitor] 🗑️ Removing missing order from pending list: ${id}`)
+      continue
+    }
     const order: BridgeOrder = JSON.parse(orderRaw)
-    return order.status === 'pending'
-  })
+    if (order.status === 'pending') {
+      stillPending.push(id)
+    } else {
+      console.log(`[DeBridge Monitor] 🗑️ Removing ${order.status} order from pending list: ${id}`)
+    }
+  }
 
   await kv.put(PENDING_ORDERS_KEY, JSON.stringify(stillPending))
 
