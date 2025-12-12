@@ -28,17 +28,28 @@ interface BridgeOrder {
 interface DeBridgeOrderStatus {
   orderId: string
   status: 'Created' | 'Fulfilled' | 'SentUnlock' | 'OrderCancelled' | 'ClaimedUnlock'
-  give: {
-    chainId: number
-    tokenAddress: string
-    amount: string
+  externalCallState?: string
+  orderStruct: {
+    makerOrderNonce: number
+    makerSrc: string
+    giveOffer: {
+      chainId: number
+      tokenAddress: string
+      amount: string
+    }
+    receiverDst: string
+    takeOffer: {
+      chainId: number
+      tokenAddress: string
+      amount: string
+    }
+    givePatchAuthoritySrc: string
+    orderAuthorityAddressDst: string
+    allowedTakerDst: string
+    allowedCancelBeneficiarySrc: string | null
+    externalCall: any | null
   }
-  take: {
-    chainId: number
-    tokenAddress: string
-    amount: string
-  }
-  createdAt: string
+  createdAt?: string
   fulfilledAt?: string
 }
 
@@ -268,6 +279,7 @@ export async function checkPendingOrders(env: any) {
       }
 
       console.log(`[DeBridge Monitor] DeBridge status: ${debridgeStatus.status}`)
+      console.log(`[DeBridge Monitor] Full DeBridge response:`, JSON.stringify(debridgeStatus, null, 2))
 
       // 检查订单是否完成
       if (debridgeStatus.status === 'Fulfilled' || debridgeStatus.status === 'SentUnlock') {
@@ -362,11 +374,12 @@ async function processRecharge(env: any, order: BridgeOrder, debridgeStatus: DeB
       toAddress: order.toAddress,
       amount: order.amount,
       token: order.token,
-      debridgeAmount: debridgeStatus.take.amount
+      takeOfferAmount: debridgeStatus.orderStruct.takeOffer.amount
     })
 
     // 使用 DeBridge 返回的实际到账金额（更准确）
-    const actualAmount = debridgeStatus.take.amount
+    const actualAmount = debridgeStatus.orderStruct.takeOffer.amount
+    console.log('[DeBridge Monitor] Using amount:', actualAmount)
 
     // 构建充值 URL
     const rechargeUrl = `https://client-test.mullet.top/api/trade-solana/recharge/swap?toAddress=${order.toAddress}&amount=${actualAmount}`
@@ -376,7 +389,11 @@ async function processRecharge(env: any, order: BridgeOrder, debridgeStatus: DeB
     const response = await fetch(rechargeUrl, {
       method: 'GET',
       headers: {
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (compatible; Cloudflare-Worker/1.0)',
+        'Host': 'client-test.mullet.top',
+        'Accept': '*/*',
+        'Connection': 'keep-alive'
       }
     })
 
@@ -384,6 +401,8 @@ async function processRecharge(env: any, order: BridgeOrder, debridgeStatus: DeB
       const errorText = await response.text()
       console.error('[DeBridge Monitor] Recharge API error:', {
         status: response.status,
+        statusText: response.statusText,
+        url: rechargeUrl,
         error: errorText
       })
       return false
