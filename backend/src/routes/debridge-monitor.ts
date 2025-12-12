@@ -221,6 +221,58 @@ app.post('/check', async (c: Context) => {
 })
 
 /**
+ * 重置订单状态为 pending（用于调试）
+ * POST /api/debridge-monitor/reset/:orderId
+ */
+app.post('/reset/:orderId', async (c: Context) => {
+  try {
+    const { orderId } = c.req.param()
+    const kv = c.env.KV
+
+    if (!kv) {
+      throw new Error('KV namespace not available')
+    }
+
+    const orderKey = `${KV_PREFIX}:${orderId}`
+    const orderRaw = await kv.get(orderKey)
+
+    if (!orderRaw) {
+      return c.json({
+        success: false,
+        code: 404,
+        msg: '订单不存在'
+      }, 404)
+    }
+
+    const order: BridgeOrder = JSON.parse(orderRaw)
+    
+    // 重置为 pending 状态
+    order.status = 'pending'
+    order.retryCount = 0
+    order.lastError = undefined
+    order.updatedAt = Date.now()
+    
+    await kv.put(orderKey, JSON.stringify(order))
+
+    console.log(`[DeBridge Monitor] ✅ Order reset to pending: ${orderId}`)
+
+    return c.json({
+      success: true,
+      code: 200,
+      msg: '订单已重置为 pending 状态',
+      data: order
+    })
+  } catch (error: any) {
+    console.error('[DeBridge Monitor] Failed to reset order:', error)
+    return c.json({
+      success: false,
+      code: 500,
+      msg: error.message || '重置订单失败'
+    }, 500)
+  }
+})
+
+/**
  * 核心函数：检查所有待处理订单
  * 由 Cloudflare Cron Trigger 定时调用
  */
