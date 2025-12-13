@@ -119,6 +119,21 @@ app.get('/health', (c) => {
 	});
 });
 
+// 获取 Cloudflare Workers 出站 IP（用于配置 Cobo 白名单）
+app.get('/api/my-ip', async (c) => {
+	try {
+		const response = await fetch('https://api.ipify.org?format=json');
+		const data = await response.json() as { ip: string };
+		return c.json({
+			workerOutboundIp: data.ip,
+			message: 'Add this IP to Cobo API whitelist',
+			coboPortal: 'https://portal.cobo.com → Developer → API Keys → IP Whitelist'
+		});
+	} catch (error: any) {
+		return c.json({ error: error.message }, 500);
+	}
+});
+
 // Mount sub-routes
 // DISABLED: DEX routes cause startup timeout due to GraphQL client initialization
 // app.route('/dex', createDexRoutes());

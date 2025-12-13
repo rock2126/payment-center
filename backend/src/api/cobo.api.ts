@@ -2,6 +2,9 @@ import { CoboHttpClient } from "../services/cobo/http-client";
 import { WalletService } from "../services/cobo/wallet.service";
 import { TransactionService } from "../services/cobo/transaction.service";
 import type { D1Database } from "@cloudflare/workers-types";
+import { drizzle } from "drizzle-orm/d1";
+import { eq, and } from "drizzle-orm";
+import * as schema from "../database/cobo-schema";
 
 /**
  * Cobo API 路由处理器
@@ -10,6 +13,7 @@ export class CoboApiHandler {
   private httpClient: CoboHttpClient;
   private walletService: WalletService;
   private transactionService: TransactionService;
+  private db: ReturnType<typeof drizzle>;
 
   constructor(d1: D1Database, env: {
     COBO_API_KEY?: string;
@@ -28,6 +32,7 @@ export class CoboApiHandler {
       baseUrl,
     });
     
+    this.db = drizzle(d1, { schema });
     this.walletService = new WalletService(this.httpClient, d1);
     this.transactionService = new TransactionService(this.httpClient, d1);
   }
@@ -250,8 +255,8 @@ export class CoboApiHandler {
   }
 
   /**
-   * POST /api/cobo/webhook
-   * Cobo 回调处理
+   * POST /api/v1/webhooks/cobo
+   * Cobo Webhook 回调处理
    */
   async handleWebhook(request: Request): Promise<Response> {
     try {
@@ -293,6 +298,7 @@ export class CoboApiHandler {
 
       // 5. 根据事件类型处理
       switch (event_type) {
+        // 交易类事件
         case "wallets.transaction.created":
           await this.handleTransactionCreated(data);
           break;
@@ -307,6 +313,25 @@ export class CoboApiHandler {
 
         case "wallets.transaction.failed":
           await this.handleTransactionFailed(data);
+          break;
+
+        // 余额更新事件（实时性更好）
+        case "wallet.mpc.balance.updated":
+          await this.handleBalanceUpdated(data);
+          break;
+
+        // 地址创建事件
+        case "wallets.addresses.created":
+          await this.handleAddressCreated(data);
+          break;
+
+        // 充值/提现暂停警告
+        case "token.suspended.deposit":
+          await this.handleTokenSuspended(data, 'deposit');
+          break;
+
+        case "token.suspended.withdraw":
+          await this.handleTokenSuspended(data, 'withdraw');
           break;
 
         default:
@@ -355,11 +380,13 @@ export class CoboApiHandler {
       address,
       amount,
       token_id,
-      confirmations
+      confirmations,
+      source_address,
+      chain_id
     } = data;
 
     // 如果是充值交易
-    if (transaction_type === "deposit") {
+    if (transaction_type === "deposit" || data.type === "Deposit") {
       await this.transactionService.processDeposit({
         transactionId: transaction_id,
         walletId: wallet_id,
@@ -369,6 +396,235 @@ export class CoboApiHandler {
         confirmations,
         status: "succeeded"
       });
+
+      // 🔥 自动归集到 Solana USDC
+      // 所有充值最终都归集到 SOL_USDC（包括 Solana 链上的其他代币）
+      const depositChainId = chain_id || token_id.split('_')[0]; // 从 token_id 提取链 ID
+      const isAlreadyTargetToken = token_id === 'SOL_USDC';
+      
+      if (isAlreadyTargetToken) {
+        console.log(`[Auto-Consolidation] Already SOL_USDC, no action needed`);
+        return;
+      }
+      
+      console.log(`[Auto-Consolidation] Deposit: ${amount} ${token_id} from ${depositChainId}`);
+      
+      try {
+        // 查找用户信息
+        const userMapping = await this.db
+          .select()
+          .from(schema.userDepositAddresses)
+          .where(eq(schema.userDepositAddresses.address, address))
+          .limit(1);
+
+        if (userMapping.length === 0) {
+          console.warn(`[Auto-Consolidation] ⚠️ No user mapping found for address ${address}`);
+          return;
+        }
+
+        const userId = userMapping[0].userId;
+        
+        // 获取用户的 Solana USDC 充值地址
+        const solanaMapping = await this.db
+          .select()
+          .from(schema.userDepositAddresses)
+          .where(
+            and(
+              eq(schema.userDepositAddresses.userId, userId),
+              eq(schema.userDepositAddresses.chainId, 'SOL')
+            )
+          )
+          .limit(1);
+
+        if (solanaMapping.length === 0) {
+          console.warn(`[Auto-Consolidation] ⚠️ No Solana address found for user ${userId}`);
+          return;
+        }
+
+        const solanaAddress = solanaMapping[0].address;
+        
+        // 提取基础代币名称
+        const baseToken = token_id.includes('_') ? token_id.split('_')[1] : token_id;
+        const isSolanaChain = depositChainId === 'SOL' || depositChainId === 'Solana';
+        
+        // 场景1: Solana 链上的非 USDC 代币（如 SOL_USDT, SOL_SOL）
+        if (isSolanaChain && baseToken !== 'USDC') {
+          console.log(`[Auto-Consolidation] Solana chain deposit - Swapping ${token_id} → SOL_USDC`);
+          
+          try {
+            const swapResult = await this.swapToken({
+              walletId: wallet_id,
+              sourceTokenId: token_id,
+              targetTokenId: 'SOL_USDC',
+              amount: amount,
+              userId
+            });
+            
+            console.log(`[Auto-Consolidation] ✅ Swap completed on Solana: ${amount} ${token_id} → ${swapResult.outputAmount} SOL_USDC`);
+            
+            // Swap 后资金已经在 Solana USDC，无需跨链转账
+            // 但需要内部转账到用户的 Solana 充值地址（如果不是同一个地址）
+            if (address !== solanaAddress) {
+              await this.transactionService.withdraw({
+                userId,
+                chainId: 'SOL',
+                tokenId: 'SOL_USDC',
+                amount: swapResult.outputAmount,
+                toAddress: solanaAddress,
+                walletId: wallet_id
+              });
+              console.log(`[Auto-Consolidation] ✅ Transferred to user's Solana address: ${solanaAddress}`);
+            }
+          } catch (swapError) {
+            console.error(`[Auto-Consolidation] ❌ Solana swap failed:`, swapError);
+            return;
+          }
+          return;
+        }
+        
+        // 场景2: 其他链的充值（ETH, TRON 等）
+        let sourceTokenForTransfer = token_id;
+        let amountForTransfer = amount;
+        
+        // Step 1: 如果充值的不是 USDC，先在原链上换成 USDC
+        if (baseToken !== 'USDC') {
+          console.log(`[Auto-Consolidation] Step 1: Swapping ${token_id} → ${depositChainId}_USDC`);
+          
+          try {
+            const swapResult = await this.swapToken({
+              walletId: wallet_id,
+              sourceTokenId: token_id,
+              targetTokenId: `${depositChainId}_USDC`,
+              amount: amount,
+              userId
+            });
+            
+            sourceTokenForTransfer = `${depositChainId}_USDC`;
+            amountForTransfer = swapResult.outputAmount;
+            
+            console.log(`[Auto-Consolidation] ✅ Swap completed: ${amount} ${token_id} → ${amountForTransfer} USDC`);
+          } catch (swapError) {
+            console.error(`[Auto-Consolidation] ❌ Swap failed:`, swapError);
+            return;
+          }
+        }
+        
+        // Step 2: 将 USDC 转到 Solana（跨链转账）
+        console.log(`[Auto-Consolidation] Step 2: Cross-chain transfer ${sourceTokenForTransfer} → SOL_USDC`);
+        
+        await this.transactionService.withdraw({
+          userId,
+          chainId: 'SOL',
+          tokenId: 'SOL_USDC',
+          amount: amountForTransfer,
+          toAddress: solanaAddress,
+          walletId: wallet_id
+        });
+
+        console.log(`[Auto-Consolidation] ✅ Complete: ${amount} ${token_id} → ${amountForTransfer} SOL_USDC (${solanaAddress})`);
+        
+      } catch (error) {
+        console.error(`[Auto-Consolidation] ❌ Failed:`, error);
+        // 不阻断主流程，只记录错误
+      }
+    }
+  }
+
+  /**
+   * 使用 Cobo Trading API 兑换代币
+   * 参考: https://www.cobo.com/developers/v2/api-references/wallets/trading
+   */
+  private async swapToken(params: {
+    walletId: string;
+    sourceTokenId: string;
+    targetTokenId: string;
+    amount: string;
+    userId: string;
+  }): Promise<{ outputAmount: string; txId: string }> {
+    const { walletId, sourceTokenId, targetTokenId, amount, userId } = params;
+    
+    console.log(`[Cobo Swap] Swapping ${amount} ${sourceTokenId} → ${targetTokenId}`);
+    
+    try {
+      // Step 1: 获取报价（估算输出金额和费用）
+      const quoteResponse = await this.httpClient.post<{
+        data: {
+          quote_id: string;
+          source_token_amount: string;
+          target_token_amount: string;
+          fee_amount: string;
+          fee_token_id: string;
+          exchange_rate: string;
+          valid_until: number;
+        }
+      }>('/wallets/trading/quote', {
+        wallet_id: walletId,
+        source_token_id: sourceTokenId,
+        target_token_id: targetTokenId,
+        source_amount: amount
+      });
+
+      const quote = quoteResponse.data;
+      console.log(`[Cobo Swap] Quote received:`, {
+        quoteId: quote.quote_id,
+        inputAmount: quote.source_token_amount,
+        outputAmount: quote.target_token_amount,
+        fee: quote.fee_amount,
+        rate: quote.exchange_rate
+      });
+
+      // Step 2: 执行交易
+      const tradeResponse = await this.httpClient.post<{
+        data: {
+          trade_id: string;
+          status: string;
+          transaction_ids?: string[];
+        }
+      }>('/wallets/trading/trade', {
+        quote_id: quote.quote_id,
+        wallet_id: walletId,
+        source_token_id: sourceTokenId,
+        target_token_id: targetTokenId,
+        source_amount: amount
+      });
+
+      const trade = tradeResponse.data;
+      console.log(`[Cobo Swap] Trade executed:`, {
+        tradeId: trade.trade_id,
+        status: trade.status,
+        txIds: trade.transaction_ids
+      });
+
+      // Step 3: 记录 Swap 操作到数据库（可选）
+      try {
+        await this.db.insert(schema.transactionLogs).values({
+          userId,
+          transactionId: trade.trade_id,
+          type: 'swap',
+          status: trade.status,
+          metadata: JSON.stringify({
+            sourceTokenId,
+            targetTokenId,
+            sourceAmount: amount,
+            targetAmount: quote.target_token_amount,
+            fee: quote.fee_amount,
+            exchangeRate: quote.exchange_rate
+          }),
+          createdAt: new Date()
+        });
+      } catch (dbError) {
+        console.error('[Cobo Swap] Failed to log swap to database:', dbError);
+        // 不影响主流程
+      }
+
+      return {
+        outputAmount: quote.target_token_amount,
+        txId: trade.trade_id
+      };
+      
+    } catch (error: any) {
+      console.error(`[Cobo Swap] API call failed:`, error);
+      throw new Error(`Swap failed: ${error.message || error}`);
     }
   }
 
@@ -393,6 +649,79 @@ export class CoboApiHandler {
         status: "failed",
         errorMessage: error_message
       });
+    }
+  }
+
+  /**
+   * 处理余额更新事件
+   * 比 transaction.succeeded 更实时，直接反映链上余额变化
+   */
+  private async handleBalanceUpdated(data: any): Promise<void> {
+    try {
+      const { wallet_id, token_id, balance } = data;
+      console.log(`[Balance Updated] ${token_id}: ${balance} (Wallet: ${wallet_id})`);
+      
+      // 可以在这里触发前端实时余额刷新通知
+      // TODO: 通过 WebSocket 或 SSE 推送给前端
+    } catch (error) {
+      console.error('[Balance Updated] Error:', error);
+    }
+  }
+
+  /**
+   * 处理地址创建事件
+   * 确认充值地址创建成功
+   */
+  private async handleAddressCreated(data: any): Promise<void> {
+    try {
+      const { addresses, wallet_id, chain_id } = data;
+      console.log(`[Address Created] Chain: ${chain_id}, Count: ${addresses?.length}, Wallet: ${wallet_id}`);
+      
+      // 记录地址创建成功
+      if (addresses && addresses.length > 0) {
+        addresses.forEach((addr: any) => {
+          console.log(`  ✅ Address: ${addr.address} (Encoding: ${addr.encoding})`);
+        });
+      }
+    } catch (error) {
+      console.error('[Address Created] Error:', error);
+    }
+  }
+
+  /**
+   * 处理代币暂停事件（充值或提现暂停）
+   * ⚠️ 重要：需要通知用户和管理员
+   */
+  private async handleTokenSuspended(data: any, type: 'deposit' | 'withdraw'): Promise<void> {
+    try {
+      const { token_id, chain_id, reason } = data;
+      const action = type === 'deposit' ? '充值' : '提现';
+      
+      console.warn(`⚠️ [Token Suspended] ${action}已暂停: ${token_id} (${chain_id})`);
+      console.warn(`   原因: ${reason || '未知'}`);
+      
+      // TODO: 发送警报通知
+      // 1. 记录到数据库
+      // 2. 发送邮件/短信通知管理员
+      // 3. 前端显示暂停提示
+      
+      await this.db.insert(schema.transactionLogs).values({
+        userId: 'system',
+        transactionId: `suspended_${token_id}_${Date.now()}`,
+        type: 'system_alert',
+        status: 'warning',
+        metadata: JSON.stringify({
+          event: `token.suspended.${type}`,
+          token_id,
+          chain_id,
+          reason,
+          timestamp: Date.now()
+        }),
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      });
+    } catch (error) {
+      console.error('[Token Suspended] Error:', error);
     }
   }
 }

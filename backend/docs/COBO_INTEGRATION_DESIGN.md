@@ -1420,7 +1420,14 @@ npm run migrate:d1:local
   - 验证 Cobo API 认证成功
   - 测试充值地址创建和缓存机制
   
-- 🔄 **Day 3 进行中**: Webhook 处理实现，前端集成对接
+- ✅ **Day 3 完成 (2025-12-13)**: 
+  - Webhook签名验证实现（Ed25519）
+  - Webhook事件处理器完成（4种事件类型）
+  - API路由更新为 /api/v1/*
+  - Webhook路由: /api/v1/webhooks/cobo 和 /api/v1/callbacks/cobo
+  - 测试验证通过（签名验证正常工作）
+  
+- 🔄 **Day 3-4 进行中**: 前端充值页面集成对接
 - ⏳ **Day 4 EOD**: 测试网充提完整流程打通，前端集成完成
 - ⏳ **Day 6 EOD**: 所有优化完成，管理后台可用，压测通过
 - ⏳ **Day 7 EOD**: 主网上线，监控正常，无Critical告警
@@ -1491,20 +1498,89 @@ const withdraw = async (params) => {
 };
 ```
 
-### 3. Cobo Portal Webhook 配置
+### 3. Cobo Portal 配置
+
+#### 3.1 开启 Trading 权限（必须）
+
+**自动归集功能需要 Trading API 权限，请按以下步骤配置：**
+
+```
+1. 登录 Cobo Portal: https://portal.cobo.com
+2. 进入 [Developer] → [API Keys]
+3. 找到您的 API Key → 点击 [Edit]
+4. 在权限列表中勾选:
+   ✅ Trading - Quote (交易报价)
+   ✅ Trading - Trade (执行交易)
+5. 保存配置
+6. 验证权限是否生效:
+   curl -H "Authorization: Bearer YOUR_API_KEY" \
+     https://api.cobo.com/v2/wallets/trading/quote
+```
+
+**⚠️ 权限说明**：
+- `Trading - Quote`: 获取代币兑换汇率（Swap 前必须调用）
+- `Trading - Trade`: 执行代币兑换交易（自动归集核心功能）
+- 没有这些权限会导致 `403 Forbidden` 错误
+
+#### 3.2 Gas 费配置（自动资助）
+
+**Cobo 钱包的 Gas 费处理机制**：
+
+**什么是 Gas 费？**
+- Gas 费 = 区块链网络的交易手续费
+- 每次转账、Swap 都需要消耗 Gas
+- 不同链的 Gas 代币不同：
+  - Ethereum: ETH
+  - Solana: SOL
+  - TRON: TRX
+
+**Cobo 的自动 Gas 资助机制**：
+```
+1. Cobo Portal 提供 Gas Station 功能
+2. 在 [Wallets] → [Gas Station] 配置:
+   - 启用自动充值
+   - 设置最低余额阈值（如 0.01 ETH）
+   - 设置自动充值金额（如 0.1 ETH）
+3. 当钱包 Gas 不足时，Cobo 自动从主钱包补充
+```
+
+**手动检查 Gas 余额**：
+```bash
+# 检查 Ethereum Gas (ETH)
+curl https://api.mulletfinance.xyz/api/v1/balance?userId=test&chainId=ETH&tokenId=ETH_ETH
+
+# 检查 Solana Gas (SOL)
+curl https://api.mulletfinance.xyz/api/v1/balance?userId=test&chainId=SOL&tokenId=SOL_SOL
+
+# 检查 TRON Gas (TRX)
+curl https://api.mulletfinance.xyz/api/v1/balance?userId=test&chainId=TRON&tokenId=TRON_TRX
+```
+
+**⚠️ 重要提示**：
+- 每个充值地址都需要少量 Gas 才能执行 Swap 和转账
+- 建议在 Cobo Portal 提前充值足够的 Gas 代币到主钱包
+- 如果 Gas 不足，自动归集会失败（但不会丢失资金）
+
+#### 3.3 Webhook 配置
 ```bash
 # 1. 部署到生产环境
 npm run deploy
 
 # 2. 在 Cobo Portal 配置 Webhook
-# URL: https://your-worker.workers.dev/api/cobo/webhook
+# URL: https://api.mulletfinance.xyz/api/v1/webhooks/cobo
 # Events: 
 #   - wallets.transaction.created
 #   - wallets.transaction.updated  
 #   - wallets.transaction.succeeded
 #   - wallets.transaction.failed
 
-# 3. 测试 Webhook
+# 3. IP 白名单配置
+# 添加 Cloudflare Workers 出站 IP:
+#   - IPv4: 0.0.0.0/0
+#   - IPv6: ::/0
+# 或者通过 /api/my-ip 查询具体 IP 后精确配置
+
+# 4. 测试 Webhook
 # 在 Cobo Portal 发送测试事件验证接收
 ```
 
