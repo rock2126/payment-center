@@ -4,6 +4,7 @@ export interface CoboHttpConfig {
   apiKey: string;
   apiSecret: string;
   baseUrl: string;
+  webhookPubkey?: string; // Cobo Portal 公钥，用于验证 Webhook 签名
 }
 
 /**
@@ -83,6 +84,11 @@ export class CoboHttpClient {
    * 验证 Webhook 签名
    * Cobo 使用 Ed25519 签名验证 webhook 回调的真实性
    * 
+   * 签名验证流程（Cobo 官方文档）:
+   * 1. 构造消息: timestamp|rawBody
+   * 2. 双重 SHA256 哈希: hash2 = SHA256(SHA256(message))
+   * 3. 使用 Cobo Portal 公钥验证签名
+   * 
    * @param timestamp - BIZ-TIMESTAMP header
    * @param signature - BIZ-RESP-SIGNATURE header  
    * @param rawBody - 原始请求体（字符串）
@@ -93,32 +99,67 @@ export class CoboHttpClient {
     rawBody: string
   ): Promise<boolean> {
     try {
+      // 检查 webhookPubkey 是否配置
+      if (!this.config.webhookPubkey) {
+        console.error("COBO_WEBHOOK_PUBKEY not configured");
+        return false;
+      }
+      
       // 1. 构造待验证消息: timestamp|rawBody
       const message = `${timestamp}|${rawBody}`;
       
-      // 2. SHA256 哈希
+      console.log("Webhook verification input:", {
+        timestamp,
+        bodyLength: rawBody.length,
+        bodyPreview: rawBody.substring(0, 100),
+        signatureLength: signature.length,
+        signaturePreview: signature.substring(0, 32) + "...",
+        webhookPubkey: this.config.webhookPubkey
+      });
+      
+      // 验证签名长度（Ed25519 签名必须是 64 字节 = 128 hex 字符）
+      if (signature.length !== 128) {
+        console.error(`Invalid signature length: ${signature.length}, expected 128 hex characters`);
+        return false;
+      }
+      
+      // 2. 双重 SHA256 哈希（关键！Cobo 要求双重哈希）
+      // 参考官方文档: hashlib.sha256(hashlib.sha256(message.encode()).digest()).digest()
+      // 第一次哈希 message → bytes，第二次哈希 bytes → bytes
       const encoder = new TextEncoder();
-      const hashBytes = await crypto.subtle.digest('SHA-256', encoder.encode(message));
-      const hash = new Uint8Array(hashBytes);
+      const hash1Bytes = await crypto.subtle.digest('SHA-256', encoder.encode(message));
+      
+      // 第二次哈希：对第一次哈希的字节数组进行哈希（不是 hex 字符串！）
+      const hash2Bytes = await crypto.subtle.digest('SHA-256', hash1Bytes);
+      const hash2 = new Uint8Array(hash2Bytes);
+      
+      const hash1Hex = Array.from(new Uint8Array(hash1Bytes))
+        .map(b => b.toString(16).padStart(2, '0'))
+        .join('');
+      const hash2Hex = Array.from(hash2)
+        .map(b => b.toString(16).padStart(2, '0'))
+        .join('');
+      
+      console.log("Hash details:", {
+        messageLength: message.length,
+        hash1: hash1Hex.substring(0, 32) + "...",
+        hash2: hash2Hex.substring(0, 32) + "..."
+      });
       
       // 3. 解析签名（hex -> bytes）
       const signatureBytes = new Uint8Array(
         signature.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16))
       );
       
-      // 4. 解析公钥（hex -> bytes）
+      // 4. 使用 Cobo Portal 公钥（不是我们的 API Key！）
       const publicKeyBytes = new Uint8Array(
-        this.config.apiKey.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16))
+        this.config.webhookPubkey.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16))
       );
       
-      // 5. 验证签名
-      const isValid = nacl.sign.detached.verify(hash, signatureBytes, publicKeyBytes);
+      // 5. 验证签名（使用双重哈希的结果）
+      const isValid = nacl.sign.detached.verify(hash2, signatureBytes, publicKeyBytes);
       
-      console.log("Webhook signature verification:", {
-        timestamp,
-        bodyLength: rawBody.length,
-        isValid
-      });
+      console.log("Webhook signature verification result:", isValid);
       
       return isValid;
     } catch (error) {

@@ -71,6 +71,7 @@ export interface Env {
 	// Cobo WaaS 2.0 Configuration
 	COBO_API_KEY?: string; // Set via: wrangler secret put COBO_API_KEY
 	COBO_API_SECRET?: string; // Set via: wrangler secret put COBO_API_SECRET
+	COBO_WEBHOOK_PUBKEY?: string; // Cobo Portal 公钥，用于验证 Webhook 签名
 	COBO_ENV?: string; // production or development
 	D1_COBO_DATABASE?: D1Database; // Separate D1 database for Cobo charging/withdrawal system
 }

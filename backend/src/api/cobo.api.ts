@@ -18,6 +18,7 @@ export class CoboApiHandler {
   constructor(d1: D1Database, env: {
     COBO_API_KEY?: string;
     COBO_API_SECRET?: string;
+    COBO_WEBHOOK_PUBKEY?: string;
     COBO_ENV?: string;
   }) {
     const baseUrl = env.COBO_ENV === "development" 
@@ -26,9 +27,11 @@ export class CoboApiHandler {
       
     // COBO_API_KEY = 公钥 (在Portal注册的)
     // COBO_API_SECRET = 私钥 (用来签名)
+    // COBO_WEBHOOK_PUBKEY = Cobo Portal 公钥 (验证 Webhook 签名)
     this.httpClient = new CoboHttpClient({
       apiKey: env.COBO_API_KEY || "",
       apiSecret: env.COBO_API_SECRET || "",
+      webhookPubkey: env.COBO_WEBHOOK_PUBKEY || "",
       baseUrl,
     });
     
@@ -260,9 +263,9 @@ export class CoboApiHandler {
    */
   async handleWebhook(request: Request): Promise<Response> {
     try {
-      // 1. 获取签名相关 headers
-      const timestamp = request.headers.get('BIZ-TIMESTAMP');
-      const signature = request.headers.get('BIZ-RESP-SIGNATURE');
+      // 1. 获取签名相关 headers（注意：header 名称是小写！）
+      const timestamp = request.headers.get('biz-timestamp');
+      const signature = request.headers.get('biz-resp-signature');
       
       if (!timestamp || !signature) {
         console.error("Missing webhook signature headers");
