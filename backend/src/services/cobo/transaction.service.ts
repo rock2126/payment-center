@@ -82,7 +82,10 @@ export class TransactionService {
     }
 
     // 3. 创建充值记录
+    const depositId = `dep_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    
     await this.db.insert(schema.deposits).values({
+      depositId,
       userId,
       chainId,
       tokenId,
@@ -251,9 +254,8 @@ export class TransactionService {
         tokenId,
         chainId: "",
         balance: "0",
-        frozen: "0",
-        available: "0",
-        updatedAt: new Date(),
+        frozenBalance: "0",
+        lastUpdated: new Date(),
       };
     }
 
@@ -274,7 +276,7 @@ export class TransactionService {
     const amountBigInt = BigInt(amount);
 
     let newBalance = BigInt(current.balance);
-    let newFrozen = BigInt(current.frozen);
+    let newFrozen = BigInt(current.frozenBalance || "0");
 
     switch (operation) {
       case "add":
@@ -292,8 +294,6 @@ export class TransactionService {
         break;
     }
 
-    const newAvailable = newBalance - newFrozen;
-
     if (current.balance === "0") {
       // 首次余额记录
       await this.db.insert(schema.userBalances).values({
@@ -301,9 +301,8 @@ export class TransactionService {
         chainId,
         tokenId,
         balance: newBalance.toString(),
-        frozen: newFrozen.toString(),
-        available: newAvailable.toString(),
-        updatedAt: new Date(),
+        frozenBalance: newFrozen.toString(),
+        lastUpdated: new Date(),
       });
     } else {
       // 更新余额
@@ -311,9 +310,8 @@ export class TransactionService {
         .update(schema.userBalances)
         .set({
           balance: newBalance.toString(),
-          frozen: newFrozen.toString(),
-          available: newAvailable.toString(),
-          updatedAt: new Date(),
+          frozenBalance: newFrozen.toString(),
+          lastUpdated: new Date(),
         })
         .where(
           and(

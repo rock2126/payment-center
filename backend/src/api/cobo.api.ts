@@ -414,13 +414,14 @@ export class CoboApiHandler {
       }
 
       await this.transactionService.processDeposit({
-        transactionId: transaction_id,
-        walletId: wallet_id,
-        address: depositAddress,
-        amount: depositAmount,
+        txHash: transaction_hash,
+        chainId: chain_id,
         tokenId: token_id,
+        fromAddress: sourceAddress || 'unknown',
+        toAddress: depositAddress,
+        amount: depositAmount,
         confirmations: confirmed_num,
-        status: "succeeded"
+        status: status === 'Completed' ? 'confirmed' : 'pending'
       });
 
       // 🔥 自动归集到 Solana USDC
