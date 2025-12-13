@@ -134,7 +134,7 @@ app.route('/api/solana-wallet', solanaWalletRoutes); // Solana wallet - server-s
 app.route('/webhooks', privyWebhooksRoutes); // Privy webhooks handler (event logging)
 app.route('/api/wallet-sponsor', walletSponsorRoutes); // On-demand wallet sponsorship (gas funding)
 app.route('/api/debridge-monitor', debridgeMonitorRoutes); // DeBridge order monitoring and auto-recharge
-app.route('/api/cobo', createCoboRoutes()); // Cobo WaaS 2.0 charging/withdrawal system
+app.route('/api/v1', createCoboRoutes()); // Cobo WaaS 2.0 charging/withdrawal system
 
 // Mount indexer routes (Durable Object container control)
 app.route('/indexer', createIndexerRoutes());

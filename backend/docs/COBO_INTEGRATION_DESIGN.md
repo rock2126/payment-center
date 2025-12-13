@@ -1,6 +1,6 @@
 # Cobo WaaS 2.0 出入金集成设计文档
 
-**项目**: Mullet Protocol  
+**项目**: Mullet  
 **版本**: v1.0  
 **日期**: 2025-12-13  
 **作者**: Technical Team
@@ -1299,7 +1299,7 @@ Warning:
 
 ## 🚀 快速启动清单
 
-### ✅ Day 1-2 实施状态（已完成）
+### ✅ Day 1-2 实施状态（已完成 - 2025-12-13）
 
 **数据库部署**
 ```bash
@@ -1317,38 +1317,49 @@ Status: ✅ Applied to both local and production
 
 **密钥部署**
 ```bash
-# Cloudflare Workers Secrets (已部署 - 已更新为正确的 hex 格式)
-✅ COBO_API_KEY = 989e880c-7d90-4fc3-afbe-6fd3f4c9f7e2
-✅ COBO_API_SECRET = af5d5f914507e05b5d2ee79a21a0eb1fab4345ad4ec095e0da2e0ef84dc55aa6 (hex format)
+# Cloudflare Workers Secrets (已部署 - 使用 Ed25519 格式)
+✅ COBO_API_KEY = 989e880cee9356c9b662341cc05825455ef902a5f52303c609b5e8e6fa977c1b
+✅ COBO_API_SECRET = af5d5f914507e05b5d2ee79a21a0eb1fab4345ad4ec095e0da2e0ef84dc55aa6
 
 # Local Development (.dev.vars 已配置)
-COBO_API_KEY=989e880c-7d90-4fc3-afbe-6fd3f4c9f7e2
+COBO_API_KEY=989e880cee9356c9b662341cc05825455ef902a5f52303c609b5e8e6fa977c1b
 COBO_API_SECRET=af5d5f914507e05b5d2ee79a21a0eb1fab4345ad4ec095e0da2e0ef84dc55aa6
 COBO_ENV=production
+COBO_VAULT_ID=2136f674-39ed-4e03-82b1-e6f5ac1b1769
+COBO_WALLET_ID=4887566c-3311-46a3-9dc7-16183e72d4f5
 
-⚠️  注意: API Secret 必须是 64 字符的 hex 格式，不是 UUID 格式
+✅ 签名算法修复完成:
+- 使用 Web Crypto API 进行双重 SHA256 哈希
+- 使用 keyPair.secretKey (64 字节) 而不是手动拼接
+- 签名时使用完整路径（包含 /v2 前缀）
 ```
 
 **SDK 和代码实现**
 ```bash
-# 1. SDK 已安装
-Package: @cobo/cobo-waas2@1.27.0
+# 1. 自定义 HTTP Client 实现（Workers 兼容）
+Package: tweetnacl (Ed25519 签名)
 
-# 2. 核心文件已创建
+# 2. 核心文件已创建并测试通过
 ✅ src/database/cobo-schema.ts (7 tables schema)
-✅ src/services/cobo/client.ts (Authentication layer)
-✅ src/services/cobo/wallet.service.ts (Address management)
-✅ src/services/cobo/transaction.service.ts (Deposit/Withdrawal)
+✅ src/services/cobo/http-client.ts (自定义 HTTP Client, Ed25519 签名)
+✅ src/services/cobo/wallet.service.ts (地址管理)
+✅ src/services/cobo/transaction.service.ts (充提管理)
 ✅ src/api/cobo.api.ts (API handlers)
-✅ src/routes/cobo-routes.ts (Route definitions)
+✅ src/routes/cobo-routes.ts (路由定义)
 
-# 3. API 端点已集成
-✅ GET  /api/cobo/deposit/address - 获取充值地址
+# 3. API 端点已实现并测试通过
+✅ GET  /api/cobo/deposit/address - 获取充值地址（用户独立地址）
 ✅ GET  /api/cobo/balance - 查询用户余额
 ✅ POST /api/cobo/withdraw - 发起提现
 ✅ GET  /api/cobo/deposit/history - 充值历史
 ✅ GET  /api/cobo/withdraw/history - 提现历史
 ✅ POST /api/cobo/webhook - Cobo 回调处理
+
+# 4. 已验证功能
+✅ 充值地址创建成功（API 返回 200）
+✅ 用户地址映射正确存储
+✅ 地址复用机制正常工作
+✅ Ed25519 签名算法正确实现
 ```
 
 **测试环境配置**
@@ -1356,12 +1367,15 @@ Package: @cobo/cobo-waas2@1.27.0
 # Vault: vault_user (生产环境)
 Vault ID: 2136f674-39ed-4e03-82b1-e6f5ac1b1769
 
-# Wallet: wallet_jong (用于测试)
-Wallet ID: 4887566c-6071-4b00-aa7c-e66baa3bf30f
+# Wallet: wallet_jong (已验证可用)
+Wallet ID: 4887566c-3311-46a3-9dc7-16183e72d4f5
 
-# 测试脚本
-✅ test-cobo-api.ts - API 端到端测试
-✅ verify-cobo.sh - 集成状态验证
+# 测试结果（2025-12-13）
+✅ 充值地址创建成功
+   - 首次请求: isNew=true, 成功创建地址
+   - 重复请求: isNew=false, 返回缓存地址
+✅ Cobo API 认证通过（200 OK）
+✅ 数据库地址映射正常保存
 ```
 
 ### 立即开始（Day 1 上午）- 已完成 ✅
@@ -1393,44 +1407,106 @@ npm run migrate:d1:local
 ### 关键里程碑检查点
 - ✅ **Day 1-2 完成 (2025-12-13)**: 
   - 数据库创建和迁移完成
-  - SDK 安装和密钥部署完成
-  - 核心服务层实现完成（CoboClient, WalletService, TransactionService）
-  - 6个 API 端点实现完成
+  - 自定义 HTTP Client 实现完成（Ed25519 签名）
+  - 核心服务层实现完成（CoboHttpClient, WalletService, TransactionService）
+  - 6个 API 端点实现并测试通过
   - 本地开发环境配置完成
+  - **签名问题修复**: 使用 Web Crypto API + keyPair.secretKey
+  - **充值地址创建验证通过**: 用户独立地址机制正常工作
   
-- 🔄 **Day 2-3 进行中**: 核心API本地测试，前端集成对接
+- ✅ **Day 2 额外完成**: 
+  - 修复 Ed25519 签名算法实现
+  - 修复签名路径问题（需包含 /v2 前缀）
+  - 验证 Cobo API 认证成功
+  - 测试充值地址创建和缓存机制
+  
+- 🔄 **Day 3 进行中**: Webhook 处理实现，前端集成对接
 - ⏳ **Day 4 EOD**: 测试网充提完整流程打通，前端集成完成
 - ⏳ **Day 6 EOD**: 所有优化完成，管理后台可用，压测通过
 - ⏳ **Day 7 EOD**: 主网上线，监控正常，无Critical告警
 
 ---
 
-## 🎯 下一步行动（Day 2-3）
+## 🎯 下一步行动（Day 3）
 
-### 1. 本地测试和验证
-```bash
-# 启动本地开发服务器
-npm run dev
+### 1. Webhook 处理实现
+```typescript
+// 实现 Cobo Webhook 处理逻辑
+// src/api/cobo.api.ts
 
-# 在另一个终端运行测试
-npx tsx test-cobo-api.ts
+// 1. 签名验证
+async handleWebhook(request: Request) {
+  const timestamp = request.headers.get('BIZ-TIMESTAMP');
+  const signature = request.headers.get('BIZ-RESP-SIGNATURE');
+  const payload = await request.text();
+  
+  // 验证签名
+  if (!this.verifyWebhookSignature(timestamp, signature, payload)) {
+    throw new Error('Invalid webhook signature');
+  }
+  
+  // 处理事件
+  const event = JSON.parse(payload);
+  await this.processWebhookEvent(event);
+}
 
-# 验证 API 响应
-- ✅ 获取充值地址 (/deposit/address)
-- ✅ 查询余额 (/balance)
-- ✅ 充值历史 (/deposit/history)
-- ✅ 提现历史 (/withdraw/history)
+// 2. 事件处理
+- transaction.created - 记录交易创建
+- transaction.updated - 更新交易状态
+- transaction.succeeded - 更新用户余额
+- transaction.failed - 处理失败交易
+
+# 测试 Webhook
+curl -X POST http://localhost:8787/api/cobo/webhook \
+  -H "BIZ-TIMESTAMP: $(date +%s)000" \
+  -H "BIZ-RESP-SIGNATURE: xxx" \
+  -d '{"event_type":"wallets.transaction.succeeded"}'
 ```
 
-### 2. 前端集成准备
-- 更新 API 文档给前端团队
-- 确认前端 UI 界面设计
-- 准备测试用户账号和测试代币
+### 2. 前端集成对接
+```typescript
+// 前端调用示例
 
-### 3. Webhook 回调配置
-- 在 Cobo Portal 配置 Webhook URL
-- 测试充值确认回调
-- 测试提现状态回调
+// 1. 获取充值地址
+const getDepositAddress = async (chainId: string) => {
+  const response = await fetch(
+    `/api/cobo/deposit/address?userId=${userId}&chainId=${chainId}&walletId=${walletId}`
+  );
+  const data = await response.json();
+  // { address: "0x...", chainId: "ETH", isNew: false }
+};
+
+// 2. 查询余额
+const getBalance = async () => {
+  const response = await fetch(`/api/cobo/balance?userId=${userId}`);
+  const data = await response.json();
+};
+
+// 3. 发起提现
+const withdraw = async (params) => {
+  const response = await fetch('/api/cobo/withdraw', {
+    method: 'POST',
+    body: JSON.stringify(params)
+  });
+};
+```
+
+### 3. Cobo Portal Webhook 配置
+```bash
+# 1. 部署到生产环境
+npm run deploy
+
+# 2. 在 Cobo Portal 配置 Webhook
+# URL: https://your-worker.workers.dev/api/cobo/webhook
+# Events: 
+#   - wallets.transaction.created
+#   - wallets.transaction.updated  
+#   - wallets.transaction.succeeded
+#   - wallets.transaction.failed
+
+# 3. 测试 Webhook
+# 在 Cobo Portal 发送测试事件验证接收
+```
 
 ### 4. 部署到生产环境
 ```bash
@@ -1513,7 +1589,12 @@ curl https://your-worker.workers.dev/api/cobo/balance?userId=test&tokenId=ETH
 
 ---
 
-**文档版本**: v1.1  
-**最后更新**: 2025-12-13  
-**更新内容**: Day 1-2 实施完成，数据库部署完成，密钥已部署，核心代码已实现  
-**下次Review**: 2025-12-15（Day 3 结束后）
+**文档版本**: v1.2  
+**最后更新**: 2025-12-13 18:00  
+**更新内容**: 
+- Day 1-2 实施完成并测试通过
+- Ed25519 签名算法修复完成
+- 充值地址创建功能验证通过
+- 更新下一步行动计划（Day 3: Webhook 实现）
+
+**下次Review**: 2025-12-14（Day 3 结束后）

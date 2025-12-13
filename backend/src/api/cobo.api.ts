@@ -7,6 +7,7 @@ import type { D1Database } from "@cloudflare/workers-types";
  * Cobo API 路由处理器
  */
 export class CoboApiHandler {
+  private httpClient: CoboHttpClient;
   private walletService: WalletService;
   private transactionService: TransactionService;
 
@@ -21,14 +22,14 @@ export class CoboApiHandler {
       
     // COBO_API_KEY = 公钥 (在Portal注册的)
     // COBO_API_SECRET = 私钥 (用来签名)
-    const httpClient = new CoboHttpClient({
+    this.httpClient = new CoboHttpClient({
       apiKey: env.COBO_API_KEY || "",
       apiSecret: env.COBO_API_SECRET || "",
       baseUrl,
     });
     
-    this.walletService = new WalletService(httpClient, d1);
-    this.transactionService = new TransactionService(httpClient, d1);
+    this.walletService = new WalletService(this.httpClient, d1);
+    this.transactionService = new TransactionService(this.httpClient, d1);
   }
 
   /**
@@ -249,32 +250,67 @@ export class CoboApiHandler {
   }
 
   /**
-   * POST /api/v1/webhook/cobo
+   * POST /api/cobo/webhook
    * Cobo 回调处理
    */
   async handleWebhook(request: Request): Promise<Response> {
     try {
-      // TODO: 验证签名
-      const body = await request.json();
-      const { type, data } = body;
+      // 1. 获取签名相关 headers
+      const timestamp = request.headers.get('BIZ-TIMESTAMP');
+      const signature = request.headers.get('BIZ-RESP-SIGNATURE');
+      
+      if (!timestamp || !signature) {
+        console.error("Missing webhook signature headers");
+        return new Response(
+          JSON.stringify({ error: "Missing signature headers" }),
+          { status: 401, headers: { "Content-Type": "application/json" } }
+        );
+      }
 
-      console.log("Received webhook:", { type, data });
+      // 2. 获取原始请求体
+      const rawBody = await request.text();
+      
+      // 3. 验证签名
+      const isValid = await this.httpClient.verifyWebhookSignature(
+        timestamp,
+        signature,
+        rawBody
+      );
+      
+      if (!isValid) {
+        console.error("Invalid webhook signature");
+        return new Response(
+          JSON.stringify({ error: "Invalid signature" }),
+          { status: 401, headers: { "Content-Type": "application/json" } }
+        );
+      }
 
-      // 记录到 transaction_logs
-      // await this.logWebhook(type, data);
+      // 4. 解析 webhook 数据
+      const webhookData = JSON.parse(rawBody);
+      const { event_type, data } = webhookData;
 
-      switch (type) {
-        case "transaction.deposit.confirmed":
-          await this.transactionService.processDeposit(data);
+      console.log("Received valid webhook:", { event_type, data });
+
+      // 5. 根据事件类型处理
+      switch (event_type) {
+        case "wallets.transaction.created":
+          await this.handleTransactionCreated(data);
           break;
 
-        case "transaction.withdrawal.success":
-        case "transaction.withdrawal.failed":
-          await this.transactionService.processWithdrawal(data);
+        case "wallets.transaction.updated":
+          await this.handleTransactionUpdated(data);
+          break;
+
+        case "wallets.transaction.succeeded":
+          await this.handleTransactionSucceeded(data);
+          break;
+
+        case "wallets.transaction.failed":
+          await this.handleTransactionFailed(data);
           break;
 
         default:
-          console.warn("Unknown webhook type:", type);
+          console.warn("Unknown webhook event type:", event_type);
       }
 
       return new Response(
@@ -287,6 +323,76 @@ export class CoboApiHandler {
         JSON.stringify({ error: String(error) }),
         { status: 500, headers: { "Content-Type": "application/json" } }
       );
+    }
+  }
+
+  /**
+   * 处理交易创建事件
+   */
+  private async handleTransactionCreated(data: any): Promise<void> {
+    console.log("Transaction created:", data);
+    // TODO: 记录交易创建到 transaction_logs
+  }
+
+  /**
+   * 处理交易更新事件
+   */
+  private async handleTransactionUpdated(data: any): Promise<void> {
+    console.log("Transaction updated:", data);
+    // TODO: 更新交易状态到 transaction_logs
+  }
+
+  /**
+   * 处理交易成功事件（充值确认）
+   */
+  private async handleTransactionSucceeded(data: any): Promise<void> {
+    console.log("Transaction succeeded:", data);
+    
+    const {
+      transaction_id,
+      transaction_type,
+      wallet_id,
+      address,
+      amount,
+      token_id,
+      confirmations
+    } = data;
+
+    // 如果是充值交易
+    if (transaction_type === "deposit") {
+      await this.transactionService.processDeposit({
+        transactionId: transaction_id,
+        walletId: wallet_id,
+        address,
+        amount,
+        tokenId: token_id,
+        confirmations,
+        status: "succeeded"
+      });
+    }
+  }
+
+  /**
+   * 处理交易失败事件
+   */
+  private async handleTransactionFailed(data: any): Promise<void> {
+    console.log("Transaction failed:", data);
+    
+    const {
+      transaction_id,
+      transaction_type,
+      wallet_id,
+      error_message
+    } = data;
+
+    // 如果是提现交易失败
+    if (transaction_type === "withdrawal") {
+      await this.transactionService.processWithdrawal({
+        transactionId: transaction_id,
+        walletId: wallet_id,
+        status: "failed",
+        errorMessage: error_message
+      });
     }
   }
 }

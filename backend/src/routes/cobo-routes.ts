@@ -63,8 +63,19 @@ export function createCoboRoutes() {
     return handler.getWithdrawalHistory(c.req.raw);
   });
 
-  // POST /api/cobo/webhook
-  app.post("/webhook", async (c) => {
+  // POST /api/v1/webhooks/cobo
+  app.post("/webhooks/cobo", async (c) => {
+    const d1 = c.env.D1_COBO_DATABASE;
+    if (!d1) {
+      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+    }
+
+    const handler = new CoboApiHandler(d1, c.env);
+    return handler.handleWebhook(c.req.raw);
+  });
+
+  // POST /api/v1/callbacks/cobo (别名，指向同一处理器)
+  app.post("/callbacks/cobo", async (c) => {
     const d1 = c.env.D1_COBO_DATABASE;
     if (!d1) {
       return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);

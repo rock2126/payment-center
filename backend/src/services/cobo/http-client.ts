@@ -80,6 +80,54 @@ export class CoboHttpClient {
   }
 
   /**
+   * 验证 Webhook 签名
+   * Cobo 使用 Ed25519 签名验证 webhook 回调的真实性
+   * 
+   * @param timestamp - BIZ-TIMESTAMP header
+   * @param signature - BIZ-RESP-SIGNATURE header  
+   * @param rawBody - 原始请求体（字符串）
+   */
+  async verifyWebhookSignature(
+    timestamp: string,
+    signature: string,
+    rawBody: string
+  ): Promise<boolean> {
+    try {
+      // 1. 构造待验证消息: timestamp|rawBody
+      const message = `${timestamp}|${rawBody}`;
+      
+      // 2. SHA256 哈希
+      const encoder = new TextEncoder();
+      const hashBytes = await crypto.subtle.digest('SHA-256', encoder.encode(message));
+      const hash = new Uint8Array(hashBytes);
+      
+      // 3. 解析签名（hex -> bytes）
+      const signatureBytes = new Uint8Array(
+        signature.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16))
+      );
+      
+      // 4. 解析公钥（hex -> bytes）
+      const publicKeyBytes = new Uint8Array(
+        this.config.apiKey.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16))
+      );
+      
+      // 5. 验证签名
+      const isValid = nacl.sign.detached.verify(hash, signatureBytes, publicKeyBytes);
+      
+      console.log("Webhook signature verification:", {
+        timestamp,
+        bodyLength: rawBody.length,
+        isValid
+      });
+      
+      return isValid;
+    } catch (error) {
+      console.error("Webhook signature verification failed:", error);
+      return false;
+    }
+  }
+
+  /**
    * 发送 HTTP 请求
    */
   async request<T>(
