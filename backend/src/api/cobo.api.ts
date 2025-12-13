@@ -377,35 +377,55 @@ export class CoboApiHandler {
    * 处理交易成功事件（充值确认）
    */
   private async handleTransactionSucceeded(data: any): Promise<void> {
-    console.log("Transaction succeeded:", data);
+    console.log("Transaction succeeded:", JSON.stringify(data).substring(0, 500));
     
     const {
       transaction_id,
-      transaction_type,
       wallet_id,
-      address,
-      amount,
+      type: transaction_type,
+      status,
+      source,
+      destination,
+      chain_id,
       token_id,
-      confirmations,
-      source_address,
-      chain_id
+      fee,
+      confirmed_num,
+      transaction_hash
     } = data;
 
+    // 提取充值金额和地址
+    const depositAddress = destination?.address;
+    const depositAmount = destination?.amount;
+    const sourceAddress = source?.address;
+
+    console.log("Transaction details:", JSON.stringify({
+      transaction_type,
+      depositAddress,
+      depositAmount,
+      token_id,
+      chain_id
+    }));
+
     // 如果是充值交易
-    if (transaction_type === "deposit" || data.type === "Deposit") {
+    if (transaction_type === "Deposit") {
+      if (!depositAddress || !depositAmount) {
+        console.error("Missing deposit address or amount:", { depositAddress, depositAmount });
+        return;
+      }
+
       await this.transactionService.processDeposit({
         transactionId: transaction_id,
         walletId: wallet_id,
-        address,
-        amount,
+        address: depositAddress,
+        amount: depositAmount,
         tokenId: token_id,
-        confirmations,
+        confirmations: confirmed_num,
         status: "succeeded"
       });
 
       // 🔥 自动归集到 Solana USDC
       // 所有充值最终都归集到 SOL_USDC（包括 Solana 链上的其他代币）
-      const depositChainId = chain_id || token_id.split('_')[0]; // 从 token_id 提取链 ID
+      const depositChainId = chain_id || token_id?.split('_')[0]; // 从 token_id 提取链 ID
       const isAlreadyTargetToken = token_id === 'SOL_USDC';
       
       if (isAlreadyTargetToken) {
@@ -413,14 +433,14 @@ export class CoboApiHandler {
         return;
       }
       
-      console.log(`[Auto-Consolidation] Deposit: ${amount} ${token_id} from ${depositChainId}`);
+      console.log(`[Auto-Consolidation] Deposit: ${depositAmount} ${token_id} from ${depositChainId}`);
       
       try {
         // 查找用户信息
         const userMapping = await this.db
           .select()
           .from(schema.userDepositAddresses)
-          .where(eq(schema.userDepositAddresses.address, address))
+          .where(eq(schema.userDepositAddresses.address, depositAddress))
           .limit(1);
 
         if (userMapping.length === 0) {
@@ -462,15 +482,15 @@ export class CoboApiHandler {
               walletId: wallet_id,
               sourceTokenId: token_id,
               targetTokenId: 'SOL_USDC',
-              amount: amount,
+              amount: depositAmount,
               userId
             });
             
-            console.log(`[Auto-Consolidation] ✅ Swap completed on Solana: ${amount} ${token_id} → ${swapResult.outputAmount} SOL_USDC`);
+            console.log(`[Auto-Consolidation] ✅ Swap completed on Solana: ${depositAmount} ${token_id} → ${swapResult.outputAmount} SOL_USDC`);
             
             // Swap 后资金已经在 Solana USDC，无需跨链转账
             // 但需要内部转账到用户的 Solana 充值地址（如果不是同一个地址）
-            if (address !== solanaAddress) {
+            if (depositAddress !== solanaAddress) {
               await this.transactionService.withdraw({
                 userId,
                 chainId: 'SOL',
@@ -490,7 +510,7 @@ export class CoboApiHandler {
         
         // 场景2: 其他链的充值（ETH, TRON 等）
         let sourceTokenForTransfer = token_id;
-        let amountForTransfer = amount;
+        let amountForTransfer = depositAmount;
         
         // Step 1: 如果充值的不是 USDC，先在原链上换成 USDC
         if (baseToken !== 'USDC') {
@@ -501,14 +521,14 @@ export class CoboApiHandler {
               walletId: wallet_id,
               sourceTokenId: token_id,
               targetTokenId: `${depositChainId}_USDC`,
-              amount: amount,
+              amount: depositAmount,
               userId
             });
             
             sourceTokenForTransfer = `${depositChainId}_USDC`;
             amountForTransfer = swapResult.outputAmount;
             
-            console.log(`[Auto-Consolidation] ✅ Swap completed: ${amount} ${token_id} → ${amountForTransfer} USDC`);
+            console.log(`[Auto-Consolidation] ✅ Swap completed: ${depositAmount} ${token_id} → ${amountForTransfer} USDC`);
           } catch (swapError) {
             console.error(`[Auto-Consolidation] ❌ Swap failed:`, swapError);
             return;
@@ -527,7 +547,7 @@ export class CoboApiHandler {
           walletId: wallet_id
         });
 
-        console.log(`[Auto-Consolidation] ✅ Complete: ${amount} ${token_id} → ${amountForTransfer} SOL_USDC (${solanaAddress})`);
+        console.log(`[Auto-Consolidation] ✅ Complete: ${depositAmount} ${token_id} → ${amountForTransfer} SOL_USDC (${solanaAddress})`);
         
       } catch (error) {
         console.error(`[Auto-Consolidation] ❌ Failed:`, error);
