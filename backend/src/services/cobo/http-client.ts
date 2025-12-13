@@ -1,0 +1,177 @@
+import * as nacl from "tweetnacl";
+
+export interface CoboHttpConfig {
+  apiKey: string;
+  apiSecret: string;
+  baseUrl: string;
+}
+
+/**
+ * Cobo HTTP Client - 使用 fetch API 直接调用 Cobo REST API
+ * 兼容 Cloudflare Workers 环境
+ */
+export class CoboHttpClient {
+  private config: CoboHttpConfig;
+  private derivedPublicKey: string;
+
+  constructor(config: CoboHttpConfig) {
+    this.config = config;
+    
+    // 从 API Secret (seed) 派生公钥
+    const seed = new Uint8Array(
+      config.apiSecret.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16))
+    );
+    const keyPair = nacl.sign.keyPair.fromSeed(seed);
+    this.derivedPublicKey = Array.from(keyPair.publicKey)
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
+    
+    console.log("CoboHttpClient initialized");
+    console.log("  Configured API_KEY:", config.apiKey);
+    console.log("  Derived public key:", this.derivedPublicKey);
+    console.log("  Keys match:", this.derivedPublicKey === config.apiKey);
+  }
+
+  /**
+   * 生成请求签名（严格按照 Cobo SDK 实现）
+   * 
+   * SDK 实现参考:
+   * 1. strToSign = [method, path, nonce, queryString, body].join('|')
+   * 2. hash2 = SHA256(SHA256(strToSign))
+   * 3. secretKey = keyPair.secretKey (64 bytes, 由 fromSeed 自动生成)
+   * 4. signature = Ed25519.sign(hash2, secretKey)
+   */
+  private async generateSignature(
+    method: string,
+    path: string,
+    nonce: string,
+    queryString: string,
+    body?: any
+  ): Promise<string> {
+    // 1. 构造签名消息 (SDK: [method, path, nonce, queryString, body].join('|'))
+    const bodyStr = body ? JSON.stringify(body) : "";
+    const strToSign = [method.toUpperCase(), path, nonce, queryString, bodyStr].join('|');
+    
+    console.log("strToSign:", strToSign);
+    
+    // 2. 双重 SHA256 哈希 (Web Crypto API)
+    const encoder = new TextEncoder();
+    const hash1Bytes = await crypto.subtle.digest('SHA-256', encoder.encode(strToSign));
+    const hash2Bytes = await crypto.subtle.digest('SHA-256', hash1Bytes);
+    const hash2 = new Uint8Array(hash2Bytes);
+    
+    const hash2Hex = Array.from(hash2).map(b => b.toString(16).padStart(2, '0')).join('');
+    console.log("hash2:", hash2Hex);
+    
+    // 3. 从私钥 seed 派生密钥对
+    const seed = new Uint8Array(
+      this.config.apiSecret.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16))
+    );
+    const keyPair = nacl.sign.keyPair.fromSeed(seed);
+    
+    // 4. 使用 keyPair.secretKey 进行签名 (64 字节, 包含 seed + public key)
+    // 不需要手动拼接！fromSeed() 已经返回了完整的 secretKey
+    const signature = nacl.sign.detached(hash2, keyPair.secretKey);
+    
+    // 5. 转换为 hex 字符串
+    return Array.from(signature)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  /**
+   * 发送 HTTP 请求
+   */
+  async request<T>(
+    method: string,
+    path: string,
+    params?: any,
+    body?: any
+  ): Promise<T> {
+    const nonce = String(Date.now());
+    let queryString = "";
+    let url = `${this.config.baseUrl}${path}`;
+
+    // GET 请求的参数拼接到 URL 和 queryString
+    if (method.toUpperCase() === "GET" && params) {
+      queryString = new URLSearchParams(params).toString();
+      url = `${url}?${queryString}`;
+    }
+
+    // 签名时需要使用完整路径（包含 /v2 前缀）
+    // 从 baseUrl 中提取路径前缀（如 /v2）并与 path 组合
+    const baseUrlPath = new URL(this.config.baseUrl).pathname;
+    const fullPath = baseUrlPath + path;
+    
+    const signature = await this.generateSignature(method, fullPath, nonce, queryString, body);
+
+    const headers: Record<string, string> = {
+      "BIZ-API-KEY": this.derivedPublicKey,  // 使用派生的公钥
+      "BIZ-API-SIGNATURE": signature,
+      "BIZ-API-NONCE": nonce,
+      "Content-Type": "application/json",
+    };
+
+    const options: RequestInit = {
+      method: method.toUpperCase(),
+      headers,
+    };
+
+    if (body && method.toUpperCase() !== "GET") {
+      options.body = JSON.stringify(body);
+    }
+
+    console.log("Cobo HTTP request:", {
+      url,
+      method,
+      headers: {
+        ...headers,
+        "BIZ-API-SIGNATURE": signature.substring(0, 20) + "...",
+      },
+    });
+
+    const response = await fetch(url, options);
+    const responseData = await response.json();
+
+    console.log("Cobo HTTP response:", {
+      status: response.status,
+      data: responseData,
+    });
+
+    if (!response.ok) {
+      throw new Error(
+        `Cobo API error: ${response.status} - ${JSON.stringify(responseData)}`
+      );
+    }
+
+    return responseData as T;
+  }
+
+  /**
+   * GET 请求
+   */
+  async get<T>(path: string, params?: any): Promise<T> {
+    return this.request<T>("GET", path, params);
+  }
+
+  /**
+   * POST 请求
+   */
+  async post<T>(path: string, body?: any): Promise<T> {
+    return this.request<T>("POST", path, undefined, body);
+  }
+
+  /**
+   * PUT 请求
+   */
+  async put<T>(path: string, body?: any): Promise<T> {
+    return this.request<T>("PUT", path, undefined, body);
+  }
+
+  /**
+   * DELETE 请求
+   */
+  async delete<T>(path: string, params?: any): Promise<T> {
+    return this.request<T>("DELETE", path, params);
+  }
+}

@@ -1,0 +1,360 @@
+import { CoboHttpClient } from "./http-client";
+import type { D1Database } from "@cloudflare/workers-types";
+import { eq, and, desc } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import * as schema from "../../database/cobo-schema";
+
+export interface WithdrawParams {
+  userId: string;
+  chainId: string;
+  tokenId: string;
+  amount: string;
+  toAddress: string;
+  walletId: string;
+}
+
+/**
+ * Cobo 交易服务
+ * 负责充值、提现等交易相关操作
+ */
+export class TransactionService {
+  private httpClient: CoboHttpClient;
+  private db: ReturnType<typeof drizzle>;
+
+  constructor(httpClient: CoboHttpClient, d1: D1Database) {
+    this.httpClient = httpClient;
+    this.db = drizzle(d1, { schema });
+  }
+
+  /**
+   * 处理充值回调
+   */
+  async processDeposit(data: {
+    txHash: string;
+    chainId: string;
+    tokenId: string;
+    fromAddress: string;
+    toAddress: string;
+    amount: string;
+    confirmations: number;
+    status: string;
+  }): Promise<void> {
+    const { txHash, chainId, tokenId, toAddress, amount, confirmations, status } = data;
+
+    // 1. 查找用户
+    const userMapping = await this.db
+      .select()
+      .from(schema.userDepositAddresses)
+      .where(eq(schema.userDepositAddresses.address, toAddress))
+      .limit(1);
+
+    if (userMapping.length === 0) {
+      console.error(`Unknown deposit address: ${toAddress}`);
+      return;
+    }
+
+    const userId = userMapping[0].userId;
+
+    // 2. 检查是否已处理
+    const existing = await this.db
+      .select()
+      .from(schema.deposits)
+      .where(eq(schema.deposits.txHash, txHash))
+      .limit(1);
+
+    if (existing.length > 0) {
+      // 更新确认数和状态
+      await this.db
+        .update(schema.deposits)
+        .set({
+          confirmations,
+          status,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.deposits.txHash, txHash));
+
+      // 如果是首次确认成功，更新用户余额
+      if (status === "confirmed" && existing[0].status !== "confirmed") {
+        await this.updateUserBalance(userId, chainId, tokenId, amount, "add");
+      }
+
+      return;
+    }
+
+    // 3. 创建充值记录
+    await this.db.insert(schema.deposits).values({
+      userId,
+      chainId,
+      tokenId,
+      amount,
+      txHash,
+      fromAddress: data.fromAddress,
+      toAddress,
+      status,
+      confirmations,
+      walletId: userMapping[0].walletId,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+
+    // 4. 如果已确认，更新用户余额
+    if (status === "confirmed") {
+      await this.updateUserBalance(userId, chainId, tokenId, amount, "add");
+    }
+  }
+
+  /**
+   * 发起提现
+   */
+  async withdraw(params: WithdrawParams): Promise<{ requestId: string }> {
+    const { userId, chainId, tokenId, amount, toAddress, walletId } = params;
+
+    // 1. 检查余额
+    const balance = await this.getUserBalance(userId, tokenId);
+    if (BigInt(balance.available) < BigInt(amount)) {
+      throw new Error("Insufficient balance");
+    }
+
+    // 2. 调用 Cobo API 发起提现
+    const client = this.coboClient.getClient();
+    const requestId = `WD-${Date.now()}-${userId.substring(0, 8)}`;
+
+    try {
+      const response = await client.transactions.createTransferTransaction({
+        source: {
+          source_type: "Org-Controlled",
+          wallet_id: walletId,
+        },
+        token_id: tokenId,
+        destination: {
+          destination_type: "Address",
+          account_output: {
+            address: toAddress,
+            amount: amount,
+          },
+        },
+        category_names: [],
+        description: `Withdraw ${amount} ${tokenId} to ${toAddress}`,
+        fee: {
+          fee_type: "EVM_EIP_1559",
+          token_id: tokenId,
+          max_fee_amount: "0.001", // TODO: 动态计算
+        },
+      });
+
+      const coboTxId = response.data?.transaction_id || "";
+
+      // 3. 记录提现请求
+      await this.db.insert(schema.withdrawals).values({
+        userId,
+        chainId,
+        tokenId,
+        amount,
+        toAddress,
+        requestId,
+        coboTxId,
+        status: "pending",
+        walletId,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      // 4. 冻结余额
+      await this.updateUserBalance(userId, chainId, tokenId, amount, "freeze");
+
+      return { requestId };
+    } catch (error) {
+      console.error("Failed to create withdrawal:", error);
+      throw new Error(`Withdrawal failed: ${error}`);
+    }
+  }
+
+  /**
+   * 处理提现回调
+   */
+  async processWithdrawal(data: {
+    coboTxId: string;
+    txHash?: string;
+    status: string;
+    failReason?: string;
+  }): Promise<void> {
+    const { coboTxId, txHash, status, failReason } = data;
+
+    // 1. 查找提现记录
+    const withdrawal = await this.db
+      .select()
+      .from(schema.withdrawals)
+      .where(eq(schema.withdrawals.coboTxId, coboTxId))
+      .limit(1);
+
+    if (withdrawal.length === 0) {
+      console.error(`Unknown withdrawal: ${coboTxId}`);
+      return;
+    }
+
+    const record = withdrawal[0];
+
+    // 2. 更新提现状态
+    await this.db
+      .update(schema.withdrawals)
+      .set({
+        status,
+        txHash: txHash || record.txHash,
+        failReason: failReason || record.failReason,
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.withdrawals.coboTxId, coboTxId));
+
+    // 3. 处理余额
+    if (status === "success") {
+      // 扣除冻结余额
+      await this.updateUserBalance(
+        record.userId,
+        record.chainId,
+        record.tokenId,
+        record.amount,
+        "deduct"
+      );
+    } else if (status === "failed") {
+      // 解冻余额
+      await this.updateUserBalance(
+        record.userId,
+        record.chainId,
+        record.tokenId,
+        record.amount,
+        "unfreeze"
+      );
+    }
+  }
+
+  /**
+   * 获取用户余额
+   */
+  async getUserBalance(
+    userId: string,
+    tokenId: string
+  ): Promise<schema.UserBalance> {
+    const result = await this.db
+      .select()
+      .from(schema.userBalances)
+      .where(
+        and(
+          eq(schema.userBalances.userId, userId),
+          eq(schema.userBalances.tokenId, tokenId)
+        )
+      )
+      .limit(1);
+
+    if (result.length === 0) {
+      return {
+        userId,
+        tokenId,
+        chainId: "",
+        balance: "0",
+        frozen: "0",
+        available: "0",
+        updatedAt: new Date(),
+      };
+    }
+
+    return result[0];
+  }
+
+  /**
+   * 更新用户余额
+   */
+  private async updateUserBalance(
+    userId: string,
+    chainId: string,
+    tokenId: string,
+    amount: string,
+    operation: "add" | "freeze" | "deduct" | "unfreeze"
+  ): Promise<void> {
+    const current = await this.getUserBalance(userId, tokenId);
+    const amountBigInt = BigInt(amount);
+
+    let newBalance = BigInt(current.balance);
+    let newFrozen = BigInt(current.frozen);
+
+    switch (operation) {
+      case "add":
+        newBalance += amountBigInt;
+        break;
+      case "freeze":
+        newFrozen += amountBigInt;
+        break;
+      case "deduct":
+        newBalance -= amountBigInt;
+        newFrozen -= amountBigInt;
+        break;
+      case "unfreeze":
+        newFrozen -= amountBigInt;
+        break;
+    }
+
+    const newAvailable = newBalance - newFrozen;
+
+    if (current.balance === "0") {
+      // 首次余额记录
+      await this.db.insert(schema.userBalances).values({
+        userId,
+        chainId,
+        tokenId,
+        balance: newBalance.toString(),
+        frozen: newFrozen.toString(),
+        available: newAvailable.toString(),
+        updatedAt: new Date(),
+      });
+    } else {
+      // 更新余额
+      await this.db
+        .update(schema.userBalances)
+        .set({
+          balance: newBalance.toString(),
+          frozen: newFrozen.toString(),
+          available: newAvailable.toString(),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(schema.userBalances.userId, userId),
+            eq(schema.userBalances.tokenId, tokenId)
+          )
+        );
+    }
+  }
+
+  /**
+   * 获取充值历史
+   */
+  async getDepositHistory(
+    userId: string,
+    limit: number = 20,
+    offset: number = 0
+  ): Promise<schema.Deposit[]> {
+    return this.db
+      .select()
+      .from(schema.deposits)
+      .where(eq(schema.deposits.userId, userId))
+      .orderBy(desc(schema.deposits.createdAt))
+      .limit(limit)
+      .offset(offset);
+  }
+
+  /**
+   * 获取提现历史
+   */
+  async getWithdrawalHistory(
+    userId: string,
+    limit: number = 20,
+    offset: number = 0
+  ): Promise<schema.Withdrawal[]> {
+    return this.db
+      .select()
+      .from(schema.withdrawals)
+      .where(eq(schema.withdrawals.userId, userId))
+      .orderBy(desc(schema.withdrawals.createdAt))
+      .limit(limit)
+      .offset(offset);
+  }
+}

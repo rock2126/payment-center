@@ -32,7 +32,7 @@ account_id = "ec9b597fa02615ca6a0e62b7ff35d0cc"
 # ✅ Scheduled jobs for data synchronization - Multiple cron triggers
 [triggers]
 crons = [
-  "*/1 * * * *",    # Every 1 minute - Cache warming & container heartbeat
+  "*/1 * * * *",    # Every 1 minute - Cache warming & container heartbeat & DeBridge order monitoring
   "0 */4 * * *",    # Every 4 hours - Vault historical data collection
   "0 2 * * 7"       # Every Sunday at 2 AM - Weekly cleanup (0 = Sunday)
 ]
@@ -62,8 +62,8 @@ JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations
-# Solana - Helius RPC
-SOLANA_RPC_URL = "https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3"
+# Solana - Ankr Premium RPC
+SOLANA_RPC_URL = "https://rpc.ankr.com/solana/6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3"
 SOLANA_DEVNET_RPC_URL = "https://devnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3"
 SOLANA_CLUSTER = "mainnet-beta"
 
@@ -75,6 +75,8 @@ BSC_TESTNET_RPC_URL = "https://bsc-testnet.infura.io/v3/402b910bd7e24d2a866ac48a
 PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
 PRIVY_CLIENT_ID = "client-WY6ME6viJ5LPg8qjzwjdh7MzPpZWJfPv1yBeGEmz9o1Qk"
 SESSION_SIGNER_ID = "fdfl30hvw9b8uybjukk3nawh"
+# Privy Webhook Configuration
+PRIVY_WEBHOOK_SIGNING_KEY = "whsec_cMm+DbbY4DiPZxPvORbbOUuVXnvMvogC"
 # Note: PRIVY_APP_SECRET should be set as a secret, not in vars
 # Run: wrangler secret put PRIVY_APP_SECRET
 # Value: 4VfRurX7CwNeHVUx9StRmwnJSgPQCDdU2nrZfbZyoi25JSAJeKAY9PJS1cjGbyNWGK3naAzZHkAGtYWxBtLtPL8Aq
@@ -87,12 +89,9 @@ TRONGRID_API_KEY = "7bcda08c-dc0e-4aec-9645-d153d5ea258d"
 ANKR_API_KEY = "6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3"
 
 # TRON Transaction Sponsorship Configuration
-# These keys should be set as secrets for production:
-# Run: wrangler secret put TRON_SPONSOR_PRIVATE_KEY
-# Run: wrangler secret put TRON_FAUCET_PRIVATE_KEY
-# TRON_SPONSOR_PRIVATE_KEY = "server wallet private key for energy/bandwidth sponsorship"
-# TRON_FAUCET_PRIVATE_KEY = "faucet wallet private key for initial TRX funding"
-TRON_INITIAL_FUNDING = "50"  # Initial TRX amount to fund new wallets
+# Secrets configured via: wrangler secret put TRON_SPONSOR_PRIVATE_KEY
+# Secrets configured via: wrangler secret put TRON_FAUCET_PRIVATE_KEY
+TRON_INITIAL_FUNDING = "40"  # Initial TRX amount to fund new wallets
 
 # TRON Sponsorship Rate Limiting
 MAX_SPONSORED_TX_PER_DAY = "999999"  # Maximum sponsored transactions per user per day (unlimited for testing)
@@ -113,6 +112,13 @@ database_name = "mars-liquid-database"
 database_id = "db7389fb-ea41-46d3-87aa-5d283618d113"
 migrations_dir = "drizzle"
 
+# ✅ Cobo WaaS 2.0 Database (separate charging/withdrawal system)
+[[d1_databases]]
+binding = "D1_COBO_DATABASE"
+database_name = "d1-cobo-database"
+database_id = "92a1d8b6-70d2-4a1b-a0fb-c130295c7498"
+migrations_dir = "drizzle/cobo"
+
 # ✅ KV Namespaces for caching
 [[kv_namespaces]]
 binding = "KV"
@@ -120,10 +126,11 @@ id = "f68574afd1684065b575ca4635be1050"
 preview_id = "df3f475a32684aaf9843e876628171ca"
 
 # ✅ Hyperdrive configuration for Neon PostgreSQL
-[[hyperdrive]]
-binding = "HYPERDRIVE"
-id = "598eb138eef849c9a5682f494f20e753"  # mars-neon-db
-localConnectionString = "postgresql://localhost:5432/postgres"  # Local dev fallback
+# Commented out for local development to avoid connection errors
+# [[hyperdrive]]
+# binding = "HYPERDRIVE"
+# id = "598eb138eef849c9a5682f494f20e753"  # mars-neon-db
+# localConnectionString = "postgresql://postgres:postgres@localhost:5432/postgres"  # Local dev fallback
 
 # ✅ Durable Objects Configuration
 [durable_objects]

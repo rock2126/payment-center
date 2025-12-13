@@ -25,6 +25,7 @@ import solanaWalletRoutes from './routes/solana-wallet';
 import privyWebhooksRoutes from './routes/privy-webhooks';
 import walletSponsorRoutes from './routes/wallet-sponsor';
 import debridgeMonitorRoutes, { checkPendingOrders } from './routes/debridge-monitor';
+import { createCoboRoutes } from './routes/cobo-routes';
 
 export interface Env {
 	D1_DATABASE?: D1Database;
@@ -67,6 +68,11 @@ export interface Env {
 	SOLANA_INITIAL_FUNDING?: string; // Initial SOL amount for new wallets (default: 0.01 SOL)
 	// Privy Webhooks
 	PRIVY_WEBHOOK_SIGNING_KEY?: string; // Set via: wrangler secret put PRIVY_WEBHOOK_SIGNING_KEY
+	// Cobo WaaS 2.0 Configuration
+	COBO_API_KEY?: string; // Set via: wrangler secret put COBO_API_KEY
+	COBO_API_SECRET?: string; // Set via: wrangler secret put COBO_API_SECRET
+	COBO_ENV?: string; // production or development
+	D1_COBO_DATABASE?: D1Database; // Separate D1 database for Cobo charging/withdrawal system
 }
 
 // Export Durable Objects for wrangler
@@ -128,6 +134,7 @@ app.route('/api/solana-wallet', solanaWalletRoutes); // Solana wallet - server-s
 app.route('/webhooks', privyWebhooksRoutes); // Privy webhooks handler (event logging)
 app.route('/api/wallet-sponsor', walletSponsorRoutes); // On-demand wallet sponsorship (gas funding)
 app.route('/api/debridge-monitor', debridgeMonitorRoutes); // DeBridge order monitoring and auto-recharge
+app.route('/api/cobo', createCoboRoutes()); // Cobo WaaS 2.0 charging/withdrawal system
 
 // Mount indexer routes (Durable Object container control)
 app.route('/indexer', createIndexerRoutes());

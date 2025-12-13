@@ -74,6 +74,7 @@
   },
   "dependencies": {
     "@cloudflare/containers": "^0.0.28",
+    "@cobo/cobo-waas2": "^1.27.0",
     "@hono/zod-validator": "^0.7.0",
     "@kamino-finance/farms-sdk": "^3.2.13",
     "@kamino-finance/klend-sdk": "^7.2.3",
