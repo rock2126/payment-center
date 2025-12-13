@@ -295,9 +295,12 @@ export class CoboApiHandler {
 
       // 4. 解析 webhook 数据
       const webhookData = JSON.parse(rawBody);
-      const { event_type, data } = webhookData;
+      const { type: event_type, data } = webhookData;  // Cobo 使用 "type" 不是 "event_type"
 
-      console.log("Received valid webhook:", { event_type, data });
+      console.log("Received valid webhook:", JSON.stringify({ 
+        event_type, 
+        dataKeys: data ? Object.keys(data) : [] 
+      }));
 
       // 5. 根据事件类型处理
       switch (event_type) {
@@ -338,7 +341,7 @@ export class CoboApiHandler {
           break;
 
         default:
-          console.warn("Unknown webhook event type:", event_type);
+          console.log("Unknown webhook event type:", event_type, "Full data:", JSON.stringify(webhookData).substring(0, 200));
       }
 
       return new Response(

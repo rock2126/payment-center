@@ -105,17 +105,17 @@ export class CoboHttpClient {
         return false;
       }
       
-      // 1. 构造待验证消息: timestamp|rawBody
-      const message = `${timestamp}|${rawBody}`;
+      // 1. 构造待验证消息: rawBody|timestamp（注意顺序！）
+      const message = `${rawBody}|${timestamp}`;
       
-      console.log("Webhook verification input:", {
+      console.log("Webhook verification input:", JSON.stringify({
         timestamp,
         bodyLength: rawBody.length,
         bodyPreview: rawBody.substring(0, 100),
         signatureLength: signature.length,
         signaturePreview: signature.substring(0, 32) + "...",
-        webhookPubkey: this.config.webhookPubkey
-      });
+        webhookPubkeyPreview: this.config.webhookPubkey?.substring(0, 32) + "..."
+      }));
       
       // 验证签名长度（Ed25519 签名必须是 64 字节 = 128 hex 字符）
       if (signature.length !== 128) {
@@ -140,11 +140,12 @@ export class CoboHttpClient {
         .map(b => b.toString(16).padStart(2, '0'))
         .join('');
       
-      console.log("Hash details:", {
+      console.log("Hash details:", JSON.stringify({
         messageLength: message.length,
+        messagePreview: message.substring(0, 100),
         hash1: hash1Hex.substring(0, 32) + "...",
         hash2: hash2Hex.substring(0, 32) + "..."
-      });
+      }));
       
       // 3. 解析签名（hex -> bytes）
       const signatureBytes = new Uint8Array(
