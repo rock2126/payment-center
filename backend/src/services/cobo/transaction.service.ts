@@ -134,21 +134,45 @@ export class TransactionService {
   async withdraw(params: WithdrawParams): Promise<{ requestId: string }> {
     const { userId, chainId, tokenId, amount, toAddress, walletId } = params;
 
-    // 1. 检查余额
-    const balance = await this.getUserBalance(userId, tokenId);
-    if (BigInt(balance.available) < BigInt(amount)) {
-      throw new Error("Insufficient balance");
+    // 1. 查询钱包地址（从 cobo_addresses 表）
+    const addressRecord = await this.db.query.coboAddresses.findFirst({
+      where: and(
+        eq(schema.coboAddresses.walletId, walletId),
+        eq(schema.coboAddresses.chainId, chainId)
+      )
+    });
+
+    if (!addressRecord) {
+      throw new Error(`No address found for wallet ${walletId} on chain ${chainId}`);
     }
 
-    // 2. 调用 Cobo API 发起提现
-    const client = this.coboClient.getClient();
+    const sourceAddress = addressRecord.address;
+
+    // 2. 检查余额
+    const balance = await this.getUserBalance(userId, tokenId);
+    // 可用余额 = 总余额 - 冻结余额
+    const availableBalance = BigInt(balance.balance || "0") - BigInt(balance.frozenBalance || "0");
+    const requestedAmount = BigInt(amount);
+    
+    if (availableBalance < requestedAmount) {
+      throw new Error(`Insufficient balance. Available: ${availableBalance.toString()}, Requested: ${requestedAmount.toString()}`);
+    }
+
+    // 3. 调用 Cobo API 发起提现
     const requestId = `WD-${Date.now()}-${userId.substring(0, 8)}`;
 
     try {
-      const response = await client.transactions.createTransferTransaction({
+      // 使用 httpClient 直接调用 Cobo REST API
+      // 注意：路径不需要包含 /v2 前缀，baseUrl 已经包含了
+      const response = await this.httpClient.post<{
+        transaction_id: string;
+        status: string;
+      }>("/transactions/transfer", {
+        request_id: requestId,
         source: {
           source_type: "Org-Controlled",
           wallet_id: walletId,
+          address: sourceAddress,
         },
         token_id: tokenId,
         destination: {
@@ -163,11 +187,13 @@ export class TransactionService {
         fee: {
           fee_type: "EVM_EIP_1559",
           token_id: tokenId,
-          max_fee_amount: "0.001", // TODO: 动态计算
+          gas_limit: "21000",
+          max_fee_per_gas: "30000000000",        // 30 Gwei
+          max_priority_fee_per_gas: "2000000000", // 2 Gwei
         },
       });
 
-      const coboTxId = response.data?.transaction_id || "";
+      const coboTxId = response.transaction_id || requestId;
 
       // 3. 记录提现请求
       await this.db.insert(schema.withdrawals).values({
