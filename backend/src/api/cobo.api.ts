@@ -1177,9 +1177,9 @@ export class CoboApiHandler {
         );
       }
 
-      // 创建钱包
+      // 创建钱包（钱包名称只允许中文、英文字母、数字、下划线）
       const result = await this.walletService.createMpcWallet({
-        name: walletName || `User Wallet - ${userId.slice(0, 8)}`,
+        name: walletName || `User_Wallet_${userId.slice(11, 19).replace(/:/g, '_')}`,
         vaultId: defaultVaultId,
         enableAutoSweep: false,
       });
