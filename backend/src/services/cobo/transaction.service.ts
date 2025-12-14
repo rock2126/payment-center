@@ -183,7 +183,7 @@ export class TransactionService {
     };
 
     // 根据链 ID 构造费用对象
-    const buildFeeObject = (chainId: string, feeTokenId: string): any => {
+    const buildFeeObject = (chainId: string, feeTokenId: string): any | null => {
       switch (chainId) {
         case "SOL":
           // Solana 费用模型 (所有值都使用 SOL 为单位，不是 lamports)
@@ -196,25 +196,35 @@ export class TransactionService {
           };
         
         case "TRON":
-          // Tron 使用 Fixed 费用
+          // Tron 使用 Fixed 费用模型
           return {
             fee_type: "Fixed",
             token_id: feeTokenId,
-            fee_amount: "1000000", // 1 TRX in SUN (1 TRX = 1,000,000 SUN)
           };
 
-        case "ETH":
         case "ARBITRUM_ETH":
         case "BASE_ETH":
-        case "MATIC":
-        case "BSC_BNB":
-          // EVM 链使用 EIP-1559
+          // L2 链不传 fee 参数，让 Cobo 自动计算费用
+          return null;
+
+        case "ETH":
+          // 以太坊主网使用 EIP-1559
           return {
             fee_type: "EVM_EIP_1559",
             token_id: feeTokenId,
             gas_limit: "21000",
             max_fee_per_gas: "30000000000",        // 30 Gwei
             max_priority_fee_per_gas: "2000000000", // 2 Gwei
+          };
+
+        case "MATIC":
+        case "BSC_BNB":
+          // Polygon 和 BSC 使用 EVM_Legacy
+          return {
+            fee_type: "EVM_Legacy",
+            token_id: feeTokenId,
+            gas_limit: "21000",
+            gas_price: "20000000000", // 20 Gwei
           };
 
         default:
@@ -255,7 +265,7 @@ export class TransactionService {
         },
         category_names: [],
         description: `Withdraw ${amount} ${tokenId} to ${toAddress}`,
-        fee: feeObject,
+        ...(feeObject ? { fee: feeObject } : {}),
       });
 
       const coboTxId = response.transaction_id || requestId;
