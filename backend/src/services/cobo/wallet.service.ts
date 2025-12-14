@@ -164,7 +164,7 @@ export class WalletService {
       ARB: "ENCODING_EIP55",      // Arbitrum 使用 EIP55
       BASE: "ENCODING_EIP55",     // Base 使用 EIP55
       MATIC: "ENCODING_EIP55",    // Polygon 使用 EIP55
-      BNB: "ENCODING_EIP55",      // BNB Chain 使用 EIP55
+      BSC: "ENCODING_EIP55",      // BNB Smart Chain 使用 EIP55
       HYPE: "ENCODING_EIP55",     // HyperEVM 使用 EIP55
     };
 

@@ -177,7 +177,7 @@ export class TransactionService {
         ARBITRUM: "ARBITRUM_ETH",
         BASE: "BASE_ETH",
         POLYGON: "MATIC",
-        BNB: "BNB",
+        BSC: "BNB",
       };
       return feeTokenMap[chainId] || chainId;
     };
@@ -207,7 +207,7 @@ export class TransactionService {
         case "ARBITRUM":
         case "BASE":
         case "POLYGON":
-        case "BNB":
+        case "BSC":
           // EVM 链使用 EIP-1559
           return {
             fee_type: "EVM_EIP_1559",
