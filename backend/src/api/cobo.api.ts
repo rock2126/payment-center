@@ -508,115 +508,115 @@ export class CoboApiHandler {
         status: status === 'Completed' ? 'confirmed' : 'pending'
       });
 
-      // 🔥 自动归集到 Solana USDC
-      // 所有充值最终都归集到 SOL_USDC（包括 Solana 链上的其他代币）
-      const depositChainId = chain_id || token_id?.split('_')[0]; // 从 token_id 提取链 ID
+      // 🔥 自动归集到 Solana USDC - 异步处理，不阻塞 webhook 响应
+      const depositChainId = chain_id || token_id?.split('_')[0];
       const isAlreadyTargetToken = token_id === 'SOL_USDC';
       
       if (isAlreadyTargetToken) {
-        console.log(`[Auto-Consolidation] Already SOL_USDC, no action needed`);
+        console.log(`[Auto-Consolidation] Skip: Already SOL_USDC`);
         return;
       }
       
-      console.log(`[Auto-Consolidation] Deposit: ${depositAmount} ${token_id} from ${depositChainId}`);
-      
-      try {
-        // 查找用户信息
-        const userMapping = await this.db
-          .select()
-          .from(schema.userDepositAddresses)
-          .where(eq(schema.userDepositAddresses.address, depositAddress))
-          .limit(1);
+      // 启动异步归集任务，不等待完成
+      console.log(`[Auto-Consolidation] Scheduling: ${depositAmount} ${token_id}`);
+      this.performAutoConsolidation({
+        wallet_id,
+        depositAddress,
+        depositAmount,
+        token_id,
+        depositChainId
+      }).catch(error => {
+        console.error(`[Auto-Consolidation] Background task error:`, error);
+      });
+    }
+  }
 
-        if (userMapping.length === 0) {
-          console.warn(`[Auto-Consolidation] ⚠️ No user mapping found for address ${address}`);
-          return;
-        }
+  /**
+   * 执行自动归集（异步后台任务，不阻塞 webhook 响应）
+   */
+  private async performAutoConsolidation(params: {
+    wallet_id: string;
+    depositAddress: string;
+    depositAmount: string;
+    token_id: string;
+    depositChainId: string;
+  }): Promise<void> {
+    const { wallet_id, depositAddress, depositAmount, token_id, depositChainId } = params;
+    
+    console.log(`[Auto-Consolidation] Starting: ${depositAmount} ${token_id} from ${depositChainId}`);
+    
+    try {
+      // 查找用户信息
+      const userMapping = await this.db
+        .select()
+        .from(schema.userDepositAddresses)
+        .where(eq(schema.userDepositAddresses.address, depositAddress))
+        .limit(1);
 
-        const userId = userMapping[0].userId;
-        
-        // 获取用户的 Solana USDC 充值地址
-        const solanaMapping = await this.db
-          .select()
-          .from(schema.userDepositAddresses)
-          .where(
-            and(
-              eq(schema.userDepositAddresses.userId, userId),
-              eq(schema.userDepositAddresses.chainId, 'SOL')
-            )
-          )
-          .limit(1);
-
-        if (solanaMapping.length === 0) {
-          console.warn(`[Auto-Consolidation] ⚠️ No Solana address found for user ${userId}`);
-          return;
-        }
-
-        const solanaAddress = solanaMapping[0].address;
-        
-        // 提取基础代币名称
-        const baseToken = token_id.includes('_') ? token_id.split('_')[1] : token_id;
-        const isSolanaChain = depositChainId === 'SOL' || depositChainId === 'Solana';
-        
-        // 场景1: Solana 链上的非 USDC 代币（如 SOL_USDT, SOL_SOL）
-        if (isSolanaChain && baseToken !== 'USDC') {
-          console.log(`[Auto-Consolidation] Solana chain deposit - Swapping ${token_id} → SOL_USDC`);
-          
-          try {
-            const swapResult = await this.swapToken({
-              walletId: wallet_id,
-              sourceTokenId: token_id,
-              targetTokenId: 'SOL_USDC',
-              amount: depositAmount,
-              userId
-            });
-            
-            console.log(`[Auto-Consolidation] ✅ Swap completed on Solana: ${depositAmount} ${token_id} → ${swapResult.outputAmount} SOL_USDC`);
-            
-            // Swap 后资金已经在 Solana USDC，无需跨链转账
-            // 但需要内部转账到用户的 Solana 充值地址（如果不是同一个地址）
-            if (depositAddress !== solanaAddress) {
-              await this.transactionService.withdraw({
-                userId,
-                chainId: 'SOL',
-                tokenId: 'SOL_USDC',
-                amount: swapResult.outputAmount,
-                toAddress: solanaAddress,
-                walletId: wallet_id
-              });
-              console.log(`[Auto-Consolidation] ✅ Transferred to user's Solana address: ${solanaAddress}`);
-            }
-          } catch (swapError) {
-            console.error(`[Auto-Consolidation] ❌ Solana swap failed:`, swapError);
-            return;
-          }
-          return;
-        }
-        
-        // 场景2: 其他链的充值（ETH, TRON 等）
-        // 使用 Cobo 原生 Bridge 功能直接跨链转账到 SOL_USDC
-        console.log(`[Auto-Consolidation] Cross-chain Bridge: ${token_id} → SOL_USDC (Cobo native bridge)`);
-        
-        try {
-          const bridgeResult = await this.swapToken({
-            walletId: wallet_id,
-            sourceTokenId: token_id,
-            targetTokenId: 'SOL_USDC',
-            amount: depositAmount,
-            userId,
-            receiverAddress: solanaAddress // Bridge 需要目标地址
-          });
-          
-          console.log(`[Auto-Consolidation] ✅ Bridge completed: ${depositAmount} ${token_id} → ${bridgeResult.outputAmount} SOL_USDC (${solanaAddress})`);
-        } catch (bridgeError) {
-          console.error(`[Auto-Consolidation] ❌ Bridge failed:`, bridgeError);
-          return;
-        }
-        
-      } catch (error) {
-        console.error(`[Auto-Consolidation] ❌ Failed:`, error);
-        // 不阻断主流程，只记录错误
+      if (userMapping.length === 0) {
+        console.warn(`[Auto-Consolidation] ⚠️ No user mapping found for address ${depositAddress}`);
+        return;
       }
+
+      const userId = userMapping[0].userId;
+      
+      // 获取用户的 Solana USDC 充值地址
+      const solanaMapping = await this.db
+        .select()
+        .from(schema.userDepositAddresses)
+        .where(
+          and(
+            eq(schema.userDepositAddresses.userId, userId),
+            eq(schema.userDepositAddresses.chainId, 'SOL')
+          )
+        )
+        .limit(1);
+
+      if (solanaMapping.length === 0) {
+        console.warn(`[Auto-Consolidation] ⚠️ No Solana address found for user ${userId}`);
+        return;
+      }
+
+      const solanaAddress = solanaMapping[0].address;
+      
+      // 提取基础代币名称
+      const baseToken = token_id.includes('_') ? token_id.split('_')[1] : token_id;
+      const isSolanaChain = depositChainId === 'SOL' || depositChainId === 'Solana';
+      
+      // 场景1: Solana 链上的非 USDC 代币（如 SOL_USDT, SOL_SOL）
+      if (isSolanaChain && baseToken !== 'USDC') {
+        console.log(`[Auto-Consolidation] Solana chain - Swapping ${token_id} → SOL_USDC`);
+        
+        const swapResult = await this.swapToken({
+          walletId: wallet_id,
+          sourceTokenId: token_id,
+          targetTokenId: 'SOL_USDC',
+          amount: depositAmount,
+          userId
+        });
+        
+        console.log(`[Auto-Consolidation] ✅ Swap completed: ${depositAmount} ${token_id} → ${swapResult.outputAmount} SOL_USDC`);
+        return;
+      }
+      
+      // 场景2: 其他链的充值（ETH, TRON 等）
+      // 使用 Cobo 原生 Bridge 功能直接跨链转账到用户的 Solana 地址
+      console.log(`[Auto-Consolidation] Cross-chain Bridge: ${token_id} → SOL_USDC`);
+      
+      const bridgeResult = await this.swapToken({
+        walletId: wallet_id,
+        sourceTokenId: token_id,
+        targetTokenId: 'SOL_USDC',
+        amount: depositAmount,
+        userId,
+        receiverAddress: solanaAddress // Bridge 到用户的 Solana 地址
+      });
+      
+      console.log(`[Auto-Consolidation] ✅ Bridge completed: ${depositAmount} ${token_id} → ${bridgeResult.outputAmount} SOL_USDC (${solanaAddress})`);
+      
+    } catch (error) {
+      console.error(`[Auto-Consolidation] ❌ Failed:`, error);
+      throw error; // 重新抛出错误以便上层 catch 捕获
     }
   }
 
@@ -658,20 +658,27 @@ export class CoboApiHandler {
         inputAmount: quoteResponse.pay_amount,
         outputAmount: quoteResponse.receive_amount,
         fee: quoteResponse.fee_amount,
-        expiresAt: new Date(quoteResponse.quote_expired_timestamp).toISOString()
+        expiresAt: new Date(quoteResponse.quote_expired_timestamp).toISOString(),
+        timeUntilExpiry: `${Math.round((quoteResponse.quote_expired_timestamp - Date.now()) / 1000)}s`
       });
+
+      // 检查 quote 是否已过期
+      if (quoteResponse.quote_expired_timestamp <= Date.now()) {
+        throw new Error(`Quote expired at ${new Date(quoteResponse.quote_expired_timestamp).toISOString()}`);
+      }
 
       // Step 2: 执行兑换/跨链
       const swapBody: any = {
         wallet_id: walletId,
-        quote_id: quoteResponse.quote_id,
-        request_id: `swap_${Date.now()}_${userId}` // 幂等性
+        quote_id: quoteResponse.quote_id
       };
       
       // Bridge 类型需要提供目标地址
       if (receiverAddress) {
         swapBody.receiver_address = receiverAddress;
       }
+      
+      console.log(`[Cobo Swap] Executing swap with body:`, JSON.stringify(swapBody));
       
       const swapResponse = await this.httpClient.post<{
         activity_id: string;
