@@ -1248,5 +1248,69 @@ export class CoboApiHandler {
       );
     }
   }
+
+  /**
+   * GET /api/v1/cobo/chains
+   * 查询 Cobo 支持的所有链
+   */
+  async getChains(request: Request): Promise<Response> {
+    try {
+      const response = await this.httpClient.get<{
+        data: Array<{
+          chain_id: string;
+          symbol: string;
+          chain_identifier: string;
+          icon_url?: string;
+        }>;
+      }>('/wallets/chains', {
+        limit: 500,
+      });
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          chains: response.data,
+          total: response.data.length,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("getChains error:", error);
+      return new Response(
+        JSON.stringify({ error: String(error) }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
+
+  /**
+   * GET /api/v1/cobo/enabled-chains
+   * 查询已启用的链
+   */
+  async getEnabledChains(request: Request): Promise<Response> {
+    try {
+      const response = await this.httpClient.get<{
+        data: Array<{
+          chain_id: string;
+          symbol: string;
+        }>;
+      }>('/wallets/enabled_chains');
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          chains: response.data,
+          total: response.data.length,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("getEnabledChains error:", error);
+      return new Response(
+        JSON.stringify({ error: String(error) }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
 }
 

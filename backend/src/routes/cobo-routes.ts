@@ -205,5 +205,29 @@ export function createCoboRoutes() {
     return handler.testCoboQuote(c.req.raw);
   });
 
+  // ==================== Cobo 链查询 API ====================
+
+  // GET /api/v1/cobo/chains - 查询所有支持的链
+  app.get("/cobo/chains", async (c) => {
+    const d1 = c.env.D1_COBO_DATABASE;
+    if (!d1) {
+      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+    }
+
+    const handler = new CoboApiHandler(d1, c.env);
+    return handler.getChains(c.req.raw);
+  });
+
+  // GET /api/v1/cobo/enabled-chains - 查询已启用的链
+  app.get("/cobo/enabled-chains", async (c) => {
+    const d1 = c.env.D1_COBO_DATABASE;
+    if (!d1) {
+      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+    }
+
+    const handler = new CoboApiHandler(d1, c.env);
+    return handler.getEnabledChains(c.req.raw);
+  });
+
   return app;
 }

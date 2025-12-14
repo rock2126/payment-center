@@ -161,11 +161,11 @@ export class WalletService {
       ETH: "ENCODING_EIP55",
       SOL: "ENCODING_BASE58",
       TRON: "ENCODING_BASE58",
-      ARB: "ENCODING_EIP55",      // Arbitrum 使用 EIP55
-      BASE: "ENCODING_EIP55",     // Base 使用 EIP55
-      MATIC: "ENCODING_EIP55",    // Polygon 使用 EIP55
-      BSC: "ENCODING_EIP55",      // BNB Smart Chain 使用 EIP55
-      HYPE: "ENCODING_EIP55",     // HyperEVM 使用 EIP55
+      ARBITRUM_ETH: "ENCODING_EIP55",      // Arbitrum 使用 EIP55
+      BASE_ETH: "ENCODING_EIP55",          // Base 使用 EIP55
+      MATIC: "ENCODING_EIP55",             // Polygon 使用 EIP55
+      BSC_BNB: "ENCODING_EIP55",           // BNB Smart Chain 使用 EIP55
+      HYPE: "ENCODING_EIP55",              // HyperEVM 使用 EIP55
     };
 
     return encodingMap[chainId] || "ENCODING_EIP55";
