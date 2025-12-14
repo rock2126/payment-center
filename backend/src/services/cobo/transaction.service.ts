@@ -134,19 +134,26 @@ export class TransactionService {
   async withdraw(params: WithdrawParams): Promise<{ requestId: string }> {
     const { userId, chainId, tokenId, amount, toAddress, walletId } = params;
 
-    // 1. 查询钱包地址（从 cobo_addresses 表）
-    const addressRecord = await this.db.query.coboAddresses.findFirst({
-      where: and(
-        eq(schema.coboAddresses.walletId, walletId),
-        eq(schema.coboAddresses.chainId, chainId)
-      )
-    });
+    // 1. 查询钱包地址（从 Cobo API 获取主地址）
+    let sourceAddress: string;
+    try {
+      const addressesResponse = await this.httpClient.get<{
+        data: Array<{ address: string; chain_id: string }>;
+      }>(`/wallets/${walletId}/addresses`, {
+        chain_ids: chainId,
+        limit: 1,
+      });
 
-    if (!addressRecord) {
-      throw new Error(`No address found for wallet ${walletId} on chain ${chainId}`);
+      if (!addressesResponse.data || addressesResponse.data.length === 0) {
+        throw new Error(`No address found for wallet ${walletId} on chain ${chainId}`);
+      }
+
+      sourceAddress = addressesResponse.data[0].address;
+      console.log(`[TransactionService] Retrieved source address from Cobo API: ${sourceAddress}`);
+    } catch (error) {
+      console.error("[TransactionService] Failed to get wallet address from Cobo API:", error);
+      throw new Error(`Failed to get wallet address: ${error instanceof Error ? error.message : String(error)}`);
     }
-
-    const sourceAddress = addressRecord.address;
 
     // 2. 检查余额
     const balance = await this.getUserBalance(userId, tokenId);
@@ -160,6 +167,70 @@ export class TransactionService {
 
     // 3. 调用 Cobo API 发起提现
     const requestId = `WD-${Date.now()}-${userId.substring(0, 8)}`;
+
+    // 获取链的 gas token ID
+    const getFeeTokenId = (chainId: string): string => {
+      const feeTokenMap: Record<string, string> = {
+        ETH: "ETH",
+        SOL: "SOL",
+        TRON: "TRON",
+        ARBITRUM: "ARBITRUM_ETH",
+        BASE: "BASE_ETH",
+        POLYGON: "MATIC",
+        BNB: "BNB",
+      };
+      return feeTokenMap[chainId] || chainId;
+    };
+
+    // 根据链 ID 构造费用对象
+    const buildFeeObject = (chainId: string, feeTokenId: string): any => {
+      switch (chainId) {
+        case "SOL":
+          // Solana 费用模型 (所有值都使用 SOL 为单位，不是 lamports)
+          return {
+            fee_type: "SOL",
+            token_id: feeTokenId,
+            compute_unit_price: "0.000001",    // SOL (1 micro-lamport = 0.000001 SOL)
+            compute_unit_limit: "200000",      // 最大计算单元
+            base_fee: "0.000005",              // SOL (5000 lamports = 0.000005 SOL)
+          };
+        
+        case "TRON":
+          // Tron 使用 Fixed 费用
+          return {
+            fee_type: "Fixed",
+            token_id: feeTokenId,
+            fee_amount: "1000000", // 1 TRX in SUN (1 TRX = 1,000,000 SUN)
+          };
+
+        case "ETH":
+        case "ARBITRUM":
+        case "BASE":
+        case "POLYGON":
+        case "BNB":
+          // EVM 链使用 EIP-1559
+          return {
+            fee_type: "EVM_EIP_1559",
+            token_id: feeTokenId,
+            gas_limit: "21000",
+            max_fee_per_gas: "30000000000",        // 30 Gwei
+            max_priority_fee_per_gas: "2000000000", // 2 Gwei
+          };
+
+        default:
+          // 默认使用 EIP-1559
+          return {
+            fee_type: "EVM_EIP_1559",
+            token_id: feeTokenId,
+            gas_limit: "21000",
+            max_fee_per_gas: "30000000000",
+            max_priority_fee_per_gas: "2000000000",
+          };
+      }
+    };
+
+    const feeTokenId = getFeeTokenId(chainId);
+    const feeObject = buildFeeObject(chainId, feeTokenId);
 
     try {
       // 使用 httpClient 直接调用 Cobo REST API
@@ -184,28 +255,23 @@ export class TransactionService {
         },
         category_names: [],
         description: `Withdraw ${amount} ${tokenId} to ${toAddress}`,
-        fee: {
-          fee_type: "EVM_EIP_1559",
-          token_id: tokenId,
-          gas_limit: "21000",
-          max_fee_per_gas: "30000000000",        // 30 Gwei
-          max_priority_fee_per_gas: "2000000000", // 2 Gwei
-        },
+        fee: feeObject,
       });
 
       const coboTxId = response.transaction_id || requestId;
 
       // 3. 记录提现请求
       await this.db.insert(schema.withdrawals).values({
+        withdrawId: requestId,
+        transactionId: coboTxId,
         userId,
+        walletId,
         chainId,
         tokenId,
-        amount,
+        fromAddress: sourceAddress,
         toAddress,
-        requestId,
-        coboTxId,
+        amount,
         status: "pending",
-        walletId,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
