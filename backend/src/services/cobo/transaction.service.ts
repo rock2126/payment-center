@@ -38,22 +38,44 @@ export class TransactionService {
     amount: string;
     confirmations: number;
     status: string;
+    walletId?: string; // 从 webhook 获取的钱包 ID
   }): Promise<void> {
-    const { txHash, chainId, tokenId, toAddress, amount, confirmations, status } = data;
+    const { txHash, chainId, tokenId, toAddress, amount, confirmations, status, walletId } = data;
 
-    // 1. 查找用户
-    const userMapping = await this.db
-      .select()
-      .from(schema.userDepositAddresses)
-      .where(eq(schema.userDepositAddresses.address, toAddress))
-      .limit(1);
+    let userId: string;
+    let userWalletId: string;
 
-    if (userMapping.length === 0) {
-      console.error(`Unknown deposit address: ${toAddress}`);
-      return;
+    // 1. 优先使用 walletId 查找用户
+    if (walletId) {
+      const walletInfo = await this.db
+        .select()
+        .from(schema.coboWallets)
+        .where(eq(schema.coboWallets.walletId, walletId))
+        .limit(1);
+
+      if (walletInfo.length === 0 || !walletInfo[0].userId) {
+        console.error(`Unknown wallet_id: ${walletId}`);
+        return;
+      }
+
+      userId = walletInfo[0].userId;
+      userWalletId = walletId;
+    } else {
+      // 降级：通过充值地址查找
+      const userMapping = await this.db
+        .select()
+        .from(schema.userDepositAddresses)
+        .where(eq(schema.userDepositAddresses.address, toAddress))
+        .limit(1);
+
+      if (userMapping.length === 0) {
+        console.error(`Unknown deposit address: ${toAddress}`);
+        return;
+      }
+
+      userId = userMapping[0].userId;
+      userWalletId = userMapping[0].walletId;
     }
-
-    const userId = userMapping[0].userId;
 
     // 2. 检查是否已处理
     const existing = await this.db
@@ -95,7 +117,7 @@ export class TransactionService {
       toAddress,
       status,
       confirmations,
-      walletId: userMapping[0].walletId,
+      walletId: userWalletId,
       createdAt: new Date(),
       updatedAt: new Date(),
     });

@@ -505,7 +505,8 @@ export class CoboApiHandler {
         toAddress: depositAddress,
         amount: depositAmount,
         confirmations: confirmed_num,
-        status: status === 'Completed' ? 'confirmed' : 'pending'
+        status: status === 'Completed' ? 'confirmed' : 'pending',
+        walletId: wallet_id // 传递 wallet_id 用于查询用户
       });
 
       // 🔥 自动归集到 Solana USDC - 异步处理，不阻塞 webhook 响应
@@ -544,40 +545,49 @@ export class CoboApiHandler {
     const { wallet_id, depositAddress, depositAmount, token_id, depositChainId } = params;
     
     console.log(`[Auto-Consolidation] Starting: ${depositAmount} ${token_id} from ${depositChainId}`);
+    console.log(`[Auto-Consolidation] Looking up wallet_id: ${wallet_id}`);
     
     try {
-      // 查找用户信息
-      const userMapping = await this.db
+      // 通过 wallet_id 查找用户信息
+      const walletInfo = await this.db
         .select()
-        .from(schema.userDepositAddresses)
-        .where(eq(schema.userDepositAddresses.address, depositAddress))
+        .from(schema.coboWallets)
+        .where(eq(schema.coboWallets.walletId, wallet_id))
         .limit(1);
 
-      if (userMapping.length === 0) {
-        console.warn(`[Auto-Consolidation] ⚠️ No user mapping found for address ${depositAddress}`);
+      console.log(`[Auto-Consolidation] Wallet query result:`, walletInfo);
+
+      if (walletInfo.length === 0) {
+        console.warn(`[Auto-Consolidation] ⚠️ No wallet found for wallet_id ${wallet_id}`);
         return;
       }
-
-      const userId = userMapping[0].userId;
       
-      // 获取用户的 Solana USDC 充值地址
+      console.log(`[Auto-Consolidation] Found wallet, user_id: ${walletInfo[0].userId}`);
+
+      // 获取 Solana USDC 充值地址（从 cobo_addresses 表）
+      console.log(`[Auto-Consolidation] Querying Solana address for wallet_id: ${wallet_id}`);
       const solanaMapping = await this.db
         .select()
-        .from(schema.userDepositAddresses)
+        .from(schema.coboAddresses)
         .where(
           and(
-            eq(schema.userDepositAddresses.userId, userId),
-            eq(schema.userDepositAddresses.chainId, 'SOL')
+            eq(schema.coboAddresses.walletId, wallet_id),
+            eq(schema.coboAddresses.chainId, 'SOL')
           )
         )
         .limit(1);
 
+      console.log(`[Auto-Consolidation] Solana address query result:`, solanaMapping);
+
       if (solanaMapping.length === 0) {
-        console.warn(`[Auto-Consolidation] ⚠️ No Solana address found for user ${userId}`);
+        console.warn(`[Auto-Consolidation] ⚠️ No Solana address found for wallet ${wallet_id}`);
         return;
       }
 
       const solanaAddress = solanaMapping[0].address;
+      const userId = walletInfo[0].userId;
+      
+      console.log(`[Auto-Consolidation] Solana address: ${solanaAddress}, user_id: ${userId}`);
       
       // 提取基础代币名称
       const baseToken = token_id.includes('_') ? token_id.split('_')[1] : token_id;
@@ -1199,6 +1209,122 @@ export class CoboApiHandler {
       console.error("createUserWallet error:", error);
       return new Response(
         JSON.stringify({ error: String(error) }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
+
+  /**
+   * POST /api/v1/test/auto-consolidation
+   * 测试自动归集功能
+   */
+  async testAutoConsolidation(request: Request): Promise<Response> {
+    try {
+      const body = await request.json() as {
+        wallet_id?: string;
+        depositAddress?: string;
+        depositAmount?: string;
+        token_id?: string;
+        depositChainId?: string;
+      };
+
+      const {
+        wallet_id = "f39263e2-da88-4be6-a30c-d23b6325cf09",
+        depositAddress = "G16xFL3HnDSxPY3prX2XA5SsoZW5vRVzn51bthggXwkP",
+        depositAmount = "2",
+        token_id = "SOL_USDT",
+        depositChainId = "SOL"
+      } = body;
+
+      console.log(`[Test] Starting auto-consolidation test with params:`, {
+        wallet_id,
+        depositAddress,
+        depositAmount,
+        token_id,
+        depositChainId
+      });
+
+      // 调用自动归集函数
+      await this.performAutoConsolidation({
+        wallet_id,
+        depositAddress,
+        depositAmount,
+        token_id,
+        depositChainId
+      });
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          message: "Auto-consolidation test completed, check logs for details"
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("[Test] Auto-consolidation test error:", error);
+      return new Response(
+        JSON.stringify({ 
+          success: false,
+          error: String(error),
+          stack: error instanceof Error ? error.stack : undefined
+        }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
+
+  /**
+   * GET /api/v1/test/cobo-quote
+   * 直接测试 Cobo Quote API
+   */
+  async testCoboQuote(request: Request): Promise<Response> {
+    try {
+      const url = new URL(request.url);
+      const wallet_id = url.searchParams.get("wallet_id") || "f39263e2-da88-4be6-a30c-d23b6325cf09";
+      const pay_token_id = url.searchParams.get("pay_token_id") || "SOL_USDT";
+      const receive_token_id = url.searchParams.get("receive_token_id") || "SOL_USDC";
+      const pay_amount = url.searchParams.get("pay_amount") || "2";
+
+      console.log(`[Test Quote] Requesting quote:`, {
+        wallet_id,
+        pay_token_id,
+        receive_token_id,
+        pay_amount
+      });
+
+      const quoteResponse = await this.httpClient.get<{
+        quote_id: string;
+        pay_token_id: string;
+        pay_amount: string;
+        receive_token_id: string;
+        receive_amount: string;
+        fee_token_id: string;
+        fee_amount: string;
+        min_receive_amount?: string;
+        max_pay_amount?: string;
+        quote_expired_timestamp: number;
+      }>(`/swaps/quote?wallet_id=${wallet_id}&pay_token_id=${pay_token_id}&receive_token_id=${receive_token_id}&pay_amount=${pay_amount}`);
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: quoteResponse,
+          analysis: {
+            hasValidAmounts: quoteResponse.pay_amount !== '0' && quoteResponse.receive_amount !== '0',
+            expiresAt: new Date(quoteResponse.quote_expired_timestamp).toISOString(),
+            timeUntilExpiry: `${Math.round((quoteResponse.quote_expired_timestamp - Date.now()) / 1000)}s`
+          }
+        }, null, 2),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("[Test Quote] Error:", error);
+      return new Response(
+        JSON.stringify({ 
+          success: false,
+          error: String(error),
+          stack: error instanceof Error ? error.stack : undefined
+        }, null, 2),
         { status: 500, headers: { "Content-Type": "application/json" } }
       );
     }
