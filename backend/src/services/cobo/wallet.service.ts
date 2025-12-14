@@ -37,14 +37,15 @@ export class WalletService {
     chainId: string,
     walletId: string
   ): Promise<{ address: string; isNew: boolean }> {
-    // 1. 查询是否已存在
+    // 1. 查询是否已存在（必须匹配 walletId）
     const existing = await this.db
       .select()
       .from(schema.userDepositAddresses)
       .where(
         and(
           eq(schema.userDepositAddresses.userId, userId),
-          eq(schema.userDepositAddresses.chainId, chainId)
+          eq(schema.userDepositAddresses.chainId, chainId),
+          eq(schema.userDepositAddresses.walletId, walletId)
         )
       )
       .limit(1);
