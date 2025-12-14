@@ -1167,12 +1167,12 @@ export class CoboApiHandler {
         );
       }
 
-      // 使用默认 Vault ID（需要在环境变量中配置）
+      // 使用默认 Vault ID（从环境变量读取）
       const defaultVaultId = vaultId || process.env.COBO_DEFAULT_VAULT_ID;
       
       if (!defaultVaultId) {
         return new Response(
-          JSON.stringify({ error: "No Vault ID provided and no default Vault configured" }),
+          JSON.stringify({ error: "No Vault ID provided and COBO_DEFAULT_VAULT_ID not configured" }),
           { status: 400, headers: { "Content-Type": "application/json" } }
         );
       }

@@ -96,6 +96,9 @@ TRON_INITIAL_FUNDING = "40"  # Initial TRX amount to fund new wallets
 # TRON Sponsorship Rate Limiting
 MAX_SPONSORED_TX_PER_DAY = "999999"  # Maximum sponsored transactions per user per day (unlimited for testing)
 
+# Cobo WaaS 2.0 Configuration
+COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"  # vault_user
+
 # ⚠️ Sensitive information should use secrets instead of vars
 # Run this command to set secret:
 # wrangler secret put SUBGRAPH_AUTH_TOKEN

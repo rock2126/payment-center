@@ -847,7 +847,7 @@ CREATE INDEX idx_event_type ON transaction_logs(event_type);
 [vars]
 COBO_API_KEY = "989e880cee9356c9b662341cc05825455ef902a5f52303c609b5e8e6fa977c1b"
 NODE_ENV = "production"
-COBO_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"  // vault_user
+COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"  // vault_user
 COBO_WALLET_ID = "4887566c-3311-46a3-9dc7-16183e72d4f5"  // wallet_jong
 
 // Secrets (use: wrangler secret put)
@@ -1036,7 +1036,7 @@ npm install cobo-waas2
 [vars]
 COBO_API_KEY = "989e880cee9356c9b662341cc05825455ef902a5f52303c609b5e8e6fa977c1b"
 COBO_ENV = "production"
-COBO_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"  # vault_user
+COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"  # vault_user
 COBO_WALLET_ID = "4887566c-3311-46a3-9dc7-16183e72d4f5"  # wallet_jong
 
 # 设置Secret
@@ -1325,7 +1325,7 @@ Status: ✅ Applied to both local and production
 COBO_API_KEY=989e880cee9356c9b662341cc05825455ef902a5f52303c609b5e8e6fa977c1b
 COBO_API_SECRET=af5d5f914507e05b5d2ee79a21a0eb1fab4345ad4ec095e0da2e0ef84dc55aa6
 COBO_ENV=production
-COBO_VAULT_ID=2136f674-39ed-4e03-82b1-e6f5ac1b1769
+COBO_DEFAULT_VAULT_ID=2136f674-39ed-4e03-82b1-e6f5ac1b1769
 COBO_WALLET_ID=4887566c-3311-46a3-9dc7-16183e72d4f5
 
 ✅ 签名算法修复完成:
@@ -1389,7 +1389,7 @@ cat >> wrangler.toml << EOF
 [vars]
 COBO_API_KEY = "989e880cee9356c9b662341cc05825455ef902a5f52303c609b5e8e6fa977c1b"
 COBO_ENV = "production"
-COBO_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"
+COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"
 COBO_WALLET_ID = "4887566c-3311-46a3-9dc7-16183e72d4f5"
 EOF
 

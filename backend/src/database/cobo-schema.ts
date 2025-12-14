@@ -7,6 +7,7 @@ import { sql } from "drizzle-orm";
 export const coboWallets = sqliteTable("cobo_wallets", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   walletId: text("wallet_id").notNull().unique(),
+  userId: text("user_id"), // Privy user ID (nullable for backward compatibility)
   vaultId: text("vault_id").notNull(),
   walletName: text("wallet_name").notNull(),
   walletType: text("wallet_type").default("MPC"),
@@ -16,6 +17,7 @@ export const coboWallets = sqliteTable("cobo_wallets", {
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 }, (table) => [
   index("idx_wallet_id").on(table.walletId),
+  index("idx_user_id").on(table.userId),
 ]);
 
 // 表2: Cobo地址表
