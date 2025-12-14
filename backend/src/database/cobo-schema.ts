@@ -24,7 +24,7 @@ export const coboWallets = sqliteTable("cobo_wallets", {
 export const coboAddresses = sqliteTable("cobo_addresses", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   walletId: text("wallet_id").notNull(), // Foreign key to cobo_wallets
-  chainId: text("chain_id").notNull(), // ETH, SOL, TRON
+  chainId: text("chain_id").notNull(), // ETH, SOL, TRON, ARB, BASE, MATIC, BNB, HYPE
   address: text("address").notNull(),
   addressEncoding: text("address_encoding"),
   addressType: text("address_type").default("deposit"), // deposit, withdrawal
@@ -40,7 +40,7 @@ export const coboAddresses = sqliteTable("cobo_addresses", {
 export const userDepositAddresses = sqliteTable("user_deposit_addresses", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   userId: text("user_id").notNull(), // Privy user ID
-  chainId: text("chain_id").notNull(), // ETH, SOL, TRON
+  chainId: text("chain_id").notNull(), // ETH, SOL, TRON, ARB, BASE, MATIC, BNB, HYPE
   address: text("address").notNull(), // 用户专属充值地址
   walletId: text("wallet_id").notNull(), // Foreign key to cobo_wallets
   addressIndex: integer("address_index"), // HD钱包派生索引
