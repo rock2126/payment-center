@@ -1513,9 +1513,79 @@ const withdraw = async (params) => {
    ✅ Trading - Trade (执行交易)
 5. 保存配置
 6. 验证权限是否生效:
-   curl -H "Authorization: Bearer YOUR_API_KEY" \
-     https://api.cobo.com/v2/wallets/trading/quote
+   ```bash
+   # 使用 Cobo CLI 测试
+   cobo version  # 检查 CLI 版本
+   cobo env      # 确认环境为 prod
+   cobo auth     # 确认认证方式为 apikey
+   ```
+
+---
+
+## 创建 MPC 组织控制钱包
+
+### 前置条件
+
+1. **创建 Vault**（在 Cobo Portal 手动创建）
+   - 登录 [Cobo Portal](https://portal.cobo.com)
+   - MPC Wallets → Vaults → Create Vault
+   - 选择 "Organization-Controlled"
+   - 完成 TSS 密钥生成流程
+
+2. **获取 Vault ID**
+   ```javascript
+   const response = await client.wallets.listMpcVaults({
+     vault_type: 'Org-Controlled'
+   });
+   console.log(response.data);
+   ```
+
+### API 调用
+
+**端点**: `POST /v2/wallets`
+
+**请求体**:
+```json
+{
+  "name": "Mullet MPC Wallet",
+  "wallet_type": "MPC",
+  "wallet_subtype": "Org-Controlled",
+  "vault_id": "your-vault-id-from-portal",
+  "enable_auto_sweep": false
+}
 ```
+
+**示例代码**:
+```javascript
+const response = await client.wallets.createWallet({
+  name: "Mullet MPC Wallet",
+  wallet_type: "MPC",
+  wallet_subtype: "Org-Controlled",
+  vault_id: "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+  enable_auto_sweep: false
+});
+
+console.log('Created Wallet ID:', response.data.wallet_id);
+```
+
+### 钱包类型说明
+
+**MPC Wallet Subtypes**:
+- `Org-Controlled`: 组织控制钱包（适合平台充提）
+  - 私钥由组织的 TSS 节点控制
+  - 支持 API 自动化操作
+  - 适合 WaaS 平台使用
+
+- `User-Controlled`: 用户控制钱包（适合去中心化场景）
+  - 私钥分片由用户设备持有
+  - 需要用户授权每笔交易
+  - 适合自托管钱包应用
+
+**我们当前使用**:
+- Wallet ID: `4887566c-3311-46a3-9dc7-16183e72d4f5`
+- Type: MPC
+- Subtype: Org-Controlled
+- 用途: 用户充值地址池
 
 **⚠️ 权限说明**：
 - `Trading - Quote`: 获取代币兑换汇率（Swap 前必须调用）
@@ -1525,16 +1595,6 @@ const withdraw = async (params) => {
 #### 3.2 Gas 费配置（自动资助）
 
 **Cobo 钱包的 Gas 费处理机制**：
-
-**什么是 Gas 费？**
-- Gas 费 = 区块链网络的交易手续费
-- 每次转账、Swap 都需要消耗 Gas
-- 不同链的 Gas 代币不同：
-  - Ethereum: ETH
-  - Solana: SOL
-  - TRON: TRX
-
-**Cobo 的自动 Gas 资助机制**：
 ```
 1. Cobo Portal 提供 Gas Station 功能
 2. 在 [Wallets] → [Gas Station] 配置:

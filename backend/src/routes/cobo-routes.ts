@@ -8,7 +8,9 @@ import type { Env } from "../index";
 export function createCoboRoutes() {
   const app = new Hono<{ Bindings: Env }>();
 
-  // GET /api/cobo/deposit/address
+  // ==================== 充提相关 API ====================
+  
+  // GET /api/v1/deposit/address
   app.get("/deposit/address", async (c) => {
     const d1 = c.env.D1_COBO_DATABASE;
     if (!d1) {
@@ -19,7 +21,7 @@ export function createCoboRoutes() {
     return handler.getDepositAddress(c.req.raw);
   });
 
-  // GET /api/cobo/balance
+  // GET /api/v1/balance
   app.get("/balance", async (c) => {
     const d1 = c.env.D1_COBO_DATABASE;
     if (!d1) {
@@ -30,7 +32,7 @@ export function createCoboRoutes() {
     return handler.getBalance(c.req.raw);
   });
 
-  // POST /api/cobo/withdraw
+  // POST /api/v1/withdraw
   app.post("/withdraw", async (c) => {
     const d1 = c.env.D1_COBO_DATABASE;
     if (!d1) {
@@ -41,7 +43,7 @@ export function createCoboRoutes() {
     return handler.withdraw(c.req.raw);
   });
 
-  // GET /api/cobo/deposit/history
+  // GET /api/v1/deposit/history
   app.get("/deposit/history", async (c) => {
     const d1 = c.env.D1_COBO_DATABASE;
     if (!d1) {
@@ -52,7 +54,7 @@ export function createCoboRoutes() {
     return handler.getDepositHistory(c.req.raw);
   });
 
-  // GET /api/cobo/withdraw/history
+  // GET /api/v1/withdraw/history
   app.get("/withdraw/history", async (c) => {
     const d1 = c.env.D1_COBO_DATABASE;
     if (!d1) {
@@ -63,6 +65,78 @@ export function createCoboRoutes() {
     return handler.getWithdrawalHistory(c.req.raw);
   });
 
+  // ==================== 钱包管理 API ====================
+  
+  // POST /api/v1/wallets/create - 创建 MPC 组织控制钱包
+  app.post("/wallets/create", async (c) => {
+    const d1 = c.env.D1_COBO_DATABASE;
+    if (!d1) {
+      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+    }
+
+    const handler = new CoboApiHandler(d1, c.env);
+    return handler.createWallet(c.req.raw);
+  });
+
+  // GET /api/v1/wallets/list - 列出所有钱包
+  app.get("/wallets/list", async (c) => {
+    const d1 = c.env.D1_COBO_DATABASE;
+    if (!d1) {
+      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+    }
+
+    const handler = new CoboApiHandler(d1, c.env);
+    return handler.listWallets(c.req.raw);
+  });
+
+  // GET /api/v1/wallets/:walletId - 查询钱包详情
+  app.get("/wallets/:walletId", async (c) => {
+    const d1 = c.env.D1_COBO_DATABASE;
+    if (!d1) {
+      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+    }
+
+    const walletId = c.req.param("walletId");
+    const handler = new CoboApiHandler(d1, c.env);
+    return handler.getWallet(c.req.raw, walletId);
+  });
+
+  // POST /api/v1/addresses/create - 为钱包创建新地址
+  app.post("/addresses/create", async (c) => {
+    const d1 = c.env.D1_COBO_DATABASE;
+    if (!d1) {
+      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+    }
+
+    const handler = new CoboApiHandler(d1, c.env);
+    return handler.createAddresses(c.req.raw);
+  });
+
+  // GET /api/v1/transactions - 查询交易列表
+  app.get("/transactions", async (c) => {
+    const d1 = c.env.D1_COBO_DATABASE;
+    if (!d1) {
+      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+    }
+
+    const handler = new CoboApiHandler(d1, c.env);
+    return handler.getTransactions(c.req.raw);
+  });
+
+  // GET /api/v1/transactions/:transactionId - 查询单个交易详情
+  app.get("/transactions/:transactionId", async (c) => {
+    const d1 = c.env.D1_COBO_DATABASE;
+    if (!d1) {
+      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+    }
+
+    const transactionId = c.req.param("transactionId");
+    const handler = new CoboApiHandler(d1, c.env);
+    return handler.getTransactionById(c.req.raw, transactionId);
+  });
+
+  // ==================== Webhook 回调 ====================
+  
   // POST /api/v1/webhooks/cobo
   app.post("/webhooks/cobo", async (c) => {
     const d1 = c.env.D1_COBO_DATABASE;

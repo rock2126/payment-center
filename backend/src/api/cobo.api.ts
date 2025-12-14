@@ -361,16 +361,100 @@ export class CoboApiHandler {
    * 处理交易创建事件
    */
   private async handleTransactionCreated(data: any): Promise<void> {
-    console.log("Transaction created:", data);
-    // TODO: 记录交易创建到 transaction_logs
+    console.log("Transaction created:", JSON.stringify(data).substring(0, 500));
+    
+    const {
+      transaction_id,
+      type: transaction_type,
+      wallet_id,
+      token_id,
+      destination,
+      source
+    } = data;
+
+    try {
+      // 查找用户（通过充值地址或提现地址）
+      const address = destination?.address || source?.address;
+      if (!address) {
+        console.log("No address found in transaction, skipping user lookup");
+        return;
+      }
+
+      const userMapping = await this.db
+        .select()
+        .from(schema.userDepositAddresses)
+        .where(eq(schema.userDepositAddresses.address, address))
+        .limit(1);
+
+      const userId = userMapping.length > 0 ? userMapping[0].userId : 'system';
+
+      // 记录到 transaction_logs
+      await this.db.insert(schema.transactionLogs).values({
+        userId,
+        transactionId: transaction_id,
+        type: transaction_type?.toLowerCase() || 'unknown',
+        status: 'created',
+        metadata: JSON.stringify({
+          walletId: wallet_id,
+          tokenId: token_id,
+          destination: destination?.address,
+          source: source?.address,
+          amount: destination?.amount || source?.amount
+        }),
+        createdAt: new Date()
+      });
+
+      console.log(`✅ Transaction ${transaction_id} created (User: ${userId})`);
+    } catch (error) {
+      console.error('handleTransactionCreated error:', error);
+    }
   }
 
   /**
    * 处理交易更新事件
    */
   private async handleTransactionUpdated(data: any): Promise<void> {
-    console.log("Transaction updated:", data);
-    // TODO: 更新交易状态到 transaction_logs
+    console.log("Transaction updated:", JSON.stringify(data).substring(0, 500));
+    
+    const {
+      transaction_id,
+      status,
+      confirmed_num,
+      transaction_hash
+    } = data;
+
+    try {
+      // 更新 transaction_logs 中的状态
+      const existingLogs = await this.db
+        .select()
+        .from(schema.transactionLogs)
+        .where(eq(schema.transactionLogs.transactionId, transaction_id))
+        .limit(1);
+
+      if (existingLogs.length > 0) {
+        const log = existingLogs[0];
+        const metadata = log.metadata ? JSON.parse(log.metadata) : {};
+        
+        await this.db
+          .update(schema.transactionLogs)
+          .set({
+            status: status?.toLowerCase() || 'pending',
+            metadata: JSON.stringify({
+              ...metadata,
+              confirmedNum: confirmed_num,
+              transactionHash: transaction_hash,
+              lastUpdated: new Date().toISOString()
+            })
+          })
+          .where(eq(schema.transactionLogs.transactionId, transaction_id));
+
+        console.log(`✅ Transaction ${transaction_id} updated: ${status} (${confirmed_num} confirmations)`);
+      } else {
+        console.log(`Transaction ${transaction_id} not found in logs, skipping update`);
+      }
+    } catch (error) {
+      console.error('handleTransactionUpdated error:', error);
+    }
   }
 
   /**
@@ -751,4 +835,240 @@ export class CoboApiHandler {
       console.error('[Token Suspended] Error:', error);
     }
   }
+
+  /**
+   * POST /api/v1/wallets/create
+   * 创建 MPC 组织控制钱包
+   */
+  async createWallet(request: Request): Promise<Response> {
+    try {
+      const body = await request.json();
+      const { name, vaultId, enableAutoSweep } = body;
+
+      if (!name || !vaultId) {
+        return new Response(
+          JSON.stringify({ error: "Missing required parameters: name, vaultId" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      const result = await this.walletService.createMpcWallet({
+        name,
+        vaultId,
+        enableAutoSweep: enableAutoSweep || false,
+      });
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: result,
+        }),
+        { status: 201, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("createWallet error:", error);
+      return new Response(
+        JSON.stringify({ error: String(error) }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
+
+  /**
+   * GET /api/v1/wallets/:walletId
+   * 查询钱包详情
+   */
+  async getWallet(request: Request, walletId: string): Promise<Response> {
+    try {
+      if (!walletId) {
+        return new Response(
+          JSON.stringify({ error: "Missing walletId" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      const result = await this.walletService.getWalletById(walletId);
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: result,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("getWallet error:", error);
+      return new Response(
+        JSON.stringify({ error: String(error) }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
+
+  /**
+   * GET /api/v1/wallets/list
+   * 列出所有钱包
+   */
+  async listWallets(request: Request): Promise<Response> {
+    try {
+      const url = new URL(request.url);
+      const walletType = url.searchParams.get("walletType") || undefined;
+      const walletSubtype = url.searchParams.get("walletSubtype") || undefined;
+      const limit = url.searchParams.get("limit") ? parseInt(url.searchParams.get("limit")!) : undefined;
+      const before = url.searchParams.get("before") || undefined;
+      const after = url.searchParams.get("after") || undefined;
+
+      const result = await this.walletService.listWallets({
+        walletType,
+        walletSubtype,
+        limit,
+        before,
+        after,
+      });
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: result,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("listWallets error:", error);
+      return new Response(
+        JSON.stringify({ error: String(error) }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
+
+  /**
+   * POST /api/v1/addresses/create
+   * 为钱包创建新地址
+   */
+  async createAddresses(request: Request): Promise<Response> {
+    try {
+      const body = await request.json();
+      const { walletId, chainId, count } = body;
+
+      if (!walletId || !chainId) {
+        return new Response(
+          JSON.stringify({ error: "Missing required parameters: walletId, chainId" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      const result = await this.walletService.createWalletAddresses({
+        walletId,
+        chainId,
+        count: count || 1,
+      });
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: result,
+        }),
+        { status: 201, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("createAddresses error:", error);
+      return new Response(
+        JSON.stringify({ error: String(error) }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
+
+  /**
+   * GET /api/v1/transactions
+   * 查询交易列表（支持充值状态跟踪）
+   * 
+   * Query Parameters:
+   * - walletIds: 钱包ID列表（逗号分隔）
+   * - chainIds: 链ID列表（逗号分隔）
+   * - tokenIds: 代币ID列表（逗号分隔）
+   * - types: 交易类型（Deposit, Withdraw）
+   * - statuses: 状态（Confirming, Completed, Failed）
+   * - addresses: 地址列表（逗号分隔）
+   * - transactionHashes: 交易哈希列表（逗号分隔）
+   * - limit: 限制数量（默认20）
+   * - before/after: 分页游标
+   */
+  async getTransactions(request: Request): Promise<Response> {
+    try {
+      const url = new URL(request.url);
+      
+      // 解析查询参数
+      const walletIds = url.searchParams.get("walletIds")?.split(',');
+      const chainIds = url.searchParams.get("chainIds")?.split(',');
+      const tokenIds = url.searchParams.get("tokenIds")?.split(',');
+      const types = url.searchParams.get("types")?.split(',');
+      const statuses = url.searchParams.get("statuses")?.split(',');
+      const addresses = url.searchParams.get("addresses")?.split(',');
+      const transactionHashes = url.searchParams.get("transactionHashes")?.split(',');
+      const limit = url.searchParams.get("limit") ? parseInt(url.searchParams.get("limit")!) : 20;
+      const before = url.searchParams.get("before") || undefined;
+      const after = url.searchParams.get("after") || undefined;
+
+      const result = await this.walletService.listTransactions({
+        walletIds,
+        chainIds,
+        tokenIds,
+        types,
+        statuses,
+        addresses,
+        transactionHashes,
+        limit,
+        before,
+        after,
+      });
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: result,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("getTransactions error:", error);
+      return new Response(
+        JSON.stringify({ error: String(error) }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
+
+  /**
+   * GET /api/v1/transactions/:transactionId
+   * 查询单个交易详情
+   */
+  async getTransactionById(request: Request, transactionId: string): Promise<Response> {
+    try {
+      if (!transactionId) {
+        return new Response(
+          JSON.stringify({ error: "Missing transactionId" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      const result = await this.walletService.getTransactionById(transactionId);
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: result,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("getTransactionById error:", error);
+      return new Response(
+        JSON.stringify({ error: String(error) }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
 }
+

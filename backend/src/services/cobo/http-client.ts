@@ -182,16 +182,29 @@ export class CoboHttpClient {
     let queryString = "";
     let url = `${this.config.baseUrl}${path}`;
 
+    // 从 path 中提取已有的查询参数（如果有）
+    const pathParts = path.split('?');
+    const cleanPath = pathParts[0];
+    const existingQueryString = pathParts[1] || '';
+
     // GET 请求的参数拼接到 URL 和 queryString
-    if (method.toUpperCase() === "GET" && params) {
-      queryString = new URLSearchParams(params).toString();
-      url = `${url}?${queryString}`;
+    if (method.toUpperCase() === "GET") {
+      if (params) {
+        const newQueryString = new URLSearchParams(params).toString();
+        queryString = existingQueryString 
+          ? `${existingQueryString}&${newQueryString}`
+          : newQueryString;
+      } else {
+        queryString = existingQueryString;
+      }
+      
+      url = queryString ? `${this.config.baseUrl}${cleanPath}?${queryString}` : `${this.config.baseUrl}${cleanPath}`;
     }
 
     // 签名时需要使用完整路径（包含 /v2 前缀）
-    // 从 baseUrl 中提取路径前缀（如 /v2）并与 path 组合
+    // 从 baseUrl 中提取路径前缀（如 /v2）并与 cleanPath 组合
     const baseUrlPath = new URL(this.config.baseUrl).pathname;
-    const fullPath = baseUrlPath + path;
+    const fullPath = baseUrlPath + cleanPath;
     
     const signature = await this.generateSignature(method, fullPath, nonce, queryString, body);
 
