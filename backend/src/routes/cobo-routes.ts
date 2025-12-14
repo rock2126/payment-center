@@ -101,6 +101,28 @@ export function createCoboRoutes() {
     return handler.getWallet(c.req.raw, walletId);
   });
 
+  // GET /api/v1/wallet - 根据 userId 查询用户钱包
+  app.get("/wallet", async (c) => {
+    const d1 = c.env.D1_COBO_DATABASE;
+    if (!d1) {
+      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+    }
+
+    const handler = new CoboApiHandler(d1, c.env);
+    return handler.getUserWallet(c.req.raw);
+  });
+
+  // POST /api/v1/wallet/create - 为用户创建钱包
+  app.post("/wallet/create", async (c) => {
+    const d1 = c.env.D1_COBO_DATABASE;
+    if (!d1) {
+      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+    }
+
+    const handler = new CoboApiHandler(d1, c.env);
+    return handler.createUserWallet(c.req.raw);
+  });
+
   // POST /api/v1/addresses/create - 为钱包创建新地址
   app.post("/addresses/create", async (c) => {
     const d1 = c.env.D1_COBO_DATABASE;

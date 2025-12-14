@@ -1070,5 +1070,145 @@ export class CoboApiHandler {
       );
     }
   }
+
+  /**
+   * GET /api/v1/wallet
+   * 查询用户的钱包信息
+   */
+  async getUserWallet(request: Request): Promise<Response> {
+    try {
+      const url = new URL(request.url);
+      const userId = url.searchParams.get("userId");
+
+      if (!userId) {
+        return new Response(
+          JSON.stringify({ error: "Missing userId" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      // 从数据库查询用户的钱包
+      const userWallets = await this.db
+        .select()
+        .from(schema.coboWallets)
+        .where(eq(schema.coboWallets.userId, userId))
+        .limit(1);
+
+      if (userWallets.length === 0) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: { walletId: null, message: "No wallet found for user" }
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      const wallet = userWallets[0];
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            walletId: wallet.walletId,
+            walletName: wallet.walletName,
+            walletType: wallet.walletType,
+            walletSubtype: wallet.walletSubtype,
+            status: wallet.status
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("getUserWallet error:", error);
+      return new Response(
+        JSON.stringify({ error: String(error) }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
+
+  /**
+   * POST /api/v1/wallet/create
+   * 为用户创建新钱包（需要先在 Cobo Portal 手动创建 Vault）
+   */
+  async createUserWallet(request: Request): Promise<Response> {
+    try {
+      const body = await request.json();
+      const { userId, walletName, vaultId } = body;
+
+      if (!userId) {
+        return new Response(
+          JSON.stringify({ error: "Missing userId" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      // 检查用户是否已有钱包
+      const existing = await this.db
+        .select()
+        .from(schema.coboWallets)
+        .where(eq(schema.coboWallets.userId, userId))
+        .limit(1);
+
+      if (existing.length > 0) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: {
+              walletId: existing[0].walletId,
+              walletName: existing[0].walletName,
+              walletType: existing[0].walletType,
+              isNew: false,
+              message: "User already has a wallet"
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      // 使用默认 Vault ID（需要在环境变量中配置）
+      const defaultVaultId = vaultId || process.env.COBO_DEFAULT_VAULT_ID;
+      
+      if (!defaultVaultId) {
+        return new Response(
+          JSON.stringify({ error: "No Vault ID provided and no default Vault configured" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      // 创建钱包
+      const result = await this.walletService.createMpcWallet({
+        name: walletName || `User Wallet - ${userId.slice(0, 8)}`,
+        vaultId: defaultVaultId,
+        enableAutoSweep: false,
+      });
+
+      // 保存用户关联
+      await this.db
+        .update(schema.coboWallets)
+        .set({ userId })
+        .where(eq(schema.coboWallets.walletId, result.wallet_id));
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            walletId: result.wallet_id,
+            walletName: result.name,
+            walletType: "MPC",
+            isNew: true
+          },
+        }),
+        { status: 201, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("createUserWallet error:", error);
+      return new Response(
+        JSON.stringify({ error: String(error) }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
 }
 
