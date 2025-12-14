@@ -370,46 +370,21 @@ export class CoboApiHandler {
     
     const {
       transaction_id,
-      type: transaction_type,
-      wallet_id,
-      token_id,
-      destination,
-      source
+      type: transaction_type
     } = data;
 
     try {
-      // 查找用户（通过充值地址或提现地址）
-      const address = destination?.address || source?.address;
-      if (!address) {
-        console.log("No address found in transaction, skipping user lookup");
-        return;
-      }
-
-      const userMapping = await this.db
-        .select()
-        .from(schema.userDepositAddresses)
-        .where(eq(schema.userDepositAddresses.address, address))
-        .limit(1);
-
-      const userId = userMapping.length > 0 ? userMapping[0].userId : 'system';
-
-      // 记录到 transaction_logs
+      // 记录到 transaction_logs（使用正确的schema字段）
       await this.db.insert(schema.transactionLogs).values({
-        userId,
         transactionId: transaction_id,
-        type: transaction_type?.toLowerCase() || 'unknown',
-        status: 'created',
-        metadata: JSON.stringify({
-          walletId: wallet_id,
-          tokenId: token_id,
-          destination: destination?.address,
-          source: source?.address,
-          amount: destination?.amount || source?.amount
-        }),
-        createdAt: new Date()
+        eventType: 'wallets.transaction.created',
+        eventId: data.event_id || null,
+        payload: JSON.stringify(data),
+        processed: false,
+        createdAt: Date.now()
       });
 
-      console.log(`✅ Transaction ${transaction_id} created (User: ${userId})`);
+      console.log(`✅ Transaction ${transaction_id} created event logged`);
     } catch (error) {
       console.error('handleTransactionCreated error:', error);
     }
@@ -424,12 +399,11 @@ export class CoboApiHandler {
     const {
       transaction_id,
       status,
-      confirmed_num,
-      transaction_hash
+      confirmed_num
     } = data;
 
     try {
-      // 更新 transaction_logs 中的状态
+      // 检查是否已有记录
       const existingLogs = await this.db
         .select()
         .from(schema.transactionLogs)
@@ -437,25 +411,27 @@ export class CoboApiHandler {
         .limit(1);
 
       if (existingLogs.length > 0) {
-        const log = existingLogs[0];
-        const metadata = log.metadata ? JSON.parse(log.metadata) : {};
-        
+        // 更新现有记录
         await this.db
           .update(schema.transactionLogs)
           .set({
-            status: status?.toLowerCase() || 'pending',
-            metadata: JSON.stringify({
-              ...metadata,
-              confirmedNum: confirmed_num,
-              transactionHash: transaction_hash,
-              lastUpdated: new Date().toISOString()
-            })
+            payload: JSON.stringify(data),
+            processed: false
           })
           .where(eq(schema.transactionLogs.transactionId, transaction_id));
 
         console.log(`✅ Transaction ${transaction_id} updated: ${status} (${confirmed_num} confirmations)`);
       } else {
-        console.log(`Transaction ${transaction_id} not found in logs, skipping update`);
+        // 创建新记录（如果之前的created事件丢失）
+        await this.db.insert(schema.transactionLogs).values({
+          transactionId: transaction_id,
+          eventType: 'wallets.transaction.updated',
+          eventId: data.event_id || null,
+          payload: JSON.stringify(data),
+          processed: false,
+          createdAt: Date.now()
+        });
+        console.log(`✅ Transaction ${transaction_id} created from update event`);
       }
     } catch (error) {
       console.error('handleTransactionUpdated error:', error);
