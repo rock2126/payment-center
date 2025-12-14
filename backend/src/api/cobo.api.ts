@@ -594,45 +594,24 @@ export class CoboApiHandler {
         }
         
         // 场景2: 其他链的充值（ETH, TRON 等）
-        let sourceTokenForTransfer = token_id;
-        let amountForTransfer = depositAmount;
+        // 使用 Cobo 原生 Bridge 功能直接跨链转账到 SOL_USDC
+        console.log(`[Auto-Consolidation] Cross-chain Bridge: ${token_id} → SOL_USDC (Cobo native bridge)`);
         
-        // Step 1: 如果充值的不是 USDC，先在原链上换成 USDC
-        if (baseToken !== 'USDC') {
-          console.log(`[Auto-Consolidation] Step 1: Swapping ${token_id} → ${depositChainId}_USDC`);
+        try {
+          const bridgeResult = await this.swapToken({
+            walletId: wallet_id,
+            sourceTokenId: token_id,
+            targetTokenId: 'SOL_USDC',
+            amount: depositAmount,
+            userId,
+            receiverAddress: solanaAddress // Bridge 需要目标地址
+          });
           
-          try {
-            const swapResult = await this.swapToken({
-              walletId: wallet_id,
-              sourceTokenId: token_id,
-              targetTokenId: `${depositChainId}_USDC`,
-              amount: depositAmount,
-              userId
-            });
-            
-            sourceTokenForTransfer = `${depositChainId}_USDC`;
-            amountForTransfer = swapResult.outputAmount;
-            
-            console.log(`[Auto-Consolidation] ✅ Swap completed: ${depositAmount} ${token_id} → ${amountForTransfer} USDC`);
-          } catch (swapError) {
-            console.error(`[Auto-Consolidation] ❌ Swap failed:`, swapError);
-            return;
-          }
+          console.log(`[Auto-Consolidation] ✅ Bridge completed: ${depositAmount} ${token_id} → ${bridgeResult.outputAmount} SOL_USDC (${solanaAddress})`);
+        } catch (bridgeError) {
+          console.error(`[Auto-Consolidation] ❌ Bridge failed:`, bridgeError);
+          return;
         }
-        
-        // Step 2: 将 USDC 转到 Solana（跨链转账）
-        console.log(`[Auto-Consolidation] Step 2: Cross-chain transfer ${sourceTokenForTransfer} → SOL_USDC`);
-        
-        await this.transactionService.withdraw({
-          userId,
-          chainId: 'SOL',
-          tokenId: 'SOL_USDC',
-          amount: amountForTransfer,
-          toAddress: solanaAddress,
-          walletId: wallet_id
-        });
-
-        console.log(`[Auto-Consolidation] ✅ Complete: ${depositAmount} ${token_id} → ${amountForTransfer} SOL_USDC (${solanaAddress})`);
         
       } catch (error) {
         console.error(`[Auto-Consolidation] ❌ Failed:`, error);
@@ -642,8 +621,9 @@ export class CoboApiHandler {
   }
 
   /**
-   * 使用 Cobo Trading API 兑换代币
-   * 参考: https://www.cobo.com/developers/v2/api-references/wallets/trading
+   * 使用 Cobo WaaS 2.0 Swap API 兑换代币
+   * 支持同链兑换 (Exchange) 和跨链转账 (Bridge)
+   * 参考: https://www.cobo.com/developers/v2/api-references/swaps
    */
   private async swapToken(params: {
     walletId: string;
@@ -651,75 +631,81 @@ export class CoboApiHandler {
     targetTokenId: string;
     amount: string;
     userId: string;
+    receiverAddress?: string; // Bridge 跨链时需要
   }): Promise<{ outputAmount: string; txId: string }> {
-    const { walletId, sourceTokenId, targetTokenId, amount, userId } = params;
+    const { walletId, sourceTokenId, targetTokenId, amount, userId, receiverAddress } = params;
     
     console.log(`[Cobo Swap] Swapping ${amount} ${sourceTokenId} → ${targetTokenId}`);
     
     try {
       // Step 1: 获取报价（估算输出金额和费用）
-      const quoteResponse = await this.httpClient.post<{
-        data: {
-          quote_id: string;
-          source_token_amount: string;
-          target_token_amount: string;
-          fee_amount: string;
-          fee_token_id: string;
-          exchange_rate: string;
-          valid_until: number;
-        }
-      }>('/wallets/trading/quote', {
-        wallet_id: walletId,
-        source_token_id: sourceTokenId,
-        target_token_id: targetTokenId,
-        source_amount: amount
-      });
+      // 使用正确的 Cobo WaaS 2.0 Swap API
+      const quoteResponse = await this.httpClient.get<{
+        quote_id: string;
+        pay_token_id: string;
+        pay_amount: string;
+        receive_token_id: string;
+        receive_amount: string;
+        fee_token_id: string;
+        fee_amount: string;
+        min_receive_amount?: string;
+        max_pay_amount?: string;
+        quote_expired_timestamp: number;
+      }>(`/swaps/quote?wallet_id=${walletId}&pay_token_id=${sourceTokenId}&receive_token_id=${targetTokenId}&pay_amount=${amount}`);
 
-      const quote = quoteResponse.data;
       console.log(`[Cobo Swap] Quote received:`, {
-        quoteId: quote.quote_id,
-        inputAmount: quote.source_token_amount,
-        outputAmount: quote.target_token_amount,
-        fee: quote.fee_amount,
-        rate: quote.exchange_rate
+        quoteId: quoteResponse.quote_id,
+        inputAmount: quoteResponse.pay_amount,
+        outputAmount: quoteResponse.receive_amount,
+        fee: quoteResponse.fee_amount,
+        expiresAt: new Date(quoteResponse.quote_expired_timestamp).toISOString()
       });
 
-      // Step 2: 执行交易
-      const tradeResponse = await this.httpClient.post<{
-        data: {
-          trade_id: string;
-          status: string;
-          transaction_ids?: string[];
-        }
-      }>('/wallets/trading/trade', {
-        quote_id: quote.quote_id,
+      // Step 2: 执行兑换/跨链
+      const swapBody: any = {
         wallet_id: walletId,
-        source_token_id: sourceTokenId,
-        target_token_id: targetTokenId,
-        source_amount: amount
-      });
+        quote_id: quoteResponse.quote_id,
+        request_id: `swap_${Date.now()}_${userId}` // 幂等性
+      };
+      
+      // Bridge 类型需要提供目标地址
+      if (receiverAddress) {
+        swapBody.receiver_address = receiverAddress;
+      }
+      
+      const swapResponse = await this.httpClient.post<{
+        activity_id: string;
+        swap_type: 'Bridge' | 'Exchange';
+        status: 'Success' | 'Processing' | 'Failed';
+        pay_token_id: string;
+        pay_amount: string;
+        receive_token_id: string;
+        receive_amount: string;
+        created_timestamp: number;
+      }>('/swaps/swap', swapBody);
 
-      const trade = tradeResponse.data;
-      console.log(`[Cobo Swap] Trade executed:`, {
-        tradeId: trade.trade_id,
-        status: trade.status,
-        txIds: trade.transaction_ids
+      const swap = swapResponse;
+      console.log(`[Cobo Swap] Swap executed:`, {
+        activityId: swap.activity_id,
+        swapType: swap.swap_type,
+        status: swap.status,
+        outputAmount: swap.receive_amount
       });
 
       // Step 3: 记录 Swap 操作到数据库（可选）
       try {
         await this.db.insert(schema.transactionLogs).values({
           userId,
-          transactionId: trade.trade_id,
+          transactionId: swap.activity_id,
           type: 'swap',
-          status: trade.status,
+          status: swap.status.toLowerCase(),
           metadata: JSON.stringify({
             sourceTokenId,
             targetTokenId,
-            sourceAmount: amount,
-            targetAmount: quote.target_token_amount,
-            fee: quote.fee_amount,
-            exchangeRate: quote.exchange_rate
+            sourceAmount: quoteResponse.pay_amount,
+            targetAmount: quoteResponse.receive_amount,
+            fee: quoteResponse.fee_amount,
+            swapType: swap.swap_type
           }),
           createdAt: new Date()
         });
@@ -729,8 +715,8 @@ export class CoboApiHandler {
       }
 
       return {
-        outputAmount: quote.target_token_amount,
-        txId: trade.trade_id
+        outputAmount: quoteResponse.receive_amount,
+        txId: swap.activity_id
       };
       
     } catch (error: any) {

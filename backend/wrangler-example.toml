@@ -145,7 +145,7 @@ bindings = [
 # Note: Migrations removed - Durable Objects already exist in production
 # [[migrations]]
 #  tag = "v1"
-#  new_sqlite_classes = ["D1Agent"]
+#  new_classes = ["D1Agent"]
 
 # [[migrations]]
 #  tag = "v2"
