@@ -130,7 +130,7 @@ export const withdrawals = sqliteTable("withdrawals", {
 // 表7: 交易日志表
 export const transactionLogs = sqliteTable("transaction_logs", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  transactionId: text("transaction_id").notNull(), // Cobo transaction ID
+  transactionId: text("transaction_id").notNull().unique(), // Cobo transaction ID
   eventType: text("event_type").notNull(), // webhook event type
   eventId: text("event_id"), // Cobo event ID
   payload: text("payload").notNull(), // JSON payload

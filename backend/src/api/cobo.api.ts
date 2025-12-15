@@ -516,7 +516,14 @@ export class CoboApiHandler {
         eventId: data.event_id || null,
         payload: JSON.stringify(data),
         processed: false,
-        createdAt: Date.now()
+        createdAt: new Date()
+      }).onConflictDoUpdate({
+        target: schema.transactionLogs.transactionId,
+        set: {
+          eventType: 'wallets.transaction.created',
+          payload: JSON.stringify(data),
+          processed: false
+        }
       });
 
       console.log(`✅ Transaction ${transaction_id} created event logged`);
@@ -564,8 +571,8 @@ export class CoboApiHandler {
           eventId: data.event_id || null,
           payload: JSON.stringify(data),
           processed: false,
-          createdAt: Date.now()
-        });
+          createdAt: new Date()
+        }).onConflictDoNothing();
         console.log(`✅ Transaction ${transaction_id} created from update event`);
       }
     } catch (error) {
@@ -754,17 +761,21 @@ export class CoboApiHandler {
       // 记录到 transaction_logs 表
       await this.db.insert(schema.transactionLogs).values({
         transactionId: transferResponse.transaction_id,
-        userId: userId,
-        transactionType: 'auto_consolidation',
-        status: 'pending',
-        tokenId: token_id,
-        chainId: depositChainId,
-        amount: depositAmount,
-        fromAddress: depositAddress,
-        toAddress: solanaAddress,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      });
+        eventType: 'auto_consolidation',
+        eventId: null,
+        payload: JSON.stringify({
+          type: 'auto_consolidation',
+          status: 'pending',
+          userId,
+          tokenId: token_id,
+          chainId: depositChainId,
+          amount: depositAmount,
+          fromAddress: depositAddress,
+          toAddress: solanaAddress
+        }),
+        processed: false,
+        createdAt: new Date()
+      }).onConflictDoNothing();
       
     } catch (error) {
       console.error(`[Auto-Consolidation] ❌ Failed:`, error);
@@ -850,19 +861,19 @@ export class CoboApiHandler {
       // 3. 前端显示暂停提示
       
       await this.db.insert(schema.transactionLogs).values({
-        userId: 'system',
         transactionId: `suspended_${token_id}_${Date.now()}`,
-        type: 'system_alert',
-        status: 'warning',
-        metadata: JSON.stringify({
-          event: `token.suspended.${type}`,
+        eventType: `token.suspended.${type}`,
+        eventId: null,
+        payload: JSON.stringify({
+          type: 'system_alert',
+          status: 'warning',
           token_id,
           chain_id,
           reason,
           timestamp: Date.now()
         }),
-        createdAt: Date.now(),
-        updatedAt: Date.now()
+        processed: false,
+        createdAt: new Date()
       });
     } catch (error) {
       console.error('[Token Suspended] Error:', error);
