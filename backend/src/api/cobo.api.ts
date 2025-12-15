@@ -363,6 +363,141 @@ export class CoboApiHandler {
   }
 
   /**
+   * POST /api/v1/callbacks/cobo
+   * Cobo 交易回调处理 - 直接交易格式
+   * 
+   * 格式:
+   * {
+   *   "transaction_id": "xxx",
+   *   "type": "Deposit" | "Withdrawal",
+   *   "status": "PendingAuthorization" | "Completed" | "Failed" | ...,
+   *   ...
+   * }
+   */
+  async handleCallback(request: Request): Promise<Response> {
+    try {
+      // 1. 获取签名相关 headers
+      const timestamp = request.headers.get('biz-timestamp');
+      const signature = request.headers.get('biz-resp-signature');
+      
+      if (!timestamp || !signature) {
+        console.error("Missing callback signature headers");
+        return new Response(
+          JSON.stringify({ error: "Missing signature headers" }),
+          { status: 401, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      // 2. 获取原始请求体
+      const rawBody = await request.text();
+      
+      // 3. 验证签名
+      const isValid = await this.httpClient.verifyWebhookSignature(
+        timestamp,
+        signature,
+        rawBody
+      );
+      
+      if (!isValid) {
+        console.error("Invalid callback signature");
+        return new Response(
+          JSON.stringify({ error: "Invalid signature" }),
+          { status: 401, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      // 4. 解析回调数据
+      const tx = JSON.parse(rawBody);
+      
+      const {
+        transaction_id,
+        type: tx_type,  // "Deposit" | "Withdrawal"
+        status,
+        chain_id,
+        token_id,
+        asset_id,
+        source,
+        destination,
+        transaction_hash,
+        cobo_id,
+        request_id
+      } = tx;
+
+      console.log(`📥 Cobo Callback: ${tx_type} ${transaction_id} - ${status}`);
+      console.log("Callback data:", JSON.stringify({
+        transaction_id,
+        type: tx_type,
+        status,
+        chain_id,
+        token_id,
+        amount: destination?.account_output?.amount,
+        to_address: destination?.account_output?.address
+      }));
+
+      // 5. 记录到 transaction_logs
+      try {
+        await this.db.insert(schema.transactionLogs).values({
+          transactionId: transaction_id,
+          eventType: `callback.${tx_type?.toLowerCase()}.${status?.toLowerCase()}`,
+          eventId: cobo_id || null,
+          payload: JSON.stringify(tx),
+          processed: false,
+          createdAt: Date.now()
+        }).onConflictDoUpdate({
+          target: schema.transactionLogs.transactionId,
+          set: {
+            eventType: `callback.${tx_type?.toLowerCase()}.${status?.toLowerCase()}`,
+            payload: JSON.stringify(tx),
+            processed: false
+          }
+        });
+      } catch (dbError) {
+        console.error("Failed to log transaction:", dbError);
+      }
+
+      // 6. 根据交易类型和状态处理
+      const amount = destination?.account_output?.amount || '0';
+      const toAddress = destination?.account_output?.address || '';
+
+      if (tx_type === 'Deposit') {
+        console.log(`💰 Deposit: ${amount} ${token_id} to ${toAddress} - ${status}`);
+        if (status === 'Completed') {
+          console.log(`✅ Deposit completed: ${transaction_id}`);
+          // TODO: 更新用户余额
+        }
+      } else if (tx_type === 'Withdrawal') {
+        console.log(`💸 Withdrawal: ${amount} ${token_id} to ${toAddress} - ${status}`);
+        switch (status) {
+          case 'PendingAuthorization':
+            console.log(`🔐 Withdrawal pending authorization: ${transaction_id}`);
+            break;
+          case 'Completed':
+            console.log(`✅ Withdrawal completed: ${transaction_id}`);
+            // TODO: 更新提现记录状态
+            break;
+          case 'Failed':
+          case 'Rejected':
+            console.log(`❌ Withdrawal ${status}: ${transaction_id}`);
+            // TODO: 退还用户余额
+            break;
+        }
+      }
+
+      // Cobo 期望返回 "ok" 字符串
+      return new Response("ok", { 
+        status: 200, 
+        headers: { "Content-Type": "text/plain" } 
+      });
+    } catch (error) {
+      console.error("handleCallback error:", error);
+      return new Response(
+        JSON.stringify({ error: String(error) }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
+
+  /**
    * 处理交易创建事件
    */
   private async handleTransactionCreated(data: any): Promise<void> {

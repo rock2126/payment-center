@@ -157,9 +157,9 @@ export function createCoboRoutes() {
     return handler.getTransactionById(c.req.raw, transactionId);
   });
 
-  // ==================== Webhook 回调 ====================
-  
-  // POST /api/v1/webhooks/cobo
+  // ==================== Webhooks & Callbacks 回调 ====================
+
+  // POST /api/v1/webhooks/cobo - Cobo Webhook 事件回调 (wallets.transaction.xxx 格式)
   app.post("/webhooks/cobo", async (c) => {
     const d1 = c.env.D1_COBO_DATABASE;
     if (!d1) {
@@ -170,7 +170,7 @@ export function createCoboRoutes() {
     return handler.handleWebhook(c.req.raw);
   });
 
-  // POST /api/v1/callbacks/cobo (别名，指向同一处理器)
+  // POST /api/v1/callbacks/cobo - Cobo 直接交易回调 (Deposit/Withdrawal 格式)
   app.post("/callbacks/cobo", async (c) => {
     const d1 = c.env.D1_COBO_DATABASE;
     if (!d1) {
@@ -178,7 +178,7 @@ export function createCoboRoutes() {
     }
 
     const handler = new CoboApiHandler(d1, c.env);
-    return handler.handleWebhook(c.req.raw);
+    return handler.handleCallback(c.req.raw);
   });
 
   // ==================== 测试端点 ====================
