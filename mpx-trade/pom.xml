@@ -30,8 +30,8 @@
 
     <modules>
         <module>trade-common</module>
-        <module>trade-service-api</module>
         <module>trade-service</module>
+        <module>trade-service-api</module>
     </modules>
 
     <dependencyManagement>

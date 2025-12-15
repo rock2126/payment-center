@@ -36,6 +36,7 @@ import org.trade.solana.service.ISolanajTradeService;
 import org.trade.solana.service.ISyncSolanaService;
 import org.trade.solana.utils.SolanajConnectUtil;
 import org.trade.solana.utils.SolanajUtil;
+import org.trade.solana.vo.AccountVO;
 import org.trade.solana.vo.SyncSolanaVO;
 import org.trade.solana.vo.TradeAccountPda;
 
@@ -62,6 +63,16 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 	@Override
 	public IPage<SyncSolanaVO> selectSyncSolanaPage(IPage<SyncSolanaVO> page, SyncSolanaVO syncSolana) {
 		return page.setRecords(baseMapper.selectSyncSolanaPage(page, syncSolana));
+	}
+
+	/**
+	 * 根据交易账户PDA查询交易账户
+	 * @param pdaTokenAddress
+	 * @return
+	 */
+	@Override
+	public AccountVO queryTradeAccount(String pdaTokenAddress) {
+		return baseMapper.queryTradeAccount(pdaTokenAddress);
 	}
 
 	/**

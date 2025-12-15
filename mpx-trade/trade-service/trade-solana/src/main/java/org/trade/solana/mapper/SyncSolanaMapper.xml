@@ -28,6 +28,12 @@
         select * from trade_sync_solana where is_deleted = 0
     </select>
 
+    <!-- 根据交易账户PDA查询账户信息 -->
+    <select id="queryTradeAccount" resultType="org.trade.solana.vo.AccountVO">
+        select  a.* from trade_account a
+        where a.type != '30' and a.status = '1' and a.is_deleted = 0 and a.pda_token_address = #{pdaTokenAddress};
+    </select>
+
     <!-- 查询交易账户PDA -->
     <select id="queryTradeAccountPda" resultType="org.trade.solana.vo.TradeAccountPda">
         select

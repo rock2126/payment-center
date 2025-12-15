@@ -21,7 +21,7 @@ public class RechargeScanCron {
 	private ISyncSolanaService syncSolanaService;
 
 	/**
-	 * 充值链上扫描
+	 * 链上WS监听是否断开，断开重新连接
 	 */
 	@Scheduled(cron = "0/20 * * * * ?")	// 从0秒开始，每隔20秒运行一次
 	public void RechargeWsStatus(){
@@ -44,27 +44,21 @@ public class RechargeScanCron {
 		});
 	}
 
-	/**
-	 * 充值链上扫描
-	 */
+//	/**
+//	 * SWAP mainnet主网充值链上扫描
+//	 */
 //	@Scheduled(cron = "0/10 * * * * ?")	// 从0秒开始，每隔10秒运行一次
 //	public void RechargeBlockchainScan(){
 //		// 获取需要扫描的PDA钱包地址
-//		// 查询交易账户组Solana信息
 //		List<AccountGroupSolanaVO> accountGroupSolanaList = syncSolanaService.queryAccountGroupSolanaInfo(null);
-//
-//		// 创建 websocket 连接
 //		for (AccountGroupSolanaVO accountGroupSolana : accountGroupSolanaList){
 //			List<TradeAccountPda> tradeAccountPdas = syncSolanaService.queryTradeAccountPda(accountGroupSolana.getAccountGroupId());
 //			for (TradeAccountPda tradeAccountPda : tradeAccountPdas){
-//				try {
-//					RpcClient rpcClient = SolanajConnectUtil.connectCustom(accountGroupSolana.getNetworkRpc());
-//					List<SignatureInformation> signaturesForAddress = rpcClient.getApi().getSignaturesForAddress(new PublicKey(tradeAccountPda.getPdaTokenAddress()), 10, Commitment.FINALIZED);
-//					for (SignatureInformation signatureInformation : signaturesForAddress){
-//						signatureInformation.getMemo().toString();
-//					}
-//				} catch (RpcException e) {
-//					throw new RuntimeException(e);
+//				System.out.println(tradeAccountPda.getPdaTokenAddress());
+//				RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
+//				List<SignatureInformation> signaturesForAddress = rpcClient.getApi().getSignaturesForAddress(new PublicKey(tradeAccountPda.getPdaTokenAddress()), 10, Commitment.FINALIZED);
+//				for (SignatureInformation signatureInformation : signaturesForAddress){
+//					signatureInformation.getMemo().toString();
 //				}
 //			}
 //		}

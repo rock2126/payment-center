@@ -1,0 +1,12 @@
+#服务器端口
+server:
+  port: 8090
+
+##blade配置
+blade:
+  #安全框架配置
+  secure:
+    type: gateway  # 确保鉴权模式为网关
+    skip-url:
+      # 充值SWAP测试
+      - /recharge/swap

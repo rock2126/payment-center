@@ -14,25 +14,26 @@
  *  this software without specific prior written permission.
  *  Author: Chill 庄骞 (smallchill@163.com)
  */
-package org.trade.solana.mapper;
+package org.trade.solana.service;
 
-import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.alibaba.fastjson.JSONArray;
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.service.IService;
 import org.trade.solana.entity.SyncSolanaEntity;
 import org.trade.solana.vo.AccountGroupSolanaVO;
+import org.trade.solana.vo.AccountVO;
 import org.trade.solana.vo.SyncSolanaVO;
 import org.trade.solana.vo.TradeAccountPda;
 
 import java.util.List;
 
 /**
- * 交易信息Solana链上同步 Mapper 接口
+ * 交易信息Solana链上同步 服务类
  *
  * @author BladeX
  * @since 2025-07-25
  */
-public interface SyncSolanaMapper extends BaseMapper<SyncSolanaEntity> {
-
+public interface ISyncSolanaService extends IService<SyncSolanaEntity> {
 	/**
 	 * 自定义分页
 	 *
@@ -40,8 +41,14 @@ public interface SyncSolanaMapper extends BaseMapper<SyncSolanaEntity> {
 	 * @param syncSolana
 	 * @return
 	 */
-	List<SyncSolanaVO> selectSyncSolanaPage(IPage page, SyncSolanaVO syncSolana);
+	IPage<SyncSolanaVO> selectSyncSolanaPage(IPage<SyncSolanaVO> page, SyncSolanaVO syncSolana);
 
+	/**
+	 * 根据交易账户PDA查询交易账户
+	 * @param pdaTokenAddress
+	 * @return
+	 */
+	AccountVO queryTradeAccount(String pdaTokenAddress);
 
 	/**
 	 * 查询交易账户PDA
@@ -88,4 +95,60 @@ public interface SyncSolanaMapper extends BaseMapper<SyncSolanaEntity> {
 	 * @return
 	 */
 	int updateSharesRecordSignatureById(Long id, String signature);
+
+	/**
+	 * 成交记录Solana上链
+	 * @param syncSolana
+	 * @param isRetry
+	 * @return
+	 */
+	Boolean tradeRecordSolana(SyncSolanaEntity syncSolana, Boolean isRetry);
+
+	/**
+	 * 追加减少保证金Solana上链
+	 * @param syncSolana
+	 * @param isRetry
+	 * @return
+	 */
+	Boolean addSubMarginSolana(SyncSolanaEntity syncSolana, Boolean isRetry);
+
+	/**
+	 * 出金记录Solana上链
+	 * @param syncSolana
+	 * @param isRetry
+	 * @return
+	 */
+	Boolean withdrawSolana(SyncSolanaEntity syncSolana, Boolean isRetry);
+
+	/**
+	 * 跟单池创建
+	 * @param syncSolana
+	 * @param isRetry
+	 * @return
+	 */
+	Boolean followPoolCreate(SyncSolanaEntity syncSolana, Boolean isRetry);
+
+	/**
+	 * 跟单池分发
+	 * @param syncSolana
+	 * @param isRetry
+	 * @return
+	 */
+	Boolean followPoolDivvy(SyncSolanaEntity syncSolana, Boolean isRetry);
+
+	/**
+	 * 跟单申购份额
+	 * @param syncSolana
+	 * @param isRetry
+	 * @return
+	 */
+	Boolean followPurchaseShares(SyncSolanaEntity syncSolana, Boolean isRetry);
+
+	/**
+	 * 跟单赎回份额
+	 * @param syncSolana
+	 * @param isRetry
+	 * @return
+	 */
+	Boolean followRedeemShares(SyncSolanaEntity syncSolana, Boolean isRetry);
 }
