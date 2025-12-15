@@ -442,7 +442,7 @@ export class CoboApiHandler {
           eventId: cobo_id || null,
           payload: JSON.stringify(tx),
           processed: false,
-          createdAt: Date.now()
+          createdAt: new Date()
         }).onConflictDoUpdate({
           target: schema.transactionLogs.transactionId,
           set: {
