@@ -434,23 +434,40 @@ export class CoboApiHandler {
         to_address: destination?.account_output?.address
       }));
 
-      // 5. 记录到 transaction_logs
+      // 5. 记录到 transaction_logs（先查后插入/更新，避免 D1 ON CONFLICT 问题）
       try {
-        await this.db.insert(schema.transactionLogs).values({
-          transactionId: transaction_id,
-          eventType: `callback.${tx_type?.toLowerCase()}.${status?.toLowerCase()}`,
-          eventId: cobo_id || null,
-          payload: JSON.stringify(tx),
-          processed: false,
-          createdAt: new Date()
-        }).onConflictDoUpdate({
-          target: schema.transactionLogs.transactionId,
-          set: {
-            eventType: `callback.${tx_type?.toLowerCase()}.${status?.toLowerCase()}`,
-            payload: JSON.stringify(tx),
-            processed: false
-          }
-        });
+        const eventType = `callback.${tx_type?.toLowerCase()}.${status?.toLowerCase()}`;
+        const payloadJson = JSON.stringify(tx);
+        
+        // 检查是否已存在
+        const existing = await this.db
+          .select()
+          .from(schema.transactionLogs)
+          .where(eq(schema.transactionLogs.transactionId, transaction_id))
+          .limit(1);
+
+        if (existing.length > 0) {
+          // 更新现有记录
+          await this.db
+            .update(schema.transactionLogs)
+            .set({
+              eventType,
+              payload: payloadJson,
+              processed: false
+            })
+            .where(eq(schema.transactionLogs.transactionId, transaction_id));
+        } else {
+          // 插入新记录
+          await this.db.insert(schema.transactionLogs).values({
+            transactionId: transaction_id,
+            eventType,
+            eventId: cobo_id || null,
+            payload: payloadJson,
+            processed: false,
+            createdAt: new Date()
+          });
+        }
+        console.log(`✅ Transaction ${transaction_id} logged successfully`);
       } catch (dbError) {
         console.error("Failed to log transaction:", dbError);
       }
