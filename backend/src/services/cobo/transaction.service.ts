@@ -355,6 +355,118 @@ export class TransactionService {
   }
 
   /**
+   * 内部转账（消费/退款）
+   * 用于 mpx-trade 的资金操作
+   */
+  async internalTransfer(params: {
+    tradeAccountId?: string;
+    fromAddress: string;
+    toAddress: string;
+    amount: string;
+    changeType?: number;  // 3-消费, 4-退款
+    requestId?: string;
+    memo?: string;
+    token?: string;
+    chainId?: string;
+  }): Promise<{ requestId: string; coboTransactionId: string; status: string }> {
+    const { 
+      tradeAccountId,
+      fromAddress, 
+      toAddress, 
+      amount, 
+      changeType,
+      memo,
+      token = "USDC",
+      chainId = "SOL"
+    } = params;
+
+    // 1. 生成 requestId
+    const requestId = params.requestId || `TF-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+
+    // 2. 查找源地址对应的钱包
+    const walletInfo = await this.db
+      .select()
+      .from(schema.userDepositAddresses)
+      .where(eq(schema.userDepositAddresses.address, fromAddress))
+      .limit(1);
+
+    if (walletInfo.length === 0) {
+      throw new Error(`Unknown source address: ${fromAddress}`);
+    }
+
+    const walletId = walletInfo[0].walletId;
+    const userId = walletInfo[0].userId;
+
+    // 3. 构造代币 ID
+    const tokenId = chainId === "SOL" ? `${chainId}_${token}` : `${chainId}_${token}`;
+
+    // 4. 构造费用对象 (Solana)
+    const feeObject = chainId === "SOL" ? {
+      fee_type: "SOL",
+      token_id: "SOL",
+      compute_unit_price: "0.000001",
+      compute_unit_limit: "200000",
+      base_fee: "0.000005",
+    } : null;
+
+    // 5. 调用 Cobo API 发起转账
+    try {
+      const response = await this.httpClient.post<{
+        transaction_id: string;
+        status: string;
+      }>("/transactions/transfer", {
+        request_id: requestId,
+        source: {
+          source_type: "Org-Controlled",
+          wallet_id: walletId,
+          address: fromAddress,
+        },
+        token_id: tokenId,
+        destination: {
+          destination_type: "Address",
+          account_output: {
+            address: toAddress,
+            amount: amount,
+          },
+        },
+        category_names: [],
+        description: memo || `${changeType === 3 ? 'Consume' : 'Refund'} transfer: ${amount} ${token}`,
+        ...(feeObject ? { fee: feeObject } : {}),
+      });
+
+      const coboTransactionId = response.transaction_id || requestId;
+
+      // 6. 记录转账记录（复用 withdrawals 表或创建新表）
+      await this.db.insert(schema.withdrawals).values({
+        withdrawId: requestId,
+        transactionId: coboTransactionId,
+        userId,
+        walletId,
+        chainId,
+        tokenId,
+        fromAddress,
+        toAddress,
+        amount,
+        status: "pending",
+        // 使用 memo 字段记录 changeType
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+
+      console.log(`[TransactionService] Internal transfer submitted: ${requestId} -> ${coboTransactionId}`);
+
+      return {
+        requestId,
+        coboTransactionId,
+        status: response.status || "pending",
+      };
+    } catch (error) {
+      console.error("[TransactionService] Internal transfer failed:", error);
+      throw new Error(`Transfer failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
    * 获取用户余额
    */
   async getUserBalance(

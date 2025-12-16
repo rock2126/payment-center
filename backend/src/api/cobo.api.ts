@@ -175,6 +175,76 @@ export class CoboApiHandler {
   }
 
   /**
+   * POST /api/v1/transfer
+   * 内部转账（消费/退款）
+   * @param changeType 3-消费, 4-退款
+   */
+  async transfer(request: Request): Promise<Response> {
+    try {
+      const body = await request.json();
+      const { 
+        tradeAccountId,    // 交易账户ID
+        fromAddress,       // 源地址
+        toAddress,         // 目标地址
+        amount,            // 金额
+        changeType,        // 3-消费, 4-退款
+        requestId,         // 业务请求ID（幂等）
+        memo,              // 备注
+        token = "USDC",    // 代币类型，默认 USDC
+        chainId = "SOL"    // 链类型，默认 Solana
+      } = body;
+
+      if (!fromAddress || !toAddress || !amount) {
+        return new Response(
+          JSON.stringify({ error: "Missing required parameters: fromAddress, toAddress, amount" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      if (changeType && ![3, 4].includes(changeType)) {
+        return new Response(
+          JSON.stringify({ error: "Invalid changeType. Must be 3 (consume) or 4 (refund)" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      const result = await this.transactionService.internalTransfer({
+        tradeAccountId: tradeAccountId?.toString(),
+        fromAddress,
+        toAddress,
+        amount,
+        changeType,
+        requestId,
+        memo,
+        token,
+        chainId,
+      });
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          data: {
+            requestId: result.requestId,
+            coboTransactionId: result.coboTransactionId,
+            status: result.status,
+            message: changeType === 3 ? "Consume transfer submitted" : "Refund transfer submitted",
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("transfer error:", error);
+      return new Response(
+        JSON.stringify({ 
+          success: false,
+          error: String(error) 
+        }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
+
+  /**
    * GET /api/v1/deposit/history
    * 获取充值历史
    */
