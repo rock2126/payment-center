@@ -78,4 +78,12 @@ public interface ICfWorkersApiService {
      * @return 交易记录列表
      */
     CoboTransactionsResponse getTransactions(String address, Integer page, Integer size);
+
+    // ==================== 钱包地址查询 ====================
+
+    /**
+     * 获取所有钱包地址（用于充值轮询）
+     * @return 钱包地址列表
+     */
+    CoboAddressesResponse getAllAddresses();
 }

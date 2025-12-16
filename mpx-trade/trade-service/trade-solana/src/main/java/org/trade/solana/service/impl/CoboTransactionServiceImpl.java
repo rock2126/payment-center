@@ -4,6 +4,7 @@ import com.alibaba.fastjson.JSON;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import lombok.extern.slf4j.Slf4j;
+import org.springblade.common.constant.RedisKey;
 import org.springblade.core.redis.cache.BladeRedis;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +16,7 @@ import org.trade.solana.enums.CoboTransactionType;
 import org.trade.solana.mapper.CoboTransactionMapper;
 import org.trade.solana.service.ICoboTransactionService;
 import org.trade.solana.service.ICfWorkersApiService;
+import org.trade.solana.vo.cobo.CoboAddressesResponse;
 import org.trade.solana.vo.cobo.CoboTransferRequest;
 import org.trade.solana.vo.cobo.CoboTransferResponse;
 import org.trade.solana.vo.cobo.CoboWithdrawRequest;
@@ -35,8 +37,6 @@ import java.util.UUID;
 public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMapper, CoboTransactionEntity>
     implements ICoboTransactionService {
 
-    private static final String DEPOSIT_POLL_TIME_KEY = "cobo:deposit:poll:time";
-    private static final String ACTIVE_WALLETS_KEY = "cobo:active:wallets";
     private static final int MAX_RETRY_COUNT = 3;
 
     @Autowired
@@ -52,19 +52,43 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
 
     @Override
     public List<String> getActiveWalletAddresses() {
-        // 从 Redis 获取活跃钱包地址列表
-        // 实际项目中可能需要从数据库查询
-        Object addresses = bladeRedis.get(ACTIVE_WALLETS_KEY);
-        if (addresses != null) {
-            return JSON.parseArray(addresses.toString(), String.class);
+        // 优先从 Redis 缓存获取
+        Object cached = bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS);
+        if (cached != null) {
+            List<String> addresses = JSON.parseArray(cached.toString(), String.class);
+            if (addresses != null && !addresses.isEmpty()) {
+                return addresses;
+            }
         }
-        // TODO: 从数据库查询所有有效的 Cobo 钱包地址
+
+        // 从 backend API 获取所有钱包地址
+        try {
+            CoboAddressesResponse response = cfWorkersApiService.getAllAddresses();
+            if (response != null && response.getSuccess() && response.getAddresses() != null) {
+                List<String> addresses = response.getAddresses();
+                if (!addresses.isEmpty()) {
+                    // 缓存 5 分钟
+                    bladeRedis.setEx(RedisKey.COBO_ACTIVE_WALLETS, JSON.toJSONString(addresses), 300L);
+                    return addresses;
+                }
+            }
+        } catch (Exception e) {
+            log.error("从 backend 获取钱包地址失败: ", e);
+        }
+
+        // 回退：从本地数据库查询有交易记录的地址
+        List<String> addresses = this.baseMapper.selectDistinctToAddresses();
+        if (addresses != null && !addresses.isEmpty()) {
+            bladeRedis.setEx(RedisKey.COBO_ACTIVE_WALLETS, JSON.toJSONString(addresses), 300L);
+            return addresses;
+        }
+
         return null;
     }
 
     @Override
     public Long getLastDepositPollTime() {
-        Object time = bladeRedis.get(DEPOSIT_POLL_TIME_KEY);
+        Object time = bladeRedis.get(RedisKey.COBO_DEPOSIT_POLL_TIME);
         if (time != null) {
             return Long.parseLong(time.toString());
         }
@@ -74,7 +98,7 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
 
     @Override
     public void updateLastDepositPollTime(Long timestamp) {
-        bladeRedis.set(DEPOSIT_POLL_TIME_KEY, timestamp.toString());
+        bladeRedis.set(RedisKey.COBO_DEPOSIT_POLL_TIME, timestamp.toString());
     }
 
     @Override

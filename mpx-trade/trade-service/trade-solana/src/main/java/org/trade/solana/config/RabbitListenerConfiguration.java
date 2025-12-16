@@ -96,10 +96,26 @@ public class RabbitListenerConfiguration {
 	/*********************************** Cobo 资金状态回执 (mpx-trade → 上游) ***********************************/
 
 	/**
+	 * 资金状态回执队列（上游消费）
+	 */
+	@Bean
+	public Queue fundsStatusQueue() {
+		return new Queue(TradeMqConstant.FUNDS_STATUS_QUEUE, true);
+	}
+
+	/**
 	 * 资金状态回执交换机
 	 */
 	@Bean
 	public DirectExchange fundsStatusExchange() {
 		return ExchangeBuilder.directExchange(TradeMqConstant.FUNDS_STATUS_EXCHANGE).build();
+	}
+
+	/**
+	 * 绑定资金状态回执交换机和队列
+	 */
+	@Bean
+	public Binding fundsStatusBinding() {
+		return BindingBuilder.bind(fundsStatusQueue()).to(fundsStatusExchange()).with(TradeMqConstant.FUNDS_STATUS_ROUTING_KEY);
 	}
 }

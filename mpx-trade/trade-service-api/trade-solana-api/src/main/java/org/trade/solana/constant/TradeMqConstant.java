@@ -18,18 +18,18 @@ public class TradeMqConstant {
 	/*********************************** Cobo 资金变更请求 (上游 → mpx-trade)（实际资金转账） ***********************************/
 
 	/** 资金变更交换机 */
-	public final static String FUNDS_CHANGE_EXCHANGE = "funds.change.exchange";
+	public final static String FUNDS_CHANGE_EXCHANGE = "fundsChangeExchange";
 	/** 资金变更队列 - 处理 changeType: 1-充值, 2-提现, 3-消费, 4-退款 */
-	public final static String FUNDS_CHANGE_QUEUE = "funds.change.record";
+	public final static String FUNDS_CHANGE_QUEUE = "queue.funds.change.record";
 	/** 资金变更路由键 */
 	public final static String FUNDS_CHANGE_ROUTING_KEY = "funds.change.record";
 
 	/*********************************** Cobo 资金状态回执 (mpx-trade → 上游) ***********************************/
 
 	/** 资金状态交换机 */
-	public final static String FUNDS_STATUS_EXCHANGE = "funds.status.exchange";
+	public final static String FUNDS_STATUS_EXCHANGE = "fundsStatusExchange";
 	/** 资金状态回执队列 */
-	public final static String FUNDS_STATUS_QUEUE = "funds.status.receipt";
+	public final static String FUNDS_STATUS_QUEUE = "queue.funds.status.receipt";
 	/** 资金状态回执路由键 */
 	public final static String FUNDS_STATUS_ROUTING_KEY = "funds.status.receipt";
 

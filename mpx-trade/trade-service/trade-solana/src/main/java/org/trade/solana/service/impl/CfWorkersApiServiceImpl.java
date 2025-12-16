@@ -318,4 +318,33 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
             return errorResponse;
         }
     }
+
+    @Override
+    public CoboAddressesResponse getAllAddresses() {
+        String url = buildUrl("/api/v1/addresses/all");
+        log.debug("获取所有钱包地址请求");
+
+        try {
+            HttpEntity<Void> entity = new HttpEntity<>(buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                CoboAddressesResponse result = JSON.parseObject(response.getBody(), CoboAddressesResponse.class);
+                log.debug("获取所有钱包地址响应: {} 个地址", result.getCount());
+                return result;
+            } else {
+                log.error("获取所有钱包地址失败，HTTP状态码: {}", response.getStatusCode());
+                CoboAddressesResponse errorResponse = new CoboAddressesResponse();
+                errorResponse.setSuccess(false);
+                errorResponse.setError("HTTP error: " + response.getStatusCode());
+                return errorResponse;
+            }
+        } catch (Exception e) {
+            log.error("获取所有钱包地址异常: ", e);
+            CoboAddressesResponse errorResponse = new CoboAddressesResponse();
+            errorResponse.setSuccess(false);
+            errorResponse.setError(e.getMessage());
+            return errorResponse;
+        }
+    }
 }

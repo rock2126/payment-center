@@ -55,4 +55,8 @@ public interface RedisKey {
 	String VALIDATE_CODE_EMAIL = "validate:code:email";		// 邮箱验证码
 	String VALIDATE_CODE_PHONE = "validate:code:phone";		// 手机验证码
 
+	// Cobo 钱包
+	String COBO_ACTIVE_WALLETS = "cobo:active:wallets";			// 活跃钱包地址列表
+	String COBO_DEPOSIT_POLL_TIME = "cobo:deposit:poll:time";	// 充值轮询时间戳
+
 }
