@@ -1,0 +1,34 @@
+package org.trade.solana.vo.cobo;
+
+import lombok.Data;
+
+import java.io.Serializable;
+
+/**
+ * 创建钱包请求
+ */
+@Data
+public class CoboWalletCreateRequest implements Serializable {
+
+    private static final long serialVersionUID = 1L;
+
+    /**
+     * 用户交易账户ID
+     */
+    private Long tradeAccountId;
+
+    /**
+     * 用户标识（可选，用于 Cobo 内部关联）
+     */
+    private String userId;
+
+    /**
+     * 链类型，默认 Solana
+     */
+    private String chain = "SOL";
+
+    /**
+     * 代币类型，默认 USDC
+     */
+    private String token = "USDC";
+}

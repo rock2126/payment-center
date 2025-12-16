@@ -28,7 +28,7 @@ package org.trade.solana.config;
 import org.springframework.amqp.core.*;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.trade.solana.constant.SolanaMqConstant;
+import org.trade.solana.constant.TradeMqConstant;
 
 /**
  * Rabbit 消费者配置
@@ -38,13 +38,15 @@ import org.trade.solana.constant.SolanaMqConstant;
 @Configuration
 public class RabbitListenerConfiguration {
 
+	/*********************************** Trade Solana 链信息 ***********************************/
+
 	/**
 	 * 交易记录Solana链队列
 	 * @return
 	 */
 	@Bean
 	public Queue tradeRecordSolanaQueue() {
-		return new Queue(SolanaMqConstant.TRADE_RECORD_SOLANA_QUEUE, true);
+		return new Queue(TradeMqConstant.TRADE_RECORD_SOLANA_QUEUE, true);
 	}
 
 	/**
@@ -53,7 +55,7 @@ public class RabbitListenerConfiguration {
 	 */
 	@Bean
 	public DirectExchange tradeSolanaExchange() {
-		return ExchangeBuilder.directExchange(SolanaMqConstant.TRADE_SOLANA_EXCHANGE).build();
+		return ExchangeBuilder.directExchange(TradeMqConstant.TRADE_SOLANA_EXCHANGE).build();
 	}
 
 	/**
@@ -62,6 +64,42 @@ public class RabbitListenerConfiguration {
 	 */
 	@Bean
 	public Binding tradeRecordSolanaBinding() {
-		return BindingBuilder.bind(tradeRecordSolanaQueue()).to(tradeSolanaExchange()).with(SolanaMqConstant.TRADE_RECORD_SOLANA_QUEUE);
+		return BindingBuilder.bind(tradeRecordSolanaQueue()).to(tradeSolanaExchange()).with(TradeMqConstant.TRADE_RECORD_SOLANA_QUEUE);
+	}
+
+	/*********************************** Cobo 资金变更请求 (上游 → mpx-trade) ***********************************/
+
+	/**
+	 * 资金变更队列（mpx-trade 消费）
+	 */
+	@Bean
+	public Queue fundsChangeQueue() {
+		return new Queue(TradeMqConstant.FUNDS_CHANGE_QUEUE, true);
+	}
+
+	/**
+	 * 资金变更交换机
+	 */
+	@Bean
+	public DirectExchange fundsChangeExchange() {
+		return ExchangeBuilder.directExchange(TradeMqConstant.FUNDS_CHANGE_EXCHANGE).build();
+	}
+
+	/**
+	 * 绑定资金变更交换机和队列
+	 */
+	@Bean
+	public Binding fundsChangeBinding() {
+		return BindingBuilder.bind(fundsChangeQueue()).to(fundsChangeExchange()).with(TradeMqConstant.FUNDS_CHANGE_ROUTING_KEY);
+	}
+
+	/*********************************** Cobo 资金状态回执 (mpx-trade → 上游) ***********************************/
+
+	/**
+	 * 资金状态回执交换机
+	 */
+	@Bean
+	public DirectExchange fundsStatusExchange() {
+		return ExchangeBuilder.directExchange(TradeMqConstant.FUNDS_STATUS_EXCHANGE).build();
 	}
 }

@@ -1,0 +1,51 @@
+package org.trade.solana.enums;
+
+import com.baomidou.mybatisplus.annotation.EnumValue;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+
+/**
+ * Cobo 交易类型枚举
+ */
+@Getter
+@AllArgsConstructor
+public enum CoboTransactionType {
+    DEPOSIT("DEPOSIT", "充值"),
+    WITHDRAW("WITHDRAW", "提现"),
+    TRANSFER_CONSUME("TRANSFER_CONSUME", "转账-消费"),
+    TRANSFER_REFUND("TRANSFER_REFUND", "转账-退款");
+
+    @EnumValue
+    private final String code;
+    private final String name;
+
+    public static CoboTransactionType getByCode(String code) {
+        for (CoboTransactionType type : values()) {
+            if (type.getCode().equals(code)) {
+                return type;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 根据 changeType 获取交易类型
+     */
+    public static CoboTransactionType getByChangeType(Integer changeType) {
+        if (changeType == null) {
+            return null;
+        }
+        switch (changeType) {
+            case 1:
+                return DEPOSIT;
+            case 2:
+                return WITHDRAW;
+            case 3:
+                return TRANSFER_CONSUME;
+            case 4:
+                return TRANSFER_REFUND;
+            default:
+                return null;
+        }
+    }
+}

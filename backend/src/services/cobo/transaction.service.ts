@@ -1,6 +1,6 @@
 import { CoboHttpClient } from "./http-client";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, inArray, gte } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../../database/cobo-schema";
 
@@ -573,6 +573,75 @@ export class TransactionService {
       .orderBy(desc(schema.deposits.createdAt))
       .limit(limit)
       .offset(offset);
+  }
+
+  /**
+   * 获取待处理/新增充值（mpx-trade 轮询用）
+   * 按地址列表和时间戳查询
+   */
+  async getPendingDeposits(
+    addresses: string[],
+    sinceTimestamp: number | null,
+    limit: number = 100
+  ): Promise<Array<{
+    id: string;
+    coboTransactionId: string | null;
+    address: string;
+    amount: string;
+    token: string;
+    status: string;
+    txHash: string | null;
+    fromAddress: string | null;
+    confirmations: number | null;
+    createdAt: Date | null;
+    confirmedAt: Date | null;
+    processed: boolean;
+  }>> {
+    // 构建查询条件
+    let query = this.db
+      .select({
+        id: schema.deposits.depositId,
+        coboTransactionId: schema.deposits.transactionId,
+        address: schema.deposits.toAddress,
+        amount: schema.deposits.amount,
+        token: schema.deposits.tokenId,
+        status: schema.deposits.status,
+        txHash: schema.deposits.txHash,
+        fromAddress: schema.deposits.fromAddress,
+        confirmations: schema.deposits.confirmations,
+        createdAt: schema.deposits.createdAt,
+        confirmedAt: schema.deposits.updatedAt,
+        userId: schema.deposits.userId,
+      })
+      .from(schema.deposits)
+      .where(
+        and(
+          inArray(schema.deposits.toAddress, addresses),
+          sinceTimestamp 
+            ? gte(schema.deposits.createdAt, new Date(sinceTimestamp))
+            : undefined
+        )
+      )
+      .orderBy(desc(schema.deposits.createdAt))
+      .limit(limit);
+
+    const results = await query;
+
+    // 转换为 mpx-trade 期望的格式
+    return results.map(r => ({
+      id: r.id,
+      coboTransactionId: r.coboTransactionId,
+      address: r.address,
+      amount: r.amount,
+      token: r.token,
+      status: r.status,
+      txHash: r.txHash,
+      fromAddress: r.fromAddress,
+      confirmations: r.confirmations,
+      createdAt: r.createdAt,
+      confirmedAt: r.confirmedAt,
+      processed: r.status === 'confirmed',
+    }));
   }
 
   /**

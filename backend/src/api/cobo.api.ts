@@ -181,7 +181,17 @@ export class CoboApiHandler {
    */
   async transfer(request: Request): Promise<Response> {
     try {
-      const body = await request.json();
+      const body = await request.json() as {
+        tradeAccountId?: string;
+        fromAddress?: string;
+        toAddress?: string;
+        amount?: string;
+        changeType?: number;
+        requestId?: string;
+        memo?: string;
+        token?: string;
+        chainId?: string;
+      };
       const { 
         tradeAccountId,    // 交易账户ID
         fromAddress,       // 源地址
@@ -234,6 +244,64 @@ export class CoboApiHandler {
       );
     } catch (error) {
       console.error("transfer error:", error);
+      return new Response(
+        JSON.stringify({ 
+          success: false,
+          error: String(error) 
+        }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
+
+  /**
+   * GET /api/v1/deposits/pending
+   * 查询待处理/新增充值（mpx-trade 轮询用）
+   * 
+   * Query params:
+   * - addresses: 钱包地址列表，逗号分隔
+   * - since: 开始时间戳（毫秒），查询此时间之后的充值
+   * - limit: 返回数量限制，默认 100
+   */
+  async getPendingDeposits(request: Request): Promise<Response> {
+    try {
+      const url = new URL(request.url);
+      const addressesParam = url.searchParams.get("addresses");
+      const since = url.searchParams.get("since");
+      const limit = parseInt(url.searchParams.get("limit") || "100");
+
+      if (!addressesParam) {
+        return new Response(
+          JSON.stringify({ error: "Missing addresses parameter" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      const addresses = addressesParam.split(",").map(a => a.trim()).filter(a => a);
+      const sinceTimestamp = since ? parseInt(since) : null;
+
+      const deposits = await this.transactionService.getPendingDeposits(
+        addresses,
+        sinceTimestamp,
+        limit
+      );
+
+      const lastDeposit = deposits[deposits.length - 1];
+      const nextCursor = deposits.length > 0 && lastDeposit && lastDeposit.createdAt
+        ? lastDeposit.createdAt.getTime().toString()
+        : null;
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          deposits: deposits,
+          hasMore: deposits.length >= limit,
+          nextCursor,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("getPendingDeposits error:", error);
       return new Response(
         JSON.stringify({ 
           success: false,

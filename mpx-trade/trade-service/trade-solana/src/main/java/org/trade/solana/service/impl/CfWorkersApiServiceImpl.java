@@ -1,0 +1,321 @@
+package org.trade.solana.service.impl;
+
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.*;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestTemplate;
+import org.trade.solana.config.CfWorkersApiConfig;
+import org.trade.solana.service.ICfWorkersApiService;
+import org.trade.solana.vo.cobo.*;
+
+import jakarta.annotation.PostConstruct;
+import java.util.List;
+
+/**
+ * Cloudflare Workers Backend API 服务实现类
+ * 用于调用 Cobo 钱包相关的 backend API
+ */
+@Slf4j
+@Service
+public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
+
+    @Autowired
+    private CfWorkersApiConfig config;
+
+    private RestTemplate restTemplate;
+
+    @PostConstruct
+    public void init() {
+        this.restTemplate = new RestTemplate();
+    }
+
+    /**
+     * 构建请求头
+     */
+    private HttpHeaders buildHeaders() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        if (config.getApiKey() != null && !config.getApiKey().isEmpty()) {
+            headers.set("Authorization", "Bearer " + config.getApiKey());
+        }
+        return headers;
+    }
+
+    /**
+     * 构建完整 URL
+     */
+    private String buildUrl(String path) {
+        String baseUrl = config.getBaseUrl();
+        if (baseUrl.endsWith("/")) {
+            baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
+        }
+        if (!path.startsWith("/")) {
+            path = "/" + path;
+        }
+        return baseUrl + path;
+    }
+
+    // ==================== 钱包管理 ====================
+
+    @Override
+    public CoboWalletCreateResponse createWallet(CoboWalletCreateRequest request) {
+        String url = buildUrl("/api/v1/wallet/create");
+        log.info("创建钱包请求: {}", JSON.toJSONString(request));
+
+        try {
+            HttpEntity<CoboWalletCreateRequest> entity = new HttpEntity<>(request, buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                CoboWalletCreateResponse result = JSON.parseObject(response.getBody(), CoboWalletCreateResponse.class);
+                log.info("创建钱包响应: {}", JSON.toJSONString(result));
+                return result;
+            } else {
+                log.error("创建钱包失败，HTTP状态码: {}", response.getStatusCode());
+                CoboWalletCreateResponse errorResponse = new CoboWalletCreateResponse();
+                errorResponse.setSuccess(false);
+                errorResponse.setError("HTTP error: " + response.getStatusCode());
+                return errorResponse;
+            }
+        } catch (Exception e) {
+            log.error("创建钱包异常: ", e);
+            CoboWalletCreateResponse errorResponse = new CoboWalletCreateResponse();
+            errorResponse.setSuccess(false);
+            errorResponse.setError(e.getMessage());
+            return errorResponse;
+        }
+    }
+
+    @Override
+    public CoboBalanceResponse getBalance(String address) {
+        String url = buildUrl("/api/v1/balance?address=" + address);
+        log.info("查询余额请求: address={}", address);
+
+        try {
+            HttpEntity<Void> entity = new HttpEntity<>(buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                CoboBalanceResponse result = JSON.parseObject(response.getBody(), CoboBalanceResponse.class);
+                log.info("查询余额响应: {}", JSON.toJSONString(result));
+                return result;
+            } else {
+                log.error("查询余额失败，HTTP状态码: {}", response.getStatusCode());
+                CoboBalanceResponse errorResponse = new CoboBalanceResponse();
+                errorResponse.setSuccess(false);
+                errorResponse.setError("HTTP error: " + response.getStatusCode());
+                return errorResponse;
+            }
+        } catch (Exception e) {
+            log.error("查询余额异常: ", e);
+            CoboBalanceResponse errorResponse = new CoboBalanceResponse();
+            errorResponse.setSuccess(false);
+            errorResponse.setError(e.getMessage());
+            return errorResponse;
+        }
+    }
+
+    // ==================== 交易操作 ====================
+
+    @Override
+    public CoboWithdrawResponse withdraw(CoboWithdrawRequest request) {
+        String url = buildUrl("/api/v1/withdraw");
+        log.info("提现请求: {}", JSON.toJSONString(request));
+
+        try {
+            HttpEntity<CoboWithdrawRequest> entity = new HttpEntity<>(request, buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                CoboWithdrawResponse result = JSON.parseObject(response.getBody(), CoboWithdrawResponse.class);
+                log.info("提现响应: {}", JSON.toJSONString(result));
+                return result;
+            } else {
+                log.error("提现失败，HTTP状态码: {}", response.getStatusCode());
+                CoboWithdrawResponse errorResponse = new CoboWithdrawResponse();
+                errorResponse.setSuccess(false);
+                errorResponse.setError("HTTP error: " + response.getStatusCode());
+                return errorResponse;
+            }
+        } catch (Exception e) {
+            log.error("提现异常: ", e);
+            CoboWithdrawResponse errorResponse = new CoboWithdrawResponse();
+            errorResponse.setSuccess(false);
+            errorResponse.setError(e.getMessage());
+            return errorResponse;
+        }
+    }
+
+    @Override
+    public CoboTransferResponse transfer(CoboTransferRequest request) {
+        String url = buildUrl("/api/v1/transfer");
+        log.info("转账请求: {}", JSON.toJSONString(request));
+
+        try {
+            HttpEntity<CoboTransferRequest> entity = new HttpEntity<>(request, buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                CoboTransferResponse result = JSON.parseObject(response.getBody(), CoboTransferResponse.class);
+                log.info("转账响应: {}", JSON.toJSONString(result));
+                return result;
+            } else {
+                log.error("转账失败，HTTP状态码: {}", response.getStatusCode());
+                CoboTransferResponse errorResponse = new CoboTransferResponse();
+                errorResponse.setSuccess(false);
+                errorResponse.setError("HTTP error: " + response.getStatusCode());
+                return errorResponse;
+            }
+        } catch (Exception e) {
+            log.error("转账异常: ", e);
+            CoboTransferResponse errorResponse = new CoboTransferResponse();
+            errorResponse.setSuccess(false);
+            errorResponse.setError(e.getMessage());
+            return errorResponse;
+        }
+    }
+
+    // ==================== 状态查询（轮询用） ====================
+
+    @Override
+    public CoboTransactionStatusResponse getTransactionStatus(String requestId) {
+        String url = buildUrl("/api/v1/transactions/" + requestId);
+        log.debug("查询交易状态请求: requestId={}", requestId);
+
+        try {
+            HttpEntity<Void> entity = new HttpEntity<>(buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                CoboTransactionStatusResponse result = JSON.parseObject(response.getBody(), CoboTransactionStatusResponse.class);
+                log.debug("查询交易状态响应: {}", JSON.toJSONString(result));
+                return result;
+            } else {
+                log.error("查询交易状态失败，HTTP状态码: {}", response.getStatusCode());
+                CoboTransactionStatusResponse errorResponse = new CoboTransactionStatusResponse();
+                errorResponse.setSuccess(false);
+                errorResponse.setError("HTTP error: " + response.getStatusCode());
+                return errorResponse;
+            }
+        } catch (Exception e) {
+            log.error("查询交易状态异常: ", e);
+            CoboTransactionStatusResponse errorResponse = new CoboTransactionStatusResponse();
+            errorResponse.setSuccess(false);
+            errorResponse.setError(e.getMessage());
+            return errorResponse;
+        }
+    }
+
+    @Override
+    public CoboDepositsResponse getDeposits(String address, String lastId, Integer limit) {
+        StringBuilder urlBuilder = new StringBuilder(buildUrl("/api/v1/deposit/history"));
+        urlBuilder.append("?address=").append(address);
+        if (lastId != null && !lastId.isEmpty()) {
+            urlBuilder.append("&lastId=").append(lastId);
+        }
+        if (limit != null) {
+            urlBuilder.append("&limit=").append(limit);
+        }
+        String url = urlBuilder.toString();
+        log.debug("查询充值记录请求: address={}, lastId={}, limit={}", address, lastId, limit);
+
+        try {
+            HttpEntity<Void> entity = new HttpEntity<>(buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                CoboDepositsResponse result = JSON.parseObject(response.getBody(), CoboDepositsResponse.class);
+                log.debug("查询充值记录响应: {}", JSON.toJSONString(result));
+                return result;
+            } else {
+                log.error("查询充值记录失败，HTTP状态码: {}", response.getStatusCode());
+                CoboDepositsResponse errorResponse = new CoboDepositsResponse();
+                errorResponse.setSuccess(false);
+                errorResponse.setError("HTTP error: " + response.getStatusCode());
+                return errorResponse;
+            }
+        } catch (Exception e) {
+            log.error("查询充值记录异常: ", e);
+            CoboDepositsResponse errorResponse = new CoboDepositsResponse();
+            errorResponse.setSuccess(false);
+            errorResponse.setError(e.getMessage());
+            return errorResponse;
+        }
+    }
+
+    @Override
+    public CoboDepositsResponse getPendingDeposits(List<String> addresses, Long since) {
+        StringBuilder urlBuilder = new StringBuilder(buildUrl("/api/v1/deposits/pending"));
+        urlBuilder.append("?addresses=").append(String.join(",", addresses));
+        if (since != null) {
+            urlBuilder.append("&since=").append(since);
+        }
+        String url = urlBuilder.toString();
+        log.debug("查询待处理充值记录请求: addresses={}, since={}", addresses, since);
+
+        try {
+            HttpEntity<Void> entity = new HttpEntity<>(buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                CoboDepositsResponse result = JSON.parseObject(response.getBody(), CoboDepositsResponse.class);
+                log.debug("查询待处理充值记录响应: {}", JSON.toJSONString(result));
+                return result;
+            } else {
+                log.error("查询待处理充值记录失败，HTTP状态码: {}", response.getStatusCode());
+                CoboDepositsResponse errorResponse = new CoboDepositsResponse();
+                errorResponse.setSuccess(false);
+                errorResponse.setError("HTTP error: " + response.getStatusCode());
+                return errorResponse;
+            }
+        } catch (Exception e) {
+            log.error("查询待处理充值记录异常: ", e);
+            CoboDepositsResponse errorResponse = new CoboDepositsResponse();
+            errorResponse.setSuccess(false);
+            errorResponse.setError(e.getMessage());
+            return errorResponse;
+        }
+    }
+
+    // ==================== 交易记录查询 ====================
+
+    @Override
+    public CoboTransactionsResponse getTransactions(String address, Integer page, Integer size) {
+        StringBuilder urlBuilder = new StringBuilder(buildUrl("/api/v1/transactions"));
+        urlBuilder.append("?address=").append(address);
+        if (page != null) {
+            urlBuilder.append("&page=").append(page);
+        }
+        if (size != null) {
+            urlBuilder.append("&size=").append(size);
+        }
+        String url = urlBuilder.toString();
+        log.debug("查询交易记录请求: address={}, page={}, size={}", address, page, size);
+
+        try {
+            HttpEntity<Void> entity = new HttpEntity<>(buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                CoboTransactionsResponse result = JSON.parseObject(response.getBody(), CoboTransactionsResponse.class);
+                log.debug("查询交易记录响应: {}", JSON.toJSONString(result));
+                return result;
+            } else {
+                log.error("查询交易记录失败，HTTP状态码: {}", response.getStatusCode());
+                CoboTransactionsResponse errorResponse = new CoboTransactionsResponse();
+                errorResponse.setSuccess(false);
+                errorResponse.setError("HTTP error: " + response.getStatusCode());
+                return errorResponse;
+            }
+        } catch (Exception e) {
+            log.error("查询交易记录异常: ", e);
+            CoboTransactionsResponse errorResponse = new CoboTransactionsResponse();
+            errorResponse.setSuccess(false);
+            errorResponse.setError(e.getMessage());
+            return errorResponse;
+        }
+    }
+}

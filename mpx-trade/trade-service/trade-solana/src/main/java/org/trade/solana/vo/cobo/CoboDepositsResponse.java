@@ -1,0 +1,110 @@
+package org.trade.solana.vo.cobo;
+
+import lombok.Data;
+
+import java.io.Serializable;
+import java.math.BigDecimal;
+import java.util.List;
+
+/**
+ * 充值记录查询响应
+ */
+@Data
+public class CoboDepositsResponse implements Serializable {
+
+    private static final long serialVersionUID = 1L;
+
+    /**
+     * 是否成功
+     */
+    private Boolean success;
+
+    /**
+     * 错误信息
+     */
+    private String error;
+
+    /**
+     * 充值记录列表
+     */
+    private List<DepositRecord> deposits;
+
+    /**
+     * 是否有更多数据
+     */
+    private Boolean hasMore;
+
+    /**
+     * 下一页游标
+     */
+    private String nextCursor;
+
+    /**
+     * 充值记录
+     */
+    @Data
+    public static class DepositRecord implements Serializable {
+
+        private static final long serialVersionUID = 1L;
+
+        /**
+         * 记录ID
+         */
+        private String id;
+
+        /**
+         * Cobo 交易ID
+         */
+        private String coboTransactionId;
+
+        /**
+         * 充值地址
+         */
+        private String address;
+
+        /**
+         * 充值金额
+         */
+        private BigDecimal amount;
+
+        /**
+         * 代币类型
+         */
+        private String token;
+
+        /**
+         * 交易状态
+         */
+        private String status;
+
+        /**
+         * 链上交易哈希
+         */
+        private String txHash;
+
+        /**
+         * 发送方地址
+         */
+        private String fromAddress;
+
+        /**
+         * 确认数
+         */
+        private Integer confirmations;
+
+        /**
+         * 创建时间
+         */
+        private Long createdAt;
+
+        /**
+         * 确认时间
+         */
+        private Long confirmedAt;
+
+        /**
+         * 是否已处理
+         */
+        private Boolean processed;
+    }
+}

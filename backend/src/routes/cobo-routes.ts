@@ -54,6 +54,17 @@ export function createCoboRoutes() {
     return handler.transfer(c.req.raw);
   });
 
+  // GET /api/v1/deposits/pending - 查询待处理充值（mpx-trade 轮询用）
+  app.get("/deposits/pending", async (c) => {
+    const d1 = c.env.D1_COBO_DATABASE;
+    if (!d1) {
+      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+    }
+
+    const handler = new CoboApiHandler(d1, c.env);
+    return handler.getPendingDeposits(c.req.raw);
+  });
+
   // GET /api/v1/deposit/history
   app.get("/deposit/history", async (c) => {
     const d1 = c.env.D1_COBO_DATABASE;

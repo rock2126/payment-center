@@ -9,7 +9,7 @@ import org.springframework.amqp.rabbit.annotation.RabbitHandler;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
-import org.trade.solana.constant.SolanaMqConstant;
+import org.trade.solana.constant.TradeMqConstant;
 import org.trade.solana.entity.SyncSolanaEntity;
 import org.trade.solana.enums.SyncSolanaType;
 import org.trade.solana.service.ISyncSolanaService;
@@ -23,7 +23,7 @@ import java.io.IOException;
  */
 @Slf4j
 @Component
-@RabbitListener(queues = SolanaMqConstant.TRADE_RECORD_SOLANA_QUEUE)
+@RabbitListener(queues = TradeMqConstant.TRADE_RECORD_SOLANA_QUEUE)
 public class TradeRecordSolanaQueueHandler {
 
 	@Autowired
