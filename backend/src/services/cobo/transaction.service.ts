@@ -660,4 +660,17 @@ export class TransactionService {
       .limit(limit)
       .offset(offset);
   }
+
+  /**
+   * 获取所有钱包地址（mpx-trade 充值轮询用）
+   * 从 userDepositAddresses 表查询所有活跃的充值地址
+   */
+  async getAllWalletAddresses(): Promise<string[]> {
+    const results = await this.db
+      .select({ address: schema.userDepositAddresses.address })
+      .from(schema.userDepositAddresses)
+      .where(eq(schema.userDepositAddresses.status, 'active'));
+
+    return results.map(r => r.address);
+  }
 }

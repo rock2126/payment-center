@@ -313,6 +313,36 @@ export class CoboApiHandler {
   }
 
   /**
+   * GET /api/v1/addresses/all
+   * 获取所有钱包地址（mpx-trade 充值轮询用）
+   * 返回所有已创建钱包的充值地址
+   */
+  async getAllAddresses(request: Request): Promise<Response> {
+    try {
+      // 从数据库查询所有钱包的地址
+      const addresses = await this.transactionService.getAllWalletAddresses();
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          addresses: addresses,
+          count: addresses.length,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    } catch (error) {
+      console.error("getAllAddresses error:", error);
+      return new Response(
+        JSON.stringify({ 
+          success: false,
+          error: String(error) 
+        }),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
+  }
+
+  /**
    * GET /api/v1/deposit/history
    * 获取充值历史
    */
