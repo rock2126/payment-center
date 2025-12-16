@@ -9,7 +9,6 @@ import org.p2p.solanaj.rpc.Cluster;
 import org.p2p.solanaj.rpc.RpcClient;
 import org.p2p.solanaj.rpc.RpcException;
 import org.p2p.solanaj.rpc.types.ConfirmedTransaction;
-import org.p2p.solanaj.ws.SubscriptionWebSocketClient;
 import org.springblade.core.tenant.annotation.NonDS;
 import org.springblade.core.tool.api.R;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,8 +18,6 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import org.trade.solana.entity.SyncSolanaEntity;
 import org.trade.solana.enums.SyncSolanaStatus;
-import org.trade.solana.listener.RechargeNotificationEventListener;
-import org.trade.solana.listener.WebSocketRechargeListener;
 import org.trade.solana.service.ISolanajLpService;
 import org.trade.solana.service.ISolanajTradeService;
 import org.trade.solana.service.ISyncSolanaService;
@@ -62,13 +59,7 @@ public class SolanajClientImpl implements ISolanajClient {
 	public R<String> initTradeAddress(@RequestHeader("Blade-Requested-With") String bladeRequestedWith, @RequestBody InitTradeAddressVO initTradeAddress) {
 		String tradeAccountAddress = solanajTradeService.initAccount(SolanajConnectUtil.connectCustom(initTradeAddress.getConnectSolanaNet()),
 			initTradeAddress.getProgramIdStr(), initTradeAddress.getMintAddressStr(), SolanajUtil.walletPrivateKey(), String.valueOf(initTradeAddress.getTradeAccountId()));
-		// 添加 Solana Websocket 充值监听
-		if (WebSocketRechargeListener.wsClientMap.containsKey(initTradeAddress.getAccountGroupId())) {
-			SubscriptionWebSocketClient subscriptionWebSocketClient = WebSocketRechargeListener.wsClientMap.get(initTradeAddress.getAccountGroupId());
-			List<AccountGroupSolanaVO> accountGroupSolanas = syncSolanaService.queryAccountGroupSolanaInfo(initTradeAddress.getAccountGroupId());
-			if (accountGroupSolanas != null && accountGroupSolanas.size() == 1)
-				subscriptionWebSocketClient.logsSubscribe(tradeAccountAddress, new RechargeNotificationEventListener(accountGroupSolanas.get(0), initTradeAddress.getTradeAccountId(), tradeAccountAddress));
-		}
+		// 充值监听已迁移到 Cobo 托管钱包，由 backend 轮询处理
 		return R.data(tradeAccountAddress);
 	}
 
