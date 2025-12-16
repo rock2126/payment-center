@@ -1,0 +1,209 @@
+package org.trade.solana.task;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.trade.solana.entity.CoboTransactionEntity;
+import org.trade.solana.enums.CoboTransactionStatus;
+import org.trade.solana.enums.CoboTransactionType;
+import org.trade.solana.service.ICfWorkersApiService;
+import org.trade.solana.service.ICoboTransactionService;
+import org.trade.solana.vo.cobo.CoboDepositsResponse;
+import org.trade.solana.vo.cobo.CoboTransactionStatusResponse;
+
+import java.math.BigDecimal;
+import java.util.List;
+
+/**
+ * Cobo 充值轮询定时任务
+ * 
+ * 定期从 backend 获取待处理的充值，并更新本地记录
+ * 同时轮询已提交交易的状态
+ */
+@Slf4j
+@Component
+public class CoboDepositPollingTask {
+
+    @Autowired
+    private ICoboTransactionService coboTransactionService;
+
+    @Autowired
+    private ICfWorkersApiService cfWorkersApiService;
+
+    /**
+     * 轮询充值（每 30 秒执行一次）
+     */
+    @Scheduled(fixedDelay = 30000)
+    public void pollDeposits() {
+        try {
+            log.debug("开始轮询充值...");
+
+            // 1. 获取活跃钱包地址
+            List<String> addresses = coboTransactionService.getActiveWalletAddresses();
+            if (addresses == null || addresses.isEmpty()) {
+                log.debug("没有活跃钱包地址，跳过轮询");
+                return;
+            }
+
+            // 2. 获取上次轮询时间
+            Long lastPollTime = coboTransactionService.getLastDepositPollTime();
+
+            // 3. 调用 backend 获取待处理充值
+            CoboDepositsResponse response = cfWorkersApiService.getPendingDeposits(addresses, lastPollTime);
+            if (response == null || !response.getSuccess() || response.getDeposits() == null) {
+                log.debug("没有待处理的充值");
+                return;
+            }
+
+            // 4. 处理每笔充值
+            for (CoboDepositsResponse.DepositRecord deposit : response.getDeposits()) {
+                processDeposit(deposit);
+            }
+
+            // 5. 更新轮询时间
+            coboTransactionService.updateLastDepositPollTime(System.currentTimeMillis());
+
+            log.debug("充值轮询完成，处理了 {} 笔", response.getDeposits().size());
+        } catch (Exception e) {
+            log.error("轮询充值异常: ", e);
+        }
+    }
+
+    /**
+     * 处理单笔充值
+     */
+    private void processDeposit(CoboDepositsResponse.DepositRecord deposit) {
+        try {
+            // 检查是否已处理
+            if (coboTransactionService.isDepositProcessed(deposit.getCoboTransactionId())) {
+                log.debug("充值已处理: {}", deposit.getCoboTransactionId());
+                return;
+            }
+
+            // 创建本地记录
+            CoboTransactionEntity entity = new CoboTransactionEntity();
+            entity.setCoboTransactionId(deposit.getCoboTransactionId());
+            entity.setType(CoboTransactionType.DEPOSIT);
+            entity.setChangeType(1);
+            entity.setToAddress(deposit.getAddress());
+            entity.setFromAddress(deposit.getFromAddress());
+            entity.setAmount(deposit.getAmount() != null ? deposit.getAmount() : BigDecimal.ZERO);
+            entity.setToken(deposit.getToken() != null ? deposit.getToken() : "USDC");
+            entity.setTxHash(deposit.getTxHash());
+            entity.setStatus(CoboTransactionStatus.SUCCESS);
+            entity.setConfirmedAt(System.currentTimeMillis());
+
+            // 保存记录
+            if (coboTransactionService.saveDeposit(entity)) {
+                // 发送充值成功通知
+                coboTransactionService.notifyDepositSuccess(entity);
+                log.info("充值处理成功: coboTxId={}, amount={}", deposit.getCoboTransactionId(), deposit.getAmount());
+            }
+        } catch (Exception e) {
+            log.error("处理充值异常: coboTxId={}, error={}", deposit.getCoboTransactionId(), e.getMessage());
+        }
+    }
+
+    /**
+     * 轮询交易状态（每 60 秒执行一次）
+     */
+    @Scheduled(fixedDelay = 60000)
+    public void pollTransactionStatus() {
+        try {
+            log.debug("开始轮询交易状态...");
+
+            // 获取待确认的交易
+            List<CoboTransactionEntity> pendingTxs = coboTransactionService.getPendingTransactions();
+            if (pendingTxs == null || pendingTxs.isEmpty()) {
+                log.debug("没有待确认的交易");
+                return;
+            }
+
+            for (CoboTransactionEntity tx : pendingTxs) {
+                pollSingleTransaction(tx);
+            }
+
+            log.debug("交易状态轮询完成，处理了 {} 笔", pendingTxs.size());
+        } catch (Exception e) {
+            log.error("轮询交易状态异常: ", e);
+        }
+    }
+
+    /**
+     * 轮询单笔交易状态
+     */
+    private void pollSingleTransaction(CoboTransactionEntity tx) {
+        try {
+            if (tx.getCoboTransactionId() == null) {
+                return;
+            }
+
+            CoboTransactionStatusResponse response = cfWorkersApiService.getTransactionStatus(tx.getCoboTransactionId());
+            if (response == null || !response.getSuccess()) {
+                return;
+            }
+
+            String status = response.getStatus();
+            if ("SUCCESS".equalsIgnoreCase(status) || "COMPLETED".equalsIgnoreCase(status)) {
+                // 交易成功
+                tx.setStatus(CoboTransactionStatus.SUCCESS);
+                tx.setTxHash(response.getTxHash());
+                tx.setFee(response.getFee());
+                tx.setConfirmations(response.getConfirmations());
+                tx.setConfirmedAt(System.currentTimeMillis());
+                tx.setUpdatedAt(System.currentTimeMillis());
+                coboTransactionService.updateById(tx);
+                coboTransactionService.notifyTransactionSuccess(tx);
+                log.info("交易确认成功: requestId={}, txHash={}", tx.getRequestId(), tx.getTxHash());
+            } else if ("FAILED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
+                // 交易失败
+                tx.setStatus(CoboTransactionStatus.FAILED);
+                tx.setFailReason(response.getFailReason());
+                tx.setUpdatedAt(System.currentTimeMillis());
+                coboTransactionService.updateById(tx);
+                coboTransactionService.notifyTransactionFailed(tx);
+                log.warn("交易失败: requestId={}, reason={}", tx.getRequestId(), tx.getFailReason());
+            } else if ("CONFIRMING".equalsIgnoreCase(status)) {
+                // 确认中，更新确认数
+                tx.setStatus(CoboTransactionStatus.CONFIRMING);
+                tx.setConfirmations(response.getConfirmations());
+                tx.setUpdatedAt(System.currentTimeMillis());
+                coboTransactionService.updateById(tx);
+            }
+            // 其他状态保持不变
+        } catch (Exception e) {
+            log.error("轮询单笔交易状态异常: requestId={}, error={}", tx.getRequestId(), e.getMessage());
+        }
+    }
+
+    /**
+     * 重试失败的交易（每 5 分钟执行一次）
+     */
+    @Scheduled(fixedDelay = 300000)
+    public void retryFailedTransactions() {
+        try {
+            log.debug("开始重试失败交易...");
+
+            List<CoboTransactionEntity> retryTxs = coboTransactionService.getRetryTransactions();
+            if (retryTxs == null || retryTxs.isEmpty()) {
+                log.debug("没有需要重试的交易");
+                return;
+            }
+
+            int successCount = 0;
+            for (CoboTransactionEntity tx : retryTxs) {
+                try {
+                    coboTransactionService.retryTransaction(tx);
+                    successCount++;
+                } catch (Exception e) {
+                    log.error("重试单笔交易失败: requestId={}, error={}", tx.getRequestId(), e.getMessage());
+                }
+            }
+
+            log.debug("重试交易完成，成功 {}/{} 笔", successCount, retryTxs.size());
+        } catch (Exception e) {
+            log.error("重试失败交易异常: ", e);
+        }
+    }
+}

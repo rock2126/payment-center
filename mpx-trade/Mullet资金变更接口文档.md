@@ -19,13 +19,13 @@
 ┌─────────────────┐     MQ 消息      ┌────────┴────────┐     HTTP API      ┌─────────────────┐
 │   上游业务系统    │ ──────────────▶ │   mpx-trade     │ ────────────────▶ │    backend      │
 │                 │                  │  (Java 微服务)   │                   │  (Cobo 钱包服务) │
-│  • 交易/订单     │◀──── MQ 回执 ───│                 │◀── 充值/提现回调 ─│                 │
+│  • 交易/订单     │◀──── MQ 回执 ───│                 │◀── 轮询查询状态 ──│                 │
 │  • 资金管理      │                  │  • 接收MQ消息    │                   │  • Cobo API对接  │
 │  • 跟单管理      │                  │  • 调用backend  │                   │  • Webhook处理   │
 └─────────────────┘                  │  • 调用Solana   │                   │  • 地址管理      │
-                                     │  • 返回MQ回执    │                   └─────────────────┘
-                                     └─────────────────┘                            │
-                                                                                    ▼
+                                     │  • 轮询状态     │                   └─────────────────┘
+                                     │  • 返回MQ回执    │                            │
+                                     └─────────────────┘                            ▼
                                                                            ┌─────────────────┐
                                                                            │   Cobo 第三方    │
                                                                            │   钱包服务       │
@@ -36,7 +36,7 @@
 
 | changeType | 类型 | 路径 | 说明 |
 |------------|------|------|------|
-| 1 | 充值 | Cobo | backend 接收 Cobo Webhook 回调 mpx-trade |
+| 1 | 充值 | Cobo | mpx-trade 轮询 backend API 获取新充值（轮询模式） |
 | 2 | 提现 | Cobo | mpx-trade 调用 backend API，backend 调用 Cobo |
 | 3 | 消费 | Cobo | mpx-trade 调用 backend API，backend 调用 Cobo 转账 |
 | 4 | 退款 | Cobo | mpx-trade 调用 backend API，backend 调用 Cobo 转账 |
@@ -48,12 +48,15 @@
 1. 上游业务系统通过 MQ 发送创建钱包请求，**mpx-trade** 调用 **backend** 的创建钱包接口，返回 Solana 钱包地址与交易账户绑定
 
 2. 发生资金变更时，上游业务系统将记录通过 MQ 发送给 mpx-trade：
-   - **充值（changeType=1）**：backend 接收 Cobo Webhook 回调，通知 mpx-trade
+   - **充值（changeType=1）**：MQ 消息被跳过，由 mpx-trade 定时轮询 backend API 获取新充值
    - **提现（changeType=2）**：mpx-trade 调用 backend API 执行提现
    - **消费（changeType=3）**：mpx-trade 调用 backend API 执行转账
    - **退款（changeType=4）**：mpx-trade 调用 backend API 执行转账
 
-3. backend 接收 Cobo Webhook 回调（交易状态变更），通过 **充值回调接口** 通知 mpx-trade
+3. mpx-trade 通过定时任务轮询 backend API：
+   - **充值轮询**（每 30 秒）：`GET /api/v1/deposits/pending` 获取新充值
+   - **交易状态轮询**（每 60 秒）：`GET /api/v1/transactions/{id}` 查询交易状态
+   - **失败重试**（每 5 分钟）：重试状态为 RETRY 的交易
 
 4. mpx-trade 处理完成后，将处理状态通过 MQ 返回给上游业务系统
 
@@ -76,7 +79,7 @@
 
 - **提供方**: backend
 
-- **Endpoint**: POST /api/cobo/wallet/create
+- **Endpoint**: POST /api/v1/wallet/create
 
 - **Content-Type**: application/json
 
@@ -119,71 +122,102 @@ success | Boolean | 请求是否成功 | true
 }
 ```
 
-#### 2. 充值回调接口（backend 回调 mpx-trade）
+#### 2. 充值轮询接口（mpx-trade 调用 backend）
 
-- **描述**：backend 接收 Cobo Webhook 充值通知后，回调此接口通知 mpx-trade 充值到账。
+- **描述**：mpx-trade 定时轮询此接口获取新的充值记录。采用轮询模式而非回调模式。
 
-- **调用方**: backend
+- **调用方**: mpx-trade（定时任务，每 30 秒）
 
-- **提供方**: mpx-trade
+- **提供方**: backend
 
-- **Endpoint**: POST /api/callback/recharge
+- **Endpoint**: GET /api/v1/deposits/pending
 
-- **Content-Type**: application/json
-
-> 注意：backend 需实现重试机制，mpx-trade 接口需保证幂等性。
-
-##### 请求参数 (Body)：
+##### 请求参数 (Query)：
 
 字段名 | 类型 | 必填 | 描述 | 示例值
 --- | --- | --- | --- | ---
-rechargeId | Long | 是 | 充值唯一ID，用于幂等 | “12314123123”
-txHash | String | 是 | 交易哈希（区块链） | “0xabcd…”
-fromAddress | String | 是 | 付款方地址 | “0x1111…”
-toAddress | String | 是 | 收款方地址（即本系统钱包地址） | “0x742d35Cc…”
-amount | String | 是 | 充值金额 | “100.00”
-currency | String | 是 | 币种 | “USDC”
-blockHeight | Integer | 否 | 区块链区块高度 | 19283746
-confirmations | Integer | 否 | 确认数 | 12
-status | Integer | 是 | 状态：1-等待确认，2-成功，3-失败 | 2
+addresses | String | 是 | 钱包地址列表（逗号分隔） | "addr1,addr2,addr3"
+since | Long | 否 | 起始时间戳（毫秒），只返回此时间之后的充值 | 1702800000000
 
 请求示例：
 
-```json
-{
-    "rechargeId": "NOTIFY001",
-    "txHash": "0xabcd1234567890abcdef...",
-    "fromAddress": "0x1111aaaa...",
-    "toAddress": "0x742d35Cc6634C0532925a3b844Bc9e...",
-    "amount": "100.00",
-    "currency": "USDC",
-    "blockHeight": 19283746,
-    "confirmations": 12,
-    "status": 2
-}
+```
+GET /api/v1/deposits/pending?addresses=addr1,addr2&since=1702800000000
 ```
 
 ##### 成功响应 (HTTP 200)：
 
 字段名 | 类型 | 描述 | 示例值
 --- | --- | --- | --- 
-code | Integer | 业务状态码，200表示成功 | 200
-msg | String | 提示信息 | 操作成功
-data | Object | 返回信息 | -
 success | Boolean | 请求是否成功 | true
+deposits | Array | 充值记录列表 | -
+deposits[].coboTransactionId | String | Cobo 交易ID | "COBO-TX-001"
+deposits[].address | String | 收款钱包地址 | "addr1"
+deposits[].fromAddress | String | 付款方地址 | "external-addr"
+deposits[].amount | String | 充值金额 | "100.00"
+deposits[].token | String | 币种 | "USDC"
+deposits[].txHash | String | 区块链交易哈希 | "0xabcd..."
+deposits[].confirmations | Integer | 确认数 | 12
+deposits[].createdAt | Long | 创建时间戳 | 1702800000000
 
 响应示例：
 
 ```json
 {
-    "code": 200,
-    "msg": "success",
-    "data": null,
-    "success": true
+    "success": true,
+    "deposits": [
+        {
+            "coboTransactionId": "COBO-TX-001",
+            "address": "addr1",
+            "fromAddress": "external-addr",
+            "amount": "100.00",
+            "token": "USDC",
+            "txHash": "0xabcd1234567890abcdef...",
+            "confirmations": 12,
+            "createdAt": 1702800000000
+        }
+    ]
 }
 ```
 
-#### 3. MQ消息规范：资金变更记录（上游业务系统 -> mpx-trade）
+#### 3. 交易状态查询接口（mpx-trade 调用 backend）
+
+- **描述**：查询单笔交易的状态，用于轮询提现/转账的执行结果。
+
+- **调用方**: mpx-trade（定时任务，每 60 秒）
+
+- **提供方**: backend
+
+- **Endpoint**: GET /api/v1/transactions/{requestId}
+
+##### 路径参数：
+
+字段名 | 类型 | 必填 | 描述 | 示例值
+--- | --- | --- | --- | ---
+requestId | String | 是 | 交易请求ID | "REQ-001"
+
+##### 成功响应 (HTTP 200)：
+
+字段名 | 类型 | 描述 | 示例值
+--- | --- | --- | --- 
+success | Boolean | 请求是否成功 | true
+status | String | 交易状态：PENDING/SUBMITTED/CONFIRMING/SUCCESS/FAILED | "SUCCESS"
+txHash | String | 区块链交易哈希 | "0xabcd..."
+confirmations | Integer | 确认数 | 12
+failReason | String | 失败原因（仅 FAILED 时返回） | "Insufficient balance"
+
+响应示例：
+
+```json
+{
+    "success": true,
+    "status": "SUCCESS",
+    "txHash": "0xabcd1234567890abcdef...",
+    "confirmations": 12
+}
+```
+
+#### 4. MQ消息规范：资金变更记录（上游业务系统 -> mpx-trade）
 
 - **描述**：当账户余额发生变动时，上游业务系统（生产者）向消息队列发送此消息，触发 mpx-trade（消费者）调用 backend API（Cobo）进行后续处理。
 
@@ -191,9 +225,11 @@ success | Boolean | 请求是否成功 | true
 
 - **消费者**: mpx-trade
 
-- **Exchange**: funds.change.exchange
+- **Exchange**: `fundsChangeExchange`
 
-- **Routing Key**: funds.change.record
+- **Queue**: `queue.funds.change.record`
+
+- **Routing Key**: `funds.change.record`
 
 ##### 消息格式 (JSON)：
 
@@ -224,37 +260,104 @@ remark | String | 否 | 备注 | “用户充值”
 }
 ```
 
-#### 4. MQ消息规范：处理状态回执（mpx-trade -> 上游业务系统）
+#### 5. MQ消息规范：处理状态回执（mpx-trade -> 上游业务系统）
 
-- **描述**：mpx-trade 调用 backend API 处理完资金变更记录后（或收到 backend 回调后），将处理状态通过 MQ 发回给上游业务系统，上游据此更新本地资金记录的状态。
+- **描述**：mpx-trade 调用 backend API 处理完资金变更记录后（通过轮询确认交易状态），将处理状态通过 MQ 发回给上游业务系统，上游据此更新本地资金记录的状态。
 
 - **生产者**: mpx-trade
 
 - **消费者**: 上游业务系统
 
-- **Exchange**: funds.status.exchange
+- **Exchange**: `fundsStatusExchange`
 
-- **Routing Key**: funds.status.receipt
+- **Queue**: `queue.funds.status.receipt`
+
+- **Routing Key**: `funds.status.receipt`
 
 ##### 消息格式 (JSON)：
 
+**充值成功通知（type=DEPOSIT_SUCCESS）：**
+
 字段名 | 类型 | 必填 | 描述 | 示例值
 --- | --- | --- | --- | ---
-syncId | Long | 是 | 资金变更同步的ID | 123
-txHash | String | 是 | 交易哈希（区块链） | “0xabcd…”
-status | String | 是 | 处理状态：2-处理成功，3-处理失败 | 2
-blockHeight | Integer | 否 | 区块链区块高度 | 19283746
-confirmations | Integer | 否 | 确认数 | 12
-remark | String | 否 | 失败原因或备注 | “已入账”
+type | String | 是 | 消息类型 | "DEPOSIT_SUCCESS"
+tradeAccountId | Long | 是 | 交易账户ID | 100
+address | String | 是 | 收款钱包地址 | "addr1"
+amount | BigDecimal | 是 | 金额 | 100.00
+token | String | 是 | 币种 | "USDC"
+txHash | String | 是 | 区块链交易哈希 | "0xabcd..."
+coboTransactionId | String | 是 | Cobo 交易ID | "COBO-TX-001"
+timestamp | Long | 是 | 时间戳 | 1702800000000
 
-消息示例（成功）：
+**交易成功通知（type=TRANSACTION_SUCCESS）：**
+
+字段名 | 类型 | 必填 | 描述 | 示例值
+--- | --- | --- | --- | ---
+type | String | 是 | 消息类型 | "TRANSACTION_SUCCESS"
+transactionType | String | 是 | 交易类型 | "WITHDRAW"
+changeType | Integer | 是 | 变更类型：2-提现，3-消费，4-退款 | 2
+tradeAccountId | Long | 是 | 交易账户ID | 100
+requestId | String | 是 | 请求ID | "REQ-001"
+amount | BigDecimal | 是 | 金额 | 100.00
+txHash | String | 是 | 区块链交易哈希 | "0xabcd..."
+fee | BigDecimal | 否 | 手续费 | 0.01
+timestamp | Long | 是 | 时间戳 | 1702800000000
+
+**交易失败通知（type=TRANSACTION_FAILED）：**
+
+字段名 | 类型 | 必填 | 描述 | 示例值
+--- | --- | --- | --- | ---
+type | String | 是 | 消息类型 | "TRANSACTION_FAILED"
+transactionType | String | 是 | 交易类型 | "WITHDRAW"
+changeType | Integer | 是 | 变更类型：2-提现，3-消费，4-退款 | 2
+tradeAccountId | Long | 是 | 交易账户ID | 100
+requestId | String | 是 | 请求ID | "REQ-001"
+amount | BigDecimal | 是 | 金额 | 100.00
+failReason | String | 是 | 失败原因 | "Insufficient balance"
+timestamp | Long | 是 | 时间戳 | 1702800000000
+
+消息示例（充值成功）：
 
 ```json
 {
-  "syncId": 123
-  "processStatus": 2,
-  "processTime": 1698393601000,
-  "processor": "accounting-service",
-  "remark": "已入账"
+  "type": "DEPOSIT_SUCCESS",
+  "tradeAccountId": 100,
+  "address": "36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd",
+  "amount": 100.00,
+  "token": "USDC",
+  "txHash": "0xabcd1234567890abcdef...",
+  "coboTransactionId": "COBO-TX-001",
+  "timestamp": 1702800000000
+}
+```
+
+消息示例（交易成功）：
+
+```json
+{
+  "type": "TRANSACTION_SUCCESS",
+  "transactionType": "WITHDRAW",
+  "changeType": 2,
+  "tradeAccountId": 100,
+  "requestId": "REQ-001",
+  "amount": 50.00,
+  "txHash": "0xabcd1234567890abcdef...",
+  "fee": 0.01,
+  "timestamp": 1702800000000
+}
+```
+
+消息示例（交易失败）：
+
+```json
+{
+  "type": "TRANSACTION_FAILED",
+  "transactionType": "WITHDRAW",
+  "changeType": 2,
+  "tradeAccountId": 100,
+  "requestId": "REQ-001",
+  "amount": 50.00,
+  "failReason": "Insufficient balance",
+  "timestamp": 1702800000000
 }
 ```

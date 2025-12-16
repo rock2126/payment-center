@@ -1,0 +1,520 @@
+package org.trade.solana.listener;
+
+import com.alibaba.fastjson.JSON;
+import com.rabbitmq.client.Channel;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessageProperties;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.trade.solana.constant.TradeMqConstant;
+import org.trade.solana.entity.CoboTransactionEntity;
+import org.trade.solana.enums.CoboTransactionStatus;
+import org.trade.solana.enums.CoboTransactionType;
+import org.trade.solana.service.ICfWorkersApiService;
+import org.trade.solana.service.ICoboTransactionService;
+import org.trade.solana.vo.cobo.CoboTransferResponse;
+import org.trade.solana.vo.cobo.CoboWithdrawRequest;
+import org.trade.solana.vo.cobo.CoboWithdrawResponse;
+
+import java.math.BigDecimal;
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/**
+ * FundsChangeQueueHandler 单元测试
+ */
+@ExtendWith(MockitoExtension.class)
+class FundsChangeQueueHandlerTest {
+
+    @Mock
+    private ICfWorkersApiService cfWorkersApiService;
+
+    @Mock
+    private ICoboTransactionService coboTransactionService;
+
+    @Mock
+    private RabbitTemplate rabbitTemplate;
+
+    @Mock
+    private Channel channel;
+
+    @Mock
+    private Message message;
+
+    @Mock
+    private MessageProperties messageProperties;
+
+    @InjectMocks
+    private FundsChangeQueueHandler handler;
+
+    @BeforeEach
+    void setUp() {
+        when(message.getMessageProperties()).thenReturn(messageProperties);
+        when(messageProperties.getDeliveryTag()).thenReturn(1L);
+    }
+
+    private String buildMessage(Integer changeType, String walletAddress, String toAddress, 
+                                BigDecimal amount, Long syncId) {
+        Map<String, Object> params = new HashMap<>();
+        params.put("syncId", syncId);
+        params.put("walletAddress", walletAddress);
+        params.put("changeType", changeType);
+        params.put("amount", amount);
+        params.put("currency", "USDC");
+        params.put("businessId", "BIZ-001");
+        params.put("remark", "Test transaction");
+        params.put("tradeAccountId", 100L);
+        params.put("toAddress", toAddress);
+        return JSON.toJSONString(params);
+    }
+
+    // ==================== 充值消息测试 ====================
+
+    @Test
+    @DisplayName("处理充值消息 - 跳过处理（由轮询处理）")
+    void testHandleDeposit_Skip() throws Exception {
+        // Given
+        String messageParams = buildMessage(1, "WALLET-001", null, new BigDecimal("100.00"), 1001L);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then
+        verify(channel).basicAck(1L, false);
+        // 充值由轮询处理，不应调用 API
+        verify(cfWorkersApiService, never()).withdraw(any());
+        verify(cfWorkersApiService, never()).transfer(any());
+    }
+
+    // ==================== 提现消息测试 ====================
+
+    @Test
+    @DisplayName("处理提现消息 - 成功")
+    void testHandleWithdraw_Success() throws Exception {
+        // Given
+        String messageParams = buildMessage(2, "FROM-WALLET", "TO-EXTERNAL", new BigDecimal("50.00"), 1002L);
+        
+        CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setRequestId("REQ-001");
+        when(coboTransactionService.createWithdrawTransaction(
+            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+        )).thenReturn(entity);
+        
+        CoboWithdrawResponse response = new CoboWithdrawResponse();
+        response.setSuccess(true);
+        response.setCoboTransactionId("COBO-TX-001");
+        when(cfWorkersApiService.withdraw(any())).thenReturn(response);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then
+        verify(coboTransactionService).createWithdrawTransaction(
+            eq(100L), eq("FROM-WALLET"), eq("TO-EXTERNAL"), 
+            eq(new BigDecimal("50.00")), eq("BIZ-001"), eq("Test transaction")
+        );
+        verify(cfWorkersApiService).withdraw(any());
+        verify(coboTransactionService).updateById(any());
+        verify(channel).basicAck(1L, false);
+    }
+
+    @Test
+    @DisplayName("处理提现消息 - 失败发送回执")
+    void testHandleWithdraw_Failed() throws Exception {
+        // Given
+        String messageParams = buildMessage(2, "FROM-WALLET", "TO-EXTERNAL", new BigDecimal("50.00"), 1003L);
+        
+        CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setRequestId("REQ-002");
+        when(coboTransactionService.createWithdrawTransaction(
+            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+        )).thenReturn(entity);
+        
+        CoboWithdrawResponse response = new CoboWithdrawResponse();
+        response.setSuccess(false);
+        response.setError("Insufficient balance");
+        when(cfWorkersApiService.withdraw(any())).thenReturn(response);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then
+        verify(rabbitTemplate).convertAndSend(
+            eq(TradeMqConstant.FUNDS_STATUS_EXCHANGE),
+            eq(TradeMqConstant.FUNDS_STATUS_ROUTING_KEY),
+            anyString()
+        );
+        verify(channel).basicAck(1L, false);
+    }
+
+    // ==================== 消费消息测试 ====================
+
+    @Test
+    @DisplayName("处理消费消息 - 成功")
+    void testHandleConsume_Success() throws Exception {
+        // Given
+        String messageParams = buildMessage(3, "FROM-WALLET", "PLATFORM-WALLET", new BigDecimal("30.00"), 1004L);
+        
+        CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setRequestId("REQ-003");
+        when(coboTransactionService.createTransferTransaction(
+            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
+        )).thenReturn(entity);
+        
+        CoboTransferResponse response = new CoboTransferResponse();
+        response.setSuccess(true);
+        response.setCoboTransactionId("COBO-TX-002");
+        when(cfWorkersApiService.transfer(any())).thenReturn(response);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then
+        verify(coboTransactionService).createTransferTransaction(
+            eq(100L), eq("FROM-WALLET"), eq("PLATFORM-WALLET"), 
+            eq(new BigDecimal("30.00")), eq(3), eq("BIZ-001"), eq("Test transaction")
+        );
+        verify(cfWorkersApiService).transfer(any());
+        verify(channel).basicAck(1L, false);
+    }
+
+    // ==================== 退款消息测试 ====================
+
+    @Test
+    @DisplayName("处理退款消息 - 成功")
+    void testHandleRefund_Success() throws Exception {
+        // Given
+        String messageParams = buildMessage(4, "PLATFORM-WALLET", "USER-WALLET", new BigDecimal("20.00"), 1005L);
+        
+        CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setRequestId("REQ-004");
+        when(coboTransactionService.createTransferTransaction(
+            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
+        )).thenReturn(entity);
+        
+        CoboTransferResponse response = new CoboTransferResponse();
+        response.setSuccess(true);
+        response.setCoboTransactionId("COBO-TX-003");
+        when(cfWorkersApiService.transfer(any())).thenReturn(response);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then
+        verify(coboTransactionService).createTransferTransaction(
+            eq(100L), eq("PLATFORM-WALLET"), eq("USER-WALLET"), 
+            eq(new BigDecimal("20.00")), eq(4), eq("BIZ-001"), eq("Test transaction")
+        );
+        verify(cfWorkersApiService).transfer(any());
+        verify(channel).basicAck(1L, false);
+    }
+
+    // ==================== 异常处理测试 ====================
+
+    @Test
+    @DisplayName("处理未知 changeType")
+    void testHandleUnknownChangeType() throws Exception {
+        // Given
+        String messageParams = buildMessage(99, "WALLET", "TO", new BigDecimal("10.00"), 1006L);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then
+        verify(channel).basicAck(1L, false);
+        // 不应调用任何 API
+        verify(cfWorkersApiService, never()).withdraw(any());
+        verify(cfWorkersApiService, never()).transfer(any());
+    }
+
+    @Test
+    @DisplayName("处理无效 JSON 消息")
+    void testHandleInvalidJson() throws Exception {
+        // Given
+        String invalidJson = "not a valid json";
+
+        // When
+        handler.fundsChangeHandlerManualAck(invalidJson, message, channel);
+
+        // Then
+        verify(channel).basicAck(1L, false);
+    }
+
+    @Test
+    @DisplayName("处理过程中异常会被捕获并 ACK")
+    void testHandleException_CaughtAndAck() throws Exception {
+        // Given - handleWithdraw 内部捕获异常，不会导致 basicRecover
+        String messageParams = buildMessage(2, "FROM", "TO", new BigDecimal("50.00"), 1007L);
+        when(coboTransactionService.createWithdrawTransaction(
+            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+        )).thenThrow(new RuntimeException("Database error"));
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then - 内部异常被捕获，消息仍然 ACK
+        verify(channel).basicAck(1L, false);
+    }
+
+    // ==================== 边界条件测试 ====================
+
+    @Test
+    @DisplayName("处理零金额提现请求")
+    void testHandleWithdraw_ZeroAmount() throws Exception {
+        // Given
+        String messageParams = buildMessage(2, "FROM", "TO", BigDecimal.ZERO, 2001L);
+        
+        CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setRequestId("REQ-ZERO");
+        when(coboTransactionService.createWithdrawTransaction(
+            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+        )).thenReturn(entity);
+        
+        CoboWithdrawResponse response = new CoboWithdrawResponse();
+        response.setSuccess(true);
+        response.setCoboTransactionId("COBO-ZERO");
+        when(cfWorkersApiService.withdraw(any())).thenReturn(response);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then
+        verify(coboTransactionService).createWithdrawTransaction(
+            eq(100L), eq("FROM"), eq("TO"), 
+            eq(BigDecimal.ZERO), eq("BIZ-001"), eq("Test transaction")
+        );
+        verify(channel).basicAck(1L, false);
+    }
+
+    @Test
+    @DisplayName("处理极大金额交易")
+    void testHandleTransfer_LargeAmount() throws Exception {
+        // Given
+        BigDecimal largeAmount = new BigDecimal("999999999999.999999");
+        String messageParams = buildMessage(3, "FROM", "TO", largeAmount, 2002L);
+        
+        CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setRequestId("REQ-LARGE");
+        when(coboTransactionService.createTransferTransaction(
+            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
+        )).thenReturn(entity);
+        
+        CoboTransferResponse response = new CoboTransferResponse();
+        response.setSuccess(true);
+        response.setCoboTransactionId("COBO-LARGE");
+        when(cfWorkersApiService.transfer(any())).thenReturn(response);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then
+        verify(coboTransactionService).createTransferTransaction(
+            anyLong(), anyString(), anyString(), 
+            eq(largeAmount), eq(3), anyString(), anyString()
+        );
+        verify(channel).basicAck(1L, false);
+    }
+
+    @Test
+    @DisplayName("处理空 walletAddress")
+    void testHandle_NullWalletAddress() throws Exception {
+        // Given
+        String messageParams = buildMessage(2, null, "TO", new BigDecimal("10.00"), 2003L);
+        
+        CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setRequestId("REQ-NULL-FROM");
+        when(coboTransactionService.createWithdrawTransaction(
+            anyLong(), isNull(), anyString(), any(BigDecimal.class), anyString(), anyString()
+        )).thenReturn(entity);
+        
+        CoboWithdrawResponse response = new CoboWithdrawResponse();
+        response.setSuccess(true);
+        response.setCoboTransactionId("COBO-NULL-FROM");
+        when(cfWorkersApiService.withdraw(any())).thenReturn(response);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then - 即使地址为空，仍然正常处理
+        verify(channel).basicAck(1L, false);
+    }
+
+    @Test
+    @DisplayName("处理空 toAddress 的提现")
+    void testHandleWithdraw_NullToAddress() throws Exception {
+        // Given
+        String messageParams = buildMessage(2, "FROM", null, new BigDecimal("10.00"), 2004L);
+        
+        CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setRequestId("REQ-NULL-TO");
+        when(coboTransactionService.createWithdrawTransaction(
+            anyLong(), anyString(), isNull(), any(BigDecimal.class), anyString(), anyString()
+        )).thenReturn(entity);
+        
+        CoboWithdrawResponse response = new CoboWithdrawResponse();
+        response.setSuccess(false);
+        response.setError("toAddress is required");
+        when(cfWorkersApiService.withdraw(any())).thenReturn(response);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then
+        verify(rabbitTemplate).convertAndSend(
+            eq(TradeMqConstant.FUNDS_STATUS_EXCHANGE),
+            eq(TradeMqConstant.FUNDS_STATUS_ROUTING_KEY),
+            anyString()
+        );
+        verify(channel).basicAck(1L, false);
+    }
+
+    @Test
+    @DisplayName("处理空 JSON 对象 - 触发异常恢复")
+    void testHandleEmptyJsonObject() throws Exception {
+        // Given - 空 JSON 没有 changeType 会导致 NPE，进入异常处理
+        String emptyJson = "{}";
+
+        // When
+        handler.fundsChangeHandlerManualAck(emptyJson, message, channel);
+
+        // Then - 空 JSON 触发异常，调用 basicRecover
+        verify(channel).basicRecover();
+        verify(cfWorkersApiService, never()).withdraw(any());
+        verify(cfWorkersApiService, never()).transfer(any());
+    }
+
+    @Test
+    @DisplayName("处理负数 changeType")
+    void testHandleNegativeChangeType() throws Exception {
+        // Given
+        String messageParams = buildMessage(-1, "FROM", "TO", new BigDecimal("10.00"), 2005L);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then - 负数 changeType 应该被忽略
+        verify(channel).basicAck(1L, false);
+        verify(cfWorkersApiService, never()).withdraw(any());
+        verify(cfWorkersApiService, never()).transfer(any());
+    }
+
+    // ==================== API 响应边界测试 ====================
+
+    @Test
+    @DisplayName("提现 API 返回 null 响应")
+    void testHandleWithdraw_NullResponse() throws Exception {
+        // Given
+        String messageParams = buildMessage(2, "FROM", "TO", new BigDecimal("50.00"), 2006L);
+        
+        CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setRequestId("REQ-NULL-RESP");
+        when(coboTransactionService.createWithdrawTransaction(
+            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+        )).thenReturn(entity);
+        
+        when(cfWorkersApiService.withdraw(any())).thenReturn(null);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then - null 响应应该被处理为失败
+        verify(rabbitTemplate).convertAndSend(
+            eq(TradeMqConstant.FUNDS_STATUS_EXCHANGE),
+            eq(TradeMqConstant.FUNDS_STATUS_ROUTING_KEY),
+            anyString()
+        );
+        verify(channel).basicAck(1L, false);
+    }
+
+    @Test
+    @DisplayName("转账 API 返回 null 响应")
+    void testHandleTransfer_NullResponse() throws Exception {
+        // Given
+        String messageParams = buildMessage(3, "FROM", "TO", new BigDecimal("30.00"), 2007L);
+        
+        CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setRequestId("REQ-TRANSFER-NULL");
+        when(coboTransactionService.createTransferTransaction(
+            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
+        )).thenReturn(entity);
+        
+        when(cfWorkersApiService.transfer(any())).thenReturn(null);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then
+        verify(rabbitTemplate).convertAndSend(
+            eq(TradeMqConstant.FUNDS_STATUS_EXCHANGE),
+            eq(TradeMqConstant.FUNDS_STATUS_ROUTING_KEY),
+            anyString()
+        );
+        verify(channel).basicAck(1L, false);
+    }
+
+    @Test
+    @DisplayName("API 调用抛出异常")
+    void testHandleWithdraw_ApiThrowsException() throws Exception {
+        // Given
+        String messageParams = buildMessage(2, "FROM", "TO", new BigDecimal("50.00"), 2008L);
+        
+        CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setRequestId("REQ-EXCEPTION");
+        when(coboTransactionService.createWithdrawTransaction(
+            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+        )).thenReturn(entity);
+        
+        when(cfWorkersApiService.withdraw(any())).thenThrow(new RuntimeException("Network timeout"));
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then - 异常被内部捕获，消息 ACK
+        verify(channel).basicAck(1L, false);
+    }
+
+    // ==================== 消息格式验证测试 ====================
+
+    @Test
+    @DisplayName("验证提现成功时发送的回执格式")
+    void testWithdrawSuccess_ReceiptFormat() throws Exception {
+        // Given
+        String messageParams = buildMessage(2, "FROM-ADDR", "TO-EXTERNAL", new BigDecimal("100.00"), 3001L);
+        
+        CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setRequestId("REQ-FORMAT-TEST");
+        when(coboTransactionService.createWithdrawTransaction(
+            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+        )).thenReturn(entity);
+        
+        CoboWithdrawResponse response = new CoboWithdrawResponse();
+        response.setSuccess(true);
+        response.setCoboTransactionId("COBO-FORMAT-TEST");
+        when(cfWorkersApiService.withdraw(any())).thenReturn(response);
+
+        // When
+        handler.fundsChangeHandlerManualAck(messageParams, message, channel);
+
+        // Then
+        ArgumentCaptor<CoboWithdrawRequest> requestCaptor = ArgumentCaptor.forClass(CoboWithdrawRequest.class);
+        verify(cfWorkersApiService).withdraw(requestCaptor.capture());
+        
+        CoboWithdrawRequest capturedRequest = requestCaptor.getValue();
+        assertEquals(100L, capturedRequest.getTradeAccountId());
+        assertEquals("FROM-ADDR", capturedRequest.getFromAddress());
+        assertEquals("TO-EXTERNAL", capturedRequest.getToAddress());
+        assertEquals(new BigDecimal("100.00"), capturedRequest.getAmount());
+        assertEquals("REQ-FORMAT-TEST", capturedRequest.getRequestId());
+    }
+}

@@ -95,9 +95,9 @@ Cobo 钱包相关的 API 和功能已在 **backend** 项目中实现，mpx-trade
 
 | 原模块 | 改造方式 | 说明 |
 |--------|----------|------|
-| `SolanajTradeServiceImpl.initAccount()` | 改为调用 backend API | `POST /api/cobo/wallet/create` |
-| `SolanajTradeServiceImpl.withdraw()` | 改为调用 backend API | `POST /api/cobo/withdraw`（changeType=2 提现） |
-| `SolanajTradeServiceImpl.recharge()` | **删除** | 充值由 Cobo Webhook 回调处理（changeType=1） |
+| `SolanajTradeServiceImpl.initAccount()` | 改为调用 backend API | `POST /api/v1/wallet/create` |
+| `SolanajTradeServiceImpl.withdraw()` | 改为调用 backend API | `POST /api/v1/withdraw`（changeType=2 提现） |
+| `SolanajTradeServiceImpl.recharge()` | **删除** | 充值由 mpx-trade 轮询 backend 获取（changeType=1） |
 | `SolanajTradeServiceImpl.tradeing()` | **保留** | 成交记录上链（SyncSolanaType=TRADE_RECORD） |
 | `SolanajTradeServiceImpl.addSubMargin()` | **保留** | 保证金调整上链（SyncSolanaType=ADD_SUB_MARGIN） |
 | `WebSocketRechargeListener` | **删除** | 改由 backend 处理 Cobo Webhook |
@@ -111,14 +111,23 @@ Cobo 钱包相关的 API 和功能已在 **backend** 项目中实现，mpx-trade
 | 新模块 | 功能 | 说明 |
 |--------|------|------|
 | `CfWorkersApiService` | 调用 backend API | 封装 HTTP 调用 |
-| `CoboStatusPollCron` | 轮询 Cobo 交易状态 | 定时查询 backend 获取充值/提现/转账状态 |
+| `CfWorkersApiServiceImpl` | 实现类 | 调用 /api/v1/* 端点 |
+| `CoboTransactionService` | Cobo 交易服务 | 管理本地交易记录 |
+| `CoboDepositPollingTask` | 充值轮询任务 | 每 30 秒轮询 backend 获取新充值 |
+| `FundsChangeQueueHandler` | 资金变更 MQ 处理器 | 处理 changeType: 2/3/4 |
+| `CoboTransactionEntity` | 交易实体 | 存储 Cobo 交易记录 |
+| `trade_cobo_transaction` | 数据库表 | MySQL 表存储交易记录 |
 
-### 4.3 MQ 消息保持不变
+### 4.3 MQ 消息配置
 
-| 消息 | 方向 | 说明 |
+| 资源 | 名称 | 说明 |
 |------|------|------|
-| `funds.change.exchange` / `funds.change.record` | 上游 → mpx-trade | 资金变更请求 |
-| `funds.status.exchange` / `funds.status.receipt` | mpx-trade → 上游 | 处理状态回执 |
+| Exchange | `fundsChangeExchange` | 资金变更交换机 |
+| Queue | `queue.funds.change.record` | 资金变更队列（上游 → mpx-trade） |
+| Routing Key | `funds.change.record` | 资金变更路由键 |
+| Exchange | `fundsStatusExchange` | 资金状态交换机 |
+| Queue | `queue.funds.status.receipt` | 资金状态队列（mpx-trade → 上游） |
+| Routing Key | `funds.status.receipt` | 资金状态路由键 |
 
 ### 4.4 可弃用的模块
 
@@ -127,7 +136,7 @@ Cobo 钱包相关的 API 和功能已在 **backend** 项目中实现，mpx-trade
 | `WebSocketRechargeListener` | 充值监听改由 backend 处理 Cobo Webhook |
 | `RechargeScanCron` | 不再需要 WebSocket 重连检查 |
 | `RechargeNotificationEventListener` | 不再监听 WebSocket |
-| `SolanajTradeServiceImpl.recharge()` | 充值由 Cobo 回调处理 |
+| `SolanajTradeServiceImpl.recharge()` | 充值由 mpx-trade 轮询处理 |
 
 ### 4.5 需要保留的模块（跟单上链相关）
 
@@ -151,13 +160,15 @@ mpx-trade 需要调用的 backend 接口：
 
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| `/api/cobo/wallet/create` | POST | 创建钱包地址 |
-| `/api/cobo/withdraw` | POST | 发起提现 |
-| `/api/cobo/transfer` | POST | 发起转账（消费/退款） |
-| `/api/cobo/balance/{address}` | GET | 查询余额 |
-| `/api/cobo/transactions` | GET | 查询交易记录 |
-| `/api/cobo/transaction/{requestId}` | GET | 查询单笔交易状态（轮询用） |
-| `/api/cobo/deposits` | GET | 查询充值记录（轮询用） |
+| `/api/v1/wallet/create` | POST | 创建钱包地址 |
+| `/api/v1/withdraw` | POST | 发起提现 |
+| `/api/v1/transfer` | POST | 发起转账（消费/退款） |
+| `/api/v1/balance` | GET | 查询余额（?address=xxx） |
+| `/api/v1/transactions` | GET | 查询交易记录（?address=xxx） |
+| `/api/v1/transactions/{requestId}` | GET | 查询单笔交易状态（轮询用） |
+| `/api/v1/deposits/pending` | GET | 查询待处理充值记录（轮询用） |
+| `/api/v1/deposit/history` | GET | 查询充值历史记录 |
+| `/api/v1/addresses/all` | GET | 获取所有钱包地址 |
 
 ---
 
@@ -172,7 +183,7 @@ mpx-trade 需要调用的 backend 接口：
 
 **新流程**:
 ```
-上游 MQ → mpx-trade → 调用 backend /api/cobo/wallet/create → 返回 Solana 地址 → MQ 回执
+上游 MQ → mpx-trade → 调用 backend /api/v1/wallet/create → 返回 Solana 地址 → MQ 回执
 ```
 
 ### 6.2 用户充值（走 Cobo，changeType=1）
@@ -186,7 +197,7 @@ mpx-trade 需要调用的 backend 接口：
 ```
 用户转账到 Cobo 地址 → Cobo Webhook → backend 保存记录
                                               ↓
-mpx-trade 定时轮询 backend /api/cobo/deposits → 发现新充值 → 保存记录 → MQ 通知上游
+mpx-trade 定时轮询 backend /api/v1/deposits/pending（每 30 秒）→ 发现新充值 → 保存记录 → MQ 通知上游
 ```
 
 ### 6.3 用户提现（走 Cobo，changeType=2）
@@ -198,27 +209,27 @@ mpx-trade 定时轮询 backend /api/cobo/deposits → 发现新充值 → 保存
 
 **新流程**:
 ```
-上游 MQ → mpx-trade → 调用 backend /api/cobo/withdraw → 返回 requestId
+上游 MQ → mpx-trade → 调用 backend /api/v1/withdraw → 返回 requestId
                                                             ↓
-mpx-trade 定时轮询 backend /api/cobo/transaction/{requestId} → 状态变更 → MQ 回执
+mpx-trade 定时轮询 backend /api/v1/transactions/{requestId} → 状态变更 → MQ 回执
 ```
 
 ### 6.4 消费扣款（走 Cobo，changeType=3）
 
 **新流程**:
 ```
-上游 MQ (changeType=3) → mpx-trade → 调用 backend /api/cobo/transfer → 返回 requestId
+上游 MQ (changeType=3) → mpx-trade → 调用 backend /api/v1/transfer → 返回 requestId
                                                                             ↓
-mpx-trade 定时轮询 backend /api/cobo/transaction/{requestId} → 状态变更 → MQ 回执
+mpx-trade 定时轮询 backend /api/v1/transactions/{requestId} → 状态变更 → MQ 回执
 ```
 
 ### 6.5 退款（走 Cobo，changeType=4）
 
 **新流程**:
 ```
-上游 MQ (changeType=4) → mpx-trade → 调用 backend /api/cobo/transfer → 返回 requestId
+上游 MQ (changeType=4) → mpx-trade → 调用 backend /api/v1/transfer → 返回 requestId
                                                                             ↓
-mpx-trade 定时轮询 backend /api/cobo/transaction/{requestId} → 状态变更 → MQ 回执
+mpx-trade 定时轮询 backend /api/v1/transactions/{requestId} → 状态变更 → MQ 回执
 ```
 
 ### 6.6 成交记录上链（走 Solana，SyncSolanaType=TRADE_RECORD）
