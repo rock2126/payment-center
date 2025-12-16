@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.event.EventListener;
 import org.trade.solana.vo.AccountGroupSolanaVO;
 import org.trade.solana.service.ISyncSolanaService;
+import org.trade.solana.utils.SolanajConnectUtil;
 import org.trade.solana.vo.TradeAccountPda;
 
 import java.util.List;
@@ -53,23 +54,36 @@ public class WebSocketRechargeListener {
 	 */
 	private static synchronized void createWsConnect(AccountGroupSolanaVO accountGroupSolana, List<TradeAccountPda> tradeAccountPdas) {
 		try {
-			// 创建 WebSocket 连接
-			if (accountGroupSolana.getNetworkRpc() != null && accountGroupSolana.getNetworkWs() != null) {
-				SubscriptionWebSocketClient wsClient = SubscriptionWebSocketClient.getExactPathInstance(accountGroupSolana.getNetworkWs());
-				while (!wsClient.isOpen()) {
-					try { Thread.sleep(100); } catch (InterruptedException e) { throw new RuntimeException(e); }
+			// 获取 WebSocket URL：优先使用数据库配置，否则根据 networkAlias 选择默认值
+			String wsUrl = accountGroupSolana.getNetworkWs();
+			if (wsUrl == null || wsUrl.isEmpty()) {
+				// 根据网络别名选择 WS URL
+				String networkAlias = accountGroupSolana.getNetworkAlias();
+				if ("devnet".equalsIgnoreCase(networkAlias)) {
+					wsUrl = SolanajConnectUtil.getDevnetWsUrl();
+					log.info("AccountGroup {} using Devnet WS URL: {}", accountGroupSolana.getAccountGroupId(), wsUrl);
+				} else {
+					// 默认使用 Mainnet
+					wsUrl = SolanajConnectUtil.getMainnetWsUrl();
+					log.info("AccountGroup {} using Mainnet WS URL: {}", accountGroupSolana.getAccountGroupId(), wsUrl);
 				}
-				wsClientMap.put(accountGroupSolana.getAccountGroupId(), wsClient);
-
-				// 订阅交易账户日志信息
-				for (TradeAccountPda tradeAccountPda : tradeAccountPdas)
-					if (tradeAccountPda.getPdaTokenAddress() != null && tradeAccountPda.getPdaTokenAddress().length() > 0)
-						try {
-							wsClient.logsSubscribe(tradeAccountPda.getPdaTokenAddress(), new RechargeNotificationEventListener(accountGroupSolana, tradeAccountPda.getAccountId(), tradeAccountPda.getPdaTokenAddress()));
-							Thread.sleep(30);
-						} catch (Exception e) { log.error(e.getMessage());}
-				log.info("{} Subscribe All TradeAccount Log Success!", accountGroupSolana.getAccountGroupId());
 			}
+
+			// 创建 WebSocket 连接
+			SubscriptionWebSocketClient wsClient = SubscriptionWebSocketClient.getExactPathInstance(wsUrl);
+			while (!wsClient.isOpen()) {
+				try { Thread.sleep(100); } catch (InterruptedException e) { throw new RuntimeException(e); }
+			}
+			wsClientMap.put(accountGroupSolana.getAccountGroupId(), wsClient);
+
+			// 订阅交易账户日志信息
+			for (TradeAccountPda tradeAccountPda : tradeAccountPdas)
+				if (tradeAccountPda.getPdaTokenAddress() != null && tradeAccountPda.getPdaTokenAddress().length() > 0)
+					try {
+						wsClient.logsSubscribe(tradeAccountPda.getPdaTokenAddress(), new RechargeNotificationEventListener(accountGroupSolana, tradeAccountPda.getAccountId(), tradeAccountPda.getPdaTokenAddress()));
+						Thread.sleep(30);
+					} catch (Exception e) { log.error(e.getMessage());}
+			log.info("{} Subscribe All TradeAccount Log Success!", accountGroupSolana.getAccountGroupId());
 		} catch (RuntimeException e) {
 			log.error("{} 创建 websocket 连接并订阅出现异常：", accountGroupSolana.getAccountGroupId(), e);
 		}

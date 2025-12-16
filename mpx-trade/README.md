@@ -1,44 +1,136 @@
-## 版权声明
-* BladeX是一个商业化软件，系列产品知识产权归**上海布雷德科技有限公司**独立所有
-* 您一旦开始复制、下载、安装或者使用本产品，即被视为完全理解并接受本协议的各项条款
-* 更多详情请看：[BladeX商业授权许可协议](https://license.bladex.cn)
+## mpx-trade 项目
 
+### 1. 项目概述
 
-## 答疑流程
->1. 遇到问题或Bug
->2. 业务型问题打断点调试尝试找出问题所在
->3. 系统型问题通过百度、谷歌、社区查找解决方案
->4. 未解决问题则进入技术社区进行发帖提问：[https://sns.bladex.cn](https://sns.bladex.cn)
->5. 将帖子地址发至商业群，特别简单三言两语就能描述清楚的也可在答疑时间内发至商业群提问
->6. 发帖的时候一定要描述清楚，详细描述遇到问题的**重现步骤**、**报错详细信息**、**相关代码与逻辑**、**使用软件版本**以及**操作系统版本**，否则随意发帖提问将会提高我们的答疑难度。
+**mpx-trade** 是一个基于 **BladeX** 框架的 Java 微服务项目，主要用于 **Solana 区块链交易系统**的后端服务。项目采用 Java 17，使用 Spring Cloud 微服务架构。
 
-## 答疑时间
-* 工作日：9:00 ~ 17:00 提供答疑，周末、节假日休息，暂停答疑
-* 请勿**私聊提问**，以免被其他用户的消息覆盖从而无法获得答疑
-* 答疑时间外遇到问题可以将问题发帖至[技术社区](https://sns.bladex.cn)，我们后续会逐个回复
+### 2. 项目结构
 
-## 授权范围
-* 专业版：只可用于**个人学习**及**个人私活**项目，不可用于公司或团队，不可泄露给任何第三方
-* 企业版：可用于**企业名下**的任何项目，企业版员工在**未购买**专业版授权前，只授权开发**所在授权企业名下**的项目，**不得将BladeX用于个人私活**
-* 共同遵守：若甲方需要您提供项目源码，则需代为甲方购买BladeX企业授权，甲方购买后续的所有项目都无需再次购买授权
+```
+mpx-trade/
+├── trade-common/           # 公共模块（常量、工具类、DTO）
+├── trade-service/          # 服务模块
+│   └── trade-solana/       # Solana 交易服务
+└── trade-service-api/      # API 接口定义
+    └── trade-solana-api/   # Solana API 接口
+```
 
-## 商用权益
-* ✔️ 遵守[商业协议](https://license.bladex.cn)的前提下，将BladeX系列产品用于授权范围内的商用项目，并上线运营
-* ✔️ 遵守[商业协议](https://license.bladex.cn)的前提下，不限制项目数，不限制服务器数
-* ✔️ 遵守[商业协议](https://license.bladex.cn)的前提下，将自行编写的业务代码申请软件著作权
+### 3. 核心功能模块
 
-## 何为侵权
-* ❌ 不遵守商业协议，私自销售商业源码
-* ❌ 以任何理由将BladeX源码用于申请软件著作权
-* ❌ 将商业源码以任何途径任何理由泄露给未授权的单位或个人
-* ❌ 开发完毕项目，没有为甲方购买企业授权，向甲方提供了BladeX代码
-* ❌ 基于BladeX拓展研发与BladeX有竞争关系的衍生框架，并将其开源或销售
+#### 3.1 交易服务 (SolanajTradeService)
 
-## 侵权后果
-* 情节较轻：第一次发现警告处理
-* 情节较重：封禁账号，踢出商业群，并保留追究法律责任的权利
-* 情节严重：与本地律师事务所合作，以公司名义起诉侵犯计算机软件著作权
+SolanajTradeServiceImpl.java 提供核心交易功能：
 
-## 举报有奖
-* 向官方提供有用线索并成功捣毁盗版个人或窝点，将会看成果给予 500～10000 不等的现金奖励
-* 官方唯一指定QQ：1272154962
+| 方法 | 功能 |
+|------|------|
+| `initLB()` | 初始化 LB/LD (Liquidity Buffer) 交易池 |
+| `initAccount()` | 初始化用户资金账户 PDA |
+| `initBagOrder()` | 初始化持仓单 |
+| `closeBagOrder()` | 关闭持仓单 |
+| `recharge()` | 充值操作 |
+| `withdraw()` | 出金操作 |
+| `tradeing()` | 成交记录上链 |
+| `addSubMargin()` | 追加/减少保证金 |
+
+#### 3.2 跟单服务 (SolanajFollowService)
+
+SolanajFollowServiceImpl.java 提供跟单交易功能：
+
+- `initFollowManage()` - 初始化跟单池
+- `purchaseShares()` - 申购份额
+- `redeemShares()` - 赎回份额
+- `followVaultDivvy()` - 跟单金库分发
+
+#### 3.3 LP 池服务 (SolanajLpService)
+
+SolanajLpServiceImpl.java：
+
+- `lpRedeemExecute()` - LP 池赎回链上执行
+
+### 4. 消息队列处理
+
+#### 4.1 RabbitMQ 配置
+
+RabbitListenerConfiguration.java 定义了：
+
+- **Queue**: `TRADE_RECORD_SOLANA_QUEUE` - 交易记录 Solana 链队列
+- **Exchange**: `TRADE_SOLANA_EXCHANGE` - 交易 Solana 交换机
+
+#### 4.2 消息处理器
+
+TradeRecordSolanaQueueHandler.java 处理以下类型：
+
+| SyncSolanaType | 处理方法 |
+|---------------|---------|
+| `TRADE_RECORD` | 成交记录上链 |
+| `ADD_SUB_MARGIN` | 追加/减少保证金 |
+| `WITHDRAW` | 出金记录上链 |
+| `FOLLOW_POOL_INIT` | 跟单池创建 |
+| `FOLLOW_POOL_DIVVY` | 跟单池分发 |
+| `FOLLOW_PURCHASE_SHARES` | 申购份额 |
+| `FOLLOW_REDEEM_SHARES` | 赎回份额 |
+
+### 5. WebSocket 充值监听
+
+WebSocketRechargeListener.java：
+
+- 启动时自动连接 Solana WebSocket
+- 订阅所有交易账户的日志信息
+- 使用 `ConcurrentHashMap<Long, SubscriptionWebSocketClient>` 管理连接
+
+RechargeScanCron.java：
+
+- 每 20 秒检查 WebSocket 连接状态
+- 自动重连断开的连接
+
+### 6. 工具类
+
+#### 6.1 SolanajUtil
+
+SolanajUtil.java：
+
+- `walletPrivateKey()` - 获取主钱包私钥
+- `callContract()` - 调用智能合约
+- `encodeInitializeData()` - 生成 Anchor 指令标识符
+
+#### 6.2 Solana 连接工具
+
+使用 **solanaj** (版本 1.19.3) 库与 Solana 网络交互。
+
+### 7. 数据实体
+
+#### 7.1 RechargeSolanaEntity
+
+RechargeSolanaEntity.java - 充值记录：
+
+- `tradeAccountId` - 交易账户ID
+- `money` - 充值金额
+- `signature` - 交易签名
+- `status` - 状态枚举
+
+### 8. Feign 接口
+
+ISolanajClient.java 提供微服务间调用：
+
+- `/initTradeAddress` - 初始化用户资金账户
+- `/initLbPool` - 初始化 LB 池
+- `/lpRedeemExecute` - LP 池赎回执行
+- `/confirmedTransaction` - 确认交易
+
+### 9. 技术栈总结
+
+| 组件 | 技术 |
+|------|------|
+| 框架 | BladeX 4.6.0 + Spring Boot |
+| Java | 17 |
+| 数据库 | MyBatis Plus |
+| 消息队列 | RabbitMQ |
+| 缓存 | Redis |
+| 区块链 | Solana (solanaj 1.19.3) |
+| 微服务 | Spring Cloud + OpenFeign |
+
+### 10. 注意事项
+
+1. **安全风险**: SolanajUtil.java 中私钥硬编码在代码中，生产环境需改用安全的密钥管理方案
+2. **TODO 标记**: 代码中存在多处 TODO，如链上账户校验、异常重试逻辑等待完善
+3. **WebSocket 重连**: 已实现自动重连机制，但需要关注网络异常情况下的稳定性

@@ -1,7 +1,7 @@
 # MPX Trade 项目 Makefile
 # 用于编译 Solana 交易服务
 
-.PHONY: all clean install package help solana test docker-build
+.PHONY: all clean install package help solana test docker-build bladex
 
 # 默认目标
 .DEFAULT_GOAL := help
@@ -33,8 +33,9 @@ help: ## 显示帮助信息
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  $(GREEN)%-20s$(NC) %s\n", $$1, $$2}'
 	@echo ""
 	@echo "$(YELLOW)编译命令：$(NC)"
-	@echo "  make all               # 编译整个 mpx-trade 项目"
-	@echo "  make solana            # 仅编译 mpx-trade 模块"
+	@echo "  make all               # 编译整个 mpx-trade 项目（含 bladex）"
+	@echo "  make bladex            # 仅编译 bladex-framework 框架"
+	@echo "  make solana            # 编译 mpx-trade（自动编译 bladex）"
 	@echo ""
 
 # ==================== 完整编译 ====================
@@ -49,8 +50,15 @@ check-env: ## 检查编译环境
 	@$(MVN) -version
 	@echo ""
 
+# ==================== 编译 bladex-framework ====================
+bladex: check-env ## 编译 bladex-framework 框架
+	@echo "$(YELLOW)>>> 编译 bladex-framework...$(NC)"
+	@cd bladex-framework && $(MVN) clean install $(MVN_OPTS) -s ../.mvn/settings.xml
+	@echo "$(GREEN)✅ bladex-framework 编译完成$(NC)"
+	@echo ""
+
 # ==================== 编译 mpx-trade ====================
-solana: check-env ## 编译 mpx-trade 项目
+solana: bladex ## 编译 mpx-trade 项目（依赖 bladex）
 	@echo "$(YELLOW)>>> 编译 mpx-trade...$(NC)"
 	@cd mpx-trade && $(MVN) clean install $(MVN_OPTS) -s ../.mvn/settings.xml
 	@echo "$(GREEN)✅ mpx-trade 编译完成$(NC)"
