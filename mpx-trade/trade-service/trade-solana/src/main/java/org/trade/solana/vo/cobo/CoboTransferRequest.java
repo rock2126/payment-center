@@ -34,9 +34,9 @@ public class CoboTransferRequest implements Serializable {
     private BigDecimal amount;
 
     /**
-     * 代币类型，默认 USDC
+     * 代币类型，格式: chainId_token，如 SOL_USDC
      */
-    private String token = "USDC";
+    private String token = "SOL_USDC";
 
     /**
      * 业务请求ID（用于幂等）
