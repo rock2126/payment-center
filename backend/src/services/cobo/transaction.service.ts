@@ -5,12 +5,14 @@ import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../../database/cobo-schema";
 
 export interface WithdrawParams {
-  userId: string;
+  userId: string;      // 必需：用户ID（通过地址查询得到）
   chainId: string;
   tokenId: string;
   amount: string;
   toAddress: string;
   walletId: string;
+  requestId?: string;  // 业务请求ID（幂等）
+  memo?: string;       // 备注
 }
 
 /**
@@ -131,8 +133,8 @@ export class TransactionService {
   /**
    * 发起提现
    */
-  async withdraw(params: WithdrawParams): Promise<{ requestId: string }> {
-    const { userId, chainId, tokenId, amount, toAddress, walletId } = params;
+  async withdraw(params: WithdrawParams): Promise<{ requestId: string; coboTransactionId?: string }> {
+    const { userId, chainId, tokenId, amount, toAddress, walletId, requestId: providedRequestId, memo } = params;
 
     // 1. 查询钱包地址（从 Cobo API 获取主地址）
     let sourceAddress: string;
@@ -166,7 +168,7 @@ export class TransactionService {
     }
 
     // 3. 调用 Cobo API 发起提现
-    const requestId = `WD-${Date.now()}-${userId.substring(0, 8)}`;
+    const requestId = providedRequestId || `WD-${Date.now()}-${userId.substring(0, 8)}`;
 
     // 获取链的 gas token ID
     const getFeeTokenId = (chainId: string): string => {
@@ -264,7 +266,7 @@ export class TransactionService {
           },
         },
         category_names: [],
-        description: `Withdraw ${amount} ${tokenId} to ${toAddress}`,
+        description: memo || `Withdraw ${amount} ${tokenId} to ${toAddress}`,
         ...(feeObject ? { fee: feeObject } : {}),
       });
 
@@ -289,7 +291,7 @@ export class TransactionService {
       // 4. 冻结余额
       await this.updateUserBalance(userId, chainId, tokenId, amount, "freeze");
 
-      return { requestId };
+      return { requestId, coboTransactionId: coboTxId };
     } catch (error) {
       console.error("Failed to create withdrawal:", error);
       throw new Error(`Withdrawal failed: ${error}`);

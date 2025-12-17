@@ -133,33 +133,131 @@ export class CoboApiHandler {
   /**
    * POST /api/v1/withdraw
    * 发起提现
+   * 
+   * Java 端请求格式:
+   * - tradeAccountId: 交易账户ID
+   * - fromAddress: 源钱包地址
+   * - toAddress: 目标地址
+   * - amount: 金额
+   * - token: 代币类型 (默认 USDC)
+   * - requestId: 业务请求ID（幂等）
+   * - memo: 备注
    */
   async withdraw(request: Request): Promise<Response> {
     try {
-      const body = await request.json();
-      const { userId, chainId, tokenId, amount, toAddress, walletId } = body;
+      const body = await request.json() as {
+        tradeAccountId?: string | number;
+        fromAddress?: string;
+        toAddress?: string;
+        amount?: string | number;
+        token?: string;
+        requestId?: string;
+        memo?: string;
+        // 兼容旧格式
+        userId?: string;
+        chainId?: string;
+        tokenId?: string;
+        walletId?: string;
+      };
+      
+      const { 
+        tradeAccountId,
+        fromAddress,
+        toAddress,
+        amount,
+        token = "USDC",
+        requestId,
+        memo,
+        // 兼容旧格式
+        userId,
+        chainId = "SOL",
+        tokenId,
+        walletId: providedWalletId
+      } = body;
 
-      if (!userId || !chainId || !tokenId || !amount || !toAddress || !walletId) {
+      // 支持新格式（Java端）和旧格式
+      const effectiveUserId = tradeAccountId?.toString() || userId;
+      const effectiveTokenId = token || tokenId || "USDC";
+
+      if (!toAddress || !amount) {
         return new Response(
-          JSON.stringify({ error: "Missing required parameters" }),
+          JSON.stringify({ error: "Missing required parameters: toAddress, amount" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      // 查找 walletId 和 userId：通过 fromAddress 从 coboAddresses 查 walletId，再从 coboWallets 查 userId
+      let walletId = providedWalletId;
+      let resolvedUserId = effectiveUserId;
+      
+      if (fromAddress) {
+        // 根据 fromAddress 从 coboAddresses 表查找 walletId
+        const addressRecord = await this.db
+          .select()
+          .from(schema.coboAddresses)
+          .where(eq(schema.coboAddresses.address, fromAddress))
+          .limit(1);
+        
+        if (addressRecord.length > 0) {
+          walletId = walletId || addressRecord[0].walletId;
+          
+          // 通过 walletId 从 coboWallets 表查找 userId
+          if (!resolvedUserId && walletId) {
+            const walletRecord = await this.db
+              .select()
+              .from(schema.coboWallets)
+              .where(eq(schema.coboWallets.walletId, walletId))
+              .limit(1);
+            
+            if (walletRecord.length > 0 && walletRecord[0].userId) {
+              resolvedUserId = walletRecord[0].userId;
+            }
+          }
+        }
+      }
+      
+      // 如果还没有 walletId，尝试通过 userId 从 coboWallets 查找
+      if (!walletId && resolvedUserId) {
+        const walletRecord = await this.db
+          .select()
+          .from(schema.coboWallets)
+          .where(eq(schema.coboWallets.userId, resolvedUserId))
+          .limit(1);
+        
+        if (walletRecord.length > 0) {
+          walletId = walletRecord[0].walletId;
+        }
+      }
+
+      if (!walletId) {
+        return new Response(
+          JSON.stringify({ 
+            error: "Cannot find wallet for the given fromAddress or tradeAccountId",
+            success: false 
+          }),
           { status: 400, headers: { "Content-Type": "application/json" } }
         );
       }
 
       const result = await this.transactionService.withdraw({
-        userId,
+        userId: resolvedUserId,
         chainId,
-        tokenId,
-        amount,
+        tokenId: effectiveTokenId,
+        amount: amount.toString(),
         toAddress,
         walletId,
+        requestId,
+        memo,
       });
 
       return new Response(
         JSON.stringify({
           success: true,
+          code: 200,
+          msg: "操作成功",
           data: {
             requestId: result.requestId,
+            coboTransactionId: result.coboTransactionId,
             message: "Withdrawal request submitted",
           },
         }),
@@ -168,7 +266,12 @@ export class CoboApiHandler {
     } catch (error) {
       console.error("withdraw error:", error);
       return new Response(
-        JSON.stringify({ error: String(error) }),
+        JSON.stringify({ 
+          success: false,
+          code: 500,
+          msg: String(error),
+          error: String(error) 
+        }),
         { status: 500, headers: { "Content-Type": "application/json" } }
       );
     }
