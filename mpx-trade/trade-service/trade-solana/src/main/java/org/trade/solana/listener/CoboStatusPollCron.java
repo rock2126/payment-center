@@ -120,9 +120,12 @@ public class CoboStatusPollCron {
 
             for (CoboTransactionEntity transaction : pendingTransactions) {
                 try {
-                    // 调用 backend API 查询交易状态
+                    // 调用 backend API 查询交易状态（使用 coboTransactionId）
+                    String queryId = transaction.getCoboTransactionId() != null 
+                        ? transaction.getCoboTransactionId() 
+                        : transaction.getRequestId();
                     CoboTransactionStatusResponse statusResponse = 
-                        cfWorkersApiService.getTransactionStatus(transaction.getRequestId());
+                        cfWorkersApiService.getTransactionStatus(queryId);
 
                     if (statusResponse != null && statusResponse.getSuccess()) {
                         String newStatus = statusResponse.getStatus();
