@@ -1389,50 +1389,46 @@ export class CoboApiHandler {
         );
       }
 
-      // 1. 检查用户是否已有钱包和充值地址
-      const existingAddress = await this.db
-        .select()
-        .from(schema.coboAddresses)
-        .where(eq(schema.coboAddresses.userId, userId))
-        .limit(1);
-
-      if (existingAddress.length > 0) {
-        // 已有地址，直接返回
-        // 查询钱包信息以保持向后兼容
-        const wallet = await this.db
-          .select()
-          .from(schema.coboWallets)
-          .where(eq(schema.coboWallets.walletId, existingAddress[0].walletId))
-          .limit(1);
-
-        return new Response(
-          JSON.stringify({
-            code: 200,
-            msg: "操作成功",
-            success: true,
-            data: {
-              walletAddress: existingAddress[0].address,
-              tradeAccountId: userId,
-              walletId: existingAddress[0].walletId,
-              // 向后兼容字段
-              walletName: wallet[0]?.walletName || `wallet_${userId}`,
-              walletType: wallet[0]?.walletType || "Custodial",
-              isNew: false,
-              message: "User already has a wallet address"
-            },
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
-        );
-      }
-
-      // 2. 检查用户是否已有钱包（但没有地址）
-      let walletId: string;
+      // 1. 先通过 userId 查询用户是否已有钱包
       const existingWallet = await this.db
         .select()
         .from(schema.coboWallets)
         .where(eq(schema.coboWallets.userId, userId))
         .limit(1);
 
+      if (existingWallet.length > 0) {
+        // 用户已有钱包，查询该钱包的充值地址
+        const existingAddress = await this.db
+          .select()
+          .from(schema.coboAddresses)
+          .where(eq(schema.coboAddresses.walletId, existingWallet[0].walletId))
+          .limit(1);
+
+        if (existingAddress.length > 0) {
+          // 已有地址，直接返回
+          return new Response(
+            JSON.stringify({
+              code: 200,
+              msg: "操作成功",
+              success: true,
+              data: {
+                walletAddress: existingAddress[0].address,
+                tradeAccountId: userId,
+                walletId: existingWallet[0].walletId,
+                walletName: existingWallet[0].walletName || `wallet_${userId}`,
+                walletType: existingWallet[0].walletType || "Custodial",
+                isNew: false,
+                message: "User already has a wallet address"
+              },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+      }
+
+      // 2. 用户没有钱包，或有钱包但没有地址，需要创建
+      let walletId: string;
+      
       if (existingWallet.length > 0) {
         walletId = existingWallet[0].walletId;
       } else {
