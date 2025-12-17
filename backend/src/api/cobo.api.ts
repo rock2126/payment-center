@@ -1359,73 +1359,140 @@ export class CoboApiHandler {
 
   /**
    * POST /api/v1/wallet/create
-   * 为用户创建新钱包（需要先在 Cobo Portal 手动创建 Vault）
+   * 为用户创建新钱包并生成 SOL 充值地址
+   * 
+   * 请求参数:
+   * - userId: 用户ID（必填，Java端传 tradeAccountId）
+   * - walletName: 钱包名称（可选）
+   * - vaultId: Vault ID（可选，默认使用环境变量）
+   * - chainId: 链ID（可选，默认 SOL）
+   * 
+   * 返回:
+   * - walletAddress: SOL 充值地址
+   * - tradeAccountId: 交易账户ID（即 userId）
+   * - walletId: Cobo 钱包ID
    */
   async createUserWallet(request: Request): Promise<Response> {
     try {
       const body = await request.json();
-      const { userId, walletName, vaultId } = body;
+      const { userId, walletName, vaultId, chainId = "SOL" } = body;
 
       if (!userId) {
         return new Response(
-          JSON.stringify({ error: "Missing userId" }),
+          JSON.stringify({ 
+            code: 400,
+            msg: "Missing userId",
+            success: false,
+            error: "Missing userId" 
+          }),
           { status: 400, headers: { "Content-Type": "application/json" } }
         );
       }
 
-      // 检查用户是否已有钱包
-      const existing = await this.db
+      // 1. 检查用户是否已有钱包和充值地址
+      const existingAddress = await this.db
         .select()
-        .from(schema.coboWallets)
-        .where(eq(schema.coboWallets.userId, userId))
+        .from(schema.coboAddresses)
+        .where(eq(schema.coboAddresses.userId, userId))
         .limit(1);
 
-      if (existing.length > 0) {
+      if (existingAddress.length > 0) {
+        // 已有地址，直接返回
+        // 查询钱包信息以保持向后兼容
+        const wallet = await this.db
+          .select()
+          .from(schema.coboWallets)
+          .where(eq(schema.coboWallets.walletId, existingAddress[0].walletId))
+          .limit(1);
+
         return new Response(
           JSON.stringify({
+            code: 200,
+            msg: "操作成功",
             success: true,
             data: {
-              walletId: existing[0].walletId,
-              walletName: existing[0].walletName,
-              walletType: existing[0].walletType,
+              walletAddress: existingAddress[0].address,
+              tradeAccountId: userId,
+              walletId: existingAddress[0].walletId,
+              // 向后兼容字段
+              walletName: wallet[0]?.walletName || `wallet_${userId}`,
+              walletType: wallet[0]?.walletType || "Custodial",
               isNew: false,
-              message: "User already has a wallet"
+              message: "User already has a wallet address"
             },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }
 
-      // 使用默认 Vault ID（从环境变量读取）
-      const defaultVaultId = vaultId || process.env.COBO_DEFAULT_VAULT_ID;
-      
-      if (!defaultVaultId) {
-        return new Response(
-          JSON.stringify({ error: "No Vault ID provided and COBO_DEFAULT_VAULT_ID not configured" }),
-          { status: 400, headers: { "Content-Type": "application/json" } }
-        );
+      // 2. 检查用户是否已有钱包（但没有地址）
+      let walletId: string;
+      const existingWallet = await this.db
+        .select()
+        .from(schema.coboWallets)
+        .where(eq(schema.coboWallets.userId, userId))
+        .limit(1);
+
+      if (existingWallet.length > 0) {
+        walletId = existingWallet[0].walletId;
+      } else {
+        // 3. 创建新钱包
+        const defaultVaultId = vaultId || process.env.COBO_DEFAULT_VAULT_ID;
+        
+        if (!defaultVaultId) {
+          return new Response(
+            JSON.stringify({ 
+              code: 400,
+              msg: "No Vault ID provided and COBO_DEFAULT_VAULT_ID not configured",
+              success: false,
+              error: "No Vault ID configured" 
+            }),
+            { status: 400, headers: { "Content-Type": "application/json" } }
+          );
+        }
+
+        // 创建钱包
+        const walletResult = await this.walletService.createMpcWallet({
+          name: walletName || `wallet_${userId}`,
+          vaultId: defaultVaultId,
+          enableAutoSweep: false,
+        });
+
+        walletId = walletResult.wallet_id;
+
+        // 保存用户关联
+        await this.db
+          .update(schema.coboWallets)
+          .set({ userId })
+          .where(eq(schema.coboWallets.walletId, walletId));
       }
 
-      // 创建钱包（钱包名称只允许中文、英文字母、数字、下划线）
-      const result = await this.walletService.createMpcWallet({
-        name: walletName || `MW_${userId.replace('did:privy:', '')}`,
-        vaultId: defaultVaultId,
-        enableAutoSweep: false,
-      });
+      // 4. 创建 SOL 充值地址
+      const addressResult = await this.walletService.getOrCreateDepositAddress(
+        userId,
+        chainId,
+        walletId
+      );
 
-      // 保存用户关联
-      await this.db
-        .update(schema.coboWallets)
-        .set({ userId })
-        .where(eq(schema.coboWallets.walletId, result.wallet_id));
+      // 查询钱包信息以获取 walletName 和 walletType
+      const walletInfo = await this.db
+        .select()
+        .from(schema.coboWallets)
+        .where(eq(schema.coboWallets.walletId, walletId))
+        .limit(1);
 
       return new Response(
         JSON.stringify({
+          code: 200,
+          msg: "操作成功",
           success: true,
           data: {
-            walletId: result.wallet_id,
-            walletName: result.name,
-            walletType: "MPC",
+            walletAddress: addressResult.address,
+            tradeAccountId: userId,
+            walletId: walletId,
+            // 向后兼容字段
+            walletName: walletInfo[0]?.walletName || walletName || `wallet_${userId}`,
+            walletType: walletInfo[0]?.walletType || "Custodial",
             isNew: true
           },
         }),
@@ -1434,7 +1501,12 @@ export class CoboApiHandler {
     } catch (error) {
       console.error("createUserWallet error:", error);
       return new Response(
-        JSON.stringify({ error: String(error) }),
+        JSON.stringify({ 
+          code: 500,
+          msg: String(error),
+          success: false,
+          error: String(error) 
+        }),
         { status: 500, headers: { "Content-Type": "application/json" } }
       );
     }
