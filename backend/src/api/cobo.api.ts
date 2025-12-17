@@ -891,7 +891,8 @@ export class CoboApiHandler {
     // 提取充值金额和地址
     const depositAddress = destination?.address;
     const depositAmount = destination?.amount;
-    const sourceAddress = source?.address;
+    // source.addresses 是数组，取第一个
+    const sourceAddress = source?.addresses?.[0] || source?.address;
 
     console.log("Transaction details:", JSON.stringify({
       transaction_type,
