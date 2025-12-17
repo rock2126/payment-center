@@ -122,12 +122,12 @@ def test_withdraw():
         "tradeAccountId": 171274779,
         "walletAddress": "2AVYX4u79TtqvGCbuodJiFCj9MFwxPAJnYZXJKsytHRs",  # 使用刚创建的钱包地址
         "changeType": 2,
-        "amount": "10.00",
+        "amount": "1.00",
         "currency": "USDC",
         "businessId": f"WITHDRAW-E2E-{int(time.time())}",
         "timestamp": int(time.time() * 1000),
         "remark": "E2E测试-提现",
-        "toAddress": "TargetWallet123456789"
+        "toAddress": "4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w"  # 使用有效的 Solana 地址
     }
     send_message(message)
     
