@@ -235,7 +235,7 @@ public class FundsChangeQueueHandler {
      * 处理转账（消费/退款）
      * @return OperationResult 包含成功状态和 coboTransactionId
      */
-    private OperationResult handleTransfer(Long tradeAccountId, String fromAddress, String toAddress,
+    private OperationResult handleTransfer(Long syncId, Long tradeAccountId, String fromAddress, String toAddress,
             BigDecimal amount, Integer changeType, String businessId, String remark) {
         try {
             // 创建本地交易记录
