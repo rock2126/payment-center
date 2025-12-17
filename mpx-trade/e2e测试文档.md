@@ -55,8 +55,8 @@
 |------|------|------|
 | mpx-trade | localhost:8080 | Java 微服务（本地启动） |
 | backend | https://api.mulletfinance.xyz | Cloudflare Workers |
-| RabbitMQ | 43.199.187.184:5672 | 消息队列 |
-| RabbitMQ 管理 | 43.199.187.184:15672 | 管理界面 (guest/guest) |
+| RabbitMQ | 172.31.31.132:5672 | 消息队列 |
+| RabbitMQ 管理 | 172.31.31.132:15672 | 管理界面 (guest/guest) |
 | MySQL | 172.31.31.132:3306 | 数据库 |
 
 ### 2.2 MQ 配置
@@ -72,7 +72,7 @@
 
 ```bash
 # 1. 检查 RabbitMQ
-curl -u guest:guest http://43.199.187.184:15672/api/overview
+curl -u guest:guest http://172.31.31.132:15672/api/overview
 
 # 2. 检查 Backend API
 curl https://api.mulletfinance.xyz/api/v1/health
@@ -399,7 +399,7 @@ import json
 import time
 
 # RabbitMQ 连接配置
-RABBITMQ_HOST = '43.199.187.184'
+RABBITMQ_HOST = '172.31.31.132'
 RABBITMQ_PORT = 5672
 RABBITMQ_USER = 'guest'
 RABBITMQ_PASS = 'guest'
@@ -480,7 +480,7 @@ import pika
 import json
 
 # RabbitMQ 连接配置
-RABBITMQ_HOST = '43.199.187.184'
+RABBITMQ_HOST = '172.31.31.132'
 RABBITMQ_PORT = 5672
 RABBITMQ_USER = 'guest'
 RABBITMQ_PASS = 'guest'
@@ -561,7 +561,7 @@ mvn spring-boot:run -pl trade-service/trade-solana
 python3 test_receive_mq.py
 
 # 3. 打开 RabbitMQ 管理界面监控
-open http://43.199.187.184:15672
+open http://172.31.31.132:15672
 ```
 
 ### 5.2 执行测试
@@ -597,10 +597,10 @@ mysql -h 172.31.31.132 -u root -p blade_mullet < check_transactions.sql
 
 ```bash
 # 检查 RabbitMQ 状态
-curl -u guest:guest http://43.199.187.184:15672/api/overview
+curl -u guest:guest http://172.31.31.132:15672/api/overview
 
 # 检查 Exchange 是否存在
-curl -u guest:guest http://43.199.187.184:15672/api/exchanges/%2F/fundsChangeExchange
+curl -u guest:guest http://172.31.31.132:15672/api/exchanges/%2F/fundsChangeExchange
 ```
 
 ### 6.2 Backend API 返回错误

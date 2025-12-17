@@ -27,6 +27,7 @@ import java.util.Map;
  * 
  * 消费 funds.change.exchange / funds.change.record 队列消息
  * 处理 changeType:
+ *   0 - 创建钱包（调用 Cobo 创建钱包）
  *   1 - 充值（由轮询处理，此处忽略）
  *   2 - 提现（调用 Cobo 提现）
  *   3 - 消费（调用 Cobo 转账）
@@ -73,6 +74,18 @@ public class FundsChangeQueueHandler {
                 String errorMsg = null;
 
                 switch (changeType) {
+                    case 0:
+                        // 创建钱包
+                        String newAddress = handleCreateWallet(tradeAccountId, currency);
+                        if (newAddress != null) {
+                            success = true;
+                            // 发送钱包创建成功回执
+                            sendWalletCreatedReceipt(tradeAccountId, newAddress);
+                        } else {
+                            errorMsg = "创建钱包失败";
+                        }
+                        break;
+                        
                     case 1:
                         // 充值：由轮询处理，这里只记录日志
                         log.info("充值消息 syncId={} 由轮询处理，跳过", syncId);
@@ -125,6 +138,41 @@ public class FundsChangeQueueHandler {
             } catch (IOException e1) {
                 log.error("重新压入MQ异常: ", e1);
             }
+        }
+    }
+
+    /**
+     * 处理创建钱包
+     * @param tradeAccountId 交易账户ID
+     * @param currency 币种（默认 USDC）
+     * @return 创建成功返回钱包地址，失败返回 null
+     */
+    private String handleCreateWallet(Long tradeAccountId, String currency) {
+        try {
+            log.info("开始创建钱包: tradeAccountId={}, currency={}", tradeAccountId, currency);
+            
+            // 构建创建钱包请求
+            CoboWalletCreateRequest request = new CoboWalletCreateRequest();
+            request.setTradeAccountId(tradeAccountId);
+            // backend 使用 userId 作为账户标识，设置为 tradeAccountId
+            request.setUserId(String.valueOf(tradeAccountId));
+            request.setToken(currency != null ? currency : "USDC");
+            
+            // 调用 backend API 创建钱包
+            CoboWalletCreateResponse response = cfWorkersApiService.createWallet(request);
+            
+            if (response != null && response.getSuccess() && response.getAddress() != null) {
+                log.info("创建钱包成功: tradeAccountId={}, address={}", 
+                    tradeAccountId, response.getAddress());
+                return response.getAddress();
+            } else {
+                String error = response != null ? response.getError() : "Unknown error";
+                log.error("创建钱包失败: tradeAccountId={}, error={}", tradeAccountId, error);
+                return null;
+            }
+        } catch (Exception e) {
+            log.error("创建钱包异常: tradeAccountId={}", tradeAccountId, e);
+            return null;
         }
     }
 
@@ -235,6 +283,29 @@ public class FundsChangeQueueHandler {
             log.info("发送状态回执: {}", JSON.toJSONString(receipt));
         } catch (Exception e) {
             log.error("发送状态回执失败: ", e);
+        }
+    }
+
+    /**
+     * 发送钱包创建成功回执到上游
+     * 按照接口文档格式：type=WALLET_CREATED
+     */
+    private void sendWalletCreatedReceipt(Long tradeAccountId, String address) {
+        try {
+            Map<String, Object> receipt = new HashMap<>();
+            receipt.put("type", "WALLET_CREATED");
+            receipt.put("tradeAccountId", tradeAccountId);
+            receipt.put("address", address);
+            receipt.put("timestamp", System.currentTimeMillis());
+
+            rabbitTemplate.convertAndSend(
+                TradeMqConstant.FUNDS_STATUS_EXCHANGE,
+                TradeMqConstant.FUNDS_STATUS_ROUTING_KEY,
+                JSON.toJSONString(receipt)
+            );
+            log.info("发送钱包创建成功回执: {}", JSON.toJSONString(receipt));
+        } catch (Exception e) {
+            log.error("发送钱包创建回执失败: ", e);
         }
     }
 }
