@@ -94,20 +94,33 @@ public class FundsChangeQueueHandler {
                         
                     case 2:
                         // 提现
-                        errorMsg = handleWithdraw(tradeAccountId, walletAddress, toAddress, amount, businessId, remark);
-                        success = (errorMsg == null);
+                        OperationResult withdrawResult = handleWithdraw(syncId, tradeAccountId, walletAddress, toAddress, amount, businessId, remark);
+                        success = withdrawResult.isSuccess();
+                        errorMsg = withdrawResult.getErrorMsg();
+                        // 成功时立即发送已提交回执（包含 coboTransactionId）
+                        if (success) {
+                            sendWithdrawSubmittedReceipt(syncId, withdrawResult.getCoboTransactionId());
+                        }
                         break;
                         
                     case 3:
                         // 消费
-                        errorMsg = handleTransfer(tradeAccountId, walletAddress, toAddress, amount, 3, businessId, remark);
-                        success = (errorMsg == null);
+                        OperationResult consumeResult = handleTransfer(syncId, tradeAccountId, walletAddress, toAddress, amount, 3, businessId, remark);
+                        success = consumeResult.isSuccess();
+                        errorMsg = consumeResult.getErrorMsg();
+                        if (success) {
+                            sendTransferSubmittedReceipt(syncId, consumeResult.getCoboTransactionId(), 3);
+                        }
                         break;
                         
                     case 4:
                         // 退款
-                        errorMsg = handleTransfer(tradeAccountId, walletAddress, toAddress, amount, 4, businessId, remark);
-                        success = (errorMsg == null);
+                        OperationResult refundResult = handleTransfer(syncId, tradeAccountId, walletAddress, toAddress, amount, 4, businessId, remark);
+                        success = refundResult.isSuccess();
+                        errorMsg = refundResult.getErrorMsg();
+                        if (success) {
+                            sendTransferSubmittedReceipt(syncId, refundResult.getCoboTransactionId(), 4);
+                        }
                         break;
                         
                     default:
@@ -174,9 +187,9 @@ public class FundsChangeQueueHandler {
 
     /**
      * 处理提现
-     * @return null 表示成功，否则返回错误信息
+     * @return OperationResult 包含成功状态和 coboTransactionId
      */
-    private String handleWithdraw(Long tradeAccountId, String fromAddress, String toAddress, 
+    private OperationResult handleWithdraw(Long syncId, Long tradeAccountId, String fromAddress, String toAddress, 
             BigDecimal amount, String businessId, String remark) {
         try {
             // 创建本地交易记录
@@ -196,12 +209,13 @@ public class FundsChangeQueueHandler {
 
             if (response != null && response.getSuccess()) {
                 // 更新 Cobo 交易ID
-                entity.setCoboTransactionId(response.getCoboTransactionId());
+                String coboTxId = response.getCoboTransactionId();
+                entity.setCoboTransactionId(coboTxId);
                 entity.setStatus(CoboTransactionStatus.SUBMITTED);
                 coboTransactionService.updateById(entity);
                 log.info("提现请求成功: requestId={}, coboTxId={}", 
-                    entity.getRequestId(), response.getCoboTransactionId());
-                return null; // 成功
+                    entity.getRequestId(), coboTxId);
+                return OperationResult.success(coboTxId);
             } else {
                 // 标记为待重试
                 String errorMsg = response != null ? response.getError() : "Unknown error";
@@ -209,19 +223,19 @@ public class FundsChangeQueueHandler {
                 entity.setFailReason(errorMsg);
                 coboTransactionService.updateById(entity);
                 log.error("提现请求失败: {}", errorMsg);
-                return errorMsg;
+                return OperationResult.fail(errorMsg);
             }
         } catch (Exception e) {
             log.error("处理提现异常: ", e);
-            return "提现异常: " + e.getMessage();
+            return OperationResult.fail("提现异常: " + e.getMessage());
         }
     }
 
     /**
      * 处理转账（消费/退款）
-     * @return null 表示成功，否则返回错误信息
+     * @return OperationResult 包含成功状态和 coboTransactionId
      */
-    private String handleTransfer(Long tradeAccountId, String fromAddress, String toAddress,
+    private OperationResult handleTransfer(Long tradeAccountId, String fromAddress, String toAddress,
             BigDecimal amount, Integer changeType, String businessId, String remark) {
         try {
             // 创建本地交易记录
@@ -242,12 +256,13 @@ public class FundsChangeQueueHandler {
 
             if (response != null && response.getSuccess()) {
                 // 更新 Cobo 交易ID
-                entity.setCoboTransactionId(response.getCoboTransactionId());
+                String coboTxId = response.getCoboTransactionId();
+                entity.setCoboTransactionId(coboTxId);
                 entity.setStatus(CoboTransactionStatus.SUBMITTED);
                 coboTransactionService.updateById(entity);
                 log.info("转账请求成功: requestId={}, coboTxId={}, changeType={}", 
-                    entity.getRequestId(), response.getCoboTransactionId(), changeType);
-                return null; // 成功
+                    entity.getRequestId(), coboTxId, changeType);
+                return OperationResult.success(coboTxId);
             } else {
                 // 标记为待重试
                 String errorMsg = response != null ? response.getError() : "Unknown error";
@@ -255,11 +270,11 @@ public class FundsChangeQueueHandler {
                 entity.setFailReason(errorMsg);
                 coboTransactionService.updateById(entity);
                 log.error("转账请求失败: {}", errorMsg);
-                return errorMsg;
+                return OperationResult.fail(errorMsg);
             }
         } catch (Exception e) {
             log.error("处理转账异常: ", e);
-            return "转账异常: " + e.getMessage();
+            return OperationResult.fail("转账异常: " + e.getMessage());
         }
     }
 
@@ -306,6 +321,57 @@ public class FundsChangeQueueHandler {
             log.info("发送钱包创建成功回执: {}", JSON.toJSONString(receipt));
         } catch (Exception e) {
             log.error("发送钱包创建回执失败: ", e);
+        }
+    }
+
+    /**
+     * 发送提现已提交回执到上游
+     * 立即返回 coboTransactionId，不等待链上确认
+     */
+    private void sendWithdrawSubmittedReceipt(Long syncId, String coboTransactionId) {
+        try {
+            Map<String, Object> receipt = new HashMap<>();
+            receipt.put("type", "WITHDRAW_SUBMITTED");
+            receipt.put("syncId", syncId);
+            receipt.put("coboTransactionId", coboTransactionId);
+            receipt.put("status", 1); // 1-已提交/处理中
+            receipt.put("timestamp", System.currentTimeMillis());
+            receipt.put("remark", "提现请求已提交到Cobo，等待链上确认");
+
+            rabbitTemplate.convertAndSend(
+                TradeMqConstant.FUNDS_STATUS_EXCHANGE,
+                TradeMqConstant.FUNDS_STATUS_ROUTING_KEY,
+                JSON.toJSONString(receipt)
+            );
+            log.info("发送提现已提交回执: syncId={}, coboTxId={}", syncId, coboTransactionId);
+        } catch (Exception e) {
+            log.error("发送提现已提交回执失败: ", e);
+        }
+    }
+
+    /**
+     * 发送转账已提交回执到上游
+     * 立即返回 coboTransactionId，不等待链上确认
+     */
+    private void sendTransferSubmittedReceipt(Long syncId, String coboTransactionId, Integer changeType) {
+        try {
+            String typeStr = changeType == 3 ? "CONSUME_SUBMITTED" : "REFUND_SUBMITTED";
+            Map<String, Object> receipt = new HashMap<>();
+            receipt.put("type", typeStr);
+            receipt.put("syncId", syncId);
+            receipt.put("coboTransactionId", coboTransactionId);
+            receipt.put("status", 1); // 1-已提交/处理中
+            receipt.put("timestamp", System.currentTimeMillis());
+            receipt.put("remark", "转账请求已提交到Cobo，等待链上确认");
+
+            rabbitTemplate.convertAndSend(
+                TradeMqConstant.FUNDS_STATUS_EXCHANGE,
+                TradeMqConstant.FUNDS_STATUS_ROUTING_KEY,
+                JSON.toJSONString(receipt)
+            );
+            log.info("发送转账已提交回执: syncId={}, coboTxId={}, type={}", syncId, coboTransactionId, typeStr);
+        } catch (Exception e) {
+            log.error("发送转账已提交回执失败: ", e);
         }
     }
 }

@@ -7,7 +7,7 @@
 .DEFAULT_GOAL := help
 
 # Java 17 配置
-export JAVA_HOME := /Users/jong-un/.sdkman/candidates/java/17.0.9-zulu
+export JAVA_HOME := /usr/lib/jvm/java-17-openjdk-amd64
 export PATH := $(JAVA_HOME)/bin:$(PATH)
 
 # Maven 配置
