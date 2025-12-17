@@ -80,7 +80,8 @@ public class CoboStatusPollCron {
                         if (saved) {
                             processedCount++;
                             // 如果充值已确认，发送 MQ 通知上游
-                            if ("SUCCESS".equals(deposit.getStatus())) {
+                            String status = deposit.getStatus();
+                            if ("SUCCESS".equalsIgnoreCase(status) || "confirmed".equalsIgnoreCase(status)) {
                                 coboTransactionService.notifyDepositSuccess(entity);
                             }
                         }
@@ -211,6 +212,7 @@ public class CoboStatusPollCron {
         switch (status.toUpperCase()) {
             case "SUCCESS":
             case "COMPLETED":
+            case "CONFIRMED":
                 return CoboTransactionStatus.SUCCESS;
             case "FAILED":
             case "REJECTED":

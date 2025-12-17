@@ -94,26 +94,20 @@ public class FundsChangeQueueHandler {
                         
                     case 2:
                         // 提现
-                        success = handleWithdraw(tradeAccountId, walletAddress, toAddress, amount, businessId, remark);
-                        if (!success) {
-                            errorMsg = "提现请求失败";
-                        }
+                        errorMsg = handleWithdraw(tradeAccountId, walletAddress, toAddress, amount, businessId, remark);
+                        success = (errorMsg == null);
                         break;
                         
                     case 3:
                         // 消费
-                        success = handleTransfer(tradeAccountId, walletAddress, toAddress, amount, 3, businessId, remark);
-                        if (!success) {
-                            errorMsg = "消费转账请求失败";
-                        }
+                        errorMsg = handleTransfer(tradeAccountId, walletAddress, toAddress, amount, 3, businessId, remark);
+                        success = (errorMsg == null);
                         break;
                         
                     case 4:
                         // 退款
-                        success = handleTransfer(tradeAccountId, walletAddress, toAddress, amount, 4, businessId, remark);
-                        if (!success) {
-                            errorMsg = "退款转账请求失败";
-                        }
+                        errorMsg = handleTransfer(tradeAccountId, walletAddress, toAddress, amount, 4, businessId, remark);
+                        success = (errorMsg == null);
                         break;
                         
                     default:
@@ -156,6 +150,8 @@ public class FundsChangeQueueHandler {
             request.setTradeAccountId(tradeAccountId);
             // backend 使用 userId 作为账户标识，设置为 tradeAccountId
             request.setUserId(String.valueOf(tradeAccountId));
+            // 钱包名称格式: wallet_{tradeAccountId}
+            request.setWalletName("wallet_" + tradeAccountId);
             request.setToken(currency != null ? currency : "USDC");
             
             // 调用 backend API 创建钱包
@@ -178,8 +174,9 @@ public class FundsChangeQueueHandler {
 
     /**
      * 处理提现
+     * @return null 表示成功，否则返回错误信息
      */
-    private boolean handleWithdraw(Long tradeAccountId, String fromAddress, String toAddress, 
+    private String handleWithdraw(Long tradeAccountId, String fromAddress, String toAddress, 
             BigDecimal amount, String businessId, String remark) {
         try {
             // 创建本地交易记录
@@ -204,25 +201,27 @@ public class FundsChangeQueueHandler {
                 coboTransactionService.updateById(entity);
                 log.info("提现请求成功: requestId={}, coboTxId={}", 
                     entity.getRequestId(), response.getCoboTransactionId());
-                return true;
+                return null; // 成功
             } else {
                 // 标记为待重试
+                String errorMsg = response != null ? response.getError() : "Unknown error";
                 entity.setStatus(CoboTransactionStatus.RETRY);
-                entity.setFailReason(response != null ? response.getError() : "Unknown error");
+                entity.setFailReason(errorMsg);
                 coboTransactionService.updateById(entity);
-                log.error("提现请求失败: {}", response != null ? response.getError() : "Unknown error");
-                return false;
+                log.error("提现请求失败: {}", errorMsg);
+                return errorMsg;
             }
         } catch (Exception e) {
             log.error("处理提现异常: ", e);
-            return false;
+            return "提现异常: " + e.getMessage();
         }
     }
 
     /**
      * 处理转账（消费/退款）
+     * @return null 表示成功，否则返回错误信息
      */
-    private boolean handleTransfer(Long tradeAccountId, String fromAddress, String toAddress,
+    private String handleTransfer(Long tradeAccountId, String fromAddress, String toAddress,
             BigDecimal amount, Integer changeType, String businessId, String remark) {
         try {
             // 创建本地交易记录
@@ -248,18 +247,19 @@ public class FundsChangeQueueHandler {
                 coboTransactionService.updateById(entity);
                 log.info("转账请求成功: requestId={}, coboTxId={}, changeType={}", 
                     entity.getRequestId(), response.getCoboTransactionId(), changeType);
-                return true;
+                return null; // 成功
             } else {
                 // 标记为待重试
+                String errorMsg = response != null ? response.getError() : "Unknown error";
                 entity.setStatus(CoboTransactionStatus.RETRY);
-                entity.setFailReason(response != null ? response.getError() : "Unknown error");
+                entity.setFailReason(errorMsg);
                 coboTransactionService.updateById(entity);
-                log.error("转账请求失败: {}", response != null ? response.getError() : "Unknown error");
-                return false;
+                log.error("转账请求失败: {}", errorMsg);
+                return errorMsg;
             }
         } catch (Exception e) {
             log.error("处理转账异常: ", e);
-            return false;
+            return "转账异常: " + e.getMessage();
         }
     }
 

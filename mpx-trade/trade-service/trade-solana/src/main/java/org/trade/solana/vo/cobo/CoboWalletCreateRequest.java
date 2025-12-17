@@ -23,6 +23,11 @@ public class CoboWalletCreateRequest implements Serializable {
     private String userId;
 
     /**
+     * 钱包名称（如 wallet_171274779）
+     */
+    private String walletName;
+
+    /**
      * 链类型，默认 Solana
      */
     private String chain = "SOL";

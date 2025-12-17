@@ -36,6 +36,7 @@
 
 | changeType | 类型 | 路径 | 说明 |
 |------------|------|------|------|
+| 0 | 创建钱包 | Cobo | mpx-trade 调用 backend API，创建 MPC 钱包和充值地址 |
 | 1 | 充值 | Cobo | mpx-trade 轮询 backend API 获取新充值（轮询模式） |
 | 2 | 提现 | Cobo | mpx-trade 调用 backend API，backend 调用 Cobo |
 | 3 | 消费 | Cobo | mpx-trade 调用 backend API，backend 调用 Cobo 转账 |
@@ -87,25 +88,32 @@
 
 字段名 | 类型 | 必填 | 描述 | 示例值
 --- | --- | --- | --- | ---
-accountId | Long | 是 | 交易账户ID | 171274779
+userId | String | 是 | 用户ID（Java端传 tradeAccountId） | "171274779"
+walletName | String | 否 | 钱包名称 | "wallet_171274779"
+chainId | String | 否 | 链ID，默认 SOL | "SOL"
 
 请求示例：
 
 ```json
 {
-    "accountId": 171274779
+    "userId": "171274779",
+    "walletName": "wallet_171274779"
 }
 ```
 
-##### 成功响应 (HTTP 200)：
+##### 成功响应 (HTTP 200/201)：
 
 字段名 | 类型 | 描述 | 示例值
 --- | --- | --- | --- 
 code | Integer | 业务状态码，200表示成功 | 200
 msg | String | 提示信息 | 操作成功
 data | Object | 返回信息 | -
-data.walletAddress | String | Solana钱包地址 | 36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd
-data.accountId | String | 交易账户ID | 171274779
+data.walletAddress | String | Solana钱包地址（充值地址） | 36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd
+data.tradeAccountId | String | 交易账户ID | "171274779"
+data.walletId | String | Cobo 钱包ID | "4a1f9834-27e0-4613-9e5f-e7a444ab5a0f"
+data.walletName | String | 钱包名称 | "wallet_171274779"
+data.walletType | String | 钱包类型 | "Custodial"
+data.isNew | Boolean | 是否新创建 | true
 success | Boolean | 请求是否成功 | true
 
 响应示例：
@@ -116,7 +124,11 @@ success | Boolean | 请求是否成功 | true
     "msg": "操作成功",
     "data": {
         "walletAddress": "36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd",
-        "accountId": "171274779"
+        "tradeAccountId": "171274779",
+        "walletId": "4a1f9834-27e0-4613-9e5f-e7a444ab5a0f",
+        "walletName": "wallet_171274779",
+        "walletType": "Custodial",
+        "isNew": true
     },
     "success": true
 }
@@ -237,26 +249,42 @@ failReason | String | 失败原因（仅 FAILED 时返回） | "Insufficient bal
 --- | --- | --- | --- | ---
 syncId | Long | 是 | 资金变更同步的ID | 123
 walletAddress | String | 是 | 发生变动的钱包地址 | “0x742d35Cc…”
-changeType | Integer | 是 | 变更类型：1-充值(Cobo)，2-提现(Cobo)，3-消费(Cobo)，4-退款(Cobo) | 1
+changeType | Integer | 是 | 变更类型：0-创建钱包，1-充值(Cobo)，2-提现(Cobo)，3-消费(Cobo)，4-退款(Cobo) | 1
+tradeAccountId | Long | 是* | 交易账户ID（创建钱包时必填） | 171274779
 amount | String | 是 | 变动金额（正数表示增加，负数表示减少） | “100.50”
 currency | String | 是 | 币种 | “USDT”
 businessId | String | 否 | 关联业务单号（如订单号） | “ORD123456”
 timestamp | Long | 是 | 事件发生时间戳（毫秒） | 1698393600000
 remark | String | 否 | 备注 | “用户充值”
 
-消息示例：
+消息示例（创建钱包）：
 
 ```json
 {
   "syncId": 123,
-  "accountId": "U1001",
-  "walletAddress": "0x742d35Cc6634C0532925a3b844Bc9e...",
-  "changeType": 1,
-  "amount": "100.50",
-  "currency": "USDT",
-  "businessId": "DEPOSIT_001",
+  "tradeAccountId": 171274779,
+  "changeType": 0,
+  "amount": "0",
+  "currency": "USDC",
   "timestamp": 1698393600000,
-  "remark": "用户通过支付宝充值"
+  "remark": "创建钱包"
+}
+```
+
+消息示例（充值/提现/消费/退款）：
+
+```json
+{
+  "syncId": 123,
+  "tradeAccountId": 171274779,
+  "walletAddress": "36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd",
+  "changeType": 2,
+  "amount": "100.50",
+  "currency": "USDC",
+  "businessId": "WITHDRAW_001",
+  "timestamp": 1698393600000,
+  "toAddress": "TargetWallet123456789",
+  "remark": "用户提现"
 }
 ```
 
@@ -275,6 +303,15 @@ remark | String | 否 | 备注 | “用户充值”
 - **Routing Key**: `funds.status.receipt`
 
 ##### 消息格式 (JSON)：
+
+**钱包创建成功通知（type=WALLET_CREATED）：**
+
+字段名 | 类型 | 必填 | 描述 | 示例值
+--- | --- | --- | --- | ---
+type | String | 是 | 消息类型 | "WALLET_CREATED"
+tradeAccountId | Long | 是 | 交易账户ID | 171274779
+address | String | 是 | 钱包地址（充值地址） | "36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd"
+timestamp | Long | 是 | 时间戳 | 1702800000000
 
 **充值成功通知（type=DEPOSIT_SUCCESS）：**
 
@@ -315,6 +352,17 @@ requestId | String | 是 | 请求ID | "REQ-001"
 amount | BigDecimal | 是 | 金额 | 100.00
 failReason | String | 是 | 失败原因 | "Insufficient balance"
 timestamp | Long | 是 | 时间戳 | 1702800000000
+
+消息示例（钱包创建成功）：
+
+```json
+{
+  "type": "WALLET_CREATED",
+  "tradeAccountId": 171274779,
+  "address": "36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd",
+  "timestamp": 1702800000000
+}
+```
 
 消息示例（充值成功）：
 

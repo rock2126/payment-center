@@ -91,7 +91,7 @@ def test_create_wallet():
     
     message = {
         "syncId": int(time.time() * 1000),
-        "accountId": 171274779,
+        "tradeAccountId": 171274779,
         "changeType": 0,
         "amount": "0",
         "currency": "USDC",
@@ -119,8 +119,8 @@ def test_withdraw():
     
     message = {
         "syncId": int(time.time() * 1000),
-        "accountId": 171274779,
-        "walletAddress": "36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd",
+        "tradeAccountId": 171274779,
+        "walletAddress": "2AVYX4u79TtqvGCbuodJiFCj9MFwxPAJnYZXJKsytHRs",  # 使用刚创建的钱包地址
         "changeType": 2,
         "amount": "10.00",
         "currency": "USDC",
@@ -150,7 +150,7 @@ def test_consume():
     
     message = {
         "syncId": int(time.time() * 1000),
-        "accountId": 171274779,
+        "tradeAccountId": 171274779,
         "walletAddress": "36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd",
         "changeType": 3,
         "amount": "5.00",
@@ -180,7 +180,7 @@ def test_refund():
     
     message = {
         "syncId": int(time.time() * 1000),
-        "accountId": 171274779,
+        "tradeAccountId": 171274779,
         "walletAddress": "36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd",
         "changeType": 4,
         "amount": "5.00",
