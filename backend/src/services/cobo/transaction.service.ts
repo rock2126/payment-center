@@ -600,8 +600,8 @@ export class TransactionService {
     confirmedAt: Date | null;
     processed: boolean;
   }>> {
-    // D1/SQLite 参数限制，每批最多 50 个地址
-    const BATCH_SIZE = 50;
+    // D1/SQLite 参数限制约100个，每批最多 30 个地址（保守值）
+    const BATCH_SIZE = 30;
     const allResults: any[] = [];
 
     // 分批查询
