@@ -6,7 +6,11 @@ server:
 blade:
   #安全框架配置
   secure:
-    type: gateway  # 确保鉴权模式为网关
+    enabled: true
+    strict-token: false  # 关闭令牌严格模式
+    strict-header: false  # 关闭请求头严格模式
     skip-url:
       # 充值SWAP测试
       - /recharge/swap
+      # 创建钱包接口（Feign内部调用）
+      - /solanajFeign/**
