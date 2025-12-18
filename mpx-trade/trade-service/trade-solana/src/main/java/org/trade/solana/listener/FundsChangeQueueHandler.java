@@ -296,7 +296,7 @@ public class FundsChangeQueueHandler {
     private void sendStatusReceipt(Long syncId, String txHash, Integer status, String remark) {
         try {
             Map<String, Object> receipt = new HashMap<>();
-            receipt.put("syncId", syncId);
+            receipt.put("syncSolanaId", syncId);
             receipt.put("txHash", txHash);
             receipt.put("status", status); // 2-成功, 3-失败
             receipt.put("processTime", System.currentTimeMillis());
@@ -344,7 +344,7 @@ public class FundsChangeQueueHandler {
         try {
             Map<String, Object> receipt = new HashMap<>();
             receipt.put("type", "WITHDRAW_SUBMITTED");
-            receipt.put("syncId", syncId);
+            receipt.put("syncSolanaId", syncId);
             receipt.put("coboTransactionId", coboTransactionId);
             receipt.put("status", 1); // 1-已提交/处理中
             receipt.put("timestamp", System.currentTimeMillis());
@@ -370,7 +370,7 @@ public class FundsChangeQueueHandler {
             String typeStr = changeType == 3 ? "CONSUME_SUBMITTED" : "REFUND_SUBMITTED";
             Map<String, Object> receipt = new HashMap<>();
             receipt.put("type", typeStr);
-            receipt.put("syncId", syncId);
+            receipt.put("syncSolanaId", syncId);
             receipt.put("coboTransactionId", coboTransactionId);
             receipt.put("status", 1); // 1-已提交/处理中
             receipt.put("timestamp", System.currentTimeMillis());

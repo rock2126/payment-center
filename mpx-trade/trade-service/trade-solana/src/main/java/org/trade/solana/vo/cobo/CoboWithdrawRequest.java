@@ -1,11 +1,12 @@
 package org.trade.solana.vo.cobo;
 
-import com.fasterxml.jackson.databind.annotation.JsonSerialize;
-import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 
 /**
  * 提现请求
@@ -14,6 +15,11 @@ import java.math.BigDecimal;
 public class CoboWithdrawRequest implements Serializable {
 
     private static final long serialVersionUID = 1L;
+
+    /**
+     * USDC 小数位数
+     */
+    private static final int USDC_DECIMALS = 6;
 
     /**
      * 交易账户ID
@@ -31,9 +37,9 @@ public class CoboWithdrawRequest implements Serializable {
     private String toAddress;
 
     /**
-     * 提现金额 - 序列化为字符串，Cobo API 要求 amount 为 string 类型
+     * 提现金额（原始值，不参与序列化）
      */
-    @JsonSerialize(using = ToStringSerializer.class)
+    @JsonIgnore
     private BigDecimal amount;
 
     /**
@@ -50,4 +56,19 @@ public class CoboWithdrawRequest implements Serializable {
      * 备注
      */
     private String memo;
+
+    /**
+     * 获取最小单位的金额（用于 JSON 序列化）
+     * USDC 有 6 位小数，1 USDC = 1000000 最小单位
+     */
+    @JsonProperty("amount")
+    public String getAmountInSmallestUnit() {
+        if (amount == null) {
+            return "0";
+        }
+        // 将 BigDecimal 转换为最小单位的整数字符串
+        BigDecimal multiplier = BigDecimal.TEN.pow(USDC_DECIMALS);
+        BigInteger smallestUnit = amount.multiply(multiplier).toBigInteger();
+        return smallestUnit.toString();
+    }
 }

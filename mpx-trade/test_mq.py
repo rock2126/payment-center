@@ -120,7 +120,7 @@ def test_create_wallet():
         headers["Blade-Auth"] = f"bearer {BLADE_AUTH_TOKEN}"
     
     payload = {
-        "tradeAccountId": 171274779
+        "tradeAccountId": 171274799
     }
     
     print(f"🔗 POST {url}")
@@ -168,7 +168,7 @@ def test_withdraw():
         "syncSolanaType": "WITHDRAW",
         "accountAddress": "2AVYX4u79TtqvGCbuodJiFCj9MFwxPAJnYZXJKsytHRs",
         "withdrawAddress": "4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w",
-        "amount": 1.00
+        "amount": 0.000001  # 1 最小单位，测试用
     }
     send_message(message)
     
@@ -343,6 +343,39 @@ def run_all_tests():
     print(f"\n通过率: {passed_count}/{len(results)}")
 
 
+def listen_deposit_callback():
+    """监听充值回调（充值是被动接收的，通过轮询 backend）"""
+    print("\n" + "="*60)
+    print("📋 监听充值回调")
+    print("="*60)
+    print(f"充值地址: {TEST_WALLET_ADDRESS}")
+    print("充值流程: 用户转入USDC → Cobo webhook → mpx-trade轮询 → 发送回调")
+    print("轮询间隔: 30秒")
+    print("\n⏳ 监听回执队列，等待充值回调（Ctrl+C 退出）...")
+    
+    connection = get_connection()
+    channel = connection.channel()
+    
+    def callback(ch, method, properties, body):
+        message = json.loads(body)
+        print(f"\n{'='*50}")
+        print(f"📨 收到回执:")
+        print(json.dumps(message, indent=2, ensure_ascii=False))
+        
+        # 检查是否是充值回调
+        if message.get('type') == 'DEPOSIT' or 'address' in message:
+            print(f"\n✅ 充值回调: 地址={message.get('address')}, 金额={message.get('amount')}")
+        print(f"{'='*50}")
+        ch.basic_ack(delivery_tag=method.delivery_tag)
+    
+    try:
+        channel.basic_consume(queue=FUNDS_STATUS_QUEUE, on_message_callback=callback)
+        channel.start_consuming()
+    except KeyboardInterrupt:
+        print("\n已停止监听")
+        connection.close()
+
+
 if __name__ == '__main__':
     if len(sys.argv) > 1:
         cmd = sys.argv[1]
@@ -356,12 +389,14 @@ if __name__ == '__main__':
             test_refund()
         elif cmd == 'margin':
             test_margin()
+        elif cmd == 'deposit':
+            listen_deposit_callback()
         elif cmd == 'check':
             check_mq_setup()
         elif cmd == 'all':
             run_all_tests()
         else:
             print(f"未知命令: {cmd}")
-            print("可用命令: wallet, withdraw, consume, refund, margin, check, all")
+            print("可用命令: wallet, withdraw, consume, refund, margin, deposit, check, all")
     else:
         run_all_tests()

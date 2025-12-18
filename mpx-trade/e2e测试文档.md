@@ -111,6 +111,7 @@ curl http://localhost:8080/actuator/health
 #### 测试数据
 
 **发送消息（fundsChangeExchange）：**
+
 ```json
 {
   "syncId": 1001,
@@ -124,6 +125,7 @@ curl http://localhost:8080/actuator/health
 ```
 
 **预期回执（fundsStatusExchange）：**
+
 ```json
 {
   "type": "WALLET_CREATED",
@@ -163,6 +165,7 @@ curl http://localhost:8080/actuator/health
 #### 测试数据
 
 **Backend 返回（/api/v1/deposits/pending）：**
+
 ```json
 {
   "success": true,
@@ -182,6 +185,7 @@ curl http://localhost:8080/actuator/health
 ```
 
 **预期回执（fundsStatusExchange）：**
+
 ```json
 {
   "type": "DEPOSIT_SUCCESS",
@@ -228,6 +232,7 @@ curl http://localhost:8080/actuator/health
 #### 测试数据
 
 **发送消息（fundsChangeExchange）：**
+
 ```json
 {
   "syncId": 1002,
@@ -244,6 +249,7 @@ curl http://localhost:8080/actuator/health
 ```
 
 **Backend 返回（/api/v1/withdraw）：**
+
 ```json
 {
   "success": true,
@@ -253,6 +259,7 @@ curl http://localhost:8080/actuator/health
 ```
 
 **轮询返回（/api/v1/transactions/REQ-WD-001）：**
+
 ```json
 {
   "success": true,
@@ -263,6 +270,7 @@ curl http://localhost:8080/actuator/health
 ```
 
 **预期回执（fundsStatusExchange）：**
+
 ```json
 {
   "type": "TRANSACTION_SUCCESS",
@@ -298,6 +306,7 @@ curl http://localhost:8080/actuator/health
 #### 测试数据
 
 **发送消息：**
+
 ```json
 {
   "syncId": 1003,
@@ -325,6 +334,7 @@ curl http://localhost:8080/actuator/health
 #### 测试数据
 
 **发送消息：**
+
 ```json
 {
   "syncId": 1004,
@@ -358,6 +368,7 @@ curl http://localhost:8080/actuator/health
 #### 测试数据（余额不足）
 
 **发送消息：**
+
 ```json
 {
   "syncId": 1005,
@@ -372,6 +383,7 @@ curl http://localhost:8080/actuator/health
 ```
 
 **预期回执：**
+
 ```json
 {
   "type": "TRANSACTION_FAILED",
