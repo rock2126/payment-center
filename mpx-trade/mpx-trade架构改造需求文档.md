@@ -36,16 +36,19 @@ Cobo 钱包相关的 API 和功能已在 **backend** 项目中实现，mpx-trade
 ### 核心调用链路
 
 **Cobo 钱包路径**（钱包创建、充值、提现、消费、退款）：
+
 1. **上游业务系统** → (MQ) → **mpx-trade** → (HTTP) → **backend** → (API) → **Cobo**
 2. **mpx-trade** 定时轮询 **backend** 查询交易状态 → (MQ) → **上游业务系统**
 
 **Solana 合约路径**（成交记录、保证金、跟单）：
+
 1. **上游业务系统** → (MQ) → **mpx-trade** → (RPC) → **Solana 智能合约**
 2. **mpx-trade** 轮询确认交易状态 → (MQ) → **上游业务系统**
 
 ### 功能划分
 
 **重要说明**：资金变更（changeType）和链上记录（SyncSolanaType）是**两个独立的操作**：
+
 - **资金变更**：通过 Cobo 处理实际的资金转账
 - **链上记录**：通过 Solana 合约记录交易数据到链上（不涉及资金转账）
 
@@ -177,11 +180,13 @@ mpx-trade 需要调用的 backend 接口：
 ### 6.1 创建钱包（走 Cobo）
 
 **原流程**:
+
 ```
 上游 MQ → mpx-trade → 调用 Solana 合约 init_account → 返回 PDA 地址 → MQ 回执
 ```
 
 **新流程**:
+
 ```
 上游 MQ → mpx-trade → 调用 backend /api/v1/wallet/create → 返回 Solana 地址 → MQ 回执
 ```
@@ -189,11 +194,13 @@ mpx-trade 需要调用的 backend 接口：
 ### 6.2 用户充值（走 Cobo，changeType=1）
 
 **原流程**:
+
 ```
 用户转账到 PDA → mpx-trade WebSocket 监听 → 解析日志 → 保存充值记录 → 通知上游
 ```
 
 **新流程**:
+
 ```
 用户转账到 Cobo 地址 → Cobo Webhook → backend 保存记录
                                               ↓
@@ -203,11 +210,13 @@ mpx-trade 定时轮询 backend /api/v1/deposits/pending（每 30 秒）→ 发�
 ### 6.3 用户提现（走 Cobo，changeType=2）
 
 **原流程**:
+
 ```
 上游 MQ → mpx-trade → 调用 Solana 合约 withdraw → 轮询确认状态 → MQ 回执
 ```
 
 **新流程**:
+
 ```
 上游 MQ → mpx-trade → 调用 backend /api/v1/withdraw → 返回 requestId
                                                             ↓
@@ -217,6 +226,7 @@ mpx-trade 定时轮询 backend /api/v1/transactions/{requestId} → 状态变更
 ### 6.4 消费扣款（走 Cobo，changeType=3）
 
 **新流程**:
+
 ```
 上游 MQ (changeType=3) → mpx-trade → 调用 backend /api/v1/transfer → 返回 requestId
                                                                             ↓
@@ -226,6 +236,7 @@ mpx-trade 定时轮询 backend /api/v1/transactions/{requestId} → 状态变更
 ### 6.5 退款（走 Cobo，changeType=4）
 
 **新流程**:
+
 ```
 上游 MQ (changeType=4) → mpx-trade → 调用 backend /api/v1/transfer → 返回 requestId
                                                                             ↓
@@ -235,22 +246,27 @@ mpx-trade 定时轮询 backend /api/v1/transactions/{requestId} → 状态变更
 ### 6.6 成交记录上链（走 Solana，SyncSolanaType=TRADE_RECORD）
 
 **流程不变**:
+
 ```
 上游 MQ (TRADE_RECORD) → mpx-trade → 调用 Solana 合约 tradeing → 轮询确认状态 → MQ 回执
 ```
+
 > 注意：这是记录交易信息到链上，不涉及资金转账
 
 ### 6.7 保证金调整上链（走 Solana，SyncSolanaType=ADD_SUB_MARGIN）
 
 **流程不变**:
+
 ```
 上游 MQ (ADD_SUB_MARGIN) → mpx-trade → 调用 Solana 合约 add_sub_margin → 轮询确认状态 → MQ 回执
 ```
+
 > 注意：这是记录保证金变更到链上，不涉及资金转账
 
 ### 6.8 跟单上链（走 Solana）
 
 **流程不变**:
+
 ```
 上游 MQ → mpx-trade → 调用 Solana 合约 (init_follow_pool/purchase_shares/redeem_shares) → 轮询确认状态 → MQ 回执
 ```
@@ -274,4 +290,4 @@ mpx-trade 定时轮询 backend /api/v1/transactions/{requestId} → 状态变更
 
 - [Mullet 资金变更接口文档](Mullet资金变更接口文档.md)
 - [backend Cobo 集成设计文档](../backend/docs/COBO_INTEGRATION_DESIGN.md)
-- [上链操作文档](上链操作.md)（旧架构参考）
+- [上链操作文档](上链操作.md)（旧架构参考
