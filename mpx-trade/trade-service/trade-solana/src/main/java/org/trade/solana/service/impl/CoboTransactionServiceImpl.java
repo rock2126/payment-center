@@ -121,7 +121,7 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     @Override
     public void notifyDepositSuccess(CoboTransactionEntity entity) {
         try {
-            // 充值回调格式（发到 queue.funds.status.receipt）
+            // 充值回调格式（发到 queue.funds.deposit.callback）
             Map<String, Object> message = new HashMap<>();
             message.put("address", entity.getToAddress());     // 充值地址
             message.put("amount", entity.getAmount());         // 充值金额
@@ -130,8 +130,8 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
             message.put("signature", entity.getTxHash());      // 区块链浏览器查询Hash
 
             rabbitTemplate.convertAndSend(
-                TradeMqConstant.FUNDS_STATUS_EXCHANGE,
-                TradeMqConstant.FUNDS_STATUS_ROUTING_KEY,
+                TradeMqConstant.FUNDS_DEPOSIT_EXCHANGE,
+                TradeMqConstant.FUNDS_DEPOSIT_ROUTING_KEY,
                 JSON.toJSONString(message)
             );
             log.info("发送充值回调通知: {}", JSON.toJSONString(message));

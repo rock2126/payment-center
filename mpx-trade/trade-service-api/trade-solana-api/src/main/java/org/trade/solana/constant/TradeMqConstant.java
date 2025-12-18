@@ -36,10 +36,10 @@ public class TradeMqConstant {
 	/*********************************** 充值回调 (mpx-trade → 上游) ***********************************/
 
 	/** 充值回调交换机 */
-	public final static String RECHARGE_CALLBACK_EXCHANGE = "rechargeCallbackExchange";
+	public final static String FUNDS_DEPOSIT_EXCHANGE = "fundsDepositExchange";
 	/** 充值回调队列 */
-	public final static String RECHARGE_CALLBACK_QUEUE = "queue.wallet.recharge.callback";
+	public final static String FUNDS_DEPOSIT_QUEUE = "queue.funds.deposit.callback";
 	/** 充值回调路由键 */
-	public final static String RECHARGE_CALLBACK_ROUTING_KEY = "wallet.recharge.callback";
+	public final static String FUNDS_DEPOSIT_ROUTING_KEY = "funds.deposit.callback";
 
 }

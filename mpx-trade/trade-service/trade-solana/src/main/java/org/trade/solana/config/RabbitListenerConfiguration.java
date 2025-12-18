@@ -122,26 +122,26 @@ public class RabbitListenerConfiguration {
 	/*********************************** 充值回调 (mpx-trade → 上游) ***********************************/
 
 	/**
-	 * 充值回调队列（上游消费）- queue.wallet.recharge.callback
+	 * 充值回调队列（上游消费）- queue.funds.deposit.callback
 	 */
 	@Bean
-	public Queue rechargeCallbackQueue() {
-		return new Queue(TradeMqConstant.RECHARGE_CALLBACK_QUEUE, true);
+	public Queue fundsDepositQueue() {
+		return new Queue(TradeMqConstant.FUNDS_DEPOSIT_QUEUE, true);
 	}
 
 	/**
 	 * 充值回调交换机
 	 */
 	@Bean
-	public DirectExchange rechargeCallbackExchange() {
-		return ExchangeBuilder.directExchange(TradeMqConstant.RECHARGE_CALLBACK_EXCHANGE).build();
+	public DirectExchange fundsDepositExchange() {
+		return ExchangeBuilder.directExchange(TradeMqConstant.FUNDS_DEPOSIT_EXCHANGE).build();
 	}
 
 	/**
 	 * 绑定充值回调交换机和队列
 	 */
 	@Bean
-	public Binding rechargeCallbackBinding() {
-		return BindingBuilder.bind(rechargeCallbackQueue()).to(rechargeCallbackExchange()).with(TradeMqConstant.RECHARGE_CALLBACK_ROUTING_KEY);
+	public Binding fundsDepositBinding() {
+		return BindingBuilder.bind(fundsDepositQueue()).to(fundsDepositExchange()).with(TradeMqConstant.FUNDS_DEPOSIT_ROUTING_KEY);
 	}
 }

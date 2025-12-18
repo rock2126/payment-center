@@ -35,6 +35,7 @@ BLADE_AUTH_TOKEN = ''  # 设置你的 access_token
 FUNDS_CHANGE_EXCHANGE = 'fundsChangeExchange'
 FUNDS_CHANGE_ROUTING_KEY = 'funds.change.record'
 FUNDS_STATUS_QUEUE = 'queue.funds.status.receipt'
+FUNDS_DEPOSIT_QUEUE = 'queue.funds.deposit.callback'  # 充值回调队列
 
 # 测试地址
 TEST_WALLET_ADDRESS = "GcDC4rU2qfwj3KQd4trqfohNDEGJTznqYc3WknXCDfW4"  # 交易账号钱包
@@ -392,27 +393,31 @@ def listen_deposit_callback():
     print("📋 监听充值回调")
     print("="*60)
     print(f"充值地址: {TEST_WALLET_ADDRESS}")
+    print(f"充值回调队列: {FUNDS_DEPOSIT_QUEUE}")
     print("充值流程: 用户转入USDC → Cobo webhook → mpx-trade轮询 → 发送回调")
     print("轮询间隔: 30秒")
-    print("\n⏳ 监听回执队列，等待充值回调（Ctrl+C 退出）...")
+    print("\n⏳ 监听充值回调队列，等待充值回调（Ctrl+C 退出）...")
     
     connection = get_connection()
     channel = connection.channel()
     
+    # 声明队列（确保存在）
+    channel.queue_declare(queue=FUNDS_DEPOSIT_QUEUE, durable=True)
+    
     def callback(ch, method, properties, body):
         message = json.loads(body)
         print(f"\n{'='*50}")
-        print(f"📨 收到回执:")
+        print(f"📨 收到充值回调:")
         print(json.dumps(message, indent=2, ensure_ascii=False))
         
         # 检查是否是充值回调
-        if message.get('type') == 'DEPOSIT' or 'address' in message:
-            print(f"\n✅ 充值回调: 地址={message.get('address')}, 金额={message.get('amount')}")
+        if 'address' in message:
+            print(f"\n✅ 充值成功: 地址={message.get('address')}, 金额={message.get('amount')}")
         print(f"{'='*50}")
         ch.basic_ack(delivery_tag=method.delivery_tag)
     
     try:
-        channel.basic_consume(queue=FUNDS_STATUS_QUEUE, on_message_callback=callback)
+        channel.basic_consume(queue=FUNDS_DEPOSIT_QUEUE, on_message_callback=callback)
         channel.start_consuming()
     except KeyboardInterrupt:
         print("\n已停止监听")
