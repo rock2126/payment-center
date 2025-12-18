@@ -54,7 +54,7 @@ public class CoboDepositPollingTask {
             Long currentSince = lastPollTime;
             
             do {
-                CoboDepositsResponse response = cfWorkersApiService.getPendingDeposits(addresses, currentSince, 100, null);
+                CoboDepositsResponse response = cfWorkersApiService.getPendingDeposits(addresses, currentSince, 100);
                 if (response == null || !response.getSuccess() || response.getDeposits() == null || response.getDeposits().isEmpty()) {
                     break;
                 }
