@@ -580,6 +580,7 @@ export class TransactionService {
   /**
    * 获取待处理/新增充值（mpx-trade 轮询用）
    * 按地址列表和时间戳查询
+   * 注意：D1/SQLite 有参数限制，分批查询避免超限
    */
   async getPendingDeposits(
     addresses: string[],
@@ -599,38 +600,55 @@ export class TransactionService {
     confirmedAt: Date | null;
     processed: boolean;
   }>> {
-    // 构建查询条件
-    let query = this.db
-      .select({
-        id: schema.deposits.depositId,
-        coboTransactionId: schema.deposits.transactionId,
-        address: schema.deposits.toAddress,
-        amount: schema.deposits.amount,
-        token: schema.deposits.tokenId,
-        status: schema.deposits.status,
-        txHash: schema.deposits.txHash,
-        fromAddress: schema.deposits.fromAddress,
-        confirmations: schema.deposits.confirmations,
-        createdAt: schema.deposits.createdAt,
-        confirmedAt: schema.deposits.updatedAt,
-        userId: schema.deposits.userId,
-      })
-      .from(schema.deposits)
-      .where(
-        and(
-          inArray(schema.deposits.toAddress, addresses),
-          sinceTimestamp 
-            ? gte(schema.deposits.createdAt, new Date(sinceTimestamp))
-            : undefined
-        )
-      )
-      .orderBy(desc(schema.deposits.createdAt))
-      .limit(limit);
+    // D1/SQLite 参数限制，每批最多 50 个地址
+    const BATCH_SIZE = 50;
+    const allResults: any[] = [];
 
-    const results = await query;
+    // 分批查询
+    for (let i = 0; i < addresses.length; i += BATCH_SIZE) {
+      const batchAddresses = addresses.slice(i, i + BATCH_SIZE);
+      
+      const results = await this.db
+        .select({
+          id: schema.deposits.depositId,
+          coboTransactionId: schema.deposits.transactionId,
+          address: schema.deposits.toAddress,
+          amount: schema.deposits.amount,
+          token: schema.deposits.tokenId,
+          status: schema.deposits.status,
+          txHash: schema.deposits.txHash,
+          fromAddress: schema.deposits.fromAddress,
+          confirmations: schema.deposits.confirmations,
+          createdAt: schema.deposits.createdAt,
+          confirmedAt: schema.deposits.updatedAt,
+          userId: schema.deposits.userId,
+        })
+        .from(schema.deposits)
+        .where(
+          and(
+            inArray(schema.deposits.toAddress, batchAddresses),
+            sinceTimestamp 
+              ? gte(schema.deposits.createdAt, new Date(sinceTimestamp))
+              : undefined
+          )
+        )
+        .orderBy(desc(schema.deposits.createdAt))
+        .limit(limit);
+
+      allResults.push(...results);
+    }
+
+    // 按创建时间降序排序，取前 limit 条
+    allResults.sort((a, b) => {
+      const aTime = a.createdAt ? a.createdAt.getTime() : 0;
+      const bTime = b.createdAt ? b.createdAt.getTime() : 0;
+      return bTime - aTime;
+    });
+
+    const finalResults = allResults.slice(0, limit);
 
     // 转换为 mpx-trade 期望的格式
-    return results.map(r => ({
+    return finalResults.map(r => ({
       id: r.id,
       coboTransactionId: r.coboTransactionId,
       address: r.address,

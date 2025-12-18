@@ -36,7 +36,7 @@ FUNDS_CHANGE_ROUTING_KEY = 'funds.change.record'
 FUNDS_STATUS_QUEUE = 'queue.funds.status.receipt'
 
 # 测试地址
-TEST_WALLET_ADDRESS = "2AVYX4u79TtqvGCbuodJiFCj9MFwxPAJnYZXJKsytHRs"  # 交易账号钱包
+TEST_WALLET_ADDRESS = "GcDC4rU2qfwj3KQd4trqfohNDEGJTznqYc3WknXCDfW4"  # 交易账号钱包
 LD_POOL_ADDRESS = "4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w"      # LD池地址
 
 
