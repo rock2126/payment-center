@@ -1,5 +1,7 @@
 package org.trade.solana.vo.cobo;
 
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import lombok.Data;
 
 import java.io.Serializable;
@@ -29,8 +31,9 @@ public class CoboWithdrawRequest implements Serializable {
     private String toAddress;
 
     /**
-     * 提现金额
+     * 提现金额 - 序列化为字符串，Cobo API 要求 amount 为 string 类型
      */
+    @JsonSerialize(using = ToStringSerializer.class)
     private BigDecimal amount;
 
     /**

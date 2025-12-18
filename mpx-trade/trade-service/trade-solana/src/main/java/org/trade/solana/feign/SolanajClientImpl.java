@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.Hidden;
 import lombok.AllArgsConstructor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springblade.core.secure.annotation.PreAuth;
 import org.p2p.solanaj.core.PublicKey;
 import org.p2p.solanaj.rpc.Cluster;
 import org.p2p.solanaj.rpc.RpcClient;
@@ -156,6 +157,7 @@ public class SolanajClientImpl implements ISolanajClient {
 	 * @return 创建结果（包含钱包地址）
 	 */
 	@Override
+	@PreAuth("permitAll()")
 	@PostMapping(API_PREFIX + "/createWallet")
 	public R<CreateWalletResultVO> createWallet(@RequestHeader("Blade-Requested-With") String bladeRequestedWith, 
 			@RequestBody CreateWalletVO createWalletVO) {

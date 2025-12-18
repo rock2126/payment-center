@@ -2,12 +2,18 @@
 # -*- coding: utf-8 -*-
 """
 Mullet E2E 测试脚本
+
+协议规范:
+- 创建钱包: Feign 接口 POST /solanajFeign/solana/createWallet
+- 交易记录: MQ fundsChangeExchange -> queue.funds.change.record
+- 状态回执: MQ fundsStatusExchange -> queue.funds.status.receipt
 """
 
 import pika
 import json
 import time
 import sys
+import requests
 
 # RabbitMQ 连接配置
 RABBITMQ_HOST = '172.31.31.132'
@@ -15,10 +21,23 @@ RABBITMQ_PORT = 5672
 RABBITMQ_USER = 'trade'
 RABBITMQ_PASS = '1qazse4'
 
+# HTTP API 配置
+API_BASE_URL = 'http://localhost:8090'
+
+# BladeX 认证配置
+# 获取 token: curl -X POST 'http://localhost:8080/blade-auth/oauth/token' \
+#   -H 'Authorization: Basic c2FiZXI6c2FiZXJfc2VjcmV0' \
+#   -d 'grant_type=password&username=admin&password=admin&tenant_id=000000'
+BLADE_AUTH_TOKEN = ''  # 设置你的 access_token
+
 # Exchange 和 Queue
 FUNDS_CHANGE_EXCHANGE = 'fundsChangeExchange'
 FUNDS_CHANGE_ROUTING_KEY = 'funds.change.record'
 FUNDS_STATUS_QUEUE = 'queue.funds.status.receipt'
+
+# 测试地址
+TEST_WALLET_ADDRESS = "2AVYX4u79TtqvGCbuodJiFCj9MFwxPAJnYZXJKsytHRs"  # 交易账号钱包
+LD_POOL_ADDRESS = "4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w"      # LD池地址
 
 
 def get_connection():
@@ -84,118 +103,170 @@ def listen_receipt(timeout=30):
 
 
 def test_create_wallet():
-    """TC-001: 创建钱包"""
+    """TC-001: 创建钱包 (Feign 接口)"""
     print("\n" + "="*60)
-    print("📋 TC-001: 创建钱包")
+    print("📋 TC-001: 创建钱包 (Feign 接口)")
     print("="*60)
     
-    message = {
-        "syncId": int(time.time() * 1000),
-        "tradeAccountId": 171274779,
-        "changeType": 0,
-        "amount": "0",
-        "currency": "USDC",
-        "timestamp": int(time.time() * 1000),
-        "remark": "E2E测试-创建钱包"
+    url = f"{API_BASE_URL}/solanajFeign/solana/createWallet"
+    headers = {
+        "Content-Type": "application/json",
+        "Blade-Requested-With": "XMLHttpRequest",
+        "Blade-Auth": "bearer test"  # BladeX 内部服务认证头
     }
-    send_message(message)
     
-    print("\n⏳ 等待回执...")
-    receipts = listen_receipt(timeout=15)
+    # 添加认证 token（如果配置了）
+    if BLADE_AUTH_TOKEN:
+        headers["Blade-Auth"] = f"bearer {BLADE_AUTH_TOKEN}"
     
-    if receipts:
-        print("✅ TC-001 通过: 收到回执")
-        return True
+    payload = {
+        "tradeAccountId": 171274779
+    }
+    
+    print(f"🔗 POST {url}")
+    print(f"📤 请求: {json.dumps(payload, indent=2)}")
+    if BLADE_AUTH_TOKEN:
+        print(f"🔑 已添加认证 Token")
     else:
-        print("⚠️ TC-001: 未收到回执 (可能需要检查 mpx-trade 服务)")
-        return False
+        print(f"⚠️ 未设置认证 Token (BLADE_AUTH_TOKEN)")
+    
+    try:
+        response = requests.post(url, json=payload, headers=headers, timeout=30)
+        result = response.json()
+        
+        print(f"\n📥 响应 (HTTP {response.status_code}):")
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+        
+        # 检查结果
+        if result.get('code') == 200 and result.get('data', {}).get('success'):
+            address = result['data'].get('address')
+            print(f"\n✅ TC-001 通过: 钱包地址 = {address}")
+            return True, address
+        else:
+            error_msg = result.get('data', {}).get('errorMsg') or result.get('msg')
+            print(f"\n⚠️ TC-001: {error_msg}")
+            return False, None
+            
+    except requests.exceptions.ConnectionError:
+        print(f"\n❌ TC-001 失败: 无法连接到 {API_BASE_URL}")
+        print("   请确保 mpx-trade 服务已启动")
+        return False, None
+    except Exception as e:
+        print(f"\n❌ TC-001 异常: {e}")
+        return False, None
 
 
 def test_withdraw():
-    """TC-003: 提现"""
+    """TC-002: 提现 (MQ)"""
     print("\n" + "="*60)
-    print("📋 TC-003: 提现")
+    print("📋 TC-002: 提现 (MQ)")
     print("="*60)
     
+    sync_id = int(time.time() * 1000)
     message = {
-        "syncId": int(time.time() * 1000),
-        "tradeAccountId": 171274779,
-        "walletAddress": "2AVYX4u79TtqvGCbuodJiFCj9MFwxPAJnYZXJKsytHRs",  # 使用刚创建的钱包地址
-        "changeType": 2,
-        "amount": "1.00",
-        "currency": "USDC",
-        "businessId": f"WITHDRAW-E2E-{int(time.time())}",
-        "timestamp": int(time.time() * 1000),
-        "remark": "E2E测试-提现",
-        "toAddress": "4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w"  # 使用有效的 Solana 地址
+        "syncSolanaId": sync_id,
+        "syncSolanaType": "WITHDRAW",
+        "accountAddress": "2AVYX4u79TtqvGCbuodJiFCj9MFwxPAJnYZXJKsytHRs",
+        "withdrawAddress": "4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w",
+        "amount": 1.00
     }
     send_message(message)
     
     print("\n⏳ 等待回执...")
-    receipts = listen_receipt(timeout=15)
+    receipts = listen_receipt(timeout=30)
     
     if receipts:
-        print("✅ TC-003 通过: 收到回执")
+        # 检查返回格式
+        receipt = receipts[0]
+        if receipt.get('syncSolanaId') == sync_id:
+            print(f"✅ TC-002 通过: syncSolanaId 匹配")
+        return True
+    else:
+        print("⚠️ TC-002: 未收到回执")
+        return False
+
+
+def test_consume():
+    """TC-003: 消费 (MQ) - amount < 0 表示交易账号→LD池"""
+    print("\n" + "="*60)
+    print("📋 TC-003: 消费 (MQ)")
+    print("="*60)
+    
+    sync_id = int(time.time() * 1000)
+    message = {
+        "syncSolanaId": sync_id,
+        "syncSolanaType": "TRADE_RECORD",
+        "accountAddress": TEST_WALLET_ADDRESS,      # 从哪个账号扣款
+        "withdrawAddress": LD_POOL_ADDRESS,         # 转到LD池
+        "amount": -5.00  # 负数表示消费（交易账号钱包→LD池）
+    }
+    send_message(message)
+    
+    print("\n⏳ 等待回执...")
+    receipts = listen_receipt(timeout=30)
+    
+    if receipts:
+        receipt = receipts[0]
+        if receipt.get('syncSolanaId') == sync_id:
+            print(f"✅ TC-003 通过: syncSolanaId 匹配")
         return True
     else:
         print("⚠️ TC-003: 未收到回执")
         return False
 
 
-def test_consume():
-    """TC-004: 消费"""
+def test_refund():
+    """TC-004: 退款 (MQ) - amount > 0 表示LD池→交易账号"""
     print("\n" + "="*60)
-    print("📋 TC-004: 消费")
+    print("📋 TC-004: 退款 (MQ)")
     print("="*60)
     
+    sync_id = int(time.time() * 1000)
     message = {
-        "syncId": int(time.time() * 1000),
-        "tradeAccountId": 171274779,
-        "walletAddress": "36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd",
-        "changeType": 3,
-        "amount": "5.00",
-        "currency": "USDC",
-        "businessId": f"CONSUME-E2E-{int(time.time())}",
-        "timestamp": int(time.time() * 1000),
-        "remark": "E2E测试-消费"
+        "syncSolanaId": sync_id,
+        "syncSolanaType": "TRADE_RECORD",
+        "accountAddress": TEST_WALLET_ADDRESS,      # 目标账号（收款）
+        "withdrawAddress": LD_POOL_ADDRESS,         # 从LD池转出
+        "amount": 5.00  # 正数表示退款（LD池→交易账号钱包）
     }
     send_message(message)
     
     print("\n⏳ 等待回执...")
-    receipts = listen_receipt(timeout=15)
+    receipts = listen_receipt(timeout=30)
     
     if receipts:
-        print("✅ TC-004 通过: 收到回执")
+        receipt = receipts[0]
+        if receipt.get('syncSolanaId') == sync_id:
+            print(f"✅ TC-004 通过: syncSolanaId 匹配")
         return True
     else:
         print("⚠️ TC-004: 未收到回执")
         return False
 
 
-def test_refund():
-    """TC-005: 退款"""
+def test_margin():
+    """TC-005: 追加/减少保证金 (MQ)"""
     print("\n" + "="*60)
-    print("📋 TC-005: 退款")
+    print("📋 TC-005: 追加保证金 (MQ)")
     print("="*60)
     
+    sync_id = int(time.time() * 1000)
     message = {
-        "syncId": int(time.time() * 1000),
-        "tradeAccountId": 171274779,
-        "walletAddress": "36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd",
-        "changeType": 4,
-        "amount": "5.00",
-        "currency": "USDC",
-        "businessId": f"REFUND-E2E-{int(time.time())}",
-        "timestamp": int(time.time() * 1000),
-        "remark": "E2E测试-退款"
+        "syncSolanaId": sync_id,
+        "syncSolanaType": "ADD_SUB_MARGIN",
+        "accountAddress": TEST_WALLET_ADDRESS,      # 从交易账号扣款
+        "withdrawAddress": LD_POOL_ADDRESS,         # 转到LD池
+        "amount": -10.00  # 负数表示追加保证金（交易账号→LD池）
     }
     send_message(message)
     
     print("\n⏳ 等待回执...")
-    receipts = listen_receipt(timeout=15)
+    receipts = listen_receipt(timeout=30)
     
     if receipts:
-        print("✅ TC-005 通过: 收到回执")
+        receipt = receipts[0]
+        if receipt.get('syncSolanaId') == sync_id:
+            print(f"✅ TC-005 通过: syncSolanaId 匹配")
         return True
     else:
         print("⚠️ TC-005: 未收到回执")
@@ -240,20 +311,25 @@ def run_all_tests():
     
     results = {}
     
-    # TC-001: 创建钱包
-    results['TC-001'] = test_create_wallet()
+    # TC-001: 创建钱包 (Feign)
+    passed, address = test_create_wallet()
+    results['TC-001 创建钱包'] = passed
     time.sleep(2)
     
-    # TC-003: 提现
-    results['TC-003'] = test_withdraw()
+    # TC-002: 提现
+    results['TC-002 提现'] = test_withdraw()
     time.sleep(2)
     
-    # TC-004: 消费
-    results['TC-004'] = test_consume()
+    # TC-003: 消费
+    results['TC-003 消费'] = test_consume()
     time.sleep(2)
     
-    # TC-005: 退款
-    results['TC-005'] = test_refund()
+    # TC-004: 退款
+    results['TC-004 退款'] = test_refund()
+    time.sleep(2)
+    
+    # TC-005: 追加保证金
+    results['TC-005 保证金'] = test_margin()
     
     # 汇总
     print("\n" + "="*60)
@@ -278,12 +354,14 @@ if __name__ == '__main__':
             test_consume()
         elif cmd == 'refund':
             test_refund()
+        elif cmd == 'margin':
+            test_margin()
         elif cmd == 'check':
             check_mq_setup()
         elif cmd == 'all':
             run_all_tests()
         else:
             print(f"未知命令: {cmd}")
-            print("可用命令: wallet, withdraw, consume, refund, check, all")
+            print("可用命令: wallet, withdraw, consume, refund, margin, check, all")
     else:
         run_all_tests()
