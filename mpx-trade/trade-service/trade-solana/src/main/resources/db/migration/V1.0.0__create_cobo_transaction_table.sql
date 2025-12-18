@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS `trade_cobo_transaction` (
     `tx_hash` varchar(128) DEFAULT NULL COMMENT '链上交易哈希',
     `fee` decimal(20,8) DEFAULT NULL COMMENT '手续费',
     `confirmations` int(11) DEFAULT NULL COMMENT '确认数',
+    `slot` bigint(20) DEFAULT NULL COMMENT '区块高度',
     `fail_reason` varchar(512) DEFAULT NULL COMMENT '失败原因',
     `retry_count` int(11) DEFAULT 0 COMMENT '重试次数',
     `correlation` text DEFAULT NULL COMMENT '关联信息（JSON格式）',

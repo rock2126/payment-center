@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 import org.trade.solana.entity.SyncSolanaEntity;
 import org.trade.solana.enums.SyncSolanaStatus;
+import org.trade.solana.service.ICfWorkersApiService;
 import org.trade.solana.service.ISolanajLpService;
 import org.trade.solana.service.ISolanajTradeService;
 import org.trade.solana.service.ISyncSolanaService;
@@ -27,6 +28,10 @@ import org.trade.solana.vo.AccountGroupSolanaVO;
 import org.trade.solana.vo.InitLbPoolVO;
 import org.trade.solana.vo.InitTradeAddressVO;
 import org.trade.solana.vo.LpRedeemExecuteVO;
+import org.trade.solana.vo.cobo.CoboWalletCreateRequest;
+import org.trade.solana.vo.cobo.CoboWalletCreateResponse;
+import org.trade.solana.vo.funds.CreateWalletResultVO;
+import org.trade.solana.vo.funds.CreateWalletVO;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -48,6 +53,8 @@ public class SolanajClientImpl implements ISolanajClient {
 	private ISolanajLpService solanajLpService;
 	@Autowired
 	private ISyncSolanaService syncSolanaService;
+	@Autowired
+	private ICfWorkersApiService cfWorkersApiService;
 
 	/**
 	 * 初始化用户资金账户
@@ -141,4 +148,46 @@ public class SolanajClientImpl implements ISolanajClient {
 //		}
 //		return R.status(false);
 //	}
+
+	/**
+	 * 创建钱包
+	 * @param bladeRequestedWith 请求头
+	 * @param createWalletVO 创建钱包参数
+	 * @return 创建结果（包含钱包地址）
+	 */
+	@Override
+	@PostMapping(API_PREFIX + "/createWallet")
+	public R<CreateWalletResultVO> createWallet(@RequestHeader("Blade-Requested-With") String bladeRequestedWith, 
+			@RequestBody CreateWalletVO createWalletVO) {
+		try {
+			Long tradeAccountId = createWalletVO.getTradeAccountId();
+			String currency = createWalletVO.getCurrency();
+			
+			log.info("Feign创建钱包: tradeAccountId={}, currency={}", tradeAccountId, currency);
+			
+			// 构建创建钱包请求
+			CoboWalletCreateRequest request = new CoboWalletCreateRequest();
+			request.setTradeAccountId(tradeAccountId);
+			// backend 使用 userId 作为账户标识
+			request.setUserId(String.valueOf(tradeAccountId));
+			// 钱包名称格式: wallet_{tradeAccountId}
+			request.setWalletName("wallet_" + tradeAccountId);
+			request.setToken(currency != null ? currency : "USDC");
+			
+			// 调用 backend API 创建钱包
+			CoboWalletCreateResponse response = cfWorkersApiService.createWallet(request);
+			
+			if (response != null && response.getSuccess() && response.getAddress() != null) {
+				log.info("创建钱包成功: tradeAccountId={}, address={}", tradeAccountId, response.getAddress());
+				return R.data(CreateWalletResultVO.success(response.getAddress()));
+			} else {
+				String error = response != null ? response.getError() : "Unknown error";
+				log.error("创建钱包失败: tradeAccountId={}, error={}", tradeAccountId, error);
+				return R.data(CreateWalletResultVO.fail(error));
+			}
+		} catch (Exception e) {
+			log.error("创建钱包异常: ", e);
+			return R.data(CreateWalletResultVO.fail("创建钱包异常: " + e.getMessage()));
+		}
+	}
 }

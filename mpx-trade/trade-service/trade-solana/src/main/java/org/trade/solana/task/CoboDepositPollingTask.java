@@ -91,6 +91,8 @@ public class CoboDepositPollingTask {
             entity.setAmount(deposit.getAmount() != null ? deposit.getAmount() : BigDecimal.ZERO);
             entity.setToken(deposit.getToken() != null ? deposit.getToken() : "USDC");
             entity.setTxHash(deposit.getTxHash());
+            entity.setFee(deposit.getFee());           // Gas 费用
+            entity.setSlot(deposit.getSlot());         // 区块高度
             entity.setStatus(CoboTransactionStatus.SUCCESS);
             entity.setConfirmedAt(System.currentTimeMillis());
 

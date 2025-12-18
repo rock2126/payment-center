@@ -121,26 +121,22 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     @Override
     public void notifyDepositSuccess(CoboTransactionEntity entity) {
         try {
-            // 构建 MQ 消息
+            // 充值回调格式（发到 queue.funds.status.receipt）
             Map<String, Object> message = new HashMap<>();
-            message.put("type", "DEPOSIT_SUCCESS");
-            message.put("tradeAccountId", entity.getTradeAccountId());
-            message.put("address", entity.getToAddress());
-            message.put("amount", entity.getAmount());
-            message.put("token", entity.getToken());
-            message.put("txHash", entity.getTxHash());
-            message.put("coboTransactionId", entity.getCoboTransactionId());
-            message.put("timestamp", System.currentTimeMillis());
+            message.put("address", entity.getToAddress());     // 充值地址
+            message.put("amount", entity.getAmount());         // 充值金额
+            message.put("fee", entity.getFee());               // gas费
+            message.put("slot", entity.getSlot());             // 区块高度
+            message.put("signature", entity.getTxHash());      // 区块链浏览器查询Hash
 
-            // 发送 MQ 消息通知上游
             rabbitTemplate.convertAndSend(
                 TradeMqConstant.FUNDS_STATUS_EXCHANGE,
                 TradeMqConstant.FUNDS_STATUS_ROUTING_KEY,
                 JSON.toJSONString(message)
             );
-            log.info("发送充值成功通知: {}", JSON.toJSONString(message));
+            log.info("发送充值回调通知: {}", JSON.toJSONString(message));
         } catch (Exception e) {
-            log.error("发送充值成功通知失败: ", e);
+            log.error("发送充值回调通知失败: ", e);
         }
     }
 
@@ -163,15 +159,17 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     public void notifyTransactionSuccess(CoboTransactionEntity entity) {
         try {
             Map<String, Object> message = new HashMap<>();
-            message.put("type", "TRANSACTION_SUCCESS");
-            message.put("transactionType", entity.getType().getCode());
-            message.put("changeType", entity.getChangeType());
+            // 使用文档要求的参数格式（syncSolanaId 与请求配对）
+            message.put("syncSolanaId", entity.getSyncSolanaId());  // 标识ID（与请求配对）
+            message.put("status", true);                             // 成功
+            message.put("fee", entity.getFee());                     // gas费
+            message.put("slot", entity.getSlot());                   // 区块高度
+            message.put("signature", entity.getTxHash());            // 区块链浏览器查询Hash
+            
+            // 保留额外信息便于调试
             message.put("tradeAccountId", entity.getTradeAccountId());
-            message.put("requestId", entity.getRequestId());
+            message.put("changeType", entity.getChangeType());
             message.put("amount", entity.getAmount());
-            message.put("txHash", entity.getTxHash());
-            message.put("fee", entity.getFee());
-            message.put("timestamp", System.currentTimeMillis());
 
             rabbitTemplate.convertAndSend(
                 TradeMqConstant.FUNDS_STATUS_EXCHANGE,
@@ -188,14 +186,18 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     public void notifyTransactionFailed(CoboTransactionEntity entity) {
         try {
             Map<String, Object> message = new HashMap<>();
-            message.put("type", "TRANSACTION_FAILED");
-            message.put("transactionType", entity.getType().getCode());
-            message.put("changeType", entity.getChangeType());
+            // 使用文档要求的参数格式（syncSolanaId 与请求配对）
+            message.put("syncSolanaId", entity.getSyncSolanaId());    // 标识ID（与请求配对）
+            message.put("status", false);                              // 失败
+            message.put("fee", entity.getFee());                       // gas费
+            message.put("slot", entity.getSlot());                     // 区块高度
+            message.put("signature", entity.getTxHash());              // 区块链浏览器查询Hash
+            
+            // 保留额外信息
             message.put("tradeAccountId", entity.getTradeAccountId());
-            message.put("requestId", entity.getRequestId());
+            message.put("changeType", entity.getChangeType());
             message.put("amount", entity.getAmount());
             message.put("failReason", entity.getFailReason());
-            message.put("timestamp", System.currentTimeMillis());
 
             rabbitTemplate.convertAndSend(
                 TradeMqConstant.FUNDS_STATUS_EXCHANGE,
@@ -291,10 +293,11 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     }
 
     @Override
-    public CoboTransactionEntity createWithdrawTransaction(Long tradeAccountId, String fromAddress,
+    public CoboTransactionEntity createWithdrawTransaction(Long syncSolanaId, Long tradeAccountId, String fromAddress,
             String toAddress, BigDecimal amount, String requestId, String memo) {
         
         CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setSyncSolanaId(syncSolanaId);
         entity.setTradeAccountId(tradeAccountId);
         entity.setType(CoboTransactionType.WITHDRAW);
         entity.setChangeType(2);
@@ -314,10 +317,11 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     }
 
     @Override
-    public CoboTransactionEntity createTransferTransaction(Long tradeAccountId, String fromAddress,
+    public CoboTransactionEntity createTransferTransaction(Long syncSolanaId, Long tradeAccountId, String fromAddress,
             String toAddress, BigDecimal amount, Integer changeType, String requestId, String memo) {
         
         CoboTransactionEntity entity = new CoboTransactionEntity();
+        entity.setSyncSolanaId(syncSolanaId);
         entity.setTradeAccountId(tradeAccountId);
         entity.setType(changeType == 3 ? CoboTransactionType.TRANSFER_CONSUME : CoboTransactionType.TRANSFER_REFUND);
         entity.setChangeType(changeType);

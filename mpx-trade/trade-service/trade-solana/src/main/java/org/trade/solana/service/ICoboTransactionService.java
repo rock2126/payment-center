@@ -86,12 +86,12 @@ public interface ICoboTransactionService extends IService<CoboTransactionEntity>
     /**
      * 创建提现交易记录
      */
-    CoboTransactionEntity createWithdrawTransaction(Long tradeAccountId, String fromAddress, 
+    CoboTransactionEntity createWithdrawTransaction(Long syncSolanaId, Long tradeAccountId, String fromAddress, 
         String toAddress, java.math.BigDecimal amount, String requestId, String memo);
 
     /**
      * 创建转账交易记录（消费/退款）
      */
-    CoboTransactionEntity createTransferTransaction(Long tradeAccountId, String fromAddress,
+    CoboTransactionEntity createTransferTransaction(Long syncSolanaId, Long tradeAccountId, String fromAddress,
         String toAddress, java.math.BigDecimal amount, Integer changeType, String requestId, String memo);
 }

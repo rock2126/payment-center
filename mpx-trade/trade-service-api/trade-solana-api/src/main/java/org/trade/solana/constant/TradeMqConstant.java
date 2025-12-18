@@ -33,4 +33,13 @@ public class TradeMqConstant {
 	/** 资金状态回执路由键 */
 	public final static String FUNDS_STATUS_ROUTING_KEY = "funds.status.receipt";
 
+	/*********************************** 充值回调 (mpx-trade → 上游) ***********************************/
+
+	/** 充值回调交换机 */
+	public final static String RECHARGE_CALLBACK_EXCHANGE = "rechargeCallbackExchange";
+	/** 充值回调队列 */
+	public final static String RECHARGE_CALLBACK_QUEUE = "queue.wallet.recharge.callback";
+	/** 充值回调路由键 */
+	public final static String RECHARGE_CALLBACK_ROUTING_KEY = "wallet.recharge.callback";
+
 }

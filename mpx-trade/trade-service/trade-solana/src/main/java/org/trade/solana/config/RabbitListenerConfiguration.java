@@ -118,4 +118,30 @@ public class RabbitListenerConfiguration {
 	public Binding fundsStatusBinding() {
 		return BindingBuilder.bind(fundsStatusQueue()).to(fundsStatusExchange()).with(TradeMqConstant.FUNDS_STATUS_ROUTING_KEY);
 	}
+
+	/*********************************** 充值回调 (mpx-trade → 上游) ***********************************/
+
+	/**
+	 * 充值回调队列（上游消费）- queue.wallet.recharge.callback
+	 */
+	@Bean
+	public Queue rechargeCallbackQueue() {
+		return new Queue(TradeMqConstant.RECHARGE_CALLBACK_QUEUE, true);
+	}
+
+	/**
+	 * 充值回调交换机
+	 */
+	@Bean
+	public DirectExchange rechargeCallbackExchange() {
+		return ExchangeBuilder.directExchange(TradeMqConstant.RECHARGE_CALLBACK_EXCHANGE).build();
+	}
+
+	/**
+	 * 绑定充值回调交换机和队列
+	 */
+	@Bean
+	public Binding rechargeCallbackBinding() {
+		return BindingBuilder.bind(rechargeCallbackQueue()).to(rechargeCallbackExchange()).with(TradeMqConstant.RECHARGE_CALLBACK_ROUTING_KEY);
+	}
 }

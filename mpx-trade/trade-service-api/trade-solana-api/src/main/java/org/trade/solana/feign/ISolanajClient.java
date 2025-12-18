@@ -10,6 +10,8 @@ import org.trade.solana.constant.AppNameConstant;
 import org.trade.solana.vo.InitLbPoolVO;
 import org.trade.solana.vo.InitTradeAddressVO;
 import org.trade.solana.vo.LpRedeemExecuteVO;
+import org.trade.solana.vo.funds.CreateWalletResultVO;
+import org.trade.solana.vo.funds.CreateWalletVO;
 
 import java.math.BigDecimal;
 
@@ -64,5 +66,14 @@ public interface ISolanajClient {
 //	 */
 //	@PostMapping(API_PREFIX + "/lpUsdcBalance")
 //	R<BigDecimal> lpUsdcBalance();
+
+	/**
+	 * 创建钱包
+	 * @param bladeRequestedWith 请求头
+	 * @param createWalletVO 创建钱包参数
+	 * @return 创建结果（包含钱包地址）
+	 */
+	@PostMapping(API_PREFIX + "/createWallet")
+	R<CreateWalletResultVO> createWallet(@RequestHeader("Blade-Requested-With") String bladeRequestedWith, @RequestBody CreateWalletVO createWalletVO);
 
 }

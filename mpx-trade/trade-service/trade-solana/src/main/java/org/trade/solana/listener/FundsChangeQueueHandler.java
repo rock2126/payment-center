@@ -49,6 +49,15 @@ public class FundsChangeQueueHandler {
 
     /**
      * 监听资金变更队列消息
+     * 
+     * 参数格式：
+     * {
+     *   "syncSolanaId": 12312312,
+     *   "syncSolanaType": "TRADE_RECORD", // TRADE_RECORD:成交记录, ADD_SUB_MARGIN:追加减少保证金, WITHDRAW:出金
+     *   "accountAddress": "36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd",
+     *   "withdrawAddress": null,
+     *   "amount": 100
+     * }
      */
     @RabbitHandler
     public void fundsChangeHandlerManualAck(String messageParams, Message message, Channel channel) {
@@ -59,15 +68,24 @@ public class FundsChangeQueueHandler {
             if (JSON.isValidObject(messageParams)) {
                 JSONObject params = JSONObject.parseObject(messageParams);
                 
-                Long syncId = params.getLong("syncId");
-                String walletAddress = params.getString("walletAddress");
-                Integer changeType = params.getInteger("changeType");
+                // 兼容新旧参数格式
+                Long syncId = params.getLong("syncSolanaId") != null ? params.getLong("syncSolanaId") : params.getLong("syncId");
+                String walletAddress = params.getString("accountAddress") != null ? params.getString("accountAddress") : params.getString("walletAddress");
+                String toAddress = params.getString("withdrawAddress") != null ? params.getString("withdrawAddress") : params.getString("toAddress");
                 BigDecimal amount = params.getBigDecimal("amount");
+                
+                // syncSolanaType 转换为 changeType
+                // amount > 0: LD池划转到交易账号钱包（退款）
+                // amount < 0: 交易账号钱包划转到LD池（消费）
+                Integer changeType = convertSyncTypeToChangeType(params.getString("syncSolanaType"), params.getInteger("changeType"), amount);
+                
+                // 取 amount 绝对值用于实际转账
+                BigDecimal absAmount = amount != null ? amount.abs() : BigDecimal.ZERO;
+                
                 String currency = params.getString("currency");
                 String businessId = params.getString("businessId");
                 String remark = params.getString("remark");
                 Long tradeAccountId = params.getLong("tradeAccountId");
-                String toAddress = params.getString("toAddress"); // 提现目标地址
 
                 boolean success = false;
                 String requestId = null;
@@ -75,15 +93,9 @@ public class FundsChangeQueueHandler {
 
                 switch (changeType) {
                     case 0:
-                        // 创建钱包
-                        String newAddress = handleCreateWallet(tradeAccountId, currency);
-                        if (newAddress != null) {
-                            success = true;
-                            // 发送钱包创建成功回执
-                            sendWalletCreatedReceipt(tradeAccountId, newAddress);
-                        } else {
-                            errorMsg = "创建钱包失败";
-                        }
+                        // 创建钱包已迁移到 Feign 接口，MQ 不再处理
+                        log.info("创建钱包请求 tradeAccountId={} 应走 Feign 接口，跳过", tradeAccountId);
+                        success = true;
                         break;
                         
                     case 1:
@@ -94,7 +106,7 @@ public class FundsChangeQueueHandler {
                         
                     case 2:
                         // 提现
-                        OperationResult withdrawResult = handleWithdraw(syncId, tradeAccountId, walletAddress, toAddress, amount, businessId, remark);
+                        OperationResult withdrawResult = handleWithdraw(syncId, tradeAccountId, walletAddress, toAddress, absAmount, businessId, remark);
                         success = withdrawResult.isSuccess();
                         errorMsg = withdrawResult.getErrorMsg();
                         // 成功时立即发送已提交回执（包含 coboTransactionId）
@@ -104,8 +116,8 @@ public class FundsChangeQueueHandler {
                         break;
                         
                     case 3:
-                        // 消费
-                        OperationResult consumeResult = handleTransfer(syncId, tradeAccountId, walletAddress, toAddress, amount, 3, businessId, remark);
+                        // 消费（amount < 0 时触发，交易账号钱包划转到LD池）
+                        OperationResult consumeResult = handleTransfer(syncId, tradeAccountId, walletAddress, toAddress, absAmount, 3, businessId, remark);
                         success = consumeResult.isSuccess();
                         errorMsg = consumeResult.getErrorMsg();
                         if (success) {
@@ -114,8 +126,8 @@ public class FundsChangeQueueHandler {
                         break;
                         
                     case 4:
-                        // 退款
-                        OperationResult refundResult = handleTransfer(syncId, tradeAccountId, walletAddress, toAddress, amount, 4, businessId, remark);
+                        // 退款（amount > 0 时触发，LD池划转到交易账号钱包）
+                        OperationResult refundResult = handleTransfer(syncId, tradeAccountId, walletAddress, toAddress, absAmount, 4, businessId, remark);
                         success = refundResult.isSuccess();
                         errorMsg = refundResult.getErrorMsg();
                         if (success) {
@@ -192,9 +204,9 @@ public class FundsChangeQueueHandler {
     private OperationResult handleWithdraw(Long syncId, Long tradeAccountId, String fromAddress, String toAddress, 
             BigDecimal amount, String businessId, String remark) {
         try {
-            // 创建本地交易记录
+            // 创建本地交易记录（传入 syncSolanaId）
             CoboTransactionEntity entity = coboTransactionService.createWithdrawTransaction(
-                tradeAccountId, fromAddress, toAddress, amount, businessId, remark);
+                syncId, tradeAccountId, fromAddress, toAddress, amount, businessId, remark);
 
             // 调用 backend API
             CoboWithdrawRequest request = new CoboWithdrawRequest();
@@ -238,9 +250,9 @@ public class FundsChangeQueueHandler {
     private OperationResult handleTransfer(Long syncId, Long tradeAccountId, String fromAddress, String toAddress,
             BigDecimal amount, Integer changeType, String businessId, String remark) {
         try {
-            // 创建本地交易记录
+            // 创建本地交易记录（传入 syncSolanaId）
             CoboTransactionEntity entity = coboTransactionService.createTransferTransaction(
-                tradeAccountId, fromAddress, toAddress, amount, changeType, businessId, remark);
+                syncId, tradeAccountId, fromAddress, toAddress, amount, changeType, businessId, remark);
 
             // 调用 backend API
             CoboTransferRequest request = new CoboTransferRequest();
@@ -372,6 +384,55 @@ public class FundsChangeQueueHandler {
             log.info("发送转账已提交回执: syncId={}, coboTxId={}, type={}", syncId, coboTransactionId, typeStr);
         } catch (Exception e) {
             log.error("发送转账已提交回执失败: ", e);
+        }
+    }
+
+    /**
+     * 将 syncSolanaType 转换为 changeType
+     * 
+     * syncSolanaType:
+     *   TRADE_RECORD - 成交记录 -> 3 (消费)
+     *   ADD_SUB_MARGIN - 追加减少保证金 -> amount > 0 ? 4(退款) : 3(消费)
+     *   WITHDRAW - 出金 -> 2 (提现)
+     * 
+     * @param syncSolanaType 同步类型字符串
+     * @param changeType 如果已有 changeType 则直接返回
+     * @param amount 金额，用于判断消费/退款方向
+     * @return changeType
+     */
+    private Integer convertSyncTypeToChangeType(String syncSolanaType, Integer changeType, BigDecimal amount) {
+        // 如果已有 changeType，直接使用
+        if (changeType != null) {
+            return changeType;
+        }
+        
+        // 根据 syncSolanaType 转换
+        if (syncSolanaType == null) {
+            return -1; // 未知类型
+        }
+        
+        switch (syncSolanaType) {
+            case "TRADE_RECORD":
+                // 成交记录：根据 amount 正负判断
+                // amount > 0: LD池划转到交易账号钱包 -> 退款
+                // amount < 0: 交易账号钱包划转到LD池 -> 消费
+                if (amount != null && amount.compareTo(BigDecimal.ZERO) > 0) {
+                    return 4; // 退款
+                }
+                return 3; // 消费
+            case "ADD_SUB_MARGIN":
+                // 追加减少保证金：根据 amount 正负判断
+                // amount > 0: LD池划转到交易账号钱包 -> 退款
+                // amount < 0: 交易账号钱包划转到LD池 -> 消费
+                if (amount != null && amount.compareTo(BigDecimal.ZERO) > 0) {
+                    return 4; // 退款
+                }
+                return 3; // 消费
+            case "WITHDRAW":
+                return 2; // 出金 -> 提现
+            default:
+                log.warn("未知的 syncSolanaType: {}", syncSolanaType);
+                return -1;
         }
     }
 }

@@ -106,5 +106,15 @@ public class CoboDepositsResponse implements Serializable {
          * 是否已处理
          */
         private Boolean processed;
+
+        /**
+         * Gas 费用
+         */
+        private BigDecimal fee;
+
+        /**
+         * 区块高度 (slot)
+         */
+        private Long slot;
     }
 }

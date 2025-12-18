@@ -34,6 +34,11 @@ public class CoboTransactionEntity implements Serializable {
     private Long tradeAccountId;
 
     /**
+     * 同步标识ID（上游传入，用于关联请求和响应）
+     */
+    private Long syncSolanaId;
+
+    /**
      * 业务请求ID（用于幂等）
      */
     private String requestId;
@@ -92,6 +97,11 @@ public class CoboTransactionEntity implements Serializable {
      * 确认数
      */
     private Integer confirmations;
+
+    /**
+     * 区块高度 (slot)
+     */
+    private Long slot;
 
     /**
      * 失败原因
