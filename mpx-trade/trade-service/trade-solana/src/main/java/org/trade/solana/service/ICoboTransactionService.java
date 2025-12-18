@@ -18,6 +18,11 @@ public interface ICoboTransactionService extends IService<CoboTransactionEntity>
     List<String> getActiveWalletAddresses();
 
     /**
+     * 将新钱包地址加入缓存（创建钱包成功后调用）
+     */
+    void addWalletToCache(String walletAddress);
+
+    /**
      * 获取上次充值轮询时间
      */
     Long getLastDepositPollTime();

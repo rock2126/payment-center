@@ -49,22 +49,42 @@ public class CoboDepositPollingTask {
             // 2. 获取上次轮询时间
             Long lastPollTime = coboTransactionService.getLastDepositPollTime();
 
-            // 3. 调用 backend 获取待处理充值
-            CoboDepositsResponse response = cfWorkersApiService.getPendingDeposits(addresses, lastPollTime);
-            if (response == null || !response.getSuccess() || response.getDeposits() == null) {
-                log.debug("没有待处理的充值");
-                return;
-            }
+            // 3. 分页获取待处理充值
+            int totalProcessed = 0;
+            Long currentSince = lastPollTime;
+            
+            do {
+                CoboDepositsResponse response = cfWorkersApiService.getPendingDeposits(addresses, currentSince, 100, null);
+                if (response == null || !response.getSuccess() || response.getDeposits() == null || response.getDeposits().isEmpty()) {
+                    break;
+                }
 
-            // 4. 处理每笔充值
-            for (CoboDepositsResponse.DepositRecord deposit : response.getDeposits()) {
-                processDeposit(deposit);
-            }
+                // 4. 处理每笔充值
+                for (CoboDepositsResponse.DepositRecord deposit : response.getDeposits()) {
+                    processDeposit(deposit);
+                    totalProcessed++;
+                }
+
+                // 检查是否有更多数据，使用 nextCursor 作为下一次的 since 值
+                if (Boolean.TRUE.equals(response.getHasMore()) && response.getNextCursor() != null) {
+                    try {
+                        currentSince = Long.parseLong(response.getNextCursor());
+                    } catch (NumberFormatException e) {
+                        log.warn("无法解析 nextCursor: {}", response.getNextCursor());
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            } while (true);
 
             // 5. 更新轮询时间
-            coboTransactionService.updateLastDepositPollTime(System.currentTimeMillis());
-
-            log.debug("充值轮询完成，处理了 {} 笔", response.getDeposits().size());
+            if (totalProcessed > 0) {
+                coboTransactionService.updateLastDepositPollTime(System.currentTimeMillis());
+                log.info("充值轮询完成，处理了 {} 笔", totalProcessed);
+            } else {
+                log.debug("没有待处理的充值");
+            }
         } catch (Exception e) {
             log.error("轮询充值异常: ", e);
         }

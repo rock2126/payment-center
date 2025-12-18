@@ -248,13 +248,21 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
 
     @Override
     public CoboDepositsResponse getPendingDeposits(List<String> addresses, Long since) {
+        return getPendingDeposits(addresses, since, 100);
+    }
+
+    @Override
+    public CoboDepositsResponse getPendingDeposits(List<String> addresses, Long since, Integer limit) {
         StringBuilder urlBuilder = new StringBuilder(buildUrl("/api/v1/deposits/pending"));
         urlBuilder.append("?addresses=").append(String.join(",", addresses));
         if (since != null) {
             urlBuilder.append("&since=").append(since);
         }
+        if (limit != null) {
+            urlBuilder.append("&limit=").append(limit);
+        }
         String url = urlBuilder.toString();
-        log.debug("查询待处理充值记录请求: addresses={}, since={}", addresses, since);
+        log.debug("查询待处理充值记录请求: addresses={}, since={}, limit={}", addresses, since, limit);
 
         try {
             HttpEntity<Void> entity = new HttpEntity<>(buildHeaders());

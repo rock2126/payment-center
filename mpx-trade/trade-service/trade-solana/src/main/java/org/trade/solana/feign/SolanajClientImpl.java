@@ -56,6 +56,8 @@ public class SolanajClientImpl implements ISolanajClient {
 	private ISyncSolanaService syncSolanaService;
 	@Autowired
 	private ICfWorkersApiService cfWorkersApiService;
+	@Autowired
+	private org.trade.solana.service.ICoboTransactionService coboTransactionService;
 
 	/**
 	 * 初始化用户资金账户
@@ -181,6 +183,8 @@ public class SolanajClientImpl implements ISolanajClient {
 			
 			if (response != null && response.getSuccess() && response.getAddress() != null) {
 				log.info("创建钱包成功: tradeAccountId={}, address={}", tradeAccountId, response.getAddress());
+				// 将新钱包地址加入缓存，便于充值轮询
+				coboTransactionService.addWalletToCache(response.getAddress());
 				return R.data(CreateWalletResultVO.success(response.getAddress()));
 			} else {
 				String error = response != null ? response.getError() : "Unknown error";

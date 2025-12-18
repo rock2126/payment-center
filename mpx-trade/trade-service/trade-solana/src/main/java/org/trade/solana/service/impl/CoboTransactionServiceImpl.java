@@ -87,6 +87,36 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     }
 
     @Override
+    public void addWalletToCache(String walletAddress) {
+        if (walletAddress == null || walletAddress.isEmpty()) {
+            return;
+        }
+        try {
+            // 获取当前缓存的地址列表
+            Object cached = bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS);
+            List<String> addresses;
+            if (cached != null) {
+                addresses = JSON.parseArray(cached.toString(), String.class);
+                if (addresses == null) {
+                    addresses = new java.util.ArrayList<>();
+                }
+            } else {
+                addresses = new java.util.ArrayList<>();
+            }
+            
+            // 如果不存在则添加
+            if (!addresses.contains(walletAddress)) {
+                addresses.add(walletAddress);
+                // 更新缓存，5 分钟过期
+                bladeRedis.setEx(RedisKey.COBO_ACTIVE_WALLETS, JSON.toJSONString(addresses), 300L);
+                log.info("新钱包地址已加入缓存: {}", walletAddress);
+            }
+        } catch (Exception e) {
+            log.error("添加钱包地址到缓存失败: {}", walletAddress, e);
+        }
+    }
+
+    @Override
     public Long getLastDepositPollTime() {
         Object time = bladeRedis.get(RedisKey.COBO_DEPOSIT_POLL_TIME);
         if (time != null) {

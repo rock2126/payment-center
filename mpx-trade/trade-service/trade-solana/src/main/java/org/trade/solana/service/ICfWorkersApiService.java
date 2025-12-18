@@ -68,6 +68,15 @@ public interface ICfWorkersApiService {
      */
     CoboDepositsResponse getPendingDeposits(List<String> addresses, Long since);
 
+    /**
+     * 获取待处理充值（带分页）
+     * @param addresses 钱包地址列表
+     * @param since 开始时间戳（毫秒）
+     * @param limit 每页数量
+     * @return 充值记录列表
+     */
+    CoboDepositsResponse getPendingDeposits(List<String> addresses, Long since, Integer limit);
+
     // ==================== 交易记录查询 ====================
 
     /**
