@@ -14,6 +14,7 @@ import json
 import time
 import sys
 import requests
+import threading
 
 # RabbitMQ 连接配置
 RABBITMQ_HOST = '172.31.31.132'
@@ -102,6 +103,52 @@ def listen_receipt(timeout=30):
     return received
 
 
+def send_and_listen(message, timeout=30):
+    """先启动监听，再发送消息，确保不错过回执"""
+    received = []
+    listener_ready = threading.Event()
+    
+    def listener():
+        connection = get_connection()
+        channel = connection.channel()
+        
+        def callback(ch, method, properties, body):
+            msg = json.loads(body)
+            print(f"\n{'='*50}")
+            print(f"📨 收到回执:")
+            print(json.dumps(msg, indent=2, ensure_ascii=False))
+            print(f"{'='*50}")
+            received.append(msg)
+            ch.basic_ack(delivery_tag=method.delivery_tag)
+        
+        channel.basic_consume(queue=FUNDS_STATUS_QUEUE, on_message_callback=callback)
+        listener_ready.set()  # 通知主线程监听已就绪
+        
+        start = time.time()
+        while time.time() - start < timeout:
+            connection.process_data_events(time_limit=1)
+            if received:
+                break
+        connection.close()
+    
+    # 启动监听线程
+    thread = threading.Thread(target=listener)
+    thread.start()
+    
+    # 等待监听就绪
+    listener_ready.wait(timeout=5)
+    time.sleep(0.5)  # 额外等待确保监听完全就绪
+    
+    # 发送消息
+    send_message(message)
+    print(f"\n🎧 监听回执队列: {FUNDS_STATUS_QUEUE} (超时: {timeout}秒)")
+    
+    # 等待监听线程结束
+    thread.join(timeout=timeout + 5)
+    
+    return received
+
+
 def test_create_wallet():
     """TC-001: 创建钱包 (Feign 接口)"""
     print("\n" + "="*60)
@@ -166,14 +213,13 @@ def test_withdraw():
     message = {
         "syncSolanaId": sync_id,
         "syncSolanaType": "WITHDRAW",
-        "accountAddress": "2AVYX4u79TtqvGCbuodJiFCj9MFwxPAJnYZXJKsytHRs",
-        "withdrawAddress": "4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w",
+        "accountAddress": TEST_WALLET_ADDRESS,
+        "withdrawAddress": LD_POOL_ADDRESS,
         "amount": 0.000001  # 1 最小单位，测试用
     }
-    send_message(message)
     
-    print("\n⏳ 等待回执...")
-    receipts = listen_receipt(timeout=30)
+    print("\n⏳ 启动监听并发送消息...")
+    receipts = send_and_listen(message, timeout=60)
     
     if receipts:
         # 检查返回格式
@@ -198,12 +244,11 @@ def test_consume():
         "syncSolanaType": "TRADE_RECORD",
         "accountAddress": TEST_WALLET_ADDRESS,      # 从哪个账号扣款
         "withdrawAddress": LD_POOL_ADDRESS,         # 转到LD池
-        "amount": -5.00  # 负数表示消费（交易账号钱包→LD池）
+        "amount": -0.000001  # 负数表示消费（交易账号钱包→LD池），使用最小单位
     }
-    send_message(message)
     
-    print("\n⏳ 等待回执...")
-    receipts = listen_receipt(timeout=30)
+    print("\n⏳ 启动监听并发送消息...")
+    receipts = send_and_listen(message, timeout=60)
     
     if receipts:
         receipt = receipts[0]
@@ -227,12 +272,11 @@ def test_refund():
         "syncSolanaType": "TRADE_RECORD",
         "accountAddress": TEST_WALLET_ADDRESS,      # 目标账号（收款）
         "withdrawAddress": LD_POOL_ADDRESS,         # 从LD池转出
-        "amount": 5.00  # 正数表示退款（LD池→交易账号钱包）
+        "amount": 0.000001  # 正数表示退款（LD池→交易账号钱包），使用最小单位
     }
-    send_message(message)
     
-    print("\n⏳ 等待回执...")
-    receipts = listen_receipt(timeout=30)
+    print("\n⏳ 启动监听并发送消息...")
+    receipts = send_and_listen(message, timeout=60)
     
     if receipts:
         receipt = receipts[0]
@@ -256,12 +300,11 @@ def test_margin():
         "syncSolanaType": "ADD_SUB_MARGIN",
         "accountAddress": TEST_WALLET_ADDRESS,      # 从交易账号扣款
         "withdrawAddress": LD_POOL_ADDRESS,         # 转到LD池
-        "amount": -10.00  # 负数表示追加保证金（交易账号→LD池）
+        "amount": -0.000001  # 负数表示追加保证金（交易账号→LD池），使用最小单位
     }
-    send_message(message)
     
-    print("\n⏳ 等待回执...")
-    receipts = listen_receipt(timeout=30)
+    print("\n⏳ 启动监听并发送消息...")
+    receipts = send_and_listen(message, timeout=60)
     
     if receipts:
         receipt = receipts[0]

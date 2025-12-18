@@ -345,7 +345,7 @@ public class FundsChangeQueueHandler {
             Map<String, Object> receipt = new HashMap<>();
             receipt.put("type", "WITHDRAW_SUBMITTED");
             receipt.put("syncSolanaId", syncId);
-            receipt.put("coboTransactionId", coboTransactionId);
+            receipt.put("signature", coboTransactionId);
             receipt.put("status", 1); // 1-已提交/处理中
             receipt.put("timestamp", System.currentTimeMillis());
             receipt.put("remark", "提现请求已提交到Cobo，等待链上确认");
@@ -371,7 +371,7 @@ public class FundsChangeQueueHandler {
             Map<String, Object> receipt = new HashMap<>();
             receipt.put("type", typeStr);
             receipt.put("syncSolanaId", syncId);
-            receipt.put("coboTransactionId", coboTransactionId);
+            receipt.put("signature", coboTransactionId);
             receipt.put("status", 1); // 1-已提交/处理中
             receipt.put("timestamp", System.currentTimeMillis());
             receipt.put("remark", "转账请求已提交到Cobo，等待链上确认");
