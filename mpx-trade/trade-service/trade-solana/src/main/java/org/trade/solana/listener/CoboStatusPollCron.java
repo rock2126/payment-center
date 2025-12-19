@@ -68,7 +68,9 @@ public class CoboStatusPollCron {
                         entity.setType(CoboTransactionType.DEPOSIT);
                         entity.setToAddress(deposit.getAddress());
                         entity.setFromAddress(deposit.getFromAddress());
-                        entity.setAmount(deposit.getAmount());
+                        // 将金额从人类可读格式转换为最小单位（USDC/USDT: 6 decimals）
+                        BigDecimal amountInSmallestUnit = convertToSmallestUnit(deposit.getAmount(), deposit.getToken());
+                        entity.setAmount(amountInSmallestUnit);
                         entity.setToken(deposit.getToken());
                         entity.setStatus(convertStatus(deposit.getStatus()));
                         entity.setTxHash(deposit.getTxHash());
@@ -239,5 +241,49 @@ public class CoboStatusPollCron {
             default:
                 return CoboTransactionStatus.PENDING;
         }
+    }
+
+    /**
+     * 将金额从人类可读格式转换为最小单位
+     * @param amount 人类可读格式金额（如 1.5 表示 1.5 USDC）
+     * @param token 代币类型（如 SOL_USDC, SOL_USDT）
+     * @return 最小单位金额（如 1500000 表示 1.5 USDC）
+     */
+    private BigDecimal convertToSmallestUnit(BigDecimal amount, String token) {
+        if (amount == null) {
+            return BigDecimal.ZERO;
+        }
+        
+        // 获取代币小数位数
+        int decimals = getTokenDecimals(token);
+        
+        // 乘以 10^decimals 转换为最小单位
+        BigDecimal multiplier = BigDecimal.TEN.pow(decimals);
+        return amount.multiply(multiplier);
+    }
+
+    /**
+     * 获取代币的小数位数
+     * @param token 代币类型
+     * @return 小数位数
+     */
+    private int getTokenDecimals(String token) {
+        if (token == null) {
+            return 6; // 默认 6 位
+        }
+        
+        // 根据代币类型返回小数位数
+        // SOL_USDC, SOL_USDT, TRON_USDT 等都是 6 位
+        // 如果未来有其他代币，可以在这里添加
+        String upperToken = token.toUpperCase();
+        if (upperToken.contains("USDC") || upperToken.contains("USDT")) {
+            return 6;
+        }
+        // SOL 原生币是 9 位
+        if (upperToken.equals("SOL") || upperToken.equals("SOL_SOL")) {
+            return 9;
+        }
+        // 默认 6 位
+        return 6;
     }
 }
