@@ -400,7 +400,8 @@ export class TransactionService {
     const userId = walletInfo[0].userId;
 
     // 3. 构造代币 ID
-    const tokenId = chainId === "SOL" ? `${chainId}_${token}` : `${chainId}_${token}`;
+    // 如果 token 已经包含链前缀（如 SOL_USDC），直接使用；否则拼接
+    const tokenId = token.includes("_") ? token : `${chainId}_${token}`;
 
     // 4. 构造费用对象 (Solana)
     const feeObject = chainId === "SOL" ? {
