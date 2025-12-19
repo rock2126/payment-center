@@ -1,6 +1,6 @@
 import { CoboHttpClient } from "./http-client";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eq, and, desc, inArray, gte } from "drizzle-orm";
+import { eq, and, desc, asc, inArray, gte, gt } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../../database/cobo-schema";
 
@@ -628,21 +628,21 @@ export class TransactionService {
           and(
             inArray(schema.deposits.toAddress, batchAddresses),
             sinceTimestamp 
-              ? gte(schema.deposits.createdAt, new Date(sinceTimestamp))
+              ? gt(schema.deposits.createdAt, new Date(sinceTimestamp))
               : undefined
           )
         )
-        .orderBy(desc(schema.deposits.createdAt))
+        .orderBy(asc(schema.deposits.createdAt))
         .limit(limit);
 
       allResults.push(...results);
     }
 
-    // 按创建时间降序排序，取前 limit 条
+    // 按创建时间升序排序（先处理旧的），取前 limit 条
     allResults.sort((a, b) => {
       const aTime = a.createdAt ? a.createdAt.getTime() : 0;
       const bTime = b.createdAt ? b.createdAt.getTime() : 0;
-      return bTime - aTime;
+      return aTime - bTime;
     });
 
     const finalResults = allResults.slice(0, limit);
