@@ -1,29 +1,26 @@
 package org.trade.solana.listener;
 
 import com.alibaba.fastjson.JSON;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.trade.solana.entity.CoboTransactionEntity;
 import org.trade.solana.enums.CoboTransactionStatus;
-import org.trade.solana.enums.CoboTransactionType;
 import org.trade.solana.service.ICoboTransactionService;
 import org.trade.solana.service.ICfWorkersApiService;
-import org.trade.solana.vo.cobo.CoboDepositsResponse;
 import org.trade.solana.vo.cobo.CoboTransactionStatusResponse;
 
-import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 /**
  * Cobo 交易状态轮询定时任务
  * 用于：
- * 1. 轮询充值记录（从 backend 拉取新的充值）
- * 2. 轮询交易状态（提现、转账的状态更新）
+ * 1. 轮询交易状态（提现、转账的状态更新）
+ * 2. 重试失败的交易
+ * 
+ * 注意：充值轮询已移至 CoboDepositPollingTask
  */
 @Slf4j
 @Component
@@ -34,73 +31,6 @@ public class CoboStatusPollCron {
 
     @Autowired
     private ICoboTransactionService coboTransactionService;
-
-    /**
-     * 轮询充值记录
-     * 定时从 backend 拉取新的充值记录
-     * 每 10 秒执行一次
-     */
-    @Scheduled(cron = "0/10 * * * * ?")
-    public void pollDeposits() {
-        try {
-            // 获取所有需要监听充值的钱包地址
-            List<String> addresses = coboTransactionService.getActiveWalletAddresses();
-            if (addresses == null || addresses.isEmpty()) {
-                return;
-            }
-
-            // 获取上次轮询时间
-            Long lastPollTime = coboTransactionService.getLastDepositPollTime();
-
-            // 调用 backend API 获取新的充值记录
-            CoboDepositsResponse response = cfWorkersApiService.getPendingDeposits(addresses, lastPollTime);
-
-            if (response != null && response.getSuccess() && response.getDeposits() != null) {
-                List<CoboDepositsResponse.DepositRecord> newDeposits = response.getDeposits();
-                int processedCount = 0;
-
-                for (CoboDepositsResponse.DepositRecord deposit : newDeposits) {
-                    // 检查是否已经处理过
-                    if (!coboTransactionService.isDepositProcessed(deposit.getCoboTransactionId())) {
-                        // 保存充值记录
-                        CoboTransactionEntity entity = new CoboTransactionEntity();
-                        entity.setCoboTransactionId(deposit.getCoboTransactionId());
-                        entity.setType(CoboTransactionType.DEPOSIT);
-                        entity.setToAddress(deposit.getAddress());
-                        entity.setFromAddress(deposit.getFromAddress());
-                        // 将金额从人类可读格式转换为最小单位（USDC/USDT: 6 decimals）
-                        BigDecimal amountInSmallestUnit = convertToSmallestUnit(deposit.getAmount(), deposit.getToken());
-                        entity.setAmount(amountInSmallestUnit);
-                        entity.setToken(deposit.getToken());
-                        entity.setStatus(convertStatus(deposit.getStatus()));
-                        entity.setTxHash(deposit.getTxHash());
-                        entity.setConfirmations(deposit.getConfirmations());
-                        entity.setCreatedAt(deposit.getCreatedAt());
-                        entity.setConfirmedAt(deposit.getConfirmedAt());
-
-                        boolean saved = coboTransactionService.saveDeposit(entity);
-                        if (saved) {
-                            processedCount++;
-                            // 如果充值已确认，发送 MQ 通知上游
-                            String status = deposit.getStatus();
-                            if ("SUCCESS".equalsIgnoreCase(status) || "confirmed".equalsIgnoreCase(status)) {
-                                coboTransactionService.notifyDepositSuccess(entity);
-                            }
-                        }
-                    }
-                }
-
-                if (processedCount > 0) {
-                    log.info("轮询充值记录完成，新增 {} 条", processedCount);
-                }
-
-                // 更新轮询时间
-                coboTransactionService.updateLastDepositPollTime(System.currentTimeMillis());
-            }
-        } catch (Exception e) {
-            log.error("轮询充值记录异常: ", e);
-        }
-    }
 
     /**
      * 轮询交易状态
@@ -241,49 +171,5 @@ public class CoboStatusPollCron {
             default:
                 return CoboTransactionStatus.PENDING;
         }
-    }
-
-    /**
-     * 将金额从人类可读格式转换为最小单位
-     * @param amount 人类可读格式金额（如 1.5 表示 1.5 USDC）
-     * @param token 代币类型（如 SOL_USDC, SOL_USDT）
-     * @return 最小单位金额（如 1500000 表示 1.5 USDC）
-     */
-    private BigDecimal convertToSmallestUnit(BigDecimal amount, String token) {
-        if (amount == null) {
-            return BigDecimal.ZERO;
-        }
-        
-        // 获取代币小数位数
-        int decimals = getTokenDecimals(token);
-        
-        // 乘以 10^decimals 转换为最小单位
-        BigDecimal multiplier = BigDecimal.TEN.pow(decimals);
-        return amount.multiply(multiplier);
-    }
-
-    /**
-     * 获取代币的小数位数
-     * @param token 代币类型
-     * @return 小数位数
-     */
-    private int getTokenDecimals(String token) {
-        if (token == null) {
-            return 6; // 默认 6 位
-        }
-        
-        // 根据代币类型返回小数位数
-        // SOL_USDC, SOL_USDT, TRON_USDT 等都是 6 位
-        // 如果未来有其他代币，可以在这里添加
-        String upperToken = token.toUpperCase();
-        if (upperToken.contains("USDC") || upperToken.contains("USDT")) {
-            return 6;
-        }
-        // SOL 原生币是 9 位
-        if (upperToken.equals("SOL") || upperToken.equals("SOL_SOL")) {
-            return 9;
-        }
-        // 默认 6 位
-        return 6;
     }
 }
