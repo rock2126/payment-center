@@ -10,6 +10,7 @@ import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.trade.solana.config.CfWorkersApiConfig;
 import org.trade.solana.constant.TradeMqConstant;
 import org.trade.solana.entity.CoboTransactionEntity;
 import org.trade.solana.enums.CoboTransactionStatus;
@@ -46,6 +47,9 @@ public class FundsChangeQueueHandler {
 
     @Autowired
     private RabbitTemplate rabbitTemplate;
+
+    @Autowired
+    private CfWorkersApiConfig cfWorkersApiConfig;
 
     /**
      * 监听资金变更队列消息
@@ -117,21 +121,38 @@ public class FundsChangeQueueHandler {
                         
                     case 3:
                         // 消费（amount < 0 时触发，交易账号钱包划转到LD池）
-                        OperationResult consumeResult = handleTransfer(syncId, tradeAccountId, walletAddress, toAddress, absAmount, 3, businessId, remark);
-                        success = consumeResult.isSuccess();
-                        errorMsg = consumeResult.getErrorMsg();
-                        if (success) {
-                            sendTransferSubmittedReceipt(syncId, consumeResult.getCoboTransactionId(), 3);
+                        // fromAddress: 用户钱包地址, toAddress: 协议金库地址
+                        String consumeToAddress = toAddress != null && !toAddress.isEmpty() ? toAddress : cfWorkersApiConfig.getProtocolVaultAddress();
+                        if (consumeToAddress == null || consumeToAddress.isEmpty()) {
+                            errorMsg = "消费转账失败：目标地址(协议金库地址)未配置";
+                            log.error(errorMsg);
+                            success = false;
+                        } else {
+                            OperationResult consumeResult = handleTransfer(syncId, tradeAccountId, walletAddress, consumeToAddress, absAmount, 3, businessId, remark);
+                            success = consumeResult.isSuccess();
+                            errorMsg = consumeResult.getErrorMsg();
+                            if (success) {
+                                sendTransferSubmittedReceipt(syncId, consumeResult.getCoboTransactionId(), 3);
+                            }
                         }
                         break;
                         
                     case 4:
                         // 退款（amount > 0 时触发，LD池划转到交易账号钱包）
-                        OperationResult refundResult = handleTransfer(syncId, tradeAccountId, walletAddress, toAddress, absAmount, 4, businessId, remark);
-                        success = refundResult.isSuccess();
-                        errorMsg = refundResult.getErrorMsg();
-                        if (success) {
-                            sendTransferSubmittedReceipt(syncId, refundResult.getCoboTransactionId(), 4);
+                        // fromAddress: 协议金库地址, toAddress: 用户钱包地址
+                        String refundFromAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+                        String refundToAddress = walletAddress; // 退款到用户钱包
+                        if (refundFromAddress == null || refundFromAddress.isEmpty()) {
+                            errorMsg = "退款转账失败：来源地址(协议金库地址)未配置";
+                            log.error(errorMsg);
+                            success = false;
+                        } else {
+                            OperationResult refundResult = handleTransfer(syncId, tradeAccountId, refundFromAddress, refundToAddress, absAmount, 4, businessId, remark);
+                            success = refundResult.isSuccess();
+                            errorMsg = refundResult.getErrorMsg();
+                            if (success) {
+                                sendTransferSubmittedReceipt(syncId, refundResult.getCoboTransactionId(), 4);
+                            }
                         }
                         break;
                         

@@ -55,12 +55,23 @@ public class CfWorkersApiConfig {
      */
     private Integer retryCount = 3;
 
+    /**
+     * 协议金库/LD池地址
+     * 用于消费(changeType=3)和退款(changeType=4)转账操作的默认目标/来源地址
+     */
+    private String protocolVaultAddress;
+
     @PostConstruct
     public void init() {
         if (baseUrl != null && !baseUrl.isEmpty()) {
             log.info("Cobo Backend API configured: {}", baseUrl);
         } else {
             log.warn("Cobo Backend API base URL not configured!");
+        }
+        if (protocolVaultAddress != null && !protocolVaultAddress.isEmpty()) {
+            log.info("Protocol Vault Address configured: {}", protocolVaultAddress);
+        } else {
+            log.warn("Protocol Vault Address not configured! Consume/Refund transfers may fail.");
         }
     }
 }

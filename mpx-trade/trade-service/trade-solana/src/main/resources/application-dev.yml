@@ -51,4 +51,5 @@ cobo:
     deposit-poll-interval: 10000
     timeout: 30000
     retry-count: 3
-
+    # 协议金库/LD池地址 - 用于消费(changeType=3)和退款(changeType=4)转账
+    protocol-vault-address: BJAjZo7FiGTgFeVao3B7sCdZaeY2SoWPsFN6z9d9bAZ5

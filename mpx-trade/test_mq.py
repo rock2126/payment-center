@@ -39,7 +39,7 @@ FUNDS_DEPOSIT_QUEUE = 'queue.funds.deposit.callback'  # 充值回调队列
 
 # 测试地址
 TEST_WALLET_ADDRESS = "GcDC4rU2qfwj3KQd4trqfohNDEGJTznqYc3WknXCDfW4"  # 交易账号钱包
-LD_POOL_ADDRESS = "4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w"      # LD池地址
+LD_POOL_ADDRESS = "BJAjZo7FiGTgFeVao3B7sCdZaeY2SoWPsFN6z9d9bAZ5"      # LD池/协议金库地址
 
 
 def get_connection():
