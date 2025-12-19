@@ -1,5 +1,6 @@
 package org.trade.solana.vo.cobo;
 
+import com.alibaba.fastjson.annotation.JSONField;
 import lombok.Data;
 
 import java.io.Serializable;
@@ -24,57 +25,123 @@ public class CoboTransactionStatusResponse implements Serializable {
     private String error;
 
     /**
-     * 请求ID
+     * 响应数据
      */
-    private String requestId;
+    private TransactionData data;
 
     /**
-     * Cobo 交易ID
+     * 内部类：交易数据
      */
-    private String coboTransactionId;
+    @Data
+    public static class TransactionData implements Serializable {
+        private static final long serialVersionUID = 1L;
+
+        /**
+         * 请求ID
+         */
+        @JSONField(name = "request_id")
+        private String requestId;
+
+        /**
+         * Cobo 交易ID
+         */
+        @JSONField(name = "transaction_id")
+        private String transactionId;
+
+        /**
+         * 交易状态
+         * Completed - 成功
+         * Failed - 失败
+         * PendingSignature - 等待签名
+         */
+        private String status;
+
+        /**
+         * 链上交易哈希
+         */
+        @JSONField(name = "tx_hash")
+        private String txHash;
+
+        /**
+         * 手续费信息
+         */
+        private FeeInfo fee;
+
+        /**
+         * 创建时间
+         */
+        @JSONField(name = "created_timestamp")
+        private Long createdTimestamp;
+
+        /**
+         * 更新时间
+         */
+        @JSONField(name = "updated_timestamp")
+        private Long updatedTimestamp;
+    }
 
     /**
-     * 交易状态
-     * PENDING - 处理中
-     * SUBMITTED - 已提交
-     * CONFIRMING - 确认中
-     * SUCCESS - 成功
-     * FAILED - 失败
+     * 手续费信息
      */
-    private String status;
+    @Data
+    public static class FeeInfo implements Serializable {
+        private static final long serialVersionUID = 1L;
+
+        @JSONField(name = "fee_used")
+        private String feeUsed;
+
+        @JSONField(name = "estimated_fee_used")
+        private String estimatedFeeUsed;
+    }
+
+    // ==================== 便捷方法 ====================
 
     /**
-     * 链上交易哈希
+     * 获取交易状态
      */
-    private String txHash;
+    public String getStatus() {
+        return data != null ? data.getStatus() : null;
+    }
 
     /**
-     * 交易金额
+     * 获取交易哈希
      */
-    private BigDecimal amount;
+    public String getTxHash() {
+        return data != null ? data.getTxHash() : null;
+    }
 
     /**
-     * 手续费
+     * 获取手续费
      */
-    private BigDecimal fee;
+    public BigDecimal getFee() {
+        if (data != null && data.getFee() != null && data.getFee().getFeeUsed() != null) {
+            try {
+                return new BigDecimal(data.getFee().getFeeUsed());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        return null;
+    }
 
     /**
-     * 确认数
+     * 获取更新时间
      */
-    private Integer confirmations;
+    public Long getUpdatedAt() {
+        return data != null ? data.getUpdatedTimestamp() : null;
+    }
 
     /**
-     * 创建时间
+     * 获取确认数（API 不返回此字段，返回 null）
      */
-    private Long createdAt;
+    public Integer getConfirmations() {
+        return null;
+    }
 
     /**
-     * 更新时间
+     * 获取失败原因（API 不返回此字段，返回 null）
      */
-    private Long updatedAt;
-
-    /**
-     * 失败原因
-     */
-    private String failReason;
+    public String getFailReason() {
+        return null;
+    }
 }

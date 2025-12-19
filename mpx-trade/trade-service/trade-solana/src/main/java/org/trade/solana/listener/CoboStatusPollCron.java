@@ -107,13 +107,16 @@ public class CoboStatusPollCron {
      */
     @Scheduled(cron = "0/5 * * * * ?")
     public void pollTransactionStatus() {
+        log.info("开始轮询交易状态...");
         try {
             // 查询所有待确认的交易
             List<CoboTransactionEntity> pendingTransactions = coboTransactionService.getPendingTransactions();
 
             if (pendingTransactions == null || pendingTransactions.isEmpty()) {
+                log.debug("没有待处理的交易");
                 return;
             }
+            log.info("发现 {} 笔待处理交易", pendingTransactions.size());
 
             List<Long> confirmedIds = new ArrayList<>();
             List<Long> failedIds = new ArrayList<>();
@@ -129,9 +132,15 @@ public class CoboStatusPollCron {
                     CoboTransactionStatusResponse statusResponse = 
                         cfWorkersApiService.getTransactionStatus(coboTxId);
 
+                    log.info("交易 {} API响应: success={}, status={}", 
+                        transaction.getId(), 
+                        statusResponse != null ? statusResponse.getSuccess() : null,
+                        statusResponse != null ? statusResponse.getStatus() : null);
+
                     if (statusResponse != null && statusResponse.getSuccess()) {
                         String newStatus = statusResponse.getStatus();
                         CoboTransactionStatus coboStatus = convertStatus(newStatus);
+                        log.info("交易 {} 状态转换: {} -> {}", transaction.getId(), newStatus, coboStatus);
 
                         // 状态有变化
                         if (!coboStatus.equals(transaction.getStatus())) {
