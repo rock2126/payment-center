@@ -121,11 +121,13 @@ public class CoboStatusPollCron {
             for (CoboTransactionEntity transaction : pendingTransactions) {
                 try {
                     // 调用 backend API 查询交易状态（使用 coboTransactionId）
-                    String queryId = transaction.getCoboTransactionId() != null 
-                        ? transaction.getCoboTransactionId() 
-                        : transaction.getRequestId();
+                    String coboTxId = transaction.getCoboTransactionId();
+                    if (coboTxId == null || coboTxId.isEmpty()) {
+                        log.warn("交易 {} 没有 coboTransactionId，跳过轮询", transaction.getId());
+                        continue;
+                    }
                     CoboTransactionStatusResponse statusResponse = 
-                        cfWorkersApiService.getTransactionStatus(queryId);
+                        cfWorkersApiService.getTransactionStatus(coboTxId);
 
                     if (statusResponse != null && statusResponse.getSuccess()) {
                         String newStatus = statusResponse.getStatus();

@@ -1,6 +1,7 @@
 package org.trade.solana.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
@@ -46,6 +47,7 @@ public class CoboTransactionEntity implements Serializable {
     /**
      * Cobo 交易ID
      */
+    @TableField("cobo_transaction_id")
     private String coboTransactionId;
 
     /**
