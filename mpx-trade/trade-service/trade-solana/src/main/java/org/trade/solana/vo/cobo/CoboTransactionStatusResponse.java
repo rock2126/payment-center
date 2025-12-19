@@ -59,7 +59,7 @@ public class CoboTransactionStatusResponse implements Serializable {
         /**
          * 链上交易哈希
          */
-        @JSONField(name = "tx_hash")
+        @JSONField(name = "transaction_hash")
         private String txHash;
 
         /**

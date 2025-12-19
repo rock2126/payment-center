@@ -163,7 +163,7 @@ public class CoboStatusPollCron {
                                 } else if (coboStatus == CoboTransactionStatus.FAILED) {
                                     failedIds.add(transaction.getId());
                                     // 发送 MQ 通知上游失败
-                                    coboTransactionService.notifyTransactionFailed(transaction);
+                                    // coboTransactionService.notifyTransactionFailed(transaction);
                                 }
                             }
                         }
