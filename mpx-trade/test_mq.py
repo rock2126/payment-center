@@ -216,7 +216,7 @@ def test_withdraw():
         "syncSolanaType": "WITHDRAW",
         "accountAddress": TEST_WALLET_ADDRESS,
         "withdrawAddress": LD_POOL_ADDRESS,
-        "amount": 0.000001  # 1 最小单位，测试用
+        "amount": 1  # 最小单位: 1 = 0.000001 USDC, 1000000 = 1 USDC
     }
     
     print("\n⏳ 启动监听并发送消息...")
@@ -245,7 +245,7 @@ def test_consume():
         "syncSolanaType": "TRADE_RECORD",
         "accountAddress": TEST_WALLET_ADDRESS,      # 从哪个账号扣款
         "withdrawAddress": LD_POOL_ADDRESS,         # 转到LD池
-        "amount": -0.000001  # 负数表示消费（交易账号钱包→LD池），使用最小单位
+        "amount": -1  # 负数表示消费（交易账号钱包→LD池），最小单位: 1 = 0.000001 USDC
     }
     
     print("\n⏳ 启动监听并发送消息...")
@@ -273,7 +273,7 @@ def test_refund():
         "syncSolanaType": "TRADE_RECORD",
         "accountAddress": TEST_WALLET_ADDRESS,      # 目标账号（收款）
         "withdrawAddress": LD_POOL_ADDRESS,         # 从LD池转出
-        "amount": 0.000001  # 正数表示退款（LD池→交易账号钱包），使用最小单位
+        "amount": 1  # 正数表示退款（LD池→交易账号钱包），最小单位: 1 = 0.000001 USDC
     }
     
     print("\n⏳ 启动监听并发送消息...")
@@ -301,7 +301,7 @@ def test_margin():
         "syncSolanaType": "ADD_SUB_MARGIN",
         "accountAddress": TEST_WALLET_ADDRESS,      # 从交易账号扣款
         "withdrawAddress": LD_POOL_ADDRESS,         # 转到LD池
-        "amount": -0.000001  # 负数表示追加保证金（交易账号→LD池），使用最小单位
+        "amount": -1  # 负数表示追加保证金（交易账号→LD池），最小单位: 1 = 0.000001 USDC
     }
     
     print("\n⏳ 启动监听并发送消息...")

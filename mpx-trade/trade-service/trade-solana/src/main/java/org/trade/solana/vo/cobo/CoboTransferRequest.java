@@ -1,25 +1,18 @@
 package org.trade.solana.vo.cobo;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
-import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.Data;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
-import java.math.BigInteger;
 
 /**
  * 转账请求（用于消费/退款）
+ * 金额统一使用最小单位：1 USDC = 1000000
  */
 @Data
 public class CoboTransferRequest implements Serializable {
 
     private static final long serialVersionUID = 1L;
-
-    /**
-     * USDC 小数位数
-     */
-    private static final int USDC_DECIMALS = 6;
 
     /**
      * 交易账户ID
@@ -37,10 +30,9 @@ public class CoboTransferRequest implements Serializable {
     private String toAddress;
 
     /**
-     * 转账金额（原始值，不参与序列化）
+     * 转账金额（最小单位，1 USDC = 1000000）
      */
-    @JsonIgnore
-    private BigDecimal amount;
+    private String amount;
 
     /**
      * 代币类型，格式: chainId_token，如 SOL_USDC
@@ -63,17 +55,14 @@ public class CoboTransferRequest implements Serializable {
     private String memo;
 
     /**
-     * 获取最小单位的金额（用于 JSON 序列化）
-     * USDC 有 6 位小数，1 USDC = 1000000 最小单位
+     * 设置金额（从 BigDecimal 转换为最小单位字符串）
      */
-    @JsonProperty("amount")
-    public String getAmountInSmallestUnit() {
-        if (amount == null) {
-            return "0";
+    public void setAmount(BigDecimal amountDecimal) {
+        if (amountDecimal == null) {
+            this.amount = "0";
+        } else {
+            // 已经是最小单位，直接转为整数字符串
+            this.amount = amountDecimal.toBigInteger().toString();
         }
-        // 将 BigDecimal 转换为最小单位的整数字符串
-        BigDecimal multiplier = BigDecimal.TEN.pow(USDC_DECIMALS);
-        BigInteger smallestUnit = amount.multiply(multiplier).toBigInteger();
-        return smallestUnit.toString();
     }
 }
