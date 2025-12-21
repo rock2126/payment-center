@@ -1,0 +1,366 @@
+/**
+ * WebSocket 服务模块
+ * 基于 Cloudflare Workers Durable Objects 实现 WebSocket 连接
+ * 
+ * 功能：
+ * - 实时价格推送
+ * - 订单状态更新
+ * - 用户钱包活动通知
+ * - 交易确认推送
+ */
+
+import { Hono } from 'hono';
+import type { DurableObjectState } from '@cloudflare/workers-types';
+import type { Env } from '../index';
+
+// WebSocket 消息类型
+export interface WSMessage {
+  type: 'ping' | 'pong' | 'subscribe' | 'unsubscribe' | 'price' | 'order' | 'wallet' | 'transaction' | 'error';
+  channel?: string;
+  data?: any;
+  timestamp?: number;
+}
+
+// 订阅频道类型
+export type ChannelType = 
+  | 'prices'           // 价格更新
+  | 'orders'           // 订单状态
+  | 'wallet'           // 钱包活动
+  | 'transactions'     // 交易确认
+  | 'debridge';        // DeBridge 跨链状态
+
+/**
+ * WebSocket Durable Object
+ * 管理 WebSocket 连接和消息广播
+ */
+export class WebSocketDO {
+  private state: DurableObjectState;
+  private env: Env;
+  private sessions: Map<WebSocket, Set<string>> = new Map(); // WebSocket -> 订阅的频道集合
+  private channels: Map<string, Set<WebSocket>> = new Map(); // 频道 -> WebSocket 集合
+
+  constructor(state: DurableObjectState, env: Env) {
+    this.state = state;
+    this.env = env;
+    
+    // 恢复 WebSocket 连接（Hibernation API）
+    this.state.getWebSockets().forEach((ws) => {
+      const meta = ws.deserializeAttachment() as { channels: string[] } | null;
+      if (meta?.channels) {
+        this.sessions.set(ws, new Set(meta.channels));
+        meta.channels.forEach(channel => {
+          if (!this.channels.has(channel)) {
+            this.channels.set(channel, new Set());
+          }
+          this.channels.get(channel)!.add(ws);
+        });
+      }
+    });
+  }
+
+  /**
+   * 处理 HTTP 请求（包括 WebSocket 升级）
+   */
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+
+    // WebSocket 升级请求
+    if (request.headers.get('Upgrade') === 'websocket') {
+      return this.handleWebSocketUpgrade(request);
+    }
+
+    // 广播消息 API（内部调用）
+    if (url.pathname === '/broadcast' && request.method === 'POST') {
+      const body = await request.json() as { channel: string; message: WSMessage };
+      this.broadcast(body.channel, body.message);
+      return new Response(JSON.stringify({ success: true }), {
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    // 获取连接状态
+    if (url.pathname === '/status') {
+      return new Response(JSON.stringify({
+        connections: this.sessions.size,
+        channels: Object.fromEntries(
+          Array.from(this.channels.entries()).map(([k, v]) => [k, v.size])
+        )
+      }), {
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    return new Response('Not Found', { status: 404 });
+  }
+
+  /**
+   * 处理 WebSocket 升级
+   */
+  private handleWebSocketUpgrade(_request: Request): Response {
+    const pair = new WebSocketPair();
+    const client = pair[0];
+    const server = pair[1];
+
+    // 使用 Hibernation API 接受 WebSocket
+    this.state.acceptWebSocket(server);
+    
+    // 初始化连接元数据
+    this.sessions.set(server, new Set());
+    server.serializeAttachment({ channels: [] });
+
+    // 发送欢迎消息
+    server.send(JSON.stringify({
+      type: 'connected',
+      message: 'WebSocket connected to Mullet Backend',
+      timestamp: Date.now()
+    }));
+
+    return new Response(null, {
+      status: 101,
+      webSocket: client
+    });
+  }
+
+  /**
+   * WebSocket 消息处理（Hibernation API 回调）
+   */
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer) {
+    try {
+      const data = JSON.parse(message as string) as WSMessage;
+      
+      switch (data.type) {
+        case 'ping':
+          ws.send(JSON.stringify({ type: 'pong', timestamp: Date.now() }));
+          break;
+          
+        case 'subscribe':
+          if (data.channel) {
+            this.subscribe(ws, data.channel);
+            ws.send(JSON.stringify({
+              type: 'subscribed',
+              channel: data.channel,
+              timestamp: Date.now()
+            }));
+          }
+          break;
+          
+        case 'unsubscribe':
+          if (data.channel) {
+            this.unsubscribe(ws, data.channel);
+            ws.send(JSON.stringify({
+              type: 'unsubscribed',
+              channel: data.channel,
+              timestamp: Date.now()
+            }));
+          }
+          break;
+          
+        default:
+          ws.send(JSON.stringify({
+            type: 'error',
+            message: `Unknown message type: ${data.type}`,
+            timestamp: Date.now()
+          }));
+      }
+    } catch (error) {
+      ws.send(JSON.stringify({
+        type: 'error',
+        message: 'Invalid message format',
+        timestamp: Date.now()
+      }));
+    }
+  }
+
+  /**
+   * WebSocket 关闭处理（Hibernation API 回调）
+   */
+  async webSocketClose(ws: WebSocket, _code: number, _reason: string) {
+    this.cleanup(ws);
+  }
+
+  /**
+   * WebSocket 错误处理（Hibernation API 回调）
+   */
+  async webSocketError(ws: WebSocket, error: unknown) {
+    console.error('WebSocket error:', error);
+    this.cleanup(ws);
+  }
+
+  /**
+   * 订阅频道
+   */
+  private subscribe(ws: WebSocket, channel: string) {
+    // 添加到 session
+    const channels = this.sessions.get(ws) || new Set();
+    channels.add(channel);
+    this.sessions.set(ws, channels);
+    
+    // 添加到频道
+    if (!this.channels.has(channel)) {
+      this.channels.set(channel, new Set());
+    }
+    this.channels.get(channel)!.add(ws);
+    
+    // 更新序列化元数据
+    ws.serializeAttachment({ channels: Array.from(channels) });
+  }
+
+  /**
+   * 取消订阅
+   */
+  private unsubscribe(ws: WebSocket, channel: string) {
+    // 从 session 移除
+    const channels = this.sessions.get(ws);
+    if (channels) {
+      channels.delete(channel);
+      ws.serializeAttachment({ channels: Array.from(channels) });
+    }
+    
+    // 从频道移除
+    const sockets = this.channels.get(channel);
+    if (sockets) {
+      sockets.delete(ws);
+      if (sockets.size === 0) {
+        this.channels.delete(channel);
+      }
+    }
+  }
+
+  /**
+   * 清理断开的连接
+   */
+  private cleanup(ws: WebSocket) {
+    const channels = this.sessions.get(ws);
+    if (channels) {
+      channels.forEach(channel => {
+        const sockets = this.channels.get(channel);
+        if (sockets) {
+          sockets.delete(ws);
+          if (sockets.size === 0) {
+            this.channels.delete(channel);
+          }
+        }
+      });
+    }
+    this.sessions.delete(ws);
+  }
+
+  /**
+   * 广播消息到指定频道
+   */
+  broadcast(channel: string, message: WSMessage) {
+    const sockets = this.channels.get(channel);
+    if (!sockets) return;
+    
+    const payload = JSON.stringify({
+      ...message,
+      channel,
+      timestamp: Date.now()
+    });
+    
+    sockets.forEach(ws => {
+      try {
+        ws.send(payload);
+      } catch (error) {
+        console.error('Failed to send message:', error);
+        this.cleanup(ws);
+      }
+    });
+  }
+
+  /**
+   * 广播到所有连接
+   */
+  broadcastAll(message: WSMessage) {
+    const payload = JSON.stringify({
+      ...message,
+      timestamp: Date.now()
+    });
+    
+    this.sessions.forEach((_, ws) => {
+      try {
+        ws.send(payload);
+      } catch (error) {
+        console.error('Failed to send message:', error);
+        this.cleanup(ws);
+      }
+    });
+  }
+}
+
+// 扩展 Env 类型
+interface WebSocketEnv extends Env {
+  WEBSOCKET_DO: DurableObjectNamespace;
+}
+
+/**
+ * WebSocket 路由
+ */
+export function createWebSocketRoutes() {
+  const app = new Hono<{ Bindings: WebSocketEnv }>();
+
+  // WebSocket 升级端点
+  app.get('/connect', async (c) => {
+    const upgradeHeader = c.req.header('Upgrade');
+    if (upgradeHeader !== 'websocket') {
+      return c.json({ error: 'Expected WebSocket upgrade' }, 426);
+    }
+
+    // 获取 Durable Object 实例（使用固定 ID 实现单例）
+    const id = c.env.WEBSOCKET_DO.idFromName('global');
+    const stub = c.env.WEBSOCKET_DO.get(id);
+    
+    // 转发请求到 Durable Object
+    return stub.fetch(c.req.raw);
+  });
+
+  // 获取 WebSocket 状态
+  app.get('/status', async (c) => {
+    const id = c.env.WEBSOCKET_DO.idFromName('global');
+    const stub = c.env.WEBSOCKET_DO.get(id);
+    
+    const response = await stub.fetch(new Request('https://internal/status'));
+    return response;
+  });
+
+  // 发送广播消息（内部 API）
+  app.post('/broadcast', async (c) => {
+    const body = await c.req.json();
+    const { channel, message } = body;
+    
+    if (!channel || !message) {
+      return c.json({ error: 'channel and message required' }, 400);
+    }
+
+    const id = c.env.WEBSOCKET_DO.idFromName('global');
+    const stub = c.env.WEBSOCKET_DO.get(id);
+    
+    const response = await stub.fetch(new Request('https://internal/broadcast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel, message })
+    }));
+    
+    return response;
+  });
+
+  return app;
+}
+
+/**
+ * 辅助函数：从其他服务发送 WebSocket 广播
+ */
+export async function sendWebSocketBroadcast(
+  env: WebSocketEnv,
+  channel: string,
+  message: Omit<WSMessage, 'timestamp'>
+) {
+  const id = env.WEBSOCKET_DO.idFromName('global');
+  const stub = env.WEBSOCKET_DO.get(id);
+  
+  await stub.fetch(new Request('https://internal/broadcast', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ channel, message })
+  }));
+}

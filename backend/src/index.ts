@@ -26,6 +26,7 @@ import privyWebhooksRoutes from './routes/privy-webhooks';
 import walletSponsorRoutes from './routes/wallet-sponsor';
 import debridgeMonitorRoutes, { checkPendingOrders } from './routes/debridge-monitor';
 import { createCoboRoutes } from './routes/cobo-routes';
+import { createWebSocketRoutes, WebSocketDO } from './websocket';
 
 export interface Env {
 	D1_DATABASE?: D1Database;
@@ -74,11 +75,14 @@ export interface Env {
 	COBO_WEBHOOK_PUBKEY?: string; // Cobo Portal 公钥，用于验证 Webhook 签名
 	COBO_ENV?: string; // production or development
 	D1_COBO_DATABASE?: D1Database; // Separate D1 database for Cobo charging/withdrawal system
+	// WebSocket Durable Object
+	WEBSOCKET_DO?: DurableObjectNamespace;
 }
 
 // Export Durable Objects for wrangler
 export { D1Agent } from './mcp/routes';
 export { SubstreamsIndexerContainer } from './containers';
+export { WebSocketDO } from './websocket';
 
 // Create main Hono app
 const app = new Hono<{ Bindings: Env }>();
@@ -151,6 +155,9 @@ app.route('/webhooks', privyWebhooksRoutes); // Privy webhooks handler (event lo
 app.route('/api/wallet-sponsor', walletSponsorRoutes); // On-demand wallet sponsorship (gas funding)
 app.route('/api/debridge-monitor', debridgeMonitorRoutes); // DeBridge order monitoring and auto-recharge
 app.route('/api/v1', createCoboRoutes()); // Cobo WaaS 2.0 charging/withdrawal system
+
+// WebSocket routes
+app.route('/ws', createWebSocketRoutes());
 
 // Mount indexer routes (Durable Object container control)
 app.route('/indexer', createIndexerRoutes());
