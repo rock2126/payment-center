@@ -1008,6 +1008,21 @@ export class CoboApiHandler {
       const solanaAddress = solanaMapping[0].address;
       console.log(`[Auto-Consolidation] Solana address: ${solanaAddress}, user_id: ${userId}`);
       
+      // 获取用户的 BSC 地址（用于两跳桥接中转）
+      const bscMapping = await this.db
+        .select()
+        .from(schema.coboAddresses)
+        .where(
+          and(
+            eq(schema.coboAddresses.walletId, wallet_id),
+            eq(schema.coboAddresses.chainId, 'BSC_BNB')
+          )
+        )
+        .limit(1);
+      
+      const bscAddress = bscMapping.length > 0 ? bscMapping[0]?.address : undefined;
+      console.log(`[Auto-Consolidation] BSC address for two-hop: ${bscAddress || 'not found'}`);
+      
       // 提取基础代币名称和链名称
       const parts = token_id.split('_');
       const chainName = parts[0] || 'UNKNOWN'; // ETH, TRON, SOL, BSC, ARB, etc.
@@ -1102,15 +1117,26 @@ export class CoboApiHandler {
           const {
             createConsolidationBridgeOrder,
             parseTokenId,
+            needsTwoHopBridge,
           } = await import('../services/debridgeService');
           
-          const { quote, order, requiresTwoHop } = await createConsolidationBridgeOrder({
+          // 检查是否需要两跳桥接（TRON → BSC → SOL）
+          const requiresTwoHop = needsTwoHopBridge(chainName, 'SOL');
+          
+          // 如果需要两跳但没有 BSC 地址，记录错误
+          if (requiresTwoHop && !bscAddress) {
+            console.error(`[Auto-Consolidation] ❌ Two-hop bridge requires BSC address but not found`);
+            return;
+          }
+          
+          const { quote, order } = await createConsolidationBridgeOrder({
             userId: userId!,
             sourceChain: chainName,
             sourceToken: baseToken,
             sourceAmount: depositAmount,
             sourceAddress: depositAddress,
             destinationAddress: solanaAddress,
+            intermediateAddress: bscAddress, // 用户的 BSC 地址（两跳中转）
             coboDepositId: depositId,
             coboTransactionId: transactionId,
           });

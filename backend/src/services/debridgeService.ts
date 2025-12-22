@@ -481,6 +481,7 @@ export async function createConsolidationBridgeOrder(params: {
   sourceAmount: string;         // 最小单位
   sourceAddress: string;        // 源地址 (Cobo 托管地址)
   destinationAddress: string;   // Solana USDC 接收地址
+  intermediateAddress?: string; // 中转地址（两跳时使用用户的 BSC 地址）
   coboDepositId?: string;
   coboTransactionId?: string;
 }): Promise<{
@@ -495,6 +496,7 @@ export async function createConsolidationBridgeOrder(params: {
     sourceAmount,
     sourceAddress,
     destinationAddress,
+    intermediateAddress,
     coboDepositId,
     coboTransactionId,
   } = params;
@@ -565,6 +567,13 @@ export async function createConsolidationBridgeOrder(params: {
     // 第一跳：TRON → BSC
     console.log('[DeBridge Service] Two-hop bridge: TRON → BSC → SOL');
     
+    // 使用用户的 BSC 地址作为中转地址
+    if (!intermediateAddress) {
+      throw new Error('Two-hop bridge requires intermediateAddress (user BSC address)');
+    }
+    
+    console.log('[DeBridge Service] Intermediate BSC address:', intermediateAddress);
+    
     const bscTokenAddress = getTokenAddress('BSC', sourceToken === 'USDT' ? 'USDT' : 'USDC');
     
     quote = await getDeBridgeQuote({
@@ -573,9 +582,9 @@ export async function createConsolidationBridgeOrder(params: {
       srcChainTokenInAmount: sourceAmount,
       dstChainId: DEBRIDGE_CHAIN_IDS.BSC,
       dstChainTokenOut: bscTokenAddress!,
-      dstChainTokenOutRecipient: sourceAddress, // 先到同用户的 BSC 地址
+      dstChainTokenOutRecipient: intermediateAddress, // 使用用户的 BSC 地址
       srcChainOrderAuthorityAddress: sourceAddress,
-      dstChainOrderAuthorityAddress: sourceAddress,
+      dstChainOrderAuthorityAddress: intermediateAddress,
     });
     
     // 注意：第二跳（BSC → SOL）需要在第一跳完成后单独处理
@@ -601,7 +610,7 @@ export async function createConsolidationBridgeOrder(params: {
     sourceAmount,
     destinationChain: requiresTwoHop ? 'BSC' : 'SOL', // 两跳时第一跳目标是 BSC（gas费更低）
     destinationToken: requiresTwoHop ? sourceToken : 'USDC',
-    destinationAddress: requiresTwoHop ? sourceAddress : destinationAddress,
+    destinationAddress: requiresTwoHop ? (intermediateAddress || sourceAddress) : destinationAddress,
     expectedAmount: quote.estimation.dstChainTokenOut.recommendedAmount,
     type: 'consolidation',
     status: 'pending',
@@ -629,6 +638,7 @@ export async function createWithdrawalBridgeOrder(params: {
   destinationAddress: string;   // 用户出金地址
   amount: string;               // Solana USDC 金额（最小单位）
   sourceAddress: string;        // Solana 源地址（Cobo 托管地址）
+  intermediateAddress?: string; // 中转地址（两跳时使用用户的 BSC 地址）
 }): Promise<{
   quote: DeBridgeQuote | null;
   order: BridgeOrder;
@@ -641,6 +651,7 @@ export async function createWithdrawalBridgeOrder(params: {
     destinationAddress,
     amount,
     sourceAddress,
+    intermediateAddress,
   } = params;
 
   console.log('[DeBridge Service] Creating withdrawal bridge order:', {
@@ -705,20 +716,25 @@ export async function createWithdrawalBridgeOrder(params: {
     // Solana → BSC → TRON (两跳，BSC gas费更低)
     console.log('[DeBridge Service] Two-hop bridge: SOL → BSC → TRON');
     
+    // 使用用户的 BSC 地址作为中转地址
+    if (!intermediateAddress) {
+      throw new Error('Two-hop bridge requires intermediateAddress (user BSC address)');
+    }
+    
+    console.log('[DeBridge Service] Intermediate BSC address:', intermediateAddress);
+    
     const bscTokenAddress = getTokenAddress('BSC', destinationToken === 'USDT' ? 'USDT' : 'USDC');
     
-    // 第一跳：Solana → BSC
-    // 需要一个临时的 BSC 地址来接收
-    // 这里假设我们有一个热钱包地址，或者使用用户的 BSC 地址
+    // 第一跳：Solana → BSC（到用户的 BSC 地址）
     quote = await getDeBridgeQuote({
       srcChainId: srcChainId,
       srcChainTokenIn: srcTokenAddress,
       srcChainTokenInAmount: amount,
       dstChainId: DEBRIDGE_CHAIN_IDS.BSC,
       dstChainTokenOut: bscTokenAddress!,
-      dstChainTokenOutRecipient: destinationAddress, // 临时接收地址
+      dstChainTokenOutRecipient: intermediateAddress, // 使用用户的 BSC 地址
       srcChainOrderAuthorityAddress: sourceAddress,
-      dstChainOrderAuthorityAddress: destinationAddress,
+      dstChainOrderAuthorityAddress: intermediateAddress,
     });
   } else {
     // 一跳桥接（Solana → ETH/BSC/ARB 等）
