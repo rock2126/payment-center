@@ -1081,11 +1081,14 @@ export class CoboApiHandler {
         console.log(`[Auto-Consolidation] Destination: Solana USDC ${solanaAddress}`);
         
         // 检查最小桥接金额（$10 USD）
-        const MIN_BRIDGE_AMOUNT = 10_000_000; // 6 decimals
-        const amountNum = BigInt(depositAmount);
+        // 注意：Cobo webhook 返回的 amount 是人类可读格式（如 "20"），需要转换为最小单位
+        const MIN_BRIDGE_AMOUNT_USD = 10; // $10 USD
+        const amountFloat = parseFloat(depositAmount);
         
-        if (amountNum < BigInt(MIN_BRIDGE_AMOUNT)) {
-          console.warn(`[Auto-Consolidation] ⚠️ Amount too small for bridge: ${depositAmount} < ${MIN_BRIDGE_AMOUNT}`);
+        console.log(`[Auto-Consolidation] Amount check: ${amountFloat} USD (min: ${MIN_BRIDGE_AMOUNT_USD} USD)`);
+        
+        if (amountFloat < MIN_BRIDGE_AMOUNT_USD) {
+          console.warn(`[Auto-Consolidation] ⚠️ Amount too small for bridge: ${amountFloat} < ${MIN_BRIDGE_AMOUNT_USD} USD`);
           console.warn(`[Auto-Consolidation] Storing as pending consolidation for later batch`);
           
           // 记录待归集的小额充值，等累积到足够金额再桥接
@@ -1129,11 +1132,18 @@ export class CoboApiHandler {
             return;
           }
           
+          // 将 Cobo 返回的人类可读金额转换为最小单位
+          // USDT/USDC 精度为 6 位小数
+          const decimals = (baseToken === 'USDT' || baseToken === 'USDC') ? 6 : 18;
+          const amountInMinUnits = Math.floor(parseFloat(depositAmount) * Math.pow(10, decimals)).toString();
+          
+          console.log(`[Auto-Consolidation] Amount conversion: ${depositAmount} → ${amountInMinUnits} (${decimals} decimals)`);
+          
           const { quote, order } = await createConsolidationBridgeOrder({
             userId: userId!,
             sourceChain: chainName,
             sourceToken: baseToken,
-            sourceAmount: depositAmount,
+            sourceAmount: amountInMinUnits, // 使用最小单位
             sourceAddress: depositAddress,
             destinationAddress: solanaAddress,
             intermediateAddress: bscAddress, // 用户的 BSC 地址（两跳中转）
@@ -1158,7 +1168,7 @@ export class CoboApiHandler {
             userId: userId!,
             sourceChain: chainName,
             sourceToken: baseToken,
-            sourceAmount: depositAmount,
+            sourceAmount: amountInMinUnits, // 使用最小单位
             sourceAddress: depositAddress,
             destinationChain: order.destinationChain,
             destinationToken: order.destinationToken,
