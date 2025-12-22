@@ -767,6 +767,16 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
       // Step 2: 直接执行合约调用（无需 approval 或 approval 已完成）
       const coboChainId = mapToCoboChainId(order.sourceChain);
       
+      // DeBridge 返回的 value 是 wei 格式，但 Cobo 期望人类可读格式
+      // 需要将 wei 转换为原生代币单位（如 BNB, ETH = 18 decimals）
+      const weiValue = txData.tx.value || '0';
+      const humanReadableValue = (BigInt(weiValue) / BigInt(10 ** 18)).toString() + 
+        '.' + (BigInt(weiValue) % BigInt(10 ** 18)).toString().padStart(18, '0');
+      // 移除尾随零
+      const cleanValue = parseFloat(humanReadableValue).toString();
+      
+      console.log(`[DeBridge Monitor] Value conversion: ${weiValue} wei → ${cleanValue} (native token)`);
+      
       try {
         const contractResult = await transactionService.callContract({
           chainId: coboChainId,
@@ -774,7 +784,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
           sourceAddress,
           contractAddress: txData.tx.to!,
           calldata: txData.tx.data,
-          value: txData.tx.value || '0',
+          value: cleanValue, // 使用人类可读格式
           requestId: `BRIDGE-${order.orderId}-${Date.now()}`,
           description: `DeBridge: ${order.sourceChain} ${order.sourceToken} → ${order.destinationChain} ${order.destinationToken}`,
         });
@@ -905,6 +915,14 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
       const sourceAddress = order.sourceAddress || '';
       const coboChainId = mapToCoboChainId(order.sourceChain);
 
+      // DeBridge 返回的 value 是 wei 格式，转换为人类可读格式
+      const weiValue = txData.txValue || '0';
+      const humanReadableValue = (BigInt(weiValue) / BigInt(10 ** 18)).toString() + 
+        '.' + (BigInt(weiValue) % BigInt(10 ** 18)).toString().padStart(18, '0');
+      const cleanValue = parseFloat(humanReadableValue).toString();
+      
+      console.log(`[DeBridge Monitor] Value conversion: ${weiValue} wei → ${cleanValue} (native token)`);
+
       // 执行合约调用
       try {
         const contractResult = await transactionService.callContract({
@@ -913,7 +931,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
           sourceAddress,
           contractAddress: txData.txTo,
           calldata: txData.txData,
-          value: txData.txValue || '0',
+          value: cleanValue, // 使用人类可读格式
           requestId: `BRIDGE-${order.orderId}-${Date.now()}`,
           description: `DeBridge: ${order.sourceChain} ${order.sourceToken} → ${order.destinationChain} ${order.destinationToken}`,
         });
