@@ -25,6 +25,7 @@ import solanaWalletRoutes from './routes/solana-wallet';
 import privyWebhooksRoutes from './routes/privy-webhooks';
 import walletSponsorRoutes from './routes/wallet-sponsor';
 import debridgeMonitorRoutes, { checkPendingOrders } from './routes/debridge-monitor';
+import debridgeBridgeRoutes, { checkPendingBridgeOrders } from './routes/debridge-bridge';
 import { createCoboRoutes } from './routes/cobo-routes';
 import { createWebSocketRoutes, WebSocketDO } from './websocket';
 
@@ -154,6 +155,7 @@ app.route('/api/solana-wallet', solanaWalletRoutes); // Solana wallet - server-s
 app.route('/webhooks', privyWebhooksRoutes); // Privy webhooks handler (event logging)
 app.route('/api/wallet-sponsor', walletSponsorRoutes); // On-demand wallet sponsorship (gas funding)
 app.route('/api/debridge-monitor', debridgeMonitorRoutes); // DeBridge order monitoring and auto-recharge
+app.route('/api/debridge-bridge', debridgeBridgeRoutes); // DeBridge cross-chain bridging (consolidation & withdrawal)
 app.route('/api/v1', createCoboRoutes()); // Cobo WaaS 2.0 charging/withdrawal system
 
 // WebSocket routes
@@ -260,164 +262,16 @@ export default {
 				} catch (error) {
 					console.error("❌ DeBridge order check failed:", error);
 				}
-					
-				// User positions sync (update positions for active users)
-				console.log("📊 Syncing user positions...");
+
+				// 🔥 DeBridge 跨链桥接订单监控
+				console.log("🔍 Checking DeBridge bridge orders...");
 				try {
-					const { neon } = await import('@neondatabase/serverless');
-					const sql = neon(env.NEON_DATABASE_URL!);						// Get list of active users from multiple sources:
-						// 1. Users with existing positions (updated in last 7 days)
-						// 2. Users with recent deposits (last 30 days)
-						// 3. Users with recent withdrawals (last 30 days)
-						const activeUsers = await sql`
-							SELECT DISTINCT user_address FROM (
-								-- Users with existing active positions
-								SELECT DISTINCT user_address
-								FROM mars_user_positions
-								WHERE last_activity_time > NOW() - INTERVAL '7 days'
-								AND status = 'active'
-								
-							UNION
-							
-							-- Users with recent deposits
-							SELECT DISTINCT "user" as user_address
-							FROM kaminodepositevent
-							WHERE _block_timestamp_ > NOW() - INTERVAL '30 days'
-							AND "user" IS NOT NULL
-							AND "user" != ''
-							AND "user" != 'neondb_owner'
-							
-							UNION
-							
-							-- Users with recent withdrawals
-							SELECT DISTINCT "user" as user_address
-							FROM kaminowithdrawevent
-							WHERE _block_timestamp_ > NOW() - INTERVAL '30 days'
-							AND "user" IS NOT NULL
-							AND "user" != ''
-							AND "user" != 'neondb_owner'
-							) AS combined_users
-							LIMIT 50
-						`;
-						
-					if (activeUsers.length > 0) {
-						const { getUserPositionsCollector } = await import('./services/userPositionsCollector');
-						const collector = await getUserPositionsCollector(env.SOLANA_RPC_URL);
-							const userAddresses = activeUsers.map((row: any) => row.user_address);
-							
-							console.log(`🔄 Updating positions for ${userAddresses.length} active users...`);
-							const results = await collector.batchUpdatePositions(userAddresses);
-							
-							// Save to database
-							for (const [userAddress, positions] of results.entries()) {
-								for (const position of positions) {
-									await sql`
-										INSERT INTO mars_user_positions (
-											id, user_address, vault_address, protocol, strategy_address, strategy_name,
-											base_token, base_token_mint,
-											total_shares, total_deposited, total_withdrawn, realized_pnl,
-											current_value, unrealized_pnl, interest_earned, daily_interest_usd,
-											apy, lending_apy, incentives_apy, total_apy,
-											reward_tokens, pending_rewards, total_rewards_claimed, last_reward_claim,
-											risk_level, status,
-											first_deposit_time, last_activity_time, last_fetch_time, updated_at
-										) VALUES (
-											${position.id}, ${position.userAddress}, ${position.vaultAddress},
-											${position.protocol}, ${position.strategyAddress}, ${position.strategyName},
-											${position.baseToken}, ${position.baseTokenMint},
-											${position.totalShares}, ${position.totalSupplied}, '0', '0',
-											${position.currentValue}, ${position.unrealizedPnl}, ${position.interestEarned}, ${position.dailyInterestUSD},
-											${position.totalAPY}, ${position.lendingAPY}, ${position.incentivesAPY}, ${position.totalAPY},
-											${JSON.stringify(position.rewards)},
-											${JSON.stringify(position.pendingRewards)},
-											${JSON.stringify(position.totalRewardsClaimed)},
-											${position.lastRewardClaim},
-											${position.riskLevel}, ${position.status},
-											${position.firstDepositTime}, ${position.lastActivityTime},
-											${position.lastFetchTime}, NOW()
-										)
-										ON CONFLICT (user_address, vault_address) DO UPDATE SET
-											total_shares = EXCLUDED.total_shares,
-											total_deposited = EXCLUDED.total_deposited,
-											current_value = EXCLUDED.current_value,
-											unrealized_pnl = EXCLUDED.unrealized_pnl,
-											interest_earned = EXCLUDED.interest_earned,
-											daily_interest_usd = EXCLUDED.daily_interest_usd,
-											apy = EXCLUDED.apy,
-											lending_apy = EXCLUDED.lending_apy,
-											incentives_apy = EXCLUDED.incentives_apy,
-											total_apy = EXCLUDED.total_apy,
-											reward_tokens = EXCLUDED.reward_tokens,
-											pending_rewards = EXCLUDED.pending_rewards,
-											base_token = EXCLUDED.base_token,
-											base_token_mint = EXCLUDED.base_token_mint,
-											strategy_name = EXCLUDED.strategy_name,
-											last_activity_time = EXCLUDED.last_activity_time,
-											last_fetch_time = EXCLUDED.last_fetch_time,
-											updated_at = NOW()
-									`;
-								}
-							}
-							
-							console.log(`✅ Updated positions for ${results.size} users`);
-						} else {
-							console.log('ℹ️  No active users to update');
-						}
-					} catch (error) {
-						console.error("❌ User positions sync failed:", error);
-					}
+					const bridgeResult = await checkPendingBridgeOrders(env);
+					console.log(`✅ DeBridge bridge: ${bridgeResult.fulfilled} fulfilled, ${bridgeResult.failed} failed, ${bridgeResult.stillPending} still pending`);
+				} catch (error) {
+					console.error("❌ DeBridge bridge check failed:", error);
+				}
 					break;
-
-				case "0 */4 * * *": // Every 4 hours - Collect vault historical data
-					console.log("📊 Collecting vault historical data...");
-					try {
-						const { collectVaultHistoricalData } = await import('./services/vaultHistoricalCollector');
-						// 使用环境变量中的 Solana RPC URL
-						const rpcUrl = env.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3';
-						
-						// 使用直连 Neon 数据库（不通过 Hyperdrive）
-						const dbConnectionString = env.NEON_DATABASE_URL;
-						
-						if (!dbConnectionString) {
-							console.error("❌ NEON_DATABASE_URL not configured");
-							break;
-						}
-						
-						console.log("🔗 Database connection: Direct Neon connection");
-						
-						// 带重试的数据收集
-						let result;
-						let retryCount = 0;
-						const maxRetries = 2;
-						
-						while (retryCount <= maxRetries) {
-							try {
-								result = await collectVaultHistoricalData(rpcUrl, dbConnectionString);
-								if (result.success) break;
-								
-								retryCount++;
-								if (retryCount <= maxRetries) {
-									console.log(`⚠️ Retry ${retryCount}/${maxRetries} after 2s...`);
-									await new Promise(resolve => setTimeout(resolve, 2000));
-								}
-							} catch (error) {
-								retryCount++;
-								if (retryCount > maxRetries) throw error;
-								console.log(`⚠️ Retry ${retryCount}/${maxRetries} after 2s...`);
-								await new Promise(resolve => setTimeout(resolve, 2000));
-							}
-						}
-						
-						if (result?.success && result.snapshot) {
-							console.log(`✅ Vault data collected: Total APY ${(result.snapshot.totalApy * 100).toFixed(2)}% (Lending: ${(result.snapshot.lendingApy * 100).toFixed(2)}%, Incentives: ${(result.snapshot.incentivesApy * 100).toFixed(2)}%), TVL $${(result.snapshot.totalSuppliedUsd / 1_000_000).toFixed(2)}M in ${result.duration}ms`);
-						} else {
-							console.error(`❌ Vault data collection failed after ${retryCount} retries: ${result?.error}`);
-						}
-					} catch (error) {
-						console.error("❌ Vault historical collection failed:", error);
-					}
-					break;
-
 				case "0 2 * * 0": // log-cleanup - Clean logs every Sunday at 2am
 					console.log("🧹 Running log cleanup...");
 					break;

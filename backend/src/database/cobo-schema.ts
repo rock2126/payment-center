@@ -143,6 +143,49 @@ export const transactionLogs = sqliteTable("transaction_logs", {
 
 // ==================== Types ====================
 
+// 表8: DeBridge 跨链桥接订单表
+export const bridgeOrders = sqliteTable("bridge_orders", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  orderId: text("order_id").notNull().unique(),     // DeBridge 订单 ID
+  userId: text("user_id").notNull(),                // 用户 ID
+  sourceChain: text("source_chain").notNull(),      // 源链 (ETH, TRON, etc.)
+  sourceToken: text("source_token").notNull(),      // 源代币 (USDT, USDC)
+  sourceAmount: text("source_amount").notNull(),    // 源金额（最小单位）
+  sourceAddress: text("source_address"),            // 源地址
+  destinationChain: text("destination_chain").notNull(), // 目标链 (SOL)
+  destinationToken: text("destination_token").notNull(), // 目标代币 (USDC)
+  destinationAddress: text("destination_address").notNull(), // 目标地址
+  expectedAmount: text("expected_amount"),          // 预期收到金额
+  actualAmount: text("actual_amount"),              // 实际收到金额
+  type: text("type").notNull(),                     // consolidation | withdrawal
+  status: text("status").notNull().default("pending"), // pending, fulfilled, failed
+  txHash: text("tx_hash"),                          // 源链交易哈希
+  fulfillTxHash: text("fulfill_tx_hash"),           // 目标链交易哈希
+  retryCount: integer("retry_count").default(0),
+  lastError: text("last_error"),
+  // 关联的 Cobo 充值/提现记录
+  coboDepositId: text("cobo_deposit_id"),
+  coboTransactionId: text("cobo_transaction_id"),
+  coboWithdrawalId: text("cobo_withdrawal_id"),
+  // 两跳桥接相关（TRON → ETH → SOL）
+  isTwoHop: integer("is_two_hop", { mode: "boolean" }).default(false),
+  firstHopOrderId: text("first_hop_order_id"),      // 第一跳订单 ID
+  secondHopOrderId: text("second_hop_order_id"),    // 第二跳订单 ID
+  currentHop: integer("current_hop").default(1),    // 当前是第几跳
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  completedAt: integer("completed_at", { mode: "timestamp_ms" }),
+}, (table) => [
+  index("idx_bridge_order_id").on(table.orderId),
+  index("idx_bridge_user").on(table.userId),
+  index("idx_bridge_status").on(table.status),
+  index("idx_bridge_type").on(table.type),
+  index("idx_bridge_created").on(table.createdAt),
+  index("idx_bridge_cobo_deposit").on(table.coboDepositId),
+]);
+
+// ==================== Types ====================
+
 export type CoboWallet = typeof coboWallets.$inferSelect;
 export type CoboAddress = typeof coboAddresses.$inferSelect;
 export type UserDepositAddress = typeof userDepositAddresses.$inferSelect;
@@ -150,6 +193,7 @@ export type UserBalance = typeof userBalances.$inferSelect;
 export type Deposit = typeof deposits.$inferSelect;
 export type Withdrawal = typeof withdrawals.$inferSelect;
 export type TransactionLog = typeof transactionLogs.$inferSelect;
+export type BridgeOrder = typeof bridgeOrders.$inferSelect;
 
 export type NewCoboWallet = typeof coboWallets.$inferInsert;
 export type NewCoboAddress = typeof coboAddresses.$inferInsert;
@@ -158,3 +202,4 @@ export type NewUserBalance = typeof userBalances.$inferInsert;
 export type NewDeposit = typeof deposits.$inferInsert;
 export type NewWithdrawal = typeof withdrawals.$inferInsert;
 export type NewTransactionLog = typeof transactionLogs.$inferInsert;
+export type NewBridgeOrder = typeof bridgeOrders.$inferInsert;

@@ -946,6 +946,12 @@ export class CoboApiHandler {
 
   /**
    * 执行自动归集（异步后台任务，不阻塞 webhook 响应）
+   * 
+   * 归集策略：
+   * 1. Solana 链充值 → 直接转账到用户 Solana USDC 地址（或 swap）
+   * 2. 非 Solana 链充值 → 使用 DeBridge 跨链桥接到 Solana USDC
+   *    - ETH/BSC/ARB/Base → Solana（一跳）
+   *    - TRON → Ethereum → Solana（两跳，需要两次桥接）
    */
   private async performAutoConsolidation(params: {
     wallet_id: string;
@@ -953,8 +959,10 @@ export class CoboApiHandler {
     depositAmount: string;
     token_id: string;
     depositChainId: string;
+    depositId?: string;
+    transactionId?: string;
   }): Promise<void> {
-    const { wallet_id, depositAddress, depositAmount, token_id, depositChainId } = params;
+    const { wallet_id, depositAddress, depositAmount, token_id, depositChainId, depositId, transactionId } = params;
     
     console.log(`[Auto-Consolidation] Starting: ${depositAmount} ${token_id} from ${depositChainId}`);
     console.log(`[Auto-Consolidation] Looking up wallet_id: ${wallet_id}`);
@@ -969,12 +977,13 @@ export class CoboApiHandler {
 
       console.log(`[Auto-Consolidation] Wallet query result:`, walletInfo);
 
-      if (walletInfo.length === 0) {
+      if (walletInfo.length === 0 || !walletInfo[0]) {
         console.warn(`[Auto-Consolidation] ⚠️ No wallet found for wallet_id ${wallet_id}`);
         return;
       }
       
-      console.log(`[Auto-Consolidation] Found wallet, user_id: ${walletInfo[0].userId}`);
+      const userId = walletInfo[0].userId;
+      console.log(`[Auto-Consolidation] Found wallet, user_id: ${userId}`);
 
       // 获取 Solana USDC 充值地址（从 cobo_addresses 表）
       console.log(`[Auto-Consolidation] Querying Solana address for wallet_id: ${wallet_id}`);
@@ -991,84 +1000,268 @@ export class CoboApiHandler {
 
       console.log(`[Auto-Consolidation] Solana address query result:`, solanaMapping);
 
-      if (solanaMapping.length === 0) {
+      if (solanaMapping.length === 0 || !solanaMapping[0]) {
         console.warn(`[Auto-Consolidation] ⚠️ No Solana address found for wallet ${wallet_id}`);
         return;
       }
 
       const solanaAddress = solanaMapping[0].address;
-      const userId = walletInfo[0].userId;
-      
       console.log(`[Auto-Consolidation] Solana address: ${solanaAddress}, user_id: ${userId}`);
       
-      // 提取基础代币名称
-      const baseToken = token_id.includes('_') ? token_id.split('_')[1] : token_id;
-      const isSolanaChain = depositChainId === 'SOL' || depositChainId === 'Solana';
+      // 提取基础代币名称和链名称
+      const parts = token_id.split('_');
+      const chainName = parts[0] || 'UNKNOWN'; // ETH, TRON, SOL, BSC, ARB, etc.
+      const baseToken = (parts.length > 1 ? parts[1] : parts[0]) || 'UNKNOWN'; // USDT, USDC, etc.
       
-      // 🔥 改为直接转账：将充值的代币直接转到 Solana USDC 地址
-      // 不再使用 Swap API，而是使用标准的转账 API
+      const isSolanaChain = depositChainId === 'SOL' || depositChainId === 'Solana' || chainName === 'SOL';
       
-      console.log(`[Auto-Consolidation] Transferring ${depositAmount} ${token_id} to Solana address ${solanaAddress}`);
-      
-      const requestId = `AC-${Date.now()}-${userId.substring(0, 8)}`;
-      
-      // 调用 Cobo Transfer API 进行转账
-      const transferResponse = await this.httpClient.post<{
-        transaction_id: string;
-        status: string;
-      }>('/transactions/transfer', {
-        request_id: requestId,
-        source: {
-          source_type: 'Org-Controlled',
-          wallet_id: wallet_id
-        },
-        token_id: token_id,
-        destination: {
-          destination_type: 'Address',
-          account_output: {
-            address: solanaAddress,
-            amount: depositAmount
-          }
-        },
-        category_names: [],
-        description: `Auto-consolidation: Transfer ${depositAmount} ${token_id} to Solana address`,
-        fee: {
-          fee_type: 'Fixed',
-          token_id: token_id,
-          fee_amount: 'auto'
+      if (isSolanaChain) {
+        // ======== Solana 链充值：直接转账（或 swap）========
+        console.log(`[Auto-Consolidation] Solana chain deposit - direct transfer`);
+        
+        const requestId = `AC-${Date.now()}-${userId?.substring(0, 8) || 'unknown'}`;
+        
+        // 如果充值的就是 USDC，直接记录余额
+        if (baseToken === 'USDC') {
+          console.log(`[Auto-Consolidation] ✅ Already USDC, updating balance directly`);
+          await this.updateUserBalance(userId!, depositAmount);
+          return;
         }
-      });
-      
-      console.log(`[Auto-Consolidation] ✅ Transfer initiated:`, {
-        transactionId: transferResponse.transaction_id,
-        status: transferResponse.status,
-        amount: depositAmount,
-        tokenId: token_id,
-        toAddress: solanaAddress
-      });
-      
-      // 记录到 transaction_logs 表
-      await this.db.insert(schema.transactionLogs).values({
-        transactionId: transferResponse.transaction_id,
-        eventType: 'auto_consolidation',
-        eventId: null,
-        payload: JSON.stringify({
-          type: 'auto_consolidation',
-          status: 'pending',
-          userId,
-          tokenId: token_id,
-          chainId: depositChainId,
-          amount: depositAmount,
-          fromAddress: depositAddress,
-          toAddress: solanaAddress
-        }),
-        processed: false,
-        createdAt: new Date()
-      }).onConflictDoNothing();
+        
+        // 如果是 USDT 或其他代币，需要 swap（这里暂时使用转账作为占位符）
+        console.log(`[Auto-Consolidation] Transferring ${depositAmount} ${token_id} to ${solanaAddress}`);
+        
+        const transferResponse = await this.httpClient.post<{
+          transaction_id: string;
+          status: string;
+        }>('/transactions/transfer', {
+          request_id: requestId,
+          source: {
+            source_type: 'Org-Controlled',
+            wallet_id: wallet_id
+          },
+          token_id: token_id,
+          destination: {
+            destination_type: 'Address',
+            account_output: {
+              address: solanaAddress,
+              amount: depositAmount
+            }
+          },
+          category_names: [],
+          description: `Auto-consolidation: Transfer ${depositAmount} ${token_id}`,
+          fee: {
+            fee_type: 'Fixed',
+            token_id: token_id,
+            fee_amount: 'auto'
+          }
+        });
+        
+        console.log(`[Auto-Consolidation] ✅ Solana transfer initiated:`, transferResponse);
+        
+      } else {
+        // ======== 非 Solana 链充值：使用 DeBridge 跨链桥接 ========
+        console.log(`[Auto-Consolidation] Non-Solana deposit - initiating DeBridge bridge`);
+        console.log(`[Auto-Consolidation] Source: ${chainName} ${baseToken}, Amount: ${depositAmount}`);
+        console.log(`[Auto-Consolidation] Destination: Solana USDC ${solanaAddress}`);
+        
+        // 检查最小桥接金额（$10 USD）
+        const MIN_BRIDGE_AMOUNT = 10_000_000; // 6 decimals
+        const amountNum = BigInt(depositAmount);
+        
+        if (amountNum < BigInt(MIN_BRIDGE_AMOUNT)) {
+          console.warn(`[Auto-Consolidation] ⚠️ Amount too small for bridge: ${depositAmount} < ${MIN_BRIDGE_AMOUNT}`);
+          console.warn(`[Auto-Consolidation] Storing as pending consolidation for later batch`);
+          
+          // 记录待归集的小额充值，等累积到足够金额再桥接
+          await this.db.insert(schema.transactionLogs).values({
+            transactionId: transactionId || `pending-${Date.now()}`,
+            eventType: 'pending_consolidation',
+            eventId: depositId || null,
+            payload: JSON.stringify({
+              type: 'pending_consolidation',
+              reason: 'amount_too_small',
+              userId,
+              tokenId: token_id,
+              chainId: chainName,
+              amount: depositAmount,
+              fromAddress: depositAddress,
+              targetAddress: solanaAddress,
+              minimumRequired: MIN_BRIDGE_AMOUNT.toString()
+            }),
+            processed: false,
+            createdAt: new Date()
+          }).onConflictDoNothing();
+          
+          return;
+        }
+        
+        // 调用 DeBridge bridge 路由创建桥接订单
+        // 注意：这里我们直接调用 debridgeService 而不是发起 HTTP 请求
+        try {
+          const {
+            createConsolidationBridgeOrder,
+            parseTokenId,
+          } = await import('../services/debridgeService');
+          
+          const { quote, order, requiresTwoHop } = await createConsolidationBridgeOrder({
+            userId: userId!,
+            sourceChain: chainName,
+            sourceToken: baseToken,
+            sourceAmount: depositAmount,
+            sourceAddress: depositAddress,
+            destinationAddress: solanaAddress,
+            coboDepositId: depositId,
+            coboTransactionId: transactionId,
+          });
+          
+          if (!quote) {
+            console.warn(`[Auto-Consolidation] ⚠️ Failed to get bridge quote:`, order.lastError);
+            return;
+          }
+          
+          console.log(`[Auto-Consolidation] ✅ Bridge order created:`, {
+            orderId: order.orderId,
+            expectedAmount: order.expectedAmount,
+            requiresTwoHop,
+          });
+          
+          // 保存桥接订单到数据库
+          await this.db.insert(schema.bridgeOrders).values({
+            orderId: order.orderId,
+            userId: userId!,
+            sourceChain: chainName,
+            sourceToken: baseToken,
+            sourceAmount: depositAmount,
+            sourceAddress: depositAddress,
+            destinationChain: order.destinationChain,
+            destinationToken: order.destinationToken,
+            destinationAddress: solanaAddress,
+            expectedAmount: order.expectedAmount,
+            type: 'consolidation',
+            status: 'pending',
+            isTwoHop: requiresTwoHop,
+            firstHopOrderId: requiresTwoHop ? order.orderId : null,
+            currentHop: 1,
+            coboDepositId: depositId || null,
+            coboTransactionId: transactionId || null,
+            retryCount: 0,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          }).onConflictDoNothing();
+          
+          // 记录到 transaction_logs 表
+          await this.db.insert(schema.transactionLogs).values({
+            transactionId: order.orderId,
+            eventType: 'debridge_consolidation',
+            eventId: depositId || null,
+            payload: JSON.stringify({
+              type: 'debridge_consolidation',
+              status: 'pending',
+              userId,
+              orderId: order.orderId,
+              sourceChain: chainName,
+              sourceToken: baseToken,
+              sourceAmount: depositAmount,
+              destinationChain: order.destinationChain,
+              destinationToken: order.destinationToken,
+              destinationAddress: solanaAddress,
+              expectedAmount: order.expectedAmount,
+              requiresTwoHop,
+              txData: quote.tx, // 保存交易数据，用于后续发起链上交易
+            }),
+            processed: false,
+            createdAt: new Date()
+          }).onConflictDoNothing();
+          
+          console.log(`[Auto-Consolidation] ✅ DeBridge bridge order saved, waiting for Cron to process`);
+          
+          // TODO: 实际发起链上交易
+          // 这需要通过 Cobo 的 API 发起代币转账到 DeBridge 合约
+          // 或者使用 Privy 嵌入式钱包发起交易
+          // 由于 Cobo MPC 钱包的交易需要额外的审批流程，这里先记录订单
+          // 实际的交易发起可以在管理后台手动触发，或者配置自动审批规则
+          
+        } catch (bridgeError) {
+          console.error(`[Auto-Consolidation] ❌ DeBridge bridge error:`, bridgeError);
+          
+          // 记录错误
+          await this.db.insert(schema.transactionLogs).values({
+            transactionId: `bridge-error-${Date.now()}`,
+            eventType: 'consolidation_error',
+            eventId: depositId || null,
+            payload: JSON.stringify({
+              type: 'consolidation_error',
+              error: bridgeError instanceof Error ? bridgeError.message : String(bridgeError),
+              userId,
+              tokenId: token_id,
+              chainId: chainName,
+              amount: depositAmount,
+              fromAddress: depositAddress,
+            }),
+            processed: false,
+            createdAt: new Date()
+          }).onConflictDoNothing();
+        }
+      }
       
     } catch (error) {
       console.error(`[Auto-Consolidation] ❌ Failed:`, error);
       throw error; // 重新抛出错误以便上层 catch 捕获
+    }
+  }
+
+  /**
+   * 更新用户 Solana USDC 余额
+   */
+  private async updateUserBalance(userId: string, amount: string): Promise<void> {
+    const tokenId = 'SOL_USDC';
+    const chainId = 'SOL';
+
+    // 查询现有余额
+    const existingBalance = await this.db
+      .select()
+      .from(schema.userBalances)
+      .where(
+        and(
+          eq(schema.userBalances.userId, userId),
+          eq(schema.userBalances.tokenId, tokenId)
+        )
+      )
+      .limit(1);
+
+    if (existingBalance.length > 0 && existingBalance[0]) {
+      // 更新余额
+      const currentBalance = BigInt(existingBalance[0].balance);
+      const addAmount = BigInt(amount);
+      const newBalance = (currentBalance + addAmount).toString();
+
+      await this.db
+        .update(schema.userBalances)
+        .set({
+          balance: newBalance,
+          lastUpdated: new Date(),
+        })
+        .where(
+          and(
+            eq(schema.userBalances.userId, userId),
+            eq(schema.userBalances.tokenId, tokenId)
+          )
+        );
+
+      console.log(`[Auto-Consolidation] Balance updated: ${existingBalance[0].balance} + ${amount} = ${newBalance}`);
+    } else {
+      // 创建新余额记录
+      await this.db.insert(schema.userBalances).values({
+        userId,
+        tokenId,
+        chainId,
+        balance: amount,
+        frozenBalance: '0',
+        lastUpdated: new Date(),
+      });
+
+      console.log(`[Auto-Consolidation] New balance created: ${amount}`);
     }
   }
 
