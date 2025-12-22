@@ -245,13 +245,18 @@ export default {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
 			case "*/1 * * * *": // Every 1 minute - Substreams batch indexing & cache warming & user positions sync & DeBridge monitoring
-				console.log("🔄 Running Substreams incremental sync...");
-				try {
-					const { runIncrementalSync } = await import('./services/substreamsIndexer');
-					const stats = await runIncrementalSync(env);
-					console.log(`✅ Synced ${stats.blocksProcessed} blocks, ${stats.eventsIndexed} events in ${stats.duration}ms`);
-				} catch (error) {
-					console.error("❌ Incremental sync failed:", error);
+				// Only run Substreams sync if HYPERDRIVE is available
+				if (env.HYPERDRIVE) {
+					console.log("🔄 Running Substreams incremental sync...");
+					try {
+						const { runIncrementalSync } = await import('./services/substreamsIndexer');
+						const stats = await runIncrementalSync(env);
+						console.log(`✅ Synced ${stats.blocksProcessed} blocks, ${stats.eventsIndexed} events in ${stats.duration}ms`);
+					} catch (error) {
+						console.error("❌ Incremental sync failed:", error);
+					}
+				} else {
+					console.log("⏭️ Skipping Substreams sync (HYPERDRIVE not configured)");
 				}
 				
 				// 🔥 DeBridge 订单监控

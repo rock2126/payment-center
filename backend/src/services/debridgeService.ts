@@ -6,7 +6,7 @@
  * 2. 跨链出金：将 Solana USDC → 用户指定的链和代币
  * 
  * 支持的链：
- * - TRON → Ethereum → Solana（两跳桥接）
+ * - TRON → BSC → Solana（两跳桥接，BSC gas费更低）
  * - Ethereum → Solana（一跳桥接）
  * - Arbitrum → Solana（一跳桥接）
  * - BSC → Solana（一跳桥接）
@@ -439,7 +439,7 @@ export function getChainId(chainName: string): number | null {
  * 检查是否需要两跳桥接（TRON 不能直接到 Solana）
  */
 export function needsTwoHopBridge(srcChain: string, dstChain: string): boolean {
-  // TRON → Solana 需要先到 Ethereum，再到 Solana
+  // TRON → Solana 需要先到 BSC，再到 Solana（BSC gas费更低）
   if (srcChain === 'TRON' && dstChain === 'SOL') {
     return true;
   }
@@ -561,24 +561,24 @@ export async function createConsolidationBridgeOrder(params: {
   let quote: DeBridgeQuote;
 
   if (requiresTwoHop) {
-    // TRON → Ethereum → Solana (两跳)
-    // 第一跳：TRON → Ethereum
-    console.log('[DeBridge Service] Two-hop bridge: TRON → ETH → SOL');
+    // TRON → BSC → Solana (两跳，BSC gas费更低)
+    // 第一跳：TRON → BSC
+    console.log('[DeBridge Service] Two-hop bridge: TRON → BSC → SOL');
     
-    const ethUsdcAddress = getTokenAddress('ETH', sourceToken === 'USDT' ? 'USDT' : 'USDC');
+    const bscTokenAddress = getTokenAddress('BSC', sourceToken === 'USDT' ? 'USDT' : 'USDC');
     
     quote = await getDeBridgeQuote({
       srcChainId: srcChainId,
       srcChainTokenIn: srcTokenAddress,
       srcChainTokenInAmount: sourceAmount,
-      dstChainId: DEBRIDGE_CHAIN_IDS.ETHEREUM,
-      dstChainTokenOut: ethUsdcAddress!,
-      dstChainTokenOutRecipient: sourceAddress, // 先到同用户的 ETH 地址
+      dstChainId: DEBRIDGE_CHAIN_IDS.BSC,
+      dstChainTokenOut: bscTokenAddress!,
+      dstChainTokenOutRecipient: sourceAddress, // 先到同用户的 BSC 地址
       srcChainOrderAuthorityAddress: sourceAddress,
       dstChainOrderAuthorityAddress: sourceAddress,
     });
     
-    // 注意：第二跳（ETH → SOL）需要在第一跳完成后单独处理
+    // 注意：第二跳（BSC → SOL）需要在第一跳完成后单独处理
   } else {
     // 一跳桥接（ETH/BSC/ARB → Solana）
     quote = await getDeBridgeQuote({
@@ -599,7 +599,7 @@ export async function createConsolidationBridgeOrder(params: {
     sourceChain,
     sourceToken,
     sourceAmount,
-    destinationChain: requiresTwoHop ? 'ETH' : 'SOL', // 两跳时第一跳目标是 ETH
+    destinationChain: requiresTwoHop ? 'BSC' : 'SOL', // 两跳时第一跳目标是 BSC（gas费更低）
     destinationToken: requiresTwoHop ? sourceToken : 'USDC',
     destinationAddress: requiresTwoHop ? sourceAddress : destinationAddress,
     expectedAmount: quote.estimation.dstChainTokenOut.recommendedAmount,
@@ -702,20 +702,20 @@ export async function createWithdrawalBridgeOrder(params: {
   let quote: DeBridgeQuote;
 
   if (requiresTwoHop) {
-    // Solana → Ethereum → TRON (两跳)
-    console.log('[DeBridge Service] Two-hop bridge: SOL → ETH → TRON');
+    // Solana → BSC → TRON (两跳，BSC gas费更低)
+    console.log('[DeBridge Service] Two-hop bridge: SOL → BSC → TRON');
     
-    const ethTokenAddress = getTokenAddress('ETH', destinationToken === 'USDT' ? 'USDT' : 'USDC');
+    const bscTokenAddress = getTokenAddress('BSC', destinationToken === 'USDT' ? 'USDT' : 'USDC');
     
-    // 第一跳：Solana → Ethereum
-    // 需要一个临时的 Ethereum 地址来接收
-    // 这里假设我们有一个热钱包地址，或者使用用户的 ETH 地址
+    // 第一跳：Solana → BSC
+    // 需要一个临时的 BSC 地址来接收
+    // 这里假设我们有一个热钱包地址，或者使用用户的 BSC 地址
     quote = await getDeBridgeQuote({
       srcChainId: srcChainId,
       srcChainTokenIn: srcTokenAddress,
       srcChainTokenInAmount: amount,
-      dstChainId: DEBRIDGE_CHAIN_IDS.ETHEREUM,
-      dstChainTokenOut: ethTokenAddress!,
+      dstChainId: DEBRIDGE_CHAIN_IDS.BSC,
+      dstChainTokenOut: bscTokenAddress!,
       dstChainTokenOutRecipient: destinationAddress, // 临时接收地址
       srcChainOrderAuthorityAddress: sourceAddress,
       dstChainOrderAuthorityAddress: destinationAddress,
@@ -740,7 +740,7 @@ export async function createWithdrawalBridgeOrder(params: {
     sourceChain: 'SOL',
     sourceToken: 'USDC',
     sourceAmount: amount,
-    destinationChain: requiresTwoHop ? 'ETH' : destinationChain,
+    destinationChain: requiresTwoHop ? 'BSC' : destinationChain,
     destinationToken: requiresTwoHop ? destinationToken : destinationToken,
     destinationAddress,
     expectedAmount: quote.estimation.dstChainTokenOut.recommendedAmount,

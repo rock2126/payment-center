@@ -951,7 +951,7 @@ export class CoboApiHandler {
    * 1. Solana 链充值 → 直接转账到用户 Solana USDC 地址（或 swap）
    * 2. 非 Solana 链充值 → 使用 DeBridge 跨链桥接到 Solana USDC
    *    - ETH/BSC/ARB/Base → Solana（一跳）
-   *    - TRON → Ethereum → Solana（两跳，需要两次桥接）
+   *    - TRON → BSC → Solana（两跳，BSC gas费更低）
    */
   private async performAutoConsolidation(params: {
     wallet_id: string;

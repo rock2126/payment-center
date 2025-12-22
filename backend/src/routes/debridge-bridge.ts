@@ -644,7 +644,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
           // 检查是否是两跳桥接的第一跳
           if (localOrder.isTwoHop && localOrder.currentHop === 1) {
             console.log(`[DeBridge Monitor] 🔄 Two-hop bridge: Starting second hop`);
-            // TODO: 创建第二跳订单 (ETH → SOL)
+            // TODO: 创建第二跳订单 (BSC → SOL)
             // 这需要等待第一跳资金到账后再发起
           } else {
             // 最终到账，更新用户 Solana USDC 余额
