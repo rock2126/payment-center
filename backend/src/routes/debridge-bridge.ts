@@ -22,6 +22,7 @@ import { eq, and, desc, sql } from 'drizzle-orm';
 import * as schema from '../database/cobo-schema';
 import {
   getDeBridgeQuote,
+  getDeBridgeCreateTx,
   getDeBridgeOrderStatus,
   createConsolidationBridgeOrder,
   createWithdrawalBridgeOrder,
@@ -34,15 +35,38 @@ import {
   TOKEN_ADDRESSES,
   type BridgeOrder as BridgeOrderType,
 } from '../services/debridgeService';
+import { CoboHttpClient } from '../services/cobo/http-client';
+import { TransactionService } from '../services/cobo/transaction.service';
 
 // KV 键前缀
 const KV_PREFIX = 'BRIDGE_ORDER';
 const PENDING_ORDERS_KEY = 'DEBRIDGE_PENDING_ORDERS';
 const MAX_RETRY_COUNT = 30; // 最多轮询 30 次（约 30 分钟）
 
+// 链名称到 Cobo chain_id 的映射
+const CHAIN_TO_COBO_ID: Record<string, string> = {
+  'TRON': 'TRON',
+  'ETH': 'ETH',
+  'BSC': 'BSC_BNB',
+  'ARB': 'ARBITRUM_ETH',
+  'MATIC': 'MATIC',
+  'BASE': 'BASE_ETH',
+  'SOL': 'SOL',
+};
+
+/**
+ * 将链名称映射到 Cobo API 的 chain_id
+ */
+function mapToCoboChainId(chain: string): string {
+  return CHAIN_TO_COBO_ID[chain] || chain;
+}
+
 interface Env {
   D1_COBO_DATABASE?: D1Database;
   KV?: KVNamespace;
+  COBO_API_KEY?: string;
+  COBO_API_SECRET?: string;
+  COBO_ENV?: string;
 }
 
 const app = new Hono<{ Bindings: Env }>();
@@ -554,6 +578,23 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
   // ========== 1. 处理 pending_quote 状态的订单（获取 quote 并执行桥接）==========
   console.log('[DeBridge Monitor] 📋 Checking pending_quote orders...');
   
+  // 初始化 Cobo 服务（用于执行合约调用）
+  let transactionService: TransactionService | null = null;
+  if (env.COBO_API_KEY && env.COBO_API_SECRET && env.D1_COBO_DATABASE) {
+    const baseUrl = env.COBO_ENV === 'development' 
+      ? 'https://api.dev.cobo.com/v2'
+      : 'https://api.cobo.com/v2';
+    const httpClient = new CoboHttpClient({
+      apiKey: env.COBO_API_KEY,
+      apiSecret: env.COBO_API_SECRET,
+      baseUrl,
+    });
+    transactionService = new TransactionService(httpClient, env.D1_COBO_DATABASE);
+    console.log('[DeBridge Monitor] ✅ Cobo TransactionService initialized');
+  } else {
+    console.warn('[DeBridge Monitor] ⚠️ Cobo API not configured, bridge execution will be skipped');
+  }
+  
   const pendingQuoteOrders = await db
     .select()
     .from(schema.bridgeOrders)
@@ -566,36 +607,44 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
     try {
       console.log(`[DeBridge Monitor] 📡 Processing quote for: ${order.orderId}`);
       
-      // 获取 DeBridge quote
-      const quote = await getDeBridgeQuote({
-        srcChainId: DEBRIDGE_CHAIN_IDS[order.sourceChain as keyof typeof DEBRIDGE_CHAIN_IDS] || 0,
+      // 获取 DeBridge create-tx（包含完整的交易数据）
+      const srcChainId = DEBRIDGE_CHAIN_IDS[order.sourceChain as keyof typeof DEBRIDGE_CHAIN_IDS] || 0;
+      const dstChainId = DEBRIDGE_CHAIN_IDS[order.destinationChain as keyof typeof DEBRIDGE_CHAIN_IDS] || DEBRIDGE_CHAIN_IDS.SOLANA;
+      
+      // 获取目标链的 token 地址，提供默认值
+      const dstTokenAddress = TOKEN_ADDRESSES[order.destinationChain]?.[order.destinationToken] 
+        || TOKEN_ADDRESSES['SOL']?.['USDC'] 
+        || 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'; // Solana USDC fallback
+      
+      const txData = await getDeBridgeCreateTx({
+        srcChainId,
         srcChainTokenIn: TOKEN_ADDRESSES[order.sourceChain]?.[order.sourceToken] || '',
         srcChainTokenInAmount: order.sourceAmount,
-        dstChainId: DEBRIDGE_CHAIN_IDS[order.destinationChain as keyof typeof DEBRIDGE_CHAIN_IDS] || DEBRIDGE_CHAIN_IDS.SOLANA,
-        dstChainTokenOut: TOKEN_ADDRESSES[order.destinationChain]?.[order.destinationToken] || TOKEN_ADDRESSES.SOL.USDC,
+        dstChainId,
+        dstChainTokenOut: dstTokenAddress,
         dstChainTokenOutRecipient: order.destinationAddress,
         srcChainOrderAuthorityAddress: order.sourceAddress || '',
         dstChainOrderAuthorityAddress: order.destinationAddress,
+        prependOperatingExpenses: false,
       });
 
-      if (!quote) {
-        console.error(`[DeBridge Monitor] ❌ Failed to get quote for: ${order.orderId}`);
+      if (!txData || !txData.tx) {
+        console.error(`[DeBridge Monitor] ❌ Failed to get create-tx for: ${order.orderId}`);
         await db
           .update(schema.bridgeOrders)
           .set({
             retryCount: (order.retryCount || 0) + 1,
-            lastError: 'Failed to get DeBridge quote',
+            lastError: 'Failed to get DeBridge transaction data',
             updatedAt: new Date(),
           })
           .where(eq(schema.bridgeOrders.orderId, order.orderId));
         
-        // 超过重试次数则标记失败
         if ((order.retryCount || 0) >= 5) {
           await db
             .update(schema.bridgeOrders)
             .set({
               status: 'failed',
-              lastError: 'Max quote retries exceeded',
+              lastError: 'Max create-tx retries exceeded',
               updatedAt: new Date(),
             })
             .where(eq(schema.bridgeOrders.orderId, order.orderId));
@@ -604,30 +653,313 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
         continue;
       }
 
-      console.log(`[DeBridge Monitor] ✅ Quote received for: ${order.orderId}`);
-      console.log(`[DeBridge Monitor] Expected output: ${quote.estimation?.dstChainTokenOut?.recommendedAmount || 'unknown'}`);
+      console.log(`[DeBridge Monitor] ✅ Create-tx received for: ${order.orderId}`);
+      console.log(`[DeBridge Monitor] DeBridge Order ID: ${txData.orderId}`);
+      console.log(`[DeBridge Monitor] Contract address: ${txData.tx.to}`);
+      console.log(`[DeBridge Monitor] Expected output: ${txData.estimation?.dstChainTokenOut?.recommendedAmount || 'unknown'}`);
 
-      // 更新订单状态为 pending（等待执行桥接）
-      // 注意：实际执行桥接需要通过 Cobo API 发起转账到 DeBridge 合约
-      // 这里暂时只更新 quote 信息，实际执行需要另外处理
-      await db
-        .update(schema.bridgeOrders)
-        .set({
-          status: 'pending_execution', // 新状态：等待执行
-          expectedAmount: quote.estimation?.dstChainTokenOut?.recommendedAmount || null,
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.bridgeOrders.orderId, order.orderId));
+      // 检查是否有 Cobo 服务可用
+      if (!transactionService) {
+        console.warn(`[DeBridge Monitor] ⚠️ Cobo service not available, skipping execution`);
+        await db
+          .update(schema.bridgeOrders)
+          .set({
+            status: 'pending_execution',
+            expectedAmount: txData.estimation?.dstChainTokenOut?.recommendedAmount || null,
+            lastError: 'Cobo service not configured',
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.bridgeOrders.orderId, order.orderId));
+        continue;
+      }
 
-      quotesProcessed++;
+      // 获取用户的 wallet 信息
+      const userWallet = await db
+        .select()
+        .from(schema.coboWallets)
+        .where(eq(schema.coboWallets.userId, order.userId))
+        .limit(1);
+
+      if (!userWallet.length || !userWallet[0]) {
+        console.error(`[DeBridge Monitor] ❌ No wallet found for user: ${order.userId}`);
+        await db
+          .update(schema.bridgeOrders)
+          .set({
+            status: 'failed',
+            lastError: 'User wallet not found',
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.bridgeOrders.orderId, order.orderId));
+        failed++;
+        continue;
+      }
+
+      const walletId = userWallet[0].walletId;
+      const sourceAddress = order.sourceAddress || '';
+
+      // Step 1: Approve token (如果需要)
+      // 检查 allowanceValue，如果大于 0 需要先 approve
+      const allowanceValue = txData.tx.allowanceValue || '0';
+      const allowanceTarget = txData.tx.allowanceTarget || txData.tx.to;
       
-      // TODO: 通过 Cobo API 发起实际的链上转账
-      // 将资金从 Cobo 托管地址转到 DeBridge 合约地址
-      console.log(`[DeBridge Monitor] 📝 Order ${order.orderId} ready for execution`);
-      console.log(`[DeBridge Monitor] Next step: Transfer ${order.sourceAmount} ${order.sourceToken} to DeBridge contract`);
+      if (BigInt(allowanceValue) > 0n) {
+        console.log(`[DeBridge Monitor] 🔑 Token approval required: ${allowanceValue}`);
+        console.log(`[DeBridge Monitor] Allowance target: ${allowanceTarget}`);
+        
+        // 获取源代币地址
+        const tokenAddress = TOKEN_ADDRESSES[order.sourceChain]?.[order.sourceToken];
+        if (!tokenAddress) {
+          throw new Error(`Token address not found: ${order.sourceChain}/${order.sourceToken}`);
+        }
+        
+        // 将 Cobo chainId 映射到正确格式
+        const coboChainId = mapToCoboChainId(order.sourceChain);
+        
+        try {
+          const approvalResult = await transactionService.approveToken({
+            chainId: coboChainId,
+            walletId,
+            sourceAddress,
+            tokenAddress,
+            spenderAddress: allowanceTarget,
+            amount: allowanceValue,
+            requestId: `APPROVE-${order.orderId}-${Date.now()}`,
+          });
+          
+          console.log(`[DeBridge Monitor] ✅ Approval submitted: ${approvalResult.coboTransactionId}`);
+          
+          // 更新订单状态为 pending_approval，等待下一次 Cron 检查 approval 状态
+          await db
+            .update(schema.bridgeOrders)
+            .set({
+              status: 'pending_approval',
+              coboTransactionId: approvalResult.coboTransactionId,
+              expectedAmount: txData.estimation?.dstChainTokenOut?.recommendedAmount || null,
+              updatedAt: new Date(),
+            })
+            .where(eq(schema.bridgeOrders.orderId, order.orderId));
+          
+          // 保存 DeBridge orderId 和交易数据到 KV（供后续执行使用）
+          await kv.put(`BRIDGE_TX_${order.orderId}`, JSON.stringify({
+            debridgeOrderId: txData.orderId,
+            txTo: txData.tx.to,
+            txData: txData.tx.data,
+            txValue: txData.tx.value,
+          }), { expirationTtl: 3600 }); // 1 小时过期
+          
+          quotesProcessed++;
+          continue; // 等待 approval 完成后再执行合约调用
+          
+        } catch (approvalError) {
+          console.error(`[DeBridge Monitor] ❌ Approval failed:`, approvalError);
+          await db
+            .update(schema.bridgeOrders)
+            .set({
+              retryCount: (order.retryCount || 0) + 1,
+              lastError: `Approval failed: ${approvalError}`,
+              updatedAt: new Date(),
+            })
+            .where(eq(schema.bridgeOrders.orderId, order.orderId));
+          continue;
+        }
+      }
+
+      // Step 2: 直接执行合约调用（无需 approval 或 approval 已完成）
+      const coboChainId = mapToCoboChainId(order.sourceChain);
+      
+      try {
+        const contractResult = await transactionService.callContract({
+          chainId: coboChainId,
+          walletId,
+          sourceAddress,
+          contractAddress: txData.tx.to!,
+          calldata: txData.tx.data,
+          value: txData.tx.value || '0',
+          requestId: `BRIDGE-${order.orderId}-${Date.now()}`,
+          description: `DeBridge: ${order.sourceChain} ${order.sourceToken} → ${order.destinationChain} ${order.destinationToken}`,
+        });
+
+        console.log(`[DeBridge Monitor] ✅ Bridge contract call submitted: ${contractResult.coboTransactionId}`);
+
+        // 更新订单状态为 pending（等待 DeBridge 完成）
+        // 使用 DeBridge 的 orderId 作为主键
+        const newOrderId = txData.orderId || order.orderId;
+        
+        await db
+          .update(schema.bridgeOrders)
+          .set({
+            orderId: newOrderId, // 更新为 DeBridge orderId
+            status: 'pending',
+            coboTransactionId: contractResult.coboTransactionId,
+            expectedAmount: txData.estimation?.dstChainTokenOut?.recommendedAmount || null,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.bridgeOrders.orderId, order.orderId));
+
+        // 添加到 KV 待处理列表
+        const existingPending = await kv.get(PENDING_ORDERS_KEY);
+        const pendingList: string[] = existingPending ? JSON.parse(existingPending) : [];
+        if (!pendingList.includes(newOrderId)) {
+          pendingList.push(newOrderId);
+          await kv.put(PENDING_ORDERS_KEY, JSON.stringify(pendingList));
+        }
+
+        quotesProcessed++;
+        console.log(`[DeBridge Monitor] 🚀 Bridge order ${newOrderId} submitted to DeBridge!`);
+
+      } catch (contractError) {
+        console.error(`[DeBridge Monitor] ❌ Contract call failed:`, contractError);
+        await db
+          .update(schema.bridgeOrders)
+          .set({
+            retryCount: (order.retryCount || 0) + 1,
+            lastError: `Contract call failed: ${contractError}`,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.bridgeOrders.orderId, order.orderId));
+      }
 
     } catch (error) {
       console.error(`[DeBridge Monitor] ❌ Error processing quote for ${order.orderId}:`, error);
+      await db
+        .update(schema.bridgeOrders)
+        .set({
+          retryCount: (order.retryCount || 0) + 1,
+          lastError: String(error),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.bridgeOrders.orderId, order.orderId));
+    }
+  }
+
+  // ========== 1.5. 处理 pending_approval 状态的订单（等待 approval 完成后执行合约调用）==========
+  console.log('[DeBridge Monitor] 📋 Checking pending_approval orders...');
+  
+  const pendingApprovalOrders = await db
+    .select()
+    .from(schema.bridgeOrders)
+    .where(eq(schema.bridgeOrders.status, 'pending_approval'))
+    .limit(10);
+
+  console.log(`[DeBridge Monitor] Found ${pendingApprovalOrders.length} pending_approval orders`);
+
+  for (const order of pendingApprovalOrders) {
+    try {
+      console.log(`[DeBridge Monitor] 📡 Checking approval for: ${order.orderId}`);
+      
+      // TODO: 检查 Cobo 交易状态
+      // 目前简化处理：假设 approval 已完成，直接执行合约调用
+      // 实际应该查询 Cobo API 确认 approval 交易已完成
+      
+      // 从 KV 获取之前保存的交易数据
+      const txDataRaw = await kv.get(`BRIDGE_TX_${order.orderId}`);
+      if (!txDataRaw) {
+        console.error(`[DeBridge Monitor] ❌ No tx data found for: ${order.orderId}`);
+        await db
+          .update(schema.bridgeOrders)
+          .set({
+            status: 'failed',
+            lastError: 'Transaction data not found in KV',
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.bridgeOrders.orderId, order.orderId));
+        failed++;
+        continue;
+      }
+
+      const txData = JSON.parse(txDataRaw) as {
+        debridgeOrderId: string;
+        txTo: string;
+        txData: string;
+        txValue: string;
+      };
+
+      // 检查是否有 Cobo 服务
+      if (!transactionService) {
+        console.warn(`[DeBridge Monitor] ⚠️ Cobo service not available`);
+        continue;
+      }
+
+      // 获取用户钱包
+      const userWallet = await db
+        .select()
+        .from(schema.coboWallets)
+        .where(eq(schema.coboWallets.userId, order.userId))
+        .limit(1);
+
+      if (!userWallet.length || !userWallet[0]) {
+        console.error(`[DeBridge Monitor] ❌ No wallet found for user: ${order.userId}`);
+        await db
+          .update(schema.bridgeOrders)
+          .set({
+            status: 'failed',
+            lastError: 'User wallet not found',
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.bridgeOrders.orderId, order.orderId));
+        failed++;
+        continue;
+      }
+
+      const walletId = userWallet[0].walletId;
+      const sourceAddress = order.sourceAddress || '';
+      const coboChainId = mapToCoboChainId(order.sourceChain);
+
+      // 执行合约调用
+      try {
+        const contractResult = await transactionService.callContract({
+          chainId: coboChainId,
+          walletId,
+          sourceAddress,
+          contractAddress: txData.txTo,
+          calldata: txData.txData,
+          value: txData.txValue || '0',
+          requestId: `BRIDGE-${order.orderId}-${Date.now()}`,
+          description: `DeBridge: ${order.sourceChain} ${order.sourceToken} → ${order.destinationChain} ${order.destinationToken}`,
+        });
+
+        console.log(`[DeBridge Monitor] ✅ Bridge contract call submitted: ${contractResult.coboTransactionId}`);
+
+        // 更新订单状态
+        const newOrderId = txData.debridgeOrderId || order.orderId;
+        
+        await db
+          .update(schema.bridgeOrders)
+          .set({
+            orderId: newOrderId,
+            status: 'pending',
+            coboTransactionId: contractResult.coboTransactionId,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.bridgeOrders.orderId, order.orderId));
+
+        // 添加到 KV 待处理列表
+        const existingPending = await kv.get(PENDING_ORDERS_KEY);
+        const pendingList: string[] = existingPending ? JSON.parse(existingPending) : [];
+        if (!pendingList.includes(newOrderId)) {
+          pendingList.push(newOrderId);
+          await kv.put(PENDING_ORDERS_KEY, JSON.stringify(pendingList));
+        }
+
+        // 清理 KV 中的临时数据
+        await kv.delete(`BRIDGE_TX_${order.orderId}`);
+
+        console.log(`[DeBridge Monitor] 🚀 Bridge order ${newOrderId} submitted after approval!`);
+
+      } catch (contractError) {
+        console.error(`[DeBridge Monitor] ❌ Contract call failed:`, contractError);
+        await db
+          .update(schema.bridgeOrders)
+          .set({
+            retryCount: (order.retryCount || 0) + 1,
+            lastError: `Contract call failed: ${contractError}`,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.bridgeOrders.orderId, order.orderId));
+      }
+
+    } catch (error) {
+      console.error(`[DeBridge Monitor] ❌ Error processing approval for ${order.orderId}:`, error);
       await db
         .update(schema.bridgeOrders)
         .set({

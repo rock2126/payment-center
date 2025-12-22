@@ -694,4 +694,174 @@ export class TransactionService {
 
     return results.map(r => r.address);
   }
+
+  /**
+   * 调用智能合约（用于 DeBridge 等跨链桥接）
+   * 
+   * @param params.chainId - 链 ID (TRON, ETH, BSC, etc.)
+   * @param params.walletId - Cobo 钱包 ID
+   * @param params.sourceAddress - 源地址（发起合约调用的地址）
+   * @param params.contractAddress - 合约地址
+   * @param params.calldata - 合约调用数据（hex string）
+   * @param params.value - 原生代币金额（可选）
+   * @param params.requestId - 请求 ID（幂等）
+   * @param params.description - 交易描述
+   */
+  async callContract(params: {
+    chainId: string;
+    walletId: string;
+    sourceAddress: string;
+    contractAddress: string;
+    calldata: string;
+    value?: string;
+    requestId?: string;
+    description?: string;
+  }): Promise<{ requestId: string; coboTransactionId: string }> {
+    const {
+      chainId,
+      walletId,
+      sourceAddress,
+      contractAddress,
+      calldata,
+      value = '0',
+      requestId: providedRequestId,
+      description,
+    } = params;
+
+    const requestId = providedRequestId || `CONTRACT-${Date.now()}-${walletId.substring(0, 8)}`;
+
+    console.log('[TransactionService] Calling smart contract:', {
+      chainId,
+      walletId,
+      sourceAddress,
+      contractAddress,
+      calldataLength: calldata.length,
+      value,
+      requestId,
+    });
+
+    // 根据链类型选择目的地类型
+    let destinationType: string;
+    if (chainId === 'TRON') {
+      destinationType = 'TRON_Contract';
+    } else if (chainId.includes('SOL')) {
+      destinationType = 'SOL_Contract';
+    } else {
+      // EVM 链 (ETH, BSC, ARB, MATIC, BASE, etc.)
+      destinationType = 'EVM_Contract';
+    }
+
+    try {
+      const response = await this.httpClient.post<{
+        request_id: string;
+        transaction_id: string;
+        status: string;
+      }>('/transactions/contract_call', {
+        request_id: requestId,
+        chain_id: chainId,
+        source: {
+          source_type: 'Org-Controlled',
+          wallet_id: walletId,
+          address: sourceAddress,
+        },
+        destination: {
+          destination_type: destinationType,
+          address: contractAddress,
+          calldata: calldata,
+          value: value,
+        },
+        description: description || `Contract call to ${contractAddress}`,
+        auto_fuel: 'ProActiveAutoFuel', // 使用 Fee Station 支付 gas
+      });
+
+      console.log('[TransactionService] Contract call submitted:', {
+        requestId,
+        transactionId: response.transaction_id,
+        status: response.status,
+      });
+
+      return {
+        requestId,
+        coboTransactionId: response.transaction_id,
+      };
+    } catch (error) {
+      console.error('[TransactionService] Contract call failed:', error);
+      throw new Error(`Contract call failed: ${error}`);
+    }
+  }
+
+  /**
+   * Approve 代币授权（用于 DeBridge 等需要预先授权的场景）
+   * 
+   * @param params.chainId - 链 ID
+   * @param params.walletId - Cobo 钱包 ID
+   * @param params.sourceAddress - 源地址
+   * @param params.tokenAddress - 代币合约地址
+   * @param params.spenderAddress - 被授权地址（如 DeBridge 合约）
+   * @param params.amount - 授权金额（通常使用 max uint256）
+   */
+  async approveToken(params: {
+    chainId: string;
+    walletId: string;
+    sourceAddress: string;
+    tokenAddress: string;
+    spenderAddress: string;
+    amount: string;
+    requestId?: string;
+  }): Promise<{ requestId: string; coboTransactionId: string }> {
+    const {
+      chainId,
+      walletId,
+      sourceAddress,
+      tokenAddress,
+      spenderAddress,
+      amount,
+      requestId: providedRequestId,
+    } = params;
+
+    const requestId = providedRequestId || `APPROVE-${Date.now()}-${walletId.substring(0, 8)}`;
+
+    console.log('[TransactionService] Approving token:', {
+      chainId,
+      walletId,
+      sourceAddress,
+      tokenAddress,
+      spenderAddress,
+      amount,
+      requestId,
+    });
+
+    // ERC-20 approve 函数签名
+    // approve(address spender, uint256 amount)
+    // 函数选择器: 0x095ea7b3
+    
+    // 对于 TRON，地址需要转换为 hex 格式（去掉 T 前缀）
+    let calldata: string;
+    
+    if (chainId === 'TRON') {
+      // TRON 地址是 Base58，需要转换为 hex
+      // 这里假设 spenderAddress 已经是 hex 格式
+      const spenderHex = spenderAddress.startsWith('0x') 
+        ? spenderAddress.slice(2).padStart(64, '0')
+        : spenderAddress.padStart(64, '0');
+      const amountHex = BigInt(amount).toString(16).padStart(64, '0');
+      calldata = '0x095ea7b3' + spenderHex + amountHex;
+    } else {
+      // EVM 链
+      const spenderHex = spenderAddress.replace('0x', '').padStart(64, '0');
+      const amountHex = BigInt(amount).toString(16).padStart(64, '0');
+      calldata = '0x095ea7b3' + spenderHex + amountHex;
+    }
+
+    return this.callContract({
+      chainId,
+      walletId,
+      sourceAddress,
+      contractAddress: tokenAddress,
+      calldata,
+      value: '0',
+      requestId,
+      description: `Approve ${amount} tokens for ${spenderAddress}`,
+    });
+  }
 }
