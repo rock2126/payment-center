@@ -1148,14 +1148,41 @@ export class CoboApiHandler {
             return;
           }
           
+          // Token decimals 映射（各链上的 USDT/USDC 小数位不同！）
+          // BSC USDT/USDC = 18 decimals
+          // ETH/TRON/SOL USDT = 6 decimals
+          // SOL USDC = 6 decimals
+          const getTokenDecimals = (chain: string, token: string): number => {
+            if (chain === 'BSC' || chain === 'BSC_BNB') {
+              return 18; // BSC 上的 USDT/USDC 都是 18 位小数
+            }
+            if (token === 'USDT' || token === 'USDC') {
+              return 6; // ETH/TRON/SOL 上的 USDT/USDC 是 6 位小数
+            }
+            return 18; // 原生代币通常是 18 位
+          };
+          
           // 将 Cobo 返回的人类可读金额转换为最小单位
-          const decimals = (baseToken === 'USDT' || baseToken === 'USDC') ? 6 : 18;
+          const decimals = getTokenDecimals(chainName, baseToken);
           const amountInMinUnits = Math.floor(parseFloat(depositAmount) * Math.pow(10, decimals)).toString();
           
-          console.log(`[Auto-Consolidation] Amount conversion: ${depositAmount} → ${amountInMinUnits} (${decimals} decimals)`);
+          console.log(`[Auto-Consolidation] Amount conversion: ${depositAmount} → ${amountInMinUnits} (${chainName} ${baseToken} = ${decimals} decimals)`);
           
           // 生成订单 ID
           const orderId = `BRIDGE-${Date.now()}-${userId?.substring(0, 8) || 'unknown'}`;
+          
+          // 两跳桥接时：第一跳目标是 BSC，目标地址是 BSC 地址
+          // 单跳桥接时：直接到 SOL，目标地址是 Solana 地址
+          const firstHopDestChain = requiresTwoHop ? 'BSC' : 'SOL';
+          const firstHopDestToken = requiresTwoHop ? baseToken : 'USDC'; // 第一跳保持同 token
+          const firstHopDestAddress = requiresTwoHop ? bscAddress! : solanaAddress;
+          
+          console.log(`[Auto-Consolidation] Bridge routing:`, {
+            requiresTwoHop,
+            firstHop: `${chainName} → ${firstHopDestChain}`,
+            firstHopDestAddress,
+            finalDestination: requiresTwoHop ? `BSC → SOL (${solanaAddress})` : 'direct',
+          });
           
           // 保存桥接请求到数据库（状态为 pending_quote，等 Cron 获取 quote）
           await this.db.insert(schema.bridgeOrders).values({
@@ -1165,14 +1192,15 @@ export class CoboApiHandler {
             sourceToken: baseToken,
             sourceAmount: amountInMinUnits,
             sourceAddress: depositAddress,
-            destinationChain: 'SOL',
-            destinationToken: 'USDC',
-            destinationAddress: solanaAddress,
+            destinationChain: firstHopDestChain, // 两跳时第一跳目标是 BSC
+            destinationToken: firstHopDestToken,
+            destinationAddress: firstHopDestAddress, // 两跳时使用 BSC 地址
             expectedAmount: null, // Cron 获取 quote 后填充
             type: 'consolidation',
             status: 'pending_quote', // 新状态：等待获取 quote
             isTwoHop: requiresTwoHop,
             firstHopOrderId: null,
+            secondHopOrderId: requiresTwoHop ? solanaAddress : null, // 存储最终 Solana 地址
             currentHop: 1,
             coboDepositId: depositId || null,
             coboTransactionId: transactionId || null,
