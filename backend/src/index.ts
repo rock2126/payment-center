@@ -272,7 +272,7 @@ export default {
 				console.log("🔍 Checking DeBridge bridge orders...");
 				try {
 					const bridgeResult = await checkPendingBridgeOrders(env);
-					console.log(`✅ DeBridge bridge: ${bridgeResult.fulfilled} fulfilled, ${bridgeResult.failed} failed, ${bridgeResult.stillPending} still pending`);
+					console.log(`✅ DeBridge bridge: ${bridgeResult.quotesProcessed} quotes, ${bridgeResult.fulfilled} fulfilled, ${bridgeResult.failed} failed, ${bridgeResult.stillPending} still pending`);
 				} catch (error) {
 					console.error("❌ DeBridge bridge check failed:", error);
 				}

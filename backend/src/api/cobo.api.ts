@@ -14,6 +14,7 @@ export class CoboApiHandler {
   private walletService: WalletService;
   private transactionService: TransactionService;
   private db: ReturnType<typeof drizzle>;
+  private _executionCtx?: ExecutionContext; // 用于 waitUntil 后台任务
 
   constructor(d1: D1Database, env: {
     COBO_API_KEY?: string;
@@ -536,8 +537,11 @@ export class CoboApiHandler {
   /**
    * POST /api/v1/webhooks/cobo
    * Cobo Webhook 回调处理
+   * 
+   * @param request - HTTP 请求
+   * @param ctx - ExecutionContext，用于 waitUntil 后台任务
    */
-  async handleWebhook(request: Request): Promise<Response> {
+  async handleWebhook(request: Request, ctx?: ExecutionContext): Promise<Response> {
     try {
       // 1. 获取签名相关 headers（注意：header 名称是小写！）
       const timestamp = request.headers.get('biz-timestamp');
@@ -577,6 +581,9 @@ export class CoboApiHandler {
         event_type, 
         dataKeys: data ? Object.keys(data) : [] 
       }));
+
+      // 保存 ctx 供后台任务使用
+      this._executionCtx = ctx;
 
       // 5. 根据事件类型处理
       switch (event_type) {
@@ -921,7 +928,7 @@ export class CoboApiHandler {
         walletId: wallet_id // 传递 wallet_id 用于查询用户
       });
 
-      // 🔥 自动归集到 Solana USDC - 异步处理，不阻塞 webhook 响应
+      // 🔥 自动归集到 Solana USDC - 使用 waitUntil 后台执行
       const depositChainId = chain_id || token_id?.split('_')[0];
       const isAlreadyTargetToken = token_id === 'SOL_USDC';
       
@@ -930,17 +937,32 @@ export class CoboApiHandler {
         return;
       }
       
-      // 启动异步归集任务，不等待完成
+      // 使用 waitUntil 在后台执行归集任务（不阻塞 webhook 响应）
       console.log(`[Auto-Consolidation] Scheduling: ${depositAmount} ${token_id}`);
-      this.performAutoConsolidation({
+      
+      const consolidationTask = this.performAutoConsolidation({
         wallet_id,
         depositAddress,
         depositAmount,
         token_id,
-        depositChainId
+        depositChainId,
+        depositId: transaction_id,
+        transactionId: transaction_id,
+      }).then(() => {
+        console.log(`[Auto-Consolidation] ✅ Completed successfully`);
       }).catch(error => {
-        console.error(`[Auto-Consolidation] Background task error:`, error);
+        console.error(`[Auto-Consolidation] ❌ Error:`, error);
       });
+      
+      // 如果有 ExecutionContext，使用 waitUntil 确保任务完成
+      if (this._executionCtx) {
+        this._executionCtx.waitUntil(consolidationTask);
+        console.log(`[Auto-Consolidation] Task scheduled with waitUntil`);
+      } else {
+        // 没有 ctx 时同步等待（fallback）
+        console.log(`[Auto-Consolidation] No ctx, waiting synchronously`);
+        await consolidationTask;
+      }
     }
   }
 
@@ -1075,13 +1097,12 @@ export class CoboApiHandler {
         console.log(`[Auto-Consolidation] ✅ Solana transfer initiated:`, transferResponse);
         
       } else {
-        // ======== 非 Solana 链充值：使用 DeBridge 跨链桥接 ========
-        console.log(`[Auto-Consolidation] Non-Solana deposit - initiating DeBridge bridge`);
+        // ======== 非 Solana 链充值：记录待桥接请求，由 Cron 处理 ========
+        console.log(`[Auto-Consolidation] Non-Solana deposit - saving bridge request for Cron`);
         console.log(`[Auto-Consolidation] Source: ${chainName} ${baseToken}, Amount: ${depositAmount}`);
         console.log(`[Auto-Consolidation] Destination: Solana USDC ${solanaAddress}`);
         
         // 检查最小桥接金额（$10 USD）
-        // 注意：Cobo webhook 返回的 amount 是人类可读格式（如 "20"），需要转换为最小单位
         const MIN_BRIDGE_AMOUNT_USD = 10; // $10 USD
         const amountFloat = parseFloat(depositAmount);
         
@@ -1114,14 +1135,9 @@ export class CoboApiHandler {
           return;
         }
         
-        // 调用 DeBridge bridge 路由创建桥接订单
-        // 注意：这里我们直接调用 debridgeService 而不是发起 HTTP 请求
+        // 只记录桥接请求，不获取 quote（quote 有时效性，在 Cron 里获取）
         try {
-          const {
-            createConsolidationBridgeOrder,
-            parseTokenId,
-            needsTwoHopBridge,
-          } = await import('../services/debridgeService');
+          const { needsTwoHopBridge } = await import('../services/debridgeService');
           
           // 检查是否需要两跳桥接（TRON → BSC → SOL）
           const requiresTwoHop = needsTwoHopBridge(chainName, 'SOL');
@@ -1133,51 +1149,30 @@ export class CoboApiHandler {
           }
           
           // 将 Cobo 返回的人类可读金额转换为最小单位
-          // USDT/USDC 精度为 6 位小数
           const decimals = (baseToken === 'USDT' || baseToken === 'USDC') ? 6 : 18;
           const amountInMinUnits = Math.floor(parseFloat(depositAmount) * Math.pow(10, decimals)).toString();
           
           console.log(`[Auto-Consolidation] Amount conversion: ${depositAmount} → ${amountInMinUnits} (${decimals} decimals)`);
           
-          const { quote, order } = await createConsolidationBridgeOrder({
-            userId: userId!,
-            sourceChain: chainName,
-            sourceToken: baseToken,
-            sourceAmount: amountInMinUnits, // 使用最小单位
-            sourceAddress: depositAddress,
-            destinationAddress: solanaAddress,
-            intermediateAddress: bscAddress, // 用户的 BSC 地址（两跳中转）
-            coboDepositId: depositId,
-            coboTransactionId: transactionId,
-          });
+          // 生成订单 ID
+          const orderId = `BRIDGE-${Date.now()}-${userId?.substring(0, 8) || 'unknown'}`;
           
-          if (!quote) {
-            console.warn(`[Auto-Consolidation] ⚠️ Failed to get bridge quote:`, order.lastError);
-            return;
-          }
-          
-          console.log(`[Auto-Consolidation] ✅ Bridge order created:`, {
-            orderId: order.orderId,
-            expectedAmount: order.expectedAmount,
-            requiresTwoHop,
-          });
-          
-          // 保存桥接订单到数据库
+          // 保存桥接请求到数据库（状态为 pending_quote，等 Cron 获取 quote）
           await this.db.insert(schema.bridgeOrders).values({
-            orderId: order.orderId,
+            orderId: orderId,
             userId: userId!,
             sourceChain: chainName,
             sourceToken: baseToken,
-            sourceAmount: amountInMinUnits, // 使用最小单位
+            sourceAmount: amountInMinUnits,
             sourceAddress: depositAddress,
-            destinationChain: order.destinationChain,
-            destinationToken: order.destinationToken,
+            destinationChain: 'SOL',
+            destinationToken: 'USDC',
             destinationAddress: solanaAddress,
-            expectedAmount: order.expectedAmount,
+            expectedAmount: null, // Cron 获取 quote 后填充
             type: 'consolidation',
-            status: 'pending',
+            status: 'pending_quote', // 新状态：等待获取 quote
             isTwoHop: requiresTwoHop,
-            firstHopOrderId: requiresTwoHop ? order.orderId : null,
+            firstHopOrderId: null,
             currentHop: 1,
             coboDepositId: depositId || null,
             coboTransactionId: transactionId || null,
@@ -1186,40 +1181,19 @@ export class CoboApiHandler {
             updatedAt: new Date(),
           }).onConflictDoNothing();
           
-          // 记录到 transaction_logs 表
-          await this.db.insert(schema.transactionLogs).values({
-            transactionId: order.orderId,
-            eventType: 'debridge_consolidation',
-            eventId: depositId || null,
-            payload: JSON.stringify({
-              type: 'debridge_consolidation',
-              status: 'pending',
-              userId,
-              orderId: order.orderId,
-              sourceChain: chainName,
-              sourceToken: baseToken,
-              sourceAmount: depositAmount,
-              destinationChain: order.destinationChain,
-              destinationToken: order.destinationToken,
-              destinationAddress: solanaAddress,
-              expectedAmount: order.expectedAmount,
-              requiresTwoHop,
-              txData: quote.tx, // 保存交易数据，用于后续发起链上交易
-            }),
-            processed: false,
-            createdAt: new Date()
-          }).onConflictDoNothing();
+          console.log(`[Auto-Consolidation] ✅ Bridge request saved:`, {
+            orderId,
+            sourceChain: chainName,
+            sourceToken: baseToken,
+            amount: depositAmount,
+            requiresTwoHop,
+            intermediateAddress: bscAddress,
+          });
           
-          console.log(`[Auto-Consolidation] ✅ DeBridge bridge order saved, waiting for Cron to process`);
-          
-          // TODO: 实际发起链上交易
-          // 这需要通过 Cobo 的 API 发起代币转账到 DeBridge 合约
-          // 或者使用 Privy 嵌入式钱包发起交易
-          // 由于 Cobo MPC 钱包的交易需要额外的审批流程，这里先记录订单
-          // 实际的交易发起可以在管理后台手动触发，或者配置自动审批规则
+          console.log(`[Auto-Consolidation] ✅ Waiting for Cron to get quote and execute bridge`);
           
         } catch (bridgeError) {
-          console.error(`[Auto-Consolidation] ❌ DeBridge bridge error:`, bridgeError);
+          console.error(`[Auto-Consolidation] ❌ Error saving bridge request:`, bridgeError);
           
           // 记录错误
           await this.db.insert(schema.transactionLogs).values({

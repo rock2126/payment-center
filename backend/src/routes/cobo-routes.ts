@@ -200,7 +200,8 @@ export function createCoboRoutes() {
     }
 
     const handler = new CoboApiHandler(d1, c.env);
-    return handler.handleWebhook(c.req.raw);
+    // 传递 ExecutionContext 以支持 waitUntil 后台任务
+    return handler.handleWebhook(c.req.raw, c.executionCtx);
   });
 
   // POST /api/v1/callbacks/cobo - Cobo 直接交易回调 (Deposit/Withdrawal 格式)

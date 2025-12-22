@@ -525,12 +525,17 @@ app.get('/orders', async (c: Context) => {
 /**
  * 检查所有待处理的桥接订单
  * 由 Cloudflare Cron Trigger 定时调用
+ * 
+ * 处理两种状态：
+ * 1. pending_quote - 需要获取 DeBridge quote 并执行桥接
+ * 2. pending - 已经提交到 DeBridge，等待完成
  */
 export async function checkPendingBridgeOrders(env: Env): Promise<{
   checked: number;
   fulfilled: number;
   failed: number;
   stillPending: number;
+  quotesProcessed: number;
 }> {
   console.log('[DeBridge Monitor] 🔍 Starting bridge order check...');
 
@@ -541,20 +546,110 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
     throw new Error('KV namespace not available');
   }
 
-  // 获取待处理订单列表
-  const pendingOrdersRaw = await kv.get(PENDING_ORDERS_KEY);
-  
-  if (!pendingOrdersRaw) {
-    console.log('[DeBridge Monitor] No pending orders found');
-    return { checked: 0, fulfilled: 0, failed: 0, stillPending: 0 };
-  }
-
-  const pendingOrderIds: string[] = JSON.parse(pendingOrdersRaw);
-  console.log(`[DeBridge Monitor] Found ${pendingOrderIds.length} pending orders`);
-
   let checked = 0;
   let fulfilled = 0;
   let failed = 0;
+  let quotesProcessed = 0;
+
+  // ========== 1. 处理 pending_quote 状态的订单（获取 quote 并执行桥接）==========
+  console.log('[DeBridge Monitor] 📋 Checking pending_quote orders...');
+  
+  const pendingQuoteOrders = await db
+    .select()
+    .from(schema.bridgeOrders)
+    .where(eq(schema.bridgeOrders.status, 'pending_quote'))
+    .limit(10); // 每次最多处理 10 个
+
+  console.log(`[DeBridge Monitor] Found ${pendingQuoteOrders.length} pending_quote orders`);
+
+  for (const order of pendingQuoteOrders) {
+    try {
+      console.log(`[DeBridge Monitor] 📡 Processing quote for: ${order.orderId}`);
+      
+      // 获取 DeBridge quote
+      const quote = await getDeBridgeQuote({
+        srcChainId: DEBRIDGE_CHAIN_IDS[order.sourceChain as keyof typeof DEBRIDGE_CHAIN_IDS] || 0,
+        srcChainTokenIn: TOKEN_ADDRESSES[order.sourceChain]?.[order.sourceToken] || '',
+        srcChainTokenInAmount: order.sourceAmount,
+        dstChainId: DEBRIDGE_CHAIN_IDS[order.destinationChain as keyof typeof DEBRIDGE_CHAIN_IDS] || DEBRIDGE_CHAIN_IDS.SOLANA,
+        dstChainTokenOut: TOKEN_ADDRESSES[order.destinationChain]?.[order.destinationToken] || TOKEN_ADDRESSES.SOL.USDC,
+        dstChainTokenOutRecipient: order.destinationAddress,
+        srcChainOrderAuthorityAddress: order.sourceAddress || '',
+        dstChainOrderAuthorityAddress: order.destinationAddress,
+      });
+
+      if (!quote) {
+        console.error(`[DeBridge Monitor] ❌ Failed to get quote for: ${order.orderId}`);
+        await db
+          .update(schema.bridgeOrders)
+          .set({
+            retryCount: (order.retryCount || 0) + 1,
+            lastError: 'Failed to get DeBridge quote',
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.bridgeOrders.orderId, order.orderId));
+        
+        // 超过重试次数则标记失败
+        if ((order.retryCount || 0) >= 5) {
+          await db
+            .update(schema.bridgeOrders)
+            .set({
+              status: 'failed',
+              lastError: 'Max quote retries exceeded',
+              updatedAt: new Date(),
+            })
+            .where(eq(schema.bridgeOrders.orderId, order.orderId));
+          failed++;
+        }
+        continue;
+      }
+
+      console.log(`[DeBridge Monitor] ✅ Quote received for: ${order.orderId}`);
+      console.log(`[DeBridge Monitor] Expected output: ${quote.estimation?.dstChainTokenOut?.recommendedAmount || 'unknown'}`);
+
+      // 更新订单状态为 pending（等待执行桥接）
+      // 注意：实际执行桥接需要通过 Cobo API 发起转账到 DeBridge 合约
+      // 这里暂时只更新 quote 信息，实际执行需要另外处理
+      await db
+        .update(schema.bridgeOrders)
+        .set({
+          status: 'pending_execution', // 新状态：等待执行
+          expectedAmount: quote.estimation?.dstChainTokenOut?.recommendedAmount || null,
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.bridgeOrders.orderId, order.orderId));
+
+      quotesProcessed++;
+      
+      // TODO: 通过 Cobo API 发起实际的链上转账
+      // 将资金从 Cobo 托管地址转到 DeBridge 合约地址
+      console.log(`[DeBridge Monitor] 📝 Order ${order.orderId} ready for execution`);
+      console.log(`[DeBridge Monitor] Next step: Transfer ${order.sourceAmount} ${order.sourceToken} to DeBridge contract`);
+
+    } catch (error) {
+      console.error(`[DeBridge Monitor] ❌ Error processing quote for ${order.orderId}:`, error);
+      await db
+        .update(schema.bridgeOrders)
+        .set({
+          retryCount: (order.retryCount || 0) + 1,
+          lastError: String(error),
+          updatedAt: new Date(),
+        })
+        .where(eq(schema.bridgeOrders.orderId, order.orderId));
+    }
+  }
+
+  // ========== 2. 处理已经提交到 DeBridge 的 pending 订单 ==========
+  // 获取待处理订单列表（从 KV）
+  const pendingOrdersRaw = await kv.get(PENDING_ORDERS_KEY);
+  
+  if (!pendingOrdersRaw) {
+    console.log('[DeBridge Monitor] No pending orders found in KV');
+    return { checked, fulfilled, failed, stillPending: 0, quotesProcessed };
+  }
+
+  const pendingOrderIds: string[] = JSON.parse(pendingOrdersRaw);
+  console.log(`[DeBridge Monitor] Found ${pendingOrderIds.length} pending orders in KV`);
 
   for (const orderId of pendingOrderIds) {
     try {
@@ -573,7 +668,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
       const localOrder = localOrders[0];
       checked++;
 
-      // 跳过已完成或失败的订单
+      // 跳过非 pending 状态的订单
       if (localOrder.status !== 'pending') {
         console.log(`[DeBridge Monitor] Skip non-pending: ${orderId} (${localOrder.status})`);
         continue;
@@ -724,7 +819,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
     });
   }
 
-  const summary = { checked, fulfilled, failed, stillPending: stillPending.length };
+  const summary = { checked, fulfilled, failed, stillPending: stillPending.length, quotesProcessed };
   console.log('[DeBridge Monitor] 📊 Summary:', summary);
   return summary;
 }
