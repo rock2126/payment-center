@@ -716,6 +716,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
         srcChainOrderAuthorityAddress: order.sourceAddress || '',
         dstChainOrderAuthorityAddress: order.destinationAddress,
         prependOperatingExpenses: false,
+        srcSlippage: 10, // 10% 滑点容忍度，防止 strictlySwapAndCall 因价格波动 revert
       });
 
       if (!txData || !txData.tx) {
@@ -903,6 +904,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
         srcChainOrderAuthorityAddress: order.sourceAddress || '',
         dstChainOrderAuthorityAddress: order.destinationAddress,
         prependOperatingExpenses: false,
+        srcSlippage: 10, // 10% 滑点容忍度，防止 strictlySwapAndCall 因价格波动 revert
       });
       
       if (!createTxData?.tx?.to || !createTxData?.tx?.data) {
@@ -1083,7 +1085,58 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
       const debridgeStatus = await getDeBridgeOrderStatus(orderId);
 
       if (!debridgeStatus) {
-        // API 查询失败，增加重试次数
+        // DeBridge API 返回 null（Order not found）
+        // 这可能意味着链上交易失败了，订单从未被创建
+        // 检查 Cobo 交易状态来确认
+        console.log(`[DeBridge Monitor] ⚠️ Order not found in DeBridge, checking Cobo tx status...`);
+        
+        if (transactionService && localOrder.coboTransactionId) {
+          const coboTxStatus = await transactionService.getTransactionStatus(localOrder.coboTransactionId);
+          
+          if (coboTxStatus) {
+            console.log(`[DeBridge Monitor] Cobo tx status: ${coboTxStatus.status} (${coboTxStatus.subStatus || 'N/A'})`);
+            
+            // 如果 Cobo 交易失败（FailedOnChain），标记订单为 failed 并允许重试
+            if (coboTxStatus.status === 'Failed' || coboTxStatus.subStatus === 'FailedOnChain') {
+              console.error(`[DeBridge Monitor] ❌ Cobo tx failed on-chain: ${localOrder.coboTransactionId}`);
+              
+              // 重置订单到 pending_quote 状态，允许重新发起
+              await db
+                .update(schema.bridgeOrders)
+                .set({
+                  status: 'pending_quote', // 回到 quote 状态重新发起
+                  coboTransactionId: null,
+                  retryCount: 0, // 重置重试次数
+                  lastError: `Previous tx failed on-chain: ${coboTxStatus.failedReason || coboTxStatus.subStatus}`,
+                  updatedAt: new Date(),
+                })
+                .where(eq(schema.bridgeOrders.orderId, orderId));
+              
+              // 从 KV 待处理列表中移除
+              const updatedPending = pendingOrderIds.filter(id => id !== orderId);
+              await kv.put(PENDING_ORDERS_KEY, JSON.stringify(updatedPending));
+              
+              console.log(`[DeBridge Monitor] 🔄 Order ${orderId} reset to pending_quote for retry`);
+              continue;
+            }
+            
+            // 如果 Cobo 交易仍在进行中，继续等待
+            if (coboTxStatus.status === 'Submitted' || coboTxStatus.status === 'PendingScreening' || 
+                coboTxStatus.status === 'PendingAuthorization' || coboTxStatus.status === 'Broadcasting') {
+              console.log(`[DeBridge Monitor] ⏳ Cobo tx still processing: ${coboTxStatus.status}`);
+              await db
+                .update(schema.bridgeOrders)
+                .set({
+                  retryCount: (localOrder.retryCount || 0) + 1,
+                  updatedAt: new Date(),
+                })
+                .where(eq(schema.bridgeOrders.orderId, orderId));
+              continue;
+            }
+          }
+        }
+        
+        // 如果无法确定 Cobo 交易状态，增加重试次数
         await db
           .update(schema.bridgeOrders)
           .set({

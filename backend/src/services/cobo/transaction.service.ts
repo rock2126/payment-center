@@ -864,4 +864,47 @@ export class TransactionService {
       description: `Approve ${amount} tokens for ${spenderAddress}`,
     });
   }
+
+  /**
+   * 查询 Cobo 交易状态
+   * 
+   * @param transactionId - Cobo 交易 ID
+   * @returns 交易状态信息
+   */
+  async getTransactionStatus(transactionId: string): Promise<{
+    transactionId: string;
+    status: string;
+    subStatus?: string;
+    txHash?: string;
+    failedReason?: string;
+  } | null> {
+    try {
+      console.log('[TransactionService] Getting transaction status:', transactionId);
+      
+      const response = await this.httpClient.get<{
+        transaction_id: string;
+        status: string;
+        sub_status?: string;
+        transaction_hash?: string;
+        failed_reason?: string;
+      }>(`/transactions/${transactionId}`);
+      
+      console.log('[TransactionService] Transaction status:', {
+        transactionId: response.transaction_id,
+        status: response.status,
+        subStatus: response.sub_status,
+      });
+      
+      return {
+        transactionId: response.transaction_id,
+        status: response.status,
+        subStatus: response.sub_status,
+        txHash: response.transaction_hash,
+        failedReason: response.failed_reason,
+      };
+    } catch (error) {
+      console.error('[TransactionService] Failed to get transaction status:', error);
+      return null;
+    }
+  }
 }

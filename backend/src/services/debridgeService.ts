@@ -279,6 +279,10 @@ export async function getDeBridgeQuote(params: {
 
 /**
  * 获取 DeBridge 创建交易 (用于后端发起桥接)
+ * 
+ * @param srcSlippage - 源链 swap 滑点容忍度 (0-100)，默认 5%。
+ *                       这个参数影响 strictlySwapAndCall 中的 srcTokenExpectedAmountOut。
+ *                       如果实际 swap 输出低于预期超过此百分比，交易将 revert。
  */
 export async function getDeBridgeCreateTx(params: {
   srcChainId: number;
@@ -290,6 +294,7 @@ export async function getDeBridgeCreateTx(params: {
   srcChainOrderAuthorityAddress: string;
   dstChainOrderAuthorityAddress: string;
   prependOperatingExpenses?: boolean;
+  srcSlippage?: number; // 源链 swap 滑点容忍度，0-100，默认 5
 }): Promise<{
   tx: {
     to: string;
@@ -311,6 +316,7 @@ export async function getDeBridgeCreateTx(params: {
     srcChainOrderAuthorityAddress,
     dstChainOrderAuthorityAddress,
     prependOperatingExpenses = false,
+    srcSlippage = 5, // 默认 5% 滑点容忍度
   } = params;
 
   console.log('[DeBridge Service] Creating transaction:', {
@@ -331,6 +337,8 @@ export async function getDeBridgeCreateTx(params: {
   url.searchParams.append('srcChainOrderAuthorityAddress', srcChainOrderAuthorityAddress);
   url.searchParams.append('dstChainOrderAuthorityAddress', dstChainOrderAuthorityAddress);
   url.searchParams.append('prependOperatingExpenses', prependOperatingExpenses.toString());
+  // 添加滑点容忍度参数，防止 strictlySwapAndCall 因价格波动而 revert
+  url.searchParams.append('srcSlippage', srcSlippage.toString());
 
   const response = await fetch(url.toString(), {
     method: 'GET',
