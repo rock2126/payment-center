@@ -802,6 +802,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
             status: 'pending',
             coboTransactionId: contractResult.coboTransactionId,
             expectedAmount: txData.estimation?.dstChainTokenOut?.recommendedAmount || null,
+            retryCount: 0, // 重置重试次数，合约调用成功后重新开始计数
             updatedAt: new Date(),
           })
           .where(eq(schema.bridgeOrders.orderId, order.orderId));
@@ -947,6 +948,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
             orderId: newOrderId,
             status: 'pending',
             coboTransactionId: contractResult.coboTransactionId,
+            retryCount: 0, // 重置重试次数，合约调用成功后重新开始计数
             updatedAt: new Date(),
           })
           .where(eq(schema.bridgeOrders.orderId, order.orderId));
