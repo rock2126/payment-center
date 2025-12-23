@@ -879,33 +879,50 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
 
   for (const order of pendingApprovalOrders) {
     try {
-      console.log(`[DeBridge Monitor] 📡 Checking approval for: ${order.orderId}`);
+      console.log(`[DeBridge Monitor] 📡 Processing approval-completed order: ${order.orderId}`);
       
-      // TODO: 检查 Cobo 交易状态
+      // TODO: 检查 Cobo 交易状态确认 approval 已完成
       // 目前简化处理：假设 approval 已完成，直接执行合约调用
-      // 实际应该查询 Cobo API 确认 approval 交易已完成
       
-      // 从 KV 获取之前保存的交易数据
-      const txDataRaw = await kv.get(`BRIDGE_TX_${order.orderId}`);
-      if (!txDataRaw) {
-        console.error(`[DeBridge Monitor] ❌ No tx data found for: ${order.orderId}`);
+      // 重新获取 DeBridge 交易数据（而不是从 KV 读取）
+      const srcChainId = DEBRIDGE_CHAIN_IDS[order.sourceChain as keyof typeof DEBRIDGE_CHAIN_IDS] || 0;
+      const dstChainId = DEBRIDGE_CHAIN_IDS[order.destinationChain as keyof typeof DEBRIDGE_CHAIN_IDS] || DEBRIDGE_CHAIN_IDS.SOLANA;
+      const srcTokenAddress = TOKEN_ADDRESSES[order.sourceChain]?.[order.sourceToken] || '';
+      const dstTokenAddress = TOKEN_ADDRESSES[order.destinationChain]?.[order.destinationToken] 
+        || TOKEN_ADDRESSES['SOL']?.['USDC'] 
+        || 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v'; // Solana USDC fallback
+      
+      console.log(`[DeBridge Monitor] 📝 Getting create-tx for order ${order.orderId}...`);
+      const createTxData = await getDeBridgeCreateTx({
+        srcChainId,
+        srcChainTokenIn: srcTokenAddress,
+        srcChainTokenInAmount: order.sourceAmount,
+        dstChainId,
+        dstChainTokenOut: dstTokenAddress,
+        dstChainTokenOutRecipient: order.destinationAddress,
+        srcChainOrderAuthorityAddress: order.sourceAddress || '',
+        dstChainOrderAuthorityAddress: order.destinationAddress,
+        prependOperatingExpenses: false,
+      });
+      
+      if (!createTxData?.tx?.to || !createTxData?.tx?.data) {
+        console.error(`[DeBridge Monitor] ❌ Invalid tx data from DeBridge for: ${order.orderId}`);
         await db
           .update(schema.bridgeOrders)
           .set({
-            status: 'failed',
-            lastError: 'Transaction data not found in KV',
+            retryCount: (order.retryCount || 0) + 1,
+            lastError: 'Invalid tx data from DeBridge API',
             updatedAt: new Date(),
           })
           .where(eq(schema.bridgeOrders.orderId, order.orderId));
-        failed++;
         continue;
       }
-
-      const txData = JSON.parse(txDataRaw) as {
-        debridgeOrderId: string;
-        txTo: string;
-        txData: string;
-        txValue: string;
+      
+      const txData = {
+        debridgeOrderId: createTxData.orderId,
+        txTo: createTxData.tx.to,
+        txData: createTxData.tx.data,
+        txValue: createTxData.tx.value || '0',
       };
 
       // 检查是否有 Cobo 服务
@@ -983,9 +1000,6 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
           pendingList.push(newOrderId);
           await kv.put(PENDING_ORDERS_KEY, JSON.stringify(pendingList));
         }
-
-        // 清理 KV 中的临时数据
-        await kv.delete(`BRIDGE_TX_${order.orderId}`);
 
         console.log(`[DeBridge Monitor] 🚀 Bridge order ${newOrderId} submitted after approval!`);
 
