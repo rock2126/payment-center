@@ -159,6 +159,13 @@ export class TransactionService {
 
     // 2. 检查余额
     const balance = await this.getUserBalance(userId, tokenId);
+    // 🔥 添加调试日志
+    console.log("[TransactionService] 📊 Balance check:", {
+      userId,
+      tokenId,
+      balance: balance.balance,
+      frozenBalance: balance.frozenBalance,
+    });
     // 可用余额 = 总余额 - 冻结余额
     const availableBalance = BigInt(balance.balance || "0") - BigInt(balance.frozenBalance || "0");
     const requestedAmount = BigInt(amount);
@@ -247,6 +254,16 @@ export class TransactionService {
     try {
       // 使用 httpClient 直接调用 Cobo REST API
       // 注意：路径不需要包含 /v2 前缀，baseUrl 已经包含了
+      
+      // 🔥 Cobo API 期望的是实际代币数量（如 "2.0"），不是最小单位
+      // 我们内部存储的是最小单位（USDC/USDT 6位小数），所以需要转换
+      const amountInTokens = (Number(amount) / 1_000_000).toString();
+      console.log("[TransactionService] 💰 Converting amount:", { 
+        minUnits: amount, 
+        tokens: amountInTokens,
+        tokenId 
+      });
+      
       const response = await this.httpClient.post<{
         transaction_id: string;
         status: string;
@@ -262,11 +279,11 @@ export class TransactionService {
           destination_type: "Address",
           account_output: {
             address: toAddress,
-            amount: amount,
+            amount: amountInTokens,  // 🔥 使用实际代币数量
           },
         },
         category_names: [],
-        description: memo || `Withdraw ${amount} ${tokenId} to ${toAddress}`,
+        description: memo || `Withdraw ${amountInTokens} ${tokenId} to ${toAddress}`,
         ...(feeObject ? { fee: feeObject } : {}),
       });
 
@@ -476,6 +493,8 @@ export class TransactionService {
     userId: string,
     tokenId: string
   ): Promise<schema.UserBalance> {
+    console.log("[TransactionService] 🔍 getUserBalance query:", { userId, tokenId });
+    
     const result = await this.db
       .select()
       .from(schema.userBalances)
@@ -486,6 +505,8 @@ export class TransactionService {
         )
       )
       .limit(1);
+
+    console.log("[TransactionService] 🔍 getUserBalance result:", result);
 
     if (result.length === 0) {
       return {

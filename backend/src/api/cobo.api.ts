@@ -166,7 +166,7 @@ export class CoboApiHandler {
         fromAddress,
         toAddress,
         amount,
-        token = "USDC",
+        token,  // 🔥 移除默认值，让 tokenId 优先
         requestId,
         memo,
         // 兼容旧格式
@@ -178,7 +178,8 @@ export class CoboApiHandler {
 
       // 支持新格式（Java端）和旧格式
       const effectiveUserId = tradeAccountId?.toString() || userId;
-      const effectiveTokenId = token || tokenId || "USDC";
+      // 🔥 优先使用 tokenId（前端格式），其次 token（Java格式），最后默认值
+      const effectiveTokenId = tokenId || token || "USDC";
 
       if (!toAddress || !amount) {
         return new Response(
@@ -239,6 +240,16 @@ export class CoboApiHandler {
           { status: 400, headers: { "Content-Type": "application/json" } }
         );
       }
+
+      // 🔥 添加调试日志
+      console.log("[Cobo API] 💰 Withdraw params:", {
+        resolvedUserId,
+        effectiveTokenId,
+        chainId,
+        amount: amount.toString(),
+        toAddress,
+        walletId,
+      });
 
       const result = await this.transactionService.withdraw({
         userId: resolvedUserId,
