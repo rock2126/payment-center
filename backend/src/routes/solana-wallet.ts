@@ -699,6 +699,9 @@ app.post('/withdraw', async (c) => {
  * Request headers:
  *   - Authorization: Bearer <privy-access-token>
  * 
+ * Query params:
+ *   - address: string (optional, defaults to user's wallet)
+ * 
  * Response:
  *   - 200: { 
  *       address: string,
@@ -718,28 +721,85 @@ app.get('/balance', async (c) => {
     const accessToken = authHeader.substring(7);
     const claims = await privy.verifyAuthToken(accessToken);
 
-    // Get user's Solana wallet
-    const user = await privy.getUser(claims.userId);
-    const solanaWallet = user.linkedAccounts?.find(
-      (account: any) => account.type === 'wallet' && account.chainType === 'solana'
-    ) as any;
+    // 支持查询指定地址，或者用户自己的钱包
+    let walletAddress = c.req.query('address');
+    
+    if (!walletAddress) {
+      // Get user's Solana wallet
+      const user = await privy.getUser(claims.userId);
+      const solanaWallet = user.linkedAccounts?.find(
+        (account: any) => account.type === 'wallet' && account.chainType === 'solana'
+      ) as any;
 
-    if (!solanaWallet) {
-      return c.json({ 
-        error: 'Solana wallet not found',
-        message: 'Please create a Solana wallet first'
-      }, 404);
+      if (!solanaWallet) {
+        return c.json({ 
+          error: 'Solana wallet not found',
+          message: 'Please create a Solana wallet first'
+        }, 404);
+      }
+      walletAddress = solanaWallet.address;
     }
 
-    // Note: Use Solana RPC to fetch actual balances
-    // This is a mock response
+    // 获取 RPC URL
+    const ankrKey = c.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+    const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
+
+    // USDC Mint 地址 (Solana mainnet)
+    const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+    const USDC_DECIMALS = 6;
+
+    // 查询 SOL 余额
+    const solBalanceResponse = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'getBalance',
+        params: [walletAddress],
+      }),
+    });
+    const solBalanceResult = await solBalanceResponse.json() as any;
+    const solBalance = solBalanceResult.result?.value || 0;
+    const solFormatted = (solBalance / 1e9).toFixed(9);
+
+    // 查询 USDC 余额
+    const usdcResponse = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'getTokenAccountsByOwner',
+        params: [
+          walletAddress,
+          { mint: USDC_MINT },
+          { encoding: 'jsonParsed' },
+        ],
+      }),
+    });
+    const usdcResult = await usdcResponse.json() as any;
+    
+    let usdcBalance = '0';
+    let usdcFormatted = '0.000000';
+    
+    if (usdcResult.result?.value?.length > 0) {
+      const tokenAccount = usdcResult.result.value[0];
+      usdcBalance = tokenAccount.account.data.parsed.info.tokenAmount.amount;
+      usdcFormatted = (Number(usdcBalance) / Math.pow(10, USDC_DECIMALS)).toFixed(USDC_DECIMALS);
+    }
+
+    console.log(`[Balance] Address: ${walletAddress}, SOL: ${solFormatted}, USDC: ${usdcFormatted}`);
+
     return c.json({
-      address: solanaWallet.address,
+      address: walletAddress,
       balances: [
-        { token: 'SOL', amount: '0.0', usdValue: 0, decimals: 9 },
-        { token: 'USDC', amount: '0.0', usdValue: 0, decimals: 6 },
+        { token: 'SOL', amount: solFormatted, usdValue: 0, decimals: 9 },
+        { token: 'USDC', amount: usdcFormatted, usdValue: Number(usdcFormatted), decimals: 6 },
       ],
-      note: 'Integrate with Solana RPC (getBalance, getTokenAccountsByOwner) for real balances'
+      // 前端兼容字段
+      usdcBalance: usdcFormatted,
+      balance: usdcFormatted,
     });
 
   } catch (error: any) {
