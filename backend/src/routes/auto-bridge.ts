@@ -214,7 +214,20 @@ async function buildTronApproveTx(
   spenderAddress: string,
   amount: string
 ): Promise<any> {
-  // 需要先将 TRON 地址转换为 hex
+  // 将 TRON base58 地址转换为 hex（用于参数编码）
+  // spenderAddress 可能是 T... 格式或已经是 hex
+  let spenderHex: string;
+  if (spenderAddress.startsWith('T')) {
+    spenderHex = tronBase58ToHex(spenderAddress).slice(2); // 移除 0x 前缀
+  } else if (spenderAddress.startsWith('0x')) {
+    spenderHex = spenderAddress.slice(2);
+  } else {
+    spenderHex = spenderAddress;
+  }
+  
+  const amountHex = BigInt(amount).toString(16).padStart(64, '0');
+  const parameter = spenderHex.slice(-40).padStart(64, '0') + amountHex;
+  
   const response = await fetch(`${TRON_API_BASE}/wallet/triggersmartcontract`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -222,7 +235,7 @@ async function buildTronApproveTx(
       owner_address: ownerAddress,
       contract_address: tokenAddress,
       function_selector: 'approve(address,uint256)',
-      parameter: `${spenderAddress.slice(2).padStart(64, '0')}${BigInt(amount).toString(16).padStart(64, '0')}`,
+      parameter,
       fee_limit: 100_000_000, // 100 TRX
       call_value: 0,
       visible: true
@@ -691,7 +704,7 @@ async function executeBridge(
     token: string;
     solanaAddress: string;
   }
-): Promise<{ txHash: string; orderId?: string }> {
+): Promise<{ success: boolean; txHash?: string; orderId?: string; error?: string }> {
   const { chain, walletId, walletAddress, amount, token, solanaAddress } = params;
   const privyNode = getPrivyNodeClient(env);
   const authContext = getAuthorizationContext(env);
@@ -806,7 +819,177 @@ async function executeBridge(
   const bridgeTxHash = await sendRawTransaction(rpcUrl, signedBridgeTx.signed_transaction);
   console.log(`[AutoBridge] ✅ Bridge tx sent: ${bridgeTxHash}`);
   
-  return { txHash: bridgeTxHash, orderId };
+  return { success: true, txHash: bridgeTxHash, orderId };
+}
+
+/**
+ * TRON 地址从 Base58 转换为 Hex 格式
+ */
+function tronBase58ToHex(base58Address: string): string {
+  // Base58 字符表
+  const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  
+  let num = BigInt(0);
+  for (const char of base58Address) {
+    const index = ALPHABET.indexOf(char);
+    if (index === -1) throw new Error('Invalid Base58 character');
+    num = num * BigInt(58) + BigInt(index);
+  }
+  
+  let hex = num.toString(16);
+  // 确保长度正确（21 bytes = 42 hex chars）
+  while (hex.length < 50) {
+    hex = '0' + hex;
+  }
+  // 移除最后 8 个字符（checksum）
+  hex = hex.slice(0, 42);
+  return '0x' + hex;
+}
+
+/**
+ * 执行 TRON → BSC 桥接
+ */
+async function executeTronBridge(
+  env: Env,
+  params: {
+    walletId: string;
+    walletAddress: string;
+    amount: string;
+    token: string;
+    evmWalletId: string;
+    evmWalletAddress: string;
+    solanaAddress: string;
+  }
+): Promise<{ success: boolean; txHash?: string; orderId?: string; error?: string }> {
+  const { walletId, walletAddress, amount, token, evmWalletId, evmWalletAddress, solanaAddress } = params;
+  
+  try {
+    const privyNode = getPrivyNodeClient(env);
+    const authContext = getAuthorizationContext(env);
+    
+    const tokenConfig = TOKEN_CONFIG.tron?.[token.toUpperCase()];
+    const bscTokenConfig = TOKEN_CONFIG.bsc?.[token.toUpperCase()];
+    
+    if (!tokenConfig || !bscTokenConfig) {
+      return { success: false, error: `Unsupported token ${token} for TRON bridge` };
+    }
+    
+    console.log(`[AutoBridge:TRON] Starting TRON → BSC bridge...`);
+    console.log(`[AutoBridge:TRON] TRON wallet: ${walletAddress}`);
+    console.log(`[AutoBridge:TRON] BSC recipient: ${evmWalletAddress}`);
+    
+    // 1. 获取 deBridge 报价
+    const tronChainId = '728126428';
+    const bscChainId = '56';
+    
+    const createTxUrl = new URL(`${DEBRIDGE_API_BASE_URL}/dln/order/create-tx`);
+    createTxUrl.searchParams.append('srcChainId', tronChainId);
+    createTxUrl.searchParams.append('srcChainTokenIn', tokenConfig.address);
+    createTxUrl.searchParams.append('srcChainTokenInAmount', amount);
+    createTxUrl.searchParams.append('dstChainId', bscChainId);
+    createTxUrl.searchParams.append('dstChainTokenOut', bscTokenConfig.address);
+    createTxUrl.searchParams.append('dstChainTokenOutRecipient', evmWalletAddress);
+    createTxUrl.searchParams.append('srcChainOrderAuthorityAddress', walletAddress);
+    createTxUrl.searchParams.append('prependOperatingExpenses', 'false');
+    
+    const quoteResponse = await fetch(createTxUrl.toString(), {
+      headers: { Accept: 'application/json' },
+    });
+    
+    if (!quoteResponse.ok) {
+      const errorText = await quoteResponse.text();
+      return { success: false, error: `deBridge API error: ${errorText}` };
+    }
+    
+    const txData = await quoteResponse.json() as any;
+    const orderId = txData.orderId || '';
+    const estimatedOutput = txData.estimation?.dstChainTokenOut?.recommendedAmount;
+    
+    console.log(`[AutoBridge:TRON] deBridge orderId: ${orderId}`);
+    console.log(`[AutoBridge:TRON] Estimated BSC output: ${estimatedOutput}`);
+    
+    // 2. 构建并签名 approve 交易
+    const debridgeTronContract = txData.tx?.allowanceTarget || 'TRg4ZrHPb3tQnHQKYmLpHTaJvdcq1pUU7F';
+    
+    const approveTx = await buildTronApproveTx(
+      tokenConfig.address,
+      walletAddress,
+      debridgeTronContract,
+      amount
+    );
+    
+    const signedApproveTx = await signTronTransaction(privyNode, walletId, authContext, approveTx);
+    const approveTxId = await broadcastTronTransaction(signedApproveTx);
+    console.log(`[AutoBridge:TRON] ✅ Approve tx: ${approveTxId}`);
+    
+    // 等待 approve 确认
+    await new Promise(resolve => setTimeout(resolve, 5000));
+    
+    // 3. 构建并签名桥接交易
+    if (!txData.tx || !txData.tx.raw_data_hex) {
+      // 需要手动构建桥接交易
+      console.log(`[AutoBridge:TRON] Approve completed, manual bridge needed`);
+      
+      // 保存待处理的 BSC → Solana 桥接订单
+      const orderKey = `bridge:order:tron-${orderId || Date.now()}`;
+      await env.KV?.put(orderKey, JSON.stringify({
+        id: orderId || `tron-${Date.now()}`,
+        type: 'tron-to-bsc',
+        chain: 'tron',
+        token,
+        amount,
+        walletAddress,
+        walletId,
+        evmWalletId,
+        evmWalletAddress,
+        solanaAddress,
+        orderId,
+        estimatedBscAmount: estimatedOutput,
+        status: 'bridging-to-bsc',
+        approveTxHash: approveTxId,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }), {
+        expirationTtl: 86400 * 30,
+      });
+      
+      return { success: true, txHash: approveTxId, orderId };
+    }
+    
+    // 签名并广播桥接交易
+    const signedBridgeTx = await signTronTransaction(privyNode, walletId, authContext, txData.tx);
+    const bridgeTxId = await broadcastTronTransaction(signedBridgeTx);
+    console.log(`[AutoBridge:TRON] ✅ Bridge tx: ${bridgeTxId}`);
+    
+    // 保存桥接订单
+    const orderKey = `bridge:order:tron-${orderId || bridgeTxId}`;
+    await env.KV?.put(orderKey, JSON.stringify({
+      id: orderId || bridgeTxId,
+      type: 'tron-to-bsc',
+      chain: 'tron',
+      token,
+      amount,
+      walletAddress,
+      walletId,
+      evmWalletId,
+      evmWalletAddress,
+      solanaAddress,
+      orderId,
+      txHash: bridgeTxId,
+      estimatedBscAmount: estimatedOutput,
+      status: 'bridging-to-bsc',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }), {
+      expirationTtl: 86400 * 30,
+    });
+    
+    return { success: true, txHash: bridgeTxId, orderId };
+    
+  } catch (error: any) {
+    console.error(`[AutoBridge:TRON] Error:`, error.message);
+    return { success: false, error: error.message };
+  }
 }
 
 /**
@@ -839,52 +1022,283 @@ async function checkOrderStatus(orderId: string): Promise<{
 }
 
 /**
- * Cron 调用：处理所有待处理的充值
+ * 检查 EVM 链上的 ERC20 余额
+ */
+async function checkEvmBalance(
+  rpcUrl: string,
+  walletAddress: string,
+  tokenAddress: string,
+  decimals: number
+): Promise<bigint> {
+  const data = `0x70a08231000000000000000000000000${walletAddress.slice(2).toLowerCase()}`;
+  
+  const response = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'eth_call',
+      params: [{ to: tokenAddress, data }, 'latest'],
+      id: 1,
+    }),
+  });
+  
+  const result = await response.json() as any;
+  if (result.error) {
+    console.error(`[AutoBridge] RPC error:`, result.error);
+    return BigInt(0);
+  }
+  
+  return BigInt(result.result || '0');
+}
+
+/**
+ * 检查 TRON TRC20 余额 (使用 Ankr API)
+ */
+async function checkTronBalance(
+  walletAddress: string,
+  tokenAddress: string
+): Promise<bigint> {
+  try {
+    // 将钱包地址转换为 hex 格式作为参数（去掉 41 前缀只保留 40 字符）
+    let addressHex: string;
+    if (walletAddress.startsWith('T')) {
+      addressHex = tronBase58ToHex(walletAddress).slice(2); // 去掉 0x
+    } else {
+      addressHex = walletAddress.startsWith('0x') ? walletAddress.slice(2) : walletAddress;
+    }
+    // 确保地址是 40 字符（去掉 41 前缀）
+    if (addressHex.length > 40) {
+      addressHex = addressHex.slice(-40);
+    }
+    const parameter = addressHex.padStart(64, '0');
+    
+    const response = await fetch(`${TRON_API_BASE}/wallet/triggersmartcontract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        owner_address: walletAddress,
+        contract_address: tokenAddress,
+        function_selector: 'balanceOf(address)',
+        parameter,
+        visible: true
+      })
+    });
+    
+    const data = await response.json() as any;
+    
+    if (data.result?.result && data.constant_result && data.constant_result.length > 0) {
+      const balanceHex = data.constant_result[0];
+      return BigInt('0x' + balanceHex);
+    }
+    
+    console.log(`[AutoBridge] TRON balance check response:`, JSON.stringify(data).slice(0, 200));
+    return BigInt(0);
+  } catch (error) {
+    console.error(`[AutoBridge] TRON balance check error:`, error);
+    return BigInt(0);
+  }
+}
+
+// 最小桥接金额（1 USDC/USDT，按最小精度）
+const MIN_BRIDGE_AMOUNT = BigInt(1_000_000); // 1 USDC (6 decimals)
+const MIN_BRIDGE_AMOUNT_18 = BigInt('1000000000000000000'); // 1 USDC (18 decimals for BSC)
+
+/**
+ * Cron 调用：扫描所有非 Solana 钱包余额，有余额就自动桥接
  */
 export async function processPendingBridges(env: Env): Promise<{
   processed: number;
   success: number;
   failed: number;
 }> {
-  console.log('[AutoBridge] Processing pending bridges...');
+  console.log('[AutoBridge] Scanning wallets for auto-bridge...');
   
   let processed = 0;
   let success = 0;
   let failed = 0;
   
-  // 获取所有待处理的充值
-  const prefix = 'bridge:pending:';
-  const list = await env.KV?.list({ prefix, limit: 50 });
+  // 要扫描的链（排除 Solana）
+  const chainsToScan = ['evm', 'tron'];
+  const evmChains = ['arbitrum', 'bsc', 'ethereum'];
+  const tokens = ['USDC', 'USDT'];
   
-  if (!list?.keys || list.keys.length === 0) {
-    console.log('[AutoBridge] No pending bridges found');
-    return { processed: 0, success: 0, failed: 0 };
-  }
-  
-  console.log(`[AutoBridge] Found ${list.keys.length} pending bridges`);
-  
-  for (const key of list.keys) {
-    const data = await env.KV?.get(key.name);
-    if (!data) continue;
+  for (const chainType of chainsToScan) {
+    // 获取该链类型的所有钱包
+    const prefix = `${chainType}:wallet:user:`;
+    const list = await env.KV?.list({ prefix, limit: 100 });
     
-    try {
-      const deposit = JSON.parse(data) as PendingDeposit;
-      processed++;
+    if (!list?.keys || list.keys.length === 0) {
+      continue;
+    }
+    
+    console.log(`[AutoBridge] Found ${list.keys.length} ${chainType} wallets`);
+    
+    for (const key of list.keys) {
+      const userId = key.name.replace(prefix, '');
+      const walletId = await env.KV?.get(key.name);
+      if (!walletId) continue;
       
-      const result = await processPendingDeposit(env, deposit, key.name);
+      const walletAddress = await env.KV?.get(`${chainType}:wallet:address:${walletId}`);
+      if (!walletAddress) continue;
       
-      if (result.success) {
-        success++;
-      } else {
-        failed++;
+      // 获取用户的 Solana 钱包地址
+      const solanaWalletId = await env.KV?.get(`solana:wallet:user:${userId}`);
+      if (!solanaWalletId) {
+        console.log(`[AutoBridge] User ${userId} has no Solana wallet, skipping`);
+        continue;
+      }
+      const solanaAddress = await env.KV?.get(`solana:wallet:address:${solanaWalletId}`);
+      if (!solanaAddress) {
+        console.log(`[AutoBridge] Solana wallet ${solanaWalletId} has no address, skipping`);
+        continue;
       }
       
-    } catch (error: any) {
-      console.error(`[AutoBridge] Error processing ${key.name}:`, error.message);
-      failed++;
+      if (chainType === 'evm') {
+        // EVM 钱包：检查所有 EVM 链
+        for (const chain of evmChains) {
+          for (const token of tokens) {
+            const tokenConfig = TOKEN_CONFIG[chain]?.[token];
+            if (!tokenConfig) continue;
+            
+            const rpcUrl = getRpcUrl(chain, env);
+            const balance = await checkEvmBalance(rpcUrl, walletAddress, tokenConfig.address, tokenConfig.decimals);
+            
+            // 检查最小金额
+            const minAmount = tokenConfig.decimals === 18 ? MIN_BRIDGE_AMOUNT_18 : MIN_BRIDGE_AMOUNT;
+            
+            if (balance >= minAmount) {
+              console.log(`[AutoBridge] 🎯 Found ${chain} ${token} balance: ${balance.toString()} for ${walletAddress}`);
+              
+              // 检查是否已经在处理中
+              const processingKey = `bridge:processing:${chain}:${walletAddress}:${token}`;
+              const isProcessing = await env.KV?.get(processingKey);
+              if (isProcessing) {
+                console.log(`[AutoBridge] Already processing ${chain}/${token} for ${walletAddress}`);
+                continue;
+              }
+              
+              // 标记为处理中（5 分钟过期）
+              await env.KV?.put(processingKey, Date.now().toString(), { expirationTtl: 300 });
+              
+              processed++;
+              
+              try {
+                // 执行桥接
+                const result = await executeBridge(env, {
+                  chain,
+                  walletId,
+                  walletAddress,
+                  amount: balance.toString(),
+                  token,
+                  solanaAddress,
+                });
+                
+                if (result.success) {
+                  console.log(`[AutoBridge] ✅ Bridge initiated: ${chain} ${token} -> Solana, orderId: ${result.orderId}`);
+                  
+                  // 保存桥接订单到 KV
+                  const orderKey = `bridge:order:${result.orderId || result.txHash}`;
+                  await env.KV?.put(orderKey, JSON.stringify({
+                    id: result.orderId || result.txHash,
+                    type: 'evm-to-solana',
+                    chain,
+                    token,
+                    amount: balance.toString(),
+                    walletAddress,
+                    walletId,
+                    solanaAddress,
+                    orderId: result.orderId,
+                    txHash: result.txHash,
+                    status: 'bridging',
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString(),
+                  }), {
+                    expirationTtl: 86400 * 30,
+                  });
+                  
+                  success++;
+                } else {
+                  console.error(`[AutoBridge] ❌ Bridge failed: ${(result as any).error}`);
+                  failed++;
+                }
+              } catch (error: any) {
+                console.error(`[AutoBridge] ❌ Bridge error:`, error.message);
+                failed++;
+              } finally {
+                // 处理完成后删除处理中标记
+                await env.KV?.delete(processingKey);
+              }
+            }
+          }
+        }
+      } else if (chainType === 'tron') {
+        // TRON 钱包：需要先桥接到 BSC
+        for (const token of tokens) {
+          const tokenConfig = TOKEN_CONFIG.tron?.[token];
+          if (!tokenConfig) continue;
+          
+          const balance = await checkTronBalance(walletAddress, tokenConfig.address);
+          
+          if (balance >= MIN_BRIDGE_AMOUNT) {
+            console.log(`[AutoBridge] 🎯 Found TRON ${token} balance: ${balance.toString()} for ${walletAddress}`);
+            
+            // 检查是否已经在处理中
+            const processingKey = `bridge:processing:tron:${walletAddress}:${token}`;
+            const isProcessing = await env.KV?.get(processingKey);
+            if (isProcessing) {
+              console.log(`[AutoBridge] Already processing TRON/${token} for ${walletAddress}`);
+              continue;
+            }
+            
+            // 标记为处理中（5 分钟过期）
+            await env.KV?.put(processingKey, Date.now().toString(), { expirationTtl: 300 });
+            
+            processed++;
+            
+            try {
+              // 获取用户的 EVM 钱包（用于 TRON → BSC）
+              const evmWalletId = await env.KV?.get(`evm:wallet:user:${userId}`);
+              const evmWalletAddress = evmWalletId ? await env.KV?.get(`evm:wallet:address:${evmWalletId}`) : null;
+              
+              if (!evmWalletId || !evmWalletAddress) {
+                console.log(`[AutoBridge] User ${userId} has no EVM wallet for TRON bridge, skipping`);
+                failed++;
+                continue;
+              }
+              
+              // 执行 TRON → BSC 桥接
+              const result = await executeTronBridge(env, {
+                walletId,
+                walletAddress,
+                amount: balance.toString(),
+                token,
+                evmWalletId,
+                evmWalletAddress,
+                solanaAddress,
+              });
+              
+              if (result.success) {
+                console.log(`[AutoBridge] ✅ TRON bridge initiated: TRON ${token} -> BSC, orderId: ${result.orderId}`);
+                success++;
+              } else {
+                console.error(`[AutoBridge] ❌ TRON bridge failed: ${result.error}`);
+                failed++;
+              }
+            } catch (error: any) {
+              console.error(`[AutoBridge] ❌ TRON bridge error:`, error.message);
+              failed++;
+            } finally {
+              // 处理完成后删除处理中标记
+              await env.KV?.delete(processingKey);
+            }
+          }
+        }
+      }
     }
   }
   
+  console.log(`[AutoBridge] Scan complete: processed ${processed}, success ${success}, failed ${failed}`);
   return { processed, success, failed };
 }
 
@@ -1109,7 +1523,7 @@ app.get('/status', async (c) => {
  */
 app.post('/process', async (c) => {
   const result = await processPendingBridges(c.env);
-  return c.json({ success: true, ...result });
+  return c.json({ ok: true, ...result });
 });
 
 /**
