@@ -875,4 +875,196 @@ app.get('/internal/get', async (c) => {
   }
 });
 
+/**
+ * POST /api/solana-wallet/transfer
+ * Transfer USDC/USDT from server wallet to external address
+ * 
+ * Request headers:
+ *   - Authorization: Bearer <privy-access-token>
+ * 
+ * Request body:
+ *   - tradeAccountId: string (required)
+ *   - toAddress: string (required) - destination Solana address
+ *   - token: string (required) - 'USDC' or 'USDT'
+ *   - amount: string (required) - amount in smallest units (6 decimals)
+ * 
+ * Response:
+ *   - 200: { success: true, txHash: string }
+ */
+app.post('/transfer', async (c) => {
+  try {
+    const privyAuth = getPrivyServerAuthClient(c.env);
+    const privyNode = getPrivyNodeClient(c.env);
+
+    // Verify user token
+    const authHeader = c.req.header('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Missing or invalid authorization header' }, 401);
+    }
+
+    const accessToken = authHeader.substring(7);
+    const claims = await privyAuth.verifyAuthToken(accessToken);
+
+    // Parse request body
+    const body = await c.req.json();
+    const { tradeAccountId, toAddress, token, amount } = body;
+
+    if (!tradeAccountId || !toAddress || !token || !amount) {
+      return c.json({ error: 'Missing required fields: tradeAccountId, toAddress, token, amount' }, 400);
+    }
+
+    console.log('[Solana Transfer] Starting transfer:', {
+      tradeAccountId,
+      toAddress,
+      token,
+      amount,
+      privyUserId: claims.userId,
+    });
+
+    // Get wallet ID from KV
+    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+    if (!walletId) {
+      return c.json({ error: 'Server wallet not found for this account' }, 404);
+    }
+
+    const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+    console.log('[Solana Transfer] Found wallet:', walletAddress, 'ID:', walletId);
+
+    // Token mint addresses (Solana mainnet)
+    const TOKEN_MINTS: Record<string, string> = {
+      'USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+      'USDT': 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+    };
+
+    const mintAddress = TOKEN_MINTS[token];
+    if (!mintAddress) {
+      return c.json({ error: `Unsupported token: ${token}` }, 400);
+    }
+
+    // Import Solana dependencies
+    const { 
+      PublicKey, 
+      VersionedTransaction, 
+      TransactionMessage,
+      TransactionInstruction,
+    } = await import('@solana/web3.js');
+    const { 
+      getAssociatedTokenAddressSync,
+      createTransferInstruction,
+      createAssociatedTokenAccountInstruction,
+      TOKEN_PROGRAM_ID,
+      ASSOCIATED_TOKEN_PROGRAM_ID,
+    } = await import('@solana/spl-token');
+
+    const walletPubkey = new PublicKey(walletAddress!);
+    const destinationPubkey = new PublicKey(toAddress);
+    const mintPubkey = new PublicKey(mintAddress);
+
+    // Get associated token accounts
+    const sourceATA = getAssociatedTokenAddressSync(mintPubkey, walletPubkey);
+    const destinationATA = getAssociatedTokenAddressSync(mintPubkey, destinationPubkey);
+
+    console.log('[Solana Transfer] ATAs:', {
+      source: sourceATA.toBase58(),
+      destination: destinationATA.toBase58(),
+    });
+
+    // Check if destination ATA exists
+    const ankrKey = c.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+    const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
+
+    const destAtaResponse = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'getAccountInfo',
+        params: [destinationATA.toBase58(), { encoding: 'base64' }],
+      }),
+    });
+    const destAtaResult = await destAtaResponse.json() as any;
+    const destAtaExists = destAtaResult.result?.value !== null;
+
+    console.log('[Solana Transfer] Destination ATA exists:', destAtaExists);
+
+    // Build instructions
+    const instructions: TransactionInstruction[] = [];
+
+    // Create destination ATA if needed
+    if (!destAtaExists) {
+      console.log('[Solana Transfer] Creating destination ATA...');
+      instructions.push(
+        createAssociatedTokenAccountInstruction(
+          walletPubkey, // payer
+          destinationATA, // ata
+          destinationPubkey, // owner
+          mintPubkey, // mint
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID
+        )
+      );
+    }
+
+    // Add transfer instruction
+    instructions.push(
+      createTransferInstruction(
+        sourceATA, // source
+        destinationATA, // destination
+        walletPubkey, // owner
+        BigInt(amount) // amount in smallest units
+      )
+    );
+
+    // Get recent blockhash - use dummy value, Privy will fill it
+    const recentBlockhash = '11111111111111111111111111111111';
+
+    // Build transaction
+    const message = new TransactionMessage({
+      payerKey: walletPubkey,
+      instructions,
+      recentBlockhash,
+    });
+
+    const transaction = new VersionedTransaction(message.compileToV0Message());
+
+    console.log('[Solana Transfer] Sending transaction via Privy...');
+
+    // Get authorization context for server-owned wallet
+    const authContext = {
+      authorization_private_keys: [
+        c.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
+          ? c.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
+          : c.env.SESSION_SIGNER_PRIVATE_KEY || '',
+      ],
+    };
+
+    // Send transaction via Privy
+    const result = await privyNode.wallets().solana().signAndSendTransaction(
+      walletId,
+      {
+        caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', // Mainnet
+        transaction: Buffer.from(transaction.serialize()).toString('base64'),
+        authorization_context: authContext,
+      }
+    );
+
+    console.log('[Solana Transfer] ✅ Transaction sent:', result.hash);
+
+    return c.json({
+      success: true,
+      txHash: result.hash,
+      explorerUrl: `https://solscan.io/tx/${result.hash}`,
+    });
+
+  } catch (error: any) {
+    console.error('[Solana Transfer] ❌ Error:', error);
+    return c.json({
+      success: false,
+      error: 'Transfer failed',
+      message: error.message || 'Unknown error',
+    }, 500);
+  }
+});
+
 export default app;
