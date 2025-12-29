@@ -1,6 +1,6 @@
 import { CoboHttpClient } from "./http-client";
 import type { D1Database } from "@cloudflare/workers-types";
-import { eq, and, desc, asc, inArray, gte, gt } from "drizzle-orm";
+import { eq, and, desc, asc, inArray, gte, gt, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../../database/cobo-schema";
 
@@ -649,8 +649,9 @@ export class TransactionService {
         .where(
           and(
             inArray(schema.deposits.toAddress, batchAddresses),
+            // 🔥 使用原始 SQL 直接比较数字，避免 Drizzle 的类型转换问题
             sinceTimestamp 
-              ? gt(schema.deposits.createdAt, new Date(sinceTimestamp))
+              ? sql`${schema.deposits.createdAt} > ${sinceTimestamp}`
               : undefined
           )
         )
@@ -661,15 +662,17 @@ export class TransactionService {
     }
 
     // 按创建时间升序排序（先处理旧的），取前 limit 条
+    // 注意：D1 中 created_at 存的是毫秒时间戳（数字），不是 Date 对象
     allResults.sort((a, b) => {
-      const aTime = a.createdAt ? a.createdAt.getTime() : 0;
-      const bTime = b.createdAt ? b.createdAt.getTime() : 0;
+      const aTime = typeof a.createdAt === 'number' ? a.createdAt : (a.createdAt ? a.createdAt.getTime() : 0);
+      const bTime = typeof b.createdAt === 'number' ? b.createdAt : (b.createdAt ? b.createdAt.getTime() : 0);
       return aTime - bTime;
     });
 
     const finalResults = allResults.slice(0, limit);
 
     // 转换为 mpx-trade 期望的格式
+    // 注意：D1 中 created_at 存的是毫秒时间戳，需要转换为 Date 对象以便 JSON 序列化为 ISO 字符串
     return finalResults.map(r => ({
       id: r.id,
       coboTransactionId: r.coboTransactionId,
@@ -680,8 +683,8 @@ export class TransactionService {
       txHash: r.txHash,
       fromAddress: r.fromAddress,
       confirmations: r.confirmations,
-      createdAt: r.createdAt,
-      confirmedAt: r.confirmedAt,
+      createdAt: typeof r.createdAt === 'number' ? new Date(r.createdAt) : r.createdAt,
+      confirmedAt: typeof r.confirmedAt === 'number' ? new Date(r.confirmedAt) : r.confirmedAt,
       processed: r.status === 'confirmed',
     }));
   }

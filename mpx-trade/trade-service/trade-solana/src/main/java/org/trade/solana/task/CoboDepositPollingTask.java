@@ -68,8 +68,10 @@ public class CoboDepositPollingTask {
 
                 // 4. 处理每笔充值
                 for (CoboDepositsResponse.DepositRecord deposit : response.getDeposits()) {
-                    processDeposit(deposit);
-                    totalProcessed++;
+                    // 🔥 只有真正处理的充值才计入 totalProcessed
+                    if (processDeposit(deposit)) {
+                        totalProcessed++;
+                    }
                 }
 
                 // 检查是否有更多数据，使用 nextCursor 作为下一次的 since 值
@@ -99,8 +101,9 @@ public class CoboDepositPollingTask {
 
     /**
      * 处理单笔充值
+     * @return true 如果充值被成功处理，false 如果跳过（已处理/异常）
      */
-    private void processDeposit(CoboDepositsResponse.DepositRecord deposit) {
+    private boolean processDeposit(CoboDepositsResponse.DepositRecord deposit) {
         try {
             // 🔥 使用 Backend 返回的 id（如 DEP-xxx）作为唯一标识进行去重
             // 如果 coboTransactionId 为 null，则使用 id 字段
@@ -110,8 +113,8 @@ public class CoboDepositPollingTask {
             
             // 检查是否已处理
             if (uniqueId != null && coboTransactionService.isDepositProcessed(uniqueId)) {
-                log.debug("充值已处理: {}", uniqueId);
-                return;
+                log.debug("充值已处理，跳过: {}", uniqueId);
+                return false;  // 🔥 已处理，返回 false
             }
 
             // 创建本地记录
@@ -137,11 +140,14 @@ public class CoboDepositPollingTask {
                 // 发送充值成功通知
                 coboTransactionService.notifyDepositSuccess(entity);
                 log.info("充值处理成功: depositId={}, amount={} (smallest unit)", uniqueId, amountInSmallestUnit);
+                return true;  // 🔥 成功处理，返回 true
             }
+            return false;  // 🔥 保存失败，返回 false
         } catch (Exception e) {
             log.error("处理充值异常: depositId={}, error={}", 
                 deposit.getId() != null ? deposit.getId() : deposit.getCoboTransactionId(), 
                 e.getMessage());
+            return false;  // 🔥 异常，返回 false
         }
     }
 

@@ -434,8 +434,9 @@ export class CoboApiHandler {
       });
 
       const lastDeposit = formattedDeposits[formattedDeposits.length - 1];
+      // 注意：D1 中 created_at 存的是毫秒时间戳（数字），不是 Date 对象
       const nextCursor = formattedDeposits.length > 0 && lastDeposit && lastDeposit.createdAt
-        ? lastDeposit.createdAt.getTime().toString()
+        ? (typeof lastDeposit.createdAt === 'number' ? lastDeposit.createdAt.toString() : lastDeposit.createdAt.getTime().toString())
         : null;
 
       return new Response(
