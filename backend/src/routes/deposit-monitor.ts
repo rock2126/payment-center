@@ -194,6 +194,47 @@ async function checkSolanaTokenBalance(
 }
 
 /**
+ * 获取 Solana 钱包的最近交易签名（用于获取充值的 txHash）
+ */
+async function getSolanaRecentSignature(
+  rpcUrl: string,
+  walletAddress: string
+): Promise<string | null> {
+  try {
+    const response = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 
+        'Content-Type': 'application/json',
+        'Origin': 'https://api.mulletfinance.xyz',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'getSignaturesForAddress',
+        params: [
+          walletAddress,
+          { limit: 1 },  // 只获取最近一笔
+        ],
+      }),
+    });
+
+    const result = await response.json() as any;
+    
+    if (result.result?.length > 0) {
+      const signature = result.result[0].signature;
+      console.log(`[getSolanaRecentSignature] Found signature: ${signature}`);
+      return signature;
+    }
+    
+    console.log(`[getSolanaRecentSignature] No signatures found for ${walletAddress.slice(0, 10)}...`);
+    return null;
+  } catch (error) {
+    console.error(`[getSolanaRecentSignature] Error:`, error);
+    return null;
+  }
+}
+
+/**
  * 检查单个钱包的所有代币余额
  */
 async function checkWalletDeposits(
@@ -254,12 +295,19 @@ async function checkWalletDeposits(
           current: currentBalance,
         });
 
+        // 🔥 获取最近交易签名作为 txHash
+        let txHash: string | null = null;
+        if (chain === 'solana') {
+          txHash = await getSolanaRecentSignature(rpcUrl, walletAddress);
+        }
+
         const depositRecord: DepositDetection = {
           chain,
           token: symbol,
           address: walletAddress,
           amount: diffFormatted,
           rawAmount: diff.toString(),
+          txHash: txHash || undefined,  // 🔥 添加 txHash
           previousBalance,
           newBalance: currentBalance,
           timestamp: new Date().toISOString(),
