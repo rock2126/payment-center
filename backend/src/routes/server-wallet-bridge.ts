@@ -263,9 +263,9 @@ async function sendRawTransaction(rpcUrl: string, signedTx: string): Promise<str
 }
 
 /**
- * 等待交易确认
+ * 等待交易确认 (减少超时时间以适配 Cloudflare Worker)
  */
-async function waitForTransaction(rpcUrl: string, txHash: string, timeout = 120000): Promise<any> {
+async function waitForTransaction(rpcUrl: string, txHash: string, timeout = 20000): Promise<any> {
   const startTime = Date.now();
   
   while (Date.now() - startTime < timeout) {
@@ -285,10 +285,11 @@ async function waitForTransaction(rpcUrl: string, txHash: string, timeout = 1200
       return result.result;
     }
     
-    await new Promise(resolve => setTimeout(resolve, 3000));
+    await new Promise(resolve => setTimeout(resolve, 1500)); // 更快轮询
   }
   
-  throw new Error('Transaction confirmation timeout');
+  // 超时后返回 null 而不是抛出错误，让调用者决定如何处理
+  return null;
 }
 
 /**
@@ -440,12 +441,17 @@ app.post('/bridge-to-solana', async (c) => {
       const approveTxHash = await sendRawTransaction(rpcUrl, signedApproveTx.signed_transaction);
       console.log('[Bridge] Approve tx sent:', approveTxHash);
       
-      // 等待 approve 确认
-      const approveReceipt = await waitForTransaction(rpcUrl, approveTxHash);
-      if (approveReceipt.status !== '0x1') {
+      // 等待 approve 确认 (短暂等待)
+      const approveReceipt = await waitForTransaction(rpcUrl, approveTxHash, 15000);
+      if (approveReceipt && approveReceipt.status !== '0x1') {
         throw new Error('Approve transaction failed');
       }
-      console.log('[Bridge] ✅ Approve confirmed');
+      if (approveReceipt) {
+        console.log('[Bridge] ✅ Approve confirmed');
+      } else {
+        console.log('[Bridge] ⏳ Approve tx sent, continuing without confirmation:', approveTxHash);
+        // 即使没确认也继续，因为 nonce 会保证顺序
+      }
     } else {
       console.log('[Bridge] ✅ Sufficient allowance, skipping approve');
     }
@@ -490,12 +496,16 @@ app.post('/bridge-to-solana', async (c) => {
     const bridgeTxHash = await sendRawTransaction(rpcUrl, signedBridgeTx.signed_transaction);
     console.log('[Bridge] ✅ Bridge tx sent:', bridgeTxHash);
     
-    // 等待桥接交易确认
-    const bridgeReceipt = await waitForTransaction(rpcUrl, bridgeTxHash);
-    if (bridgeReceipt.status !== '0x1') {
+    // 等待桥接交易确认 (短暂等待，超时后也返回成功让前端轮询)
+    const bridgeReceipt = await waitForTransaction(rpcUrl, bridgeTxHash, 15000);
+    if (bridgeReceipt && bridgeReceipt.status !== '0x1') {
       throw new Error('Bridge transaction failed');
     }
-    console.log('[Bridge] ✅ Bridge transaction confirmed');
+    if (bridgeReceipt) {
+      console.log('[Bridge] ✅ Bridge transaction confirmed');
+    } else {
+      console.log('[Bridge] ⏳ Bridge tx sent, returning without confirmation:', bridgeTxHash);
+    }
     
     // 返回结果
     return c.json({

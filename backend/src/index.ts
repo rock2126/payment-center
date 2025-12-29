@@ -25,12 +25,13 @@ import solanaWalletRoutes from './routes/solana-wallet';
 import serverWalletRoutes from './routes/server-wallet';
 import privyWebhooksRoutes from './routes/privy-webhooks';
 import walletSponsorRoutes from './routes/wallet-sponsor';
-import debridgeMonitorRoutes, { checkPendingOrders } from './routes/debridge-monitor';
-import debridgeBridgeRoutes, { checkPendingBridgeOrders } from './routes/debridge-bridge';
+import debridgeMonitorRoutes from './routes/debridge-monitor';
+import debridgeBridgeRoutes from './routes/debridge-bridge';
 import { createCoboRoutes } from './routes/cobo-routes';
 import { createWebSocketRoutes, WebSocketDO } from './websocket';
 import depositMonitorRoutes from './routes/deposit-monitor';
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
+import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 
 export interface Env {
 	D1_DATABASE?: D1Database;
@@ -162,6 +163,7 @@ app.route('/api/debridge-monitor', debridgeMonitorRoutes); // DeBridge order mon
 app.route('/api/debridge-bridge', debridgeBridgeRoutes); // DeBridge cross-chain bridging (consolidation & withdrawal)
 app.route('/api/deposit-monitor', depositMonitorRoutes); // Multi-chain deposit monitoring
 app.route('/api/server-wallet-bridge', serverWalletBridgeRoutes); // Server Wallet bridge to Solana
+app.route('/api/auto-bridge', autoBridgeRoutes); // Auto bridge service (cron triggered)
 app.route('/api/v1', createCoboRoutes()); // Cobo WaaS 2.0 charging/withdrawal system
 
 // WebSocket routes
@@ -250,47 +252,23 @@ export default {
 		try {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
-			case "*/1 * * * *": // Every 1 minute - Substreams batch indexing & cache warming & user positions sync & DeBridge monitoring
-				// Only run Substreams sync if HYPERDRIVE is available
-				if (env.HYPERDRIVE) {
-					console.log("🔄 Running Substreams incremental sync...");
-					try {
-						const { runIncrementalSync } = await import('./services/substreamsIndexer');
-						const stats = await runIncrementalSync(env);
-						console.log(`✅ Synced ${stats.blocksProcessed} blocks, ${stats.eventsIndexed} events in ${stats.duration}ms`);
-					} catch (error) {
-						console.error("❌ Incremental sync failed:", error);
-					}
-				} else {
-					console.log("⏭️ Skipping Substreams sync (HYPERDRIVE not configured)");
-				}
-				
-				// 🔥 DeBridge 订单监控
-				console.log("🔍 Checking DeBridge pending orders...");
+			case "*/1 * * * *": // Every 1 minute - Auto bridge processing
+				// 🔥 自动桥接处理（处理检测到的充值）
+				console.log("🌉 Processing auto bridges...");
 				try {
-					const result = await checkPendingOrders(env);
-					console.log(`✅ DeBridge check: ${result.fulfilled} fulfilled, ${result.failed} failed, ${result.stillPending} still pending`);
+					const bridgeResult = await processPendingBridges(env);
+					console.log(`✅ Auto bridge: processed ${bridgeResult.processed}, success ${bridgeResult.success}, failed ${bridgeResult.failed}`);
 				} catch (error) {
-					console.error("❌ DeBridge order check failed:", error);
+					console.error("❌ Auto bridge processing failed:", error);
 				}
 
-				// 🔥 DeBridge 跨链桥接订单监控
-				console.log("🔍 Checking DeBridge bridge orders...");
+				// 🔥 检查桥接订单状态
+				console.log("📊 Checking bridge order status...");
 				try {
-					const bridgeResult = await checkPendingBridgeOrders(env);
-					console.log(`✅ DeBridge bridge: ${bridgeResult.quotesProcessed} quotes, ${bridgeResult.fulfilled} fulfilled, ${bridgeResult.failed} failed, ${bridgeResult.stillPending} still pending`);
+					const orderResult = await checkBridgeOrderStatus(env);
+					console.log(`✅ Bridge orders: checked ${orderResult.checked}, completed ${orderResult.completed}, pending ${orderResult.stillPending}, failed ${orderResult.failed}`);
 				} catch (error) {
-					console.error("❌ DeBridge bridge check failed:", error);
-				}
-
-				// 🔥 多链充值监控
-				console.log("🔍 Scanning for deposits...");
-				try {
-					const { scanAllDeposits } = await import('./routes/deposit-monitor');
-					const result = await scanAllDeposits(env);
-					console.log(`✅ Deposit monitor: scanned ${result.scanned} wallets, detected ${result.deposits.length} deposits`);
-				} catch (error) {
-					console.error("❌ Deposit monitor scan failed:", error);
+					console.error("❌ Bridge order check failed:", error);
 				}
 					break;
 				case "0 2 * * 0": // log-cleanup - Clean logs every Sunday at 2am
