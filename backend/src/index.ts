@@ -22,6 +22,7 @@ import { createNeonCommissionRoutes } from './neon/commission-routes';
 import tronWalletRoutes from './routes/tron-wallet';
 import tronTransactionRoutes from './routes/tron-transaction';
 import solanaWalletRoutes from './routes/solana-wallet';
+import serverWalletRoutes from './routes/server-wallet';
 import privyWebhooksRoutes from './routes/privy-webhooks';
 import walletSponsorRoutes from './routes/wallet-sponsor';
 import debridgeMonitorRoutes, { checkPendingOrders } from './routes/debridge-monitor';
@@ -152,6 +153,7 @@ app.route('/api/neon', createNeonCommissionRoutes());
 app.route('/api/tron-wallet', tronWalletRoutes); // TRON wallet creation (Privy Tier 2)
 app.route('/api/tron-transaction', tronTransactionRoutes); // TRON transaction signing (Privy Tier 2)
 app.route('/api/solana-wallet', solanaWalletRoutes); // Solana wallet - server-side custodial with social login
+app.route('/api/server-wallet', serverWalletRoutes); // Generic server wallet for EVM chains (ethereum, arbitrum, bsc, etc.)
 app.route('/webhooks', privyWebhooksRoutes); // Privy webhooks handler (event logging)
 app.route('/api/wallet-sponsor', walletSponsorRoutes); // On-demand wallet sponsorship (gas funding)
 app.route('/api/debridge-monitor', debridgeMonitorRoutes); // DeBridge order monitoring and auto-recharge

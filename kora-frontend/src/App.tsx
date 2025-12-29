@@ -7,6 +7,25 @@ function App() {
   const [blockhash, setBlockhash] = useState<BlockhashResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string>('')
+  const [copied, setCopied] = useState(false)
+
+  const copyToClipboard = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      // Fallback for older browsers
+      const textarea = document.createElement('textarea')
+      textarea.value = text
+      document.body.appendChild(textarea)
+      textarea.select()
+      document.execCommand('copy')
+      document.body.removeChild(textarea)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    }
+  }
 
   // 初始化加载数据
   useEffect(() => {
@@ -55,14 +74,26 @@ function App() {
               <p className="text-xs text-gray-400">Powered by Mullet Finance</p>
             </div>
           </div>
-          <a 
-            href="https://kora.mulletfinance.xyz" 
-            target="_blank" 
-            rel="noopener noreferrer"
-            className="text-sm text-purple-400 hover:text-purple-300 transition"
-          >
-            API Endpoint →
-          </a>
+          <div className="flex items-center gap-2">
+            <code className="text-xs text-gray-500 bg-gray-800/50 px-2 py-1 rounded">
+              https://kora.mulletfinance.xyz
+            </code>
+            <button
+              onClick={() => copyToClipboard('https://kora.mulletfinance.xyz')}
+              className="p-1.5 text-purple-400 hover:text-purple-300 hover:bg-purple-500/20 rounded transition"
+              title="复制 API 端点"
+            >
+              {copied ? (
+                <svg className="w-4 h-4 text-green-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                </svg>
+              ) : (
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                </svg>
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
@@ -133,7 +164,7 @@ function App() {
               </div>
             )}
             <p className="text-xs text-gray-500 mt-2">
-              有效高度: {blockhash?.lastValidBlockHeight || 'N/A'}
+              用于构建交易
             </p>
           </div>
 
@@ -280,7 +311,7 @@ function App() {
 
       {/* Footer */}
       <footer className="border-t border-gray-800 mt-12 py-8 text-center text-gray-500 text-sm">
-        <p>© 2024 Mullet Finance. Powered by Kora.</p>
+        <p>© 2025 Mullet Finance. Powered by Kora.</p>
       </footer>
     </div>
   )

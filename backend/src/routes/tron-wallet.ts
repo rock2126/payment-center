@@ -1,5 +1,14 @@
 /**
- * TRON Wallet Creation via Privy Server SDK
+ * TRON Wallet Creation via Privy Server SDK - Mode 2 (Server-owned Wallets)
+ * 
+ * This implements Authorization Key owned wallets for platform-managed custodial wallets.
+ * The application (via Authorization Key) controls the wallet, not the user.
+ * 
+ * Use cases:
+ * - Social login users who need seamless onboarding
+ * - Automatic gas sponsorship for Web2 users
+ * - Bridge functionality with zero friction
+ * - Server-side transaction execution without user involvement
  * 
  * Privy's Tier 2 chain support (TRON) requires using the server-side SDK
  * to create embedded wallets, as the client SDK only supports Tier 3 chains
@@ -7,23 +16,36 @@
  */
 
 import { Hono } from 'hono';
-import { PrivyClient } from '@privy-io/server-auth';
+import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
+import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
 
 const app = new Hono<{ Bindings: Env }>();
 
-// Initialize Privy server client
-// Note: This will be initialized per-request with env variables
-function getPrivyClient(env: Env) {
-  return new PrivyClient(
+// Initialize Privy server-auth client (for token verification)
+function getPrivyServerAuthClient(env: Env) {
+  return new PrivyServerAuthClient(
     env.PRIVY_APP_ID || '',
     env.PRIVY_APP_SECRET || ''
   );
 }
 
+// Initialize Privy Node client (for wallets().create())
+function getPrivyNodeClient(env: Env) {
+  return new PrivyClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
+}
+
 /**
  * POST /api/tron-wallet/create
- * Create a TRON embedded wallet for the authenticated user
+ * Create a TRON embedded wallet owned by the application (Authorization Key)
+ * 
+ * Mode 2: Server-owned wallets
+ * - Wallet is owned by SESSION_SIGNER_ID (Authorization Key)
+ * - User ID is stored in metadata for lookup
+ * - Server can execute transactions without user involvement
  * 
  * Request headers:
  *   - Authorization: Bearer <privy-access-token>
@@ -35,8 +57,9 @@ function getPrivyClient(env: Env) {
  */
 app.post('/create', async (c) => {
   try {
-    // Initialize Privy client with environment variables
-    const privy = getPrivyClient(c.env);
+    // Initialize Privy clients with environment variables
+    const privyAuth = getPrivyServerAuthClient(c.env);
+    const privyNode = getPrivyNodeClient(c.env);
 
     // Get access token from Authorization header
     const authHeader = c.req.header('Authorization');
@@ -47,40 +70,56 @@ app.post('/create', async (c) => {
     const accessToken = authHeader.substring(7);
 
     // Verify the access token and get user ID
-    const claims = await privy.verifyAuthToken(accessToken);
+    const claims = await privyAuth.verifyAuthToken(accessToken);
     const userId = claims.userId;
 
-    console.log('[TRON Wallet] Creating TRON wallet for user:', userId);
+    console.log('[TRON Wallet] Creating server-owned TRON wallet for user:', userId);
 
-    // Create TRON embedded wallet using server SDK
-    // By default, when created via createWallets with userId, the user becomes the owner
-    const updatedUser = await privy.createWallets({
-      userId,
-      wallets: [{
+    // Check if user already has a TRON wallet (stored in KV)
+    const existingWalletId = await c.env.KV?.get(`tron:wallet:user:${userId}`);
+    if (existingWalletId) {
+      // Get existing wallet info
+      const walletAddress = await c.env.KV?.get(`tron:wallet:address:${existingWalletId}`);
+      const walletPublicKey = await c.env.KV?.get(`tron:wallet:publicKey:${existingWalletId}`);
+      
+      console.log('[TRON Wallet] User already has a wallet:', existingWalletId);
+      return c.json({
+        address: walletAddress,
+        walletId: existingWalletId,
         chainType: 'tron',
-        policyIds: [], // No policies initially
-      }],
-    });
-
-    // Find the newly created TRON wallet
-    const tronWallet = updatedUser.linkedAccounts?.find(
-      (account: any) => account.type === 'wallet' && account.chainType === 'tron'
-    ) as any;
-
-    if (!tronWallet) {
-      throw new Error('TRON wallet was not created');
+        publicKey: walletPublicKey,
+        existing: true,
+        message: 'User already has a TRON wallet'
+      });
     }
 
-    console.log('[TRON Wallet] Successfully created TRON wallet:', tronWallet.address);
-    console.log('[TRON Wallet] Full wallet object:', JSON.stringify(tronWallet, null, 2));
-    console.log('[TRON Wallet] Wallet owner info:', {
-      walletClientId: tronWallet.walletClientId,
-      walletIndex: tronWallet.walletIndex,
-      recoveryMethod: tronWallet.recoveryMethod,
-      // Check if there's any owner or authorization info
-      hasOwner: !!tronWallet.owner,
-      hasOwnerId: !!tronWallet.ownerId,
+    // Get Authorization Key ID from environment
+    const authKeyId = c.env.SESSION_SIGNER_ID;
+    if (!authKeyId) {
+      throw new Error('SESSION_SIGNER_ID not configured - cannot create server-owned wallet');
+    }
+
+    console.log('[TRON Wallet] Using Authorization Key:', authKeyId);
+
+    // Create TRON wallet owned by Authorization Key (Mode 2)
+    // The wallet is controlled by the application, not the user
+    const wallet = await privyNode.wallets().create({
+      chain_type: 'tron',
+      // owner_id sets the Authorization Key as the owner
+      // This means the server controls the wallet, not the user
+      owner_id: authKeyId,
     });
+
+    console.log('[TRON Wallet] Successfully created server-owned TRON wallet:', wallet.address);
+    console.log('[TRON Wallet] Wallet ID:', wallet.id);
+    console.log('[TRON Wallet] Owner ID:', wallet.owner_id);
+
+    // Store wallet-user mapping in KV for lookup
+    // This allows us to find the wallet by user ID later
+    await c.env.KV?.put(`tron:wallet:user:${userId}`, wallet.id);
+    await c.env.KV?.put(`tron:wallet:address:${wallet.id}`, wallet.address);
+    await c.env.KV?.put(`tron:wallet:publicKey:${wallet.id}`, wallet.public_key || '');
+    await c.env.KV?.put(`tron:wallet:owner:${wallet.id}`, userId); // Reverse lookup
 
     // Fund the new wallet with initial TRX (for first transactions)
     let fundingTxid: string | undefined;
@@ -90,25 +129,21 @@ app.post('/create', async (c) => {
       // 检查用户今天的转账次数限制（每天最多1次）
       const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
       const fundingKey = `tron:funding:${userId}:${today}`;
-      const fundingCount = await c.env.KV.get(fundingKey);
+      const fundingCount = await c.env.KV?.get(fundingKey);
       const currentCount = fundingCount ? parseInt(fundingCount) : 0;
       
       if (currentCount >= 1) {
         console.log('[TRON Wallet] User has reached daily funding limit:', currentCount);
         // 继续创建钱包，但不资助
         return c.json({
-          address: tronWallet.address,
-          walletId: tronWallet.walletId || tronWallet.id,
+          address: wallet.address,
+          walletId: wallet.id,
           chainType: 'tron',
-          publicKey: tronWallet.publicKey,
+          publicKey: wallet.public_key,
+          ownerId: wallet.owner_id,
           funding: {
             message: 'Daily funding limit reached (1 time per day)',
             limitReached: true
-          },
-          debug: {
-            walletClientId: tronWallet.walletClientId,
-            hasOwner: !!tronWallet.owner,
-            hasOwnerId: !!tronWallet.ownerId,
           }
         });
       }
@@ -123,11 +158,6 @@ app.post('/create', async (c) => {
       
       // 日志输出 faucet private key
       console.log('[TRON Wallet] Faucet private key configured:', !!faucetPrivateKey);
-      if (faucetPrivateKey) {
-        const keyPreview = faucetPrivateKey.substring(0, 8) + '...' + faucetPrivateKey.substring(faucetPrivateKey.length - 8);
-        console.log('[TRON Wallet] Faucet private key:', keyPreview);
-        console.log('[TRON Wallet] Faucet key length:', faucetPrivateKey.length);
-      }
       console.log('[TRON Wallet] Initial funding amount:', initialTrxAmount, 'TRX');
       
       if (faucetPrivateKey && initialTrxAmount > 0) {
@@ -143,11 +173,11 @@ app.post('/create', async (c) => {
         });
         
         // Convert TRX to SUN (1 TRX = 1,000,000 SUN)
-        const amountInSun = tronWeb.toSun(initialTrxAmount);
+        const amountInSun = Number(tronWeb.toSun(initialTrxAmount));
         
         // Create and send transaction
         const tx = await tronWeb.trx.sendTransaction(
-          tronWallet.address,
+          wallet.address,
           amountInSun
         );
         
@@ -157,7 +187,7 @@ app.post('/create', async (c) => {
           console.log('[TRON Wallet] ✅ Funded wallet successfully:', fundingTxid);
           
           // 更新转账次数计数器（24小时后自动过期）
-          await c.env.KV.put(fundingKey, (currentCount + 1).toString(), {
+          await c.env.KV?.put(fundingKey, (currentCount + 1).toString(), {
             expirationTtl: 86400 // 24 hours
           });
           console.log('[TRON Wallet] Updated funding count:', currentCount + 1, '/1 for today');
@@ -173,10 +203,11 @@ app.post('/create', async (c) => {
     }
 
     return c.json({
-      address: tronWallet.address,
-      walletId: tronWallet.walletId || tronWallet.id,
+      address: wallet.address,
+      walletId: wallet.id,
       chainType: 'tron',
-      publicKey: tronWallet.publicKey,
+      publicKey: wallet.public_key,
+      ownerId: wallet.owner_id,
       funding: fundingTxid ? {
         txid: fundingTxid,
         amount: fundingAmount,
@@ -184,12 +215,6 @@ app.post('/create', async (c) => {
         message: `Initial ${fundingAmount} TRX funded for gas fees`
       } : {
         message: 'No initial funding (faucet not configured)'
-      },
-      // Include debug info
-      debug: {
-        walletClientId: tronWallet.walletClientId,
-        hasOwner: !!tronWallet.owner,
-        hasOwnerId: !!tronWallet.ownerId,
       }
     });
 
@@ -215,6 +240,8 @@ app.post('/create', async (c) => {
  * GET /api/tron-wallet
  * Get the user's TRON wallet if it exists
  * 
+ * For Mode 2 (server-owned wallets), we look up the wallet from KV storage
+ * 
  * Request headers:
  *   - Authorization: Bearer <privy-access-token>
  * 
@@ -226,7 +253,7 @@ app.post('/create', async (c) => {
 app.get('/', async (c) => {
   try {
     // Initialize Privy client with environment variables
-    const privy = getPrivyClient(c.env);
+    const privyAuth = getPrivyServerAuthClient(c.env);
 
     const authHeader = c.req.header('Authorization');
     if (!authHeader?.startsWith('Bearer ')) {
@@ -234,31 +261,126 @@ app.get('/', async (c) => {
     }
 
     const accessToken = authHeader.substring(7);
-    const claims = await privy.verifyAuthToken(accessToken);
+    const claims = await privyAuth.verifyAuthToken(accessToken);
     const userId = claims.userId;
 
-    // Get user and check for TRON wallet
-    const user = await privy.getUser(userId);
-    const tronWallet = user.linkedAccounts?.find(
-      (account: any) => account.type === 'wallet' && account.chainType === 'tron'
-    ) as any;
-
-    if (!tronWallet) {
+    // Look up wallet from KV storage (Mode 2)
+    const walletId = await c.env.KV?.get(`tron:wallet:user:${userId}`);
+    
+    if (!walletId) {
+      // Fallback: Check if user has a wallet linked to their account (Mode 1 legacy)
+      const user = await privyAuth.getUser(userId);
+      const legacyWallet = user.linkedAccounts?.find(
+        (account: any) => account.type === 'wallet' && account.chainType === 'tron'
+      ) as any;
+      
+      if (legacyWallet) {
+        return c.json({
+          exists: true,
+          address: legacyWallet.address,
+          walletId: legacyWallet.walletId || legacyWallet.id,
+          chainType: 'tron',
+          publicKey: legacyWallet.publicKey,
+          mode: 'legacy-user-owned'
+        });
+      }
+      
       return c.json({ exists: false });
     }
 
+    // Get wallet details from KV
+    const walletAddress = await c.env.KV?.get(`tron:wallet:address:${walletId}`);
+    const walletPublicKey = await c.env.KV?.get(`tron:wallet:publicKey:${walletId}`);
+
     return c.json({
       exists: true,
-      address: tronWallet.address,
-      walletId: tronWallet.walletId || tronWallet.id,
+      address: walletAddress,
+      walletId: walletId,
       chainType: 'tron',
-      publicKey: tronWallet.publicKey,
+      publicKey: walletPublicKey,
+      mode: 'server-owned'
     });
 
   } catch (error: any) {
     console.error('[TRON Wallet] Failed to get wallet:', error);
     return c.json({
       error: 'Failed to get TRON wallet',
+      message: error.message || 'Unknown error',
+    }, 500);
+  }
+});
+
+/**
+ * GET /api/tron-wallet/check
+ * Check if user has a TRON wallet (alias for GET /)
+ */
+app.get('/check', async (c) => {
+  try {
+    const privyAuth = getPrivyServerAuthClient(c.env);
+
+    const authHeader = c.req.header('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Missing or invalid authorization header' }, 401);
+    }
+
+    const accessToken = authHeader.substring(7);
+    const claims = await privyAuth.verifyAuthToken(accessToken);
+    const userId = claims.userId;
+
+    // Check if user has a wallet in KV
+    const walletId = await c.env.KV?.get(`tron:wallet:user:${userId}`);
+    
+    if (!walletId) {
+      return c.json({ exists: false, chain: 'tron' });
+    }
+
+    const walletAddress = await c.env.KV?.get(`tron:wallet:address:${walletId}`);
+
+    return c.json({
+      exists: true,
+      address: walletAddress,
+      walletId: walletId,
+      chain: 'tron',
+      chainType: 'tron'
+    });
+
+  } catch (error: any) {
+    console.error('[TRON Wallet] Failed to check wallet:', error);
+    return c.json({
+      error: 'Failed to check TRON wallet',
+      message: error.message || 'Unknown error',
+    }, 500);
+  }
+});
+
+/**
+ * GET /api/tron-wallet/by-wallet-id/:walletId
+ * Get wallet info by wallet ID (for internal use)
+ */
+app.get('/by-wallet-id/:walletId', async (c) => {
+  try {
+    const walletId = c.req.param('walletId');
+    
+    const walletAddress = await c.env.KV?.get(`tron:wallet:address:${walletId}`);
+    const walletPublicKey = await c.env.KV?.get(`tron:wallet:publicKey:${walletId}`);
+    const walletOwner = await c.env.KV?.get(`tron:wallet:owner:${walletId}`);
+    
+    if (!walletAddress) {
+      return c.json({ exists: false });
+    }
+    
+    return c.json({
+      exists: true,
+      walletId,
+      address: walletAddress,
+      publicKey: walletPublicKey,
+      userId: walletOwner,
+      chainType: 'tron'
+    });
+  } catch (error: any) {
+    console.error('[TRON Wallet] Failed to get wallet by ID:', error);
+    return c.json({
+      error: 'Failed to get wallet',
       message: error.message || 'Unknown error',
     }, 500);
   }

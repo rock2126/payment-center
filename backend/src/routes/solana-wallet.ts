@@ -1,5 +1,5 @@
 /**
- * Solana Wallet Creation via Privy Server SDK
+ * Solana Wallet Creation via Privy Server SDK - Mode 2 (Server-owned Wallets)
  * 
  * This implements server-side wallet creation for platform-managed custodial wallets.
  * Use cases:
@@ -8,30 +8,39 @@
  * - Bridge functionality with zero friction
  * 
  * Features:
- * - Server-side wallet creation (platform custodial)
- * - Automatic gas sponsorship
- * - Session signer for offline transactions
+ * - Server-owned wallet creation (Mode 2 - platform custodial)
+ * - Wallet is owned by Authorization Key (SESSION_SIGNER_ID)
+ * - Server can execute transactions without user involvement
  * - 便捷的入金和出金， 只支持社交媒体登录用户
  * - Bridge integration support
  */
 
 import { Hono } from 'hono';
-import { PrivyClient } from '@privy-io/server-auth';
+import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
+import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
 
 const app = new Hono<{ Bindings: Env }>();
 
-// Initialize Privy server client
-function getPrivyClient(env: Env) {
-  return new PrivyClient(
+// Initialize Privy server-auth client (for token verification)
+function getPrivyServerAuthClient(env: Env) {
+  return new PrivyServerAuthClient(
     env.PRIVY_APP_ID || '',
     env.PRIVY_APP_SECRET || ''
   );
 }
 
+// Initialize Privy Node client (for wallets().create())
+function getPrivyNodeClient(env: Env) {
+  return new PrivyClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
+}
+
 /**
  * POST /api/solana-wallet/create
- * Create a Solana embedded wallet for the authenticated user (server-side)
+ * Create a Solana server-owned wallet for the authenticated user (Mode 2)
  * 
  * This creates a platform-managed custodial wallet that:
  * - Is owned by your authorization key (server-side control)
@@ -58,7 +67,8 @@ function getPrivyClient(env: Env) {
  */
 app.post('/create', async (c) => {
   try {
-    const privy = getPrivyClient(c.env);
+    const privyAuth = getPrivyServerAuthClient(c.env);
+    const privyNode = getPrivyNodeClient(c.env);
 
     // Get access token from Authorization header
     const authHeader = c.req.header('Authorization');
@@ -69,59 +79,56 @@ app.post('/create', async (c) => {
     const accessToken = authHeader.substring(7);
 
     // Verify the access token and get user ID
-    const claims = await privy.verifyAuthToken(accessToken);
+    const claims = await privyAuth.verifyAuthToken(accessToken);
     const userId = claims.userId;
 
-    // Parse request body for options
-    const body = await c.req.json().catch(() => ({}));
-    const enableGasSponsorship = body.enableGasSponsorship !== false; // default true
-    const enableSessionSigner = body.enableSessionSigner !== false; // default true
+    console.log('[Solana Wallet] Creating server-owned Solana wallet for user:', userId);
 
-    console.log('[Solana Wallet] Creating server-managed Solana wallet for user:', userId);
-    console.log('[Solana Wallet] Options:', { enableGasSponsorship, enableSessionSigner });
-
-    // Create Solana embedded wallet using server SDK
-    // The wallet will be owned by the user but managed server-side
-    const updatedUser = await privy.createWallets({
-      userId,
-      wallets: [{
+    // Check if user already has a Solana wallet (stored in KV)
+    const existingWalletId = await c.env.KV?.get(`solana:wallet:user:${userId}`);
+    if (existingWalletId) {
+      // Get existing wallet info
+      const walletAddress = await c.env.KV?.get(`solana:wallet:address:${existingWalletId}`);
+      
+      console.log('[Solana Wallet] User already has a Solana wallet:', existingWalletId);
+      return c.json({
+        address: walletAddress,
+        walletId: existingWalletId,
         chainType: 'solana',
-        policyIds: [], // No policies initially, can be added later for restrictions
-      }],
-    });
-
-    // Find the newly created Solana wallet
-    const solanaWallet = updatedUser.linkedAccounts?.find(
-      (account: any) => account.type === 'wallet' && account.chainType === 'solana'
-    ) as any;
-
-    if (!solanaWallet) {
-      throw new Error('Solana wallet was not created');
+        existing: true,
+        message: 'User already has a Solana wallet'
+      });
     }
 
-    console.log('[Solana Wallet] Successfully created Solana wallet:', solanaWallet.address);
+    // Get Authorization Key ID from environment
+    const authKeyId = c.env.SESSION_SIGNER_ID;
+    if (!authKeyId) {
+      throw new Error('SESSION_SIGNER_ID not configured - cannot create server-owned wallet');
+    }
 
-    // Prepare response
-    const response: any = {
-      address: solanaWallet.address,
-      walletId: solanaWallet.walletId || solanaWallet.id,
+    console.log('[Solana Wallet] Using Authorization Key:', authKeyId);
+
+    // Create wallet owned by Authorization Key (Mode 2)
+    const wallet = await privyNode.wallets().create({
+      chain_type: 'solana',
+      owner_id: authKeyId,
+    });
+
+    console.log('[Solana Wallet] Successfully created Solana wallet:', wallet.address);
+    console.log('[Solana Wallet] Wallet ID:', wallet.id);
+    console.log('[Solana Wallet] Owner ID:', wallet.owner_id);
+
+    // Store wallet-user mapping in KV for lookup
+    await c.env.KV?.put(`solana:wallet:user:${userId}`, wallet.id);
+    await c.env.KV?.put(`solana:wallet:address:${wallet.id}`, wallet.address);
+    await c.env.KV?.put(`solana:wallet:owner:${wallet.id}`, userId);
+
+    return c.json({
+      address: wallet.address,
+      walletId: wallet.id,
       chainType: 'solana',
-      publicKey: solanaWallet.publicKey,
-      features: {
-        gasSponsorship: enableGasSponsorship,
-        sessionSigner: enableSessionSigner,
-      },
-      info: {
-        walletClientId: solanaWallet.walletClientId,
-        recoveryMethod: solanaWallet.recoveryMethod,
-        createdAt: new Date().toISOString(),
-      }
-    };
-
-    // Note: Gas sponsorship is configured in Privy Dashboard
-    // Session signer can be added via separate endpoint if needed
-
-    return c.json(response);
+      ownerId: wallet.owner_id,
+    });
 
   } catch (error: any) {
     console.error('[Solana Wallet] Failed to create wallet:', error);
@@ -193,6 +200,49 @@ app.get('/', async (c) => {
     console.error('[Solana Wallet] Failed to get wallet:', error);
     return c.json({
       error: 'Failed to get Solana wallet',
+      message: error.message || 'Unknown error',
+    }, 500);
+  }
+});
+
+/**
+ * GET /api/solana-wallet/check
+ * Check if user has a Solana wallet
+ */
+app.get('/check', async (c) => {
+  try {
+    const privyAuth = getPrivyServerAuthClient(c.env);
+
+    const authHeader = c.req.header('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Missing or invalid authorization header' }, 401);
+    }
+
+    const accessToken = authHeader.substring(7);
+    const claims = await privyAuth.verifyAuthToken(accessToken);
+    const userId = claims.userId;
+
+    // Check KV storage for server-owned wallets
+    const walletId = await c.env.KV?.get(`solana:wallet:user:${userId}`);
+    
+    if (walletId) {
+      const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+      return c.json({
+        exists: true,
+        address: walletAddress,
+        walletId: walletId,
+        chain: 'solana',
+        chainType: 'solana',
+        mode: 'server-owned'
+      });
+    }
+
+    return c.json({ exists: false, chain: 'solana' });
+
+  } catch (error: any) {
+    console.error('[Solana Wallet] Failed to check wallet:', error);
+    return c.json({
+      error: 'Failed to check Solana wallet',
       message: error.message || 'Unknown error',
     }, 500);
   }

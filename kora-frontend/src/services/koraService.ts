@@ -17,23 +17,31 @@ interface KoraResponse<T> {
 }
 
 interface PayerSignerResult {
-  payerPubkey: string
+  signer_address: string
+  payment_address: string
 }
 
-interface TokenInfo {
+export interface TokenInfo {
   mint: string
-  decimals: number
   symbol: string
+  decimals: number
 }
 
 interface SupportedTokensResult {
-  tokens: TokenInfo[]
+  tokens: string[]  // Kora 返回的是 mint 地址数组
 }
 
-interface BlockhashResult {
+// 已知代币信息映射
+const KNOWN_TOKENS: Record<string, Omit<TokenInfo, 'mint'>> = {
+  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v': { symbol: 'USDC', decimals: 6 },
+  'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB': { symbol: 'USDT', decimals: 6 },
+  'So11111111111111111111111111111111111111112': { symbol: 'wSOL', decimals: 9 },
+}
+
+export interface BlockhashResult {
   blockhash: string
-  lastValidBlockHeight: number
-  validUntil: string
+  lastValidBlockHeight?: number
+  validUntil?: string
 }
 
 interface SignResult {
@@ -74,7 +82,7 @@ export const koraService = {
    */
   async getPayerSigner(): Promise<string> {
     const result = await koraRpc<PayerSignerResult>('getPayerSigner')
-    return result.payerPubkey
+    return result.signer_address
   },
 
   /**
@@ -82,7 +90,15 @@ export const koraService = {
    */
   async getSupportedTokens(): Promise<TokenInfo[]> {
     const result = await koraRpc<SupportedTokensResult>('getSupportedTokens')
-    return result.tokens
+    // 将 mint 地址数组转换为 TokenInfo 数组
+    return result.tokens.map((mint) => {
+      const known = KNOWN_TOKENS[mint]
+      return {
+        mint,
+        symbol: known?.symbol || mint.slice(0, 4) + '...',
+        decimals: known?.decimals || 9,
+      }
+    })
   },
 
   /**
@@ -111,5 +127,3 @@ export const koraService = {
     return result.signature
   },
 }
-
-export type { TokenInfo, BlockhashResult }
