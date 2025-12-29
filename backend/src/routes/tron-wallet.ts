@@ -71,25 +71,34 @@ app.post('/create', async (c) => {
 
     // Verify the access token and get user ID
     const claims = await privyAuth.verifyAuthToken(accessToken);
-    const userId = claims.userId;
+    const privyUserId = claims.userId;
 
-    console.log('[TRON Wallet] Creating server-owned TRON wallet for user:', userId);
+    // 🔥 Get tradeAccountId from request body (required)
+    const body = await c.req.json().catch(() => ({}));
+    const tradeAccountId = body.tradeAccountId;
 
-    // Check if user already has a TRON wallet (stored in KV)
-    const existingWalletId = await c.env.KV?.get(`tron:wallet:user:${userId}`);
+    if (!tradeAccountId) {
+      return c.json({ error: 'Missing tradeAccountId in request body' }, 400);
+    }
+
+    console.log('[TRON Wallet] Creating server-owned TRON wallet for tradeAccountId:', tradeAccountId, 'privyUser:', privyUserId);
+
+    // 🔥 Check if tradeAccount already has a TRON wallet (stored in KV)
+    const existingWalletId = await c.env.KV?.get(`tron:wallet:trade-account:${tradeAccountId}`);
     if (existingWalletId) {
       // Get existing wallet info
       const walletAddress = await c.env.KV?.get(`tron:wallet:address:${existingWalletId}`);
       const walletPublicKey = await c.env.KV?.get(`tron:wallet:publicKey:${existingWalletId}`);
       
-      console.log('[TRON Wallet] User already has a wallet:', existingWalletId);
+      console.log('[TRON Wallet] TradeAccount already has a wallet:', existingWalletId);
       return c.json({
         address: walletAddress,
         walletId: existingWalletId,
         chainType: 'tron',
         publicKey: walletPublicKey,
+        tradeAccountId,
         existing: true,
-        message: 'User already has a TRON wallet'
+        message: 'TradeAccount already has a TRON wallet'
       });
     }
 
@@ -114,12 +123,13 @@ app.post('/create', async (c) => {
     console.log('[TRON Wallet] Wallet ID:', wallet.id);
     console.log('[TRON Wallet] Owner ID:', wallet.owner_id);
 
-    // Store wallet-user mapping in KV for lookup
-    // This allows us to find the wallet by user ID later
-    await c.env.KV?.put(`tron:wallet:user:${userId}`, wallet.id);
+    // 🔥 Store wallet mapping using tradeAccountId as key (like Solana)
+    await c.env.KV?.put(`tron:wallet:trade-account:${tradeAccountId}`, wallet.id);
     await c.env.KV?.put(`tron:wallet:address:${wallet.id}`, wallet.address);
     await c.env.KV?.put(`tron:wallet:publicKey:${wallet.id}`, wallet.public_key || '');
-    await c.env.KV?.put(`tron:wallet:owner:${wallet.id}`, userId); // Reverse lookup
+    await c.env.KV?.put(`tron:wallet:owner:${wallet.id}`, tradeAccountId);
+    // Also store reverse lookup by address
+    await c.env.KV?.put(`tron:wallet:by-address:${wallet.address}`, tradeAccountId);
 
     // Fund the new wallet with initial TRX (for first transactions)
     let fundingTxid: string | undefined;
@@ -128,18 +138,19 @@ app.post('/create', async (c) => {
     try {
       // 检查用户今天的转账次数限制（每天最多1次）
       const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
-      const fundingKey = `tron:funding:${userId}:${today}`;
+      const fundingKey = `tron:funding:${tradeAccountId}:${today}`;
       const fundingCount = await c.env.KV?.get(fundingKey);
       const currentCount = fundingCount ? parseInt(fundingCount) : 0;
       
       if (currentCount >= 1) {
-        console.log('[TRON Wallet] User has reached daily funding limit:', currentCount);
+        console.log('[TRON Wallet] TradeAccount has reached daily funding limit:', currentCount);
         // 继续创建钱包，但不资助
         return c.json({
           address: wallet.address,
           walletId: wallet.id,
           chainType: 'tron',
           publicKey: wallet.public_key,
+          tradeAccountId,
           ownerId: wallet.owner_id,
           funding: {
             message: 'Daily funding limit reached (1 time per day)',
@@ -282,30 +293,18 @@ app.get('/', async (c) => {
 
     const accessToken = authHeader.substring(7);
     const claims = await privyAuth.verifyAuthToken(accessToken);
-    const userId = claims.userId;
 
-    // Look up wallet from KV storage (Mode 2)
-    const walletId = await c.env.KV?.get(`tron:wallet:user:${userId}`);
+    // 🔥 Get tradeAccountId from query params
+    const tradeAccountId = c.req.query('tradeAccountId');
+    if (!tradeAccountId) {
+      return c.json({ error: 'Missing tradeAccountId query parameter' }, 400);
+    }
+
+    // Look up wallet from KV storage using tradeAccountId
+    const walletId = await c.env.KV?.get(`tron:wallet:trade-account:${tradeAccountId}`);
     
     if (!walletId) {
-      // Fallback: Check if user has a wallet linked to their account (Mode 1 legacy)
-      const user = await privyAuth.getUser(userId);
-      const legacyWallet = user.linkedAccounts?.find(
-        (account: any) => account.type === 'wallet' && account.chainType === 'tron'
-      ) as any;
-      
-      if (legacyWallet) {
-        return c.json({
-          exists: true,
-          address: legacyWallet.address,
-          walletId: legacyWallet.walletId || legacyWallet.id,
-          chainType: 'tron',
-          publicKey: legacyWallet.publicKey,
-          mode: 'legacy-user-owned'
-        });
-      }
-      
-      return c.json({ exists: false });
+      return c.json({ exists: false, tradeAccountId });
     }
 
     // Get wallet details from KV
@@ -318,6 +317,7 @@ app.get('/', async (c) => {
       walletId: walletId,
       chainType: 'tron',
       publicKey: walletPublicKey,
+      tradeAccountId,
       mode: 'server-owned'
     });
 
@@ -345,13 +345,18 @@ app.get('/check', async (c) => {
 
     const accessToken = authHeader.substring(7);
     const claims = await privyAuth.verifyAuthToken(accessToken);
-    const userId = claims.userId;
 
-    // Check if user has a wallet in KV
-    const walletId = await c.env.KV?.get(`tron:wallet:user:${userId}`);
+    // 🔥 Get tradeAccountId from query params
+    const tradeAccountId = c.req.query('tradeAccountId');
+    if (!tradeAccountId) {
+      return c.json({ error: 'Missing tradeAccountId query parameter' }, 400);
+    }
+
+    // Check if tradeAccount has a wallet in KV
+    const walletId = await c.env.KV?.get(`tron:wallet:trade-account:${tradeAccountId}`);
     
     if (!walletId) {
-      return c.json({ exists: false, chain: 'tron' });
+      return c.json({ exists: false, chain: 'tron', tradeAccountId });
     }
 
     const walletAddress = await c.env.KV?.get(`tron:wallet:address:${walletId}`);
@@ -361,7 +366,8 @@ app.get('/check', async (c) => {
       address: walletAddress,
       walletId: walletId,
       chain: 'tron',
-      chainType: 'tron'
+      chainType: 'tron',
+      tradeAccountId,
     });
 
   } catch (error: any) {

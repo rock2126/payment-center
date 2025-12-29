@@ -1104,27 +1104,27 @@ async function checkTronBalance(
 const MIN_BRIDGE_AMOUNT = BigInt(1_000_000); // 1 USDC (6 decimals)
 const MIN_BRIDGE_AMOUNT_18 = BigInt('1000000000000000000'); // 1 USDC (18 decimals for BSC)
 
-// 链 ID 映射
-const CHAIN_ID_MAP: Record<string, string> = {
-  SOL: 'solana',
-  ETH: 'ethereum',
-  TRON: 'tron',
-  ARB: 'arbitrum',
-  BSC: 'bsc',
-  BASE: 'base',
-  MATIC: 'polygon',
-};
+// EVM 链列表（所有 EVM 链共享同一个地址）
+const EVM_CHAINS = ['ethereum', 'arbitrum', 'bsc', 'base', 'polygon'];
 
 /**
- * Cron 调用：扫描所有非 Solana 钱包余额，有余额就自动桥接
- * 🔥 从 D1 数据库获取钱包
+ * Cron 调用：扫描所有 Privy Server Wallet 余额，有余额就自动桥接
+ * 🔥 从 KV 获取 Privy Server Wallet 地址
+ * 
+ * KV 存储结构（全部使用 tradeAccountId）：
+ * - solana:wallet:trade-account:{tradeAccountId} → walletId
+ * - solana:wallet:address:{walletId} → address
+ * - evm:wallet:trade-account:{tradeAccountId} → walletId
+ * - evm:wallet:address:{walletId} → address
+ * - tron:wallet:trade-account:{tradeAccountId} → walletId
+ * - tron:wallet:address:{walletId} → address
  */
 export async function processPendingBridges(env: Env): Promise<{
   processed: number;
   success: number;
   failed: number;
 }> {
-  console.log('[AutoBridge] Scanning wallets for auto-bridge...');
+  console.log('[AutoBridge] Scanning Privy Server Wallets for auto-bridge...');
   
   let processed = 0;
   let success = 0;
@@ -1132,174 +1132,174 @@ export async function processPendingBridges(env: Env): Promise<{
   
   const tokens = ['USDC', 'USDT'];
   
-  // 🔥 从 D1 数据库获取所有钱包地址
-  const d1 = env.D1_COBO_DATABASE;
-  if (!d1) {
-    console.log('[AutoBridge] D1 database not available');
+  if (!env.KV) {
+    console.log('[AutoBridge] KV not available');
     return { processed: 0, success: 0, failed: 0 };
   }
   
   try {
-    const { drizzle } = await import('drizzle-orm/d1');
-    const { eq, ne } = await import('drizzle-orm');
-    const coboSchema = await import('../database/cobo-schema');
-    const db = drizzle(d1, { schema: coboSchema });
+    // 🔥 从 KV 扫描所有 Solana 钱包（以 tradeAccountId 为主键）
+    const solanaPrefix = 'solana:wallet:trade-account:';
+    const solanaList = await env.KV.list({ prefix: solanaPrefix, limit: 1000 });
     
-    // 获取所有非 Solana 的活跃地址
-    const dbAddresses = await db
-      .select({
-        address: coboSchema.userDepositAddresses.address,
-        userId: coboSchema.userDepositAddresses.userId,
-        chainId: coboSchema.userDepositAddresses.chainId,
-        walletId: coboSchema.userDepositAddresses.walletId,
-      })
-      .from(coboSchema.userDepositAddresses)
-      .where(eq(coboSchema.userDepositAddresses.status, 'active'));
+    console.log(`[AutoBridge] Found ${solanaList.keys.length} Solana wallets in KV`);
     
-    console.log(`[AutoBridge] Found ${dbAddresses.length} addresses in D1`);
-    
-    // 按用户分组，找出有 Solana 地址的用户
-    const userWallets: Record<string, {
+    // 收集所有 tradeAccount 的钱包信息
+    const tradeAccountWallets: Record<string, {
+      solanaWalletId?: string;
       solanaAddress?: string;
-      evmAddresses: Array<{ chain: string; address: string; walletId: string }>;
-      tronAddresses: Array<{ address: string; walletId: string }>;
+      evmWalletId?: string;
+      evmAddress?: string;
+      tronWalletId?: string;
+      tronAddress?: string;
     }> = {};
     
-    for (const addr of dbAddresses) {
-      const chain = CHAIN_ID_MAP[addr.chainId] || addr.chainId.toLowerCase();
+    // 遍历每个 Solana 钱包
+    for (const key of solanaList.keys) {
+      const tradeAccountId = key.name.replace(solanaPrefix, '');
+      const solanaWalletId = await env.KV.get(key.name);
+      if (!solanaWalletId) continue;
       
-      if (!userWallets[addr.userId]) {
-        userWallets[addr.userId] = { evmAddresses: [], tronAddresses: [] };
+      const solanaAddress = await env.KV.get(`solana:wallet:address:${solanaWalletId}`);
+      if (!solanaAddress) continue;
+      
+      if (!tradeAccountWallets[tradeAccountId]) {
+        tradeAccountWallets[tradeAccountId] = {};
+      }
+      tradeAccountWallets[tradeAccountId].solanaWalletId = solanaWalletId;
+      tradeAccountWallets[tradeAccountId].solanaAddress = solanaAddress;
+      
+      // 获取该 tradeAccount 的 EVM 钱包
+      const evmWalletId = await env.KV.get(`evm:wallet:trade-account:${tradeAccountId}`);
+      if (evmWalletId) {
+        const evmAddress = await env.KV.get(`evm:wallet:address:${evmWalletId}`);
+        if (evmAddress) {
+          tradeAccountWallets[tradeAccountId].evmWalletId = evmWalletId;
+          tradeAccountWallets[tradeAccountId].evmAddress = evmAddress;
+        }
       }
       
-      const userWallet = userWallets[addr.userId]!;
-      
-      if (chain === 'solana') {
-        userWallet.solanaAddress = addr.address;
-      } else if (chain === 'tron') {
-        userWallet.tronAddresses.push({ 
-          address: addr.address, 
-          walletId: addr.walletId 
-        });
-      } else if (['ethereum', 'arbitrum', 'bsc', 'base', 'polygon'].includes(chain)) {
-        userWallet.evmAddresses.push({ 
-          chain, 
-          address: addr.address, 
-          walletId: addr.walletId 
-        });
+      // 获取该 tradeAccount 的 TRON 钱包
+      const tronWalletId = await env.KV.get(`tron:wallet:trade-account:${tradeAccountId}`);
+      if (tronWalletId) {
+        const tronAddress = await env.KV.get(`tron:wallet:address:${tronWalletId}`);
+        if (tronAddress) {
+          tradeAccountWallets[tradeAccountId].tronWalletId = tronWalletId;
+          tradeAccountWallets[tradeAccountId].tronAddress = tronAddress;
+        }
       }
     }
     
-    console.log(`[AutoBridge] Found ${Object.keys(userWallets).length} users with wallets`);
+    console.log(`[AutoBridge] Found ${Object.keys(tradeAccountWallets).length} tradeAccounts with wallets`);
     
-    // 遍历每个用户
-    for (const [userId, wallets] of Object.entries(userWallets)) {
+    // 遍历每个 tradeAccount
+    for (const [tradeAccountId, wallets] of Object.entries(tradeAccountWallets)) {
       // 必须有 Solana 地址才能桥接
       if (!wallets.solanaAddress) {
-        console.log(`[AutoBridge] User ${userId.slice(0, 10)}... has no Solana address, skipping`);
+        console.log(`[AutoBridge] TradeAccount ${tradeAccountId} has no Solana address, skipping`);
         continue;
       }
       
-      const solanaAddress = wallets.solanaAddress;
+      const { solanaAddress, evmWalletId, evmAddress, tronWalletId, tronAddress } = wallets;
       
-      // 🔥 检查 EVM 钱包余额
-      for (const evmWallet of wallets.evmAddresses) {
-        const { chain, address: walletAddress, walletId } = evmWallet;
-        
-        for (const token of tokens) {
-          const tokenConfig = TOKEN_CONFIG[chain]?.[token];
-          if (!tokenConfig) continue;
-          
-          const rpcUrl = getRpcUrl(chain, env);
-          const balance = await checkEvmBalance(rpcUrl, walletAddress, tokenConfig.address, tokenConfig.decimals);
-          
-          // 检查最小金额
-          const minAmount = tokenConfig.decimals === 18 ? MIN_BRIDGE_AMOUNT_18 : MIN_BRIDGE_AMOUNT;
-          
-          if (balance >= minAmount) {
-            console.log(`[AutoBridge] 🎯 Found ${chain} ${token} balance: ${balance.toString()} for ${walletAddress}`);
+      // 🔥 检查 EVM 钱包余额（所有 EVM 链共享同一个地址）
+      if (evmAddress && evmWalletId) {
+        for (const chain of EVM_CHAINS) {
+          for (const token of tokens) {
+            const tokenConfig = TOKEN_CONFIG[chain]?.[token];
+            if (!tokenConfig) continue;
             
-            // 检查是否已经在处理中
-            const processingKey = `bridge:processing:${chain}:${walletAddress}:${token}`;
-            const isProcessing = await env.KV?.get(processingKey);
-            if (isProcessing) {
-              console.log(`[AutoBridge] Already processing ${chain}/${token} for ${walletAddress}`);
-              continue;
-            }
+            const rpcUrl = getRpcUrl(chain, env);
+            if (!rpcUrl) continue;
             
-            // 标记为处理中（5 分钟过期）
-            await env.KV?.put(processingKey, Date.now().toString(), { expirationTtl: 300 });
+            const balance = await checkEvmBalance(rpcUrl, evmAddress, tokenConfig.address, tokenConfig.decimals);
             
-            processed++;
+            // 检查最小金额
+            const minAmount = tokenConfig.decimals === 18 ? MIN_BRIDGE_AMOUNT_18 : MIN_BRIDGE_AMOUNT;
             
-            try {
-              // 执行桥接
-              const result = await executeBridge(env, {
-                chain,
-                walletId,
-                walletAddress,
-                amount: balance.toString(),
-                token,
-                solanaAddress,
-              });
+            if (balance >= minAmount) {
+              console.log(`[AutoBridge] 🎯 Found ${chain} ${token} balance: ${balance.toString()} for ${evmAddress}`);
               
-              if (result.success) {
-                console.log(`[AutoBridge] ✅ Bridge initiated: ${chain} ${token} -> Solana, orderId: ${result.orderId}`);
-                
-                // 保存桥接订单到 KV
-                const orderKey = `bridge:order:${result.orderId || result.txHash}`;
-                await env.KV?.put(orderKey, JSON.stringify({
-                  id: result.orderId || result.txHash,
-                  type: 'evm-to-solana',
+              // 检查是否已经在处理中
+              const processingKey = `bridge:processing:${chain}:${evmAddress}:${token}`;
+              const isProcessing = await env.KV?.get(processingKey);
+              if (isProcessing) {
+                console.log(`[AutoBridge] Already processing ${chain}/${token} for ${evmAddress}`);
+                continue;
+              }
+              
+              // 标记为处理中（5 分钟过期）
+              await env.KV?.put(processingKey, Date.now().toString(), { expirationTtl: 300 });
+              
+              processed++;
+              
+              try {
+                // 执行桥接
+                const result = await executeBridge(env, {
                   chain,
-                  token,
+                  walletId: evmWalletId,
+                  walletAddress: evmAddress,
                   amount: balance.toString(),
-                  walletAddress,
-                  walletId,
+                  token,
                   solanaAddress,
-                  orderId: result.orderId,
-                  txHash: result.txHash,
-                  status: 'bridging',
-                  createdAt: new Date().toISOString(),
-                  updatedAt: new Date().toISOString(),
-                }), {
-                  expirationTtl: 86400 * 30,
                 });
                 
-                success++;
-              } else {
-                console.error(`[AutoBridge] ❌ Bridge failed: ${(result as any).error}`);
+                if (result.success) {
+                  console.log(`[AutoBridge] ✅ Bridge initiated: ${chain} ${token} -> Solana, orderId: ${result.orderId}`);
+                  
+                  // 保存桥接订单到 KV
+                  const orderKey = `bridge:order:${result.orderId || result.txHash}`;
+                  await env.KV?.put(orderKey, JSON.stringify({
+                    id: result.orderId || result.txHash,
+                    type: 'evm-to-solana',
+                    chain,
+                    token,
+                    amount: balance.toString(),
+                    walletAddress: evmAddress,
+                    walletId: evmWalletId,
+                    solanaAddress,
+                    orderId: result.orderId,
+                    txHash: result.txHash,
+                    status: 'bridging',
+                    createdAt: new Date().toISOString(),
+                    updatedAt: new Date().toISOString(),
+                  }), {
+                    expirationTtl: 86400 * 30,
+                  });
+                  
+                  success++;
+                } else {
+                  console.error(`[AutoBridge] ❌ Bridge failed: ${(result as any).error}`);
+                  failed++;
+                }
+              } catch (error: any) {
+                console.error(`[AutoBridge] ❌ Bridge error:`, error.message);
                 failed++;
+              } finally {
+                // 处理完成后删除处理中标记
+                await env.KV?.delete(processingKey);
               }
-            } catch (error: any) {
-              console.error(`[AutoBridge] ❌ Bridge error:`, error.message);
-              failed++;
-            } finally {
-              // 处理完成后删除处理中标记
-              await env.KV?.delete(processingKey);
             }
           }
         }
       }
       
       // 🔥 检查 TRON 钱包余额
-      for (const tronWallet of wallets.tronAddresses) {
-        const { address: walletAddress, walletId } = tronWallet;
-        
+      if (tronAddress && tronWalletId && evmWalletId && evmAddress) {
         for (const token of tokens) {
           const tokenConfig = TOKEN_CONFIG.tron?.[token];
           if (!tokenConfig) continue;
           
-          const balance = await checkTronBalance(walletAddress, tokenConfig.address);
+          const balance = await checkTronBalance(tronAddress, tokenConfig.address);
           
           if (balance >= MIN_BRIDGE_AMOUNT) {
-            console.log(`[AutoBridge] 🎯 Found TRON ${token} balance: ${balance.toString()} for ${walletAddress}`);
+            console.log(`[AutoBridge] 🎯 Found TRON ${token} balance: ${balance.toString()} for ${tronAddress}`);
             
             // 检查是否已经在处理中
-            const processingKey = `bridge:processing:tron:${walletAddress}:${token}`;
+            const processingKey = `bridge:processing:tron:${tronAddress}:${token}`;
             const isProcessing = await env.KV?.get(processingKey);
             if (isProcessing) {
-              console.log(`[AutoBridge] Already processing TRON/${token} for ${walletAddress}`);
+              console.log(`[AutoBridge] Already processing TRON/${token} for ${tronAddress}`);
               continue;
             }
             
@@ -1309,23 +1309,14 @@ export async function processPendingBridges(env: Env): Promise<{
             processed++;
             
             try {
-              // 获取用户的 EVM 钱包（用于 TRON → BSC）
-              const evmWallet = wallets.evmAddresses.find(w => w.chain === 'bsc') || wallets.evmAddresses[0];
-              
-              if (!evmWallet) {
-                console.log(`[AutoBridge] User ${userId.slice(0, 10)}... has no EVM wallet for TRON bridge, skipping`);
-                failed++;
-                continue;
-              }
-              
               // 执行 TRON → BSC 桥接
               const result = await executeTronBridge(env, {
-                walletId,
-                walletAddress,
+                walletId: tronWalletId,
+                walletAddress: tronAddress,
                 amount: balance.toString(),
                 token,
-                evmWalletId: evmWallet.walletId,
-                evmWalletAddress: evmWallet.address,
+                evmWalletId,
+                evmWalletAddress: evmAddress,
                 solanaAddress,
               });
               
@@ -1613,6 +1604,58 @@ app.get('/orders', async (c) => {
     orders.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
     
     return c.json({ success: true, orders, count: orders.length });
+    
+  } catch (error: any) {
+    return c.json({ error: error.message }, 500);
+  }
+});
+
+/**
+ * GET /api/auto-bridge/debug-kv
+ * 调试端点：列出 KV 中所有钱包相关的键
+ */
+app.get('/debug-kv', async (c) => {
+  const env = c.env;
+  
+  try {
+    const result: Record<string, any[]> = {
+      evmWalletTradeAccount: [],
+      evmWalletOwner: [],
+      evmWalletUser: [],
+      evmWalletAddress: [],
+      solanaWalletTradeAccount: [],
+      solanaWalletAddress: [],
+      tronWalletTradeAccount: [],
+      tronWalletUser: [],
+      tronWalletAddress: [],
+      serverWalletCreated: [],
+    };
+    
+    // 扫描各种前缀
+    const prefixes = [
+      { key: 'evmWalletTradeAccount', prefix: 'evm:wallet:trade-account:' },
+      { key: 'evmWalletOwner', prefix: 'evm:wallet:owner:' },
+      { key: 'evmWalletUser', prefix: 'evm:wallet:user:' },
+      { key: 'evmWalletAddress', prefix: 'evm:wallet:address:' },
+      { key: 'solanaWalletTradeAccount', prefix: 'solana:wallet:trade-account:' },
+      { key: 'solanaWalletAddress', prefix: 'solana:wallet:address:' },
+      { key: 'tronWalletTradeAccount', prefix: 'tron:wallet:trade-account:' },
+      { key: 'tronWalletUser', prefix: 'tron:wallet:user:' },
+      { key: 'tronWalletAddress', prefix: 'tron:wallet:address:' },
+      { key: 'serverWalletCreated', prefix: 'server-wallet:created:' },
+    ];
+    
+    for (const { key, prefix } of prefixes) {
+      const list = await env.KV?.list({ prefix, limit: 50 });
+      if (list?.keys) {
+        for (const kv of list.keys) {
+          const value = await env.KV?.get(kv.name);
+          result[key].push({ key: kv.name, value: value?.slice(0, 200) });
+        }
+      }
+    }
+    
+    return c.json({ success: true, kv: result });
     
   } catch (error: any) {
     return c.json({ error: error.message }, 500);

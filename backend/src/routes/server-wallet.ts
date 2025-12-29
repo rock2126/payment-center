@@ -82,11 +82,16 @@ app.post('/create', async (c) => {
 
     // Verify the access token and get user ID
     const claims = await privyAuth.verifyAuthToken(accessToken);
-    const userId = claims.userId;
+    const privyUserId = claims.userId;
 
-    // Get chain from request body
+    // Get chain and tradeAccountId from request body
     const body = await c.req.json();
     const chain = body.chain?.toLowerCase() as SupportedChain;
+    const tradeAccountId = body.tradeAccountId;
+
+    if (!tradeAccountId) {
+      return c.json({ error: 'Missing tradeAccountId in request body' }, 400);
+    }
 
     if (!chain || !SUPPORTED_CHAINS.includes(chain)) {
       return c.json({ 
@@ -96,26 +101,27 @@ app.post('/create', async (c) => {
     }
 
     const chainType = CHAIN_TYPE_MAP[chain];
-    console.log(`[Server Wallet] Creating ${chain} wallet for user:`, userId);
+    console.log(`[Server Wallet] Creating ${chain} wallet for tradeAccountId:`, tradeAccountId, 'privyUser:', privyUserId);
 
+    // 🔥 Use tradeAccountId as the unique key (like Solana)
     // For EVM chains, all use the same wallet (since addresses are the same across EVM chains)
-    // Use 'evm' as the storage key for all EVM chains
-    const storageKey = chainType === 'ethereum' ? 'evm' : chain;
+    const storageKey = 'evm';
 
-    // Check if user already has a wallet for this chain type (stored in KV)
-    const existingWalletId = await c.env.KV?.get(`${storageKey}:wallet:user:${userId}`);
+    // Check if tradeAccount already has a wallet (stored in KV)
+    const existingWalletId = await c.env.KV?.get(`${storageKey}:wallet:trade-account:${tradeAccountId}`);
     if (existingWalletId) {
       // Get existing wallet info
       const walletAddress = await c.env.KV?.get(`${storageKey}:wallet:address:${existingWalletId}`);
       
-      console.log(`[Server Wallet] User already has an EVM wallet for ${chain}:`, existingWalletId);
+      console.log(`[Server Wallet] TradeAccount already has an EVM wallet for ${chain}:`, existingWalletId);
       return c.json({
         address: walletAddress,
         walletId: existingWalletId,
         chain,
         chainType,
+        tradeAccountId,
         existing: true,
-        message: `User already has an EVM wallet (shared across all EVM chains)`
+        message: `TradeAccount already has an EVM wallet (shared across all EVM chains)`
       });
     }
 
@@ -138,10 +144,12 @@ app.post('/create', async (c) => {
     console.log('[Server Wallet] Wallet ID:', wallet.id);
     console.log('[Server Wallet] Owner ID:', wallet.owner_id);
 
-    // Store wallet-user mapping in KV for lookup (use 'evm' as key for all EVM chains)
-    await c.env.KV?.put(`${storageKey}:wallet:user:${userId}`, wallet.id);
+    // 🔥 Store wallet mapping using tradeAccountId as key (like Solana)
+    await c.env.KV?.put(`${storageKey}:wallet:trade-account:${tradeAccountId}`, wallet.id);
     await c.env.KV?.put(`${storageKey}:wallet:address:${wallet.id}`, wallet.address);
-    await c.env.KV?.put(`${storageKey}:wallet:owner:${wallet.id}`, userId);
+    await c.env.KV?.put(`${storageKey}:wallet:owner:${wallet.id}`, tradeAccountId);
+    // Also store reverse lookup by address
+    await c.env.KV?.put(`${storageKey}:wallet:by-address:${wallet.address}`, tradeAccountId);
 
     // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
     const eventKey = `server-wallet:created:${chain}:${Date.now()}`;
@@ -154,7 +162,8 @@ app.post('/create', async (c) => {
         address: wallet.address,
         walletId: wallet.id,
         ownerId: wallet.owner_id,
-        privyUserId: userId,
+        tradeAccountId,
+        privyUserId,
         mode: 'server-owned (Mode 2)',
         timestamp: new Date().toISOString(),
       }),
@@ -167,6 +176,7 @@ app.post('/create', async (c) => {
       walletId: wallet.id,
       chain,
       chainType,
+      tradeAccountId,
       ownerId: wallet.owner_id,
     });
 
@@ -205,10 +215,14 @@ app.get('/check', async (c) => {
 
     const accessToken = authHeader.substring(7);
     const claims = await privyAuth.verifyAuthToken(accessToken);
-    const userId = claims.userId;
 
     const chain = c.req.query('chain')?.toLowerCase() as SupportedChain;
+    const tradeAccountId = c.req.query('tradeAccountId');
     
+    if (!tradeAccountId) {
+      return c.json({ error: 'Missing tradeAccountId query parameter' }, 400);
+    }
+
     if (!chain || !SUPPORTED_CHAINS.includes(chain)) {
       return c.json({ 
         error: 'Invalid chain', 
@@ -217,11 +231,11 @@ app.get('/check', async (c) => {
     }
 
     const chainType = CHAIN_TYPE_MAP[chain];
-    // For EVM chains, use 'evm' as storage key
-    const storageKey = chainType === 'ethereum' ? 'evm' : chain;
+    // 🔥 Use tradeAccountId as key
+    const storageKey = 'evm';
 
     // Check KV for existing wallet
-    const existingWalletId = await c.env.KV?.get(`${storageKey}:wallet:user:${userId}`);
+    const existingWalletId = await c.env.KV?.get(`${storageKey}:wallet:trade-account:${tradeAccountId}`);
     
     if (existingWalletId) {
       const walletAddress = await c.env.KV?.get(`${storageKey}:wallet:address:${existingWalletId}`);
@@ -232,12 +246,14 @@ app.get('/check', async (c) => {
         walletId: existingWalletId,
         chain,
         chainType,
+        tradeAccountId,
       });
     }
 
     return c.json({
       exists: false,
       chain,
+      tradeAccountId,
     });
 
   } catch (error: any) {
