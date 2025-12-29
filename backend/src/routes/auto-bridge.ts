@@ -761,31 +761,25 @@ async function executeBridge(
       console.log(`[AutoBridge] Insufficient allowance, approving...`);
       
       const approveData = encodeApprove(allowanceTarget, allowanceValue);
-      const nonce = await getNonce(rpcUrl, walletAddress);
-      const gasPrice = await getGasPrice(rpcUrl);
-      const gasLimit = await estimateGas(rpcUrl, walletAddress, tokenConfig.address, approveData);
       
       const approveTx = {
         to: tokenConfig.address,
         data: approveData,
         value: '0x0',
-        nonce: `0x${nonce.toString(16)}`,
-        gas_limit: `0x${(gasLimit * BigInt(12) / BigInt(10)).toString(16)}`,
-        max_fee_per_gas: `0x${(gasPrice * BigInt(15) / BigInt(10)).toString(16)}`,
-        max_priority_fee_per_gas: `0x${(gasPrice / BigInt(2)).toString(16)}`,
         chain_id: chainConfig.chainId,
       };
       
-      const signedApproveTx = await privyNode.wallets().ethereum().signTransaction(
+      const approveTxResult = await privyNode.wallets().ethereum().sendTransaction(
         walletId,
         {
           authorization_context: authContext,
+          caip2: `eip155:${chainConfig.chainId}`,
           params: { transaction: approveTx },
+          sponsor: true, // Enable gas sponsorship
         }
       );
       
-      const approveTxHash = await sendRawTransaction(rpcUrl, signedApproveTx.signed_transaction);
-      console.log(`[AutoBridge] Approve tx sent: ${approveTxHash}`);
+      console.log(`[AutoBridge] Approve tx sent: ${approveTxResult.hash}`);
       
       // 短暂等待 approve 确认
       await new Promise(resolve => setTimeout(resolve, 5000));
@@ -795,39 +789,26 @@ async function executeBridge(
   // 3. 执行桥接交易
   console.log(`[AutoBridge] Sending bridge transaction...`);
   
-  const bridgeNonce = await getNonce(rpcUrl, walletAddress);
-  const bridgeGasPrice = await getGasPrice(rpcUrl);
-  const bridgeGasLimit = await estimateGas(
-    rpcUrl,
-    walletAddress,
-    txData.tx.to,
-    txData.tx.data,
-    txData.tx.value || '0x0'
-  );
-  
   const bridgeTx = {
     to: txData.tx.to,
     data: txData.tx.data,
     value: txData.tx.value || '0x0',
-    nonce: `0x${bridgeNonce.toString(16)}`,
-    gas_limit: `0x${(bridgeGasLimit * BigInt(12) / BigInt(10)).toString(16)}`,
-    max_fee_per_gas: `0x${(bridgeGasPrice * BigInt(15) / BigInt(10)).toString(16)}`,
-    max_priority_fee_per_gas: `0x${(bridgeGasPrice / BigInt(2)).toString(16)}`,
     chain_id: chainConfig.chainId,
   };
   
-  const signedBridgeTx = await privyNode.wallets().ethereum().signTransaction(
+  const bridgeTxResult = await privyNode.wallets().ethereum().sendTransaction(
     walletId,
     {
       authorization_context: authContext,
+      caip2: `eip155:${chainConfig.chainId}`,
       params: { transaction: bridgeTx },
+      sponsor: true, // Enable gas sponsorship
     }
   );
   
-  const bridgeTxHash = await sendRawTransaction(rpcUrl, signedBridgeTx.signed_transaction);
-  console.log(`[AutoBridge] ✅ Bridge tx sent: ${bridgeTxHash}`);
+  console.log(`[AutoBridge] ✅ Bridge tx sent: ${bridgeTxResult.hash}`);
   
-  return { success: true, txHash: bridgeTxHash, orderId };
+  return { success: true, txHash: bridgeTxResult.hash, orderId };
 }
 
 /**

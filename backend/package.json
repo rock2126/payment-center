@@ -81,7 +81,7 @@
     "@lifi/sdk": "^3.12.14",
     "@modelcontextprotocol/sdk": "^1.19.1",
     "@neondatabase/serverless": "^1.0.2",
-    "@privy-io/node": "^0.3.0",
+    "@privy-io/node": "^0.6.2",
     "@privy-io/server-auth": "^1.32.5",
     "@solana/kit": "^2.3.0",
     "@solana/spl-token": "^0.4.14",
