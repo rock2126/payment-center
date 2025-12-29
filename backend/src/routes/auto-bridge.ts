@@ -744,45 +744,51 @@ async function executeBridge(
   
   const txData = await quoteResponse.json() as any;
   const orderId = txData.orderId || '';
-  const allowanceTarget = txData.tx?.allowanceTarget;
+  const allowanceTarget = txData.tx?.allowanceTarget || txData.tx?.to;
   const allowanceValue = txData.tx?.allowanceValue || amount;
   
   console.log(`[AutoBridge] deBridge quote received, orderId: ${orderId}`);
+  console.log(`[AutoBridge] allowanceTarget: ${allowanceTarget}, bridgeTo: ${txData.tx?.to}`);
   
-  // 2. 检查并执行 approve（如果需要）
-  const currentAllowance = await getAllowance(rpcUrl, tokenConfig.address, walletAddress, allowanceTarget);
+  // 如果没有 allowanceTarget，可能不需要 approve（原生代币或特殊情况）
+  if (!allowanceTarget) {
+    console.log(`[AutoBridge] ⚠️ No allowanceTarget, skipping approve step`);
+  } else {
+    // 2. 检查并执行 approve（如果需要）
+    const currentAllowance = await getAllowance(rpcUrl, tokenConfig.address, walletAddress, allowanceTarget);
   
-  if (currentAllowance < BigInt(amount)) {
-    console.log(`[AutoBridge] Insufficient allowance, approving...`);
-    
-    const approveData = encodeApprove(allowanceTarget, allowanceValue);
-    const nonce = await getNonce(rpcUrl, walletAddress);
-    const gasPrice = await getGasPrice(rpcUrl);
-    const gasLimit = await estimateGas(rpcUrl, walletAddress, tokenConfig.address, approveData);
-    
-    const approveTx = {
-      to: tokenConfig.address,
-      data: approveData,
-      value: '0x0',
-      nonce: `0x${nonce.toString(16)}`,
-      gasLimit: `0x${(gasLimit * BigInt(12) / BigInt(10)).toString(16)}`,
-      gasPrice: `0x${gasPrice.toString(16)}`,
-      chainId: chainConfig.chainId,
-    };
-    
-    const signedApproveTx = await privyNode.wallets().ethereum().signTransaction(
-      walletId,
-      {
-        authorization_context: authContext,
-        params: { transaction: approveTx },
-      }
-    );
-    
-    const approveTxHash = await sendRawTransaction(rpcUrl, signedApproveTx.signed_transaction);
-    console.log(`[AutoBridge] Approve tx sent: ${approveTxHash}`);
-    
-    // 短暂等待 approve 确认
-    await new Promise(resolve => setTimeout(resolve, 5000));
+    if (currentAllowance < BigInt(amount)) {
+      console.log(`[AutoBridge] Insufficient allowance, approving...`);
+      
+      const approveData = encodeApprove(allowanceTarget, allowanceValue);
+      const nonce = await getNonce(rpcUrl, walletAddress);
+      const gasPrice = await getGasPrice(rpcUrl);
+      const gasLimit = await estimateGas(rpcUrl, walletAddress, tokenConfig.address, approveData);
+      
+      const approveTx = {
+        to: tokenConfig.address,
+        data: approveData,
+        value: '0x0',
+        nonce: `0x${nonce.toString(16)}`,
+        gas_limit: `0x${(gasLimit * BigInt(12) / BigInt(10)).toString(16)}`,
+        gas_price: `0x${gasPrice.toString(16)}`,
+        chain_id: chainConfig.chainId,
+      };
+      
+      const signedApproveTx = await privyNode.wallets().ethereum().signTransaction(
+        walletId,
+        {
+          authorization_context: authContext,
+          params: { transaction: approveTx },
+        }
+      );
+      
+      const approveTxHash = await sendRawTransaction(rpcUrl, signedApproveTx.signed_transaction);
+      console.log(`[AutoBridge] Approve tx sent: ${approveTxHash}`);
+      
+      // 短暂等待 approve 确认
+      await new Promise(resolve => setTimeout(resolve, 5000));
+    }
   }
   
   // 3. 执行桥接交易
@@ -803,9 +809,9 @@ async function executeBridge(
     data: txData.tx.data,
     value: txData.tx.value || '0x0',
     nonce: `0x${bridgeNonce.toString(16)}`,
-    gasLimit: `0x${(bridgeGasLimit * BigInt(12) / BigInt(10)).toString(16)}`,
-    gasPrice: `0x${bridgeGasPrice.toString(16)}`,
-    chainId: chainConfig.chainId,
+    gas_limit: `0x${(bridgeGasLimit * BigInt(12) / BigInt(10)).toString(16)}`,
+    gas_price: `0x${bridgeGasPrice.toString(16)}`,
+    chain_id: chainConfig.chainId,
   };
   
   const signedBridgeTx = await privyNode.wallets().ethereum().signTransaction(
