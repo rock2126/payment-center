@@ -42,6 +42,20 @@ export class CoboApiHandler {
   }
 
   /**
+   * 获取代币小数位数
+   * @param tokenId 代币ID，如 SOL_USDC, ETH_USDT 等
+   * @returns 小数位数，默认 6
+   */
+  private getTokenDecimals(tokenId: string): number {
+    // BSC 上的 USDT/USDC 是 18 位小数
+    if (tokenId.startsWith('BSC_')) {
+      return 18;
+    }
+    // 其他链（SOL, ETH, TRON, ARB 等）USDT/USDC 都是 6 位
+    return 6;
+  }
+
+  /**
    * GET /api/v1/deposit/address
    * 获取充值地址
    */
@@ -401,16 +415,34 @@ export class CoboApiHandler {
         limit
       );
 
-      const lastDeposit = deposits[deposits.length - 1];
-      const nextCursor = deposits.length > 0 && lastDeposit && lastDeposit.createdAt
+      // 🔥 将金额从原始单位转换为人类可读格式（Java 期望的格式）
+      // 例如: 1000 (原始单位) -> "0.001" (人类可读, USDC 6位小数)
+      const formattedDeposits = deposits.map(d => {
+        // 获取代币小数位数
+        const decimals = this.getTokenDecimals(d.token);
+        // 转换为人类可读格式
+        const rawAmount = BigInt(d.amount || '0');
+        const divisor = BigInt(10 ** decimals);
+        const wholePart = rawAmount / divisor;
+        const fractionalPart = rawAmount % divisor;
+        const humanReadableAmount = `${wholePart}.${fractionalPart.toString().padStart(decimals, '0')}`;
+        
+        return {
+          ...d,
+          amount: humanReadableAmount,
+        };
+      });
+
+      const lastDeposit = formattedDeposits[formattedDeposits.length - 1];
+      const nextCursor = formattedDeposits.length > 0 && lastDeposit && lastDeposit.createdAt
         ? lastDeposit.createdAt.getTime().toString()
         : null;
 
       return new Response(
         JSON.stringify({
           success: true,
-          deposits: deposits,
-          hasMore: deposits.length >= limit,
+          deposits: formattedDeposits,
+          hasMore: formattedDeposits.length >= limit,
           nextCursor,
         }),
         { status: 200, headers: { "Content-Type": "application/json" } }

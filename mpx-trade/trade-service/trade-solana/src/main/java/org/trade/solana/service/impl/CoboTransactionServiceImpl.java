@@ -133,6 +133,10 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
 
     @Override
     public boolean isDepositProcessed(String coboTransactionId) {
+        // 🔥 如果 ID 为空，无法判断是否已处理，直接返回 false
+        if (coboTransactionId == null || coboTransactionId.isEmpty()) {
+            return false;
+        }
         QueryWrapper<CoboTransactionEntity> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq("cobo_transaction_id", coboTransactionId);
         return this.count(queryWrapper) > 0;

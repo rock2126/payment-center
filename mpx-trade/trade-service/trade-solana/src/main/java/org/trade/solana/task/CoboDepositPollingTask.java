@@ -37,25 +37,32 @@ public class CoboDepositPollingTask {
     @Scheduled(fixedDelay = 30000)
     public void pollDeposits() {
         try {
-            log.debug("开始轮询充值...");
+            log.info("🔄 开始轮询充值...");
 
             // 1. 获取活跃钱包地址
             List<String> addresses = coboTransactionService.getActiveWalletAddresses();
             if (addresses == null || addresses.isEmpty()) {
-                log.debug("没有活跃钱包地址，跳过轮询");
+                log.info("⚠️ 没有活跃钱包地址，跳过轮询");
                 return;
             }
+            log.info("📍 获取到 {} 个活跃钱包地址", addresses.size());
 
             // 2. 获取上次轮询时间
             Long lastPollTime = coboTransactionService.getLastDepositPollTime();
+            log.info("📅 lastPollTime={}, 即 {}", lastPollTime, new java.util.Date(lastPollTime));
 
             // 3. 分页获取待处理充值
             int totalProcessed = 0;
             Long currentSince = lastPollTime;
             
             do {
+                log.info("🔍 调用 getPendingDeposits, since={}, addresses.size={}", currentSince, addresses.size());
                 CoboDepositsResponse response = cfWorkersApiService.getPendingDeposits(addresses, currentSince, 100);
+                log.info("📥 API 响应: success={}, deposits.size={}", 
+                    response != null ? response.getSuccess() : "null",
+                    response != null && response.getDeposits() != null ? response.getDeposits().size() : 0);
                 if (response == null || !response.getSuccess() || response.getDeposits() == null || response.getDeposits().isEmpty()) {
+                    log.info("📭 没有找到待处理的充值");
                     break;
                 }
 
@@ -95,15 +102,22 @@ public class CoboDepositPollingTask {
      */
     private void processDeposit(CoboDepositsResponse.DepositRecord deposit) {
         try {
+            // 🔥 使用 Backend 返回的 id（如 DEP-xxx）作为唯一标识进行去重
+            // 如果 coboTransactionId 为 null，则使用 id 字段
+            String uniqueId = deposit.getCoboTransactionId() != null 
+                ? deposit.getCoboTransactionId() 
+                : deposit.getId();
+            
             // 检查是否已处理
-            if (coboTransactionService.isDepositProcessed(deposit.getCoboTransactionId())) {
-                log.debug("充值已处理: {}", deposit.getCoboTransactionId());
+            if (uniqueId != null && coboTransactionService.isDepositProcessed(uniqueId)) {
+                log.debug("充值已处理: {}", uniqueId);
                 return;
             }
 
             // 创建本地记录
             CoboTransactionEntity entity = new CoboTransactionEntity();
-            entity.setCoboTransactionId(deposit.getCoboTransactionId());
+            // 🔥 存储唯一标识（优先使用 coboTransactionId，否则使用 id）
+            entity.setCoboTransactionId(uniqueId);
             entity.setType(CoboTransactionType.DEPOSIT);
             entity.setChangeType(1);
             entity.setToAddress(deposit.getAddress());
@@ -122,10 +136,12 @@ public class CoboDepositPollingTask {
             if (coboTransactionService.saveDeposit(entity)) {
                 // 发送充值成功通知
                 coboTransactionService.notifyDepositSuccess(entity);
-                log.info("充值处理成功: coboTxId={}, amount={} (smallest unit)", deposit.getCoboTransactionId(), amountInSmallestUnit);
+                log.info("充值处理成功: depositId={}, amount={} (smallest unit)", uniqueId, amountInSmallestUnit);
             }
         } catch (Exception e) {
-            log.error("处理充值异常: coboTxId={}, error={}", deposit.getCoboTransactionId(), e.getMessage());
+            log.error("处理充值异常: depositId={}, error={}", 
+                deposit.getId() != null ? deposit.getId() : deposit.getCoboTransactionId(), 
+                e.getMessage());
         }
     }
 

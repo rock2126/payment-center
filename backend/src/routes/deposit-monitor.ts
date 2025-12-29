@@ -14,9 +14,11 @@
  * 1. 通过 Cloudflare Cron 定时触发 (每分钟)
  * 2. 前端调用 API 轮询检查
  * 3. 检测到充值后通过 WebSocket 推送通知
+ * 4. 🔥 将充值记录写入 D1 数据库，供 Java 服务轮询
  */
 
 import { Hono } from 'hono';
+import { eq } from 'drizzle-orm';
 import type { Env } from '../index';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -252,7 +254,7 @@ async function checkWalletDeposits(
           current: currentBalance,
         });
 
-        deposits.push({
+        const depositRecord: DepositDetection = {
           chain,
           token: symbol,
           address: walletAddress,
@@ -262,13 +264,18 @@ async function checkWalletDeposits(
           newBalance: currentBalance,
           timestamp: new Date().toISOString(),
           privyUserId,
-        });
+        };
 
-        // 记录充值事件
+        deposits.push(depositRecord);
+
+        // 记录充值事件到 KV
         const eventKey = `deposit:event:${chain}:${walletAddress}:${Date.now()}`;
-        await env.KV?.put(eventKey, JSON.stringify(deposits[deposits.length - 1]), {
+        await env.KV?.put(eventKey, JSON.stringify(depositRecord), {
           expirationTtl: 86400 * 30, // 30 天
         });
+
+        // 🔥 写入 D1 数据库，供 Java 服务轮询
+        await saveDepositToD1(env, depositRecord);
       }
 
       // 更新余额记录
@@ -283,12 +290,146 @@ async function checkWalletDeposits(
 }
 
 /**
+ * 🔥 将充值记录写入 D1 数据库，供 Java 服务轮询
+ */
+async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<void> {
+  const d1 = env.D1_COBO_DATABASE;
+  if (!d1) {
+    console.warn('[DepositMonitor] D1_COBO_DATABASE not configured, skipping D1 save');
+    return;
+  }
+
+  try {
+    const { drizzle } = await import('drizzle-orm/d1');
+    const coboSchema = await import('../database/cobo-schema');
+    const db = drizzle(d1, { schema: coboSchema });
+
+    const depositId = `DEP-${Date.now()}-${deposit.address.slice(0, 8)}`;
+    const now = new Date();
+
+    // 查询 walletId（从 userDepositAddresses 表）
+    let walletId = 'unknown';
+    try {
+      const addressInfo = await db
+        .select({ walletId: coboSchema.userDepositAddresses.walletId })
+        .from(coboSchema.userDepositAddresses)
+        .where(eq(coboSchema.userDepositAddresses.address, deposit.address))
+        .limit(1);
+      if (addressInfo.length > 0 && addressInfo[0]?.walletId) {
+        walletId = addressInfo[0].walletId;
+      }
+    } catch (e) {
+      console.warn('[DepositMonitor] Failed to lookup walletId:', e);
+    }
+
+    // 将链名转换为 chainId 格式
+    const chainIdMap: Record<string, string> = {
+      solana: 'SOL',
+      ethereum: 'ETH',
+      tron: 'TRON',
+      arbitrum: 'ARB',
+      bsc: 'BSC',
+      base: 'BASE',
+      polygon: 'MATIC',
+    };
+    const chainId = chainIdMap[deposit.chain] || deposit.chain.toUpperCase();
+
+    await db.insert(coboSchema.deposits).values({
+      depositId,
+      transactionId: deposit.txHash || null,
+      userId: deposit.privyUserId || 'unknown',
+      walletId,
+      chainId,
+      tokenId: `${chainId}_${deposit.token}`, // 如 SOL_USDC
+      fromAddress: 'external', // 外部充值
+      toAddress: deposit.address,
+      amount: deposit.rawAmount, // 原始金额（最小单位）
+      txHash: deposit.txHash || null,
+      status: 'completed',
+      confirmations: 1,
+      requiredConfirmations: 1,
+      createdAt: now,
+      updatedAt: now,
+      completedAt: now,
+    });
+
+    console.log(`[DepositMonitor] ✅ Saved deposit to D1: ${depositId}, amount=${deposit.amount} ${deposit.token}`);
+  } catch (error: any) {
+    console.error('[DepositMonitor] ❌ Failed to save deposit to D1:', error.message);
+  }
+}
+
+/**
  * 获取所有需要监控的钱包
+ * 🔥 支持 Privy 钱包（使用 solana:wallet:trade-account:* 键）
  */
 async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; address: string; userId: string }>> {
   const wallets: Array<{ chain: string; address: string; userId: string }> = [];
 
-  // 列出所有钱包映射
+  // 🔥 1. 首先从 KV 获取 Privy Server Wallet（使用 trade-account 作为 key）
+  const privyPrefix = 'solana:wallet:trade-account:';
+  const privyList = await env.KV?.list({ prefix: privyPrefix, limit: 1000 });
+  
+  if (privyList?.keys) {
+    console.log(`[DepositMonitor] Found ${privyList.keys.length} Privy wallets in KV`);
+    for (const key of privyList.keys) {
+      const tradeAccountId = key.name.replace(privyPrefix, '');
+      const walletId = await env.KV?.get(key.name);
+      
+      if (walletId) {
+        const addressKey = `solana:wallet:address:${walletId}`;
+        const address = await env.KV?.get(addressKey);
+        
+        if (address) {
+          wallets.push({ chain: 'solana', address, userId: tradeAccountId });
+        }
+      }
+    }
+  }
+
+  // 🔥 2. 也从 D1 数据库获取（userDepositAddresses 表）
+  const d1 = env.D1_COBO_DATABASE;
+  if (d1) {
+    try {
+      const { drizzle } = await import('drizzle-orm/d1');
+      const coboSchema = await import('../database/cobo-schema');
+      const db = drizzle(d1, { schema: coboSchema });
+      
+      const dbAddresses = await db
+        .select({
+          address: coboSchema.userDepositAddresses.address,
+          userId: coboSchema.userDepositAddresses.userId,
+          chainId: coboSchema.userDepositAddresses.chainId,
+        })
+        .from(coboSchema.userDepositAddresses)
+        .where(eq(coboSchema.userDepositAddresses.status, 'active'));
+      
+      console.log(`[DepositMonitor] Found ${dbAddresses.length} addresses in D1`);
+      
+      for (const addr of dbAddresses) {
+        // 避免重复
+        const exists = wallets.some(w => w.address === addr.address);
+        if (!exists) {
+          // 将 chainId 转为小写
+          const chainMap: Record<string, string> = {
+            SOL: 'solana',
+            ETH: 'ethereum',
+            TRON: 'tron',
+            ARB: 'arbitrum',
+            BSC: 'bsc',
+            BASE: 'base',
+            MATIC: 'polygon',
+          };
+          const chain = chainMap[addr.chainId] || addr.chainId.toLowerCase();
+          wallets.push({ chain, address: addr.address, userId: addr.userId });
+        }
+      }
+    } catch (dbError) {
+      console.error('[DepositMonitor] Error reading from D1:', dbError);
+    }
+  }
+
+  // 3. 传统的 KV 钱包映射（保持向后兼容）
   const chains = ['tron', 'solana', 'evm'];
   
   for (const chain of chains) {
@@ -305,13 +446,17 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
           const address = await env.KV?.get(addressKey);
           
           if (address) {
-            // EVM 钱包需要展开到所有 EVM 链
-            if (chain === 'evm') {
-              wallets.push({ chain: 'ethereum', address, userId });
-              wallets.push({ chain: 'arbitrum', address, userId });
-              wallets.push({ chain: 'bsc', address, userId });
-            } else {
-              wallets.push({ chain, address, userId });
+            // 避免重复
+            const exists = wallets.some(w => w.address === address);
+            if (!exists) {
+              // EVM 钱包需要展开到所有 EVM 链
+              if (chain === 'evm') {
+                wallets.push({ chain: 'ethereum', address, userId });
+                wallets.push({ chain: 'arbitrum', address, userId });
+                wallets.push({ chain: 'bsc', address, userId });
+              } else {
+                wallets.push({ chain, address, userId });
+              }
             }
           }
         }
@@ -319,6 +464,7 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
     }
   }
 
+  console.log(`[DepositMonitor] Total wallets to monitor: ${wallets.length}`);
   return wallets;
 }
 

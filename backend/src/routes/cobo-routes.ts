@@ -211,11 +211,37 @@ export function createCoboRoutes() {
 
       console.log('[v1/wallet/create] Created Privy Solana wallet:', wallet.address);
 
-      // 存储钱包映射
+      // 存储钱包映射到 KV
       await c.env.KV?.put(`solana:wallet:trade-account:${accountId}`, wallet.id);
       await c.env.KV?.put(`solana:wallet:address:${wallet.id}`, wallet.address);
       await c.env.KV?.put(`solana:wallet:owner:${wallet.id}`, accountId);
       await c.env.KV?.put(`solana:wallet:by-address:${wallet.address}`, accountId);
+
+      // 🔥 同时写入 D1 数据库的 userDepositAddresses 表，供 Java 轮询充值使用
+      const d1 = c.env.D1_COBO_DATABASE;
+      if (d1) {
+        try {
+          const { drizzle } = await import('drizzle-orm/d1');
+          const coboSchema = await import('../database/cobo-schema');
+          const db = drizzle(d1, { schema: coboSchema });
+          
+          const now = new Date();
+          await db.insert(coboSchema.userDepositAddresses).values({
+            userId: String(accountId),
+            chainId: 'SOL', // Solana
+            address: wallet.address,
+            walletId: wallet.id,
+            addressIndex: 0,
+            status: 'active',
+            createdAt: now,
+            updatedAt: now,
+          });
+          console.log('[v1/wallet/create] ✅ Saved address to D1 userDepositAddresses table');
+        } catch (dbError: any) {
+          // D1 写入失败不影响返回，只记录日志
+          console.error('[v1/wallet/create] ⚠️ Failed to save to D1:', dbError.message);
+        }
+      }
 
       // 返回与 Java 兼容的格式
       return c.json({
