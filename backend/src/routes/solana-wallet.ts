@@ -78,25 +78,33 @@ app.post('/create', async (c) => {
 
     const accessToken = authHeader.substring(7);
 
-    // Verify the access token and get user ID
+    // Verify the access token
     const claims = await privyAuth.verifyAuthToken(accessToken);
-    const userId = claims.userId;
+    const privyUserId = claims.userId;
 
-    console.log('[Solana Wallet] Creating server-owned Solana wallet for user:', userId);
+    // Get tradeAccountId from request body (required)
+    const body = await c.req.json().catch(() => ({}));
+    const tradeAccountId = body.tradeAccountId;
 
-    // Check if user already has a Solana wallet (stored in KV)
-    const existingWalletId = await c.env.KV?.get(`solana:wallet:user:${userId}`);
+    if (!tradeAccountId) {
+      return c.json({ error: 'Missing tradeAccountId in request body' }, 400);
+    }
+
+    console.log('[Solana Wallet] Creating wallet for tradeAccountId:', tradeAccountId, 'privyUser:', privyUserId);
+
+    // 🔥 Use tradeAccountId as the unique key (not privyUserId)
+    const existingWalletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
     if (existingWalletId) {
-      // Get existing wallet info
       const walletAddress = await c.env.KV?.get(`solana:wallet:address:${existingWalletId}`);
       
-      console.log('[Solana Wallet] User already has a Solana wallet:', existingWalletId);
+      console.log('[Solana Wallet] TradeAccount already has a Solana wallet:', existingWalletId);
       return c.json({
         address: walletAddress,
         walletId: existingWalletId,
         chainType: 'solana',
+        tradeAccountId,
         existing: true,
-        message: 'User already has a Solana wallet'
+        message: 'TradeAccount already has a Solana wallet'
       });
     }
 
@@ -118,10 +126,12 @@ app.post('/create', async (c) => {
     console.log('[Solana Wallet] Wallet ID:', wallet.id);
     console.log('[Solana Wallet] Owner ID:', wallet.owner_id);
 
-    // Store wallet-user mapping in KV for lookup
-    await c.env.KV?.put(`solana:wallet:user:${userId}`, wallet.id);
+    // Store wallet mapping in KV using tradeAccountId as key
+    await c.env.KV?.put(`solana:wallet:trade-account:${tradeAccountId}`, wallet.id);
     await c.env.KV?.put(`solana:wallet:address:${wallet.id}`, wallet.address);
-    await c.env.KV?.put(`solana:wallet:owner:${wallet.id}`, userId);
+    await c.env.KV?.put(`solana:wallet:owner:${wallet.id}`, tradeAccountId);
+    // Also store reverse lookup by address
+    await c.env.KV?.put(`solana:wallet:by-address:${wallet.address}`, tradeAccountId);
 
     // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
     const eventKey = `server-wallet:created:solana:${Date.now()}`;
@@ -134,7 +144,8 @@ app.post('/create', async (c) => {
         address: wallet.address,
         walletId: wallet.id,
         ownerId: wallet.owner_id,
-        privyUserId: userId,
+        tradeAccountId: tradeAccountId,
+        privyUserId: privyUserId,
         mode: 'server-owned (Mode 2)',
         timestamp: new Date().toISOString(),
       }),
@@ -146,6 +157,7 @@ app.post('/create', async (c) => {
       address: wallet.address,
       walletId: wallet.id,
       chainType: 'solana',
+      tradeAccountId,
       ownerId: wallet.owner_id,
     });
 
@@ -226,7 +238,8 @@ app.get('/', async (c) => {
 
 /**
  * GET /api/solana-wallet/check
- * Check if user has a Solana wallet
+ * Check if tradeAccount has a Solana wallet
+ * Query param: tradeAccountId
  */
 app.get('/check', async (c) => {
   try {
@@ -238,11 +251,16 @@ app.get('/check', async (c) => {
     }
 
     const accessToken = authHeader.substring(7);
-    const claims = await privyAuth.verifyAuthToken(accessToken);
-    const userId = claims.userId;
+    await privyAuth.verifyAuthToken(accessToken); // Just verify token is valid
 
-    // Check KV storage for server-owned wallets
-    const walletId = await c.env.KV?.get(`solana:wallet:user:${userId}`);
+    // Get tradeAccountId from query param
+    const tradeAccountId = c.req.query('tradeAccountId');
+    if (!tradeAccountId) {
+      return c.json({ error: 'Missing tradeAccountId query param' }, 400);
+    }
+
+    // 🔥 Check KV storage using tradeAccountId
+    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
     
     if (walletId) {
       const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
@@ -250,13 +268,14 @@ app.get('/check', async (c) => {
         exists: true,
         address: walletAddress,
         walletId: walletId,
+        tradeAccountId,
         chain: 'solana',
         chainType: 'solana',
         mode: 'server-owned'
       });
     }
 
-    return c.json({ exists: false, chain: 'solana' });
+    return c.json({ exists: false, chain: 'solana', tradeAccountId });
 
   } catch (error: any) {
     console.error('[Solana Wallet] Failed to check wallet:', error);
@@ -728,6 +747,70 @@ app.get('/balance', async (c) => {
     return c.json({
       error: 'Failed to get balance',
       message: error.message || 'Unknown error',
+    }, 500);
+  }
+});
+
+/**
+ * GET /api/solana-wallet/internal/get
+ * Internal API for Java backend to get Solana wallet address by tradeAccountId
+ * Uses API key authentication (no Privy token needed)
+ * 
+ * Query params:
+ *   - tradeAccountId: string (required)
+ * 
+ * Headers:
+ *   - X-API-Key: Internal API key
+ */
+app.get('/internal/get', async (c) => {
+  try {
+    // Verify internal API key
+    const apiKey = c.req.header('X-API-Key');
+    const expectedApiKey = c.env.INTERNAL_API_KEY || c.env.COBO_BACKEND_API_KEY;
+    
+    if (!apiKey || apiKey !== expectedApiKey) {
+      console.error('[Solana Wallet Internal] Invalid API key');
+      return c.json({ success: false, error: 'Unauthorized' }, 401);
+    }
+
+    const tradeAccountId = c.req.query('tradeAccountId');
+    if (!tradeAccountId) {
+      return c.json({ success: false, error: 'Missing tradeAccountId' }, 400);
+    }
+
+    console.log('[Solana Wallet Internal] Getting wallet for tradeAccountId:', tradeAccountId);
+
+    // Check KV storage
+    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+    
+    if (walletId) {
+      const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+      console.log('[Solana Wallet Internal] Found wallet:', walletAddress);
+      
+      return c.json({
+        success: true,
+        exists: true,
+        address: walletAddress,
+        walletId: walletId,
+        tradeAccountId,
+        chainType: 'solana',
+      });
+    }
+
+    console.log('[Solana Wallet Internal] No wallet found for tradeAccountId:', tradeAccountId);
+    return c.json({
+      success: true,
+      exists: false,
+      tradeAccountId,
+      message: 'No wallet found for this tradeAccountId. Frontend must create wallet first.'
+    });
+
+  } catch (error: any) {
+    console.error('[Solana Wallet Internal] Error:', error);
+    return c.json({
+      success: false,
+      error: 'Failed to get wallet',
+      message: error.message,
     }, 500);
   }
 });

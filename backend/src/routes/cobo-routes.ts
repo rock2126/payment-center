@@ -145,15 +145,103 @@ export function createCoboRoutes() {
     return handler.getUserWallet(c.req.raw);
   });
 
-  // POST /api/v1/wallet/create - 为用户创建钱包
+  // POST /api/v1/wallet/create - 为用户创建钱包 (使用 Privy Server Wallet)
   app.post("/wallet/create", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
-    if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
-    }
+    try {
+      const body = await c.req.json();
+      const { tradeAccountId, userId, walletName, chain = "SOL" } = body;
+      
+      // 使用 tradeAccountId 或 userId 作为唯一标识
+      const accountId = tradeAccountId || userId;
+      
+      if (!accountId) {
+        return c.json({
+          code: 400,
+          msg: "Missing tradeAccountId or userId",
+          success: false,
+          error: "Missing tradeAccountId or userId"
+        }, 400);
+      }
 
-    const handler = new CoboApiHandler(d1, c.env);
-    return handler.createUserWallet(c.req.raw);
+      console.log('[v1/wallet/create] Creating Privy Server Wallet for tradeAccountId:', accountId);
+
+      // 检查是否已存在钱包
+      const existingWalletId = await c.env.KV?.get(`solana:wallet:trade-account:${accountId}`);
+      if (existingWalletId) {
+        const walletAddress = await c.env.KV?.get(`solana:wallet:address:${existingWalletId}`);
+        
+        console.log('[v1/wallet/create] TradeAccount already has wallet:', walletAddress);
+        return c.json({
+          code: 200,
+          msg: "操作成功",
+          success: true,
+          data: {
+            walletAddress: walletAddress,
+            tradeAccountId: accountId,
+            walletId: existingWalletId,
+            walletName: walletName || `wallet_${accountId}`,
+            walletType: "Privy Server Wallet",
+            isNew: false,
+            message: "TradeAccount already has a wallet address"
+          }
+        });
+      }
+
+      // 创建 Privy Server Wallet
+      const { PrivyClient } = await import('@privy-io/node');
+      const privyNode = new PrivyClient({
+        appId: c.env.PRIVY_APP_ID || '',
+        appSecret: c.env.PRIVY_APP_SECRET || '',
+      });
+
+      const authKeyId = c.env.SESSION_SIGNER_ID;
+      if (!authKeyId) {
+        return c.json({
+          code: 500,
+          msg: "SESSION_SIGNER_ID not configured",
+          success: false,
+          error: "SESSION_SIGNER_ID not configured"
+        }, 500);
+      }
+
+      const wallet = await privyNode.wallets().create({
+        chain_type: 'solana',
+        owner_id: authKeyId,
+      });
+
+      console.log('[v1/wallet/create] Created Privy Solana wallet:', wallet.address);
+
+      // 存储钱包映射
+      await c.env.KV?.put(`solana:wallet:trade-account:${accountId}`, wallet.id);
+      await c.env.KV?.put(`solana:wallet:address:${wallet.id}`, wallet.address);
+      await c.env.KV?.put(`solana:wallet:owner:${wallet.id}`, accountId);
+      await c.env.KV?.put(`solana:wallet:by-address:${wallet.address}`, accountId);
+
+      // 返回与 Java 兼容的格式
+      return c.json({
+        code: 200,
+        msg: "操作成功",
+        success: true,
+        data: {
+          walletAddress: wallet.address,
+          tradeAccountId: accountId,
+          walletId: wallet.id,
+          walletName: walletName || `wallet_${accountId}`,
+          walletType: "Privy Server Wallet",
+          isNew: true,
+          message: "Created new Privy Server Wallet"
+        }
+      });
+
+    } catch (error: any) {
+      console.error('[v1/wallet/create] Error:', error);
+      return c.json({
+        code: 500,
+        msg: error.message || "Internal server error",
+        success: false,
+        error: error.message || "Internal server error"
+      }, 500);
+    }
   });
 
   // POST /api/v1/addresses/create - 为钱包创建新地址
