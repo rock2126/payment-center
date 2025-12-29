@@ -759,6 +759,7 @@ async function executeBridge(
   
     if (currentAllowance < BigInt(amount)) {
       console.log(`[AutoBridge] Insufficient allowance, approving...`);
+      console.log(`[AutoBridge] Current allowance: ${currentAllowance}, needed: ${amount}`);
       
       const approveData = encodeApprove(allowanceTarget, allowanceValue);
       
@@ -768,6 +769,9 @@ async function executeBridge(
         value: '0x0',
         chain_id: chainConfig.chainId,
       };
+      
+      console.log(`[AutoBridge] Sending approve transaction...`);
+      console.log(`[AutoBridge] Approve tx details:`, JSON.stringify(approveTx, null, 2));
       
       const approveTxResult = await privyNode.wallets().ethereum().sendTransaction(
         walletId,
@@ -782,19 +786,28 @@ async function executeBridge(
       console.log(`[AutoBridge] Approve tx sent: ${approveTxResult.hash}`);
       
       // 短暂等待 approve 确认
-      await new Promise(resolve => setTimeout(resolve, 5000));
+      await new Promise(resolve => setTimeout(resolve, 10000));
     }
   }
   
   // 3. 执行桥接交易
   console.log(`[AutoBridge] Sending bridge transaction...`);
   
+  // 确保 value 是 hex 格式
+  let value = txData.tx.value || '0x0';
+  if (!value.startsWith('0x')) {
+    value = '0x' + value;
+  }
+  
   const bridgeTx = {
     to: txData.tx.to,
     data: txData.tx.data,
-    value: txData.tx.value || '0x0',
+    value: value,
     chain_id: chainConfig.chainId,
   };
+  
+  console.log(`[AutoBridge] Bridge tx details:`, JSON.stringify(bridgeTx, null, 2));
+  console.log(`[AutoBridge] Wallet address: ${walletAddress}, balance check needed`);
   
   const bridgeTxResult = await privyNode.wallets().ethereum().sendTransaction(
     walletId,
