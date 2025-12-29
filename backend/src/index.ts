@@ -30,6 +30,7 @@ import debridgeBridgeRoutes, { checkPendingBridgeOrders } from './routes/debridg
 import { createCoboRoutes } from './routes/cobo-routes';
 import { createWebSocketRoutes, WebSocketDO } from './websocket';
 import depositMonitorRoutes from './routes/deposit-monitor';
+import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 
 export interface Env {
 	D1_DATABASE?: D1Database;
@@ -160,6 +161,7 @@ app.route('/api/wallet-sponsor', walletSponsorRoutes); // On-demand wallet spons
 app.route('/api/debridge-monitor', debridgeMonitorRoutes); // DeBridge order monitoring and auto-recharge
 app.route('/api/debridge-bridge', debridgeBridgeRoutes); // DeBridge cross-chain bridging (consolidation & withdrawal)
 app.route('/api/deposit-monitor', depositMonitorRoutes); // Multi-chain deposit monitoring
+app.route('/api/server-wallet-bridge', serverWalletBridgeRoutes); // Server Wallet bridge to Solana
 app.route('/api/v1', createCoboRoutes()); // Cobo WaaS 2.0 charging/withdrawal system
 
 // WebSocket routes
