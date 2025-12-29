@@ -29,6 +29,7 @@ import debridgeMonitorRoutes, { checkPendingOrders } from './routes/debridge-mon
 import debridgeBridgeRoutes, { checkPendingBridgeOrders } from './routes/debridge-bridge';
 import { createCoboRoutes } from './routes/cobo-routes';
 import { createWebSocketRoutes, WebSocketDO } from './websocket';
+import depositMonitorRoutes from './routes/deposit-monitor';
 
 export interface Env {
 	D1_DATABASE?: D1Database;
@@ -158,6 +159,7 @@ app.route('/webhooks', privyWebhooksRoutes); // Privy webhooks handler (event lo
 app.route('/api/wallet-sponsor', walletSponsorRoutes); // On-demand wallet sponsorship (gas funding)
 app.route('/api/debridge-monitor', debridgeMonitorRoutes); // DeBridge order monitoring and auto-recharge
 app.route('/api/debridge-bridge', debridgeBridgeRoutes); // DeBridge cross-chain bridging (consolidation & withdrawal)
+app.route('/api/deposit-monitor', depositMonitorRoutes); // Multi-chain deposit monitoring
 app.route('/api/v1', createCoboRoutes()); // Cobo WaaS 2.0 charging/withdrawal system
 
 // WebSocket routes
@@ -277,6 +279,16 @@ export default {
 					console.log(`✅ DeBridge bridge: ${bridgeResult.quotesProcessed} quotes, ${bridgeResult.fulfilled} fulfilled, ${bridgeResult.failed} failed, ${bridgeResult.stillPending} still pending`);
 				} catch (error) {
 					console.error("❌ DeBridge bridge check failed:", error);
+				}
+
+				// 🔥 多链充值监控
+				console.log("🔍 Scanning for deposits...");
+				try {
+					const { scanAllDeposits } = await import('./routes/deposit-monitor');
+					const result = await scanAllDeposits(env);
+					console.log(`✅ Deposit monitor: scanned ${result.scanned} wallets, detected ${result.deposits.length} deposits`);
+				} catch (error) {
+					console.error("❌ Deposit monitor scan failed:", error);
 				}
 					break;
 				case "0 2 * * 0": // log-cleanup - Clean logs every Sunday at 2am

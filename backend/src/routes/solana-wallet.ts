@@ -123,6 +123,25 @@ app.post('/create', async (c) => {
     await c.env.KV?.put(`solana:wallet:address:${wallet.id}`, wallet.address);
     await c.env.KV?.put(`solana:wallet:owner:${wallet.id}`, userId);
 
+    // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
+    const eventKey = `server-wallet:created:solana:${Date.now()}`;
+    await c.env.KV?.put(
+      eventKey,
+      JSON.stringify({
+        type: 'server_wallet.created',
+        chain: 'solana',
+        chainType: 'solana',
+        address: wallet.address,
+        walletId: wallet.id,
+        ownerId: wallet.owner_id,
+        privyUserId: userId,
+        mode: 'server-owned (Mode 2)',
+        timestamp: new Date().toISOString(),
+      }),
+      { expirationTtl: 86400 * 90 } // 90天保留
+    );
+    console.log(`[Solana Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
+
     return c.json({
       address: wallet.address,
       walletId: wallet.id,
@@ -162,7 +181,7 @@ app.post('/create', async (c) => {
  */
 app.get('/', async (c) => {
   try {
-    const privy = getPrivyClient(c.env);
+    const privy = getPrivyServerAuthClient(c.env);
 
     // Get access token
     const authHeader = c.req.header('Authorization');
@@ -271,7 +290,7 @@ app.get('/check', async (c) => {
  */
 app.post('/add-session-signer', async (c) => {
   try {
-    const privy = getPrivyClient(c.env);
+    const privy = getPrivyServerAuthClient(c.env);
 
     // Get access token
     const authHeader = c.req.header('Authorization');
@@ -347,7 +366,7 @@ app.post('/add-session-signer', async (c) => {
  */
 app.post('/send-transaction', async (c) => {
   try {
-    const privy = getPrivyClient(c.env);
+    const privy = getPrivyServerAuthClient(c.env);
 
     // Get access token
     const authHeader = c.req.header('Authorization');
@@ -418,7 +437,7 @@ app.post('/send-transaction', async (c) => {
  */
 app.post('/deposit', async (c) => {
   try {
-    const privy = getPrivyClient(c.env);
+    const privy = getPrivyServerAuthClient(c.env);
 
     // Verify user
     const authHeader = c.req.header('Authorization');
@@ -544,7 +563,7 @@ app.post('/deposit', async (c) => {
  */
 app.post('/withdraw', async (c) => {
   try {
-    const privy = getPrivyClient(c.env);
+    const privy = getPrivyServerAuthClient(c.env);
 
     // Verify user
     const authHeader = c.req.header('Authorization');
@@ -669,7 +688,7 @@ app.post('/withdraw', async (c) => {
  */
 app.get('/balance', async (c) => {
   try {
-    const privy = getPrivyClient(c.env);
+    const privy = getPrivyServerAuthClient(c.env);
 
     // Verify user
     const authHeader = c.req.header('Authorization');

@@ -1,0 +1,619 @@
+/**
+ * Deposit Monitor Service
+ * 
+ * 后端链上交易监控服务
+ * 监控用户 Server Wallet 的充值，检测到后触发桥接
+ * 
+ * 支持的链:
+ * - TRON: TRC20 USDT/USDC
+ * - Ethereum: ERC20 USDT/USDC  
+ * - Solana: SPL USDT/USDC
+ * - Arbitrum/BSC/Base: ERC20 tokens
+ * 
+ * 使用方式:
+ * 1. 通过 Cloudflare Cron 定时触发 (每分钟)
+ * 2. 前端调用 API 轮询检查
+ * 3. 检测到充值后通过 WebSocket 推送通知
+ */
+
+import { Hono } from 'hono';
+import type { Env } from '../index';
+
+const app = new Hono<{ Bindings: Env }>();
+
+// Token 配置
+const TOKEN_CONFIG = {
+  tron: {
+    USDT: { address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', decimals: 6 },
+    USDC: { address: 'TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8', decimals: 6 },
+  },
+  ethereum: {
+    USDT: { address: '0xdAC17F958D2ee523a2206206994597C13D831ec7', decimals: 6 },
+    USDC: { address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', decimals: 6 },
+  },
+  arbitrum: {
+    USDT: { address: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', decimals: 6 },
+    USDC: { address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', decimals: 6 },
+  },
+  bsc: {
+    USDT: { address: '0x55d398326f99059fF775485246999027B3197955', decimals: 18 },
+    USDC: { address: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', decimals: 18 },
+  },
+  solana: {
+    USDC: { address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6 },
+    USDT: { address: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', decimals: 6 },
+  },
+};
+
+// RPC 配置
+const getRpcUrl = (chain: string, env: Env) => {
+  const ankrKey = env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+  const rpcs: Record<string, string> = {
+    tron: `https://rpc.ankr.com/premium-http/tron/${ankrKey}`,
+    ethereum: env.ETHEREUM_RPC_URL || `https://rpc.ankr.com/eth/${ankrKey}`,
+    arbitrum: `https://rpc.ankr.com/arbitrum/${ankrKey}`,
+    bsc: `https://rpc.ankr.com/bsc/${ankrKey}`,
+    solana: env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`,
+  };
+  return rpcs[chain] || '';
+};
+
+interface DepositDetection {
+  chain: string;
+  token: string;
+  address: string;
+  amount: string;
+  rawAmount: string;
+  txHash?: string;
+  previousBalance: string;
+  newBalance: string;
+  timestamp: string;
+  privyUserId?: string;
+}
+
+/**
+ * 检查 EVM 链上的 ERC20 余额
+ */
+async function checkEvmTokenBalance(
+  rpcUrl: string,
+  walletAddress: string,
+  tokenAddress: string,
+  decimals: number
+): Promise<{ balance: string; formatted: string }> {
+  // balanceOf(address) selector
+  const data = `0x70a08231000000000000000000000000${walletAddress.slice(2).toLowerCase()}`;
+
+  const response = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'eth_call',
+      params: [{ to: tokenAddress, data }, 'latest'],
+      id: 1,
+    }),
+  });
+
+  const result = await response.json() as any;
+  
+  if (result.error) {
+    throw new Error(`RPC error: ${result.error.message}`);
+  }
+
+  const balance = result.result || '0x0';
+  const balanceBigInt = BigInt(balance);
+  const formatted = (Number(balanceBigInt) / Math.pow(10, decimals)).toFixed(decimals);
+
+  return { balance, formatted };
+}
+
+/**
+ * 检查 TRON TRC20 余额
+ */
+async function checkTronTokenBalance(
+  rpcUrl: string,
+  walletAddress: string,
+  tokenAddress: string,
+  decimals: number
+): Promise<{ balance: string; formatted: string }> {
+  // 使用 TronGrid API 查询 TRC20 余额
+  const tronGridUrl = 'https://api.trongrid.io';
+  
+  // 转换地址格式（如果需要）
+  const response = await fetch(
+    `${tronGridUrl}/v1/accounts/${walletAddress}/tokens?contract_address=${tokenAddress}`,
+    {
+      headers: {
+        'TRON-PRO-API-KEY': '7bcda08c-dc0e-4aec-9645-d153d5ea258d',
+      },
+    }
+  );
+
+  const data = await response.json() as any;
+  
+  if (data.data && data.data.length > 0) {
+    const tokenData = data.data[0];
+    const balance = tokenData.balance || '0';
+    const formatted = (Number(balance) / Math.pow(10, decimals)).toFixed(decimals);
+    return { balance, formatted };
+  }
+
+  return { balance: '0', formatted: '0.000000' };
+}
+
+/**
+ * 检查 Solana SPL Token 余额
+ */
+async function checkSolanaTokenBalance(
+  rpcUrl: string,
+  walletAddress: string,
+  mintAddress: string,
+  decimals: number
+): Promise<{ balance: string; formatted: string }> {
+  console.log(`[checkSolanaTokenBalance] RPC URL: ${rpcUrl.slice(0, 50)}...`);
+  console.log(`[checkSolanaTokenBalance] Wallet: ${walletAddress}, Mint: ${mintAddress}`);
+  
+  const response = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 
+      'Content-Type': 'application/json',
+      'Origin': 'https://api.mulletfinance.xyz',
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'getTokenAccountsByOwner',
+      params: [
+        walletAddress,
+        { mint: mintAddress },
+        { encoding: 'jsonParsed' },
+      ],
+    }),
+  });
+
+  const result = await response.json() as any;
+  console.log(`[checkSolanaTokenBalance] Response:`, JSON.stringify(result).slice(0, 200));
+  
+  if (result.error) {
+    console.error(`[checkSolanaTokenBalance] RPC Error:`, result.error);
+    throw new Error(result.error.message || 'RPC Error');
+  }
+  
+  if (result.result?.value?.length > 0) {
+    const tokenAccount = result.result.value[0];
+    const balance = tokenAccount.account.data.parsed.info.tokenAmount.amount;
+    const formatted = (Number(balance) / Math.pow(10, decimals)).toFixed(decimals);
+    console.log(`[checkSolanaTokenBalance] Found balance: ${balance} (${formatted})`);
+    return { balance, formatted };
+  }
+
+  console.log(`[checkSolanaTokenBalance] No token account found, returning 0`);
+  return { balance: '0', formatted: '0.000000' };
+}
+
+/**
+ * 检查单个钱包的所有代币余额
+ */
+async function checkWalletDeposits(
+  env: Env,
+  chain: string,
+  walletAddress: string,
+  privyUserId: string
+): Promise<DepositDetection[]> {
+  const deposits: DepositDetection[] = [];
+  const tokens = TOKEN_CONFIG[chain as keyof typeof TOKEN_CONFIG];
+  
+  if (!tokens) {
+    console.warn(`[DepositMonitor] Unsupported chain: ${chain}`);
+    return deposits;
+  }
+
+  const rpcUrl = getRpcUrl(chain, env);
+
+  for (const [symbol, config] of Object.entries(tokens)) {
+    try {
+      let balanceResult: { balance: string; formatted: string };
+
+      console.log(`[DepositMonitor] Checking ${chain} ${symbol} for ${walletAddress.slice(0, 10)}...`);
+
+      // 根据链类型选择检查方法
+      if (chain === 'tron') {
+        balanceResult = await checkTronTokenBalance(rpcUrl, walletAddress, config.address, config.decimals);
+      } else if (chain === 'solana') {
+        balanceResult = await checkSolanaTokenBalance(rpcUrl, walletAddress, config.address, config.decimals);
+      } else {
+        // EVM chains
+        balanceResult = await checkEvmTokenBalance(rpcUrl, walletAddress, config.address, config.decimals);
+      }
+
+      console.log(`[DepositMonitor] ${chain} ${symbol} balance:`, balanceResult);
+
+      // 从 KV 获取之前的余额
+      const balanceKey = `deposit:balance:${chain}:${symbol}:${walletAddress}`;
+      const previousBalance = await env.KV?.get(balanceKey) || '0';
+
+      console.log(`[DepositMonitor] Previous balance for ${balanceKey}:`, previousBalance);
+
+      const currentBalance = balanceResult.balance;
+      const previousBigInt = BigInt(previousBalance);
+      const currentBigInt = BigInt(currentBalance);
+
+      console.log(`[DepositMonitor] Comparing: prev=${previousBigInt}, curr=${currentBigInt}`);
+
+      // 检测余额增加
+      if (currentBigInt > previousBigInt) {
+        const diff = currentBigInt - previousBigInt;
+        const diffFormatted = (Number(diff) / Math.pow(10, config.decimals)).toFixed(config.decimals);
+
+        console.log(`[DepositMonitor] ✅ Detected ${chain} ${symbol} deposit:`, {
+          address: walletAddress.slice(0, 10) + '...',
+          amount: diffFormatted,
+          previous: previousBalance,
+          current: currentBalance,
+        });
+
+        deposits.push({
+          chain,
+          token: symbol,
+          address: walletAddress,
+          amount: diffFormatted,
+          rawAmount: diff.toString(),
+          previousBalance,
+          newBalance: currentBalance,
+          timestamp: new Date().toISOString(),
+          privyUserId,
+        });
+
+        // 记录充值事件
+        const eventKey = `deposit:event:${chain}:${walletAddress}:${Date.now()}`;
+        await env.KV?.put(eventKey, JSON.stringify(deposits[deposits.length - 1]), {
+          expirationTtl: 86400 * 30, // 30 天
+        });
+      }
+
+      // 更新余额记录
+      await env.KV?.put(balanceKey, currentBalance);
+
+    } catch (error) {
+      console.error(`[DepositMonitor] Error checking ${chain} ${symbol}:`, error);
+    }
+  }
+
+  return deposits;
+}
+
+/**
+ * 获取所有需要监控的钱包
+ */
+async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; address: string; userId: string }>> {
+  const wallets: Array<{ chain: string; address: string; userId: string }> = [];
+
+  // 列出所有钱包映射
+  const chains = ['tron', 'solana', 'evm'];
+  
+  for (const chain of chains) {
+    const prefix = `${chain}:wallet:user:`;
+    const list = await env.KV?.list({ prefix, limit: 1000 });
+
+    if (list?.keys) {
+      for (const key of list.keys) {
+        const userId = key.name.replace(prefix, '');
+        const walletId = await env.KV?.get(key.name);
+        
+        if (walletId) {
+          const addressKey = `${chain}:wallet:address:${walletId}`;
+          const address = await env.KV?.get(addressKey);
+          
+          if (address) {
+            // EVM 钱包需要展开到所有 EVM 链
+            if (chain === 'evm') {
+              wallets.push({ chain: 'ethereum', address, userId });
+              wallets.push({ chain: 'arbitrum', address, userId });
+              wallets.push({ chain: 'bsc', address, userId });
+            } else {
+              wallets.push({ chain, address, userId });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return wallets;
+}
+
+/**
+ * POST /api/deposit-monitor/scan
+ * 
+ * 扫描所有钱包的充值（由 Cron 触发或手动调用）
+ */
+app.post('/scan', async (c) => {
+  const env = c.env;
+  const startTime = Date.now();
+
+  try {
+    const wallets = await getMonitoredWallets(env);
+    console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
+
+    const allDeposits: DepositDetection[] = [];
+
+    for (const wallet of wallets) {
+      const deposits = await checkWalletDeposits(env, wallet.chain, wallet.address, wallet.userId);
+      allDeposits.push(...deposits);
+    }
+
+    const duration = Date.now() - startTime;
+
+    // 如果检测到充值，可以触发后续操作（如桥接）
+    if (allDeposits.length > 0) {
+      console.log(`[DepositMonitor] 🎉 Detected ${allDeposits.length} deposits in ${duration}ms`);
+      
+      // TODO: 触发桥接或通知前端
+      for (const deposit of allDeposits) {
+        // 记录待处理的桥接任务
+        const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
+        await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
+          expirationTtl: 86400 * 7, // 7 天
+        });
+      }
+    }
+
+    return c.json({
+      success: true,
+      scanned: wallets.length,
+      deposits: allDeposits,
+      duration: `${duration}ms`,
+    });
+
+  } catch (error: any) {
+    console.error('[DepositMonitor] Scan error:', error);
+    return c.json({ error: error.message }, 500);
+  }
+});
+
+/**
+ * GET /api/deposit-monitor/debug/:chain/:address
+ * 
+ * 调试端点 - 返回详细的余额检查信息
+ */
+app.get('/debug/:chain/:address', async (c) => {
+  const env = c.env;
+  const chain = c.req.param('chain');
+  const address = c.req.param('address');
+
+  try {
+    const tokens = TOKEN_CONFIG[chain as keyof typeof TOKEN_CONFIG];
+    if (!tokens) {
+      return c.json({ error: `Unsupported chain: ${chain}` }, 400);
+    }
+
+    const rpcUrl = getRpcUrl(chain, env);
+    const results: any[] = [];
+
+    for (const [symbol, config] of Object.entries(tokens)) {
+      let balanceResult: { balance: string; formatted: string };
+
+      try {
+        if (chain === 'solana') {
+          balanceResult = await checkSolanaTokenBalance(rpcUrl, address, config.address, config.decimals);
+        } else if (chain === 'tron') {
+          balanceResult = await checkTronTokenBalance(rpcUrl, address, config.address, config.decimals);
+        } else {
+          balanceResult = await checkEvmTokenBalance(rpcUrl, address, config.address, config.decimals);
+        }
+      } catch (err: any) {
+        balanceResult = { balance: 'ERROR', formatted: err.message };
+      }
+
+      const balanceKey = `deposit:balance:${chain}:${symbol}:${address}`;
+      const previousBalance = await env.KV?.get(balanceKey);
+
+      results.push({
+        token: symbol,
+        mintAddress: config.address,
+        currentBalance: balanceResult.balance,
+        currentFormatted: balanceResult.formatted,
+        previousBalance: previousBalance || '(not set)',
+        kvKey: balanceKey,
+        wouldDetect: balanceResult.balance !== 'ERROR' && previousBalance 
+          ? BigInt(balanceResult.balance) > BigInt(previousBalance) 
+          : balanceResult.balance !== '0' && balanceResult.balance !== 'ERROR',
+      });
+    }
+
+    return c.json({
+      success: true,
+      chain,
+      address,
+      rpcUrl: rpcUrl.slice(0, 50) + '...',
+      tokens: results,
+    });
+
+  } catch (error: any) {
+    return c.json({ error: error.message }, 500);
+  }
+});
+
+/**
+ * GET /api/deposit-monitor/check/:chain/:address
+ * 
+ * 检查特定钱包的充值（前端轮询用）
+ */
+app.get('/check/:chain/:address', async (c) => {
+  const env = c.env;
+  const chain = c.req.param('chain');
+  const address = c.req.param('address');
+
+  try {
+    // 从请求头获取用户 ID（可选）
+    const userId = c.req.header('X-Privy-User-Id') || 'unknown';
+
+    console.log(`[DepositMonitor] Checking ${chain}/${address}`);
+    const deposits = await checkWalletDeposits(env, chain, address, userId);
+    console.log(`[DepositMonitor] Found ${deposits.length} deposits`);
+
+    return c.json({
+      success: true,
+      chain,
+      address,
+      deposits,
+      timestamp: new Date().toISOString(),
+    });
+
+  } catch (error: any) {
+    console.error(`[DepositMonitor] Check error for ${chain}/${address}:`, error);
+    return c.json({ error: error.message }, 500);
+  }
+});
+
+/**
+ * GET /api/deposit-monitor/history/:address
+ * 
+ * 获取钱包的充值历史
+ */
+app.get('/history/:address', async (c) => {
+  const env = c.env;
+  const address = c.req.param('address');
+
+  try {
+    // 查找所有链上的充值记录
+    const events: DepositDetection[] = [];
+    const chains = ['tron', 'ethereum', 'arbitrum', 'bsc', 'solana'];
+
+    for (const chain of chains) {
+      const prefix = `deposit:event:${chain}:${address}:`;
+      const list = await env.KV?.list({ prefix, limit: 100 });
+
+      if (list?.keys) {
+        for (const key of list.keys) {
+          const data = await env.KV?.get(key.name);
+          if (data) {
+            events.push(JSON.parse(data));
+          }
+        }
+      }
+    }
+
+    // 按时间排序
+    events.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+    return c.json({
+      success: true,
+      address,
+      deposits: events,
+      count: events.length,
+    });
+
+  } catch (error: any) {
+    console.error(`[DepositMonitor] History error for ${address}:`, error);
+    return c.json({ error: error.message }, 500);
+  }
+});
+
+/**
+ * GET /api/deposit-monitor/pending-bridges
+ * 
+ * 获取待处理的桥接任务
+ */
+app.get('/pending-bridges', async (c) => {
+  const env = c.env;
+
+  try {
+    const pending: DepositDetection[] = [];
+    const prefix = 'bridge:pending:';
+    const list = await env.KV?.list({ prefix, limit: 100 });
+
+    if (list?.keys) {
+      for (const key of list.keys) {
+        const data = await env.KV?.get(key.name);
+        if (data) {
+          pending.push(JSON.parse(data));
+        }
+      }
+    }
+
+    return c.json({
+      success: true,
+      pending,
+      count: pending.length,
+    });
+
+  } catch (error: any) {
+    console.error('[DepositMonitor] Pending bridges error:', error);
+    return c.json({ error: error.message }, 500);
+  }
+});
+
+/**
+ * Cron 可调用的扫描函数
+ */
+export async function scanAllDeposits(env: Env): Promise<{
+  scanned: number;
+  deposits: DepositDetection[];
+}> {
+  const startTime = Date.now();
+  const wallets = await getMonitoredWallets(env);
+  console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
+
+  const allDeposits: DepositDetection[] = [];
+
+  for (const wallet of wallets) {
+    const deposits = await checkWalletDeposits(env, wallet.chain, wallet.address, wallet.userId);
+    allDeposits.push(...deposits);
+  }
+
+  const duration = Date.now() - startTime;
+
+  if (allDeposits.length > 0) {
+    console.log(`[DepositMonitor] 🎉 Detected ${allDeposits.length} deposits in ${duration}ms`);
+    
+    for (const deposit of allDeposits) {
+      const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
+      await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
+        expirationTtl: 86400 * 7,
+      });
+    }
+  }
+
+  return {
+    scanned: wallets.length,
+    deposits: allDeposits,
+  };
+}
+
+/**
+ * DELETE /api/deposit-monitor/reset/:chain/:address
+ * 
+ * 重置钱包的余额记录（用于测试）
+ */
+app.delete('/reset/:chain/:address', async (c) => {
+  const env = c.env;
+  const chain = c.req.param('chain');
+  const address = c.req.param('address');
+
+  try {
+    const tokens = TOKEN_CONFIG[chain as keyof typeof TOKEN_CONFIG];
+    if (!tokens) {
+      return c.json({ error: 'Unsupported chain' }, 400);
+    }
+
+    const deletedKeys: string[] = [];
+    for (const symbol of Object.keys(tokens)) {
+      const balanceKey = `deposit:balance:${chain}:${symbol}:${address}`;
+      await env.KV?.delete(balanceKey);
+      deletedKeys.push(balanceKey);
+    }
+
+    return c.json({
+      success: true,
+      message: `Reset balance records for ${chain}/${address}`,
+      deletedKeys,
+    });
+
+  } catch (error: any) {
+    console.error(`[DepositMonitor] Reset error:`, error);
+    return c.json({ error: error.message }, 500);
+  }
+});
+
+export default app;

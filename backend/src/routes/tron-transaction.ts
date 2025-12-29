@@ -168,7 +168,7 @@ app.post('/broadcast', async (c) => {
 
     // Forward to Ankr Premium RPC
     const broadcastResponse = await fetch(
-      'https://rpc.ankr.com/premium-http/tron/6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3/wallet/broadcasttransaction',
+      'https://rpc.ankr.com/premium-http/tron/0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374/wallet/broadcasttransaction',
       {
         method: 'POST',
         headers: {
@@ -361,7 +361,7 @@ app.post('/sponsor-and-sign', async (c) => {
 
     // Initialize TronWeb for server operations (using Ankr RPC)
     const { TronWeb } = await import('tronweb');
-    const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${c.env.ANKR_API_KEY || '6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3'}`;
+    const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${c.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'}`;
     
     const tronWeb = new TronWeb({
       fullHost: ankrRpcUrl,
@@ -626,7 +626,7 @@ app.get('/sponsor-stats', async (c) => {
       try {
         const { TronWeb } = await import('tronweb');
         const tronWeb = new TronWeb({
-          fullHost: `https://rpc.ankr.com/premium-http/tron/${c.env.ANKR_API_KEY || '6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3'}`,
+          fullHost: `https://rpc.ankr.com/premium-http/tron/${c.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'}`,
           privateKey: c.env.TRON_SPONSOR_PRIVATE_KEY,
         });
         const address = tronWeb.address.fromPrivateKey(c.env.TRON_SPONSOR_PRIVATE_KEY);

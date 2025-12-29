@@ -1,13 +1,32 @@
 /**
  * Privy Webhooks Handler
  * 
- * 处理来自 Privy 的 webhook 事件，包括：
+ * 处理来自 Privy 的所有 webhook 事件：
+ * 
+ * 用户事件:
  * - user.created: 用户创建
  * - user.authenticated: 用户登录
- * - user.wallet_created: 钱包创建（记录事件）
  * - user.linked_account: 用户关联新账户
+ * - user.unlinked_account: 用户取消关联账户
+ * - user.updated_account: 用户更新账户信息（邮箱/手机）
+ * - user.transferred_account: 用户转移账户
+ * - user.deleted: 用户删除
+ * - user.session_revoked: 用户会话撤销
  * 
- * 注意：钱包充值功能已移至 wallet-sponsor.ts（按需充值）
+ * 钱包事件:
+ * - user.wallet_created: 钱包创建（嵌入式或智能钱包）
+ * - wallet.recovery_setup: 钱包恢复设置
+ * - wallet.recovered: 钱包恢复成功
+ * - wallet.delegated: 钱包委托
+ * - wallet.revoked_delegation: 钱包撤销委托
+ * - private_key.exported: 私钥导出
+ * 
+ * 安全事件:
+ * - mfa.enabled: MFA启用
+ * - mfa.disabled: MFA禁用
+ * 
+ * 测试事件:
+ * - privy.test: 测试事件
  * 
  * 文档：https://docs.privy.io/user-management/users/webhooks/handling-events
  */
@@ -18,21 +37,38 @@ import type { Env } from '../index';
 const app = new Hono<{ Bindings: Env }>();
 
 /**
- * Webhook 事件类型
+ * Webhook 事件类型 - 完整列表
  */
 type WebhookEventType =
+  // 用户事件
   | 'user.created'
   | 'user.authenticated'
   | 'user.linked_account'
   | 'user.unlinked_account'
   | 'user.updated_account'
   | 'user.transferred_account'
+  | 'user.deleted'
+  | 'user.session_revoked'
+  // 钱包事件
   | 'user.wallet_created'
-  | 'mfa.enabled'
-  | 'mfa.disabled'
-  | 'private_key.exported'
   | 'wallet.recovery_setup'
   | 'wallet.recovered'
+  | 'wallet.delegated'
+  | 'wallet.revoked_delegation'
+  | 'wallet.private_key_export'
+  | 'private_key.exported'
+  // 交易事件
+  | 'transaction.broadcasted'
+  | 'transaction.confirmed'
+  | 'transaction.execution_reverted'
+  | 'transaction.failed'
+  | 'transaction.provider_error'
+  | 'transaction.replaced'
+  | 'transaction.still_pending'
+  // 安全事件
+  | 'mfa.enabled'
+  | 'mfa.disabled'
+  // 测试事件
   | 'privy.test';
 
 /**
@@ -54,6 +90,25 @@ interface WebhookPayload {
   account?: {
     type: string;
     address?: string;
+  };
+  // Transaction 事件数据
+  transaction?: {
+    id: string;
+    wallet_id: string;
+    chain_type: string;
+    caip2?: string;
+    from_address?: string;
+    to_address?: string;
+    value?: string;
+    input?: string;
+    hash?: string;
+    nonce?: number;
+    status?: 'pending' | 'broadcasted' | 'confirmed' | 'failed' | 'reverted';
+    block_number?: number;
+    gas_used?: string;
+    effective_gas_price?: string;
+    error_message?: string;
+    replaced_by_hash?: string;
   };
   message?: string; // For test events
 }
@@ -248,7 +303,7 @@ async function handleWalletCreated(
 
           // 执行充值
           const { ethers } = await import('ethers');
-          const rpcUrl = env.ETHEREUM_RPC_URL || 'https://rpc.ankr.com/eth/6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3';
+          const rpcUrl = env.ETHEREUM_RPC_URL || 'https://rpc.ankr.com/eth/0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
           const provider = new ethers.JsonRpcProvider(rpcUrl);
           const faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY;
           
@@ -300,6 +355,582 @@ async function handleWalletCreated(
 }
 
 /**
+ * 处理用户创建事件
+ */
+async function handleUserCreated(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+  if (!userId) return;
+
+  console.log('[Privy Webhook] 📝 New user created:', userId);
+
+  // 记录用户创建到 KV
+  await env.KV.put(
+    `user:created:${userId}`,
+    JSON.stringify({
+      userId,
+      linkedAccounts: payload.user?.linked_accounts?.length || 0,
+      createdAt: payload.user?.created_at,
+      timestamp: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 365 } // 1年保留
+  );
+
+  // 初始化用户为 free tier
+  const vipKey = `user:vip:${userId}`;
+  const existingVip = await env.KV.get(vipKey);
+  if (!existingVip) {
+    await env.KV.put(vipKey, JSON.stringify({ tier: 'free', since: new Date().toISOString() }));
+  }
+}
+
+/**
+ * 处理用户登录事件
+ */
+async function handleUserAuthenticated(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+  if (!userId) return;
+
+  console.log('[Privy Webhook] 🔐 User authenticated:', userId);
+
+  // 更新最后登录时间
+  await env.KV.put(
+    `user:lastLogin:${userId}`,
+    JSON.stringify({
+      timestamp: new Date().toISOString(),
+      linkedAccountsCount: payload.user?.linked_accounts?.length || 0,
+    }),
+    { expirationTtl: 86400 * 30 } // 30天保留
+  );
+}
+
+/**
+ * 处理账户关联事件
+ */
+async function handleLinkedAccount(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+  const accountType = payload.account?.type;
+  const address = payload.account?.address;
+
+  console.log('[Privy Webhook] 🔗 Account linked:', { userId, accountType, address });
+
+  if (!userId || !accountType) return;
+
+  // 记录关联事件
+  await env.KV.put(
+    `user:linked:${userId}:${accountType}:${Date.now()}`,
+    JSON.stringify({
+      type: accountType,
+      address,
+      timestamp: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 365 } // 1年保留
+  );
+}
+
+/**
+ * 处理账户取消关联事件
+ */
+async function handleUnlinkedAccount(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+  const accountType = payload.account?.type;
+  const address = payload.account?.address;
+
+  console.log('[Privy Webhook] 🔓 Account unlinked:', { userId, accountType, address });
+
+  if (!userId || !accountType) return;
+
+  // 记录取消关联事件
+  await env.KV.put(
+    `user:unlinked:${userId}:${accountType}:${Date.now()}`,
+    JSON.stringify({
+      type: accountType,
+      address,
+      timestamp: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 365 } // 1年保留
+  );
+}
+
+/**
+ * 处理账户更新事件（邮箱/手机验证）
+ */
+async function handleUpdatedAccount(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+  const accountType = payload.account?.type;
+
+  console.log('[Privy Webhook] ✏️ Account updated:', { userId, accountType });
+
+  if (!userId || !accountType) return;
+
+  // 记录更新事件
+  await env.KV.put(
+    `user:updated:${userId}:${accountType}:${Date.now()}`,
+    JSON.stringify({
+      type: accountType,
+      timestamp: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 90 } // 90天保留
+  );
+}
+
+/**
+ * 处理账户转移事件
+ */
+async function handleTransferredAccount(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+  const accountType = payload.account?.type;
+
+  console.log('[Privy Webhook] 📦 Account transferred:', { userId, accountType });
+
+  if (!userId) return;
+
+  // 记录转移事件（这是重要的安全事件）
+  await env.KV.put(
+    `user:transferred:${userId}:${Date.now()}`,
+    JSON.stringify({
+      type: accountType,
+      timestamp: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 365 } // 1年保留
+  );
+}
+
+/**
+ * 处理用户删除事件
+ */
+async function handleUserDeleted(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+
+  console.log('[Privy Webhook] 🗑️ User deleted:', userId);
+
+  if (!userId) return;
+
+  // 记录删除事件
+  await env.KV.put(
+    `user:deleted:${userId}`,
+    JSON.stringify({
+      deletedAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 365 } // 1年保留（用于审计）
+  );
+
+  // 可选：清理用户相关数据
+  // 注意：实际生产中可能需要保留某些数据用于合规
+}
+
+/**
+ * 处理会话撤销事件
+ */
+async function handleSessionRevoked(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+
+  console.log('[Privy Webhook] 🚫 User session revoked:', userId);
+
+  if (!userId) return;
+
+  // 记录会话撤销（安全事件）
+  await env.KV.put(
+    `user:sessionRevoked:${userId}:${Date.now()}`,
+    JSON.stringify({
+      timestamp: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 30 } // 30天保留
+  );
+}
+
+/**
+ * 处理 MFA 启用事件
+ */
+async function handleMfaEnabled(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+
+  console.log('[Privy Webhook] 🛡️ MFA enabled:', userId);
+
+  if (!userId) return;
+
+  // 记录 MFA 启用
+  await env.KV.put(
+    `user:mfa:${userId}`,
+    JSON.stringify({
+      enabled: true,
+      enabledAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 365 * 5 } // 5年保留
+  );
+
+  // 可以给用户发送通知或提升安全等级
+}
+
+/**
+ * 处理 MFA 禁用事件
+ */
+async function handleMfaDisabled(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+
+  console.log('[Privy Webhook] ⚠️ MFA disabled:', userId);
+
+  if (!userId) return;
+
+  // 记录 MFA 禁用（安全事件）
+  await env.KV.put(
+    `user:mfa:${userId}`,
+    JSON.stringify({
+      enabled: false,
+      disabledAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 365 * 5 } // 5年保留
+  );
+
+  // 重要：MFA 禁用是高风险事件，可能需要：
+  // 1. 发送安全警告邮件
+  // 2. 短时间内限制敏感操作
+  // 3. 记录到安全日志
+}
+
+/**
+ * 处理私钥导出事件
+ */
+async function handlePrivateKeyExported(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+
+  console.log('[Privy Webhook] 🔑 Private key exported:', userId);
+
+  if (!userId) return;
+
+  // 记录私钥导出（高风险安全事件）
+  await env.KV.put(
+    `user:keyExported:${userId}:${Date.now()}`,
+    JSON.stringify({
+      exportedAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 365 * 5 } // 5年保留（合规需要）
+  );
+
+  // 重要：私钥导出后，该钱包不再由 Privy 独家控制
+  // 可能需要：
+  // 1. 发送安全警告
+  // 2. 标记该钱包为"已导出"
+  // 3. 调整风控策略
+}
+
+/**
+ * 处理钱包恢复设置事件
+ */
+async function handleWalletRecoverySetup(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+
+  console.log('[Privy Webhook] 🔧 Wallet recovery setup:', userId);
+
+  if (!userId) return;
+
+  // 记录恢复设置
+  await env.KV.put(
+    `user:recoverySetup:${userId}`,
+    JSON.stringify({
+      setupAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 365 } // 1年保留
+  );
+}
+
+/**
+ * 处理钱包恢复成功事件
+ */
+async function handleWalletRecovered(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+
+  console.log('[Privy Webhook] ♻️ Wallet recovered:', userId);
+
+  if (!userId) return;
+
+  // 记录钱包恢复（安全事件）
+  await env.KV.put(
+    `user:walletRecovered:${userId}:${Date.now()}`,
+    JSON.stringify({
+      recoveredAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 365 } // 1年保留
+  );
+
+  // 重要：钱包恢复可能意味着用户丢失了原设备
+  // 可能需要额外的身份验证步骤
+}
+
+/**
+ * 处理钱包委托事件
+ */
+async function handleWalletDelegated(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+
+  console.log('[Privy Webhook] 🤝 Wallet delegated:', userId);
+
+  if (!userId) return;
+
+  // 记录委托事件
+  await env.KV.put(
+    `user:walletDelegated:${userId}:${Date.now()}`,
+    JSON.stringify({
+      delegatedAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 365 } // 1年保留
+  );
+}
+
+/**
+ * 处理钱包撤销委托事件
+ */
+async function handleWalletRevokedDelegation(payload: WebhookPayload, env: Env): Promise<void> {
+  const userId = payload.user?.id;
+
+  console.log('[Privy Webhook] ❌ Wallet delegation revoked:', userId);
+
+  if (!userId) return;
+
+  // 记录撤销委托事件
+  await env.KV.put(
+    `user:walletDelegationRevoked:${userId}:${Date.now()}`,
+    JSON.stringify({
+      revokedAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 365 } // 1年保留
+  );
+}
+
+// ===== 交易事件处理 =====
+
+/**
+ * 处理交易广播事件
+ */
+async function handleTransactionBroadcasted(payload: WebhookPayload, env: Env): Promise<void> {
+  const tx = payload.transaction;
+  if (!tx) return;
+
+  console.log('[Privy Webhook] 📡 Transaction broadcasted:', {
+    id: tx.id,
+    hash: tx.hash,
+    chain: tx.chain_type,
+    from: tx.from_address,
+    to: tx.to_address
+  });
+
+  // 记录交易广播
+  await env.KV.put(
+    `tx:broadcasted:${tx.id}`,
+    JSON.stringify({
+      ...tx,
+      status: 'broadcasted',
+      broadcastedAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 30 } // 30天保留
+  );
+}
+
+/**
+ * 处理交易确认事件
+ */
+async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Promise<void> {
+  const tx = payload.transaction;
+  if (!tx) return;
+
+  console.log('[Privy Webhook] ✅ Transaction confirmed:', {
+    id: tx.id,
+    hash: tx.hash,
+    chain: tx.chain_type,
+    blockNumber: tx.block_number,
+    gasUsed: tx.gas_used
+  });
+
+  // 记录交易确认
+  await env.KV.put(
+    `tx:confirmed:${tx.id}`,
+    JSON.stringify({
+      ...tx,
+      status: 'confirmed',
+      confirmedAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 90 } // 90天保留
+  );
+
+  // 更新交易状态
+  await env.KV.put(
+    `tx:status:${tx.hash}`,
+    JSON.stringify({
+      status: 'confirmed',
+      blockNumber: tx.block_number,
+      gasUsed: tx.gas_used,
+      effectiveGasPrice: tx.effective_gas_price,
+      confirmedAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 365 } // 1年保留
+  );
+}
+
+/**
+ * 处理交易执行回滚事件
+ */
+async function handleTransactionExecutionReverted(payload: WebhookPayload, env: Env): Promise<void> {
+  const tx = payload.transaction;
+  if (!tx) return;
+
+  console.log('[Privy Webhook] ⏪ Transaction execution reverted:', {
+    id: tx.id,
+    hash: tx.hash,
+    chain: tx.chain_type,
+    error: tx.error_message
+  });
+
+  // 记录交易回滚
+  await env.KV.put(
+    `tx:reverted:${tx.id}`,
+    JSON.stringify({
+      ...tx,
+      status: 'reverted',
+      revertedAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 90 } // 90天保留
+  );
+
+  // 可能需要通知用户或触发重试逻辑
+}
+
+/**
+ * 处理交易失败事件
+ */
+async function handleTransactionFailed(payload: WebhookPayload, env: Env): Promise<void> {
+  const tx = payload.transaction;
+  if (!tx) return;
+
+  console.log('[Privy Webhook] ❌ Transaction failed:', {
+    id: tx.id,
+    hash: tx.hash,
+    chain: tx.chain_type,
+    error: tx.error_message
+  });
+
+  // 记录交易失败
+  await env.KV.put(
+    `tx:failed:${tx.id}`,
+    JSON.stringify({
+      ...tx,
+      status: 'failed',
+      failedAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 90 } // 90天保留
+  );
+
+  // 更新交易状态
+  if (tx.hash) {
+    await env.KV.put(
+      `tx:status:${tx.hash}`,
+      JSON.stringify({
+        status: 'failed',
+        errorMessage: tx.error_message,
+        failedAt: new Date().toISOString(),
+      }),
+      { expirationTtl: 86400 * 365 } // 1年保留
+    );
+  }
+}
+
+/**
+ * 处理交易提供者错误事件
+ */
+async function handleTransactionProviderError(payload: WebhookPayload, env: Env): Promise<void> {
+  const tx = payload.transaction;
+  if (!tx) return;
+
+  console.log('[Privy Webhook] ⚠️ Transaction provider error:', {
+    id: tx.id,
+    chain: tx.chain_type,
+    error: tx.error_message
+  });
+
+  // 记录提供者错误
+  await env.KV.put(
+    `tx:providerError:${tx.id}`,
+    JSON.stringify({
+      ...tx,
+      status: 'provider_error',
+      errorAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 30 } // 30天保留
+  );
+
+  // 提供者错误可能需要重试
+}
+
+/**
+ * 处理交易替换事件（gas price bump 或 cancel）
+ */
+async function handleTransactionReplaced(payload: WebhookPayload, env: Env): Promise<void> {
+  const tx = payload.transaction;
+  if (!tx) return;
+
+  console.log('[Privy Webhook] 🔄 Transaction replaced:', {
+    id: tx.id,
+    oldHash: tx.hash,
+    newHash: tx.replaced_by_hash,
+    chain: tx.chain_type
+  });
+
+  // 记录交易替换
+  await env.KV.put(
+    `tx:replaced:${tx.id}`,
+    JSON.stringify({
+      ...tx,
+      status: 'replaced',
+      replacedByHash: tx.replaced_by_hash,
+      replacedAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 30 } // 30天保留
+  );
+
+  // 更新旧交易状态
+  if (tx.hash) {
+    await env.KV.put(
+      `tx:status:${tx.hash}`,
+      JSON.stringify({
+        status: 'replaced',
+        replacedByHash: tx.replaced_by_hash,
+        replacedAt: new Date().toISOString(),
+      }),
+      { expirationTtl: 86400 * 365 } // 1年保留
+    );
+  }
+}
+
+/**
+ * 处理交易仍在等待事件
+ */
+async function handleTransactionStillPending(payload: WebhookPayload, env: Env): Promise<void> {
+  const tx = payload.transaction;
+  if (!tx) return;
+
+  console.log('[Privy Webhook] ⏳ Transaction still pending:', {
+    id: tx.id,
+    hash: tx.hash,
+    chain: tx.chain_type,
+    nonce: tx.nonce
+  });
+
+  // 记录仍在等待状态
+  await env.KV.put(
+    `tx:stillPending:${tx.id}`,
+    JSON.stringify({
+      ...tx,
+      status: 'still_pending',
+      lastCheckedAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 7 } // 7天保留
+  );
+
+  // 长时间 pending 的交易可能需要：
+  // 1. 提高 gas price 重新发送
+  // 2. 通知用户
+  // 3. 自动取消
+}
+
+/**
  * POST /webhooks/privy
  * 
  * 接收来自 Privy 的 webhook 事件
@@ -324,7 +955,7 @@ app.post('/privy', async (c) => {
     // 2. 解析 payload
     const payload: WebhookPayload = await c.req.json();
     
-    console.log('[Privy Webhook] Received event:', {
+    console.log('[Privy Webhook] 📨 Received event:', {
       type: payload.type,
       userId: payload.user?.id,
       timestamp: new Date().toISOString()
@@ -332,44 +963,113 @@ app.post('/privy', async (c) => {
 
     // 3. 根据事件类型处理
     switch (payload.type) {
+      // ===== 测试事件 =====
       case 'privy.test':
-        // 测试事件
-        console.log('[Privy Webhook] Test event received:', payload.message);
+        console.log('[Privy Webhook] 🧪 Test event received:', payload.message);
         break;
 
+      // ===== 用户事件 =====
       case 'user.created':
-        // 用户创建
-        console.log('[Privy Webhook] New user created:', payload.user?.id);
+        await handleUserCreated(payload, env);
         break;
 
       case 'user.authenticated':
-        // 用户登录
-        console.log('[Privy Webhook] User authenticated:', payload.user?.id);
-        break;
-
-      case 'user.wallet_created':
-        // 钱包创建 - 只记录事件
-        await handleWalletCreated(payload, env);
+        await handleUserAuthenticated(payload, env);
         break;
 
       case 'user.linked_account':
-        // 关联新账户
-        console.log('[Privy Webhook] Account linked:', {
-          userId: payload.user?.id,
-          accountType: payload.account?.type
-        });
+        await handleLinkedAccount(payload, env);
         break;
 
       case 'user.unlinked_account':
-        // 取消关联账户
-        console.log('[Privy Webhook] Account unlinked:', {
-          userId: payload.user?.id,
-          accountType: payload.account?.type
-        });
+        await handleUnlinkedAccount(payload, env);
+        break;
+
+      case 'user.updated_account':
+        await handleUpdatedAccount(payload, env);
+        break;
+
+      case 'user.transferred_account':
+        await handleTransferredAccount(payload, env);
+        break;
+
+      case 'user.deleted':
+        await handleUserDeleted(payload, env);
+        break;
+
+      case 'user.session_revoked':
+        await handleSessionRevoked(payload, env);
+        break;
+
+      // ===== 钱包事件 =====
+      case 'user.wallet_created':
+        await handleWalletCreated(payload, env);
+        break;
+
+      case 'wallet.recovery_setup':
+        await handleWalletRecoverySetup(payload, env);
+        break;
+
+      case 'wallet.recovered':
+        await handleWalletRecovered(payload, env);
+        break;
+
+      case 'wallet.delegated':
+        await handleWalletDelegated(payload, env);
+        break;
+
+      case 'wallet.revoked_delegation':
+        await handleWalletRevokedDelegation(payload, env);
+        break;
+
+      case 'private_key.exported':
+        await handlePrivateKeyExported(payload, env);
+        break;
+
+      case 'wallet.private_key_export':
+        await handlePrivateKeyExported(payload, env);
+        break;
+
+      // ===== 交易事件 =====
+      case 'transaction.broadcasted':
+        await handleTransactionBroadcasted(payload, env);
+        break;
+
+      case 'transaction.confirmed':
+        await handleTransactionConfirmed(payload, env);
+        break;
+
+      case 'transaction.execution_reverted':
+        await handleTransactionExecutionReverted(payload, env);
+        break;
+
+      case 'transaction.failed':
+        await handleTransactionFailed(payload, env);
+        break;
+
+      case 'transaction.provider_error':
+        await handleTransactionProviderError(payload, env);
+        break;
+
+      case 'transaction.replaced':
+        await handleTransactionReplaced(payload, env);
+        break;
+
+      case 'transaction.still_pending':
+        await handleTransactionStillPending(payload, env);
+        break;
+
+      // ===== 安全事件 =====
+      case 'mfa.enabled':
+        await handleMfaEnabled(payload, env);
+        break;
+
+      case 'mfa.disabled':
+        await handleMfaDisabled(payload, env);
         break;
 
       default:
-        console.log('[Privy Webhook] Unhandled event type:', payload.type);
+        console.log('[Privy Webhook] ❓ Unknown event type:', payload.type);
     }
 
     // 4. 返回 200 确认收到
@@ -393,21 +1093,48 @@ app.post('/privy', async (c) => {
 /**
  * GET /webhooks/privy/test
  * 
- * 测试端点（可选）
+ * 测试端点
  */
 app.get('/privy/test', (c) => {
   return c.json({
     status: 'ok',
     message: 'Privy webhook endpoint is ready',
     timestamp: new Date().toISOString(),
-    supportedEvents: [
-      'user.created',
-      'user.authenticated',
-      'user.wallet_created',
-      'user.linked_account',
-      'user.unlinked_account',
-      'privy.test'
-    ]
+    supportedEvents: {
+      test: ['privy.test'],
+      user: [
+        'user.created',
+        'user.authenticated',
+        'user.linked_account',
+        'user.unlinked_account',
+        'user.updated_account',
+        'user.transferred_account',
+        'user.deleted',
+        'user.session_revoked'
+      ],
+      wallet: [
+        'user.wallet_created',
+        'wallet.recovery_setup',
+        'wallet.recovered',
+        'wallet.delegated',
+        'wallet.revoked_delegation',
+        'wallet.private_key_export',
+        'private_key.exported'
+      ],
+      transaction: [
+        'transaction.broadcasted',
+        'transaction.confirmed',
+        'transaction.execution_reverted',
+        'transaction.failed',
+        'transaction.provider_error',
+        'transaction.replaced',
+        'transaction.still_pending'
+      ],
+      security: [
+        'mfa.enabled',
+        'mfa.disabled'
+      ]
+    }
   });
 });
 

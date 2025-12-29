@@ -143,6 +143,25 @@ app.post('/create', async (c) => {
     await c.env.KV?.put(`${storageKey}:wallet:address:${wallet.id}`, wallet.address);
     await c.env.KV?.put(`${storageKey}:wallet:owner:${wallet.id}`, userId);
 
+    // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
+    const eventKey = `server-wallet:created:${chain}:${Date.now()}`;
+    await c.env.KV?.put(
+      eventKey,
+      JSON.stringify({
+        type: 'server_wallet.created',
+        chain,
+        chainType,
+        address: wallet.address,
+        walletId: wallet.id,
+        ownerId: wallet.owner_id,
+        privyUserId: userId,
+        mode: 'server-owned (Mode 2)',
+        timestamp: new Date().toISOString(),
+      }),
+      { expirationTtl: 86400 * 90 } // 90天保留
+    );
+    console.log(`[Server Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
+
     return c.json({
       address: wallet.address,
       walletId: wallet.id,

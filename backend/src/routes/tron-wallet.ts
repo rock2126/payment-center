@@ -166,7 +166,7 @@ app.post('/create', async (c) => {
         const { TronWeb } = await import('tronweb');
         
         // 使用 Ankr Premium RPC
-        const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${c.env.ANKR_API_KEY || '6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3'}`;
+        const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${c.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'}`;
         const tronWeb = new TronWeb({
           fullHost: ankrRpcUrl,
           privateKey: faucetPrivateKey,
@@ -201,6 +201,26 @@ app.post('/create', async (c) => {
       // Don't fail wallet creation if funding fails
       console.error('[TRON Wallet] ⚠️ Failed to fund wallet (non-critical):', fundingError);
     }
+
+    // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
+    const eventKey = `server-wallet:created:tron:${Date.now()}`;
+    await c.env.KV?.put(
+      eventKey,
+      JSON.stringify({
+        type: 'server_wallet.created',
+        chain: 'tron',
+        chainType: 'tron',
+        address: wallet.address,
+        walletId: wallet.id,
+        ownerId: wallet.owner_id,
+        privyUserId: userId,
+        mode: 'server-owned (Mode 2)',
+        funding: fundingTxid ? { txid: fundingTxid, amount: fundingAmount } : null,
+        timestamp: new Date().toISOString(),
+      }),
+      { expirationTtl: 86400 * 90 } // 90天保留
+    );
+    console.log(`[TRON Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
 
     return c.json({
       address: wallet.address,

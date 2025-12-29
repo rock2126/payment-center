@@ -10,6 +10,7 @@
 
 import { Hono } from 'hono';
 import type { Env } from '../index';
+import { trackTransactionBroadcasted, trackTransactionConfirmed, trackTransactionFailed, type ChainType } from '../services/transaction-tracker';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -123,7 +124,7 @@ async function checkFaucetBalance(chain: 'ethereum' | 'tron' | 'solana', env: En
       }
       
       const connection = new Connection(
-        env.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3'
+        env.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'
       );
       const faucetKeypair = Keypair.fromSecretKey(bs58.decode(faucetPrivateKey));
       const balanceLamports = await connection.getBalance(faucetKeypair.publicKey);
@@ -242,9 +243,28 @@ async function sponsorWallet(
         value: ethers.parseEther(fundingAmount),
       });
       
+      // 记录交易广播
+      await trackTransactionBroadcasted(env, {
+        chain: 'ethereum' as ChainType,
+        txHash: tx.hash,
+        fromAddress: faucetWallet.address,
+        toAddress: address,
+        value: fundingAmount,
+        privyUserId,
+        metadata: { type: 'gas_sponsorship', vipTier },
+      });
+      
       const receipt = await tx.wait();
       txHash = receipt?.hash;
       explorerUrl = `https://etherscan.io/tx/${txHash}`;
+      
+      // 记录交易确认
+      await trackTransactionConfirmed(env, {
+        chain: 'ethereum' as ChainType,
+        txHash: txHash!,
+        blockNumber: receipt?.blockNumber,
+        gasUsed: receipt?.gasUsed?.toString(),
+      });
     } else if (chain === 'tron') {
       const { TronWeb } = await import('tronweb');
       let faucetPrivateKey = env.TRON_FAUCET_PRIVATE_KEY;
@@ -272,6 +292,17 @@ async function sponsorWallet(
       
       txHash = broadcast.txid || broadcast.transaction?.txID;
       explorerUrl = `https://tronscan.org/#/transaction/${txHash}`;
+      
+      // 记录 TRON 交易（广播即确认）
+      await trackTransactionBroadcasted(env, {
+        chain: 'tron' as ChainType,
+        txHash: txHash!,
+        fromAddress: faucetAddress,
+        toAddress: address,
+        value: fundingAmount,
+        privyUserId,
+        metadata: { type: 'gas_sponsorship', vipTier },
+      });
     } else if (chain === 'solana') {
       const { Connection, Keypair, Transaction, SystemProgram, sendAndConfirmTransaction, PublicKey } = await import('@solana/web3.js');
       const bs58 = (await import('bs58')).default;
@@ -282,7 +313,7 @@ async function sponsorWallet(
       }
       
       const connection = new Connection(
-        env.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3'
+        env.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'
       );
       const faucetKeypair = Keypair.fromSecretKey(bs58.decode(faucetPrivateKey));
       const recipientPubkey = new PublicKey(address);
@@ -297,6 +328,13 @@ async function sponsorWallet(
       
       txHash = await sendAndConfirmTransaction(connection, transaction, [faucetKeypair]);
       explorerUrl = `https://solscan.io/tx/${txHash}`;
+      
+      // 记录 Solana 交易（sendAndConfirmTransaction 已经确认）
+      await trackTransactionConfirmed(env, {
+        chain: 'solana' as ChainType,
+        txHash: txHash!,
+        metadata: { type: 'gas_sponsorship', vipTier, privyUserId },
+      });
     }
 
     // 5. 记录充值成功到 KV
@@ -354,6 +392,14 @@ async function sponsorWallet(
       }),
       { expirationTtl: 86400 * 7 } // 7天保留
     );
+
+    // 记录交易失败事件
+    await trackTransactionFailed(env, {
+      chain: chain as ChainType,
+      txHash: `failed-${Date.now()}`,
+      errorMessage: error instanceof Error ? error.message : 'Unknown error',
+      metadata: { type: 'gas_sponsorship', address, vipTier, privyUserId },
+    });
 
     throw error;
   }
