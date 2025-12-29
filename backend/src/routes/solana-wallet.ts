@@ -1039,13 +1039,14 @@ app.post('/transfer', async (c) => {
       ],
     };
 
-    // Send transaction via Privy
+    // Send transaction via Privy with gas sponsorship
     const result = await privyNode.wallets().solana().signAndSendTransaction(
       walletId,
       {
         caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', // Mainnet
         transaction: Buffer.from(transaction.serialize()).toString('base64'),
         authorization_context: authContext,
+        sponsor: true, // 🔥 Enable gas sponsorship
       }
     );
 
