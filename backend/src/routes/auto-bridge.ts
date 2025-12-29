@@ -771,7 +771,8 @@ async function executeBridge(
         value: '0x0',
         nonce: `0x${nonce.toString(16)}`,
         gas_limit: `0x${(gasLimit * BigInt(12) / BigInt(10)).toString(16)}`,
-        gas_price: `0x${gasPrice.toString(16)}`,
+        max_fee_per_gas: `0x${(gasPrice * BigInt(15) / BigInt(10)).toString(16)}`,
+        max_priority_fee_per_gas: `0x${(gasPrice / BigInt(2)).toString(16)}`,
         chain_id: chainConfig.chainId,
       };
       
@@ -810,7 +811,8 @@ async function executeBridge(
     value: txData.tx.value || '0x0',
     nonce: `0x${bridgeNonce.toString(16)}`,
     gas_limit: `0x${(bridgeGasLimit * BigInt(12) / BigInt(10)).toString(16)}`,
-    gas_price: `0x${bridgeGasPrice.toString(16)}`,
+    max_fee_per_gas: `0x${(bridgeGasPrice * BigInt(15) / BigInt(10)).toString(16)}`,
+    max_priority_fee_per_gas: `0x${(bridgeGasPrice / BigInt(2)).toString(16)}`,
     chain_id: chainConfig.chainId,
   };
   
