@@ -137,9 +137,11 @@ public class CoboDepositPollingTask {
 
             // 保存记录
             if (coboTransactionService.saveDeposit(entity)) {
-                // 发送充值成功通知
-                coboTransactionService.notifyDepositSuccess(entity);
-                log.info("充值处理成功: depositId={}, amount={} (smallest unit)", uniqueId, amountInSmallestUnit);
+                // 发送充值成功通知（包含 tradeAccountId）
+                String tradeAccountId = deposit.getTradeAccountId();
+                coboTransactionService.notifyDepositSuccess(entity, tradeAccountId);
+                log.info("充值处理成功: depositId={}, amount={} (smallest unit), tradeAccountId={}", 
+                    uniqueId, amountInSmallestUnit, tradeAccountId);
                 return true;  // 🔥 成功处理，返回 true
             }
             return false;  // 🔥 保存失败，返回 false

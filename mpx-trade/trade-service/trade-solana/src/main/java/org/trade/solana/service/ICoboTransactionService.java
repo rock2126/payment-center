@@ -44,8 +44,10 @@ public interface ICoboTransactionService extends IService<CoboTransactionEntity>
 
     /**
      * 通知充值成功
+     * @param entity 充值实体
+     * @param tradeAccountId 交易账户ID
      */
-    void notifyDepositSuccess(CoboTransactionEntity entity);
+    void notifyDepositSuccess(CoboTransactionEntity entity, String tradeAccountId);
 
     // ==================== 交易状态相关 ====================
 

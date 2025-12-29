@@ -108,6 +108,11 @@ public class CoboDepositsResponse implements Serializable {
         private Boolean processed;
 
         /**
+         * 交易账户ID（用于回调）
+         */
+        private String tradeAccountId;
+
+        /**
          * Gas 费用
          */
         private BigDecimal fee;

@@ -621,6 +621,7 @@ export class TransactionService {
     createdAt: Date | null;
     confirmedAt: Date | null;
     processed: boolean;
+    tradeAccountId: string;  // 🔥 添加 tradeAccountId
   }>> {
     // D1/SQLite 参数限制约100个，每批最多 30 个地址（保守值）
     const BATCH_SIZE = 30;
@@ -686,6 +687,7 @@ export class TransactionService {
       createdAt: typeof r.createdAt === 'number' ? new Date(r.createdAt) : r.createdAt,
       confirmedAt: typeof r.confirmedAt === 'number' ? new Date(r.confirmedAt) : r.confirmedAt,
       processed: r.status === 'confirmed',
+      tradeAccountId: r.userId,  // 🔥 添加 tradeAccountId 用于 trade-core 回调
     }));
   }
 
