@@ -99,7 +99,7 @@ async function checkFaucetBalance(chain: 'ethereum' | 'tron' | 'solana', env: En
       belowThreshold = parseFloat(balance) < parseFloat(threshold);
     } else if (chain === 'tron') {
       const { TronWeb } = await import('tronweb');
-      const faucetPrivateKey = env.TRON_FAUCET_PRIVATE_KEY;
+      const faucetPrivateKey = env.TRON_OKX_FAUCET_PRIVATE_KEY;
       
       if (!faucetPrivateKey) {
         throw new Error('TRON faucet private key not configured');
@@ -267,7 +267,7 @@ async function sponsorWallet(
       });
     } else if (chain === 'tron') {
       const { TronWeb } = await import('tronweb');
-      let faucetPrivateKey = env.TRON_FAUCET_PRIVATE_KEY;
+      let faucetPrivateKey = env.TRON_OKX_FAUCET_PRIVATE_KEY;
       
       if (!faucetPrivateKey) {
         throw new Error('TRON faucet private key not configured');

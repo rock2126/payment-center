@@ -61,8 +61,8 @@ export interface Env {
 	TRONGRID_API_KEY?: string;
 	ANKR_API_KEY?: string;
 	// TRON Transaction Sponsorship
-	TRON_SPONSOR_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_SPONSOR_PRIVATE_KEY
-	TRON_FAUCET_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_FAUCET_PRIVATE_KEY
+	TRON_OKX_SPONSOR_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_OKX_SPONSOR_PRIVATE_KEY
+	TRON_OKX_FAUCET_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_OKX_FAUCET_PRIVATE_KEY
 	TRON_INITIAL_FUNDING?: string; // Initial TRX amount for new wallets
 	MAX_SPONSORED_TX_PER_DAY?: string; // Rate limit for sponsored transactions
 	// Ethereum Faucet (for new wallet funding)

@@ -241,7 +241,7 @@ async function autoSponsorTronWallet(
     };
   }
   
-  const faucetPrivateKey = env.TRON_FAUCET_PRIVATE_KEY;
+  const faucetPrivateKey = env.TRON_OKX_FAUCET_PRIVATE_KEY;
   const fundingAmount = env.TRON_INITIAL_FUNDING || '18'; // 从环境变量读取，默认18 TRX
   
   if (!faucetPrivateKey) {
@@ -556,49 +556,55 @@ async function buildTronBridgeTx(
     throw new Error('Missing tx.data in deBridge response');
   }
   
-  // 提取 calldata
-  const fullCallData = txData.tx.data.startsWith('0x') ? txData.tx.data.slice(2) : txData.tx.data;
+  // 提取 calldata（去掉 0x 前缀）
+  let fullCallData = txData.tx.data.startsWith('0x') ? txData.tx.data.slice(2) : txData.tx.data;
   const callValue = parseInt(txData.tx.value || '0');
   
-  // 构建基础交易
+  console.log(`[AutoBridge:TRON] Building tx with calldata length: ${fullCallData.length}`);
+  console.log(`[AutoBridge:TRON] Call value: ${callValue} sun`);
+  
+  // deBridge的calldata格式：function selector (4 bytes) + parameters
+  // 我们需要提取 function selector 和参数
+  // 但 TRON API 不支持直接传递完整 calldata
+  // 所以我们使用一个通用的 function_selector 并将完整 calldata 作为 data 参数
+  
+  // TRON triggersmartcontract API 要求：
+  // - function_selector: 函数签名（如果没有则传空字符串）
+  // - parameter: 参数的 hex 编码（不包含 function selector）
+  // - 对于完整的 calldata，我们需要分离 selector 和 parameter
+  
+  const functionSelector = fullCallData.slice(0, 8); // 前 4 字节（8 个 hex 字符）
+  const parameter = fullCallData.slice(8); // 剩余部分是参数
+  
+  console.log(`[AutoBridge:TRON] Function selector: ${functionSelector}`);
+  console.log(`[AutoBridge:TRON] Parameter length: ${parameter.length}`);
+  
+  // 构建交易（不指定 function_selector，直接用 data）
   const response = await fetch(`${TRON_API_BASE}/wallet/triggersmartcontract`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       owner_address: fromAddress,
       contract_address: DLN_SOURCE_ADDRESS,
-      function_selector: 'fallback()',
-      parameter: '',
-      fee_limit: 50_000_000, // 50 TRX
+      function_selector: '', // 留空，使用 data 参数
+      parameter: fullCallData, // 完整的 calldata（包含 selector）
+      fee_limit: 30_000_000, // 30 TRX
       call_value: callValue,
       visible: true
     })
   });
   
   const result = await response.json() as any;
+  
+  console.log(`[AutoBridge:TRON] TronGrid API response code: ${result.result?.code || 'SUCCESS'}`);
+  
   if (!result.transaction || result.result?.code) {
-    throw new Error(`Failed to build TRON tx: ${result.result?.message || 'Unknown error'}`);
+    const errorMsg = result.result?.message || JSON.stringify(result);
+    console.error(`[AutoBridge:TRON] TronGrid API error:`, errorMsg);
+    throw new Error(`Failed to build TRON tx: ${errorMsg}`);
   }
   
-  const txObject = result.transaction;
-  
-  // 注入真实的 calldata
-  if (txObject.raw_data?.contract?.[0]?.parameter?.value) {
-    txObject.raw_data.contract[0].parameter.value.data = fullCallData;
-  }
-  
-  // 重新计算 txID 和 raw_data_hex
-  // 这里简化处理：使用 TronGrid API 重新序列化
-  // 因为 Worker 环境中没有完整的 TronWeb
-  const rawDataJson = txObject.raw_data;
-  
-  // 构建新的交易对象用于签名
-  const finalTx = {
-    ...txObject,
-    raw_data: rawDataJson,
-  };
-  
-  return finalTx;
+  return result.transaction;
 }
 
 /**

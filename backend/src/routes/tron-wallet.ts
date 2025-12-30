@@ -159,7 +159,7 @@ app.post('/create', async (c) => {
         });
       }
       
-      let faucetPrivateKey = c.env.TRON_FAUCET_PRIVATE_KEY;
+      let faucetPrivateKey = c.env.TRON_OKX_FAUCET_PRIVATE_KEY;
       const initialTrxAmount = parseFloat(c.env.TRON_INITIAL_FUNDING || '1'); // Default 1 TRX
       
       // 兼容 0x 前缀
