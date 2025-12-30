@@ -566,7 +566,7 @@ async function buildTronBridgeTx(
   
   const ankrApiKey = '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
   const tronWebInstance = new TronWeb({
-    fullHost: `https://rpc.ankr.com/http/tron/${ankrApiKey}`,
+    fullHost: `https://rpc.ankr.com/premium-http/tron/${ankrApiKey}`,
   });
   
   // 从 deBridge API 响应中获取目标合约地址，并转换为 TRON base58 格式
