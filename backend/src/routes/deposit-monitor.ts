@@ -323,11 +323,19 @@ async function checkWalletDeposits(
         });
 
         // 🔥 写入 D1 数据库，供 Java 服务轮询
-        await saveDepositToD1(env, depositRecord);
+        // ⚠️ 只有 D1 保存成功后才更新余额，防止充值丢失
+        try {
+          await saveDepositToD1(env, depositRecord);
+          // ✅ D1 保存成功，更新余额记录
+          await env.KV?.put(balanceKey, currentBalance);
+        } catch (error) {
+          console.error(`[DepositMonitor] ❌ Failed to save deposit, balance NOT updated:`, error);
+          // ⚠️ 不更新余额，下次扫描会重新检测这笔充值
+        }
+      } else {
+        // 没有充值，正常更新余额
+        await env.KV?.put(balanceKey, currentBalance);
       }
-
-      // 更新余额记录
-      await env.KV?.put(balanceKey, currentBalance);
 
     } catch (error) {
       console.error(`[DepositMonitor] Error checking ${chain} ${symbol}:`, error);
@@ -404,6 +412,8 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     console.log(`[DepositMonitor] ✅ Saved deposit to D1: ${depositId}, amount=${deposit.amount} ${deposit.token}`);
   } catch (error: any) {
     console.error('[DepositMonitor] ❌ Failed to save deposit to D1:', error.message);
+    // 🔥 抛出异常，防止余额被更新
+    throw error;
   }
 }
 
@@ -809,5 +819,45 @@ app.delete('/reset/:chain/:address', async (c) => {
     return c.json({ error: error.message }, 500);
   }
 });
+
+/**
+ * 导出扫描函数供 Cron 直接调用
+ */
+export async function scanAllWalletDeposits(env: Env): Promise<{
+  scanned: number;
+  deposits: DepositDetection[];
+  duration: number;
+}> {
+  const startTime = Date.now();
+  
+  const wallets = await getMonitoredWallets(env);
+  console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
+
+  const allDeposits: DepositDetection[] = [];
+
+  for (const wallet of wallets) {
+    const deposits = await checkWalletDeposits(env, wallet.chain, wallet.address, wallet.userId);
+    allDeposits.push(...deposits);
+  }
+
+  const duration = Date.now() - startTime;
+
+  if (allDeposits.length > 0) {
+    console.log(`[DepositMonitor] 🎉 Detected ${allDeposits.length} deposits in ${duration}ms`);
+    
+    for (const deposit of allDeposits) {
+      const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
+      await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
+        expirationTtl: 86400 * 7,
+      });
+    }
+  }
+
+  return {
+    scanned: wallets.length,
+    deposits: allDeposits,
+    duration,
+  };
+}
 
 export default app;

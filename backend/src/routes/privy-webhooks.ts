@@ -705,13 +705,8 @@ async function handleTransactionBroadcasted(payload: WebhookPayload, env: Env): 
   const tx = payload.transaction;
   if (!tx) return;
 
-  console.log('[Privy Webhook] 📡 Transaction broadcasted:', {
-    id: tx.id,
-    hash: tx.hash,
-    chain: tx.chain_type,
-    from: tx.from_address,
-    to: tx.to_address
-  });
+  // 打印完整 webhook payload
+  console.log('[Privy Webhook] 📡 Transaction broadcasted - full payload:', JSON.stringify(payload, null, 2));
 
   // 记录交易广播
   await env.KV.put(
@@ -732,13 +727,8 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
   const tx = payload.transaction;
   if (!tx) return;
 
-  console.log('[Privy Webhook] ✅ Transaction confirmed:', {
-    id: tx.id,
-    hash: tx.hash,
-    chain: tx.chain_type,
-    blockNumber: tx.block_number,
-    gasUsed: tx.gas_used
-  });
+  // 打印完整 webhook payload
+  console.log('[Privy Webhook] ✅ Transaction confirmed - full payload:', JSON.stringify(payload, null, 2));
 
   // 记录交易确认
   await env.KV.put(
@@ -955,11 +945,7 @@ app.post('/privy', async (c) => {
     // 2. 解析 payload
     const payload: WebhookPayload = await c.req.json();
     
-    console.log('[Privy Webhook] 📨 Received event:', {
-      type: payload.type,
-      userId: payload.user?.id,
-      timestamp: new Date().toISOString()
-    });
+    console.log('[Privy Webhook] 📨 Received event:', JSON.stringify(payload, null, 2));
 
     // 3. 根据事件类型处理
     switch (payload.type) {

@@ -29,7 +29,7 @@ import debridgeMonitorRoutes from './routes/debridge-monitor';
 import debridgeBridgeRoutes from './routes/debridge-bridge';
 import { createCoboRoutes } from './routes/cobo-routes';
 import { createWebSocketRoutes, WebSocketDO } from './websocket';
-import depositMonitorRoutes from './routes/deposit-monitor';
+import depositMonitorRoutes, { scanAllWalletDeposits } from './routes/deposit-monitor';
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 
@@ -252,7 +252,16 @@ export default {
 		try {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
-			case "*/1 * * * *": // Every 1 minute - Auto bridge processing
+			case "*/1 * * * *": // Every 1 minute - Deposit monitoring + Auto bridge processing
+				// 🔥 扫描所有钱包的充值（Solana/EVM/TRON）
+				console.log("🔍 Scanning wallet deposits...");
+				try {
+					const scanResult = await scanAllWalletDeposits(env);
+					console.log(`✅ Deposit scan: scanned ${scanResult.scanned} wallets, detected ${scanResult.deposits.length} deposits in ${scanResult.duration}ms`);
+				} catch (error) {
+					console.error("❌ Deposit scan failed:", error);
+				}
+			
 				// 🔥 自动桥接处理（处理检测到的充值）
 				console.log("🌉 Processing auto bridges...");
 				try {

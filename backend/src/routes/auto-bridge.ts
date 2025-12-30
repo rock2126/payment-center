@@ -1477,11 +1477,22 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               failed++;
             }
           } else if (status.error) {
-            order.status = 'failed';
-            order.error = `TRON→BSC failed: ${status.error}`;
-            order.updatedAt = new Date().toISOString();
-            await env.KV?.put(key.name, JSON.stringify(order));
-            failed++;
+            // 检查订单创建时间，给新订单一个 grace period
+            const createdAt = new Date(order.createdAt).getTime();
+            const now = Date.now();
+            const minutesPassed = (now - createdAt) / (1000 * 60);
+            
+            // 如果是 "Order not found" 错误且订单创建不到 5 分钟，继续等待
+            if (status.error === 'Order not found' && minutesPassed < 5) {
+              console.log(`[AutoBridge:TRON] Order not found yet (created ${minutesPassed.toFixed(1)}m ago), waiting: ${order.orderId}`);
+              stillPending++;
+            } else {
+              order.status = 'failed';
+              order.error = `TRON→BSC failed: ${status.error}`;
+              order.updatedAt = new Date().toISOString();
+              await env.KV?.put(key.name, JSON.stringify(order));
+              failed++;
+            }
           } else {
             stillPending++;
           }
@@ -1505,11 +1516,22 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
             completed++;
             console.log(`[AutoBridge:TRON] ✅✅ TRON → BSC → Solana completed!`);
           } else if (status.error) {
-            order.status = 'failed';
-            order.error = `BSC→Solana failed: ${status.error}`;
-            order.updatedAt = new Date().toISOString();
-            await env.KV?.put(key.name, JSON.stringify(order));
-            failed++;
+            // 检查第二阶段订单的创建时间（使用 updatedAt 作为第二阶段开始时间）
+            const secondStageStarted = new Date(order.updatedAt).getTime();
+            const now = Date.now();
+            const minutesPassed = (now - secondStageStarted) / (1000 * 60);
+            
+            // 如果是 "Order not found" 错误且第二阶段开始不到 5 分钟，继续等待
+            if (status.error === 'Order not found' && minutesPassed < 5) {
+              console.log(`[AutoBridge:TRON] BSC→Solana order not found yet (started ${minutesPassed.toFixed(1)}m ago), waiting: ${order.bscToSolanaOrderId}`);
+              stillPending++;
+            } else {
+              order.status = 'failed';
+              order.error = `BSC→Solana failed: ${status.error}`;
+              order.updatedAt = new Date().toISOString();
+              await env.KV?.put(key.name, JSON.stringify(order));
+              failed++;
+            }
           } else {
             stillPending++;
           }
@@ -1530,12 +1552,24 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
           completed++;
           console.log(`[AutoBridge] ✅ Order completed: ${order.orderId}`);
         } else if (status.error) {
-          order.status = 'failed';
-          order.error = status.error;
-          order.updatedAt = new Date().toISOString();
-          await env.KV?.put(key.name, JSON.stringify(order));
-          failed++;
-          console.log(`[AutoBridge] ❌ Order failed: ${order.orderId} - ${status.error}`);
+          // 检查订单创建时间，给新订单一个 grace period
+          const createdAt = new Date(order.createdAt).getTime();
+          const now = Date.now();
+          const minutesPassed = (now - createdAt) / (1000 * 60);
+          
+          // 如果是 "Order not found" 错误且订单创建不到 5 分钟，继续等待
+          if (status.error === 'Order not found' && minutesPassed < 5) {
+            console.log(`[AutoBridge] Order not found yet (created ${minutesPassed.toFixed(1)}m ago), waiting: ${order.orderId}`);
+            stillPending++;
+          } else {
+            // 超过 grace period 或其他错误，标记为失败
+            order.status = 'failed';
+            order.error = status.error;
+            order.updatedAt = new Date().toISOString();
+            await env.KV?.put(key.name, JSON.stringify(order));
+            failed++;
+            console.log(`[AutoBridge] ❌ Order failed: ${order.orderId} - ${status.error}`);
+          }
         } else {
           stillPending++;
         }
