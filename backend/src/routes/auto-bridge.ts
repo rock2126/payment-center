@@ -1268,9 +1268,10 @@ async function executeTronBridge(
     evmWalletId: string;
     evmWalletAddress: string;
     solanaAddress: string;
+    tradeAccountId?: string;
   }
 ): Promise<{ success: boolean; txHash?: string; orderId?: string; error?: string }> {
-  const { walletId, walletAddress, amount, token, evmWalletId, evmWalletAddress, solanaAddress } = params;
+  const { walletId, walletAddress, amount, token, evmWalletId, evmWalletAddress, solanaAddress, tradeAccountId } = params;
   
   try {
     const privyNode = getPrivyNodeClient(env);
@@ -1410,6 +1411,7 @@ async function executeTronBridge(
           chain: 'tron',
           token,
           amount,
+          rawAmount: amount,
           walletAddress,
           walletId,
           evmWalletId,
@@ -1419,6 +1421,8 @@ async function executeTronBridge(
           estimatedBscAmount: estimatedOutput,
           status: 'bridging-to-bsc',
           approveTxHash: approveTxId,
+          userId: tradeAccountId || 'unknown',
+          toAddress: solanaAddress,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         }), {
@@ -1445,6 +1449,7 @@ async function executeTronBridge(
           chain: 'tron',
           token,
           amount,
+          rawAmount: amount,
           walletAddress,
           walletId,
           evmWalletId,
@@ -1455,6 +1460,8 @@ async function executeTronBridge(
           status: 'bridging-to-bsc',
           approveTxHash: approveTxId,
           bridgeTxHash: bridgeTxId,
+          userId: tradeAccountId || 'unknown',
+          toAddress: solanaAddress,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         }), {
@@ -1480,6 +1487,7 @@ async function executeTronBridge(
         chain: 'tron',
         token,
         amount,
+        rawAmount: amount,
         walletAddress,
         walletId,
         evmWalletId,
@@ -1489,6 +1497,8 @@ async function executeTronBridge(
         estimatedBscAmount: estimatedOutput,
         status: 'bridging-to-bsc',
         approveTxHash: approveTxId,
+        userId: tradeAccountId || 'unknown',
+        toAddress: solanaAddress,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       }), {
@@ -1916,6 +1926,7 @@ export async function processPendingBridges(env: Env): Promise<{
                 evmWalletId,
                 evmWalletAddress: evmAddress,
                 solanaAddress,
+                tradeAccountId,
               });
               
               if (result.success) {
