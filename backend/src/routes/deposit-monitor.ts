@@ -20,6 +20,7 @@
 import { Hono } from 'hono';
 import { eq } from 'drizzle-orm';
 import type { Env } from '../index';
+import { LiFiSwapService } from '../services/lifiSwapService';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -235,6 +236,36 @@ async function getSolanaRecentSignature(
 }
 
 /**
+ * 🔥 根据 Solana 钱包地址获取 Privy Wallet ID
+ * 用于自动 swap 时签名交易
+ */
+async function getPrivyWalletIdByAddress(env: Env, walletAddress: string): Promise<string | null> {
+  try {
+    // 遍历所有 walletId 查找对应的地址
+    const walletPrefix = 'solana:wallet:address:';
+    const list = await env.KV?.list({ prefix: walletPrefix, limit: 1000 });
+    
+    if (list?.keys) {
+      for (const key of list.keys) {
+        const address = await env.KV?.get(key.name);
+        if (address === walletAddress) {
+          // 从 key 中提取 walletId
+          const walletId = key.name.replace(walletPrefix, '');
+          console.log(`[getPrivyWalletIdByAddress] Found walletId: ${walletId.slice(0, 10)}... for address: ${walletAddress.slice(0, 10)}...`);
+          return walletId;
+        }
+      }
+    }
+    
+    console.log(`[getPrivyWalletIdByAddress] WalletId not found for address: ${walletAddress.slice(0, 10)}...`);
+    return null;
+  } catch (error) {
+    console.error(`[getPrivyWalletIdByAddress] Error:`, error);
+    return null;
+  }
+}
+
+/**
  * 检查单个钱包的所有代币余额
  */
 async function checkWalletDeposits(
@@ -338,9 +369,78 @@ async function checkWalletDeposits(
           });
           // ⚠️ D1 失败不影响余额更新，避免无限重复检测
         }
+
+        // 🔥 Solana 非 USDC 自动 swap 成 USDC
+        if (chain === 'solana' && symbol !== 'USDC' && LiFiSwapService.needsSwap(symbol)) {
+          try {
+            console.log(`[DepositMonitor] 🔄 Solana ${symbol} deposit detected, triggering auto-swap to USDC...`);
+            
+            // 获取 walletId (Privy Server Wallet ID) 用于签名
+            const walletId = await getPrivyWalletIdByAddress(env, walletAddress);
+            
+            if (walletId) {
+              const swapService = new LiFiSwapService(env);
+              const swapResult = await swapService.swapToUsdc(
+                config.address, // token mint
+                diff.toString(), // amount in raw units
+                walletAddress,
+                walletId
+              );
+
+              if (swapResult.success) {
+                console.log(`[DepositMonitor] ✅ Auto-swap successful:`, {
+                  from: `${swapResult.inputAmount} ${swapResult.inputToken}`,
+                  to: `${swapResult.outputAmount} USDC`,
+                  txHash: swapResult.txHash,
+                  });
+              } else {
+                console.error(`[DepositMonitor] ❌ Auto-swap failed:`, swapResult.error);
+              }
+            } else {
+              console.warn(`[DepositMonitor] ⚠️ Cannot auto-swap: walletId not found for ${walletAddress.slice(0, 10)}...`);
+            }
+          } catch (swapError: any) {
+            console.error(`[DepositMonitor] ❌ Auto-swap error:`, swapError.message);
+          }
+        }
       } else {
-        // 没有充值，正常更新余额
+        // 没有新充值，但检查是否有非 USDC 余额需要 swap
         await env.KV?.put(balanceKey, currentBalance);
+        
+        // 🔥 如果 Solana 上有非 USDC 余额，自动 swap 成 USDC
+        if (chain === 'solana' && symbol !== 'USDC' && currentBigInt > 0n) {
+          try {
+            console.log(`[DepositMonitor] 🔄 Found existing ${symbol} balance: ${balanceResult.formatted}, triggering auto-swap to USDC...`);
+            
+            const walletId = await getPrivyWalletIdByAddress(env, walletAddress);
+            
+            if (walletId) {
+              const swapService = new LiFiSwapService(env);
+              const swapResult = await swapService.swapToUsdc(
+                config.address,
+                currentBalance,
+                walletAddress,
+                walletId
+              );
+
+              if (swapResult.success) {
+                console.log(`[DepositMonitor] ✅ Auto-swap successful:`, {
+                  from: `${swapResult.inputAmount} ${swapResult.inputToken}`,
+                  to: `${swapResult.outputAmount} USDC`,
+                  txHash: swapResult.txHash,
+                });
+                // swap 成功后更新余额为 0
+                await env.KV?.put(balanceKey, '0');
+              } else {
+                console.error(`[DepositMonitor] ❌ Auto-swap failed:`, swapResult.error);
+              }
+            } else {
+              console.warn(`[DepositMonitor] ⚠️ Cannot auto-swap: walletId not found for ${walletAddress.slice(0, 10)}...`);
+            }
+          } catch (swapError: any) {
+            console.error(`[DepositMonitor] ❌ Auto-swap error:`, swapError.message);
+          }
+        }
       }
 
     } catch (error) {

@@ -73,6 +73,9 @@ type WebhookEventType =
 
 /**
  * Webhook Payload 结构
+ * 
+ * 注意：Solana 交易事件的结构是扁平的（顶层有 caip2, transaction_hash 等）
+ * EVM 交易事件的结构是嵌套的（有 transaction 对象）
  */
 interface WebhookPayload {
   type: WebhookEventType;
@@ -91,7 +94,7 @@ interface WebhookPayload {
     type: string;
     address?: string;
   };
-  // Transaction 事件数据
+  // EVM Transaction 事件数据（嵌套结构）
   transaction?: {
     id: string;
     wallet_id: string;
@@ -110,6 +113,11 @@ interface WebhookPayload {
     error_message?: string;
     replaced_by_hash?: string;
   };
+  // Solana Transaction 事件数据（扁平结构）
+  caip2?: string; // e.g., "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+  transaction_hash?: string; // Solana transaction signature
+  transaction_id?: string; // Privy internal transaction ID
+  wallet_id?: string; // Privy wallet ID
   message?: string; // For test events
 }
 
@@ -722,13 +730,73 @@ async function handleTransactionBroadcasted(payload: WebhookPayload, env: Env): 
 
 /**
  * 处理交易确认事件
+ * 
+ * Solana: payload 是扁平结构 { caip2, transaction_hash, transaction_id, wallet_id, type }
+ * EVM: payload 有嵌套的 transaction 对象
  */
 async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Promise<void> {
+  // 检查是否是 Solana 交易（顶层有 caip2 和 transaction_hash）
+  const isSolana = payload.caip2?.startsWith('solana:');
+  
+  if (isSolana) {
+    // Solana 交易确认（扁平结构）
+    const txHash = payload.transaction_hash;
+    const txId = payload.transaction_id;
+    const walletId = payload.wallet_id;
+    const caip2 = payload.caip2;
+
+    console.log('[Privy Webhook] ✅ Solana transaction confirmed:', {
+      txHash,
+      txId,
+      walletId,
+      caip2,
+      explorerUrl: `https://solscan.io/tx/${txHash}`,
+    });
+
+    // 记录 Solana 交易确认
+    await env.KV.put(
+      `tx:confirmed:solana:${txId}`,
+      JSON.stringify({
+        chain: 'solana',
+        caip2,
+        hash: txHash,
+        transactionId: txId,
+        walletId,
+        status: 'confirmed',
+        confirmedAt: new Date().toISOString(),
+      }),
+      { expirationTtl: 86400 * 90 } // 90天保留
+    );
+
+    // 更新交易状态
+    await env.KV.put(
+      `tx:status:solana:${txHash}`,
+      JSON.stringify({
+        status: 'confirmed',
+        confirmedAt: new Date().toISOString(),
+      }),
+      { expirationTtl: 86400 * 365 } // 1年保留
+    );
+
+    // 清除该钱包的 USDT 余额缓存，以便下次检测到 USDC
+    if (walletId) {
+      const walletAddress = await env.KV.get(`solana:wallet:address:${walletId}`);
+      if (walletAddress) {
+        // 清除 USDT 余额缓存，强制重新检查
+        await env.KV.delete(`deposit:balance:solana:USDT:${walletAddress}`);
+        console.log(`[Privy Webhook] Cleared USDT balance cache for ${walletAddress}`);
+      }
+    }
+
+    return;
+  }
+
+  // EVM 交易确认（嵌套结构）
   const tx = payload.transaction;
   if (!tx) return;
 
   // 打印完整 webhook payload
-  console.log('[Privy Webhook] ✅ Transaction confirmed - full payload:', JSON.stringify(payload, null, 2));
+  console.log('[Privy Webhook] ✅ EVM Transaction confirmed - full payload:', JSON.stringify(payload, null, 2));
 
   // 记录交易确认
   await env.KV.put(
