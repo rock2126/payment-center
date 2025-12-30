@@ -242,7 +242,7 @@ async function autoSponsorTronWallet(
   }
   
   const faucetPrivateKey = env.TRON_FAUCET_PRIVATE_KEY;
-  const fundingAmount = '40'; // 40 TRX
+  const fundingAmount = '30'; // 30 TRX
   
   if (!faucetPrivateKey) {
     console.error(`[AutoSponsor:TRON] Faucet private key not configured`);
@@ -1193,7 +1193,7 @@ async function executeTronBridge(
     
     // 🔥 检查 TRX 余额（用于gas费）
     let trxBalance = await getTronNativeBalance(walletAddress);
-    const requiredTrx = BigInt(40_000_000); // 40 TRX (足够approve + bridge两笔交易)
+    const requiredTrx = BigInt(30_000_000); // 30 TRX (足够approve + bridge两笔交易)
     
     console.log(`[AutoBridge:TRON] TRX balance: ${trxBalance} sun, required: ${requiredTrx} sun`);
     
@@ -1266,6 +1266,8 @@ async function executeTronBridge(
     
     console.log(`[AutoBridge:TRON] deBridge orderId: ${orderId}`);
     console.log(`[AutoBridge:TRON] Estimated BSC output: ${estimatedOutput}`);
+    console.log(`[AutoBridge:TRON] txData.tx exists: ${!!txData.tx}`);
+    console.log(`[AutoBridge:TRON] txData.tx.raw_data_hex exists: ${!!txData.tx?.raw_data_hex}`);
     
     // 2. 构建并签名 approve 交易
     const debridgeTronContract = txData.tx?.allowanceTarget || 'TRg4ZrHPb3tQnHQKYmLpHTaJvdcq1pUU7F';
@@ -1284,7 +1286,82 @@ async function executeTronBridge(
     // 等待 approve 确认
     await new Promise(resolve => setTimeout(resolve, 5000));
     
-    // 3. 构建并签名桥接交易
+    // 3. 重新获取桥接交易（approve后需要再次调用API）
+    if (!txData.tx || !txData.tx.raw_data_hex) {
+      console.log(`[AutoBridge:TRON] No bridge tx in initial response, fetching again after approve...`);
+      
+      const retryQuoteResponse = await fetch(createTxUrl.toString(), {
+        headers: { Accept: 'application/json' },
+      });
+      
+      if (!retryQuoteResponse.ok) {
+        console.error(`[AutoBridge:TRON] Failed to get bridge tx after approve`);
+        
+        // 保存待处理的 BSC → Solana 桥接订单
+        const orderKey = `bridge:order:tron-${orderId || Date.now()}`;
+        await env.KV?.put(orderKey, JSON.stringify({
+          id: orderId || `tron-${Date.now()}`,
+          type: 'tron-to-bsc',
+          chain: 'tron',
+          token,
+          amount,
+          walletAddress,
+          walletId,
+          evmWalletId,
+          evmWalletAddress,
+          solanaAddress,
+          orderId,
+          estimatedBscAmount: estimatedOutput,
+          status: 'bridging-to-bsc',
+          approveTxHash: approveTxId,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        }), {
+          expirationTtl: 86400 * 30,
+        });
+        
+        return { success: true, txHash: approveTxId, orderId };
+      }
+      
+      const retryTxData = await retryQuoteResponse.json() as any;
+      if (retryTxData.tx && retryTxData.tx.raw_data_hex) {
+        console.log(`[AutoBridge:TRON] ✅ Got bridge tx after approve`);
+        // 签名并广播桥接交易
+        const signedBridgeTx = await signTronTransaction(privyNode, walletId, authContext, retryTxData.tx);
+        const bridgeTxId = await broadcastTronTransaction(signedBridgeTx);
+        console.log(`[AutoBridge:TRON] ✅ Bridge tx: ${bridgeTxId}`);
+        
+        // 保存桥接订单
+        const orderKey = `bridge:order:tron-${orderId || bridgeTxId}`;
+        await env.KV?.put(orderKey, JSON.stringify({
+          id: orderId || bridgeTxId,
+          type: 'tron-to-bsc',
+          chain: 'tron',
+          token,
+          amount,
+          walletAddress,
+          walletId,
+          evmWalletId,
+          evmWalletAddress,
+          solanaAddress,
+          orderId,
+          estimatedBscAmount: estimatedOutput,
+          status: 'bridging-to-bsc',
+          approveTxHash: approveTxId,
+          bridgeTxHash: bridgeTxId,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        }), {
+          expirationTtl: 86400 * 30,
+        });
+        
+        return { success: true, txHash: bridgeTxId, orderId };
+      } else {
+        console.log(`[AutoBridge:TRON] Still no bridge tx, manual bridge needed`);
+      }
+    }
+    
+    // 4. 如果第一次就有桥接交易，直接执行
     if (!txData.tx || !txData.tx.raw_data_hex) {
       // 需要手动构建桥接交易
       console.log(`[AutoBridge:TRON] Approve completed, manual bridge needed`);
@@ -1315,15 +1392,46 @@ async function executeTronBridge(
       return { success: true, txHash: approveTxId, orderId };
     }
     
-    // 签名并广播桥接交易
-    const signedBridgeTx = await signTronTransaction(privyNode, walletId, authContext, txData.tx);
-    const bridgeTxId = await broadcastTronTransaction(signedBridgeTx);
-    console.log(`[AutoBridge:TRON] ✅ Bridge tx: ${bridgeTxId}`);
+    // 4. 如果第一次就有桥接交易，直接执行
+    if (txData.tx && txData.tx.raw_data_hex) {
+      console.log(`[AutoBridge:TRON] Bridge tx available in initial response`);
+      // 签名并广播桥接交易
+      const signedBridgeTx = await signTronTransaction(privyNode, walletId, authContext, txData.tx);
+      const bridgeTxId = await broadcastTronTransaction(signedBridgeTx);
+      console.log(`[AutoBridge:TRON] ✅ Bridge tx: ${bridgeTxId}`);
+      
+      // 保存桥接订单
+      const orderKey = `bridge:order:tron-${orderId || bridgeTxId}`;
+      await env.KV?.put(orderKey, JSON.stringify({
+        id: orderId || bridgeTxId,
+        type: 'tron-to-bsc',
+        chain: 'tron',
+        token,
+        amount,
+        walletAddress,
+        walletId,
+        evmWalletId,
+        evmWalletAddress,
+        solanaAddress,
+        orderId,
+        estimatedBscAmount: estimatedOutput,
+        status: 'bridging-to-bsc',
+        approveTxHash: approveTxId,
+        bridgeTxHash: bridgeTxId,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      }), {
+        expirationTtl: 86400 * 30,
+      });
+      
+      return { success: true, txHash: bridgeTxId, orderId };
+    }
     
-    // 保存桥接订单
-    const orderKey = `bridge:order:tron-${orderId || bridgeTxId}`;
-    await env.KV?.put(orderKey, JSON.stringify({
-      id: orderId || bridgeTxId,
+    // 5. 如果两次都没有桥接交易，保存为待处理
+    console.log(`[AutoBridge:TRON] No bridge tx available, saving as pending order`);
+    const pendingOrderKey = `bridge:order:tron-${orderId || Date.now()}`;
+    await env.KV?.put(pendingOrderKey, JSON.stringify({
+      id: orderId || `tron-${Date.now()}`,
       type: 'tron-to-bsc',
       chain: 'tron',
       token,
@@ -1334,16 +1442,16 @@ async function executeTronBridge(
       evmWalletAddress,
       solanaAddress,
       orderId,
-      txHash: bridgeTxId,
       estimatedBscAmount: estimatedOutput,
-      status: 'bridging-to-bsc',
+      status: 'pending-bridge-tx',
+      approveTxHash: approveTxId,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     }), {
       expirationTtl: 86400 * 30,
     });
     
-    return { success: true, txHash: bridgeTxId, orderId };
+    return { success: true, txHash: approveTxId, orderId };
     
   } catch (error: any) {
     console.error(`[AutoBridge:TRON] Error:`, error.message);
