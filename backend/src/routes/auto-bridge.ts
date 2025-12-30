@@ -275,10 +275,18 @@ async function autoSponsorTronWallet(
     const signedTx = await tronWeb.trx.sign(transaction, privateKey);
     const broadcast = await tronWeb.trx.sendRawTransaction(signedTx);
     
+    if (!broadcast.result) {
+      console.error(`[AutoSponsor:TRON] ❌ Transaction failed:`, broadcast);
+      return {
+        success: false,
+        message: `Transaction broadcast failed: ${broadcast.code || 'Unknown error'}`,
+      };
+    }
+    
     const txHash = broadcast.txid || broadcast.transaction?.txID;
     console.log(`[AutoSponsor:TRON] ✅ Transaction sent: ${txHash}`);
     
-    // 标记已充值（24小时过期）
+    // 标记已充值（24小时过期）- 只在交易成功后写入
     await env.KV?.put(sponsoredKey, 'true', { expirationTtl: 86400 });
     
     // 记录到日志
@@ -388,9 +396,18 @@ async function autoSponsorWallet(
     
     // 等待确认
     const receipt = await tx.wait();
-    console.log(`[AutoSponsor] ✅ Transaction confirmed in block ${receipt?.blockNumber}`);
     
-    // 标记已充值（24小时过期）
+    if (receipt?.status !== 1) {
+      console.error(`[AutoSponsor] ❌ Transaction failed:`, receipt);
+      return {
+        success: false,
+        message: 'Transaction failed on-chain',
+      };
+    }
+    
+    console.log(`[AutoSponsor] ✅ Transaction confirmed in block ${receipt.blockNumber}`);
+    
+    // 标记已充值（24小时过期）- 只在交易成功后写入
     await env.KV?.put(sponsoredKey, 'true', { expirationTtl: 86400 });
     
     // 记录到日志
@@ -1498,39 +1515,53 @@ export async function processPendingBridges(env: Env): Promise<{
       tronAddress?: string;
     }> = {};
     
-    // 遍历每个 Solana 钱包
-    for (const key of solanaList.keys) {
-      const tradeAccountId = key.name.replace(solanaPrefix, '');
-      const solanaWalletId = await env.KV.get(key.name);
-      if (!solanaWalletId) continue;
-      
-      const solanaAddress = await env.KV.get(`solana:wallet:address:${solanaWalletId}`);
-      if (!solanaAddress) continue;
-      
-      if (!tradeAccountWallets[tradeAccountId]) {
-        tradeAccountWallets[tradeAccountId] = {};
-      }
-      tradeAccountWallets[tradeAccountId].solanaWalletId = solanaWalletId;
-      tradeAccountWallets[tradeAccountId].solanaAddress = solanaAddress;
-      
-      // 获取该 tradeAccount 的 EVM 钱包
-      const evmWalletId = await env.KV.get(`evm:wallet:trade-account:${tradeAccountId}`);
-      if (evmWalletId) {
-        const evmAddress = await env.KV.get(`evm:wallet:address:${evmWalletId}`);
-        if (evmAddress) {
-          tradeAccountWallets[tradeAccountId].evmWalletId = evmWalletId;
-          tradeAccountWallets[tradeAccountId].evmAddress = evmAddress;
+    // 🚀 优化：每个 tradeAccount 并行查询，内部查询也并行
+    const tradeAccountIds = solanaList.keys.map(key => key.name.replace(solanaPrefix, ''));
+    
+    const results = await Promise.all(
+      tradeAccountIds.map(async (tradeAccountId, i) => {
+        // 先获取 solanaWalletId
+        const solanaWalletId = await env.KV.get(solanaList.keys[i].name);
+        if (!solanaWalletId) return null;
+        
+        // 并行获取 solana 地址 + EVM walletId + TRON walletId
+        const [solanaAddress, evmWalletId, tronWalletId] = await Promise.all([
+          env.KV.get(`solana:wallet:address:${solanaWalletId}`),
+          env.KV.get(`evm:wallet:trade-account:${tradeAccountId}`),
+          env.KV.get(`tron:wallet:trade-account:${tradeAccountId}`)
+        ]);
+        
+        if (!solanaAddress) return null;
+        
+        // 并行获取 EVM 和 TRON 地址
+        const [evmAddress, tronAddress] = await Promise.all([
+          evmWalletId ? env.KV.get(`evm:wallet:address:${evmWalletId}`) : Promise.resolve(null),
+          tronWalletId ? env.KV.get(`tron:wallet:address:${tronWalletId}`) : Promise.resolve(null)
+        ]);
+        
+        // 组装结果
+        const result: any = {
+          solanaWalletId,
+          solanaAddress
+        };
+        
+        if (evmWalletId && evmAddress) {
+          result.evmWalletId = evmWalletId;
+          result.evmAddress = evmAddress;
         }
-      }
-      
-      // 获取该 tradeAccount 的 TRON 钱包
-      const tronWalletId = await env.KV.get(`tron:wallet:trade-account:${tradeAccountId}`);
-      if (tronWalletId) {
-        const tronAddress = await env.KV.get(`tron:wallet:address:${tronWalletId}`);
-        if (tronAddress) {
-          tradeAccountWallets[tradeAccountId].tronWalletId = tronWalletId;
-          tradeAccountWallets[tradeAccountId].tronAddress = tronAddress;
+        if (tronWalletId && tronAddress) {
+          result.tronWalletId = tronWalletId;
+          result.tronAddress = tronAddress;
         }
+        
+        return result;
+      })
+    );
+    
+    // 组装数据
+    for (let i = 0; i < tradeAccountIds.length; i++) {
+      if (results[i]) {
+        tradeAccountWallets[tradeAccountIds[i]] = results[i];
       }
     }
     
