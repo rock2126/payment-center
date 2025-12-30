@@ -550,8 +550,6 @@ async function buildTronBridgeTx(
   txData: any,
   fromAddress: string
 ): Promise<any> {
-  const DLN_SOURCE_ADDRESS = 'TRg4ZrHPb3tQnHQKYmLpHTaJvdcq1pUU7F';
-  
   if (!txData.tx?.data) {
     throw new Error('Missing tx.data in deBridge response');
   }
@@ -563,48 +561,57 @@ async function buildTronBridgeTx(
   console.log(`[AutoBridge:TRON] Building tx with calldata length: ${fullCallData.length}`);
   console.log(`[AutoBridge:TRON] Call value: ${callValue} sun`);
   
-  // deBridge的calldata格式：function selector (4 bytes) + parameters
-  // 我们需要提取 function selector 和参数
-  // 但 TRON API 不支持直接传递完整 calldata
-  // 所以我们使用一个通用的 function_selector 并将完整 calldata 作为 data 参数
+  // 使用 TronWeb 构建交易（与前端相同的方法）
+  const { TronWeb } = await import('tronweb');
   
-  // TRON triggersmartcontract API 要求：
-  // - function_selector: 函数签名（如果没有则传空字符串）
-  // - parameter: 参数的 hex 编码（不包含 function selector）
-  // - 对于完整的 calldata，我们需要分离 selector 和 parameter
-  
-  const functionSelector = fullCallData.slice(0, 8); // 前 4 字节（8 个 hex 字符）
-  const parameter = fullCallData.slice(8); // 剩余部分是参数
-  
-  console.log(`[AutoBridge:TRON] Function selector: ${functionSelector}`);
-  console.log(`[AutoBridge:TRON] Parameter length: ${parameter.length}`);
-  
-  // 构建交易（不指定 function_selector，直接用 data）
-  const response = await fetch(`${TRON_API_BASE}/wallet/triggersmartcontract`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      owner_address: fromAddress,
-      contract_address: DLN_SOURCE_ADDRESS,
-      function_selector: '', // 留空，使用 data 参数
-      parameter: fullCallData, // 完整的 calldata（包含 selector）
-      fee_limit: 30_000_000, // 30 TRX
-      call_value: callValue,
-      visible: true
-    })
+  const ankrApiKey = '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+  const tronWebInstance = new TronWeb({
+    fullHost: `https://rpc.ankr.com/http/tron/${ankrApiKey}`,
   });
   
-  const result = await response.json() as any;
+  // 从 deBridge API 响应中获取目标合约地址，并转换为 TRON base58 格式
+  const targetContractHex = txData.tx?.to || '0xE6f924E3C42350684aF70F798c3cA2533A4c5Bd0';
+  const DLN_SOURCE_ADDRESS = tronWebInstance.address.fromHex(targetContractHex);
   
-  console.log(`[AutoBridge:TRON] TronGrid API response code: ${result.result?.code || 'SUCCESS'}`);
+  console.log(`[AutoBridge:TRON] Target contract (hex): ${targetContractHex}`);
+  console.log(`[AutoBridge:TRON] Target contract (base58): ${DLN_SOURCE_ADDRESS}`);
   
-  if (!result.transaction || result.result?.code) {
-    const errorMsg = result.result?.message || JSON.stringify(result);
-    console.error(`[AutoBridge:TRON] TronGrid API error:`, errorMsg);
-    throw new Error(`Failed to build TRON tx: ${errorMsg}`);
+  // 1. 使用 fallback() 创建基础交易
+  const baseTransaction = await tronWebInstance.transactionBuilder.triggerSmartContract(
+    DLN_SOURCE_ADDRESS,
+    'fallback()',
+    {
+      feeLimit: 30_000_000, // 30 TRX
+      callValue: callValue,
+    },
+    [],
+    fromAddress
+  );
+  
+  if (!baseTransaction.result?.result) {
+    throw new Error('Failed to create base transaction');
   }
   
-  return result.transaction;
+  const txObject = baseTransaction.transaction;
+  
+  // 2. 注入真实的 calldata
+  if (txObject.raw_data?.contract?.[0]?.parameter?.value) {
+    txObject.raw_data.contract[0].parameter.value.data = fullCallData;
+  }
+  
+  // 3. 重新计算 txID
+  const txPb = tronWebInstance.utils.transaction.txJsonToPb(txObject);
+  const rawDataBytes = txPb.getRawData().serializeBinary();
+  const newRawDataHex = tronWebInstance.utils.code.byteArray2hexStr(rawDataBytes);
+  txObject.raw_data_hex = newRawDataHex;
+  
+  const txHash = tronWebInstance.utils.crypto.SHA256(rawDataBytes);
+  const newTxID = tronWebInstance.utils.code.byteArray2hexStr(txHash);
+  txObject.txID = newTxID;
+  
+  console.log(`[AutoBridge:TRON] Transaction built successfully, txID: ${newTxID}`);
+  
+  return txObject;
 }
 
 /**
