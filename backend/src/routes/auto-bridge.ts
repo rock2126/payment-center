@@ -198,6 +198,231 @@ async function estimateGas(rpcUrl: string, from: string, to: string, data: strin
   return BigInt(result.result);
 }
 
+/**
+ * 获取 TRON 原生余额 (TRX in sun, 1 TRX = 1,000,000 sun)
+ */
+async function getTronNativeBalance(address: string): Promise<bigint> {
+  try {
+    const response = await fetch(`https://api.trongrid.io/v1/accounts/${address}`);
+    const data = await response.json();
+    if (data.data && data.data.length > 0) {
+      return BigInt(data.data[0].balance || 0);
+    }
+    return BigInt(0);
+  } catch (error) {
+    console.error(`[AutoBridge] TRON native balance check error:`, error);
+    return BigInt(0);
+  }
+}
+
+/**
+ * 自动充值 TRX 到钱包
+ */
+async function autoSponsorTronWallet(
+  address: string,
+  tradeAccountId: string,
+  env: Env
+): Promise<{
+  success: boolean;
+  txHash?: string;
+  amount?: string;
+  message?: string;
+}> {
+  console.log(`[AutoSponsor:TRON] Starting auto-sponsor for wallet: ${address}`);
+  
+  // 检查是否已经充值过（24小时内）
+  const sponsoredKey = `tron:sponsored:${address}:${tradeAccountId}`;
+  const alreadySponsored = await env.KV?.get(sponsoredKey);
+  if (alreadySponsored) {
+    console.log(`[AutoSponsor:TRON] Wallet already sponsored within 24h`);
+    return {
+      success: false,
+      message: 'Wallet already sponsored within 24 hours',
+    };
+  }
+  
+  const faucetPrivateKey = env.TRON_FAUCET_PRIVATE_KEY;
+  const fundingAmount = '40'; // 40 TRX
+  
+  if (!faucetPrivateKey) {
+    console.error(`[AutoSponsor:TRON] Faucet private key not configured`);
+    return {
+      success: false,
+      message: 'TRON faucet not configured',
+    };
+  }
+  
+  try {
+    const { TronWeb } = await import('tronweb');
+    let privateKey = faucetPrivateKey;
+    
+    // 兼容 0x 前缀（TronWeb 不需要 0x 前缀）
+    if (privateKey.startsWith('0x')) {
+      privateKey = privateKey.substring(2);
+    }
+    
+    const ankrRpcUrl = env.ANKR_API_KEY 
+      ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}`
+      : 'https://api.trongrid.io';
+    
+    const tronWeb = new TronWeb({ fullHost: ankrRpcUrl, privateKey });
+    const faucetAddress = tronWeb.address.fromPrivateKey(privateKey);
+    
+    console.log(`[AutoSponsor:TRON] Sending ${fundingAmount} TRX from faucet ${faucetAddress} to ${address}`);
+    
+    const amountSun = parseFloat(fundingAmount) * 1_000_000;
+    const transaction = await tronWeb.transactionBuilder.sendTrx(address, amountSun, faucetAddress);
+    const signedTx = await tronWeb.trx.sign(transaction, privateKey);
+    const broadcast = await tronWeb.trx.sendRawTransaction(signedTx);
+    
+    const txHash = broadcast.txid || broadcast.transaction?.txID;
+    console.log(`[AutoSponsor:TRON] ✅ Transaction sent: ${txHash}`);
+    
+    // 标记已充值（24小时过期）
+    await env.KV?.put(sponsoredKey, 'true', { expirationTtl: 86400 });
+    
+    // 记录到日志
+    const logKey = `sponsor:log:tron:${Date.now()}`;
+    await env.KV?.put(
+      logKey,
+      JSON.stringify({
+        chain: 'tron',
+        address,
+        tradeAccountId,
+        txHash,
+        amount: fundingAmount,
+        timestamp: new Date().toISOString(),
+      }),
+      { expirationTtl: 86400 * 30 } // 30天保留
+    );
+    
+    return {
+      success: true,
+      txHash,
+      amount: fundingAmount,
+      message: `Sponsored ${fundingAmount} TRX`,
+    };
+  } catch (error: any) {
+    console.error(`[AutoSponsor:TRON] Error:`, error);
+    return {
+      success: false,
+      message: error.message || 'Unknown error during auto-sponsor',
+    };
+  }
+}
+
+
+async function autoSponsorWallet(
+  chain: string,
+  address: string,
+  tradeAccountId: string,
+  env: Env
+): Promise<{
+  success: boolean;
+  txHash?: string;
+  amount?: string;
+  message?: string;
+}> {
+  console.log(`[AutoSponsor] Starting auto-sponsor for ${chain} wallet: ${address}`);
+  
+  // 检查是否已经充值过（24小时内）
+  const sponsoredKey = `${chain}:sponsored:${address}:${tradeAccountId}`;
+  const alreadySponsored = await env.KV?.get(sponsoredKey);
+  if (alreadySponsored) {
+    console.log(`[AutoSponsor] Wallet already sponsored within 24h`);
+    return {
+      success: false,
+      message: 'Wallet already sponsored within 24 hours',
+    };
+  }
+  
+  // 根据链选择 RPC 和 faucet 配置
+  let rpcUrl: string;
+  let faucetPrivateKey: string | undefined;
+  let fundingAmount: string; // ETH/BNB amount
+  let explorerUrl: string;
+  
+  if (chain === 'arbitrum') {
+    rpcUrl = env.ARBITRUM_RPC_URL || `https://rpc.ankr.com/arbitrum/${env.ANKR_API_KEY || ''}`;
+    faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY; // 统一使用 ETHEREUM_FAUCET_PRIVATE_KEY
+    fundingAmount = '0.001'; // 0.001 ETH (~$3)
+    explorerUrl = 'https://arbiscan.io/tx/';
+  } else if (chain === 'bsc') {
+    rpcUrl = env.BSC_MAINNET_RPC_URL || `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY || ''}`;
+    faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY; // 统一使用 ETHEREUM_FAUCET_PRIVATE_KEY
+    fundingAmount = '0.005'; // 0.005 BNB (~$3)
+    explorerUrl = 'https://bscscan.com/tx/';
+  } else if (chain === 'ethereum') {
+    rpcUrl = env.ETHEREUM_RPC_URL || `https://rpc.ankr.com/eth/${env.ANKR_API_KEY || ''}`;
+    faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY; // 统一使用 ETHEREUM_FAUCET_PRIVATE_KEY
+    fundingAmount = '0.001'; // 0.001 ETH (~$3)
+    explorerUrl = 'https://etherscan.io/tx/';
+  } else {
+    return {
+      success: false,
+      message: `Unsupported chain for auto-sponsor: ${chain}`,
+    };
+  }
+  
+  if (!faucetPrivateKey) {
+    console.error(`[AutoSponsor] Faucet private key not configured for ${chain}`);
+    return {
+      success: false,
+      message: `Faucet not configured for ${chain}`,
+    };
+  }
+  
+  try {
+    const { ethers } = await import('ethers');
+    const provider = new ethers.JsonRpcProvider(rpcUrl);
+    const faucetWallet = new ethers.Wallet(faucetPrivateKey, provider);
+    
+    console.log(`[AutoSponsor] Sending ${fundingAmount} native from faucet ${faucetWallet.address} to ${address}`);
+    
+    const tx = await faucetWallet.sendTransaction({
+      to: address,
+      value: ethers.parseEther(fundingAmount),
+    });
+    
+    console.log(`[AutoSponsor] Transaction sent: ${tx.hash}`);
+    
+    // 等待确认
+    const receipt = await tx.wait();
+    console.log(`[AutoSponsor] ✅ Transaction confirmed in block ${receipt?.blockNumber}`);
+    
+    // 标记已充值（24小时过期）
+    await env.KV?.put(sponsoredKey, 'true', { expirationTtl: 86400 });
+    
+    // 记录到日志
+    const logKey = `sponsor:log:${chain}:${Date.now()}`;
+    await env.KV?.put(
+      logKey,
+      JSON.stringify({
+        chain,
+        address,
+        tradeAccountId,
+        txHash: tx.hash,
+        amount: fundingAmount,
+        timestamp: new Date().toISOString(),
+      }),
+      { expirationTtl: 86400 * 30 } // 30天保留
+    );
+    
+    return {
+      success: true,
+      txHash: tx.hash,
+      amount: fundingAmount,
+      message: `Sponsored ${fundingAmount} native token`,
+    };
+  } catch (error: any) {
+    console.error(`[AutoSponsor] Error:`, error);
+    return {
+      success: false,
+      message: error.message || 'Unknown error during auto-sponsor',
+    };
+  }
+}
+
 async function sendRawTransaction(rpcUrl: string, signedTx: string): Promise<string> {
   const response = await fetch(rpcUrl, {
     method: 'POST',
@@ -413,7 +638,7 @@ async function processTronDeposit(
     console.log(`[AutoBridge:TRON] Step 1: TRON → BSC bridge`);
     
     // 获取 deBridge 报价 (TRON → BSC)
-    const tronChainId = '728126428'; // TRON chainId in deBridge
+    const tronChainId = '100000026'; // TRON DLN chainId in deBridge (not native 728126428)
     const bscChainId = '56';
     
     const createTxUrl = new URL(`${DEBRIDGE_API_BASE_URL}/dln/order/create-tx`);
@@ -822,20 +1047,49 @@ async function executeBridge(
   // Check if wallet has enough native token for the protocol fee (value field)
   const requiredNativeAmount = BigInt(valueRaw.startsWith('0x') ? valueRaw : valueRaw);
   if (requiredNativeAmount > 0n) {
-    const nativeBalance = await getNativeBalance(rpcUrl, walletAddress);
-    const nativeSymbol = chain === 'bsc' ? 'BNB' : chain === 'ethereum' ? 'ETH' : 'native';
+    let nativeBalance = await getNativeBalance(rpcUrl, walletAddress);
+    const nativeSymbol = chain === 'bsc' ? 'BNB' : chain === 'ethereum' ? 'ETH' : 'ETH';
     
     console.log(`[AutoBridge] Native balance: ${nativeBalance} wei, required: ${requiredNativeAmount} wei (${nativeSymbol})`);
     
     if (nativeBalance < requiredNativeAmount) {
       const requiredFormatted = Number(requiredNativeAmount) / 1e18;
       const balanceFormatted = Number(nativeBalance) / 1e18;
-      throw new Error(
-        `Insufficient ${nativeSymbol} for bridge protocol fee. ` +
-        `Required: ${requiredFormatted.toFixed(6)} ${nativeSymbol}, ` +
-        `Available: ${balanceFormatted.toFixed(6)} ${nativeSymbol}. ` +
-        `Please deposit ${nativeSymbol} to ${walletAddress} to cover the bridge fee.`
-      );
+      
+      console.log(`[AutoBridge] 💰 Insufficient ${nativeSymbol}, attempting auto-sponsor...`);
+      
+      // 🔥 Auto-sponsor: 自动充值 native token
+      try {
+        const sponsorResult = await autoSponsorWallet(chain, walletAddress, tradeAccountId, env);
+        if (sponsorResult.success) {
+          console.log(`[AutoBridge] ✅ Auto-sponsor success! TxHash: ${sponsorResult.txHash}`);
+          
+          // 等待几秒让交易确认
+          await new Promise(resolve => setTimeout(resolve, 5000));
+          
+          // 重新检查余额
+          nativeBalance = await getNativeBalance(rpcUrl, walletAddress);
+          console.log(`[AutoBridge] Native balance after sponsor: ${nativeBalance} wei`);
+          
+          if (nativeBalance < requiredNativeAmount) {
+            throw new Error(
+              `Auto-sponsor completed but still insufficient ${nativeSymbol}. ` +
+              `Required: ${requiredFormatted.toFixed(6)} ${nativeSymbol}, ` +
+              `Available: ${(Number(nativeBalance) / 1e18).toFixed(6)} ${nativeSymbol}.`
+            );
+          }
+        } else {
+          throw new Error(sponsorResult.message || 'Auto-sponsor failed');
+        }
+      } catch (sponsorError: any) {
+        console.error(`[AutoBridge] ❌ Auto-sponsor failed:`, sponsorError);
+        throw new Error(
+          `Insufficient ${nativeSymbol} for bridge protocol fee. ` +
+          `Required: ${requiredFormatted.toFixed(6)} ${nativeSymbol}, ` +
+          `Available: ${balanceFormatted.toFixed(6)} ${nativeSymbol}. ` +
+          `Auto-sponsor attempt failed: ${sponsorError.message}`
+        );
+      }
     }
   }
   
@@ -920,8 +1174,54 @@ async function executeTronBridge(
     console.log(`[AutoBridge:TRON] TRON wallet: ${walletAddress}`);
     console.log(`[AutoBridge:TRON] BSC recipient: ${evmWalletAddress}`);
     
+    // 🔥 检查 TRX 余额（用于gas费）
+    let trxBalance = await getTronNativeBalance(walletAddress);
+    const requiredTrx = BigInt(40_000_000); // 40 TRX (足够approve + bridge两笔交易)
+    
+    console.log(`[AutoBridge:TRON] TRX balance: ${trxBalance} sun, required: ${requiredTrx} sun`);
+    
+    if (trxBalance < requiredTrx) {
+      console.log(`[AutoBridge:TRON] 💰 Insufficient TRX, attempting auto-sponsor...`);
+      
+      // 自动充值 TRX
+      try {
+        // 从 tron:wallet:owner:{walletId} 获取 tradeAccountId
+        const tradeAccountId = await env.KV?.get(`tron:wallet:owner:${walletId}`);
+        if (!tradeAccountId) {
+          throw new Error('Cannot find tradeAccountId for TRON wallet');
+        }
+        
+        const sponsorResult = await autoSponsorTronWallet(walletAddress, tradeAccountId, env);
+        if (sponsorResult.success) {
+          console.log(`[AutoBridge:TRON] ✅ Auto-sponsor success! TxHash: ${sponsorResult.txHash}`);
+          
+          // 等待几秒让交易确认
+          await new Promise(resolve => setTimeout(resolve, 5000));
+          
+          // 重新检查余额
+          trxBalance = await getTronNativeBalance(walletAddress);
+          console.log(`[AutoBridge:TRON] TRX balance after sponsor: ${trxBalance} sun`);
+          
+          if (trxBalance < requiredTrx) {
+            return {
+              success: false,
+              error: `Auto-sponsor completed but still insufficient TRX. Required: ${Number(requiredTrx) / 1e6} TRX, Available: ${Number(trxBalance) / 1e6} TRX.`
+            };
+          }
+        } else {
+          throw new Error(sponsorResult.message || 'Auto-sponsor failed');
+        }
+      } catch (sponsorError: any) {
+        console.error(`[AutoBridge:TRON] ❌ Auto-sponsor failed:`, sponsorError);
+        return {
+          success: false,
+          error: `Insufficient TRX for bridge transaction. Required: ${Number(requiredTrx) / 1e6} TRX, Available: ${Number(trxBalance) / 1e6} TRX. Auto-sponsor attempt failed: ${sponsorError.message}`
+        };
+      }
+    }
+    
     // 1. 获取 deBridge 报价
-    const tronChainId = '728126428';
+    const tronChainId = '100000026'; // TRON DLN chainId
     const bscChainId = '56';
     
     const createTxUrl = new URL(`${DEBRIDGE_API_BASE_URL}/dln/order/create-tx`);
@@ -1198,67 +1498,35 @@ export async function processPendingBridges(env: Env): Promise<{
       tronAddress?: string;
     }> = {};
     
-    // 🔥 批量获取所有需要的 KV 键，避免串行查询
-    const keysToFetch: string[] = [];
-    const tradeAccountIds: string[] = [];
-    
+    // 遍历每个 Solana 钱包
     for (const key of solanaList.keys) {
       const tradeAccountId = key.name.replace(solanaPrefix, '');
-      tradeAccountIds.push(tradeAccountId);
-      
-      // 收集所有需要查询的键
-      keysToFetch.push(key.name); // solana:wallet:trade-account:{id}
-      keysToFetch.push(`evm:wallet:trade-account:${tradeAccountId}`);
-      keysToFetch.push(`tron:wallet:trade-account:${tradeAccountId}`);
-    }
-    
-    // 批量获取所有 walletId
-    const walletIdResults = await Promise.all(keysToFetch.map(k => env.KV!.get(k)));
-    const walletIdMap: Record<string, string> = {};
-    keysToFetch.forEach((k, i) => {
-      if (walletIdResults[i]) walletIdMap[k] = walletIdResults[i]!;
-    });
-    
-    // 收集所有地址键
-    const addressKeys: string[] = [];
-    Object.values(walletIdMap).forEach(walletId => {
-      if (walletId.startsWith('solana:')) addressKeys.push(`solana:wallet:address:${walletId}`);
-      else if (walletId.startsWith('evm:')) addressKeys.push(`evm:wallet:address:${walletId}`);
-      else if (walletId.startsWith('tron:')) addressKeys.push(`tron:wallet:address:${walletId}`);
-    });
-    
-    // 批量获取所有地址
-    const addressResults = await Promise.all(addressKeys.map(k => env.KV!.get(k)));
-    const addressMap: Record<string, string> = {};
-    addressKeys.forEach((k, i) => {
-      if (addressResults[i]) addressMap[k] = addressResults[i]!;
-    });
-    
-    // 组装 tradeAccountWallets
-    for (const tradeAccountId of tradeAccountIds) {
-      const solanaWalletId = walletIdMap[`solana:wallet:trade-account:${tradeAccountId}`];
+      const solanaWalletId = await env.KV.get(key.name);
       if (!solanaWalletId) continue;
       
-      const solanaAddress = addressMap[`solana:wallet:address:${solanaWalletId}`];
+      const solanaAddress = await env.KV.get(`solana:wallet:address:${solanaWalletId}`);
       if (!solanaAddress) continue;
       
-      tradeAccountWallets[tradeAccountId] = {
-        solanaWalletId,
-        solanaAddress
-      };
+      if (!tradeAccountWallets[tradeAccountId]) {
+        tradeAccountWallets[tradeAccountId] = {};
+      }
+      tradeAccountWallets[tradeAccountId].solanaWalletId = solanaWalletId;
+      tradeAccountWallets[tradeAccountId].solanaAddress = solanaAddress;
       
-      const evmWalletId = walletIdMap[`evm:wallet:trade-account:${tradeAccountId}`];
+      // 获取该 tradeAccount 的 EVM 钱包
+      const evmWalletId = await env.KV.get(`evm:wallet:trade-account:${tradeAccountId}`);
       if (evmWalletId) {
-        const evmAddress = addressMap[`evm:wallet:address:${evmWalletId}`];
+        const evmAddress = await env.KV.get(`evm:wallet:address:${evmWalletId}`);
         if (evmAddress) {
           tradeAccountWallets[tradeAccountId].evmWalletId = evmWalletId;
           tradeAccountWallets[tradeAccountId].evmAddress = evmAddress;
         }
       }
       
-      const tronWalletId = walletIdMap[`tron:wallet:trade-account:${tradeAccountId}`];
+      // 获取该 tradeAccount 的 TRON 钱包
+      const tronWalletId = await env.KV.get(`tron:wallet:trade-account:${tradeAccountId}`);
       if (tronWalletId) {
-        const tronAddress = addressMap[`tron:wallet:address:${tronWalletId}`];
+        const tronAddress = await env.KV.get(`tron:wallet:address:${tronWalletId}`);
         if (tronAddress) {
           tradeAccountWallets[tradeAccountId].tronWalletId = tronWalletId;
           tradeAccountWallets[tradeAccountId].tronAddress = tronAddress;
