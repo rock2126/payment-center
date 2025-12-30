@@ -808,14 +808,19 @@ async function executeBridge(
   // 3. 执行桥接交易
   console.log(`[AutoBridge] Sending bridge transaction...`);
   
-  // 确保 value 是 hex 格式
-  let value = txData.tx.value || '0x0';
-  if (!value.startsWith('0x')) {
-    value = '0x' + value;
+  // deBridge API returns value as decimal string, need to convert to hex for transaction
+  let valueRaw = txData.tx.value || '0';
+  // If it's already hex, use it directly; otherwise convert decimal to hex
+  let value: string;
+  if (valueRaw.startsWith('0x')) {
+    value = valueRaw;
+  } else {
+    // Decimal string -> BigInt -> hex
+    value = '0x' + BigInt(valueRaw).toString(16);
   }
   
   // Check if wallet has enough native token for the protocol fee (value field)
-  const requiredNativeAmount = BigInt(value);
+  const requiredNativeAmount = BigInt(valueRaw.startsWith('0x') ? valueRaw : valueRaw);
   if (requiredNativeAmount > 0n) {
     const nativeBalance = await getNativeBalance(rpcUrl, walletAddress);
     const nativeSymbol = chain === 'bsc' ? 'BNB' : chain === 'ethereum' ? 'ETH' : 'native';
