@@ -548,7 +548,8 @@ async function signTronTransaction(
  */
 async function buildTronBridgeTx(
   txData: any,
-  fromAddress: string
+  fromAddress: string,
+  env: Env
 ): Promise<any> {
   if (!txData.tx?.data) {
     throw new Error('Missing tx.data in deBridge response');
@@ -577,11 +578,12 @@ async function buildTronBridgeTx(
   console.log(`[AutoBridge:TRON] Target contract (base58): ${DLN_SOURCE_ADDRESS}`);
   
   // 1. 使用 fallback() 创建基础交易
+  const feeLimitTrx = parseFloat(env.TRON_BRIDGE_FEE_LIMIT || '30');
   const baseTransaction = await tronWebInstance.transactionBuilder.triggerSmartContract(
     DLN_SOURCE_ADDRESS,
     'fallback()',
     {
-      feeLimit: 50_000_000, // 50 TRX (确保足够的能量燃烧上限)
+      feeLimit: feeLimitTrx * 1_000_000, // 从环境变量读取，默认30 TRX
       callValue: callValue,
     },
     [],
@@ -738,6 +740,10 @@ async function processTronDeposit(
     createTxUrl.searchParams.append('dstChainTokenOutRecipient', evmWallet.address);
     createTxUrl.searchParams.append('srcChainOrderAuthorityAddress', tronWallet.address);
     createTxUrl.searchParams.append('prependOperatingExpenses', 'false');
+    
+    // 添加滑点容忍度（默认 3%）
+    const slippage = env.DEBRIDGE_SLIPPAGE || '3';
+    createTxUrl.searchParams.append('slippage', slippage);
     
     const quoteResponse = await fetch(createTxUrl.toString(), {
       headers: { Accept: 'application/json' },
@@ -1061,6 +1067,10 @@ async function executeBridge(
   createTxUrl.searchParams.append('dstChainOrderAuthorityAddress', solanaAddress);
   createTxUrl.searchParams.append('prependOperatingExpenses', 'false');
   
+  // 添加滑点容忍度（默认 3%）
+  const slippage = env.DEBRIDGE_SLIPPAGE || '3';
+  createTxUrl.searchParams.append('slippage', slippage);
+  
   const quoteResponse = await fetch(createTxUrl.toString(), {
     headers: { Accept: 'application/json' },
   });
@@ -1324,6 +1334,10 @@ async function executeTronBridge(
     createTxUrl.searchParams.append('dstChainOrderAuthorityAddress', evmWalletAddress);
     createTxUrl.searchParams.append('prependOperatingExpenses', 'false');
     
+    // 添加滑点容忍度（默认 3%）
+    const slippage = env.DEBRIDGE_SLIPPAGE || '3';
+    createTxUrl.searchParams.append('slippage', slippage);
+    
     const quoteResponse = await fetch(createTxUrl.toString(), {
       headers: { Accept: 'application/json' },
     });
@@ -1403,7 +1417,7 @@ async function executeTronBridge(
       if (retryTxData.tx && retryTxData.tx.data) {
         console.log(`[AutoBridge:TRON] ✅ Got bridge tx after approve`);
         // 构建完整的桥接交易
-        const bridgeTx = await buildTronBridgeTx(retryTxData, walletAddress);
+        const bridgeTx = await buildTronBridgeTx(retryTxData, walletAddress, env);
         const signedBridgeTx = await signTronTransaction(privyNode, walletId, authContext, bridgeTx);
         const bridgeTxId = await broadcastTronTransaction(signedBridgeTx);
         console.log(`[AutoBridge:TRON] ✅ Bridge tx: ${bridgeTxId}`);
@@ -1473,7 +1487,7 @@ async function executeTronBridge(
     if (txData.tx && txData.tx.data) {
       console.log(`[AutoBridge:TRON] Bridge tx available in initial response`);
       // 构建完整的桥接交易
-      const bridgeTx = await buildTronBridgeTx(txData, walletAddress);
+      const bridgeTx = await buildTronBridgeTx(txData, walletAddress, env);
       const signedBridgeTx = await signTronTransaction(privyNode, walletId, authContext, bridgeTx);
       const bridgeTxId = await broadcastTronTransaction(signedBridgeTx);
       console.log(`[AutoBridge:TRON] ✅ Bridge tx: ${bridgeTxId}`);
