@@ -135,6 +135,21 @@ async function getAllowance(rpcUrl: string, tokenAddress: string, owner: string,
   return BigInt(result.result || '0');
 }
 
+async function getNativeBalance(rpcUrl: string, address: string): Promise<bigint> {
+  const response = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'eth_getBalance',
+      params: [address, 'latest'],
+      id: 1,
+    }),
+  });
+  const result = await response.json() as any;
+  return BigInt(result.result || '0');
+}
+
 async function getNonce(rpcUrl: string, address: string): Promise<number> {
   const response = await fetch(rpcUrl, {
     method: 'POST',
@@ -799,6 +814,26 @@ async function executeBridge(
     value = '0x' + value;
   }
   
+  // Check if wallet has enough native token for the protocol fee (value field)
+  const requiredNativeAmount = BigInt(value);
+  if (requiredNativeAmount > 0n) {
+    const nativeBalance = await getNativeBalance(rpcUrl, walletAddress);
+    const nativeSymbol = chain === 'bsc' ? 'BNB' : chain === 'ethereum' ? 'ETH' : 'native';
+    
+    console.log(`[AutoBridge] Native balance: ${nativeBalance} wei, required: ${requiredNativeAmount} wei (${nativeSymbol})`);
+    
+    if (nativeBalance < requiredNativeAmount) {
+      const requiredFormatted = Number(requiredNativeAmount) / 1e18;
+      const balanceFormatted = Number(nativeBalance) / 1e18;
+      throw new Error(
+        `Insufficient ${nativeSymbol} for bridge protocol fee. ` +
+        `Required: ${requiredFormatted.toFixed(6)} ${nativeSymbol}, ` +
+        `Available: ${balanceFormatted.toFixed(6)} ${nativeSymbol}. ` +
+        `Please deposit ${nativeSymbol} to ${walletAddress} to cover the bridge fee.`
+      );
+    }
+  }
+  
   const bridgeTx = {
     to: txData.tx.to,
     data: txData.tx.data,
@@ -807,7 +842,7 @@ async function executeBridge(
   };
   
   console.log(`[AutoBridge] Bridge tx details:`, JSON.stringify(bridgeTx, null, 2));
-  console.log(`[AutoBridge] Wallet address: ${walletAddress}, balance check needed`);
+  console.log(`[AutoBridge] Wallet address: ${walletAddress}, native balance check passed`);
   
   const bridgeTxResult = await privyNode.wallets().ethereum().sendTransaction(
     walletId,
@@ -1125,18 +1160,20 @@ export async function processPendingBridges(env: Env): Promise<{
   processed: number;
   success: number;
   failed: number;
+  skipped: number;
 }> {
   console.log('[AutoBridge] Scanning Privy Server Wallets for auto-bridge...');
   
   let processed = 0;
   let success = 0;
   let failed = 0;
+  let skipped = 0;
   
   const tokens = ['USDC', 'USDT'];
   
   if (!env.KV) {
     console.log('[AutoBridge] KV not available');
-    return { processed: 0, success: 0, failed: 0 };
+    return { processed: 0, success: 0, failed: 0, skipped: 0 };
   }
   
   try {
@@ -1275,8 +1312,16 @@ export async function processPendingBridges(env: Env): Promise<{
                   failed++;
                 }
               } catch (error: any) {
-                console.error(`[AutoBridge] ❌ Bridge error:`, error.message);
-                failed++;
+                // Check if this is a "needs funding" error vs a real failure
+                if (error.message?.includes('Insufficient') && error.message?.includes('for bridge protocol fee')) {
+                  console.warn(`[AutoBridge] ⏸️ Skipped - ${error.message}`);
+                  // Don't count as failed - this wallet just needs native token funding
+                  // It will be retried on next cron run after funding
+                  skipped++;
+                } else {
+                  console.error(`[AutoBridge] ❌ Bridge error:`, error.message);
+                  failed++;
+                }
               } finally {
                 // 处理完成后删除处理中标记
                 await env.KV?.delete(processingKey);
@@ -1344,8 +1389,8 @@ export async function processPendingBridges(env: Env): Promise<{
     console.error('[AutoBridge] Error reading from D1:', error.message);
   }
   
-  console.log(`[AutoBridge] Scan complete: processed ${processed}, success ${success}, failed ${failed}`);
-  return { processed, success, failed };
+  console.log(`[AutoBridge] Scan complete: processed ${processed}, success ${success}, failed ${failed}, skipped ${skipped}`);
+  return { processed, success, failed, skipped };
 }
 
 /**

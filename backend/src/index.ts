@@ -257,7 +257,7 @@ export default {
 				console.log("🌉 Processing auto bridges...");
 				try {
 					const bridgeResult = await processPendingBridges(env);
-					console.log(`✅ Auto bridge: processed ${bridgeResult.processed}, success ${bridgeResult.success}, failed ${bridgeResult.failed}`);
+					console.log(`✅ Auto bridge: processed ${bridgeResult.processed}, success ${bridgeResult.success}, failed ${bridgeResult.failed}, skipped ${bridgeResult.skipped}`);
 				} catch (error) {
 					console.error("❌ Auto bridge processing failed:", error);
 				}
