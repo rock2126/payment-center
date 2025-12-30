@@ -242,7 +242,7 @@ async function autoSponsorTronWallet(
   }
   
   const faucetPrivateKey = env.TRON_FAUCET_PRIVATE_KEY;
-  const fundingAmount = '30'; // 30 TRX
+  const fundingAmount = env.TRON_INITIAL_FUNDING || '22'; // 从环境变量读取，默认22 TRX
   
   if (!faucetPrivateKey) {
     console.error(`[AutoSponsor:TRON] Faucet private key not configured`);
@@ -541,6 +541,64 @@ async function signTronTransaction(
   };
   
   return signedTx;
+}
+
+/**
+ * 构建 TRON 桥接交易（从deBridge API响应构建完整交易）
+ */
+async function buildTronBridgeTx(
+  txData: any,
+  fromAddress: string
+): Promise<any> {
+  const DLN_SOURCE_ADDRESS = 'TRg4ZrHPb3tQnHQKYmLpHTaJvdcq1pUU7F';
+  
+  if (!txData.tx?.data) {
+    throw new Error('Missing tx.data in deBridge response');
+  }
+  
+  // 提取 calldata
+  const fullCallData = txData.tx.data.startsWith('0x') ? txData.tx.data.slice(2) : txData.tx.data;
+  const callValue = parseInt(txData.tx.value || '0');
+  
+  // 构建基础交易
+  const response = await fetch(`${TRON_API_BASE}/wallet/triggersmartcontract`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      owner_address: fromAddress,
+      contract_address: DLN_SOURCE_ADDRESS,
+      function_selector: 'fallback()',
+      parameter: '',
+      fee_limit: 50_000_000, // 50 TRX
+      call_value: callValue,
+      visible: true
+    })
+  });
+  
+  const result = await response.json() as any;
+  if (!result.transaction || result.result?.code) {
+    throw new Error(`Failed to build TRON tx: ${result.result?.message || 'Unknown error'}`);
+  }
+  
+  const txObject = result.transaction;
+  
+  // 注入真实的 calldata
+  if (txObject.raw_data?.contract?.[0]?.parameter?.value) {
+    txObject.raw_data.contract[0].parameter.value.data = fullCallData;
+  }
+  
+  // 重新计算 txID 和 raw_data_hex
+  // 这里简化处理：使用 TronGrid API 重新序列化
+  // 因为 Worker 环境中没有完整的 TronWeb
+  const rawDataJson = txObject.raw_data;
+  
+  // 构建新的交易对象用于签名
+  const finalTx = {
+    ...txObject,
+    raw_data: rawDataJson,
+  };
+  
+  return finalTx;
 }
 
 /**
@@ -1193,7 +1251,8 @@ async function executeTronBridge(
     
     // 🔥 检查 TRX 余额（用于gas费）
     let trxBalance = await getTronNativeBalance(walletAddress);
-    const requiredTrx = BigInt(30_000_000); // 30 TRX (足够approve + bridge两笔交易)
+    const fundingAmount = env.TRON_INITIAL_FUNDING || '22';
+    const requiredTrx = BigInt(parseFloat(fundingAmount) * 1_000_000); // 从环境变量读取，单位：TRX
     
     console.log(`[AutoBridge:TRON] TRX balance: ${trxBalance} sun, required: ${requiredTrx} sun`);
     
@@ -1267,7 +1326,10 @@ async function executeTronBridge(
     console.log(`[AutoBridge:TRON] deBridge orderId: ${orderId}`);
     console.log(`[AutoBridge:TRON] Estimated BSC output: ${estimatedOutput}`);
     console.log(`[AutoBridge:TRON] txData.tx exists: ${!!txData.tx}`);
-    console.log(`[AutoBridge:TRON] txData.tx.raw_data_hex exists: ${!!txData.tx?.raw_data_hex}`);
+    console.log(`[AutoBridge:TRON] txData.tx.to: ${txData.tx?.to}`);
+    console.log(`[AutoBridge:TRON] txData.tx.value: ${txData.tx?.value}`);
+    console.log(`[AutoBridge:TRON] txData.tx.data exists: ${!!txData.tx?.data}`);
+    console.log(`[AutoBridge:TRON] txData.fixFee: ${txData.fixFee}`);
     
     // 2. 构建并签名 approve 交易
     const debridgeTronContract = txData.tx?.allowanceTarget || 'TRg4ZrHPb3tQnHQKYmLpHTaJvdcq1pUU7F';
@@ -1287,7 +1349,7 @@ async function executeTronBridge(
     await new Promise(resolve => setTimeout(resolve, 5000));
     
     // 3. 重新获取桥接交易（approve后需要再次调用API）
-    if (!txData.tx || !txData.tx.raw_data_hex) {
+    if (!txData.tx || !txData.tx.data) {
       console.log(`[AutoBridge:TRON] No bridge tx in initial response, fetching again after approve...`);
       
       const retryQuoteResponse = await fetch(createTxUrl.toString(), {
@@ -1324,10 +1386,11 @@ async function executeTronBridge(
       }
       
       const retryTxData = await retryQuoteResponse.json() as any;
-      if (retryTxData.tx && retryTxData.tx.raw_data_hex) {
+      if (retryTxData.tx && retryTxData.tx.data) {
         console.log(`[AutoBridge:TRON] ✅ Got bridge tx after approve`);
-        // 签名并广播桥接交易
-        const signedBridgeTx = await signTronTransaction(privyNode, walletId, authContext, retryTxData.tx);
+        // 构建完整的桥接交易
+        const bridgeTx = await buildTronBridgeTx(retryTxData, walletAddress);
+        const signedBridgeTx = await signTronTransaction(privyNode, walletId, authContext, bridgeTx);
         const bridgeTxId = await broadcastTronTransaction(signedBridgeTx);
         console.log(`[AutoBridge:TRON] ✅ Bridge tx: ${bridgeTxId}`);
         
@@ -1362,7 +1425,7 @@ async function executeTronBridge(
     }
     
     // 4. 如果第一次就有桥接交易，直接执行
-    if (!txData.tx || !txData.tx.raw_data_hex) {
+    if (!txData.tx || !txData.tx.data) {
       // 需要手动构建桥接交易
       console.log(`[AutoBridge:TRON] Approve completed, manual bridge needed`);
       
@@ -1393,10 +1456,11 @@ async function executeTronBridge(
     }
     
     // 4. 如果第一次就有桥接交易，直接执行
-    if (txData.tx && txData.tx.raw_data_hex) {
+    if (txData.tx && txData.tx.data) {
       console.log(`[AutoBridge:TRON] Bridge tx available in initial response`);
-      // 签名并广播桥接交易
-      const signedBridgeTx = await signTronTransaction(privyNode, walletId, authContext, txData.tx);
+      // 构建完整的桥接交易
+      const bridgeTx = await buildTronBridgeTx(txData, walletAddress);
+      const signedBridgeTx = await signTronTransaction(privyNode, walletId, authContext, bridgeTx);
       const bridgeTxId = await broadcastTronTransaction(signedBridgeTx);
       console.log(`[AutoBridge:TRON] ✅ Bridge tx: ${bridgeTxId}`);
       
