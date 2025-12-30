@@ -1515,6 +1515,39 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
             await env.KV?.put(key.name, JSON.stringify(order));
             completed++;
             console.log(`[AutoBridge:TRON] ✅✅ TRON → BSC → Solana completed!`);
+            
+            // 🔥 写入 D1 数据库充值记录
+            try {
+              const { drizzle } = await import('drizzle-orm/d1');
+              const coboSchema = await import('../database/cobo-schema');
+              const db = drizzle(env.D1_COBO_DATABASE!, { schema: coboSchema });
+              
+              const depositId = `DEP-${Date.now()}-${order.toAddress.slice(0, 8)}`;
+              const now = new Date();
+              
+              await db.insert(coboSchema.deposits).values({
+                depositId,
+                transactionId: order.bscToSolanaOrderId || null,
+                userId: order.userId || 'unknown',
+                walletId: 'auto-bridge-tron',
+                chainId: 'SOL',
+                tokenId: 'SOL_USDC',
+                fromAddress: 'TRON→BSC→SOL',
+                toAddress: order.toAddress,
+                amount: order.rawAmount || order.amount,
+                txHash: null,
+                status: 'completed',
+                confirmations: 1,
+                requiredConfirmations: 1,
+                createdAt: now,
+                updatedAt: now,
+                completedAt: now,
+              });
+              
+              console.log(`[AutoBridge:TRON] ✅ Saved TRON bridge deposit to D1: ${depositId}, amount=${order.amount}`);
+            } catch (dbError: any) {
+              console.error('[AutoBridge:TRON] ❌ Failed to save TRON bridge deposit to D1:', dbError.message);
+            }
           } else if (status.error) {
             // 检查第二阶段订单的创建时间（使用 updatedAt 作为第二阶段开始时间）
             const secondStageStarted = new Date(order.updatedAt).getTime();
@@ -1551,6 +1584,39 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
           await env.KV?.put(key.name, JSON.stringify(order));
           completed++;
           console.log(`[AutoBridge] ✅ Order completed: ${order.orderId}`);
+          
+          // 🔥 写入 D1 数据库充值记录
+          try {
+            const { drizzle } = await import('drizzle-orm/d1');
+            const coboSchema = await import('../database/cobo-schema');
+            const db = drizzle(env.D1_COBO_DATABASE!, { schema: coboSchema });
+            
+            const depositId = `DEP-${Date.now()}-${order.toAddress.slice(0, 8)}`;
+            const now = new Date();
+            
+            await db.insert(coboSchema.deposits).values({
+              depositId,
+              transactionId: order.orderId || null,
+              userId: order.userId || 'unknown',
+              walletId: 'auto-bridge',
+              chainId: 'SOL',
+              tokenId: 'SOL_USDC',
+              fromAddress: order.fromChain || 'bridge',
+              toAddress: order.toAddress,
+              amount: order.rawAmount || order.amount,
+              txHash: order.stage2TxHash || order.txHash || null,
+              status: 'completed',
+              confirmations: 1,
+              requiredConfirmations: 1,
+              createdAt: now,
+              updatedAt: now,
+              completedAt: now,
+            });
+            
+            console.log(`[AutoBridge] ✅ Saved bridge deposit to D1: ${depositId}, amount=${order.amount}`);
+          } catch (dbError: any) {
+            console.error('[AutoBridge] ❌ Failed to save bridge deposit to D1:', dbError.message);
+          }
         } else if (status.error) {
           // 检查订单创建时间，给新订单一个 grace period
           const createdAt = new Date(order.createdAt).getTime();
