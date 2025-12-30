@@ -741,8 +741,8 @@ async function processTronDeposit(
     createTxUrl.searchParams.append('srcChainOrderAuthorityAddress', tronWallet.address);
     createTxUrl.searchParams.append('prependOperatingExpenses', 'false');
     
-    // 添加滑点容忍度（默认 3%）
-    const slippage = env.DEBRIDGE_SLIPPAGE || '3';
+    // 添加滑点容忍度（默认 5%）
+    const slippage = env.DEBRIDGE_SLIPPAGE || '5';
     createTxUrl.searchParams.append('slippage', slippage);
     
     const quoteResponse = await fetch(createTxUrl.toString(), {
@@ -1067,8 +1067,8 @@ async function executeBridge(
   createTxUrl.searchParams.append('dstChainOrderAuthorityAddress', solanaAddress);
   createTxUrl.searchParams.append('prependOperatingExpenses', 'false');
   
-  // 添加滑点容忍度（默认 3%）
-  const slippage = env.DEBRIDGE_SLIPPAGE || '3';
+  // 添加滑点容忍度（默认 5%）
+  const slippage = env.DEBRIDGE_SLIPPAGE || '5';
   createTxUrl.searchParams.append('slippage', slippage);
   
   const quoteResponse = await fetch(createTxUrl.toString(), {
@@ -1334,8 +1334,8 @@ async function executeTronBridge(
     createTxUrl.searchParams.append('dstChainOrderAuthorityAddress', evmWalletAddress);
     createTxUrl.searchParams.append('prependOperatingExpenses', 'false');
     
-    // 添加滑点容忍度（默认 3%）
-    const slippage = env.DEBRIDGE_SLIPPAGE || '3';
+    // 添加滑点容忍度（默认 5%）
+    const slippage = env.DEBRIDGE_SLIPPAGE || '5';
     createTxUrl.searchParams.append('slippage', slippage);
     
     const quoteResponse = await fetch(createTxUrl.toString(), {
