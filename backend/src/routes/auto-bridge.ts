@@ -1308,6 +1308,7 @@ async function executeTronBridge(
     createTxUrl.searchParams.append('dstChainTokenOut', bscTokenConfig.address);
     createTxUrl.searchParams.append('dstChainTokenOutRecipient', evmWalletAddress);
     createTxUrl.searchParams.append('srcChainOrderAuthorityAddress', walletAddress);
+    createTxUrl.searchParams.append('dstChainOrderAuthorityAddress', evmWalletAddress);
     createTxUrl.searchParams.append('prependOperatingExpenses', 'false');
     
     const quoteResponse = await fetch(createTxUrl.toString(), {
