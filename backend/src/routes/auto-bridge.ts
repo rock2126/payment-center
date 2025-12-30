@@ -1198,35 +1198,67 @@ export async function processPendingBridges(env: Env): Promise<{
       tronAddress?: string;
     }> = {};
     
-    // 遍历每个 Solana 钱包
+    // 🔥 批量获取所有需要的 KV 键，避免串行查询
+    const keysToFetch: string[] = [];
+    const tradeAccountIds: string[] = [];
+    
     for (const key of solanaList.keys) {
       const tradeAccountId = key.name.replace(solanaPrefix, '');
-      const solanaWalletId = await env.KV.get(key.name);
+      tradeAccountIds.push(tradeAccountId);
+      
+      // 收集所有需要查询的键
+      keysToFetch.push(key.name); // solana:wallet:trade-account:{id}
+      keysToFetch.push(`evm:wallet:trade-account:${tradeAccountId}`);
+      keysToFetch.push(`tron:wallet:trade-account:${tradeAccountId}`);
+    }
+    
+    // 批量获取所有 walletId
+    const walletIdResults = await Promise.all(keysToFetch.map(k => env.KV!.get(k)));
+    const walletIdMap: Record<string, string> = {};
+    keysToFetch.forEach((k, i) => {
+      if (walletIdResults[i]) walletIdMap[k] = walletIdResults[i]!;
+    });
+    
+    // 收集所有地址键
+    const addressKeys: string[] = [];
+    Object.values(walletIdMap).forEach(walletId => {
+      if (walletId.startsWith('solana:')) addressKeys.push(`solana:wallet:address:${walletId}`);
+      else if (walletId.startsWith('evm:')) addressKeys.push(`evm:wallet:address:${walletId}`);
+      else if (walletId.startsWith('tron:')) addressKeys.push(`tron:wallet:address:${walletId}`);
+    });
+    
+    // 批量获取所有地址
+    const addressResults = await Promise.all(addressKeys.map(k => env.KV!.get(k)));
+    const addressMap: Record<string, string> = {};
+    addressKeys.forEach((k, i) => {
+      if (addressResults[i]) addressMap[k] = addressResults[i]!;
+    });
+    
+    // 组装 tradeAccountWallets
+    for (const tradeAccountId of tradeAccountIds) {
+      const solanaWalletId = walletIdMap[`solana:wallet:trade-account:${tradeAccountId}`];
       if (!solanaWalletId) continue;
       
-      const solanaAddress = await env.KV.get(`solana:wallet:address:${solanaWalletId}`);
+      const solanaAddress = addressMap[`solana:wallet:address:${solanaWalletId}`];
       if (!solanaAddress) continue;
       
-      if (!tradeAccountWallets[tradeAccountId]) {
-        tradeAccountWallets[tradeAccountId] = {};
-      }
-      tradeAccountWallets[tradeAccountId].solanaWalletId = solanaWalletId;
-      tradeAccountWallets[tradeAccountId].solanaAddress = solanaAddress;
+      tradeAccountWallets[tradeAccountId] = {
+        solanaWalletId,
+        solanaAddress
+      };
       
-      // 获取该 tradeAccount 的 EVM 钱包
-      const evmWalletId = await env.KV.get(`evm:wallet:trade-account:${tradeAccountId}`);
+      const evmWalletId = walletIdMap[`evm:wallet:trade-account:${tradeAccountId}`];
       if (evmWalletId) {
-        const evmAddress = await env.KV.get(`evm:wallet:address:${evmWalletId}`);
+        const evmAddress = addressMap[`evm:wallet:address:${evmWalletId}`];
         if (evmAddress) {
           tradeAccountWallets[tradeAccountId].evmWalletId = evmWalletId;
           tradeAccountWallets[tradeAccountId].evmAddress = evmAddress;
         }
       }
       
-      // 获取该 tradeAccount 的 TRON 钱包
-      const tronWalletId = await env.KV.get(`tron:wallet:trade-account:${tradeAccountId}`);
+      const tronWalletId = walletIdMap[`tron:wallet:trade-account:${tradeAccountId}`];
       if (tronWalletId) {
-        const tronAddress = await env.KV.get(`tron:wallet:address:${tronWalletId}`);
+        const tronAddress = addressMap[`tron:wallet:address:${tronWalletId}`];
         if (tronAddress) {
           tradeAccountWallets[tradeAccountId].tronWalletId = tronWalletId;
           tradeAccountWallets[tradeAccountId].tronAddress = tronAddress;
