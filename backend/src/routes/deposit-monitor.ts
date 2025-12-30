@@ -316,6 +316,10 @@ async function checkWalletDeposits(
 
         deposits.push(depositRecord);
 
+        // 🔥 先更新余额，防止重复检测同一笔充值
+        // ⚠️ 即使 D1 保存失败，也要更新余额，否则会无限循环
+        await env.KV?.put(balanceKey, currentBalance);
+
         // 记录充值事件到 KV
         const eventKey = `deposit:event:${chain}:${walletAddress}:${Date.now()}`;
         await env.KV?.put(eventKey, JSON.stringify(depositRecord), {
@@ -323,14 +327,16 @@ async function checkWalletDeposits(
         });
 
         // 🔥 写入 D1 数据库，供 Java 服务轮询
-        // ⚠️ 只有 D1 保存成功后才更新余额，防止充值丢失
         try {
           await saveDepositToD1(env, depositRecord);
-          // ✅ D1 保存成功，更新余额记录
-          await env.KV?.put(balanceKey, currentBalance);
-        } catch (error) {
-          console.error(`[DepositMonitor] ❌ Failed to save deposit, balance NOT updated:`, error);
-          // ⚠️ 不更新余额，下次扫描会重新检测这笔充值
+        } catch (error: any) {
+          console.error(`[DepositMonitor] ❌ D1 save failed (balance already updated):`, {
+            error: error.message,
+            depositId: depositRecord.address.slice(0, 10),
+            amount: depositRecord.amount,
+            chain: depositRecord.chain,
+          });
+          // ⚠️ D1 失败不影响余额更新，避免无限重复检测
         }
       } else {
         // 没有充值，正常更新余额
@@ -411,8 +417,17 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
 
     console.log(`[DepositMonitor] ✅ Saved deposit to D1: ${depositId}, amount=${deposit.amount} ${deposit.token}`);
   } catch (error: any) {
-    console.error('[DepositMonitor] ❌ Failed to save deposit to D1:', error.message);
-    // 🔥 抛出异常，防止余额被更新
+    console.error('[DepositMonitor] ❌ Failed to save deposit to D1:', {
+      error: error.message,
+      stack: error.stack?.split('\n').slice(0, 3).join('\n'),
+      deposit: {
+        chain: deposit.chain,
+        token: deposit.token,
+        amount: deposit.amount,
+        address: deposit.address.slice(0, 12) + '...',
+      },
+    });
+    // 🔥 抛出异常，让调用方知道 D1 保存失败
     throw error;
   }
 }
