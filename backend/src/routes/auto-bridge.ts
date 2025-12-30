@@ -581,7 +581,7 @@ async function buildTronBridgeTx(
     DLN_SOURCE_ADDRESS,
     'fallback()',
     {
-      feeLimit: 30_000_000, // 30 TRX
+      feeLimit: 50_000_000, // 50 TRX (确保足够的能量燃烧上限)
       callValue: callValue,
     },
     [],
