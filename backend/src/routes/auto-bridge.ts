@@ -1125,6 +1125,21 @@ async function executeBridge(
       
       // 短暂等待 approve 确认
       await new Promise(resolve => setTimeout(resolve, 10000));
+      
+      // 🔄 重新获取报价，避免价格过期
+      console.log(`[AutoBridge] Refreshing quote after approve...`);
+      const refreshQuoteResponse = await fetch(createTxUrl.toString(), {
+        headers: { Accept: 'application/json' },
+      });
+      
+      if (refreshQuoteResponse.ok) {
+        const refreshedTxData = await refreshQuoteResponse.json() as any;
+        // 更新 txData 为最新报价
+        Object.assign(txData, refreshedTxData);
+        console.log(`[AutoBridge] ✅ Quote refreshed, new orderId: ${refreshedTxData.orderId}`);
+      } else {
+        console.log(`[AutoBridge] ⚠️ Failed to refresh quote, using original quote`);
+      }
     }
   }
   
