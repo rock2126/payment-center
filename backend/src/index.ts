@@ -22,6 +22,7 @@ import { createNeonCommissionRoutes } from './neon/commission-routes';
 import tronWalletRoutes from './routes/tron-wallet';
 import tronTransactionRoutes from './routes/tron-transaction';
 import solanaWalletRoutes from './routes/solana-wallet';
+import solanaWalletBridgeRoutes from './routes/solana-wallet-bridge';
 import serverWalletRoutes from './routes/server-wallet';
 import privyWebhooksRoutes from './routes/privy-webhooks';
 import walletSponsorRoutes from './routes/wallet-sponsor';
@@ -32,6 +33,7 @@ import { createWebSocketRoutes, WebSocketDO } from './websocket';
 import depositMonitorRoutes from './routes/deposit-monitor';
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
+import { processTronBridgeTasks } from './cron/tron-bridge-processor';
 
 export interface Env {
 	D1_DATABASE?: D1Database;
@@ -164,6 +166,7 @@ app.route('/api/neon', createNeonCommissionRoutes());
 app.route('/api/tron-wallet', tronWalletRoutes); // TRON wallet creation (Privy Tier 2)
 app.route('/api/tron-transaction', tronTransactionRoutes); // TRON transaction signing (Privy Tier 2)
 app.route('/api/solana-wallet', solanaWalletRoutes); // Solana wallet - server-side custodial with social login
+app.route('/api/solana-wallet-bridge', solanaWalletBridgeRoutes); // Solana wallet cross-chain bridge (Privy Server Wallet)
 app.route('/api/server-wallet', serverWalletRoutes); // Generic server wallet for EVM chains (ethereum, arbitrum, bsc, etc.)
 app.route('/webhooks', privyWebhooksRoutes); // Privy webhooks handler (event logging)
 app.route('/api/wallet-sponsor', walletSponsorRoutes); // On-demand wallet sponsorship (gas funding)
@@ -279,7 +282,19 @@ export default {
 					console.error("❌ Bridge order check failed:", error);
 				}
 					break;
-				case "0 2 * * 0": // log-cleanup - Clean logs every Sunday at 2am
+				
+			case "*/2 * * * *": // Every 2 minutes - Tron two-hop bridge processing
+				// 🔥 Tron 两步桥接处理（Solana → BSC → Tron）
+				console.log("🌉 Processing Tron two-hop bridges...");
+				try {
+					await processTronBridgeTasks(env);
+					console.log("✅ Tron bridge processing completed");
+				} catch (error) {
+					console.error("❌ Tron bridge processing failed:", error);
+				}
+				break;
+
+			case "0 2 * * 0": // log-cleanup - Clean logs every Sunday at 2am
 					console.log("🧹 Running log cleanup...");
 					break;
 
