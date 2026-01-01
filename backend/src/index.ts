@@ -74,6 +74,14 @@ export interface Env {
 	SOLANA_INITIAL_FUNDING?: string; // Initial SOL amount for new wallets (default: 0.01 SOL)
 	// Privy Webhooks
 	PRIVY_WEBHOOK_SIGNING_KEY?: string; // Set via: wrangler secret put PRIVY_WEBHOOK_SIGNING_KEY
+	// LB/LD Privy Wallet Configuration (Protocol Vault)
+	LB_LD_WALLET_ADDRESS?: string; // LB/LD pool wallet address
+	LB_LD_AUTH_ID?: string; // LB/LD authorization ID
+	LB_LD_PRIVATE_KEY?: string; // Set via: wrangler secret put LB_LD_PRIVATE_KEY
+	// GOV Privy Wallet Configuration (Governance)
+	GOV_WALLET_ADDRESS?: string; // GOV wallet address
+	GOV_AUTH_ID?: string; // GOV authorization ID
+	GOV_PRIVATE_KEY?: string; // Set via: wrangler secret put GOV_PRIVATE_KEY
 	// Cobo WaaS 2.0 Configuration
 	COBO_API_KEY?: string; // Set via: wrangler secret put COBO_API_KEY
 	COBO_API_SECRET?: string; // Set via: wrangler secret put COBO_API_SECRET
