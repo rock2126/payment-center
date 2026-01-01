@@ -857,6 +857,7 @@ interface BridgeOrder {
   chain: string;
   token: string;
   amount: string;
+  rawAmount?: string;
   walletAddress: string;
   walletId: string;
   solanaAddress: string;
@@ -866,6 +867,17 @@ interface BridgeOrder {
   createdAt: string;
   updatedAt: string;
   error?: string;
+  userId?: string;
+  tradeAccountId?: string;
+  toAddress?: string;
+  fromChain?: string;
+  stage2TxHash?: string;
+  // 费用相关字段
+  gasSponsorAmount?: string; // gas 赞助金额（原生代币）
+  bridgeFeeUSD?: number; // DeBridge 手续费（USD）
+  totalFeeUSD?: number; // 总费用（USD）
+  feeChargedTxHash?: string; // 费用扣款交易哈希
+  feeChargedAt?: string; // 费用扣款时间
 }
 
 /**
@@ -2073,6 +2085,13 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
             completed++;
             console.log(`[AutoBridge:TRON] ✅✅ TRON → BSC → Solana completed!`);
             
+            // 🔥 扣除费用到 GOV 钱包
+            try {
+              await chargeBridgeFees(env, order);
+            } catch (feeError: any) {
+              console.error('[AutoBridge:TRON] ❌ Fee charging failed:', feeError.message);
+            }
+            
             // 🔥 写入 D1 数据库充值记录
             try {
               const { drizzle } = await import('drizzle-orm/d1');
@@ -2141,6 +2160,13 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
           await env.KV?.put(key.name, JSON.stringify(order));
           completed++;
           console.log(`[AutoBridge] ✅ Order completed: ${order.orderId}`);
+          
+          // 🔥 扣除费用到 GOV 钱包
+          try {
+            await chargeBridgeFees(env, order);
+          } catch (feeError: any) {
+            console.error('[AutoBridge] ❌ Fee charging failed:', feeError.message);
+          }
           
           // 🔥 写入 D1 数据库充值记录
           try {
@@ -2371,4 +2397,162 @@ app.get('/debug-kv', async (c) => {
   }
 });
 
+/**
+ * 在桥接成功后，从用户 Solana USDC 扣除费用到 GOV 钱包
+ */
+async function chargeBridgeFees(env: Env, order: any): Promise<void> {
+  console.log(`[FeeCharge] Starting fee charge for order: ${order.orderId || order.id}`);
+  
+  // 1. 获取 gas 赞助记录
+  let gasFeeUSD = 0;
+  const chain = order.chain || order.fromChain || 'unknown';
+  
+  try {
+    // 查找该地址的赞助记录
+    const sponsorKey = `sponsor:log:${chain}:*`;
+    console.log(`[FeeCharge] Looking for sponsor logs with pattern: ${sponsorKey}`);
+    
+    // 由于 KV 不支持通配符搜索，我们需要扫描所有赞助日志
+    const logPrefix = `sponsor:log:${chain}:`;
+    const sponsorLogs = await env.KV?.list({ prefix: logPrefix, limit: 100 });
+    
+    let sponsorAmount = '0';
+    if (sponsorLogs?.keys && sponsorLogs.keys.length > 0) {
+      // 查找与订单相关的赞助记录（根据地址和时间匹配）
+      for (const logKey of sponsorLogs.keys) {
+        const logData = await env.KV?.get(logKey.name);
+        if (logData) {
+          const log = JSON.parse(logData);
+          const orderTime = new Date(order.createdAt).getTime();
+          const logTime = new Date(log.timestamp).getTime();
+          const timeDiff = Math.abs(orderTime - logTime);
+          
+          // 如果时间相差在 10 分钟内且地址匹配，认为是相关的赞助
+          if (timeDiff < 10 * 60 * 1000 && 
+              (log.address?.toLowerCase() === order.walletAddress?.toLowerCase() ||
+               log.address?.toLowerCase() === order.tronWalletAddress?.toLowerCase() ||
+               log.address?.toLowerCase() === order.evmWalletAddress?.toLowerCase())) {
+            sponsorAmount = log.amount || '0';
+            console.log(`[FeeCharge] Found sponsor log: ${sponsorAmount} ${chain} native token`);
+            break;
+          }
+        }
+      }
+    }
+    
+    // 计算 gas 费用（USD）
+    if (parseFloat(sponsorAmount) > 0) {
+      const { calculateGasFeeUSD } = await import('../services/feeChargeService');
+      gasFeeUSD = await calculateGasFeeUSD(
+        {
+          chain,
+          nativeAmount: sponsorAmount,
+        },
+        env
+      );
+    }
+  } catch (error: any) {
+    console.error(`[FeeCharge] Error calculating gas fee:`, error.message);
+  }
+  
+  // 2. 计算 DeBridge 手续费（从订单保存的数据或重新查询）
+  let bridgeFeeUSD = order.bridgeFeeUSD || 0;
+  
+  if (!bridgeFeeUSD) {
+    // 如果订单没有保存手续费，估算为 0.1% ~ 0.5%
+    const amountFloat = parseFloat(order.amount || order.rawAmount || '0');
+    bridgeFeeUSD = amountFloat * 0.001; // 0.1%
+    console.log(`[FeeCharge] Estimated bridge fee: $${bridgeFeeUSD.toFixed(6)} (0.1% of ${amountFloat})`);
+  }
+  
+  // 3. 计算总费用
+  const totalFeeUSD = gasFeeUSD + bridgeFeeUSD;
+  
+  if (totalFeeUSD <= 0) {
+    console.log(`[FeeCharge] No fees to charge`);
+    return;
+  }
+  
+  console.log(`[FeeCharge] Total fees: $${totalFeeUSD.toFixed(6)} (gas: $${gasFeeUSD.toFixed(6)}, bridge: $${bridgeFeeUSD.toFixed(6)})`);
+  
+  // 4. 获取用户信息
+  const userId = order.userId || order.privyUserId;
+  if (!userId) {
+    console.error(`[FeeCharge] No user ID found in order`);
+    return;
+  }
+  
+  // 获取用户的 Solana 钱包
+  const userSolanaWalletId = await env.KV?.get(`solana:wallet:user:${userId}`);
+  if (!userSolanaWalletId) {
+    console.error(`[FeeCharge] No Solana wallet found for user: ${userId}`);
+    return;
+  }
+  
+  const userSolanaAddress = await env.KV?.get(`solana:wallet:address:${userSolanaWalletId}`) || order.solanaAddress;
+  if (!userSolanaAddress) {
+    console.error(`[FeeCharge] No Solana address found for wallet: ${userSolanaWalletId}`);
+    return;
+  }
+  
+  // 5. 执行费用扣款
+  try {
+    const { chargeFeeToGov } = await import('../services/feeChargeService');
+    const privyNode = getPrivyNodeClient(env);
+    const authContext = getAuthorizationContext(env);
+    const solanaRpcUrl = env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com';
+    
+    const result = await chargeFeeToGov(
+      privyNode,
+      authContext,
+      solanaRpcUrl,
+      {
+        userId,
+        userWalletId: userSolanaWalletId,
+        userSolanaAddress,
+        gasFeeUSD,
+        bridgeFeeUSD,
+        chain,
+        orderId: order.orderId || order.id,
+      }
+    );
+    
+    if (result.success) {
+      console.log(`[FeeCharge] ✅ Fee charged successfully: ${result.txHash}`);
+      console.log(`[FeeCharge] Total: $${result.totalFeeUSD?.toFixed(6)} (${result.totalFeeUSDC} USDC base units)`);
+      
+      // 保存费用记录到订单
+      order.totalFeeUSD = result.totalFeeUSD;
+      order.feeChargedTxHash = result.txHash;
+      order.feeChargedAt = new Date().toISOString();
+      
+      // 保存费用记录到 KV（独立记录用于审计）
+      const feeLogKey = `fee:charged:${order.orderId || order.id}`;
+      await env.KV?.put(
+        feeLogKey,
+        JSON.stringify({
+          orderId: order.orderId || order.id,
+          userId,
+          userSolanaAddress,
+          chain,
+          gasFeeUSD,
+          bridgeFeeUSD,
+          totalFeeUSD: result.totalFeeUSD,
+          totalFeeUSDC: result.totalFeeUSDC,
+          txHash: result.txHash,
+          govWallet: env.GOV_WALLET_ADDRESS || 'Esz5CToY5X3AVHKUHd3BuMyNgnJDrB1c9KtX44zeVXEf',
+          timestamp: new Date().toISOString(),
+        }),
+        { expirationTtl: 86400 * 90 } // 90天保留
+      );
+      
+    } else {
+      console.error(`[FeeCharge] ❌ Fee charging failed: ${result.error}`);
+    }
+  } catch (error: any) {
+    console.error(`[FeeCharge] ❌ Exception during fee charge:`, error.message);
+  }
+}
+
 export default app;
+
