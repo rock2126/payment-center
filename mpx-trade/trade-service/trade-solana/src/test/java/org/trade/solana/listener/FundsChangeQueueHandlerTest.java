@@ -79,6 +79,23 @@ class FundsChangeQueueHandlerTest {
         return JSON.toJSONString(params);
     }
 
+    /**
+     * 创建带 data 的 PrivyWithdrawResponse
+     */
+    private PrivyWithdrawResponse createWithdrawResponse(boolean success, String privyTransactionId, String error) {
+        PrivyWithdrawResponse response = new PrivyWithdrawResponse();
+        response.setSuccess(success);
+        if (success && privyTransactionId != null) {
+            PrivyWithdrawResponse.WithdrawData data = new PrivyWithdrawResponse.WithdrawData();
+            data.setPrivyTransactionId(privyTransactionId);
+            response.setData(data);
+        }
+        if (error != null) {
+            response.setError(error);
+        }
+        return response;
+    }
+
     // ==================== 充值消息测试 ====================
 
     @Test
@@ -108,12 +125,10 @@ class FundsChangeQueueHandlerTest {
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-001");
         when(privyTransactionService.createWithdrawTransaction(
-            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+            anyLong(), anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
-        PrivyWithdrawResponse response = new PrivyWithdrawResponse();
-        response.setSuccess(true);
-        response.setPrivyTransactionId("COBO-TX-001");
+        PrivyWithdrawResponse response = createWithdrawResponse(true, "COBO-TX-001", null);
         when(cfWorkersApiService.withdraw(any())).thenReturn(response);
 
         // When
@@ -121,7 +136,7 @@ class FundsChangeQueueHandlerTest {
 
         // Then
         verify(privyTransactionService).createWithdrawTransaction(
-            eq(100L), eq("FROM-WALLET"), eq("TO-EXTERNAL"), 
+            eq(1002L), eq(100L), eq("FROM-WALLET"), eq("TO-EXTERNAL"), 
             eq(new BigDecimal("50.00")), eq("BIZ-001"), eq("Test transaction")
         );
         verify(cfWorkersApiService).withdraw(any());
@@ -138,12 +153,10 @@ class FundsChangeQueueHandlerTest {
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-002");
         when(privyTransactionService.createWithdrawTransaction(
-            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+            anyLong(), anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
-        PrivyWithdrawResponse response = new PrivyWithdrawResponse();
-        response.setSuccess(false);
-        response.setError("Insufficient balance");
+        PrivyWithdrawResponse response = createWithdrawResponse(false, null, "Insufficient balance");
         when(cfWorkersApiService.withdraw(any())).thenReturn(response);
 
         // When
@@ -257,7 +270,7 @@ class FundsChangeQueueHandlerTest {
         // Given - handleWithdraw 内部捕获异常，不会导致 basicRecover
         String messageParams = buildMessage(2, "FROM", "TO", new BigDecimal("50.00"), 1007L);
         when(privyTransactionService.createWithdrawTransaction(
-            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+            anyLong(), anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenThrow(new RuntimeException("Database error"));
 
         // When
@@ -278,12 +291,10 @@ class FundsChangeQueueHandlerTest {
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-ZERO");
         when(privyTransactionService.createWithdrawTransaction(
-            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+            anyLong(), anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
-        PrivyWithdrawResponse response = new PrivyWithdrawResponse();
-        response.setSuccess(true);
-        response.setPrivyTransactionId("COBO-ZERO");
+        PrivyWithdrawResponse response = createWithdrawResponse(true, "COBO-ZERO", null);
         when(cfWorkersApiService.withdraw(any())).thenReturn(response);
 
         // When
@@ -291,7 +302,7 @@ class FundsChangeQueueHandlerTest {
 
         // Then
         verify(privyTransactionService).createWithdrawTransaction(
-            eq(100L), eq("FROM"), eq("TO"), 
+            eq(2001L), eq(100L), eq("FROM"), eq("TO"), 
             eq(BigDecimal.ZERO), eq("BIZ-001"), eq("Test transaction")
         );
         verify(channel).basicAck(1L, false);
@@ -335,12 +346,10 @@ class FundsChangeQueueHandlerTest {
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-NULL-FROM");
         when(privyTransactionService.createWithdrawTransaction(
-            anyLong(), isNull(), anyString(), any(BigDecimal.class), anyString(), anyString()
+            anyLong(), anyLong(), isNull(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
-        PrivyWithdrawResponse response = new PrivyWithdrawResponse();
-        response.setSuccess(true);
-        response.setPrivyTransactionId("COBO-NULL-FROM");
+        PrivyWithdrawResponse response = createWithdrawResponse(true, "COBO-NULL-FROM", null);
         when(cfWorkersApiService.withdraw(any())).thenReturn(response);
 
         // When
@@ -359,12 +368,10 @@ class FundsChangeQueueHandlerTest {
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-NULL-TO");
         when(privyTransactionService.createWithdrawTransaction(
-            anyLong(), anyString(), isNull(), any(BigDecimal.class), anyString(), anyString()
+            anyLong(), anyLong(), anyString(), isNull(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
-        PrivyWithdrawResponse response = new PrivyWithdrawResponse();
-        response.setSuccess(false);
-        response.setError("toAddress is required");
+        PrivyWithdrawResponse response = createWithdrawResponse(false, null, "toAddress is required");
         when(cfWorkersApiService.withdraw(any())).thenReturn(response);
 
         // When
@@ -420,7 +427,7 @@ class FundsChangeQueueHandlerTest {
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-NULL-RESP");
         when(privyTransactionService.createWithdrawTransaction(
-            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+            anyLong(), anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
         when(cfWorkersApiService.withdraw(any())).thenReturn(null);
@@ -472,7 +479,7 @@ class FundsChangeQueueHandlerTest {
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-EXCEPTION");
         when(privyTransactionService.createWithdrawTransaction(
-            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+            anyLong(), anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
         when(cfWorkersApiService.withdraw(any())).thenThrow(new RuntimeException("Network timeout"));
@@ -495,12 +502,10 @@ class FundsChangeQueueHandlerTest {
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-FORMAT-TEST");
         when(privyTransactionService.createWithdrawTransaction(
-            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
+            anyLong(), anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
-        PrivyWithdrawResponse response = new PrivyWithdrawResponse();
-        response.setSuccess(true);
-        response.setPrivyTransactionId("COBO-FORMAT-TEST");
+        PrivyWithdrawResponse response = createWithdrawResponse(true, "COBO-FORMAT-TEST", null);
         when(cfWorkersApiService.withdraw(any())).thenReturn(response);
 
         // When
