@@ -14,6 +14,7 @@ import org.springframework.stereotype.Component;
 import org.trade.solana.entity.SyncSolanaEntity;
 import org.trade.solana.enums.SyncSolanaStatus;
 import org.trade.solana.enums.SyncSolanaType;
+import org.trade.solana.service.IPrivyTransactionService;
 import org.trade.solana.service.ISyncSolanaService;
 import org.trade.solana.utils.SolanajConnectUtil;
 
@@ -32,6 +33,9 @@ public class SyncSolanaInfoCron {
 
 	@Autowired
 	private ISyncSolanaService syncSolanaService;
+
+	@Autowired
+	private IPrivyTransactionService privyTransactionService;
 
 	/**
 	 * 待上链记录处理 定时监听
@@ -190,14 +194,29 @@ public class SyncSolanaInfoCron {
 				if (transaction != null && transaction.getMeta() != null) {
 					SyncSolanaEntity syncSolanaUpdate = new SyncSolanaEntity();
 					syncSolanaUpdate.setId(solanaEntity.getId());
-					syncSolanaUpdate.setFee(new BigDecimal(transaction.getMeta().getFee()));
-					syncSolanaUpdate.setSlot(transaction.getSlot());
+					BigDecimal fee = new BigDecimal(transaction.getMeta().getFee());
+					Long slot = transaction.getSlot();
+					syncSolanaUpdate.setFee(fee);
+					syncSolanaUpdate.setSlot(slot);
 					if (transaction.getMeta().getErr() == null) {
 						syncSolanaUpdate.setStatus(SyncSolanaStatus.SOLANA_SUCCESS);
+						// 更新 trade_privy_transaction 表为成功
+						try {
+							privyTransactionService.confirmTransactionSuccess(signature, slot, fee);
+						} catch (Exception e) {
+							log.error("更新上链结果记录失败 signature: {}", signature, e);
+						}
 					} else {
-						syncSolanaUpdate.setError(transaction.getMeta().getErr().toString());
+						String errorMsg = transaction.getMeta().getErr().toString();
+						syncSolanaUpdate.setError(errorMsg);
 						syncSolanaUpdate.setStatus(SyncSolanaStatus.SOLANA_FAIL);
 						log.error("{} 交易执行失败！", solanaEntity.getId());
+						// 更新 trade_privy_transaction 表为失败
+						try {
+							privyTransactionService.confirmTransactionFailed(signature, errorMsg);
+						} catch (Exception e) {
+							log.error("更新上链结果记录失败 signature: {}", signature, e);
+						}
 					}
 					boolean update = syncSolanaService.updateById(syncSolanaUpdate);
 					if (!update) log.error("{} 确认交易保存失败!", solanaEntity.getId());

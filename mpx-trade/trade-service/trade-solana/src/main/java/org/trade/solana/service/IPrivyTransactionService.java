@@ -101,4 +101,46 @@ public interface IPrivyTransactionService extends IService<PrivyTransactionEntit
      */
     PrivyTransactionEntity createTransferTransaction(Long syncSolanaId, Long tradeAccountId, String fromAddress,
         String toAddress, java.math.BigDecimal amount, Integer changeType, String requestId, String memo);
+
+    // ==================== 上链结果记录相关 ====================
+
+    /**
+     * 创建 Memo 上链交易记录（上链提交成功后调用）
+     * @param syncSolanaId 关联的 trade_sync_solana.id
+     * @param tradeAccountId 交易账户ID
+     * @param signature Solana 交易签名
+     * @param fromAddress 发送地址
+     * @param memo Memo 内容
+     * @param correlation 关联信息
+     * @return 创建的实体
+     */
+    PrivyTransactionEntity createMemoTransaction(Long syncSolanaId, Long tradeAccountId, String signature,
+        String fromAddress, String memo, String correlation);
+
+    /**
+     * 更新交易确认结果（链上确认成功后调用）
+     * @param signature 交易签名
+     * @param slot 区块 slot
+     * @param fee 手续费
+     * @return 是否更新成功
+     */
+    boolean confirmTransactionSuccess(String signature, Long slot, java.math.BigDecimal fee);
+
+    /**
+     * 更新交易失败结果（链上确认失败后调用）
+     * @param signature 交易签名
+     * @param failReason 失败原因
+     * @return 是否更新成功
+     */
+    boolean confirmTransactionFailed(String signature, String failReason);
+
+    /**
+     * 根据 signature 查询交易
+     */
+    PrivyTransactionEntity getBySignature(String signature);
+
+    /**
+     * 根据 syncSolanaId 查询交易
+     */
+    PrivyTransactionEntity getBySyncSolanaId(Long syncSolanaId);
 }

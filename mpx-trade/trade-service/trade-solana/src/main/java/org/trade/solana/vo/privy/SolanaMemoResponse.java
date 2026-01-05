@@ -27,4 +27,11 @@ public class SolanaMemoResponse {
      * 钱包地址
      */
     private String walletAddress;
+
+    /**
+     * 发送地址（与 walletAddress 相同，用于上链记录）
+     */
+    public String getFromAddress() {
+        return walletAddress;
+    }
 }

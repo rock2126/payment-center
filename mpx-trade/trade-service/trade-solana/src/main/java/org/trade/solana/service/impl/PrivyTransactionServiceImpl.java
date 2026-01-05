@@ -374,4 +374,107 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
         this.save(entity);
         return entity;
     }
+
+    // ==================== 上链结果记录相关 ====================
+
+    @Override
+    public PrivyTransactionEntity createMemoTransaction(Long syncSolanaId, Long tradeAccountId, String signature,
+            String fromAddress, String memo, String correlation) {
+        
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
+        entity.setSyncSolanaId(syncSolanaId);
+        entity.setTradeAccountId(tradeAccountId);
+        entity.setType(PrivyTransactionType.MEMO);
+        entity.setFromAddress(fromAddress);
+        entity.setSignature(signature);
+        entity.setTxHash(signature);  // 对于 Solana，signature 就是 txHash
+        entity.setAmount(BigDecimal.ZERO);  // Memo 交易没有金额
+        entity.setToken("SOL");
+        entity.setStatus(PrivyTransactionStatus.PENDING);
+        entity.setRequestId(UUID.randomUUID().toString());
+        entity.setMemo(memo);
+        entity.setCorrelation(correlation);
+        entity.setRetryCount(0);
+        entity.setExplorerUrl("https://solscan.io/tx/" + signature);
+        entity.setCreatedAt(System.currentTimeMillis());
+        entity.setUpdatedAt(System.currentTimeMillis());
+
+        this.save(entity);
+        log.info("创建 Memo 上链记录: syncSolanaId={}, signature={}", syncSolanaId, signature);
+        return entity;
+    }
+
+    @Override
+    public boolean confirmTransactionSuccess(String signature, Long slot, BigDecimal fee) {
+        if (signature == null || signature.isEmpty()) {
+            return false;
+        }
+        
+        QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
+        queryWrapper.eq("signature", signature);
+        PrivyTransactionEntity entity = this.getOne(queryWrapper);
+        
+        if (entity == null) {
+            log.warn("未找到 signature={} 对应的交易记录", signature);
+            return false;
+        }
+        
+        entity.setStatus(PrivyTransactionStatus.SUCCESS);
+        entity.setSlot(slot);
+        entity.setFee(fee);
+        entity.setConfirmedAt(System.currentTimeMillis());
+        entity.setUpdatedAt(System.currentTimeMillis());
+        
+        boolean updated = this.updateById(entity);
+        if (updated) {
+            log.info("交易确认成功: signature={}, slot={}, fee={}", signature, slot, fee);
+        }
+        return updated;
+    }
+
+    @Override
+    public boolean confirmTransactionFailed(String signature, String failReason) {
+        if (signature == null || signature.isEmpty()) {
+            return false;
+        }
+        
+        QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
+        queryWrapper.eq("signature", signature);
+        PrivyTransactionEntity entity = this.getOne(queryWrapper);
+        
+        if (entity == null) {
+            log.warn("未找到 signature={} 对应的交易记录", signature);
+            return false;
+        }
+        
+        entity.setStatus(PrivyTransactionStatus.FAILED);
+        entity.setFailReason(failReason);
+        entity.setUpdatedAt(System.currentTimeMillis());
+        
+        boolean updated = this.updateById(entity);
+        if (updated) {
+            log.info("交易确认失败: signature={}, reason={}", signature, failReason);
+        }
+        return updated;
+    }
+
+    @Override
+    public PrivyTransactionEntity getBySignature(String signature) {
+        if (signature == null || signature.isEmpty()) {
+            return null;
+        }
+        QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
+        queryWrapper.eq("signature", signature);
+        return this.getOne(queryWrapper);
+    }
+
+    @Override
+    public PrivyTransactionEntity getBySyncSolanaId(Long syncSolanaId) {
+        if (syncSolanaId == null) {
+            return null;
+        }
+        QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
+        queryWrapper.eq("sync_solana_id", syncSolanaId);
+        return this.getOne(queryWrapper);
+    }
 }

@@ -29,6 +29,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.trade.solana.entity.SyncSolanaEntity;
 import org.trade.solana.service.ICfWorkersApiService;
+import org.trade.solana.service.IPrivyTransactionService;
 import org.trade.solana.service.ISolanajFollowService;
 import org.trade.solana.vo.AccountGroupSolanaVO;
 import org.trade.solana.vo.privy.SolanaMemoRequest;
@@ -63,6 +64,8 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 	private ISolanajFollowService solanajFollowService;
 	@Autowired
 	private ICfWorkersApiService cfWorkersApiService;
+	@Autowired
+	private IPrivyTransactionService privyTransactionService;
 	private BladeRedis bladeRedis;
 
 	@Override
@@ -509,6 +512,22 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 				// 更新状态为等待确认
 				updateSyncSolana(entity.getId(), signature, null, SyncSolanaStatus.SOLANA_WAIT);
 				log.debug("Solana memo 上链请求发送成功，tradeAccountId: " + entity.getTradeAccountId() + ", signature: " + signature);
+				
+				// 5. 写入上链结果记录表 trade_privy_transaction（PENDING 状态）
+				try {
+					String fromAddress = response.getFromAddress();  // backend 返回的钱包地址
+					privyTransactionService.createMemoTransaction(
+						entity.getId(),
+						entity.getTradeAccountId(),
+						signature,
+						fromAddress,
+						entity.getSyncInfoJson(),
+						entity.getCorrelation()
+					);
+				} catch (Exception e) {
+					// 写入记录表失败不影响上链流程
+					log.error("写入上链结果记录失败，syncSolanaId: " + entity.getId() + ", signature: " + signature, e);
+				}
 			} else {
 				// API 调用失败
 				String error = response != null ? response.getError() : "未知错误";

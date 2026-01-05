@@ -13,7 +13,8 @@ public enum PrivyTransactionType {
     DEPOSIT("DEPOSIT", "充值"),
     WITHDRAW("WITHDRAW", "提现"),
     TRANSFER_CONSUME("TRANSFER_CONSUME", "转账-消费"),
-    TRANSFER_REFUND("TRANSFER_REFUND", "转账-退款");
+    TRANSFER_REFUND("TRANSFER_REFUND", "转账-退款"),
+    MEMO("MEMO", "Memo上链");
 
     @EnumValue
     private final String code;

@@ -91,6 +91,11 @@ public class PrivyTransactionEntity implements Serializable {
     private String txHash;
 
     /**
+     * Solana 交易签名
+     */
+    private String signature;
+
+    /**
      * 手续费
      */
     private BigDecimal fee;
@@ -109,6 +114,11 @@ public class PrivyTransactionEntity implements Serializable {
      * 失败原因
      */
     private String failReason;
+
+    /**
+     * 区块浏览器链接
+     */
+    private String explorerUrl;
 
     /**
      * 重试次数
