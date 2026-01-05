@@ -62,7 +62,7 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
 
     @Override
     public SolanaMemoResponse sendMemoTransaction(SolanaMemoRequest request) {
-        String url = buildUrl("/solana/memo");
+        String url = buildUrl("/api/solana-wallet/memo");
         log.info("发送 Memo 上链请求: tradeAccountId={}, memo长度={}", 
                  request.getTradeAccountId(), 
                  request.getMemo() != null ? request.getMemo().length() : 0);

@@ -463,23 +463,12 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 	 */
 	@Override
 	public void checkAccountIsUntreated(Long tradeAccountId, Long currentId) {
-		// 检查是否有异常重试状态的记录
-		QueryWrapper<SyncSolanaEntity> retryWrapper = new QueryWrapper<>();
-		retryWrapper.eq("trade_account_id", tradeAccountId);
-		retryWrapper.eq("status", SyncSolanaStatus.ABNORMAL_RETRY.getCode());
-		long retryCount = super.count(retryWrapper);
-		if (retryCount > 0) {
-			throw new RuntimeException(tradeAccountId + " 账户存在异常重试状态的请求");
-		}
-
 		// 检查是否有ID更小且未完成的记录（确保串行处理）
+		// 文档要求：status != SOLANA_SUCCESS 的都算未完成
 		QueryWrapper<SyncSolanaEntity> pendingWrapper = new QueryWrapper<>();
 		pendingWrapper.eq("trade_account_id", tradeAccountId);
 		pendingWrapper.lt("id", currentId);
-		pendingWrapper.in("status", Arrays.asList(
-			SyncSolanaStatus.INIT_CREATE.getCode(),
-			SyncSolanaStatus.SOLANA_WAIT.getCode()
-		));
+		pendingWrapper.ne("status", SyncSolanaStatus.SOLANA_SUCCESS.getCode());
 		long pendingCount = super.count(pendingWrapper);
 		if (pendingCount > 0) {
 			throw new RuntimeException(tradeAccountId + " 账户存在ID更小的待处理请求，需等待处理完成");

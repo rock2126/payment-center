@@ -34,6 +34,66 @@ public class SyncSolanaInfoCron {
 	private ISyncSolanaService syncSolanaService;
 
 	/**
+	 * 待上链记录处理 定时监听
+	 * 轮询 INIT_CREATE 状态的记录，调用统一的 syncToSolana 方法上链
+	 */
+	@Scheduled(cron = "0/10 * * * * ?")	// 从0秒开始，每隔10秒运行一次
+	public void processPendingRecords() {
+		// 查询待上链状态的记录（按ID升序，确保顺序）
+		QueryWrapper<SyncSolanaEntity> queryWrapper = new QueryWrapper<>();
+		queryWrapper.eq("status", SyncSolanaStatus.INIT_CREATE.getCode());
+		queryWrapper.orderByAsc("id");
+		queryWrapper.last("LIMIT 100");  // 每次最多处理100条
+		List<SyncSolanaEntity> pendingList = syncSolanaService.list(queryWrapper);
+
+		if (pendingList.isEmpty()) {
+			return;
+		}
+
+		Set<Long> processedAccounts = new HashSet<>(); // 本批次已处理的账户
+		Set<Long> blockedAccounts = new HashSet<>();   // 被阻塞的账户（有未处理的先序记录）
+		int processSize = pendingList.size();
+		int successSize = 0, skipSize = 0, failSize = 0;
+
+		for (SyncSolanaEntity syncSolana : pendingList) {
+			Long accountId = syncSolana.getTradeAccountId();
+			
+			// 跳过已被阻塞的账户
+			if (blockedAccounts.contains(accountId)) {
+				skipSize++;
+				continue;
+			}
+			
+			// 同一账户在本批次只处理一条（串行保证）
+			if (processedAccounts.contains(accountId)) {
+				skipSize++;
+				continue;
+			}
+
+			try {
+				// 调用统一的 syncToSolana 方法（内部会检查串行）
+				Boolean syncBool = syncSolanaService.syncToSolana(syncSolana, false);
+				if (syncBool) {
+					successSize++;
+					processedAccounts.add(accountId);
+				} else {
+					failSize++;
+					blockedAccounts.add(accountId);
+				}
+			} catch (Exception e) {
+				failSize++;
+				blockedAccounts.add(accountId);
+				log.error("{} 待上链记录处理失败", syncSolana.getId(), e);
+			}
+		}
+		
+		if (processSize > 0) {
+			log.info("本次待上链记录处理总数：{}, 成功：{}, 跳过：{}, 失败：{}", 
+				processSize, successSize, skipSize, failSize);
+		}
+	}
+
+	/**
 	 * SyncSolana 同步信息异常重试 定时监听
 	 * 使用统一的 syncToSolana 方法处理所有类型
 	 */
@@ -73,33 +133,34 @@ public class SyncSolanaInfoCron {
 
 	/**
 	 * 失败记录自动重置 定时任务
-	 * 将 SOLANA_FAIL 状态的记录在一定时间后重置为 ABNORMAL_RETRY
-	 * 以便重新尝试上链
+	 * 将 SOLANA_FAIL 状态的记录在一定时间后重置为 INIT_CREATE
+	 * 重新进入待上链队列，以便重新提交
 	 */
-	@Scheduled(cron = "0 0/5 * * * ?")	// 每5分钟执行一次
+	@Scheduled(cron = "0 */10 * * * ?")	// 每10分钟执行一次
 	public void resetFailedRecords() {
-		// 查询失败状态且超过5分钟的记录
+		// 查询失败状态且超过30分钟的记录
 		QueryWrapper<SyncSolanaEntity> queryWrapper = new QueryWrapper<>();
 		queryWrapper.eq("status", SyncSolanaStatus.SOLANA_FAIL.getCode());
-		// 只重置更新时间超过5分钟的记录
-		queryWrapper.apply("update_time < DATE_SUB(NOW(), INTERVAL 5 MINUTE)");
-		// 限制重试次数（可选：通过error字段判断重试次数）
+		// 只重置更新时间超过30分钟的记录
+		queryWrapper.apply("update_time < DATE_SUB(NOW(), INTERVAL 30 MINUTE)");
 		queryWrapper.orderByAsc("id");
 		List<SyncSolanaEntity> failedList = syncSolanaService.list(queryWrapper);
 
 		int resetCount = 0;
 		for (SyncSolanaEntity syncSolana : failedList) {
 			try {
-				// 重置为异常重试状态
+				// 重置为初始状态，重新进入待上链队列
 				SyncSolanaEntity updateEntity = new SyncSolanaEntity();
 				updateEntity.setId(syncSolana.getId());
-				updateEntity.setStatus(SyncSolanaStatus.ABNORMAL_RETRY);
-				// 清空之前的签名，重新发送
+				updateEntity.setStatus(SyncSolanaStatus.INIT_CREATE);
+				// 清空之前的签名和错误信息
 				updateEntity.setSignature(null);
+				updateEntity.setError(null);
 				boolean updated = syncSolanaService.updateById(updateEntity);
 				if (updated) {
 					resetCount++;
-					log.info("重置失败记录 ID: {}, tradeAccountId: {}", syncSolana.getId(), syncSolana.getTradeAccountId());
+					log.warn("自动重置失败记录重新提交: id={}, tradeAccountId={}", 
+						syncSolana.getId(), syncSolana.getTradeAccountId());
 				}
 			} catch (Exception e) {
 				log.error("重置失败记录异常 ID: {}", syncSolana.getId(), e);
