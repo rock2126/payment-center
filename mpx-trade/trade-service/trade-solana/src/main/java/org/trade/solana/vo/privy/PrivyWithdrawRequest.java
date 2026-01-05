@@ -1,4 +1,4 @@
-package org.trade.solana.vo.cobo;
+package org.trade.solana.vo.privy;
 
 import lombok.Data;
 
@@ -6,11 +6,11 @@ import java.io.Serializable;
 import java.math.BigDecimal;
 
 /**
- * 转账请求（用于消费/退款）
+ * 提现请求
  * 金额统一使用最小单位：1 USDC = 1000000
  */
 @Data
-public class CoboTransferRequest implements Serializable {
+public class PrivyWithdrawRequest implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
@@ -30,7 +30,7 @@ public class CoboTransferRequest implements Serializable {
     private String toAddress;
 
     /**
-     * 转账金额（最小单位，1 USDC = 1000000）
+     * 提现金额（最小单位，1 USDC = 1000000）
      */
     private String amount;
 
@@ -43,11 +43,6 @@ public class CoboTransferRequest implements Serializable {
      * 业务请求ID（用于幂等）
      */
     private String requestId;
-
-    /**
-     * 变更类型：3-消费，4-退款
-     */
-    private Integer changeType;
 
     /**
      * 备注

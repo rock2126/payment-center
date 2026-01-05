@@ -1340,12 +1340,12 @@ COBO_WALLET_ID=4887566c-3311-46a3-9dc7-16183e72d4f5
 Package: tweetnacl (Ed25519 签名)
 
 # 2. 核心文件已创建并测试通过
-✅ src/database/cobo-schema.ts (7 tables schema)
+✅ src/database/privy-schema.ts (7 tables schema)
 ✅ src/services/cobo/http-client.ts (自定义 HTTP Client, Ed25519 签名)
 ✅ src/services/cobo/wallet.service.ts (地址管理)
 ✅ src/services/cobo/transaction.service.ts (充提管理)
-✅ src/api/cobo.api.ts (API handlers)
-✅ src/routes/cobo-routes.ts (路由定义)
+✅ src/api/privy.api.ts (API handlers)
+✅ src/routes/privy-routes.ts (路由定义)
 
 # 3. API 端点已实现并测试通过
 ✅ GET  /api/cobo/deposit/address - 获取充值地址（用户独立地址）
@@ -1439,7 +1439,7 @@ npm run migrate:d1:local
 ### 1. Webhook 处理实现
 ```typescript
 // 实现 Cobo Webhook 处理逻辑
-// src/api/cobo.api.ts
+// src/api/privy.api.ts
 
 // 1. 签名验证
 async handleWebhook(request: Request) {

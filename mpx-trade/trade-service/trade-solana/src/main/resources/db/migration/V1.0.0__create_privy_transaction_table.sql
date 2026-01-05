@@ -1,11 +1,11 @@
--- Cobo 交易记录表
--- 用于记录通过 Cobo 进行的所有交易（充值、提现、消费、退款）
+-- Privy 交易记录表
+-- 用于记录通过 Privy 进行的所有交易（充值、提现、消费、退款）
 
-CREATE TABLE IF NOT EXISTS `trade_cobo_transaction` (
+CREATE TABLE IF NOT EXISTS `trade_privy_transaction` (
     `id` bigint(20) NOT NULL AUTO_INCREMENT COMMENT '主键',
     `trade_account_id` bigint(20) DEFAULT NULL COMMENT '交易账户ID',
     `request_id` varchar(64) DEFAULT NULL COMMENT '业务请求ID（用于幂等）',
-    `cobo_transaction_id` varchar(128) DEFAULT NULL COMMENT 'Cobo交易ID',
+    `privy_transaction_id` varchar(128) DEFAULT NULL COMMENT 'Privy交易ID',
     `type` varchar(32) NOT NULL COMMENT '交易类型: DEPOSIT-充值, WITHDRAW-提现, TRANSFER_CONSUME-消费, TRANSFER_REFUND-退款',
     `change_type` tinyint(4) DEFAULT NULL COMMENT 'changeType: 1-充值, 2-提现, 3-消费, 4-退款',
     `from_address` varchar(128) DEFAULT NULL COMMENT '源地址',
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS `trade_cobo_transaction` (
     `confirmed_at` bigint(20) DEFAULT NULL COMMENT '确认时间（毫秒时间戳）',
     PRIMARY KEY (`id`),
     UNIQUE KEY `uk_request_id` (`request_id`),
-    UNIQUE KEY `uk_cobo_transaction_id` (`cobo_transaction_id`),
+    UNIQUE KEY `uk_privy_transaction_id` (`privy_transaction_id`),
     KEY `idx_trade_account_id` (`trade_account_id`),
     KEY `idx_status` (`status`),
     KEY `idx_type` (`type`),
@@ -35,5 +35,5 @@ CREATE TABLE IF NOT EXISTS `trade_cobo_transaction` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Cobo交易记录表';
 
 -- 添加索引（如果表已存在）
--- ALTER TABLE `trade_cobo_transaction` ADD UNIQUE KEY `uk_request_id` (`request_id`);
--- ALTER TABLE `trade_cobo_transaction` ADD UNIQUE KEY `uk_cobo_transaction_id` (`cobo_transaction_id`);
+-- ALTER TABLE `trade_privy_transaction` ADD UNIQUE KEY `uk_request_id` (`request_id`);
+-- ALTER TABLE `trade_privy_transaction` ADD UNIQUE KEY `uk_privy_transaction_id` (`privy_transaction_id`);

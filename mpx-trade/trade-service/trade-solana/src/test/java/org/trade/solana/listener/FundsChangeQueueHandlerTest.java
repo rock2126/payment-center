@@ -14,14 +14,14 @@ import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.trade.solana.constant.TradeMqConstant;
-import org.trade.solana.entity.CoboTransactionEntity;
-import org.trade.solana.enums.CoboTransactionStatus;
-import org.trade.solana.enums.CoboTransactionType;
+import org.trade.solana.entity.PrivyTransactionEntity;
+import org.trade.solana.enums.PrivyTransactionStatus;
+import org.trade.solana.enums.PrivyTransactionType;
 import org.trade.solana.service.ICfWorkersApiService;
-import org.trade.solana.service.ICoboTransactionService;
-import org.trade.solana.vo.cobo.CoboTransferResponse;
-import org.trade.solana.vo.cobo.CoboWithdrawRequest;
-import org.trade.solana.vo.cobo.CoboWithdrawResponse;
+import org.trade.solana.service.IPrivyTransactionService;
+import org.trade.solana.vo.privy.PrivyTransferResponse;
+import org.trade.solana.vo.privy.PrivyWithdrawRequest;
+import org.trade.solana.vo.privy.PrivyWithdrawResponse;
 
 import java.math.BigDecimal;
 import java.util.HashMap;
@@ -41,7 +41,7 @@ class FundsChangeQueueHandlerTest {
     private ICfWorkersApiService cfWorkersApiService;
 
     @Mock
-    private ICoboTransactionService coboTransactionService;
+    private IPrivyTransactionService privyTransactionService;
 
     @Mock
     private RabbitTemplate rabbitTemplate;
@@ -105,27 +105,27 @@ class FundsChangeQueueHandlerTest {
         // Given
         String messageParams = buildMessage(2, "FROM-WALLET", "TO-EXTERNAL", new BigDecimal("50.00"), 1002L);
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-001");
-        when(coboTransactionService.createWithdrawTransaction(
+        when(privyTransactionService.createWithdrawTransaction(
             anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
-        CoboWithdrawResponse response = new CoboWithdrawResponse();
+        PrivyWithdrawResponse response = new PrivyWithdrawResponse();
         response.setSuccess(true);
-        response.setCoboTransactionId("COBO-TX-001");
+        response.setPrivyTransactionId("COBO-TX-001");
         when(cfWorkersApiService.withdraw(any())).thenReturn(response);
 
         // When
         handler.fundsChangeHandlerManualAck(messageParams, message, channel);
 
         // Then
-        verify(coboTransactionService).createWithdrawTransaction(
+        verify(privyTransactionService).createWithdrawTransaction(
             eq(100L), eq("FROM-WALLET"), eq("TO-EXTERNAL"), 
             eq(new BigDecimal("50.00")), eq("BIZ-001"), eq("Test transaction")
         );
         verify(cfWorkersApiService).withdraw(any());
-        verify(coboTransactionService).updateById(any());
+        verify(privyTransactionService).updateById(any());
         verify(channel).basicAck(1L, false);
     }
 
@@ -135,13 +135,13 @@ class FundsChangeQueueHandlerTest {
         // Given
         String messageParams = buildMessage(2, "FROM-WALLET", "TO-EXTERNAL", new BigDecimal("50.00"), 1003L);
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-002");
-        when(coboTransactionService.createWithdrawTransaction(
+        when(privyTransactionService.createWithdrawTransaction(
             anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
-        CoboWithdrawResponse response = new CoboWithdrawResponse();
+        PrivyWithdrawResponse response = new PrivyWithdrawResponse();
         response.setSuccess(false);
         response.setError("Insufficient balance");
         when(cfWorkersApiService.withdraw(any())).thenReturn(response);
@@ -166,22 +166,22 @@ class FundsChangeQueueHandlerTest {
         // Given
         String messageParams = buildMessage(3, "FROM-WALLET", "PLATFORM-WALLET", new BigDecimal("30.00"), 1004L);
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-003");
-        when(coboTransactionService.createTransferTransaction(
+        when(privyTransactionService.createTransferTransaction(
             anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
         )).thenReturn(entity);
         
-        CoboTransferResponse response = new CoboTransferResponse();
+        PrivyTransferResponse response = new PrivyTransferResponse();
         response.setSuccess(true);
-        response.setCoboTransactionId("COBO-TX-002");
+        response.setPrivyTransactionId("COBO-TX-002");
         when(cfWorkersApiService.transfer(any())).thenReturn(response);
 
         // When
         handler.fundsChangeHandlerManualAck(messageParams, message, channel);
 
         // Then
-        verify(coboTransactionService).createTransferTransaction(
+        verify(privyTransactionService).createTransferTransaction(
             eq(100L), eq("FROM-WALLET"), eq("PLATFORM-WALLET"), 
             eq(new BigDecimal("30.00")), eq(3), eq("BIZ-001"), eq("Test transaction")
         );
@@ -197,22 +197,22 @@ class FundsChangeQueueHandlerTest {
         // Given
         String messageParams = buildMessage(4, "PLATFORM-WALLET", "USER-WALLET", new BigDecimal("20.00"), 1005L);
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-004");
-        when(coboTransactionService.createTransferTransaction(
+        when(privyTransactionService.createTransferTransaction(
             anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
         )).thenReturn(entity);
         
-        CoboTransferResponse response = new CoboTransferResponse();
+        PrivyTransferResponse response = new PrivyTransferResponse();
         response.setSuccess(true);
-        response.setCoboTransactionId("COBO-TX-003");
+        response.setPrivyTransactionId("COBO-TX-003");
         when(cfWorkersApiService.transfer(any())).thenReturn(response);
 
         // When
         handler.fundsChangeHandlerManualAck(messageParams, message, channel);
 
         // Then
-        verify(coboTransactionService).createTransferTransaction(
+        verify(privyTransactionService).createTransferTransaction(
             eq(100L), eq("PLATFORM-WALLET"), eq("USER-WALLET"), 
             eq(new BigDecimal("20.00")), eq(4), eq("BIZ-001"), eq("Test transaction")
         );
@@ -256,7 +256,7 @@ class FundsChangeQueueHandlerTest {
     void testHandleException_CaughtAndAck() throws Exception {
         // Given - handleWithdraw 内部捕获异常，不会导致 basicRecover
         String messageParams = buildMessage(2, "FROM", "TO", new BigDecimal("50.00"), 1007L);
-        when(coboTransactionService.createWithdrawTransaction(
+        when(privyTransactionService.createWithdrawTransaction(
             anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenThrow(new RuntimeException("Database error"));
 
@@ -275,22 +275,22 @@ class FundsChangeQueueHandlerTest {
         // Given
         String messageParams = buildMessage(2, "FROM", "TO", BigDecimal.ZERO, 2001L);
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-ZERO");
-        when(coboTransactionService.createWithdrawTransaction(
+        when(privyTransactionService.createWithdrawTransaction(
             anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
-        CoboWithdrawResponse response = new CoboWithdrawResponse();
+        PrivyWithdrawResponse response = new PrivyWithdrawResponse();
         response.setSuccess(true);
-        response.setCoboTransactionId("COBO-ZERO");
+        response.setPrivyTransactionId("COBO-ZERO");
         when(cfWorkersApiService.withdraw(any())).thenReturn(response);
 
         // When
         handler.fundsChangeHandlerManualAck(messageParams, message, channel);
 
         // Then
-        verify(coboTransactionService).createWithdrawTransaction(
+        verify(privyTransactionService).createWithdrawTransaction(
             eq(100L), eq("FROM"), eq("TO"), 
             eq(BigDecimal.ZERO), eq("BIZ-001"), eq("Test transaction")
         );
@@ -304,22 +304,22 @@ class FundsChangeQueueHandlerTest {
         BigDecimal largeAmount = new BigDecimal("999999999999.999999");
         String messageParams = buildMessage(3, "FROM", "TO", largeAmount, 2002L);
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-LARGE");
-        when(coboTransactionService.createTransferTransaction(
+        when(privyTransactionService.createTransferTransaction(
             anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
         )).thenReturn(entity);
         
-        CoboTransferResponse response = new CoboTransferResponse();
+        PrivyTransferResponse response = new PrivyTransferResponse();
         response.setSuccess(true);
-        response.setCoboTransactionId("COBO-LARGE");
+        response.setPrivyTransactionId("COBO-LARGE");
         when(cfWorkersApiService.transfer(any())).thenReturn(response);
 
         // When
         handler.fundsChangeHandlerManualAck(messageParams, message, channel);
 
         // Then
-        verify(coboTransactionService).createTransferTransaction(
+        verify(privyTransactionService).createTransferTransaction(
             anyLong(), anyString(), anyString(), 
             eq(largeAmount), eq(3), anyString(), anyString()
         );
@@ -332,15 +332,15 @@ class FundsChangeQueueHandlerTest {
         // Given
         String messageParams = buildMessage(2, null, "TO", new BigDecimal("10.00"), 2003L);
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-NULL-FROM");
-        when(coboTransactionService.createWithdrawTransaction(
+        when(privyTransactionService.createWithdrawTransaction(
             anyLong(), isNull(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
-        CoboWithdrawResponse response = new CoboWithdrawResponse();
+        PrivyWithdrawResponse response = new PrivyWithdrawResponse();
         response.setSuccess(true);
-        response.setCoboTransactionId("COBO-NULL-FROM");
+        response.setPrivyTransactionId("COBO-NULL-FROM");
         when(cfWorkersApiService.withdraw(any())).thenReturn(response);
 
         // When
@@ -356,13 +356,13 @@ class FundsChangeQueueHandlerTest {
         // Given
         String messageParams = buildMessage(2, "FROM", null, new BigDecimal("10.00"), 2004L);
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-NULL-TO");
-        when(coboTransactionService.createWithdrawTransaction(
+        when(privyTransactionService.createWithdrawTransaction(
             anyLong(), anyString(), isNull(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
-        CoboWithdrawResponse response = new CoboWithdrawResponse();
+        PrivyWithdrawResponse response = new PrivyWithdrawResponse();
         response.setSuccess(false);
         response.setError("toAddress is required");
         when(cfWorkersApiService.withdraw(any())).thenReturn(response);
@@ -417,9 +417,9 @@ class FundsChangeQueueHandlerTest {
         // Given
         String messageParams = buildMessage(2, "FROM", "TO", new BigDecimal("50.00"), 2006L);
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-NULL-RESP");
-        when(coboTransactionService.createWithdrawTransaction(
+        when(privyTransactionService.createWithdrawTransaction(
             anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
@@ -443,9 +443,9 @@ class FundsChangeQueueHandlerTest {
         // Given
         String messageParams = buildMessage(3, "FROM", "TO", new BigDecimal("30.00"), 2007L);
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-TRANSFER-NULL");
-        when(coboTransactionService.createTransferTransaction(
+        when(privyTransactionService.createTransferTransaction(
             anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
         )).thenReturn(entity);
         
@@ -469,9 +469,9 @@ class FundsChangeQueueHandlerTest {
         // Given
         String messageParams = buildMessage(2, "FROM", "TO", new BigDecimal("50.00"), 2008L);
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-EXCEPTION");
-        when(coboTransactionService.createWithdrawTransaction(
+        when(privyTransactionService.createWithdrawTransaction(
             anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
@@ -492,25 +492,25 @@ class FundsChangeQueueHandlerTest {
         // Given
         String messageParams = buildMessage(2, "FROM-ADDR", "TO-EXTERNAL", new BigDecimal("100.00"), 3001L);
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-FORMAT-TEST");
-        when(coboTransactionService.createWithdrawTransaction(
+        when(privyTransactionService.createWithdrawTransaction(
             anyLong(), anyString(), anyString(), any(BigDecimal.class), anyString(), anyString()
         )).thenReturn(entity);
         
-        CoboWithdrawResponse response = new CoboWithdrawResponse();
+        PrivyWithdrawResponse response = new PrivyWithdrawResponse();
         response.setSuccess(true);
-        response.setCoboTransactionId("COBO-FORMAT-TEST");
+        response.setPrivyTransactionId("COBO-FORMAT-TEST");
         when(cfWorkersApiService.withdraw(any())).thenReturn(response);
 
         // When
         handler.fundsChangeHandlerManualAck(messageParams, message, channel);
 
         // Then
-        ArgumentCaptor<CoboWithdrawRequest> requestCaptor = ArgumentCaptor.forClass(CoboWithdrawRequest.class);
+        ArgumentCaptor<PrivyWithdrawRequest> requestCaptor = ArgumentCaptor.forClass(PrivyWithdrawRequest.class);
         verify(cfWorkersApiService).withdraw(requestCaptor.capture());
         
-        CoboWithdrawRequest capturedRequest = requestCaptor.getValue();
+        PrivyWithdrawRequest capturedRequest = requestCaptor.getValue();
         assertEquals(100L, capturedRequest.getTradeAccountId());
         assertEquals("FROM-ADDR", capturedRequest.getFromAddress());
         assertEquals("TO-EXTERNAL", capturedRequest.getToAddress());

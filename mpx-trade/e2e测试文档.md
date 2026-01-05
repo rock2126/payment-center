@@ -139,7 +139,7 @@ curl http://localhost:8080/actuator/health
 - [ ] backend 返回 HTTP 200
 - [ ] 钱包地址格式正确（Solana 地址）
 - [ ] MQ 回执消息已发送
-- [ ] 数据库 `trade_cobo_transaction` 有记录
+- [ ] 数据库 `trade_privy_transaction` 有记录
 
 ---
 
@@ -540,21 +540,21 @@ SELECT
     transaction_type,
     status,
     amount,
-    cobo_transaction_id,
+    privy_transaction_id,
     tx_hash,
     created_at,
     updated_at
-FROM trade_cobo_transaction
+FROM trade_privy_transaction
 ORDER BY created_at DESC
 LIMIT 20;
 
 -- 查看待处理的交易
-SELECT * FROM trade_cobo_transaction 
+SELECT * FROM trade_privy_transaction 
 WHERE status IN ('PENDING', 'SUBMITTED', 'CONFIRMING')
 ORDER BY created_at DESC;
 
 -- 查看失败/重试的交易
-SELECT * FROM trade_cobo_transaction 
+SELECT * FROM trade_privy_transaction 
 WHERE status IN ('FAILED', 'RETRY')
 ORDER BY created_at DESC;
 ```

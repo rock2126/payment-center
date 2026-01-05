@@ -9,14 +9,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import org.trade.solana.config.CfWorkersApiConfig;
 import org.trade.solana.service.ICfWorkersApiService;
-import org.trade.solana.vo.cobo.*;
+import org.trade.solana.vo.privy.*;
 
 import jakarta.annotation.PostConstruct;
 import java.util.List;
 
 /**
  * Cloudflare Workers Backend API 服务实现类
- * 用于调用 Cobo 钱包相关的 backend API
+ * 用于调用 Privy 钱包相关的 backend API
  */
 @Slf4j
 @Service
@@ -61,28 +61,28 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     // ==================== 钱包管理 ====================
 
     @Override
-    public CoboWalletCreateResponse createWallet(CoboWalletCreateRequest request) {
+    public PrivyWalletCreateResponse createWallet(PrivyWalletCreateRequest request) {
         String url = buildUrl("/api/v1/wallet/create");
         log.info("创建钱包请求: {}", JSON.toJSONString(request));
 
         try {
-            HttpEntity<CoboWalletCreateRequest> entity = new HttpEntity<>(request, buildHeaders());
+            HttpEntity<PrivyWalletCreateRequest> entity = new HttpEntity<>(request, buildHeaders());
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                CoboWalletCreateResponse result = JSON.parseObject(response.getBody(), CoboWalletCreateResponse.class);
+                PrivyWalletCreateResponse result = JSON.parseObject(response.getBody(), PrivyWalletCreateResponse.class);
                 log.info("创建钱包响应: {}", JSON.toJSONString(result));
                 return result;
             } else {
                 log.error("创建钱包失败，HTTP状态码: {}", response.getStatusCode());
-                CoboWalletCreateResponse errorResponse = new CoboWalletCreateResponse();
+                PrivyWalletCreateResponse errorResponse = new PrivyWalletCreateResponse();
                 errorResponse.setSuccess(false);
                 errorResponse.setError("HTTP error: " + response.getStatusCode());
                 return errorResponse;
             }
         } catch (Exception e) {
             log.error("创建钱包异常: ", e);
-            CoboWalletCreateResponse errorResponse = new CoboWalletCreateResponse();
+            PrivyWalletCreateResponse errorResponse = new PrivyWalletCreateResponse();
             errorResponse.setSuccess(false);
             errorResponse.setError(e.getMessage());
             return errorResponse;
@@ -90,7 +90,7 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     }
 
     @Override
-    public CoboBalanceResponse getBalance(String address) {
+    public PrivyBalanceResponse getBalance(String address) {
         String url = buildUrl("/api/v1/balance?address=" + address);
         log.info("查询余额请求: address={}", address);
 
@@ -99,19 +99,19 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                CoboBalanceResponse result = JSON.parseObject(response.getBody(), CoboBalanceResponse.class);
+                PrivyBalanceResponse result = JSON.parseObject(response.getBody(), PrivyBalanceResponse.class);
                 log.info("查询余额响应: {}", JSON.toJSONString(result));
                 return result;
             } else {
                 log.error("查询余额失败，HTTP状态码: {}", response.getStatusCode());
-                CoboBalanceResponse errorResponse = new CoboBalanceResponse();
+                PrivyBalanceResponse errorResponse = new PrivyBalanceResponse();
                 errorResponse.setSuccess(false);
                 errorResponse.setError("HTTP error: " + response.getStatusCode());
                 return errorResponse;
             }
         } catch (Exception e) {
             log.error("查询余额异常: ", e);
-            CoboBalanceResponse errorResponse = new CoboBalanceResponse();
+            PrivyBalanceResponse errorResponse = new PrivyBalanceResponse();
             errorResponse.setSuccess(false);
             errorResponse.setError(e.getMessage());
             return errorResponse;
@@ -121,28 +121,28 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     // ==================== 交易操作 ====================
 
     @Override
-    public CoboWithdrawResponse withdraw(CoboWithdrawRequest request) {
+    public PrivyWithdrawResponse withdraw(PrivyWithdrawRequest request) {
         String url = buildUrl("/api/v1/withdraw");
         log.info("提现请求: {}", JSON.toJSONString(request));
 
         try {
-            HttpEntity<CoboWithdrawRequest> entity = new HttpEntity<>(request, buildHeaders());
+            HttpEntity<PrivyWithdrawRequest> entity = new HttpEntity<>(request, buildHeaders());
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                CoboWithdrawResponse result = JSON.parseObject(response.getBody(), CoboWithdrawResponse.class);
+                PrivyWithdrawResponse result = JSON.parseObject(response.getBody(), PrivyWithdrawResponse.class);
                 log.info("提现响应: {}", JSON.toJSONString(result));
                 return result;
             } else {
                 log.error("提现失败，HTTP状态码: {}", response.getStatusCode());
-                CoboWithdrawResponse errorResponse = new CoboWithdrawResponse();
+                PrivyWithdrawResponse errorResponse = new PrivyWithdrawResponse();
                 errorResponse.setSuccess(false);
                 errorResponse.setError("HTTP error: " + response.getStatusCode());
                 return errorResponse;
             }
         } catch (Exception e) {
             log.error("提现异常: ", e);
-            CoboWithdrawResponse errorResponse = new CoboWithdrawResponse();
+            PrivyWithdrawResponse errorResponse = new PrivyWithdrawResponse();
             errorResponse.setSuccess(false);
             errorResponse.setError(e.getMessage());
             return errorResponse;
@@ -150,28 +150,28 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     }
 
     @Override
-    public CoboTransferResponse transfer(CoboTransferRequest request) {
+    public PrivyTransferResponse transfer(PrivyTransferRequest request) {
         String url = buildUrl("/api/v1/transfer");
         log.info("转账请求: {}", JSON.toJSONString(request));
 
         try {
-            HttpEntity<CoboTransferRequest> entity = new HttpEntity<>(request, buildHeaders());
+            HttpEntity<PrivyTransferRequest> entity = new HttpEntity<>(request, buildHeaders());
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                CoboTransferResponse result = JSON.parseObject(response.getBody(), CoboTransferResponse.class);
+                PrivyTransferResponse result = JSON.parseObject(response.getBody(), PrivyTransferResponse.class);
                 log.info("转账响应: {}", JSON.toJSONString(result));
                 return result;
             } else {
                 log.error("转账失败，HTTP状态码: {}", response.getStatusCode());
-                CoboTransferResponse errorResponse = new CoboTransferResponse();
+                PrivyTransferResponse errorResponse = new PrivyTransferResponse();
                 errorResponse.setSuccess(false);
                 errorResponse.setError("HTTP error: " + response.getStatusCode());
                 return errorResponse;
             }
         } catch (Exception e) {
             log.error("转账异常: ", e);
-            CoboTransferResponse errorResponse = new CoboTransferResponse();
+            PrivyTransferResponse errorResponse = new PrivyTransferResponse();
             errorResponse.setSuccess(false);
             errorResponse.setError(e.getMessage());
             return errorResponse;
@@ -181,7 +181,7 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     // ==================== 状态查询（轮询用） ====================
 
     @Override
-    public CoboTransactionStatusResponse getTransactionStatus(String requestId) {
+    public PrivyTransactionStatusResponse getTransactionStatus(String requestId) {
         String url = buildUrl("/api/v1/transactions/" + requestId);
         log.debug("查询交易状态请求: requestId={}", requestId);
 
@@ -190,19 +190,19 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                CoboTransactionStatusResponse result = JSON.parseObject(response.getBody(), CoboTransactionStatusResponse.class);
+                PrivyTransactionStatusResponse result = JSON.parseObject(response.getBody(), PrivyTransactionStatusResponse.class);
                 log.debug("查询交易状态响应: {}", JSON.toJSONString(result));
                 return result;
             } else {
                 log.error("查询交易状态失败，HTTP状态码: {}", response.getStatusCode());
-                CoboTransactionStatusResponse errorResponse = new CoboTransactionStatusResponse();
+                PrivyTransactionStatusResponse errorResponse = new PrivyTransactionStatusResponse();
                 errorResponse.setSuccess(false);
                 errorResponse.setError("HTTP error: " + response.getStatusCode());
                 return errorResponse;
             }
         } catch (Exception e) {
             log.error("查询交易状态异常: ", e);
-            CoboTransactionStatusResponse errorResponse = new CoboTransactionStatusResponse();
+            PrivyTransactionStatusResponse errorResponse = new PrivyTransactionStatusResponse();
             errorResponse.setSuccess(false);
             errorResponse.setError(e.getMessage());
             return errorResponse;
@@ -210,7 +210,7 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     }
 
     @Override
-    public CoboDepositsResponse getDeposits(String address, String lastId, Integer limit) {
+    public PrivyDepositsResponse getDeposits(String address, String lastId, Integer limit) {
         StringBuilder urlBuilder = new StringBuilder(buildUrl("/api/v1/deposit/history"));
         urlBuilder.append("?address=").append(address);
         if (lastId != null && !lastId.isEmpty()) {
@@ -227,19 +227,19 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                CoboDepositsResponse result = JSON.parseObject(response.getBody(), CoboDepositsResponse.class);
+                PrivyDepositsResponse result = JSON.parseObject(response.getBody(), PrivyDepositsResponse.class);
                 log.debug("查询充值记录响应: {}", JSON.toJSONString(result));
                 return result;
             } else {
                 log.error("查询充值记录失败，HTTP状态码: {}", response.getStatusCode());
-                CoboDepositsResponse errorResponse = new CoboDepositsResponse();
+                PrivyDepositsResponse errorResponse = new PrivyDepositsResponse();
                 errorResponse.setSuccess(false);
                 errorResponse.setError("HTTP error: " + response.getStatusCode());
                 return errorResponse;
             }
         } catch (Exception e) {
             log.error("查询充值记录异常: ", e);
-            CoboDepositsResponse errorResponse = new CoboDepositsResponse();
+            PrivyDepositsResponse errorResponse = new PrivyDepositsResponse();
             errorResponse.setSuccess(false);
             errorResponse.setError(e.getMessage());
             return errorResponse;
@@ -247,12 +247,12 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     }
 
     @Override
-    public CoboDepositsResponse getPendingDeposits(List<String> addresses, Long since) {
+    public PrivyDepositsResponse getPendingDeposits(List<String> addresses, Long since) {
         return getPendingDeposits(addresses, since, 100);
     }
 
     @Override
-    public CoboDepositsResponse getPendingDeposits(List<String> addresses, Long since, Integer limit) {
+    public PrivyDepositsResponse getPendingDeposits(List<String> addresses, Long since, Integer limit) {
         StringBuilder urlBuilder = new StringBuilder(buildUrl("/api/v1/deposits/pending"));
         urlBuilder.append("?addresses=").append(String.join(",", addresses));
         if (since != null) {
@@ -269,19 +269,19 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                CoboDepositsResponse result = JSON.parseObject(response.getBody(), CoboDepositsResponse.class);
+                PrivyDepositsResponse result = JSON.parseObject(response.getBody(), PrivyDepositsResponse.class);
                 log.debug("查询待处理充值记录响应: {}", JSON.toJSONString(result));
                 return result;
             } else {
                 log.error("查询待处理充值记录失败，HTTP状态码: {}", response.getStatusCode());
-                CoboDepositsResponse errorResponse = new CoboDepositsResponse();
+                PrivyDepositsResponse errorResponse = new PrivyDepositsResponse();
                 errorResponse.setSuccess(false);
                 errorResponse.setError("HTTP error: " + response.getStatusCode());
                 return errorResponse;
             }
         } catch (Exception e) {
             log.error("查询待处理充值记录异常: ", e);
-            CoboDepositsResponse errorResponse = new CoboDepositsResponse();
+            PrivyDepositsResponse errorResponse = new PrivyDepositsResponse();
             errorResponse.setSuccess(false);
             errorResponse.setError(e.getMessage());
             return errorResponse;
@@ -291,7 +291,7 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     // ==================== 交易记录查询 ====================
 
     @Override
-    public CoboTransactionsResponse getTransactions(String address, Integer page, Integer size) {
+    public PrivyTransactionsResponse getTransactions(String address, Integer page, Integer size) {
         StringBuilder urlBuilder = new StringBuilder(buildUrl("/api/v1/transactions"));
         urlBuilder.append("?address=").append(address);
         if (page != null) {
@@ -308,19 +308,19 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                CoboTransactionsResponse result = JSON.parseObject(response.getBody(), CoboTransactionsResponse.class);
+                PrivyTransactionsResponse result = JSON.parseObject(response.getBody(), PrivyTransactionsResponse.class);
                 log.debug("查询交易记录响应: {}", JSON.toJSONString(result));
                 return result;
             } else {
                 log.error("查询交易记录失败，HTTP状态码: {}", response.getStatusCode());
-                CoboTransactionsResponse errorResponse = new CoboTransactionsResponse();
+                PrivyTransactionsResponse errorResponse = new PrivyTransactionsResponse();
                 errorResponse.setSuccess(false);
                 errorResponse.setError("HTTP error: " + response.getStatusCode());
                 return errorResponse;
             }
         } catch (Exception e) {
             log.error("查询交易记录异常: ", e);
-            CoboTransactionsResponse errorResponse = new CoboTransactionsResponse();
+            PrivyTransactionsResponse errorResponse = new PrivyTransactionsResponse();
             errorResponse.setSuccess(false);
             errorResponse.setError(e.getMessage());
             return errorResponse;
@@ -328,7 +328,7 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     }
 
     @Override
-    public CoboAddressesResponse getAllAddresses() {
+    public PrivyAddressesResponse getAllAddresses() {
         String url = buildUrl("/api/v1/addresses/all");
         log.debug("获取所有钱包地址请求");
 
@@ -337,19 +337,19 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
 
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                CoboAddressesResponse result = JSON.parseObject(response.getBody(), CoboAddressesResponse.class);
+                PrivyAddressesResponse result = JSON.parseObject(response.getBody(), PrivyAddressesResponse.class);
                 log.debug("获取所有钱包地址响应: {} 个地址", result.getCount());
                 return result;
             } else {
                 log.error("获取所有钱包地址失败，HTTP状态码: {}", response.getStatusCode());
-                CoboAddressesResponse errorResponse = new CoboAddressesResponse();
+                PrivyAddressesResponse errorResponse = new PrivyAddressesResponse();
                 errorResponse.setSuccess(false);
                 errorResponse.setError("HTTP error: " + response.getStatusCode());
                 return errorResponse;
             }
         } catch (Exception e) {
             log.error("获取所有钱包地址异常: ", e);
-            CoboAddressesResponse errorResponse = new CoboAddressesResponse();
+            PrivyAddressesResponse errorResponse = new PrivyAddressesResponse();
             errorResponse.setSuccess(false);
             errorResponse.setError(e.getMessage());
             return errorResponse;

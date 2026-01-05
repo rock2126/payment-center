@@ -1,4 +1,4 @@
-package org.trade.solana.vo.cobo;
+package org.trade.solana.vo.privy;
 
 import lombok.Data;
 import java.util.List;
@@ -7,7 +7,7 @@ import java.util.List;
  * 钱包地址列表响应
  */
 @Data
-public class CoboAddressesResponse {
+public class PrivyAddressesResponse {
 
     /**
      * 是否成功

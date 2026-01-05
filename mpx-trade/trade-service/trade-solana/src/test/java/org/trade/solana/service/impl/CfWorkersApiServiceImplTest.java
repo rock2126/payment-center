@@ -12,7 +12,7 @@ import org.springframework.http.*;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.client.RestTemplate;
 import org.trade.solana.config.CfWorkersApiConfig;
-import org.trade.solana.vo.cobo.*;
+import org.trade.solana.vo.privy.*;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
@@ -51,7 +51,7 @@ class CfWorkersApiServiceImplTest {
     @DisplayName("createWallet - 创建钱包成功")
     void testCreateWallet_Success() {
         // Given
-        CoboWalletCreateRequest request = new CoboWalletCreateRequest();
+        PrivyWalletCreateRequest request = new PrivyWalletCreateRequest();
         request.setTradeAccountId(100L);
         request.setChain("SOL");
 
@@ -61,7 +61,7 @@ class CfWorkersApiServiceImplTest {
             .thenReturn(response);
 
         // When
-        CoboWalletCreateResponse result = cfWorkersApiService.createWallet(request);
+        PrivyWalletCreateResponse result = cfWorkersApiService.createWallet(request);
 
         // Then
         assertNotNull(result);
@@ -73,7 +73,7 @@ class CfWorkersApiServiceImplTest {
     @DisplayName("createWallet - 创建钱包失败")
     void testCreateWallet_Failure() {
         // Given
-        CoboWalletCreateRequest request = new CoboWalletCreateRequest();
+        PrivyWalletCreateRequest request = new PrivyWalletCreateRequest();
         request.setTradeAccountId(100L);
 
         ResponseEntity<String> response = new ResponseEntity<>(HttpStatus.INTERNAL_SERVER_ERROR);
@@ -81,7 +81,7 @@ class CfWorkersApiServiceImplTest {
             .thenReturn(response);
 
         // When
-        CoboWalletCreateResponse result = cfWorkersApiService.createWallet(request);
+        PrivyWalletCreateResponse result = cfWorkersApiService.createWallet(request);
 
         // Then
         assertNotNull(result);
@@ -93,14 +93,14 @@ class CfWorkersApiServiceImplTest {
     @DisplayName("createWallet - 请求异常")
     void testCreateWallet_Exception() {
         // Given
-        CoboWalletCreateRequest request = new CoboWalletCreateRequest();
+        PrivyWalletCreateRequest request = new PrivyWalletCreateRequest();
         request.setTradeAccountId(100L);
 
         when(restTemplate.exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(String.class)))
             .thenThrow(new RuntimeException("Connection refused"));
 
         // When
-        CoboWalletCreateResponse result = cfWorkersApiService.createWallet(request);
+        PrivyWalletCreateResponse result = cfWorkersApiService.createWallet(request);
 
         // Then
         assertNotNull(result);
@@ -120,7 +120,7 @@ class CfWorkersApiServiceImplTest {
             .thenReturn(response);
 
         // When
-        CoboBalanceResponse result = cfWorkersApiService.getBalance("WALLET-001");
+        PrivyBalanceResponse result = cfWorkersApiService.getBalance("WALLET-001");
 
         // Then
         assertNotNull(result);
@@ -136,7 +136,7 @@ class CfWorkersApiServiceImplTest {
             .thenReturn(response);
 
         // When
-        CoboBalanceResponse result = cfWorkersApiService.getBalance("UNKNOWN-WALLET");
+        PrivyBalanceResponse result = cfWorkersApiService.getBalance("UNKNOWN-WALLET");
 
         // Then
         assertNotNull(result);
@@ -149,32 +149,32 @@ class CfWorkersApiServiceImplTest {
     @DisplayName("withdraw - 提现成功")
     void testWithdraw_Success() {
         // Given
-        CoboWithdrawRequest request = new CoboWithdrawRequest();
+        PrivyWithdrawRequest request = new PrivyWithdrawRequest();
         request.setTradeAccountId(100L);
         request.setFromAddress("FROM");
         request.setToAddress("TO");
         request.setAmount(new BigDecimal("50.00"));
         request.setRequestId("REQ-001");
 
-        String responseBody = "{\"success\":true,\"coboTransactionId\":\"COBO-TX-001\"}";
+        String responseBody = "{\"success\":true,\"privyTransactionId\":\"COBO-TX-001\"}";
         ResponseEntity<String> response = new ResponseEntity<>(responseBody, HttpStatus.OK);
         when(restTemplate.exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(String.class)))
             .thenReturn(response);
 
         // When
-        CoboWithdrawResponse result = cfWorkersApiService.withdraw(request);
+        PrivyWithdrawResponse result = cfWorkersApiService.withdraw(request);
 
         // Then
         assertNotNull(result);
         assertTrue(result.getSuccess());
-        assertEquals("COBO-TX-001", result.getCoboTransactionId());
+        assertEquals("COBO-TX-001", result.getPrivyTransactionId());
     }
 
     @Test
     @DisplayName("withdraw - 提现失败")
     void testWithdraw_Failure() {
         // Given
-        CoboWithdrawRequest request = new CoboWithdrawRequest();
+        PrivyWithdrawRequest request = new PrivyWithdrawRequest();
         request.setTradeAccountId(100L);
         request.setAmount(new BigDecimal("50.00"));
 
@@ -184,7 +184,7 @@ class CfWorkersApiServiceImplTest {
             .thenReturn(response);
 
         // When
-        CoboWithdrawResponse result = cfWorkersApiService.withdraw(request);
+        PrivyWithdrawResponse result = cfWorkersApiService.withdraw(request);
 
         // Then
         assertNotNull(result);
@@ -198,7 +198,7 @@ class CfWorkersApiServiceImplTest {
     @DisplayName("transfer - 转账成功")
     void testTransfer_Success() {
         // Given
-        CoboTransferRequest request = new CoboTransferRequest();
+        PrivyTransferRequest request = new PrivyTransferRequest();
         request.setTradeAccountId(100L);
         request.setFromAddress("FROM");
         request.setToAddress("TO");
@@ -206,18 +206,18 @@ class CfWorkersApiServiceImplTest {
         request.setChangeType(3);
         request.setRequestId("REQ-002");
 
-        String responseBody = "{\"success\":true,\"coboTransactionId\":\"COBO-TX-002\"}";
+        String responseBody = "{\"success\":true,\"privyTransactionId\":\"COBO-TX-002\"}";
         ResponseEntity<String> response = new ResponseEntity<>(responseBody, HttpStatus.OK);
         when(restTemplate.exchange(anyString(), eq(HttpMethod.POST), any(HttpEntity.class), eq(String.class)))
             .thenReturn(response);
 
         // When
-        CoboTransferResponse result = cfWorkersApiService.transfer(request);
+        PrivyTransferResponse result = cfWorkersApiService.transfer(request);
 
         // Then
         assertNotNull(result);
         assertTrue(result.getSuccess());
-        assertEquals("COBO-TX-002", result.getCoboTransactionId());
+        assertEquals("COBO-TX-002", result.getPrivyTransactionId());
     }
 
     // ==================== 获取待处理充值测试 ====================
@@ -226,13 +226,13 @@ class CfWorkersApiServiceImplTest {
     @DisplayName("getPendingDeposits - 获取待处理充值成功")
     void testGetPendingDeposits_Success() {
         // Given
-        String responseBody = "{\"success\":true,\"deposits\":[{\"coboTransactionId\":\"DEP-001\",\"amount\":\"100.00\"}]}";
+        String responseBody = "{\"success\":true,\"deposits\":[{\"privyTransactionId\":\"DEP-001\",\"amount\":\"100.00\"}]}";
         ResponseEntity<String> response = new ResponseEntity<>(responseBody, HttpStatus.OK);
         when(restTemplate.exchange(anyString(), eq(HttpMethod.GET), any(HttpEntity.class), eq(String.class)))
             .thenReturn(response);
 
         // When
-        CoboDepositsResponse result = cfWorkersApiService.getPendingDeposits(
+        PrivyDepositsResponse result = cfWorkersApiService.getPendingDeposits(
             Arrays.asList("ADDR1", "ADDR2"), System.currentTimeMillis() - 3600000L
         );
 
@@ -253,7 +253,7 @@ class CfWorkersApiServiceImplTest {
             .thenReturn(response);
 
         // When
-        CoboTransactionStatusResponse result = cfWorkersApiService.getTransactionStatus("COBO-TX-001");
+        PrivyTransactionStatusResponse result = cfWorkersApiService.getTransactionStatus("COBO-TX-001");
 
         // Then
         assertNotNull(result);
@@ -274,7 +274,7 @@ class CfWorkersApiServiceImplTest {
             .thenReturn(response);
 
         // When
-        CoboAddressesResponse result = cfWorkersApiService.getAllAddresses();
+        PrivyAddressesResponse result = cfWorkersApiService.getAllAddresses();
 
         // Then
         assertNotNull(result);
@@ -291,7 +291,7 @@ class CfWorkersApiServiceImplTest {
             .thenThrow(new RuntimeException("Network error"));
 
         // When
-        CoboAddressesResponse result = cfWorkersApiService.getAllAddresses();
+        PrivyAddressesResponse result = cfWorkersApiService.getAllAddresses();
 
         // Then
         assertNotNull(result);

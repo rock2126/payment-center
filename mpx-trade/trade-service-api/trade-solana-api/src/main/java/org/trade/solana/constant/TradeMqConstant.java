@@ -15,7 +15,7 @@ public class TradeMqConstant {
 	/** 交易记录Solana链队列 - 处理 SyncSolanaType: TRADE_RECORD, ADD_SUB_MARGIN, FOLLOW_* 等 */
 	public final static String TRADE_RECORD_SOLANA_QUEUE = "queue.trade.record.solana";
 
-	/*********************************** Cobo 资金变更请求 (上游 → mpx-trade)（实际资金转账） ***********************************/
+	/*********************************** Privy 资金变更请求 (上游 → mpx-trade)（实际资金转账） ***********************************/
 
 	/** 资金变更交换机 */
 	public final static String FUNDS_CHANGE_EXCHANGE = "fundsChangeExchange";
@@ -24,7 +24,7 @@ public class TradeMqConstant {
 	/** 资金变更路由键 */
 	public final static String FUNDS_CHANGE_ROUTING_KEY = "funds.change.record";
 
-	/*********************************** Cobo 资金状态回执 (mpx-trade → 上游) ***********************************/
+	/*********************************** Privy 资金状态回执 (mpx-trade → 上游) ***********************************/
 
 	/** 资金状态交换机 */
 	public final static String FUNDS_STATUS_EXCHANGE = "fundsStatusExchange";

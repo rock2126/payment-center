@@ -1,4 +1,4 @@
-package org.trade.solana.vo.cobo;
+package org.trade.solana.vo.privy;
 
 import lombok.Data;
 
@@ -8,7 +8,7 @@ import java.io.Serializable;
  * 创建钱包请求
  */
 @Data
-public class CoboWalletCreateRequest implements Serializable {
+public class PrivyWalletCreateRequest implements Serializable {
 
     private static final long serialVersionUID = 1L;
 

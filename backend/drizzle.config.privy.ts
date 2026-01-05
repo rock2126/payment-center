@@ -1,7 +1,7 @@
 import { defineConfig } from "drizzle-kit";
 
 export default defineConfig({
-  schema: "./src/database/cobo-schema.ts",
+  schema: "./src/database/privy-schema.ts",
   out: "./drizzle/cobo",
   dialect: "sqlite",
   driver: "d1-http",

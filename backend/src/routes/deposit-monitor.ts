@@ -463,7 +463,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
 
   try {
     const { drizzle } = await import('drizzle-orm/d1');
-    const coboSchema = await import('../database/cobo-schema');
+    const coboSchema = await import('../database/privy-schema');
     const db = drizzle(d1, { schema: coboSchema });
 
     const depositId = `DEP-${Date.now()}-${deposit.address.slice(0, 8)}`;
@@ -565,7 +565,7 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
   if (d1) {
     try {
       const { drizzle } = await import('drizzle-orm/d1');
-      const coboSchema = await import('../database/cobo-schema');
+      const coboSchema = await import('../database/privy-schema');
       const db = drizzle(d1, { schema: coboSchema });
       
       const dbAddresses = await db

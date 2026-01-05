@@ -1,4 +1,4 @@
-package org.trade.solana.vo.cobo;
+package org.trade.solana.vo.privy;
 
 import lombok.Data;
 
@@ -10,7 +10,7 @@ import java.util.List;
  * 充值记录查询响应
  */
 @Data
-public class CoboDepositsResponse implements Serializable {
+public class PrivyDepositsResponse implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
@@ -53,9 +53,9 @@ public class CoboDepositsResponse implements Serializable {
         private String id;
 
         /**
-         * Cobo 交易ID
+         * Privy 交易ID
          */
-        private String coboTransactionId;
+        private String privyTransactionId;
 
         /**
          * 充值地址

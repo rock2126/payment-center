@@ -5,11 +5,11 @@ import lombok.AllArgsConstructor;
 import lombok.Getter;
 
 /**
- * Cobo 交易类型枚举
+ * Privy 交易类型枚举
  */
 @Getter
 @AllArgsConstructor
-public enum CoboTransactionType {
+public enum PrivyTransactionType {
     DEPOSIT("DEPOSIT", "充值"),
     WITHDRAW("WITHDRAW", "提现"),
     TRANSFER_CONSUME("TRANSFER_CONSUME", "转账-消费"),
@@ -19,8 +19,8 @@ public enum CoboTransactionType {
     private final String code;
     private final String name;
 
-    public static CoboTransactionType getByCode(String code) {
-        for (CoboTransactionType type : values()) {
+    public static PrivyTransactionType getByCode(String code) {
+        for (PrivyTransactionType type : values()) {
             if (type.getCode().equals(code)) {
                 return type;
             }
@@ -31,7 +31,7 @@ public enum CoboTransactionType {
     /**
      * 根据 changeType 获取交易类型
      */
-    public static CoboTransactionType getByChangeType(Integer changeType) {
+    public static PrivyTransactionType getByChangeType(Integer changeType) {
         if (changeType == null) {
             return null;
         }

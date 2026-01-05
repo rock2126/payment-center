@@ -1,14 +1,14 @@
 package org.trade.solana.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
-import org.trade.solana.entity.CoboTransactionEntity;
+import org.trade.solana.entity.PrivyTransactionEntity;
 
 import java.util.List;
 
 /**
- * Cobo 交易记录服务接口
+ * Privy 交易记录服务接口
  */
-public interface ICoboTransactionService extends IService<CoboTransactionEntity> {
+public interface IPrivyTransactionService extends IService<PrivyTransactionEntity> {
 
     // ==================== 充值相关 ====================
 
@@ -35,70 +35,70 @@ public interface ICoboTransactionService extends IService<CoboTransactionEntity>
     /**
      * 检查充值是否已处理
      */
-    boolean isDepositProcessed(String coboTransactionId);
+    boolean isDepositProcessed(String privyTransactionId);
 
     /**
      * 保存充值记录
      */
-    boolean saveDeposit(CoboTransactionEntity entity);
+    boolean saveDeposit(PrivyTransactionEntity entity);
 
     /**
      * 通知充值成功
      * @param entity 充值实体
      * @param tradeAccountId 交易账户ID
      */
-    void notifyDepositSuccess(CoboTransactionEntity entity, String tradeAccountId);
+    void notifyDepositSuccess(PrivyTransactionEntity entity, String tradeAccountId);
 
     // ==================== 交易状态相关 ====================
 
     /**
      * 获取所有待确认的交易
      */
-    List<CoboTransactionEntity> getPendingTransactions();
+    List<PrivyTransactionEntity> getPendingTransactions();
 
     /**
      * 通知交易成功
      */
-    void notifyTransactionSuccess(CoboTransactionEntity entity);
+    void notifyTransactionSuccess(PrivyTransactionEntity entity);
 
     /**
      * 通知交易失败
      */
-    void notifyTransactionFailed(CoboTransactionEntity entity);
+    void notifyTransactionFailed(PrivyTransactionEntity entity);
 
     // ==================== 重试相关 ====================
 
     /**
      * 获取需要重试的交易
      */
-    List<CoboTransactionEntity> getRetryTransactions();
+    List<PrivyTransactionEntity> getRetryTransactions();
 
     /**
      * 重试交易
      */
-    boolean retryTransaction(CoboTransactionEntity entity);
+    boolean retryTransaction(PrivyTransactionEntity entity);
 
     // ==================== 业务操作 ====================
 
     /**
      * 根据 requestId 查询交易
      */
-    CoboTransactionEntity getByRequestId(String requestId);
+    PrivyTransactionEntity getByRequestId(String requestId);
 
     /**
-     * 根据 coboTransactionId 查询交易
+     * 根据 privyTransactionId 查询交易
      */
-    CoboTransactionEntity getByCoboTransactionId(String coboTransactionId);
+    PrivyTransactionEntity getByCoboTransactionId(String privyTransactionId);
 
     /**
      * 创建提现交易记录
      */
-    CoboTransactionEntity createWithdrawTransaction(Long syncSolanaId, Long tradeAccountId, String fromAddress, 
+    PrivyTransactionEntity createWithdrawTransaction(Long syncSolanaId, Long tradeAccountId, String fromAddress, 
         String toAddress, java.math.BigDecimal amount, String requestId, String memo);
 
     /**
      * 创建转账交易记录（消费/退款）
      */
-    CoboTransactionEntity createTransferTransaction(Long syncSolanaId, Long tradeAccountId, String fromAddress,
+    PrivyTransactionEntity createTransferTransaction(Long syncSolanaId, Long tradeAccountId, String fromAddress,
         String toAddress, java.math.BigDecimal amount, Integer changeType, String requestId, String memo);
 }

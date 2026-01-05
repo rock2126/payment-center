@@ -7,18 +7,18 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
 import lombok.Data;
-import org.trade.solana.enums.CoboTransactionStatus;
-import org.trade.solana.enums.CoboTransactionType;
+import org.trade.solana.enums.PrivyTransactionStatus;
+import org.trade.solana.enums.PrivyTransactionType;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
 
 /**
- * Cobo 交易记录实体类
+ * Privy 交易记录实体类
  */
 @Data
-@TableName("trade_cobo_transaction")
-public class CoboTransactionEntity implements Serializable {
+@TableName("trade_privy_transaction")
+public class PrivyTransactionEntity implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
@@ -45,15 +45,15 @@ public class CoboTransactionEntity implements Serializable {
     private String requestId;
 
     /**
-     * Cobo 交易ID
+     * Privy 交易ID
      */
-    @TableField("cobo_transaction_id")
-    private String coboTransactionId;
+    @TableField("privy_transaction_id")
+    private String privyTransactionId;
 
     /**
      * 交易类型
      */
-    private CoboTransactionType type;
+    private PrivyTransactionType type;
 
     /**
      * changeType: 1-充值, 2-提现, 3-消费, 4-退款
@@ -83,7 +83,7 @@ public class CoboTransactionEntity implements Serializable {
     /**
      * 交易状态
      */
-    private CoboTransactionStatus status;
+    private PrivyTransactionStatus status;
 
     /**
      * 链上交易哈希

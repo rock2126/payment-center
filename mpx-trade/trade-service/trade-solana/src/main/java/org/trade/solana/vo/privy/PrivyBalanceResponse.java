@@ -1,4 +1,4 @@
-package org.trade.solana.vo.cobo;
+package org.trade.solana.vo.privy;
 
 import lombok.Data;
 
@@ -9,7 +9,7 @@ import java.math.BigDecimal;
  * 余额查询响应
  */
 @Data
-public class CoboBalanceResponse implements Serializable {
+public class PrivyBalanceResponse implements Serializable {
 
     private static final long serialVersionUID = 1L;
 

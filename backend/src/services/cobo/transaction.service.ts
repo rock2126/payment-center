@@ -2,7 +2,7 @@ import { CoboHttpClient } from "./http-client";
 import type { D1Database } from "@cloudflare/workers-types";
 import { eq, and, desc, asc, inArray, gte, gt, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
-import * as schema from "../../database/cobo-schema";
+import * as schema from "../../database/privy-schema";
 
 export interface WithdrawParams {
   userId: string;      // 必需：用户ID（通过地址查询得到）

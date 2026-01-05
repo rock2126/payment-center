@@ -4,7 +4,7 @@ import { TransactionService } from "../services/cobo/transaction.service";
 import type { D1Database } from "@cloudflare/workers-types";
 import { drizzle } from "drizzle-orm/d1";
 import { eq, and } from "drizzle-orm";
-import * as schema from "../database/cobo-schema";
+import * as schema from "../database/privy-schema";
 
 /**
  * Cobo API 路由处理器

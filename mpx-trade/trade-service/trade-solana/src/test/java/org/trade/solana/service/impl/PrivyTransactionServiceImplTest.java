@@ -16,14 +16,14 @@ import org.springblade.core.redis.cache.BladeRedis;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.trade.solana.constant.TradeMqConstant;
-import org.trade.solana.entity.CoboTransactionEntity;
-import org.trade.solana.enums.CoboTransactionStatus;
-import org.trade.solana.enums.CoboTransactionType;
-import org.trade.solana.mapper.CoboTransactionMapper;
+import org.trade.solana.entity.PrivyTransactionEntity;
+import org.trade.solana.enums.PrivyTransactionStatus;
+import org.trade.solana.enums.PrivyTransactionType;
+import org.trade.solana.mapper.PrivyTransactionMapper;
 import org.trade.solana.service.ICfWorkersApiService;
-import org.trade.solana.vo.cobo.CoboAddressesResponse;
-import org.trade.solana.vo.cobo.CoboWithdrawRequest;
-import org.trade.solana.vo.cobo.CoboWithdrawResponse;
+import org.trade.solana.vo.privy.PrivyAddressesResponse;
+import org.trade.solana.vo.privy.PrivyWithdrawRequest;
+import org.trade.solana.vo.privy.PrivyWithdrawResponse;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
@@ -35,10 +35,10 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 /**
- * CoboTransactionServiceImpl 单元测试
+ * PrivyTransactionServiceImpl 单元测试
  */
 @ExtendWith(MockitoExtension.class)
-class CoboTransactionServiceImplTest {
+class PrivyTransactionServiceImplTest {
 
     @Mock
     private BladeRedis bladeRedis;
@@ -50,30 +50,30 @@ class CoboTransactionServiceImplTest {
     private ICfWorkersApiService cfWorkersApiService;
 
     @Mock
-    private CoboTransactionMapper coboTransactionMapper;
+    private PrivyTransactionMapper coboTransactionMapper;
 
     @InjectMocks
-    private CoboTransactionServiceImpl coboTransactionService;
+    private PrivyTransactionServiceImpl privyTransactionService;
 
-    private CoboTransactionEntity testEntity;
+    private PrivyTransactionEntity testEntity;
 
     @BeforeEach
     void setUp() {
         // 注入 baseMapper（ServiceImpl 需要）
-        ReflectionTestUtils.setField(coboTransactionService, "baseMapper", coboTransactionMapper);
+        ReflectionTestUtils.setField(privyTransactionService, "baseMapper", coboTransactionMapper);
         
-        testEntity = new CoboTransactionEntity();
+        testEntity = new PrivyTransactionEntity();
         testEntity.setId(1L);
         testEntity.setTradeAccountId(100L);
         testEntity.setRequestId("REQ-001");
-        testEntity.setCoboTransactionId("COBO-TX-001");
-        testEntity.setType(CoboTransactionType.DEPOSIT);
+        testEntity.setPrivyTransactionId("COBO-TX-001");
+        testEntity.setType(PrivyTransactionType.DEPOSIT);
         testEntity.setChangeType(1);
         testEntity.setFromAddress("FROM-ADDR");
         testEntity.setToAddress("TO-ADDR");
         testEntity.setAmount(new BigDecimal("100.00"));
         testEntity.setToken("USDC");
-        testEntity.setStatus(CoboTransactionStatus.PENDING);
+        testEntity.setStatus(PrivyTransactionStatus.PENDING);
         testEntity.setCreatedAt(System.currentTimeMillis());
     }
 
@@ -87,7 +87,7 @@ class CoboTransactionServiceImplTest {
         when(bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS)).thenReturn(JSON.toJSONString(cachedAddresses));
 
         // When
-        List<String> result = coboTransactionService.getActiveWalletAddresses();
+        List<String> result = privyTransactionService.getActiveWalletAddresses();
 
         // Then
         assertNotNull(result);
@@ -103,13 +103,13 @@ class CoboTransactionServiceImplTest {
         // Given
         when(bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS)).thenReturn(null);
         
-        CoboAddressesResponse apiResponse = new CoboAddressesResponse();
+        PrivyAddressesResponse apiResponse = new PrivyAddressesResponse();
         apiResponse.setSuccess(true);
         apiResponse.setAddresses(Arrays.asList("API-ADDR1", "API-ADDR2"));
         when(cfWorkersApiService.getAllAddresses()).thenReturn(apiResponse);
 
         // When
-        List<String> result = coboTransactionService.getActiveWalletAddresses();
+        List<String> result = privyTransactionService.getActiveWalletAddresses();
 
         // Then
         assertNotNull(result);
@@ -127,7 +127,7 @@ class CoboTransactionServiceImplTest {
         when(coboTransactionMapper.selectDistinctToAddresses()).thenReturn(Arrays.asList("DB-ADDR1"));
 
         // When
-        List<String> result = coboTransactionService.getActiveWalletAddresses();
+        List<String> result = privyTransactionService.getActiveWalletAddresses();
 
         // Then
         assertNotNull(result);
@@ -143,7 +143,7 @@ class CoboTransactionServiceImplTest {
         when(bladeRedis.get(RedisKey.COBO_DEPOSIT_POLL_TIME)).thenReturn(expectedTime.toString());
 
         // When
-        Long result = coboTransactionService.getLastDepositPollTime();
+        Long result = privyTransactionService.getLastDepositPollTime();
 
         // Then
         assertEquals(expectedTime, result);
@@ -157,7 +157,7 @@ class CoboTransactionServiceImplTest {
         Long before = System.currentTimeMillis() - 3600000L;
 
         // When
-        Long result = coboTransactionService.getLastDepositPollTime();
+        Long result = privyTransactionService.getLastDepositPollTime();
 
         // Then
         assertNotNull(result);
@@ -171,7 +171,7 @@ class CoboTransactionServiceImplTest {
         Long timestamp = System.currentTimeMillis();
 
         // When
-        coboTransactionService.updateLastDepositPollTime(timestamp);
+        privyTransactionService.updateLastDepositPollTime(timestamp);
 
         // Then
         verify(bladeRedis).set(RedisKey.COBO_DEPOSIT_POLL_TIME, timestamp.toString());
@@ -184,7 +184,7 @@ class CoboTransactionServiceImplTest {
         when(coboTransactionMapper.selectCount(any(QueryWrapper.class))).thenReturn(1L);
 
         // When
-        boolean result = coboTransactionService.isDepositProcessed("COBO-TX-001");
+        boolean result = privyTransactionService.isDepositProcessed("COBO-TX-001");
 
         // Then
         assertTrue(result);
@@ -197,7 +197,7 @@ class CoboTransactionServiceImplTest {
         when(coboTransactionMapper.selectCount(any(QueryWrapper.class))).thenReturn(0L);
 
         // When
-        boolean result = coboTransactionService.isDepositProcessed("UNKNOWN-TX");
+        boolean result = privyTransactionService.isDepositProcessed("UNKNOWN-TX");
 
         // Then
         assertFalse(result);
@@ -212,7 +212,7 @@ class CoboTransactionServiceImplTest {
         testEntity.setTxHash("TX-HASH-001");
 
         // When
-        coboTransactionService.notifyDepositSuccess(testEntity);
+        privyTransactionService.notifyDepositSuccess(testEntity);
 
         // Then
         ArgumentCaptor<String> messageCaptor = ArgumentCaptor.forClass(String.class);
@@ -231,11 +231,11 @@ class CoboTransactionServiceImplTest {
     @DisplayName("notifyTransactionSuccess - 发送交易成功 MQ 消息")
     void testNotifyTransactionSuccess() {
         // Given
-        testEntity.setType(CoboTransactionType.WITHDRAW);
+        testEntity.setType(PrivyTransactionType.WITHDRAW);
         testEntity.setTxHash("TX-HASH-002");
 
         // When
-        coboTransactionService.notifyTransactionSuccess(testEntity);
+        privyTransactionService.notifyTransactionSuccess(testEntity);
 
         // Then
         ArgumentCaptor<String> messageCaptor = ArgumentCaptor.forClass(String.class);
@@ -253,11 +253,11 @@ class CoboTransactionServiceImplTest {
     @DisplayName("notifyTransactionFailed - 发送交易失败 MQ 消息")
     void testNotifyTransactionFailed() {
         // Given
-        testEntity.setType(CoboTransactionType.WITHDRAW);
+        testEntity.setType(PrivyTransactionType.WITHDRAW);
         testEntity.setFailReason("Insufficient balance");
 
         // When
-        coboTransactionService.notifyTransactionFailed(testEntity);
+        privyTransactionService.notifyTransactionFailed(testEntity);
 
         // Then
         ArgumentCaptor<String> messageCaptor = ArgumentCaptor.forClass(String.class);
@@ -278,35 +278,35 @@ class CoboTransactionServiceImplTest {
     @DisplayName("createWithdrawTransaction - 创建提现交易记录")
     void testCreateWithdrawTransaction() {
         // Given
-        when(coboTransactionMapper.insert(any(CoboTransactionEntity.class))).thenReturn(1);
+        when(coboTransactionMapper.insert(any(PrivyTransactionEntity.class))).thenReturn(1);
 
         // When
-        CoboTransactionEntity result = coboTransactionService.createWithdrawTransaction(
+        PrivyTransactionEntity result = privyTransactionService.createWithdrawTransaction(
             100L, "FROM", "TO", new BigDecimal("50.00"), "BIZ-001", "Test withdraw"
         );
 
         // Then
         assertNotNull(result);
-        assertEquals(CoboTransactionType.WITHDRAW, result.getType());
+        assertEquals(PrivyTransactionType.WITHDRAW, result.getType());
         assertEquals(2, result.getChangeType());
         assertNotNull(result.getRequestId());
-        verify(coboTransactionMapper).insert(any(CoboTransactionEntity.class));
+        verify(coboTransactionMapper).insert(any(PrivyTransactionEntity.class));
     }
 
     @Test
     @DisplayName("createTransferTransaction - 创建消费转账记录")
     void testCreateTransferTransaction_Consume() {
         // Given
-        when(coboTransactionMapper.insert(any(CoboTransactionEntity.class))).thenReturn(1);
+        when(coboTransactionMapper.insert(any(PrivyTransactionEntity.class))).thenReturn(1);
 
         // When
-        CoboTransactionEntity result = coboTransactionService.createTransferTransaction(
+        PrivyTransactionEntity result = privyTransactionService.createTransferTransaction(
             100L, "FROM", "TO", new BigDecimal("30.00"), 3, "BIZ-002", "Test consume"
         );
 
         // Then
         assertNotNull(result);
-        assertEquals(CoboTransactionType.TRANSFER_CONSUME, result.getType());
+        assertEquals(PrivyTransactionType.TRANSFER_CONSUME, result.getType());
         assertEquals(3, result.getChangeType());
     }
 
@@ -314,16 +314,16 @@ class CoboTransactionServiceImplTest {
     @DisplayName("createTransferTransaction - 创建退款转账记录")
     void testCreateTransferTransaction_Refund() {
         // Given
-        when(coboTransactionMapper.insert(any(CoboTransactionEntity.class))).thenReturn(1);
+        when(coboTransactionMapper.insert(any(PrivyTransactionEntity.class))).thenReturn(1);
 
         // When
-        CoboTransactionEntity result = coboTransactionService.createTransferTransaction(
+        PrivyTransactionEntity result = privyTransactionService.createTransferTransaction(
             100L, "FROM", "TO", new BigDecimal("20.00"), 4, "BIZ-003", "Test refund"
         );
 
         // Then
         assertNotNull(result);
-        assertEquals(CoboTransactionType.TRANSFER_REFUND, result.getType());
+        assertEquals(PrivyTransactionType.TRANSFER_REFUND, result.getType());
         assertEquals(4, result.getChangeType());
     }
 
@@ -333,28 +333,28 @@ class CoboTransactionServiceImplTest {
     @DisplayName("createWithdrawTransaction - 零金额交易")
     void testCreateWithdrawTransaction_ZeroAmount() {
         // Given
-        when(coboTransactionMapper.insert(any(CoboTransactionEntity.class))).thenReturn(1);
+        when(coboTransactionMapper.insert(any(PrivyTransactionEntity.class))).thenReturn(1);
 
         // When
-        CoboTransactionEntity result = coboTransactionService.createWithdrawTransaction(
+        PrivyTransactionEntity result = privyTransactionService.createWithdrawTransaction(
             100L, "FROM", "TO", BigDecimal.ZERO, "BIZ-ZERO", "Zero amount test"
         );
 
         // Then
         assertNotNull(result);
         assertEquals(BigDecimal.ZERO, result.getAmount());
-        assertEquals(CoboTransactionStatus.PENDING, result.getStatus());
+        assertEquals(PrivyTransactionStatus.PENDING, result.getStatus());
     }
 
     @Test
     @DisplayName("createWithdrawTransaction - 极大金额交易")
     void testCreateWithdrawTransaction_LargeAmount() {
         // Given
-        when(coboTransactionMapper.insert(any(CoboTransactionEntity.class))).thenReturn(1);
+        when(coboTransactionMapper.insert(any(PrivyTransactionEntity.class))).thenReturn(1);
         BigDecimal largeAmount = new BigDecimal("999999999999.999999");
 
         // When
-        CoboTransactionEntity result = coboTransactionService.createWithdrawTransaction(
+        PrivyTransactionEntity result = privyTransactionService.createWithdrawTransaction(
             100L, "FROM", "TO", largeAmount, "BIZ-LARGE", "Large amount test"
         );
 
@@ -367,10 +367,10 @@ class CoboTransactionServiceImplTest {
     @DisplayName("createTransferTransaction - 空备注")
     void testCreateTransferTransaction_NullMemo() {
         // Given
-        when(coboTransactionMapper.insert(any(CoboTransactionEntity.class))).thenReturn(1);
+        when(coboTransactionMapper.insert(any(PrivyTransactionEntity.class))).thenReturn(1);
 
         // When
-        CoboTransactionEntity result = coboTransactionService.createTransferTransaction(
+        PrivyTransactionEntity result = privyTransactionService.createTransferTransaction(
             100L, "FROM", "TO", new BigDecimal("10.00"), 3, "BIZ-001", null
         );
 
@@ -383,11 +383,11 @@ class CoboTransactionServiceImplTest {
     @DisplayName("createWithdrawTransaction - 自定义 requestId")
     void testCreateWithdrawTransaction_CustomRequestId() {
         // Given
-        when(coboTransactionMapper.insert(any(CoboTransactionEntity.class))).thenReturn(1);
+        when(coboTransactionMapper.insert(any(PrivyTransactionEntity.class))).thenReturn(1);
         String customRequestId = "CUSTOM-REQ-12345";
 
         // When
-        CoboTransactionEntity result = coboTransactionService.createWithdrawTransaction(
+        PrivyTransactionEntity result = privyTransactionService.createWithdrawTransaction(
             100L, "FROM", "TO", new BigDecimal("50.00"), customRequestId, "Custom requestId"
         );
 
@@ -400,10 +400,10 @@ class CoboTransactionServiceImplTest {
     @DisplayName("createWithdrawTransaction - requestId 为空时自动生成")
     void testCreateWithdrawTransaction_AutoGenerateRequestId() {
         // Given
-        when(coboTransactionMapper.insert(any(CoboTransactionEntity.class))).thenReturn(1);
+        when(coboTransactionMapper.insert(any(PrivyTransactionEntity.class))).thenReturn(1);
 
         // When
-        CoboTransactionEntity result = coboTransactionService.createWithdrawTransaction(
+        PrivyTransactionEntity result = privyTransactionService.createWithdrawTransaction(
             100L, "FROM", "TO", new BigDecimal("50.00"), null, "Auto requestId"
         );
 
@@ -424,8 +424,8 @@ class CoboTransactionServiceImplTest {
             .thenReturn(1L);
 
         // When
-        boolean firstCheck = coboTransactionService.isDepositProcessed("CONCURRENT-TX-001");
-        boolean secondCheck = coboTransactionService.isDepositProcessed("CONCURRENT-TX-001");
+        boolean firstCheck = privyTransactionService.isDepositProcessed("CONCURRENT-TX-001");
+        boolean secondCheck = privyTransactionService.isDepositProcessed("CONCURRENT-TX-001");
 
         // Then
         assertFalse(firstCheck);
@@ -439,7 +439,7 @@ class CoboTransactionServiceImplTest {
         // Given - API 返回空列表时降级到数据库
         when(bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS)).thenReturn(null);
         
-        CoboAddressesResponse apiResponse = new CoboAddressesResponse();
+        PrivyAddressesResponse apiResponse = new PrivyAddressesResponse();
         apiResponse.setSuccess(true);
         apiResponse.setAddresses(Arrays.asList()); // 空列表
         when(cfWorkersApiService.getAllAddresses()).thenReturn(apiResponse);
@@ -448,7 +448,7 @@ class CoboTransactionServiceImplTest {
         when(coboTransactionMapper.selectDistinctToAddresses()).thenReturn(Collections.emptyList());
 
         // When
-        List<String> result = coboTransactionService.getActiveWalletAddresses();
+        List<String> result = privyTransactionService.getActiveWalletAddresses();
 
         // Then - 三层降级后返回 null
         assertNull(result);
@@ -463,7 +463,7 @@ class CoboTransactionServiceImplTest {
         when(coboTransactionMapper.selectDistinctToAddresses()).thenReturn(Arrays.asList("DB-FALLBACK"));
 
         // When
-        List<String> result = coboTransactionService.getActiveWalletAddresses();
+        List<String> result = privyTransactionService.getActiveWalletAddresses();
 
         // Then
         assertNotNull(result);
@@ -477,14 +477,14 @@ class CoboTransactionServiceImplTest {
         // Given
         when(bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS)).thenReturn(null);
         
-        CoboAddressesResponse apiResponse = new CoboAddressesResponse();
+        PrivyAddressesResponse apiResponse = new PrivyAddressesResponse();
         apiResponse.setSuccess(false);
         apiResponse.setError("API Error");
         when(cfWorkersApiService.getAllAddresses()).thenReturn(apiResponse);
         when(coboTransactionMapper.selectDistinctToAddresses()).thenReturn(Arrays.asList("DB-ADDR"));
 
         // When
-        List<String> result = coboTransactionService.getActiveWalletAddresses();
+        List<String> result = privyTransactionService.getActiveWalletAddresses();
 
         // Then
         assertNotNull(result);
@@ -497,7 +497,7 @@ class CoboTransactionServiceImplTest {
     @DisplayName("notifyDepositSuccess - 包含所有必要字段")
     void testNotifyDepositSuccess_ContainsAllFields() {
         // Given
-        testEntity.setType(CoboTransactionType.DEPOSIT);
+        testEntity.setType(PrivyTransactionType.DEPOSIT);
         testEntity.setChangeType(1);
         testEntity.setTxHash("TX-HASH-COMPLETE");
         testEntity.setAmount(new BigDecimal("123.45"));
@@ -505,7 +505,7 @@ class CoboTransactionServiceImplTest {
         testEntity.setToAddress("RECEIVER-ADDR");
 
         // When
-        coboTransactionService.notifyDepositSuccess(testEntity);
+        privyTransactionService.notifyDepositSuccess(testEntity);
 
         // Then
         ArgumentCaptor<String> messageCaptor = ArgumentCaptor.forClass(String.class);
@@ -528,12 +528,12 @@ class CoboTransactionServiceImplTest {
     @DisplayName("notifyTransactionFailed - 包含失败原因和重试次数")
     void testNotifyTransactionFailed_ContainsRetryInfo() {
         // Given
-        testEntity.setType(CoboTransactionType.WITHDRAW);
+        testEntity.setType(PrivyTransactionType.WITHDRAW);
         testEntity.setFailReason("Network timeout");
         testEntity.setRetryCount(3);
 
         // When
-        coboTransactionService.notifyTransactionFailed(testEntity);
+        privyTransactionService.notifyTransactionFailed(testEntity);
 
         // Then
         ArgumentCaptor<String> messageCaptor = ArgumentCaptor.forClass(String.class);
@@ -558,7 +558,7 @@ class CoboTransactionServiceImplTest {
         Long expectedTimestamp = 1702800000000L;
 
         // When
-        coboTransactionService.updateLastDepositPollTime(expectedTimestamp);
+        privyTransactionService.updateLastDepositPollTime(expectedTimestamp);
 
         // Then
         verify(bladeRedis).set(RedisKey.COBO_DEPOSIT_POLL_TIME, "1702800000000");
@@ -572,7 +572,7 @@ class CoboTransactionServiceImplTest {
 
         // When & Then - 无效值会导致 NumberFormatException
         assertThrows(NumberFormatException.class, () -> {
-            coboTransactionService.getLastDepositPollTime();
+            privyTransactionService.getLastDepositPollTime();
         });
     }
 }

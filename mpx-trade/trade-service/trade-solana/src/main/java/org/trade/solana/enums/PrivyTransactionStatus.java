@@ -5,11 +5,11 @@ import lombok.AllArgsConstructor;
 import lombok.Getter;
 
 /**
- * Cobo 交易状态枚举
+ * Privy 交易状态枚举
  */
 @Getter
 @AllArgsConstructor
-public enum CoboTransactionStatus {
+public enum PrivyTransactionStatus {
     PENDING("PENDING", "处理中"),
     SUBMITTED("SUBMITTED", "已提交"),
     CONFIRMING("CONFIRMING", "确认中"),
@@ -21,8 +21,8 @@ public enum CoboTransactionStatus {
     private final String code;
     private final String name;
 
-    public static CoboTransactionStatus getByCode(String code) {
-        for (CoboTransactionStatus status : values()) {
+    public static PrivyTransactionStatus getByCode(String code) {
+        for (PrivyTransactionStatus status : values()) {
             if (status.getCode().equals(code)) {
                 return status;
             }

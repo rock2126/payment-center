@@ -29,8 +29,8 @@ import org.trade.solana.vo.AccountGroupSolanaVO;
 import org.trade.solana.vo.InitLbPoolVO;
 import org.trade.solana.vo.InitTradeAddressVO;
 import org.trade.solana.vo.LpRedeemExecuteVO;
-import org.trade.solana.vo.cobo.CoboWalletCreateRequest;
-import org.trade.solana.vo.cobo.CoboWalletCreateResponse;
+import org.trade.solana.vo.privy.PrivyWalletCreateRequest;
+import org.trade.solana.vo.privy.PrivyWalletCreateResponse;
 import org.trade.solana.vo.funds.CreateWalletResultVO;
 import org.trade.solana.vo.funds.CreateWalletVO;
 
@@ -57,7 +57,7 @@ public class SolanajClientImpl implements ISolanajClient {
 	@Autowired
 	private ICfWorkersApiService cfWorkersApiService;
 	@Autowired
-	private org.trade.solana.service.ICoboTransactionService coboTransactionService;
+	private org.trade.solana.service.IPrivyTransactionService privyTransactionService;
 
 	/**
 	 * 初始化用户资金账户
@@ -69,7 +69,7 @@ public class SolanajClientImpl implements ISolanajClient {
 	public R<String> initTradeAddress(@RequestHeader("Blade-Requested-With") String bladeRequestedWith, @RequestBody InitTradeAddressVO initTradeAddress) {
 		String tradeAccountAddress = solanajTradeService.initAccount(SolanajConnectUtil.connectCustom(initTradeAddress.getConnectSolanaNet()),
 			initTradeAddress.getProgramIdStr(), initTradeAddress.getMintAddressStr(), SolanajUtil.walletPrivateKey(), String.valueOf(initTradeAddress.getTradeAccountId()));
-		// 充值监听已迁移到 Cobo 托管钱包，由 backend 轮询处理
+		// 充值监听已迁移到 Privy 托管钱包，由 backend 轮询处理
 		return R.data(tradeAccountAddress);
 	}
 
@@ -170,7 +170,7 @@ public class SolanajClientImpl implements ISolanajClient {
 			log.info("Feign创建钱包: tradeAccountId={}, currency={}", tradeAccountId, currency);
 			
 			// 构建创建钱包请求
-			CoboWalletCreateRequest request = new CoboWalletCreateRequest();
+			PrivyWalletCreateRequest request = new PrivyWalletCreateRequest();
 			request.setTradeAccountId(tradeAccountId);
 			// backend 使用 userId 作为账户标识
 			request.setUserId(String.valueOf(tradeAccountId));
@@ -179,12 +179,12 @@ public class SolanajClientImpl implements ISolanajClient {
 			request.setToken(currency != null ? currency : "USDC");
 			
 			// 调用 backend API 创建钱包
-			CoboWalletCreateResponse response = cfWorkersApiService.createWallet(request);
+			PrivyWalletCreateResponse response = cfWorkersApiService.createWallet(request);
 			
 			if (response != null && response.getSuccess() && response.getAddress() != null) {
 				log.info("创建钱包成功: tradeAccountId={}, address={}", tradeAccountId, response.getAddress());
 				// 将新钱包地址加入缓存，便于充值轮询
-				coboTransactionService.addWalletToCache(response.getAddress());
+				privyTransactionService.addWalletToCache(response.getAddress());
 				return R.data(CreateWalletResultVO.success(response.getAddress()));
 			} else {
 				String error = response != null ? response.getError() : "Unknown error";

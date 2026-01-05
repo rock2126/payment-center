@@ -1,4 +1,4 @@
-package org.trade.solana.vo.cobo;
+package org.trade.solana.vo.privy;
 
 import com.alibaba.fastjson.annotation.JSONField;
 import lombok.Data;
@@ -10,7 +10,7 @@ import java.math.BigDecimal;
  * 交易状态查询响应
  */
 @Data
-public class CoboTransactionStatusResponse implements Serializable {
+public class PrivyTransactionStatusResponse implements Serializable {
 
     private static final long serialVersionUID = 1L;
 
@@ -43,7 +43,7 @@ public class CoboTransactionStatusResponse implements Serializable {
         private String requestId;
 
         /**
-         * Cobo 交易ID
+         * Privy 交易ID
          */
         @JSONField(name = "transaction_id")
         private String transactionId;

@@ -1,4 +1,4 @@
-package org.trade.solana.vo.cobo;
+package org.trade.solana.vo.privy;
 
 import lombok.Data;
 
@@ -21,7 +21,7 @@ import java.io.Serializable;
  * }
  */
 @Data
-public class CoboWalletCreateResponse implements Serializable {
+public class PrivyWalletCreateResponse implements Serializable {
 
     private static final long serialVersionUID = 1L;
 

@@ -2076,7 +2076,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
             // 🔥 写入 D1 数据库充值记录
             try {
               const { drizzle } = await import('drizzle-orm/d1');
-              const coboSchema = await import('../database/cobo-schema');
+              const coboSchema = await import('../database/privy-schema');
               const db = drizzle(env.D1_COBO_DATABASE!, { schema: coboSchema });
               
               const depositId = `DEP-${Date.now()}-${order.toAddress.slice(0, 8)}`;
@@ -2145,7 +2145,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
           // 🔥 写入 D1 数据库充值记录
           try {
             const { drizzle } = await import('drizzle-orm/d1');
-            const coboSchema = await import('../database/cobo-schema');
+            const coboSchema = await import('../database/privy-schema');
             const db = drizzle(env.D1_COBO_DATABASE!, { schema: coboSchema });
             
             const depositId = `DEP-${Date.now()}-${order.toAddress.slice(0, 8)}`;

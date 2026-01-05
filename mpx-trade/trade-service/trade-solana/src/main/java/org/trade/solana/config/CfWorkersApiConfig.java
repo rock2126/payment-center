@@ -9,7 +9,7 @@ import jakarta.annotation.PostConstruct;
 
 /**
  * Cloudflare Workers Backend API 配置类
- * 用于配置 Cobo 钱包相关的 backend 服务地址
+ * 用于配置 Privy 钱包相关的 backend 服务地址
  * 
  * 配置示例 (application.yml):
  * cobo:
@@ -64,9 +64,9 @@ public class CfWorkersApiConfig {
     @PostConstruct
     public void init() {
         if (baseUrl != null && !baseUrl.isEmpty()) {
-            log.info("Cobo Backend API configured: {}", baseUrl);
+            log.info("Privy Backend API configured: {}", baseUrl);
         } else {
-            log.warn("Cobo Backend API base URL not configured!");
+            log.warn("Privy Backend API base URL not configured!");
         }
         if (protocolVaultAddress != null && !protocolVaultAddress.isEmpty()) {
             log.info("Protocol Vault Address configured: {}", protocolVaultAddress);

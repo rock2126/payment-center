@@ -165,7 +165,7 @@ export const bridgeOrders = sqliteTable("bridge_orders", {
   lastError: text("last_error"),
   // 关联的 Cobo 充值/提现记录
   coboDepositId: text("cobo_deposit_id"),
-  coboTransactionId: text("cobo_transaction_id"),
+  privyTransactionId: text("privy_transaction_id"),
   coboWithdrawalId: text("cobo_withdrawal_id"),
   // 两跳桥接相关（TRON → ETH → SOL）
   isTwoHop: integer("is_two_hop", { mode: "boolean" }).default(false),

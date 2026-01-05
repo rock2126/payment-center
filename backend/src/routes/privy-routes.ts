@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { CoboApiHandler } from "../api/cobo.api";
+import { CoboApiHandler } from "../api/privy.api";
 import type { Env } from "../index";
 
 /**
@@ -222,7 +222,7 @@ export function createCoboRoutes() {
       if (d1) {
         try {
           const { drizzle } = await import('drizzle-orm/d1');
-          const coboSchema = await import('../database/cobo-schema');
+          const coboSchema = await import('../database/privy-schema');
           const db = drizzle(d1, { schema: coboSchema });
           
           const now = new Date();

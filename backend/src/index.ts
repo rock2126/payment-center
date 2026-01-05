@@ -28,7 +28,7 @@ import privyWebhooksRoutes from './routes/privy-webhooks';
 import walletSponsorRoutes from './routes/wallet-sponsor';
 import debridgeMonitorRoutes from './routes/debridge-monitor';
 import debridgeBridgeRoutes from './routes/debridge-bridge';
-import { createCoboRoutes } from './routes/cobo-routes';
+import { createCoboRoutes } from './routes/privy-routes';
 import { createWebSocketRoutes, WebSocketDO } from './websocket';
 import depositMonitorRoutes from './routes/deposit-monitor';
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';

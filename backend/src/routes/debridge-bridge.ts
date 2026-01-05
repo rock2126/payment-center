@@ -19,7 +19,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { drizzle } from 'drizzle-orm/d1';
 import { eq, and, desc, sql } from 'drizzle-orm';
-import * as schema from '../database/cobo-schema';
+import * as schema from '../database/privy-schema';
 import {
   getDeBridgeQuote,
   getDeBridgeCreateTx,

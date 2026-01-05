@@ -4,13 +4,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.trade.solana.entity.CoboTransactionEntity;
-import org.trade.solana.enums.CoboTransactionStatus;
-import org.trade.solana.enums.CoboTransactionType;
+import org.trade.solana.entity.PrivyTransactionEntity;
+import org.trade.solana.enums.PrivyTransactionStatus;
+import org.trade.solana.enums.PrivyTransactionType;
 import org.trade.solana.service.ICfWorkersApiService;
-import org.trade.solana.service.ICoboTransactionService;
-import org.trade.solana.vo.cobo.CoboDepositsResponse;
-import org.trade.solana.vo.cobo.CoboTransactionStatusResponse;
+import org.trade.solana.service.IPrivyTransactionService;
+import org.trade.solana.vo.privy.PrivyDepositsResponse;
+import org.trade.solana.vo.privy.PrivyTransactionStatusResponse;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -23,10 +23,10 @@ import java.util.List;
  */
 @Slf4j
 @Component
-public class CoboDepositPollingTask {
+public class PrivyDepositPollingTask {
 
     @Autowired
-    private ICoboTransactionService coboTransactionService;
+    private IPrivyTransactionService privyTransactionService;
 
     @Autowired
     private ICfWorkersApiService cfWorkersApiService;
@@ -40,7 +40,7 @@ public class CoboDepositPollingTask {
             log.info("🔄 开始轮询充值...");
 
             // 1. 获取活跃钱包地址
-            List<String> addresses = coboTransactionService.getActiveWalletAddresses();
+            List<String> addresses = privyTransactionService.getActiveWalletAddresses();
             if (addresses == null || addresses.isEmpty()) {
                 log.info("⚠️ 没有活跃钱包地址，跳过轮询");
                 return;
@@ -48,7 +48,7 @@ public class CoboDepositPollingTask {
             log.info("📍 获取到 {} 个活跃钱包地址", addresses.size());
 
             // 2. 获取上次轮询时间
-            Long lastPollTime = coboTransactionService.getLastDepositPollTime();
+            Long lastPollTime = privyTransactionService.getLastDepositPollTime();
             log.info("📅 lastPollTime={}, 即 {}", lastPollTime, new java.util.Date(lastPollTime));
 
             // 3. 分页获取待处理充值
@@ -57,7 +57,7 @@ public class CoboDepositPollingTask {
             
             do {
                 log.info("🔍 调用 getPendingDeposits, since={}, addresses.size={}", currentSince, addresses.size());
-                CoboDepositsResponse response = cfWorkersApiService.getPendingDeposits(addresses, currentSince, 100);
+                PrivyDepositsResponse response = cfWorkersApiService.getPendingDeposits(addresses, currentSince, 100);
                 log.info("📥 API 响应: success={}, deposits.size={}", 
                     response != null ? response.getSuccess() : "null",
                     response != null && response.getDeposits() != null ? response.getDeposits().size() : 0);
@@ -67,7 +67,7 @@ public class CoboDepositPollingTask {
                 }
 
                 // 4. 处理每笔充值
-                for (CoboDepositsResponse.DepositRecord deposit : response.getDeposits()) {
+                for (PrivyDepositsResponse.DepositRecord deposit : response.getDeposits()) {
                     // 🔥 只有真正处理的充值才计入 totalProcessed
                     if (processDeposit(deposit)) {
                         totalProcessed++;
@@ -89,7 +89,7 @@ public class CoboDepositPollingTask {
 
             // 5. 更新轮询时间
             if (totalProcessed > 0) {
-                coboTransactionService.updateLastDepositPollTime(System.currentTimeMillis());
+                privyTransactionService.updateLastDepositPollTime(System.currentTimeMillis());
                 log.info("充值轮询完成，处理了 {} 笔", totalProcessed);
             } else {
                 log.debug("没有待处理的充值");
@@ -103,25 +103,25 @@ public class CoboDepositPollingTask {
      * 处理单笔充值
      * @return true 如果充值被成功处理，false 如果跳过（已处理/异常）
      */
-    private boolean processDeposit(CoboDepositsResponse.DepositRecord deposit) {
+    private boolean processDeposit(PrivyDepositsResponse.DepositRecord deposit) {
         try {
             // 🔥 使用 Backend 返回的 id（如 DEP-xxx）作为唯一标识进行去重
-            // 如果 coboTransactionId 为 null，则使用 id 字段
-            String uniqueId = deposit.getCoboTransactionId() != null 
-                ? deposit.getCoboTransactionId() 
+            // 如果 privyTransactionId 为 null，则使用 id 字段
+            String uniqueId = deposit.getPrivyTransactionId() != null 
+                ? deposit.getPrivyTransactionId() 
                 : deposit.getId();
             
             // 检查是否已处理
-            if (uniqueId != null && coboTransactionService.isDepositProcessed(uniqueId)) {
+            if (uniqueId != null && privyTransactionService.isDepositProcessed(uniqueId)) {
                 log.debug("充值已处理，跳过: {}", uniqueId);
                 return false;  // 🔥 已处理，返回 false
             }
 
             // 创建本地记录
-            CoboTransactionEntity entity = new CoboTransactionEntity();
-            // 🔥 存储唯一标识（优先使用 coboTransactionId，否则使用 id）
-            entity.setCoboTransactionId(uniqueId);
-            entity.setType(CoboTransactionType.DEPOSIT);
+            PrivyTransactionEntity entity = new PrivyTransactionEntity();
+            // 🔥 存储唯一标识（优先使用 privyTransactionId，否则使用 id）
+            entity.setPrivyTransactionId(uniqueId);
+            entity.setType(PrivyTransactionType.DEPOSIT);
             entity.setChangeType(1);
             entity.setToAddress(deposit.getAddress());
             entity.setFromAddress(deposit.getFromAddress());
@@ -132,14 +132,14 @@ public class CoboDepositPollingTask {
             entity.setTxHash(deposit.getTxHash());
             entity.setFee(deposit.getFee());           // Gas 费用
             entity.setSlot(deposit.getSlot());         // 区块高度
-            entity.setStatus(CoboTransactionStatus.SUCCESS);
+            entity.setStatus(PrivyTransactionStatus.SUCCESS);
             entity.setConfirmedAt(System.currentTimeMillis());
 
             // 保存记录
-            if (coboTransactionService.saveDeposit(entity)) {
+            if (privyTransactionService.saveDeposit(entity)) {
                 // 发送充值成功通知（包含 tradeAccountId）
                 String tradeAccountId = deposit.getTradeAccountId();
-                coboTransactionService.notifyDepositSuccess(entity, tradeAccountId);
+                privyTransactionService.notifyDepositSuccess(entity, tradeAccountId);
                 log.info("充值处理成功: depositId={}, amount={} (smallest unit), tradeAccountId={}", 
                     uniqueId, amountInSmallestUnit, tradeAccountId);
                 return true;  // 🔥 成功处理，返回 true
@@ -147,7 +147,7 @@ public class CoboDepositPollingTask {
             return false;  // 🔥 保存失败，返回 false
         } catch (Exception e) {
             log.error("处理充值异常: depositId={}, error={}", 
-                deposit.getId() != null ? deposit.getId() : deposit.getCoboTransactionId(), 
+                deposit.getId() != null ? deposit.getId() : deposit.getPrivyTransactionId(), 
                 e.getMessage());
             return false;  // 🔥 异常，返回 false
         }
@@ -204,13 +204,13 @@ public class CoboDepositPollingTask {
             log.debug("开始轮询交易状态...");
 
             // 获取待确认的交易
-            List<CoboTransactionEntity> pendingTxs = coboTransactionService.getPendingTransactions();
+            List<PrivyTransactionEntity> pendingTxs = privyTransactionService.getPendingTransactions();
             if (pendingTxs == null || pendingTxs.isEmpty()) {
                 log.debug("没有待确认的交易");
                 return;
             }
 
-            for (CoboTransactionEntity tx : pendingTxs) {
+            for (PrivyTransactionEntity tx : pendingTxs) {
                 pollSingleTransaction(tx);
             }
 
@@ -223,13 +223,13 @@ public class CoboDepositPollingTask {
     /**
      * 轮询单笔交易状态
      */
-    private void pollSingleTransaction(CoboTransactionEntity tx) {
+    private void pollSingleTransaction(PrivyTransactionEntity tx) {
         try {
-            if (tx.getCoboTransactionId() == null) {
+            if (tx.getPrivyTransactionId() == null) {
                 return;
             }
 
-            CoboTransactionStatusResponse response = cfWorkersApiService.getTransactionStatus(tx.getCoboTransactionId());
+            PrivyTransactionStatusResponse response = cfWorkersApiService.getTransactionStatus(tx.getPrivyTransactionId());
             if (response == null || !response.getSuccess()) {
                 return;
             }
@@ -237,29 +237,29 @@ public class CoboDepositPollingTask {
             String status = response.getStatus();
             if ("SUCCESS".equalsIgnoreCase(status) || "COMPLETED".equalsIgnoreCase(status)) {
                 // 交易成功
-                tx.setStatus(CoboTransactionStatus.SUCCESS);
+                tx.setStatus(PrivyTransactionStatus.SUCCESS);
                 tx.setTxHash(response.getTxHash());
                 tx.setFee(response.getFee());
                 tx.setConfirmations(response.getConfirmations());
                 tx.setConfirmedAt(System.currentTimeMillis());
                 tx.setUpdatedAt(System.currentTimeMillis());
-                coboTransactionService.updateById(tx);
-                coboTransactionService.notifyTransactionSuccess(tx);
+                privyTransactionService.updateById(tx);
+                privyTransactionService.notifyTransactionSuccess(tx);
                 log.info("交易确认成功: requestId={}, txHash={}", tx.getRequestId(), tx.getTxHash());
             } else if ("FAILED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
                 // 交易失败
-                tx.setStatus(CoboTransactionStatus.FAILED);
+                tx.setStatus(PrivyTransactionStatus.FAILED);
                 tx.setFailReason(response.getFailReason());
                 tx.setUpdatedAt(System.currentTimeMillis());
-                coboTransactionService.updateById(tx);
-                coboTransactionService.notifyTransactionFailed(tx);
+                privyTransactionService.updateById(tx);
+                privyTransactionService.notifyTransactionFailed(tx);
                 log.warn("交易失败: requestId={}, reason={}", tx.getRequestId(), tx.getFailReason());
             } else if ("CONFIRMING".equalsIgnoreCase(status)) {
                 // 确认中，更新确认数
-                tx.setStatus(CoboTransactionStatus.CONFIRMING);
+                tx.setStatus(PrivyTransactionStatus.CONFIRMING);
                 tx.setConfirmations(response.getConfirmations());
                 tx.setUpdatedAt(System.currentTimeMillis());
-                coboTransactionService.updateById(tx);
+                privyTransactionService.updateById(tx);
             }
             // 其他状态保持不变
         } catch (Exception e) {
@@ -275,16 +275,16 @@ public class CoboDepositPollingTask {
         try {
             log.debug("开始重试失败交易...");
 
-            List<CoboTransactionEntity> retryTxs = coboTransactionService.getRetryTransactions();
+            List<PrivyTransactionEntity> retryTxs = privyTransactionService.getRetryTransactions();
             if (retryTxs == null || retryTxs.isEmpty()) {
                 log.debug("没有需要重试的交易");
                 return;
             }
 
             int successCount = 0;
-            for (CoboTransactionEntity tx : retryTxs) {
+            for (PrivyTransactionEntity tx : retryTxs) {
                 try {
-                    coboTransactionService.retryTransaction(tx);
+                    privyTransactionService.retryTransaction(tx);
                     successCount++;
                 } catch (Exception e) {
                     log.error("重试单笔交易失败: requestId={}, error={}", tx.getRequestId(), e.getMessage());

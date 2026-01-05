@@ -10,17 +10,17 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.trade.solana.constant.TradeMqConstant;
-import org.trade.solana.entity.CoboTransactionEntity;
-import org.trade.solana.enums.CoboTransactionStatus;
-import org.trade.solana.enums.CoboTransactionType;
-import org.trade.solana.mapper.CoboTransactionMapper;
-import org.trade.solana.service.ICoboTransactionService;
+import org.trade.solana.entity.PrivyTransactionEntity;
+import org.trade.solana.enums.PrivyTransactionStatus;
+import org.trade.solana.enums.PrivyTransactionType;
+import org.trade.solana.mapper.PrivyTransactionMapper;
+import org.trade.solana.service.IPrivyTransactionService;
 import org.trade.solana.service.ICfWorkersApiService;
-import org.trade.solana.vo.cobo.CoboAddressesResponse;
-import org.trade.solana.vo.cobo.CoboTransferRequest;
-import org.trade.solana.vo.cobo.CoboTransferResponse;
-import org.trade.solana.vo.cobo.CoboWithdrawRequest;
-import org.trade.solana.vo.cobo.CoboWithdrawResponse;
+import org.trade.solana.vo.privy.PrivyAddressesResponse;
+import org.trade.solana.vo.privy.PrivyTransferRequest;
+import org.trade.solana.vo.privy.PrivyTransferResponse;
+import org.trade.solana.vo.privy.PrivyWithdrawRequest;
+import org.trade.solana.vo.privy.PrivyWithdrawResponse;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
@@ -30,12 +30,12 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Cobo 交易记录服务实现类
+ * Privy 交易记录服务实现类
  */
 @Slf4j
 @Service
-public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMapper, CoboTransactionEntity>
-    implements ICoboTransactionService {
+public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMapper, PrivyTransactionEntity>
+    implements IPrivyTransactionService {
 
     private static final int MAX_RETRY_COUNT = 3;
 
@@ -63,7 +63,7 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
 
         // 从 backend API 获取所有钱包地址
         try {
-            CoboAddressesResponse response = cfWorkersApiService.getAllAddresses();
+            PrivyAddressesResponse response = cfWorkersApiService.getAllAddresses();
             if (response != null && response.getSuccess() && response.getAddresses() != null) {
                 List<String> addresses = response.getAddresses();
                 if (!addresses.isEmpty()) {
@@ -132,18 +132,18 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     }
 
     @Override
-    public boolean isDepositProcessed(String coboTransactionId) {
+    public boolean isDepositProcessed(String privyTransactionId) {
         // 🔥 如果 ID 为空，无法判断是否已处理，直接返回 false
-        if (coboTransactionId == null || coboTransactionId.isEmpty()) {
+        if (privyTransactionId == null || privyTransactionId.isEmpty()) {
             return false;
         }
-        QueryWrapper<CoboTransactionEntity> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq("cobo_transaction_id", coboTransactionId);
+        QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
+        queryWrapper.eq("privy_transaction_id", privyTransactionId);
         return this.count(queryWrapper) > 0;
     }
 
     @Override
-    public boolean saveDeposit(CoboTransactionEntity entity) {
+    public boolean saveDeposit(PrivyTransactionEntity entity) {
         if (entity.getCreatedAt() == null) {
             entity.setCreatedAt(System.currentTimeMillis());
         }
@@ -153,7 +153,7 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     }
 
     @Override
-    public void notifyDepositSuccess(CoboTransactionEntity entity, String tradeAccountId) {
+    public void notifyDepositSuccess(PrivyTransactionEntity entity, String tradeAccountId) {
         try {
             // 充值回调格式（发到 queue.funds.deposit.callback）
             Map<String, Object> message = new HashMap<>();
@@ -178,20 +178,20 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     // ==================== 交易状态相关 ====================
 
     @Override
-    public List<CoboTransactionEntity> getPendingTransactions() {
-        QueryWrapper<CoboTransactionEntity> queryWrapper = new QueryWrapper<>();
+    public List<PrivyTransactionEntity> getPendingTransactions() {
+        QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
         queryWrapper.in("status", Arrays.asList(
-            CoboTransactionStatus.PENDING.getCode(),
-            CoboTransactionStatus.SUBMITTED.getCode(),
-            CoboTransactionStatus.CONFIRMING.getCode()
+            PrivyTransactionStatus.PENDING.getCode(),
+            PrivyTransactionStatus.SUBMITTED.getCode(),
+            PrivyTransactionStatus.CONFIRMING.getCode()
         ));
-        queryWrapper.ne("type", CoboTransactionType.DEPOSIT.getCode()); // 充值单独处理
+        queryWrapper.ne("type", PrivyTransactionType.DEPOSIT.getCode()); // 充值单独处理
         queryWrapper.orderByAsc("created_at");
         return this.list(queryWrapper);
     }
 
     @Override
-    public void notifyTransactionSuccess(CoboTransactionEntity entity) {
+    public void notifyTransactionSuccess(PrivyTransactionEntity entity) {
         try {
             Map<String, Object> message = new HashMap<>();
             // 使用文档要求的参数格式（syncSolanaId 与请求配对）
@@ -218,7 +218,7 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     }
 
     @Override
-    public void notifyTransactionFailed(CoboTransactionEntity entity) {
+    public void notifyTransactionFailed(PrivyTransactionEntity entity) {
         try {
             Map<String, Object> message = new HashMap<>();
             // 使用文档要求的参数格式（syncSolanaId 与请求配对）
@@ -248,42 +248,42 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     // ==================== 重试相关 ====================
 
     @Override
-    public List<CoboTransactionEntity> getRetryTransactions() {
-        QueryWrapper<CoboTransactionEntity> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq("status", CoboTransactionStatus.RETRY.getCode());
+    public List<PrivyTransactionEntity> getRetryTransactions() {
+        QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
+        queryWrapper.eq("status", PrivyTransactionStatus.RETRY.getCode());
         queryWrapper.lt("retry_count", MAX_RETRY_COUNT);
         queryWrapper.orderByAsc("created_at");
         return this.list(queryWrapper);
     }
 
     @Override
-    public boolean retryTransaction(CoboTransactionEntity entity) {
+    public boolean retryTransaction(PrivyTransactionEntity entity) {
         try {
             entity.setRetryCount(entity.getRetryCount() + 1);
 
-            if (entity.getType() == CoboTransactionType.WITHDRAW) {
+            if (entity.getType() == PrivyTransactionType.WITHDRAW) {
                 // 重试提现
-                CoboWithdrawRequest request = new CoboWithdrawRequest();
+                PrivyWithdrawRequest request = new PrivyWithdrawRequest();
                 request.setTradeAccountId(entity.getTradeAccountId());
                 request.setFromAddress(entity.getFromAddress());
                 request.setToAddress(entity.getToAddress());
                 request.setAmount(entity.getAmount());
                 request.setRequestId(entity.getRequestId());
 
-                CoboWithdrawResponse response = cfWorkersApiService.withdraw(request);
+                PrivyWithdrawResponse response = cfWorkersApiService.withdraw(request);
                 if (response != null && response.getSuccess()) {
-                    entity.setStatus(CoboTransactionStatus.PENDING);
-                    entity.setCoboTransactionId(response.getCoboTransactionId());
+                    entity.setStatus(PrivyTransactionStatus.PENDING);
+                    entity.setPrivyTransactionId(response.getPrivyTransactionId());
                 } else {
                     if (entity.getRetryCount() >= MAX_RETRY_COUNT) {
-                        entity.setStatus(CoboTransactionStatus.FAILED);
+                        entity.setStatus(PrivyTransactionStatus.FAILED);
                         entity.setFailReason("Max retry count exceeded");
                     }
                 }
-            } else if (entity.getType() == CoboTransactionType.TRANSFER_CONSUME 
-                    || entity.getType() == CoboTransactionType.TRANSFER_REFUND) {
+            } else if (entity.getType() == PrivyTransactionType.TRANSFER_CONSUME 
+                    || entity.getType() == PrivyTransactionType.TRANSFER_REFUND) {
                 // 重试转账
-                CoboTransferRequest request = new CoboTransferRequest();
+                PrivyTransferRequest request = new PrivyTransferRequest();
                 request.setTradeAccountId(entity.getTradeAccountId());
                 request.setFromAddress(entity.getFromAddress());
                 request.setToAddress(entity.getToAddress());
@@ -291,13 +291,13 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
                 request.setChangeType(entity.getChangeType());
                 request.setRequestId(entity.getRequestId());
 
-                CoboTransferResponse response = cfWorkersApiService.transfer(request);
+                PrivyTransferResponse response = cfWorkersApiService.transfer(request);
                 if (response != null && response.getSuccess()) {
-                    entity.setStatus(CoboTransactionStatus.PENDING);
-                    entity.setCoboTransactionId(response.getCoboTransactionId());
+                    entity.setStatus(PrivyTransactionStatus.PENDING);
+                    entity.setPrivyTransactionId(response.getPrivyTransactionId());
                 } else {
                     if (entity.getRetryCount() >= MAX_RETRY_COUNT) {
-                        entity.setStatus(CoboTransactionStatus.FAILED);
+                        entity.setStatus(PrivyTransactionStatus.FAILED);
                         entity.setFailReason("Max retry count exceeded");
                     }
                 }
@@ -314,33 +314,33 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     // ==================== 业务操作 ====================
 
     @Override
-    public CoboTransactionEntity getByRequestId(String requestId) {
-        QueryWrapper<CoboTransactionEntity> queryWrapper = new QueryWrapper<>();
+    public PrivyTransactionEntity getByRequestId(String requestId) {
+        QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq("request_id", requestId);
         return this.getOne(queryWrapper);
     }
 
     @Override
-    public CoboTransactionEntity getByCoboTransactionId(String coboTransactionId) {
-        QueryWrapper<CoboTransactionEntity> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq("cobo_transaction_id", coboTransactionId);
+    public PrivyTransactionEntity getByCoboTransactionId(String privyTransactionId) {
+        QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
+        queryWrapper.eq("privy_transaction_id", privyTransactionId);
         return this.getOne(queryWrapper);
     }
 
     @Override
-    public CoboTransactionEntity createWithdrawTransaction(Long syncSolanaId, Long tradeAccountId, String fromAddress,
+    public PrivyTransactionEntity createWithdrawTransaction(Long syncSolanaId, Long tradeAccountId, String fromAddress,
             String toAddress, BigDecimal amount, String requestId, String memo) {
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setSyncSolanaId(syncSolanaId);
         entity.setTradeAccountId(tradeAccountId);
-        entity.setType(CoboTransactionType.WITHDRAW);
+        entity.setType(PrivyTransactionType.WITHDRAW);
         entity.setChangeType(2);
         entity.setFromAddress(fromAddress);
         entity.setToAddress(toAddress);
         entity.setAmount(amount);
         entity.setToken("USDC");
-        entity.setStatus(CoboTransactionStatus.PENDING);
+        entity.setStatus(PrivyTransactionStatus.PENDING);
         entity.setRequestId(requestId != null ? requestId : UUID.randomUUID().toString());
         entity.setMemo(memo);
         entity.setRetryCount(0);
@@ -352,19 +352,19 @@ public class CoboTransactionServiceImpl extends ServiceImpl<CoboTransactionMappe
     }
 
     @Override
-    public CoboTransactionEntity createTransferTransaction(Long syncSolanaId, Long tradeAccountId, String fromAddress,
+    public PrivyTransactionEntity createTransferTransaction(Long syncSolanaId, Long tradeAccountId, String fromAddress,
             String toAddress, BigDecimal amount, Integer changeType, String requestId, String memo) {
         
-        CoboTransactionEntity entity = new CoboTransactionEntity();
+        PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setSyncSolanaId(syncSolanaId);
         entity.setTradeAccountId(tradeAccountId);
-        entity.setType(changeType == 3 ? CoboTransactionType.TRANSFER_CONSUME : CoboTransactionType.TRANSFER_REFUND);
+        entity.setType(changeType == 3 ? PrivyTransactionType.TRANSFER_CONSUME : PrivyTransactionType.TRANSFER_REFUND);
         entity.setChangeType(changeType);
         entity.setFromAddress(fromAddress);
         entity.setToAddress(toAddress);
         entity.setAmount(amount);
         entity.setToken("USDC");
-        entity.setStatus(CoboTransactionStatus.PENDING);
+        entity.setStatus(PrivyTransactionStatus.PENDING);
         entity.setRequestId(requestId != null ? requestId : UUID.randomUUID().toString());
         entity.setMemo(memo);
         entity.setRetryCount(0);

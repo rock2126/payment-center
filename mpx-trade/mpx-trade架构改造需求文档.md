@@ -119,7 +119,7 @@ Cobo 钱包相关的 API 和功能已在 **backend** 项目中实现，mpx-trade
 | `CoboDepositPollingTask` | 充值轮询任务 | 每 30 秒轮询 backend 获取新充值 |
 | `FundsChangeQueueHandler` | 资金变更 MQ 处理器 | 处理 changeType: 2/3/4 |
 | `CoboTransactionEntity` | 交易实体 | 存储 Cobo 交易记录 |
-| `trade_cobo_transaction` | 数据库表 | MySQL 表存储交易记录 |
+| `trade_privy_transaction` | 数据库表 | MySQL 表存储交易记录 |
 
 ### 4.3 MQ 消息配置
 
@@ -290,4 +290,3 @@ mpx-trade 定时轮询 backend /api/v1/transactions/{requestId} → 状态变更
 
 - [Mullet 资金变更接口文档](Mullet资金变更接口文档.md)
 - [backend Cobo 集成设计文档](../backend/docs/COBO_INTEGRATION_DESIGN.md)
-- [上链操作文档](上链操作.md)（旧架构参考
