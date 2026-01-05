@@ -53,7 +53,7 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
     @Override
     public List<String> getActiveWalletAddresses() {
         // 优先从 Redis 缓存获取
-        Object cached = bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS);
+        Object cached = bladeRedis.get(RedisKey.PRIVY_ACTIVE_WALLETS);
         if (cached != null) {
             List<String> addresses = JSON.parseArray(cached.toString(), String.class);
             if (addresses != null && !addresses.isEmpty()) {
@@ -68,7 +68,7 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
                 List<String> addresses = response.getAddresses();
                 if (!addresses.isEmpty()) {
                     // 缓存 5 分钟
-                    bladeRedis.setEx(RedisKey.COBO_ACTIVE_WALLETS, JSON.toJSONString(addresses), 300L);
+                    bladeRedis.setEx(RedisKey.PRIVY_ACTIVE_WALLETS, JSON.toJSONString(addresses), 300L);
                     return addresses;
                 }
             }
@@ -79,7 +79,7 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
         // 回退：从本地数据库查询有交易记录的地址
         List<String> addresses = this.baseMapper.selectDistinctToAddresses();
         if (addresses != null && !addresses.isEmpty()) {
-            bladeRedis.setEx(RedisKey.COBO_ACTIVE_WALLETS, JSON.toJSONString(addresses), 300L);
+            bladeRedis.setEx(RedisKey.PRIVY_ACTIVE_WALLETS, JSON.toJSONString(addresses), 300L);
             return addresses;
         }
 
@@ -93,7 +93,7 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
         }
         try {
             // 获取当前缓存的地址列表
-            Object cached = bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS);
+            Object cached = bladeRedis.get(RedisKey.PRIVY_ACTIVE_WALLETS);
             List<String> addresses;
             if (cached != null) {
                 addresses = JSON.parseArray(cached.toString(), String.class);
@@ -108,7 +108,7 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
             if (!addresses.contains(walletAddress)) {
                 addresses.add(walletAddress);
                 // 更新缓存，5 分钟过期
-                bladeRedis.setEx(RedisKey.COBO_ACTIVE_WALLETS, JSON.toJSONString(addresses), 300L);
+                bladeRedis.setEx(RedisKey.PRIVY_ACTIVE_WALLETS, JSON.toJSONString(addresses), 300L);
                 log.info("新钱包地址已加入缓存: {}", walletAddress);
             }
         } catch (Exception e) {
@@ -118,7 +118,7 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
 
     @Override
     public Long getLastDepositPollTime() {
-        Object time = bladeRedis.get(RedisKey.COBO_DEPOSIT_POLL_TIME);
+        Object time = bladeRedis.get(RedisKey.PRIVY_DEPOSIT_POLL_TIME);
         if (time != null) {
             return Long.parseLong(time.toString());
         }
@@ -128,7 +128,7 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
 
     @Override
     public void updateLastDepositPollTime(Long timestamp) {
-        bladeRedis.set(RedisKey.COBO_DEPOSIT_POLL_TIME, timestamp.toString());
+        bladeRedis.set(RedisKey.PRIVY_DEPOSIT_POLL_TIME, timestamp.toString());
     }
 
     @Override

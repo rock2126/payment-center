@@ -35,46 +35,77 @@ public class SyncSolanaInfoCron {
 
 	/**
 	 * SyncSolana 同步信息异常重试 定时监听
+	 * 使用统一的 syncToSolana 方法处理所有类型
 	 */
 	@Scheduled(cron = "0/20 * * * * ?")	// 从0秒开始，每隔20秒运行一次
 	public void syncSolanaAbnormalRetry(){
-		// 查询没有确认的交易
+		// 查询异常重试状态的记录
 		QueryWrapper<SyncSolanaEntity> queryWrapper = new QueryWrapper<>();
 		queryWrapper.eq("status", SyncSolanaStatus.ABNORMAL_RETRY.getCode());
 		queryWrapper.orderByAsc("id");
 		List<SyncSolanaEntity> retryList = syncSolanaService.list(queryWrapper);
 
-		Set<Long> abnormalSet = new HashSet<>(); // 异常用户ID
+		Set<Long> abnormalSet = new HashSet<>(); // 异常用户ID（已处理过的）
 		int retrySize = retryList.size();
 		int successSize = 0, failSize = 0;
 		for (SyncSolanaEntity syncSolana : retryList) {
 			if (!abnormalSet.contains(syncSolana.getTradeAccountId())) {
 				try {
-					Boolean syncBool = true;
-					if (syncSolana.getType() == SyncSolanaType.TRADE_RECORD) {
-						syncBool = syncSolanaService.tradeRecordSolana(syncSolana, true);
-					} else if (syncSolana.getType() == SyncSolanaType.ADD_SUB_MARGIN) {
-						syncBool = syncSolanaService.addSubMarginSolana(syncSolana, true);
-					} else if (syncSolana.getType() == SyncSolanaType.WITHDRAW) {
-						syncBool = syncSolanaService.withdrawSolana(syncSolana, true);
-					} else if (syncSolana.getType() == SyncSolanaType.FOLLOW_POOL_INIT) {
-						syncBool = syncSolanaService.followPoolCreate(syncSolana, true);
-					} else if (syncSolana.getType() == SyncSolanaType.FOLLOW_POOL_DIVVY) {
-						syncBool = syncSolanaService.followPoolDivvy(syncSolana, true);
-					} else if (syncSolana.getType() == SyncSolanaType.FOLLOW_PURCHASE_SHARES) {
-						syncBool = syncSolanaService.followPurchaseShares(syncSolana, true);
-					} else if (syncSolana.getType() == SyncSolanaType.FOLLOW_REDEEM_SHARES) {
-						syncBool = syncSolanaService.followRedeemShares(syncSolana, true);
+					// 使用统一的 syncToSolana 方法处理所有类型
+					Boolean syncBool = syncSolanaService.syncToSolana(syncSolana, true);
+					if (syncBool) {
+						successSize++;
+					} else {
+						failSize++;
+						abnormalSet.add(syncSolana.getTradeAccountId());
 					}
-					if (syncBool) successSize ++;
-					else failSize ++;
 				} catch (Exception e) {
-					failSize ++;
-					log.error("{} 同步信息异常", syncSolana.getId(), e);
+					failSize++;
+					abnormalSet.add(syncSolana.getTradeAccountId());
+					log.error("{} 同步信息异常重试失败", syncSolana.getId(), e);
 				}
-			} else failSize ++;
+			} else {
+				failSize++;
+			}
 		}
 		if (retrySize > 0) log.info("本次同步信息异常重试总数：{}, 成功：{}, 失败：{}", retrySize, successSize, failSize);
+	}
+
+	/**
+	 * 失败记录自动重置 定时任务
+	 * 将 SOLANA_FAIL 状态的记录在一定时间后重置为 ABNORMAL_RETRY
+	 * 以便重新尝试上链
+	 */
+	@Scheduled(cron = "0 0/5 * * * ?")	// 每5分钟执行一次
+	public void resetFailedRecords() {
+		// 查询失败状态且超过5分钟的记录
+		QueryWrapper<SyncSolanaEntity> queryWrapper = new QueryWrapper<>();
+		queryWrapper.eq("status", SyncSolanaStatus.SOLANA_FAIL.getCode());
+		// 只重置更新时间超过5分钟的记录
+		queryWrapper.apply("update_time < DATE_SUB(NOW(), INTERVAL 5 MINUTE)");
+		// 限制重试次数（可选：通过error字段判断重试次数）
+		queryWrapper.orderByAsc("id");
+		List<SyncSolanaEntity> failedList = syncSolanaService.list(queryWrapper);
+
+		int resetCount = 0;
+		for (SyncSolanaEntity syncSolana : failedList) {
+			try {
+				// 重置为异常重试状态
+				SyncSolanaEntity updateEntity = new SyncSolanaEntity();
+				updateEntity.setId(syncSolana.getId());
+				updateEntity.setStatus(SyncSolanaStatus.ABNORMAL_RETRY);
+				// 清空之前的签名，重新发送
+				updateEntity.setSignature(null);
+				boolean updated = syncSolanaService.updateById(updateEntity);
+				if (updated) {
+					resetCount++;
+					log.info("重置失败记录 ID: {}, tradeAccountId: {}", syncSolana.getId(), syncSolana.getTradeAccountId());
+				}
+			} catch (Exception e) {
+				log.error("重置失败记录异常 ID: {}", syncSolana.getId(), e);
+			}
+		}
+		if (resetCount > 0) log.info("本次重置失败记录数量：{}", resetCount);
 	}
 
 	/**

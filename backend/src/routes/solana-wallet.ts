@@ -1068,4 +1068,159 @@ app.post('/transfer', async (c) => {
   }
 });
 
+/**
+ * POST /api/solana-wallet/memo
+ * 发送 Memo 上链交易
+ * 
+ * Java 侧（mpx-trade）调用此接口将业务数据作为 Memo 上链
+ * 使用 Solana Memo Program: MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr
+ * 
+ * 流程：
+ * 1. 通过 tradeAccountId 查找对应的 Privy 钱包
+ * 2. 构造 Memo 指令（数据作为指令 data）
+ * 3. Privy 签名并发送交易（支持 Gas 赞助）
+ * 
+ * Request body:
+ *   - tradeAccountId: number (用于查找 Privy 钱包)
+ *   - memo: string (要上链的业务数据 JSON)
+ *   - type?: string (业务类型，用于日志标识)
+ *   - correlation?: string (关联信息，用于追踪)
+ * 
+ * Response:
+ *   - 200: { success: true, signature: string, walletAddress: string }
+ *   - 404: Wallet not found
+ *   - 500: Transaction failed
+ */
+app.post('/memo', async (c) => {
+  try {
+    const privyNode = getPrivyNodeClient(c.env);
+
+    // Parse request body
+    const body = await c.req.json();
+    const { tradeAccountId, memo, type, correlation } = body;
+
+    if (!tradeAccountId || !memo) {
+      return c.json({
+        success: false,
+        error: 'Missing required fields: tradeAccountId, memo'
+      }, 400);
+    }
+
+    console.log('[Solana Memo] Starting memo upload:', {
+      tradeAccountId,
+      type: type || 'unknown',
+      memoLength: memo.length,
+    });
+
+    // Get wallet ID from KV by tradeAccountId
+    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+    if (!walletId) {
+      console.error('[Solana Memo] Wallet not found for tradeAccountId:', tradeAccountId);
+      return c.json({
+        success: false,
+        error: `Server wallet not found for tradeAccountId: ${tradeAccountId}`
+      }, 404);
+    }
+
+    const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+    if (!walletAddress) {
+      console.error('[Solana Memo] Wallet address not found for walletId:', walletId);
+      return c.json({
+        success: false,
+        error: 'Wallet address not found'
+      }, 404);
+    }
+
+    console.log('[Solana Memo] Found wallet:', walletAddress, 'ID:', walletId);
+
+    // Import Solana dependencies
+    const { 
+      PublicKey, 
+      VersionedTransaction, 
+      TransactionMessage,
+      TransactionInstruction,
+    } = await import('@solana/web3.js');
+
+    // Solana Memo Program ID
+    const MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
+    const walletPubkey = new PublicKey(walletAddress);
+
+    // Build Memo instruction
+    // Memo program accepts UTF-8 encoded data as instruction data
+    const memoInstruction = new TransactionInstruction({
+      keys: [
+        {
+          pubkey: walletPubkey,
+          isSigner: true,
+          isWritable: false,
+        }
+      ],
+      programId: MEMO_PROGRAM_ID,
+      data: Buffer.from(memo, 'utf-8'),
+    });
+
+    console.log('[Solana Memo] Memo instruction created, data length:', memoInstruction.data.length);
+
+    // Check memo size (Solana memo has 566 byte limit)
+    if (memoInstruction.data.length > 566) {
+      console.error('[Solana Memo] Memo too large:', memoInstruction.data.length, 'bytes');
+      return c.json({
+        success: false,
+        error: `Memo too large: ${memoInstruction.data.length} bytes (max 566 bytes)`
+      }, 400);
+    }
+
+    // Get recent blockhash - use dummy value, Privy will fill it
+    const recentBlockhash = '11111111111111111111111111111111';
+
+    // Build transaction message
+    const message = new TransactionMessage({
+      payerKey: walletPubkey,
+      instructions: [memoInstruction],
+      recentBlockhash,
+    });
+
+    const transaction = new VersionedTransaction(message.compileToV0Message());
+
+    console.log('[Solana Memo] Transaction built, sending via Privy...');
+
+    // Get authorization context for server-owned wallet
+    const authContext = {
+      authorization_private_keys: [
+        c.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
+          ? c.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
+          : c.env.SESSION_SIGNER_PRIVATE_KEY || '',
+      ],
+    };
+
+    // Send transaction via Privy with gas sponsorship
+    const result = await privyNode.wallets().solana().signAndSendTransaction(
+      walletId,
+      {
+        caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', // Solana Mainnet
+        transaction: Buffer.from(transaction.serialize()).toString('base64'),
+        authorization_context: authContext,
+        sponsor: true, // 🔥 Enable gas sponsorship
+      }
+    );
+
+    console.log('[Solana Memo] ✅ Memo transaction sent:', result.hash);
+
+    return c.json({
+      success: true,
+      signature: result.hash,
+      walletAddress: walletAddress,
+      explorerUrl: `https://solscan.io/tx/${result.hash}`,
+    });
+
+  } catch (error: any) {
+    console.error('[Solana Memo] ❌ Error:', error);
+    return c.json({
+      success: false,
+      error: 'Memo transaction failed',
+      message: error.message || 'Unknown error',
+    }, 500);
+  }
+});
+
 export default app;

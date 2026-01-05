@@ -58,6 +58,39 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
         return baseUrl + path;
     }
 
+    // ==================== Solana Memo 上链 ====================
+
+    @Override
+    public SolanaMemoResponse sendMemoTransaction(SolanaMemoRequest request) {
+        String url = buildUrl("/solana/memo");
+        log.info("发送 Memo 上链请求: tradeAccountId={}, memo长度={}", 
+                 request.getTradeAccountId(), 
+                 request.getMemo() != null ? request.getMemo().length() : 0);
+
+        try {
+            HttpEntity<SolanaMemoRequest> entity = new HttpEntity<>(request, buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                SolanaMemoResponse result = JSON.parseObject(response.getBody(), SolanaMemoResponse.class);
+                log.info("Memo 上链响应: success={}, signature={}", result.getSuccess(), result.getSignature());
+                return result;
+            } else {
+                log.error("Memo 上链失败，HTTP状态码: {}", response.getStatusCode());
+                SolanaMemoResponse errorResponse = new SolanaMemoResponse();
+                errorResponse.setSuccess(false);
+                errorResponse.setError("HTTP error: " + response.getStatusCode());
+                return errorResponse;
+            }
+        } catch (Exception e) {
+            log.error("Memo 上链异常: tradeAccountId={}", request.getTradeAccountId(), e);
+            SolanaMemoResponse errorResponse = new SolanaMemoResponse();
+            errorResponse.setSuccess(false);
+            errorResponse.setError(e.getMessage());
+            return errorResponse;
+        }
+    }
+
     // ==================== 钱包管理 ====================
 
     @Override

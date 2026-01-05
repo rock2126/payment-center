@@ -28,8 +28,11 @@ import org.springblade.core.redis.cache.BladeRedis;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.trade.solana.entity.SyncSolanaEntity;
+import org.trade.solana.service.ICfWorkersApiService;
 import org.trade.solana.service.ISolanajFollowService;
 import org.trade.solana.vo.AccountGroupSolanaVO;
+import org.trade.solana.vo.privy.SolanaMemoRequest;
+import org.trade.solana.vo.privy.SolanaMemoResponse;
 import org.trade.solana.enums.SyncSolanaStatus;
 import org.trade.solana.mapper.SyncSolanaMapper;
 import org.trade.solana.service.ISolanajTradeService;
@@ -42,6 +45,7 @@ import org.trade.solana.vo.TradeAccountPda;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -58,6 +62,7 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 	@Autowired
 	private ISolanajFollowService solanajFollowService;
 	@Autowired
+	private ICfWorkersApiService cfWorkersApiService;
 	private BladeRedis bladeRedis;
 
 	@Override
@@ -448,6 +453,85 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 		queryWrapper.eq("status", SyncSolanaStatus.ABNORMAL_RETRY.getCode());
 		long count = super.count(queryWrapper);
 		if (count > 0) throw new RuntimeException(tradeAccountId + "账户存在未处理的请求");
+	}
+
+	/**
+	 * 校验账户是否存在未处理的请求（增强版：支持串行处理校验）
+	 * 确保同一账户的上链请求按顺序处理
+	 * @param tradeAccountId 交易账户ID
+	 * @param currentId 当前记录ID
+	 */
+	@Override
+	public void checkAccountIsUntreated(Long tradeAccountId, Long currentId) {
+		// 检查是否有异常重试状态的记录
+		QueryWrapper<SyncSolanaEntity> retryWrapper = new QueryWrapper<>();
+		retryWrapper.eq("trade_account_id", tradeAccountId);
+		retryWrapper.eq("status", SyncSolanaStatus.ABNORMAL_RETRY.getCode());
+		long retryCount = super.count(retryWrapper);
+		if (retryCount > 0) {
+			throw new RuntimeException(tradeAccountId + " 账户存在异常重试状态的请求");
+		}
+
+		// 检查是否有ID更小且未完成的记录（确保串行处理）
+		QueryWrapper<SyncSolanaEntity> pendingWrapper = new QueryWrapper<>();
+		pendingWrapper.eq("trade_account_id", tradeAccountId);
+		pendingWrapper.lt("id", currentId);
+		pendingWrapper.in("status", Arrays.asList(
+			SyncSolanaStatus.INIT_CREATE.getCode(),
+			SyncSolanaStatus.SOLANA_WAIT.getCode()
+		));
+		long pendingCount = super.count(pendingWrapper);
+		if (pendingCount > 0) {
+			throw new RuntimeException(tradeAccountId + " 账户存在ID更小的待处理请求，需等待处理完成");
+		}
+	}
+
+	/**
+	 * 统一的 Solana 上链方法（通过 backend API）
+	 * Java 端不构造交易，只传递 tradeAccountId 和 memo 给 backend
+	 * backend 负责：查找钱包 -> 构造 Memo 指令 -> Privy 签名 -> 发送上链
+	 *
+	 * @param entity 上链记录实体
+	 * @param isRetry 是否为重试
+	 * @return 是否成功发送请求
+	 */
+	@Override
+	public Boolean syncToSolana(SyncSolanaEntity entity, Boolean isRetry) {
+		String signature = null;
+		try {
+			// 1. 非重试场景下，校验串行处理
+			if (!isRetry) {
+				checkAccountIsUntreated(entity.getTradeAccountId(), entity.getId());
+			}
+
+			// 2. 构建 backend API 请求
+			SolanaMemoRequest request = new SolanaMemoRequest();
+			request.setTradeAccountId(entity.getTradeAccountId());
+			request.setMemo(entity.getSyncInfoJson());
+			request.setType(entity.getType() != null ? entity.getType().name() : null);
+			request.setCorrelation(entity.getCorrelation());
+
+			// 3. 调用 backend API（backend 负责构造交易、签名、发送）
+			SolanaMemoResponse response = cfWorkersApiService.sendMemoTransaction(request);
+
+			// 4. 处理响应
+			if (response != null && response.getSuccess()) {
+				signature = response.getSignature();
+				// 更新状态为等待确认
+				updateSyncSolana(entity.getId(), signature, null, SyncSolanaStatus.SOLANA_WAIT);
+				log.debug("Solana memo 上链请求发送成功，tradeAccountId: " + entity.getTradeAccountId() + ", signature: " + signature);
+			} else {
+				// API 调用失败
+				String error = response != null ? response.getError() : "未知错误";
+				log.error("Solana memo 上链请求失败，tradeAccountId: " + entity.getTradeAccountId() + ", error: " + error);
+				updateSyncSolana(entity.getId(), null, null, SyncSolanaStatus.ABNORMAL_RETRY);
+			}
+
+		} catch (Exception e) {
+			log.error("Solana memo 上链异常，tradeAccountId: " + entity.getTradeAccountId() + ", error: " + e.getMessage(), e);
+			updateSyncSolana(entity.getId(), signature, null, SyncSolanaStatus.ABNORMAL_RETRY);
+		}
+		return true;
 	}
 
 }

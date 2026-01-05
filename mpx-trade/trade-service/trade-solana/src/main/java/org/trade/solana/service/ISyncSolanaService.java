@@ -34,6 +34,30 @@ import java.util.List;
  * @since 2025-07-25
  */
 public interface ISyncSolanaService extends IService<SyncSolanaEntity> {
+
+	// ==================== 统一上链方法 ====================
+
+	/**
+	 * 统一上链处理 - 所有业务类型使用相同流程
+	 * Java 侧不构造交易，只传递 memo 内容给 backend
+	 * backend 负责：查找钱包 → 构造 Memo 指令 → Privy 签名 → 发送到 Solana
+	 * 
+	 * @param entity 待上链记录
+	 * @param isRetry 是否为重试（重试时不检查串行）
+	 * @return 是否成功
+	 */
+	Boolean syncToSolana(SyncSolanaEntity entity, Boolean isRetry);
+
+	/**
+	 * 检查账户是否存在未处理的先序记录（串行保证）
+	 * @param tradeAccountId 交易账户ID
+	 * @param currentId 当前记录ID
+	 * @throws RuntimeException 如果存在未处理的先序记录
+	 */
+	void checkAccountIsUntreated(Long tradeAccountId, Long currentId);
+
+	// ==================== 分页查询 ====================
+
 	/**
 	 * 自定义分页
 	 *

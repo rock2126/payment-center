@@ -84,7 +84,7 @@ class PrivyTransactionServiceImplTest {
     void testGetActiveWalletAddresses_FromCache() {
         // Given
         List<String> cachedAddresses = Arrays.asList("ADDR1", "ADDR2", "ADDR3");
-        when(bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS)).thenReturn(JSON.toJSONString(cachedAddresses));
+        when(bladeRedis.get(RedisKey.PRIVY_ACTIVE_WALLETS)).thenReturn(JSON.toJSONString(cachedAddresses));
 
         // When
         List<String> result = privyTransactionService.getActiveWalletAddresses();
@@ -93,7 +93,7 @@ class PrivyTransactionServiceImplTest {
         assertNotNull(result);
         assertEquals(3, result.size());
         assertTrue(result.contains("ADDR1"));
-        verify(bladeRedis, times(1)).get(RedisKey.COBO_ACTIVE_WALLETS);
+        verify(bladeRedis, times(1)).get(RedisKey.PRIVY_ACTIVE_WALLETS);
         verify(cfWorkersApiService, never()).getAllAddresses();
     }
 
@@ -101,7 +101,7 @@ class PrivyTransactionServiceImplTest {
     @DisplayName("getActiveWalletAddresses - 缓存为空时从 API 获取")
     void testGetActiveWalletAddresses_FromApi() {
         // Given
-        when(bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS)).thenReturn(null);
+        when(bladeRedis.get(RedisKey.PRIVY_ACTIVE_WALLETS)).thenReturn(null);
         
         PrivyAddressesResponse apiResponse = new PrivyAddressesResponse();
         apiResponse.setSuccess(true);
@@ -115,14 +115,14 @@ class PrivyTransactionServiceImplTest {
         assertNotNull(result);
         assertEquals(2, result.size());
         assertTrue(result.contains("API-ADDR1"));
-        verify(bladeRedis).setEx(eq(RedisKey.COBO_ACTIVE_WALLETS), anyString(), eq(300L));
+        verify(bladeRedis).setEx(eq(RedisKey.PRIVY_ACTIVE_WALLETS), anyString(), eq(300L));
     }
 
     @Test
     @DisplayName("getActiveWalletAddresses - API 失败时从数据库获取")
     void testGetActiveWalletAddresses_FromDatabase() {
         // Given
-        when(bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS)).thenReturn(null);
+        when(bladeRedis.get(RedisKey.PRIVY_ACTIVE_WALLETS)).thenReturn(null);
         when(cfWorkersApiService.getAllAddresses()).thenThrow(new RuntimeException("API Error"));
         when(coboTransactionMapper.selectDistinctToAddresses()).thenReturn(Arrays.asList("DB-ADDR1"));
 
@@ -140,7 +140,7 @@ class PrivyTransactionServiceImplTest {
     void testGetLastDepositPollTime_FromRedis() {
         // Given
         Long expectedTime = System.currentTimeMillis() - 600000L;
-        when(bladeRedis.get(RedisKey.COBO_DEPOSIT_POLL_TIME)).thenReturn(expectedTime.toString());
+        when(bladeRedis.get(RedisKey.PRIVY_DEPOSIT_POLL_TIME)).thenReturn(expectedTime.toString());
 
         // When
         Long result = privyTransactionService.getLastDepositPollTime();
@@ -153,7 +153,7 @@ class PrivyTransactionServiceImplTest {
     @DisplayName("getLastDepositPollTime - Redis 为空时返回 1 小时前")
     void testGetLastDepositPollTime_Default() {
         // Given
-        when(bladeRedis.get(RedisKey.COBO_DEPOSIT_POLL_TIME)).thenReturn(null);
+        when(bladeRedis.get(RedisKey.PRIVY_DEPOSIT_POLL_TIME)).thenReturn(null);
         Long before = System.currentTimeMillis() - 3600000L;
 
         // When
@@ -174,7 +174,7 @@ class PrivyTransactionServiceImplTest {
         privyTransactionService.updateLastDepositPollTime(timestamp);
 
         // Then
-        verify(bladeRedis).set(RedisKey.COBO_DEPOSIT_POLL_TIME, timestamp.toString());
+        verify(bladeRedis).set(RedisKey.PRIVY_DEPOSIT_POLL_TIME, timestamp.toString());
     }
 
     @Test
@@ -437,7 +437,7 @@ class PrivyTransactionServiceImplTest {
     @DisplayName("getActiveWalletAddresses - 空地址列表时降级到数据库")
     void testGetActiveWalletAddresses_EmptyList() {
         // Given - API 返回空列表时降级到数据库
-        when(bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS)).thenReturn(null);
+        when(bladeRedis.get(RedisKey.PRIVY_ACTIVE_WALLETS)).thenReturn(null);
         
         PrivyAddressesResponse apiResponse = new PrivyAddressesResponse();
         apiResponse.setSuccess(true);
@@ -458,7 +458,7 @@ class PrivyTransactionServiceImplTest {
     @DisplayName("getActiveWalletAddresses - API 返回 null 时降级到数据库")
     void testGetActiveWalletAddresses_ApiReturnsNull() {
         // Given
-        when(bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS)).thenReturn(null);
+        when(bladeRedis.get(RedisKey.PRIVY_ACTIVE_WALLETS)).thenReturn(null);
         when(cfWorkersApiService.getAllAddresses()).thenReturn(null);
         when(coboTransactionMapper.selectDistinctToAddresses()).thenReturn(Arrays.asList("DB-FALLBACK"));
 
@@ -475,7 +475,7 @@ class PrivyTransactionServiceImplTest {
     @DisplayName("getActiveWalletAddresses - API 返回 success=false 时降级到数据库")
     void testGetActiveWalletAddresses_ApiReturnsFailed() {
         // Given
-        when(bladeRedis.get(RedisKey.COBO_ACTIVE_WALLETS)).thenReturn(null);
+        when(bladeRedis.get(RedisKey.PRIVY_ACTIVE_WALLETS)).thenReturn(null);
         
         PrivyAddressesResponse apiResponse = new PrivyAddressesResponse();
         apiResponse.setSuccess(false);
@@ -561,14 +561,14 @@ class PrivyTransactionServiceImplTest {
         privyTransactionService.updateLastDepositPollTime(expectedTimestamp);
 
         // Then
-        verify(bladeRedis).set(RedisKey.COBO_DEPOSIT_POLL_TIME, "1702800000000");
+        verify(bladeRedis).set(RedisKey.PRIVY_DEPOSIT_POLL_TIME, "1702800000000");
     }
 
     @Test
     @DisplayName("getLastDepositPollTime - 无效 Redis 值抛出异常")
     void testGetLastDepositPollTime_InvalidRedisValue() {
         // Given
-        when(bladeRedis.get(RedisKey.COBO_DEPOSIT_POLL_TIME)).thenReturn("invalid_number");
+        when(bladeRedis.get(RedisKey.PRIVY_DEPOSIT_POLL_TIME)).thenReturn("invalid_number");
 
         // When & Then - 无效值会导致 NumberFormatException
         assertThrows(NumberFormatException.class, () -> {

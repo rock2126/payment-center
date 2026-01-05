@@ -10,6 +10,18 @@ import java.util.List;
  */
 public interface ICfWorkersApiService {
 
+    // ==================== Solana Memo 上链 ====================
+
+    /**
+     * 发送 Solana Memo 交易
+     * Java 侧只传递 tradeAccountId + memo 内容
+     * backend 负责：查找钱包 → 构造 Memo 指令 → Privy 签名 → 发送到 Solana
+     * 
+     * @param request 包含 tradeAccountId 和 memo 内容
+     * @return 包含 signature 的响应
+     */
+    SolanaMemoResponse sendMemoTransaction(SolanaMemoRequest request);
+
     // ==================== 钱包管理 ====================
 
     /**
