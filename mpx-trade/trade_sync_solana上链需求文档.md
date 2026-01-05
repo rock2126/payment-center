@@ -13,6 +13,15 @@
 - 提供上链状态追踪和异常重试机制
 - 确保链上数据与业务数据的一致性
 
+### 1.3 架构分工
+
+> ⚠️ **重要**：Java 侧没有 signer account（私钥由 backend/Privy 管理），因此 **不构造交易**，只传递 memo 内容给 backend。
+
+| 组件 | 职责 |
+|------|------|
+| **mpx-trade (Java)** | 轮询数据 → 检查串行 → 调用 backend API（传递 tradeAccountId + memo）→ 更新状态 |
+| **backend (TypeScript)** | 查找钱包 → 构造 Memo 指令 → Privy 签名 → 提交到 Solana → 返回 signature |
+
 ---
 
 ## 2. 数据表设计
@@ -79,25 +88,29 @@
 ### 3.1 状态流转图
 
 ```
-┌──────────────┐     MQ消息      ┌──────────────┐    确认成功     ┌──────────────┐
-│ INIT_CREATE  │ ──────────────▶ │ SOLANA_WAIT  │ ─────────────▶ │SOLANA_SUCCESS│
-│   (10)       │                 │    (20)      │                │    (40)      │
-└──────────────┘                 └──────┬───────┘                └──────────────┘
-                                        │                                │
-                                        │ 链上失败                        │
-                                        ▼                                ▼
-                                 ┌──────────────┐              回写业务表signature
-                                 │ABNORMAL_RETRY│              
-                                 │    (50)      │              
-                                 └──────┬───────┘              
-                                        │                      
-                                        │ 重试多次失败          
-                                        ▼                      
-                                 ┌──────────────┐              
-                                 │ SOLANA_FAIL  │              
-                                 │    (30)      │              
-                                 └──────────────┘              
+┌──────────────┐   定时轮询(10s)   ┌──────────────┐    确认成功     ┌──────────────┐
+│ INIT_CREATE  │ ───────────────▶ │ SOLANA_WAIT  │ ─────────────▶ │SOLANA_SUCCESS│
+│   (10)       │                  │    (20)      │                │    (40)      │
+└──────────────┘                  └──────┬───────┘                └──────────────┘
+       ▲                                 │                                │
+       │                                 │ 链上失败                        │
+       │                                 ▼                                ▼
+       │                          ┌──────────────┐              回写业务表signature
+       │                          │ABNORMAL_RETRY│              
+       │                          │    (50)      │              
+       │                          └──────┬───────┘              
+       │                                 │                      
+       │                                 │ 重试多次失败          
+       │                                 ▼                      
+       │  定时重置(10min)          ┌──────────────┐              
+       └───────────────────────── │ SOLANA_FAIL  │              
+                                  │    (30)      │              
+                                  └──────────────┘              
 ```
+
+**说明**：
+- `INIT_CREATE` → `SOLANA_WAIT`：由 `processPendingRecords()` 定时任务（每10秒）处理
+- `SOLANA_FAIL` → `INIT_CREATE`：由 `resetFailedRecords()` 定时任务（每10分钟）自动重置，重新进入上链队列
 
 ### 3.2 上链处理流程
 
@@ -124,29 +137,50 @@ ORDER BY id ASC      -- 按ID依次上链，保证顺序
 LIMIT 100;
 ```
 
-#### 步骤3：根据type解析JSON并上链
+#### 步骤3：统一调用 backend API 上链
+
+> ⚠️ **注意**：Java 侧不构造交易，统一调用 backend API，传递 `tradeAccountId` + `memo` 内容。
 
 ```java
-// 根据不同type解析不同的JSON格式
-switch (entity.getType()) {
-    case TRADE_RECORD:
-        TradeRecordSyncInfo info = JSON.parseObject(
-            entity.getSyncInfoJson(), 
-            TradeRecordSyncInfo.class
-        );
-        // 调用Solana链上合约
-        signature = solanaService.submitTradeRecord(info);
-        break;
-    case RECHARGE:
-        // ...
-        break;
-    // 其他类型...
+/**
+ * 统一上链处理 - 所有业务类型使用相同流程
+ * type 字段仅用于业务标识，不影响上链逻辑
+ */
+public Boolean syncToSolana(SyncSolanaEntity entity, Boolean isRetry) {
+    try {
+        // 1. 非重试时检查账户串行
+        if (!isRetry) {
+            checkAccountIsUntreated(entity.getTradeAccountId(), entity.getId());
+        }
+        
+        // 2. 构建 backend API 请求
+        SolanaMemoRequest request = new SolanaMemoRequest();
+        request.setTradeAccountId(entity.getTradeAccountId());
+        request.setMemo(entity.getSyncInfoJson());  // 业务 JSON 作为 memo
+        request.setType(entity.getType().name());
+        request.setCorrelation(entity.getCorrelation());
+        
+        // 3. 调用 backend API（backend 负责构造交易、签名、发送）
+        SolanaMemoResponse response = cfWorkersApiService.sendMemoTransaction(request);
+        
+        // 4. 更新状态
+        if (response.getSuccess()) {
+            entity.setSignature(response.getSignature());
+            entity.setStatus(SyncSolanaStatus.SOLANA_WAIT);
+        } else {
+            entity.setStatus(SyncSolanaStatus.ABNORMAL_RETRY);
+            entity.setError(response.getError());
+        }
+        syncSolanaMapper.updateById(entity);
+        return true;
+        
+    } catch (Exception e) {
+        entity.setStatus(SyncSolanaStatus.ABNORMAL_RETRY);
+        entity.setError(e.getMessage());
+        syncSolanaMapper.updateById(entity);
+        return false;
+    }
 }
-
-// 更新状态为等待确认
-entity.setStatus(SyncSolanaStatus.SOLANA_WAIT);
-entity.setSignature(signature);
-syncSolanaMapper.updateById(entity);
 ```
 
 #### 步骤4：定时确认上链结果
@@ -334,8 +368,10 @@ List<SyncSolanaEntity> queryPendingRecords(int limit);
 
 | 任务名称 | Cron表达式 | 执行频率 | 功能说明 |
 |---------|-----------|---------|---------|
-| `confirmedTransaction` | `*/5 * * * * ?` | 每5秒 | 确认链上交易状态 |
-| `syncSolanaAbnormalRetry` | `*/20 * * * * ?` | 每20秒 | 异常记录重试 |
+| `processPendingRecords` | `0/10 * * * * ?` | 每10秒 | 处理 INIT_CREATE 状态的待上链记录 |
+| `confirmedTransaction` | `0/5 * * * * ?` | 每5秒 | 确认 SOLANA_WAIT 状态的链上交易 |
+| `syncSolanaAbnormalRetry` | `0/20 * * * * ?` | 每20秒 | 重试 ABNORMAL_RETRY 状态的异常记录 |
+| `resetFailedRecords` | `0 */10 * * * ?` | 每10分钟 | 重置 SOLANA_FAIL → INIT_CREATE |
 
 ---
 
@@ -384,9 +420,10 @@ WHERE id = #{sharesRecordId};
 
 ### 8.1 上链失败处理
 
-- **状态**: `ABNORMAL_RETRY` → 自动重试（最多3次）
-- **重试间隔**: 20秒
-- **最终失败**: 标记为 `SOLANA_FAIL`，需人工介入
+- **状态**: `ABNORMAL_RETRY` → 自动重试（每20秒）
+- **最终失败**: 标记为 `SOLANA_FAIL`
+- **自动重置**: `SOLANA_FAIL` 状态超过30分钟后，自动重置为 `INIT_CREATE`，重新进入上链队列
+- **重置任务**: `resetFailedRecords()` 每10分钟执行一次
 
 ### 8.2 出金失败退款
 
@@ -451,14 +488,21 @@ WHERE id = #{sharesRecordId};
 
 | 服务 | 用途 |
 |------|------|
-| Solana RPC Node | 提交交易和查询状态 |
-| MQ消息队列 | 触发上链任务 |
+| **backend (Cloudflare Worker)** | 构造 Memo 指令、Privy 钱包签名、提交到 Solana |
+| **Privy Server Wallet** | 托管 Solana 钱包私钥 |
+| Solana RPC Node | 查询交易确认状态 |
 | MySQL数据库 | 存储上链记录 |
 | Redis缓存 | 防重和限流 |
+
+### 12.1 backend API 端点
+
+| 端点 | 方法 | 功能 |
+|------|------|------|
+| `/api/solana-wallet/memo` | POST | 接收 memo 内容，构造交易并上链 |
+| `/api/solana-wallet/create` | POST | 为 tradeAccountId 创建 Privy 钱包 |
 
 ---
 
 ## 13. 参考文档
 
 - [Solana官方文档](https://docs.solana.com/)
-- [智能合约接口文档](./合约接口.md)
