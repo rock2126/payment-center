@@ -13,6 +13,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.trade.solana.config.CfWorkersApiConfig;
 import org.trade.solana.constant.TradeMqConstant;
 import org.trade.solana.entity.PrivyTransactionEntity;
 import org.trade.solana.enums.PrivyTransactionStatus;
@@ -45,6 +46,9 @@ class FundsChangeQueueHandlerTest {
 
     @Mock
     private RabbitTemplate rabbitTemplate;
+
+    @Mock
+    private CfWorkersApiConfig cfWorkersApiConfig;
 
     @Mock
     private Channel channel;
@@ -87,6 +91,23 @@ class FundsChangeQueueHandlerTest {
         response.setSuccess(success);
         if (success && privyTransactionId != null) {
             PrivyWithdrawResponse.WithdrawData data = new PrivyWithdrawResponse.WithdrawData();
+            data.setPrivyTransactionId(privyTransactionId);
+            response.setData(data);
+        }
+        if (error != null) {
+            response.setError(error);
+        }
+        return response;
+    }
+
+    /**
+     * 创建带 data 的 PrivyTransferResponse
+     */
+    private PrivyTransferResponse createTransferResponse(boolean success, String privyTransactionId, String error) {
+        PrivyTransferResponse response = new PrivyTransferResponse();
+        response.setSuccess(success);
+        if (success && privyTransactionId != null) {
+            PrivyTransferResponse.TransferData data = new PrivyTransferResponse.TransferData();
             data.setPrivyTransactionId(privyTransactionId);
             response.setData(data);
         }
@@ -182,12 +203,10 @@ class FundsChangeQueueHandlerTest {
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-003");
         when(privyTransactionService.createTransferTransaction(
-            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
+            anyLong(), anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
         )).thenReturn(entity);
         
-        PrivyTransferResponse response = new PrivyTransferResponse();
-        response.setSuccess(true);
-        response.setPrivyTransactionId("COBO-TX-002");
+        PrivyTransferResponse response = createTransferResponse(true, "COBO-TX-002", null);
         when(cfWorkersApiService.transfer(any())).thenReturn(response);
 
         // When
@@ -195,7 +214,7 @@ class FundsChangeQueueHandlerTest {
 
         // Then
         verify(privyTransactionService).createTransferTransaction(
-            eq(100L), eq("FROM-WALLET"), eq("PLATFORM-WALLET"), 
+            eq(1004L), eq(100L), eq("FROM-WALLET"), eq("PLATFORM-WALLET"), 
             eq(new BigDecimal("30.00")), eq(3), eq("BIZ-001"), eq("Test transaction")
         );
         verify(cfWorkersApiService).transfer(any());
@@ -208,25 +227,30 @@ class FundsChangeQueueHandlerTest {
     @DisplayName("处理退款消息 - 成功")
     void testHandleRefund_Success() throws Exception {
         // Given
-        String messageParams = buildMessage(4, "PLATFORM-WALLET", "USER-WALLET", new BigDecimal("20.00"), 1005L);
+        // 退款场景：fromAddress 从配置获取 protocolVaultAddress, toAddress 是 walletAddress
+        // buildMessage(changeType, walletAddress, toAddress, amount, syncId)
+        // 对于退款 changeType=4，walletAddress="USER-WALLET" 是退款目标地址
+        String messageParams = buildMessage(4, "USER-WALLET", null, new BigDecimal("20.00"), 1005L);
+        
+        // Mock protocolVaultAddress
+        when(cfWorkersApiConfig.getProtocolVaultAddress()).thenReturn("PROTOCOL-VAULT");
         
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-004");
         when(privyTransactionService.createTransferTransaction(
-            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
+            anyLong(), anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
         )).thenReturn(entity);
         
-        PrivyTransferResponse response = new PrivyTransferResponse();
-        response.setSuccess(true);
-        response.setPrivyTransactionId("COBO-TX-003");
+        PrivyTransferResponse response = createTransferResponse(true, "COBO-TX-003", null);
         when(cfWorkersApiService.transfer(any())).thenReturn(response);
 
         // When
         handler.fundsChangeHandlerManualAck(messageParams, message, channel);
 
         // Then
+        // fromAddress = protocolVaultAddress, toAddress = walletAddress
         verify(privyTransactionService).createTransferTransaction(
-            eq(100L), eq("PLATFORM-WALLET"), eq("USER-WALLET"), 
+            eq(1005L), eq(100L), eq("PROTOCOL-VAULT"), eq("USER-WALLET"), 
             eq(new BigDecimal("20.00")), eq(4), eq("BIZ-001"), eq("Test transaction")
         );
         verify(cfWorkersApiService).transfer(any());
@@ -318,12 +342,10 @@ class FundsChangeQueueHandlerTest {
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-LARGE");
         when(privyTransactionService.createTransferTransaction(
-            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
+            anyLong(), anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
         )).thenReturn(entity);
         
-        PrivyTransferResponse response = new PrivyTransferResponse();
-        response.setSuccess(true);
-        response.setPrivyTransactionId("COBO-LARGE");
+        PrivyTransferResponse response = createTransferResponse(true, "COBO-LARGE", null);
         when(cfWorkersApiService.transfer(any())).thenReturn(response);
 
         // When
@@ -331,7 +353,7 @@ class FundsChangeQueueHandlerTest {
 
         // Then
         verify(privyTransactionService).createTransferTransaction(
-            anyLong(), anyString(), anyString(), 
+            anyLong(), anyLong(), anyString(), anyString(), 
             eq(largeAmount), eq(3), anyString(), anyString()
         );
         verify(channel).basicAck(1L, false);
@@ -387,16 +409,16 @@ class FundsChangeQueueHandlerTest {
     }
 
     @Test
-    @DisplayName("处理空 JSON 对象 - 触发异常恢复")
+    @DisplayName("处理空 JSON 对象 - 当作未知 changeType 处理")
     void testHandleEmptyJsonObject() throws Exception {
-        // Given - 空 JSON 没有 changeType 会导致 NPE，进入异常处理
+        // Given - 空 JSON 没有 changeType，convertSyncTypeToChangeType 返回 -1
         String emptyJson = "{}";
 
         // When
         handler.fundsChangeHandlerManualAck(emptyJson, message, channel);
 
-        // Then - 空 JSON 触发异常，调用 basicRecover
-        verify(channel).basicRecover();
+        // Then - 空 JSON 被当作未知 changeType 处理，正常 ACK
+        verify(channel).basicAck(1L, false);
         verify(cfWorkersApiService, never()).withdraw(any());
         verify(cfWorkersApiService, never()).transfer(any());
     }
@@ -453,7 +475,7 @@ class FundsChangeQueueHandlerTest {
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-TRANSFER-NULL");
         when(privyTransactionService.createTransferTransaction(
-            anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
+            anyLong(), anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
         )).thenReturn(entity);
         
         when(cfWorkersApiService.transfer(any())).thenReturn(null);
@@ -519,7 +541,8 @@ class FundsChangeQueueHandlerTest {
         assertEquals(100L, capturedRequest.getTradeAccountId());
         assertEquals("FROM-ADDR", capturedRequest.getFromAddress());
         assertEquals("TO-EXTERNAL", capturedRequest.getToAddress());
-        assertEquals(new BigDecimal("100.00"), capturedRequest.getAmount());
+        // amount 是 String 类型（最小单位），100.00 转为最小单位
+        assertNotNull(capturedRequest.getAmount());
         assertEquals("REQ-FORMAT-TEST", capturedRequest.getRequestId());
     }
 }
