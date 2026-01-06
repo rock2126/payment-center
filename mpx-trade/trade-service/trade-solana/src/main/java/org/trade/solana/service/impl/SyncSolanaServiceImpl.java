@@ -528,18 +528,30 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 					// 写入记录表失败不影响上链流程
 					log.error("写入上链结果记录失败，syncSolanaId: " + entity.getId() + ", signature: " + signature, e);
 				}
+				return true;
 			} else {
 				// API 调用失败
 				String error = response != null ? response.getError() : "未知错误";
 				log.error("Solana memo 上链请求失败，tradeAccountId: " + entity.getTradeAccountId() + ", error: " + error);
 				updateSyncSolana(entity.getId(), null, null, SyncSolanaStatus.ABNORMAL_RETRY);
+				return false;
 			}
 
+		} catch (RuntimeException e) {
+			// 串行检查失败 - 只记录日志，不改变状态，返回 false 跳过
+			if (e.getMessage() != null && e.getMessage().contains("待处理请求")) {
+				log.debug("串行检查未通过，跳过 tradeAccountId: " + entity.getTradeAccountId() + ", id: " + entity.getId());
+				return false;  // 返回 false，但不改变状态
+			}
+			// 其他运行时异常 - 标记为异常重试
+			log.error("Solana memo 上链异常，tradeAccountId: " + entity.getTradeAccountId() + ", error: " + e.getMessage(), e);
+			updateSyncSolana(entity.getId(), signature, null, SyncSolanaStatus.ABNORMAL_RETRY);
+			return false;
 		} catch (Exception e) {
 			log.error("Solana memo 上链异常，tradeAccountId: " + entity.getTradeAccountId() + ", error: " + e.getMessage(), e);
 			updateSyncSolana(entity.getId(), signature, null, SyncSolanaStatus.ABNORMAL_RETRY);
+			return false;
 		}
-		return true;
 	}
 
 }

@@ -186,6 +186,7 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
             PrivyTransactionStatus.CONFIRMING.getCode()
         ));
         queryWrapper.ne("type", PrivyTransactionType.DEPOSIT.getCode()); // 充值单独处理
+        queryWrapper.ne("type", PrivyTransactionType.MEMO.getCode()); // Memo 通过 Solana RPC 确认，不需要 Privy 轮询
         queryWrapper.orderByAsc("created_at");
         return this.list(queryWrapper);
     }
