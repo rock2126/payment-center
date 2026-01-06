@@ -16,6 +16,7 @@
 
 #### 1.1 确认环境变量
 确保以下环境变量已配置（应该已经有了）：
+
 ```bash
 PRIVY_APP_ID=<your-app-id>
 PRIVY_APP_SECRET=<your-secret>
@@ -25,6 +26,7 @@ ANKR_API_KEY=<ankr-key>
 ```
 
 #### 1.2 部署到 Cloudflare Workers
+
 ```bash
 cd backend
 pnpm install  # 如果需要
@@ -32,6 +34,7 @@ wrangler deploy
 ```
 
 #### 1.3 验证部署
+
 ```bash
 # 测试健康检查
 curl https://api.mulletfinance.xyz/health
@@ -44,6 +47,7 @@ curl https://api.mulletfinance.xyz/api/solana-wallet-bridge/quote?targetChain=Et
 ### 2. 前端部署
 
 #### 2.1 构建前端
+
 ```bash
 cd mullet-frontend
 pnpm install  # 如果需要
@@ -51,6 +55,7 @@ pnpm build
 ```
 
 #### 2.2 部署
+
 ```bash
 # 根据你的部署方式（Vercel/Cloudflare Pages/etc.）
 pnpm deploy
@@ -88,6 +93,7 @@ pnpm deploy
 ### 测试用例
 
 #### ✅ 正常流程
+
 ```
 输入：
 - 目标链: Ethereum
@@ -102,6 +108,7 @@ pnpm deploy
 ```
 
 #### ❌ 错误场景
+
 ```
 场景1：金额太小
 输入：$5
@@ -119,6 +126,7 @@ pnpm deploy
 ## 📊 监控指标
 
 ### 后端日志关键字
+
 ```
 [Solana Bridge] Withdraw request  # 收到请求
 [Solana Bridge] Found wallet      # 找到钱包
@@ -127,6 +135,7 @@ pnpm deploy
 ```
 
 ### 查看交易
+
 ```bash
 # Solana 交易
 https://solscan.io/tx/{txHash}
@@ -144,6 +153,7 @@ https://app.debridge.finance/order?orderId={orderId}
 **解决**：
 - 前端会自动创建钱包
 - 如果还是报错，检查 KV 存储：
+
 ```bash
 # 检查 KV
 wrangler kv:key get --binding=KV "solana:wallet:trade-account:{tradeAccountId}"
@@ -205,6 +215,7 @@ wrangler kv:key get --binding=KV "solana:wallet:trade-account:{tradeAccountId}"
 如果新功能出现问题，可以快速回滚：
 
 ### 回滚前端
+
 ```bash
 # 将 WithdrawModal.tsx 改回调用旧 API
 # 或者部署上一个版本
@@ -213,6 +224,7 @@ pnpm deploy
 ```
 
 ### 回滚后端
+
 ```bash
 # 移除路由注册
 # 或者部署上一个版本
@@ -225,16 +237,19 @@ wrangler deploy
 如果遇到问题：
 
 1. **查看日志**
+
 ```bash
 wrangler tail
 ```
 
 2. **检查 KV 存储**
+
 ```bash
 wrangler kv:key list --binding=KV --prefix="solana:wallet"
 ```
 
 3. **测试 deBridge API**
+
 ```bash
 curl "https://api.dln.trade/v1.0/dln/order/quote?srcChainId=7565164&srcChainTokenIn=EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v&srcChainTokenInAmount=10000000&dstChainId=1&dstChainTokenOut=0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48&dstChainTokenOutRecipient=0x742d35Cc6634C0532925a3b844Bc9e7595f0bEb"
 ```
