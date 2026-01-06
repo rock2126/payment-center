@@ -45,8 +45,8 @@ public class RedeemApplyListener {
 	@Scheduled(cron = "0/20 * * * * ?")	// 从0秒开始，每隔30秒运行一次
 	public void redeemApply(){
 		try {
-			// 使用配置的 Mainnet RPC
-			RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
+			// 使用配置的 Devnet RPC
+			RpcClient rpcClient = SolanajConnectUtil.connectDevnet();
 
 			// 获取LP池USDC金额
 			PublicKey lpUsdcAddress = rpcClient.getApi().getTokenAccountsByOwner(lpAddress, usdcMintAddress);
