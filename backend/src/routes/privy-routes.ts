@@ -1,9 +1,18 @@
 import { Hono } from "hono";
 import { CoboApiHandler } from "../api/privy.api";
 import type { Env } from "../index";
+import { PrivyClient } from "@privy-io/node";
+
+// Initialize Privy Node client (for wallets)
+function getPrivyNodeClient(env: Env) {
+  return new PrivyClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
+}
 
 /**
- * Cobo WaaS 2.0 路由
+ * Cobo WaaS 2.0 路由 + Privy LB/LD 钱包支持
  */
 export function createCoboRoutes() {
   const app = new Hono<{ Bindings: Env }>();
@@ -44,14 +53,126 @@ export function createCoboRoutes() {
   });
 
   // POST /api/v1/transfer - 内部转账（消费/退款）
+  // 支持 LB/LD Privy 钱包进行 SPL Token 转账
   app.post("/transfer", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
-    if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
-    }
+    try {
+      const body = await c.req.json() as {
+        tradeAccountId?: string;
+        fromAddress?: string;
+        toAddress?: string;
+        amount?: string;
+        changeType?: number;
+        requestId?: string;
+        memo?: string;
+        token?: string;
+        chainId?: string;
+      };
 
-    const handler = new CoboApiHandler(d1, c.env);
-    return handler.transfer(c.req.raw);
+      const {
+        tradeAccountId,
+        fromAddress,
+        toAddress,
+        amount,
+        changeType,
+        requestId: providedRequestId,
+        memo,
+        token = "USDC",
+        chainId = "SOL"
+      } = body;
+
+      if (!fromAddress || !toAddress || !amount) {
+        return c.json({
+          success: false,
+          error: "Missing required parameters: fromAddress, toAddress, amount"
+        }, 400);
+      }
+
+      console.log('[Transfer] Request:', {
+        fromAddress,
+        toAddress,
+        amount,
+        changeType,
+        token,
+      });
+
+      // 生成 requestId
+      const requestId = providedRequestId || `TF-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+
+      // 检查是否是 LB/LD 钱包地址（协议金库）
+      const lbLdWalletAddress = c.env.LB_LD_WALLET_ADDRESS;
+      const isLbLdWallet = lbLdWalletAddress && fromAddress.toLowerCase() === lbLdWalletAddress.toLowerCase();
+
+      if (isLbLdWallet) {
+        console.log('[Transfer] Using LB/LD Privy wallet for transfer');
+        
+        // 使用 Privy SDK 进行 SPL Token 转账
+        const result = await handlePrivyTransfer(c.env, {
+          fromAddress,
+          toAddress,
+          amount,
+          token,
+          requestId,
+          memo,
+        });
+
+        return c.json({
+          success: true,
+          data: {
+            requestId,
+            privyTransactionId: result.txHash,
+            coboTransactionId: result.txHash, // 兼容旧字段
+            status: "confirmed",
+            message: changeType === 3 ? "Consume transfer submitted" : "Refund transfer submitted",
+            explorerUrl: result.explorerUrl,
+          },
+        });
+      }
+
+      // 非 LB/LD 钱包 - 检查是否是用户的 Privy 钱包
+      // 通过 tradeAccountId 查找用户钱包
+      if (tradeAccountId) {
+        const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+        const walletAddress = walletId ? await c.env.KV?.get(`solana:wallet:address:${walletId}`) : null;
+
+        if (walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase()) {
+          console.log('[Transfer] Using user Privy wallet for transfer');
+          
+          const result = await handleUserPrivyTransfer(c.env, walletId!, {
+            fromAddress,
+            toAddress,
+            amount,
+            token,
+            requestId,
+            memo,
+          });
+
+          return c.json({
+            success: true,
+            data: {
+              requestId,
+              privyTransactionId: result.txHash,
+              coboTransactionId: result.txHash,
+              status: "confirmed",
+              message: changeType === 3 ? "Consume transfer submitted" : "Refund transfer submitted",
+              explorerUrl: result.explorerUrl,
+            },
+          });
+        }
+      }
+
+      // 未知钱包地址
+      return c.json({
+        success: false,
+        error: `Unknown source address: ${fromAddress}. Not LB/LD wallet or user wallet.`
+      }, 400);
+
+    } catch (error: any) {
+      console.error('[Transfer] Error:', error);
+      return c.json({
+        success: false,
+        error: error.message || 'Transfer failed'
+      }, 500);
+    }
   });
 
   // GET /api/v1/deposits/pending - 查询待处理充值（mpx-trade 轮询用）
@@ -378,4 +499,354 @@ export function createCoboRoutes() {
   });
 
   return app;
+}
+
+/**
+ * 使用 LB/LD Privy 钱包进行 SPL Token 转账
+ * LB/LD 是协议金库钱包，使用独立的授权密钥
+ */
+async function handlePrivyTransfer(
+  env: Env,
+  params: {
+    fromAddress: string;
+    toAddress: string;
+    amount: string;
+    token: string;
+    requestId: string;
+    memo?: string;
+  }
+): Promise<{ txHash: string; explorerUrl: string }> {
+  const { fromAddress, toAddress, amount, token, requestId, memo } = params;
+
+  console.log('[LB/LD Transfer] Starting transfer:', {
+    from: fromAddress,
+    to: toAddress,
+    amount,
+    token,
+    requestId,
+  });
+
+  // 获取 LB/LD 钱包配置
+  const lbLdAuthId = env.LB_LD_AUTH_ID;
+  const lbLdPrivateKey = env.LB_LD_PRIVATE_KEY;
+
+  if (!lbLdAuthId || !lbLdPrivateKey) {
+    throw new Error('LB/LD wallet not configured: missing LB_LD_AUTH_ID or LB_LD_PRIVATE_KEY');
+  }
+
+  // Token mint addresses
+  const tokenMints: Record<string, string> = {
+    'USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    'USDT': 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+    'SOL_USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  };
+
+  const mintAddress = tokenMints[token] || tokenMints['USDC'];
+
+  // Import Solana dependencies
+  const { 
+    PublicKey, 
+    VersionedTransaction, 
+    TransactionMessage,
+    TransactionInstruction,
+  } = await import('@solana/web3.js');
+  const { 
+    getAssociatedTokenAddressSync,
+    createTransferInstruction,
+    createAssociatedTokenAccountInstruction,
+    TOKEN_PROGRAM_ID,
+    ASSOCIATED_TOKEN_PROGRAM_ID,
+  } = await import('@solana/spl-token');
+
+  const walletPubkey = new PublicKey(fromAddress);
+  const destinationPubkey = new PublicKey(toAddress);
+  const mintPubkey = new PublicKey(mintAddress);
+
+  // Get associated token accounts
+  const sourceATA = getAssociatedTokenAddressSync(mintPubkey, walletPubkey);
+  const destinationATA = getAssociatedTokenAddressSync(mintPubkey, destinationPubkey);
+
+  console.log('[LB/LD Transfer] ATAs:', {
+    source: sourceATA.toBase58(),
+    destination: destinationATA.toBase58(),
+  });
+
+  // Check if destination ATA exists
+  const ankrKey = env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+  const rpcUrl = env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
+
+  const destAtaResponse = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'getAccountInfo',
+      params: [destinationATA.toBase58(), { encoding: 'base64' }],
+    }),
+  });
+  const destAtaResult = await destAtaResponse.json() as any;
+  const destAtaExists = destAtaResult.result?.value !== null;
+
+  console.log('[LB/LD Transfer] Destination ATA exists:', destAtaExists);
+
+  // Build instructions
+  const instructions: TransactionInstruction[] = [];
+
+  // Create destination ATA if needed
+  if (!destAtaExists) {
+    console.log('[LB/LD Transfer] Creating destination ATA...');
+    instructions.push(
+      createAssociatedTokenAccountInstruction(
+        walletPubkey, // payer
+        destinationATA, // ata
+        destinationPubkey, // owner
+        mintPubkey, // mint
+        TOKEN_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID
+      )
+    );
+  }
+
+  // Add transfer instruction
+  // amount 是字符串，可能是小数（如 "10.5"）或整数（如 "1000000"）
+  // 需要转换为最小单位（USDC 6位小数）
+  let amountInSmallestUnits: bigint;
+  if (amount.includes('.')) {
+    // 小数格式，转换为最小单位
+    const [intPart, decPart = ''] = amount.split('.');
+    const paddedDec = decPart.padEnd(6, '0').slice(0, 6);
+    amountInSmallestUnits = BigInt(intPart + paddedDec);
+  } else {
+    // 假设已经是最小单位
+    amountInSmallestUnits = BigInt(amount);
+  }
+
+  console.log('[LB/LD Transfer] Amount in smallest units:', amountInSmallestUnits.toString());
+
+  instructions.push(
+    createTransferInstruction(
+      sourceATA, // source
+      destinationATA, // destination
+      walletPubkey, // owner
+      amountInSmallestUnits // amount in smallest units
+    )
+  );
+
+  // Get recent blockhash - use dummy value, Privy will fill it
+  const recentBlockhash = '11111111111111111111111111111111';
+
+  // Build transaction
+  const message = new TransactionMessage({
+    payerKey: walletPubkey,
+    instructions,
+    recentBlockhash,
+  });
+
+  const transaction = new VersionedTransaction(message.compileToV0Message());
+
+  console.log('[LB/LD Transfer] Sending transaction via Privy...');
+
+  // Initialize Privy client
+  const privyNode = new PrivyClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
+
+  // Get authorization context for LB/LD wallet
+  const authContext = {
+    authorization_private_keys: [
+      lbLdPrivateKey.startsWith('wallet-auth:')
+        ? lbLdPrivateKey.substring('wallet-auth:'.length)
+        : lbLdPrivateKey,
+    ],
+  };
+
+  // Send transaction via Privy with gas sponsorship
+  const result = await privyNode.wallets().solana().signAndSendTransaction(
+    lbLdAuthId, // LB/LD wallet ID
+    {
+      caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', // Solana Mainnet
+      transaction: Buffer.from(transaction.serialize()).toString('base64'),
+      authorization_context: authContext,
+      sponsor: true, // Enable gas sponsorship
+    }
+  );
+
+  console.log('[LB/LD Transfer] ✅ Transaction sent:', result.hash);
+
+  return {
+    txHash: result.hash,
+    explorerUrl: `https://solscan.io/tx/${result.hash}`,
+  };
+}
+
+/**
+ * 使用用户 Privy 钱包进行 SPL Token 转账
+ * 用户钱包使用 SESSION_SIGNER 授权密钥
+ */
+async function handleUserPrivyTransfer(
+  env: Env,
+  walletId: string,
+  params: {
+    fromAddress: string;
+    toAddress: string;
+    amount: string;
+    token: string;
+    requestId: string;
+    memo?: string;
+  }
+): Promise<{ txHash: string; explorerUrl: string }> {
+  const { fromAddress, toAddress, amount, token, requestId, memo } = params;
+
+  console.log('[User Transfer] Starting transfer:', {
+    walletId,
+    from: fromAddress,
+    to: toAddress,
+    amount,
+    token,
+    requestId,
+  });
+
+  // Token mint addresses
+  const tokenMints: Record<string, string> = {
+    'USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    'USDT': 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+    'SOL_USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  };
+
+  const mintAddress = tokenMints[token] || tokenMints['USDC'];
+
+  // Import Solana dependencies
+  const { 
+    PublicKey, 
+    VersionedTransaction, 
+    TransactionMessage,
+    TransactionInstruction,
+  } = await import('@solana/web3.js');
+  const { 
+    getAssociatedTokenAddressSync,
+    createTransferInstruction,
+    createAssociatedTokenAccountInstruction,
+    TOKEN_PROGRAM_ID,
+    ASSOCIATED_TOKEN_PROGRAM_ID,
+  } = await import('@solana/spl-token');
+
+  const walletPubkey = new PublicKey(fromAddress);
+  const destinationPubkey = new PublicKey(toAddress);
+  const mintPubkey = new PublicKey(mintAddress);
+
+  // Get associated token accounts
+  const sourceATA = getAssociatedTokenAddressSync(mintPubkey, walletPubkey);
+  const destinationATA = getAssociatedTokenAddressSync(mintPubkey, destinationPubkey);
+
+  console.log('[User Transfer] ATAs:', {
+    source: sourceATA.toBase58(),
+    destination: destinationATA.toBase58(),
+  });
+
+  // Check if destination ATA exists
+  const ankrKey = env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+  const rpcUrl = env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
+
+  const destAtaResponse = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'getAccountInfo',
+      params: [destinationATA.toBase58(), { encoding: 'base64' }],
+    }),
+  });
+  const destAtaResult = await destAtaResponse.json() as any;
+  const destAtaExists = destAtaResult.result?.value !== null;
+
+  console.log('[User Transfer] Destination ATA exists:', destAtaExists);
+
+  // Build instructions
+  const instructions: TransactionInstruction[] = [];
+
+  // Create destination ATA if needed
+  if (!destAtaExists) {
+    console.log('[User Transfer] Creating destination ATA...');
+    instructions.push(
+      createAssociatedTokenAccountInstruction(
+        walletPubkey, // payer
+        destinationATA, // ata
+        destinationPubkey, // owner
+        mintPubkey, // mint
+        TOKEN_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID
+      )
+    );
+  }
+
+  // Add transfer instruction
+  let amountInSmallestUnits: bigint;
+  if (amount.includes('.')) {
+    const [intPart, decPart = ''] = amount.split('.');
+    const paddedDec = decPart.padEnd(6, '0').slice(0, 6);
+    amountInSmallestUnits = BigInt(intPart + paddedDec);
+  } else {
+    amountInSmallestUnits = BigInt(amount);
+  }
+
+  console.log('[User Transfer] Amount in smallest units:', amountInSmallestUnits.toString());
+
+  instructions.push(
+    createTransferInstruction(
+      sourceATA, // source
+      destinationATA, // destination
+      walletPubkey, // owner
+      amountInSmallestUnits // amount in smallest units
+    )
+  );
+
+  // Get recent blockhash - use dummy value, Privy will fill it
+  const recentBlockhash = '11111111111111111111111111111111';
+
+  // Build transaction
+  const message = new TransactionMessage({
+    payerKey: walletPubkey,
+    instructions,
+    recentBlockhash,
+  });
+
+  const transaction = new VersionedTransaction(message.compileToV0Message());
+
+  console.log('[User Transfer] Sending transaction via Privy...');
+
+  // Initialize Privy client
+  const privyNode = new PrivyClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
+
+  // Get authorization context for user wallet (SESSION_SIGNER)
+  const authContext = {
+    authorization_private_keys: [
+      env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
+        ? env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
+        : env.SESSION_SIGNER_PRIVATE_KEY || '',
+    ],
+  };
+
+  // Send transaction via Privy with gas sponsorship
+  const result = await privyNode.wallets().solana().signAndSendTransaction(
+    walletId,
+    {
+      caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', // Solana Mainnet
+      transaction: Buffer.from(transaction.serialize()).toString('base64'),
+      authorization_context: authContext,
+      sponsor: true, // Enable gas sponsorship
+    }
+  );
+
+  console.log('[User Transfer] ✅ Transaction sent:', result.hash);
+
+  return {
+    txHash: result.hash,
+    explorerUrl: `https://solscan.io/tx/${result.hash}`,
+  };
 }
