@@ -49,12 +49,15 @@ import java.math.RoundingMode;
 import java.util.Arrays;
 import java.util.List;
 
+import lombok.extern.slf4j.Slf4j;
+
 /**
  * 交易信息Solana链上同步 服务实现类
  *
  * @author BladeX
  * @since 2025-07-25
  */
+@Slf4j
 @Service
 public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSolanaEntity> implements ISyncSolanaService {
 
@@ -507,7 +510,11 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 			}
 
 			// 2. 构建 backend API 请求，并压缩 memo
-			String compressedMemo = compressMemoIfNeeded(entity.getSyncInfoJson());
+			String originalMemo = entity.getSyncInfoJson();
+			String compressedMemo = compressMemoIfNeeded(originalMemo);
+			int originalBytes = originalMemo != null ? originalMemo.getBytes(java.nio.charset.StandardCharsets.UTF_8).length : 0;
+			int compressedBytes = compressedMemo != null ? compressedMemo.getBytes(java.nio.charset.StandardCharsets.UTF_8).length : 0;
+			log.info("Memo 压缩: id={}, 原始={}字节, 压缩后={}字节", entity.getId(), originalBytes, compressedBytes);
 			
 			SolanaMemoRequest request = new SolanaMemoRequest();
 			request.setTradeAccountId(entity.getTradeAccountId());
