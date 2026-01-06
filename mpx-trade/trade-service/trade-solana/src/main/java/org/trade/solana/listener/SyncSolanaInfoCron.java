@@ -145,8 +145,8 @@ public class SyncSolanaInfoCron {
 		// 查询失败状态且超过30分钟的记录
 		QueryWrapper<SyncSolanaEntity> queryWrapper = new QueryWrapper<>();
 		queryWrapper.eq("status", SyncSolanaStatus.SOLANA_FAIL.getCode());
-		// 只重置更新时间超过30分钟的记录
-		queryWrapper.apply("update_time < DATE_SUB(NOW(), INTERVAL 30 MINUTE)");
+		// 只重置创建时间超过30分钟的记录
+		queryWrapper.apply("create_time < DATE_SUB(NOW(), INTERVAL 30 MINUTE)");
 		queryWrapper.orderByAsc("id");
 		List<SyncSolanaEntity> failedList = syncSolanaService.list(queryWrapper);
 
