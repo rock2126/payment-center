@@ -485,6 +485,9 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 		}
 	}
 
+	/** Solana memo 最大字节数限制 */
+	private static final int SOLANA_MEMO_MAX_BYTES = 566;
+
 	/**
 	 * 统一的 Solana 上链方法（通过 backend API）
 	 * Java 端不构造交易，只传递 tradeAccountId 和 memo 给 backend
@@ -503,10 +506,12 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 				checkAccountIsUntreated(entity.getTradeAccountId(), entity.getId());
 			}
 
-			// 2. 构建 backend API 请求
+			// 2. 构建 backend API 请求，并压缩 memo
+			String compressedMemo = compressMemoIfNeeded(entity.getSyncInfoJson());
+			
 			SolanaMemoRequest request = new SolanaMemoRequest();
 			request.setTradeAccountId(entity.getTradeAccountId());
-			request.setMemo(entity.getSyncInfoJson());
+			request.setMemo(compressedMemo);
 			request.setType(entity.getType() != null ? entity.getType().name() : null);
 			request.setCorrelation(entity.getCorrelation());
 
@@ -558,6 +563,85 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 			log.error("Solana memo 上链异常，tradeAccountId: " + entity.getTradeAccountId() + ", error: " + e.getMessage(), e);
 			updateSyncSolana(entity.getId(), signature, null, SyncSolanaStatus.ABNORMAL_RETRY);
 			return false;
+		}
+	}
+
+	/**
+	 * 压缩 memo 以确保不超过 Solana memo 限制（566 字节）
+	 * 主要策略：
+	 * 1. 如果 memo 已经小于限制，直接返回
+	 * 2. 优先完全移除 trade_record 字段（占空间最大，包含中文详细记录）
+	 * 3. 如果还是太大，逐步剔除其他非核心字段
+	 *
+	 * @param originalMemo 原始 memo JSON 字符串
+	 * @return 压缩后的 memo
+	 */
+	private String compressMemoIfNeeded(String originalMemo) {
+		if (originalMemo == null || originalMemo.isEmpty()) {
+			return originalMemo;
+		}
+
+		// 检查原始大小
+		int originalBytes = originalMemo.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+		if (originalBytes <= SOLANA_MEMO_MAX_BYTES) {
+			return originalMemo;
+		}
+
+		log.info("Memo 超过限制，原始大小: {} 字节，开始压缩...", originalBytes);
+
+		try {
+			JSONObject json = JSONObject.parseObject(originalMemo);
+
+			// 第1步：直接移除 trade_record（最占空间的字段，包含中文详细交易记录如"【TradeAccount Before】..."）
+			if (json.containsKey("trade_record")) {
+				json.remove("trade_record");
+				String compressed = json.toJSONString();
+				int compressedBytes = compressed.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+				log.info("Memo 压缩（移除 trade_record），新大小: {} 字节", compressedBytes);
+				if (compressedBytes <= SOLANA_MEMO_MAX_BYTES) {
+					return compressed;
+				}
+			}
+
+			String compressed = json.toJSONString();
+			int compressedBytes = compressed.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+
+			// 第2步：如果还是太大，移除更多非核心字段
+			String[] fieldsToRemove = {"inventory_fee", "transaction_fee", "base_margin", "margin_type", "order_mode", "order_margin"};
+			for (String field : fieldsToRemove) {
+				if (json.containsKey(field)) {
+					json.remove(field);
+				}
+				compressed = json.toJSONString();
+				compressedBytes = compressed.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+				if (compressedBytes <= SOLANA_MEMO_MAX_BYTES) {
+					log.info("Memo 压缩成功（移除 {}），新大小: {} 字节", field, compressedBytes);
+					return compressed;
+				}
+			}
+
+			if (compressedBytes <= SOLANA_MEMO_MAX_BYTES) {
+				return compressed;
+			}
+
+			// 最后手段：只保留核心字段
+			log.warn("Memo 压缩后仍超限: {} 字节，将进行最小化", compressedBytes);
+			JSONObject minimalJson = new JSONObject();
+			String[] coreFields = {"symbol", "bagOrderId", "buy_or_sell", "order_volume", "profit", "margin", "trade_fee", "start_price", "leverage_multiple"};
+			for (String field : coreFields) {
+				if (json.containsKey(field)) {
+					minimalJson.put(field, json.get(field));
+				}
+			}
+			compressed = minimalJson.toJSONString();
+			compressedBytes = compressed.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+			log.info("Memo 最小化压缩，新大小: {} 字节", compressedBytes);
+			return compressed;
+
+		} catch (Exception e) {
+			log.error("压缩 memo 失败: {}", e.getMessage());
+			// 解析失败时，尝试简单截断
+			return originalMemo.substring(0, Math.min(originalMemo.length(), 500));
 		}
 	}
 
