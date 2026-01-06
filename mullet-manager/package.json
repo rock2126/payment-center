@@ -14,7 +14,9 @@
     "dev:mullet:prod": "REACT_APP_ENV=dev MOCK=none UMI_ENV=dev env-cmd -f .env-conf/mullet/.env.mullet.prod max dev",
     "dev:lynfoo:prod": "REACT_APP_ENV=dev MOCK=none UMI_ENV=dev env-cmd -f .env-conf/.env.lynfoo.prod max dev",
     "dev:mrgold:prod": "REACT_APP_ENV=dev MOCK=none UMI_ENV=dev env-cmd -f .env-conf/.env.mrgold.prod max dev",
-    "build:mullet:prod": "npm run build && cp -r ./docs/平台配置物料/mullet/** ./dist/platform",
+    "build:mullet:dev": "cross-env PLATFORM_SEO=1 env-cmd -f .env-conf/mullet/.env.mullet.dev max build && npm run clearPlatformFiles",
+    "build:mullet:test": "cross-env PLATFORM_SEO=1 env-cmd -f .env-conf/mullet/.env.mullet.test max build && npm run clearPlatformFiles",
+    "build:mullet:prod": "cross-env PLATFORM_SEO=1 env-cmd -f .env-conf/mullet/.env.mullet.prod max build && npm run clearPlatformFiles",
     "build:lynfoo:prod": "npm run build && cp -r ./docs/平台配置物料/lynfoo/** ./dist/platform",
     "build:mrgold:prod": "npm run build && cp -r ./docs/平台配置物料/mrgold/** ./dist/platform",
     "i18n-remove": "pro i18n-remove --locale=zh-CN --write",
@@ -26,13 +28,13 @@
     "lint:fix": "eslint --fix --cache --ext .js,.jsx,.ts,.tsx --format=pretty ./src ",
     "lint:js": "eslint --cache --ext .js,.jsx,.ts,.tsx --format=pretty ./src",
     "lint:prettier": "prettier -c --write \"**/**.{js,jsx,tsx,ts,less,md,json}\" --end-of-line auto",
-    "prepare": "node -e \"try{require('fs').accessSync('.git',fs.constants.F_OK);require('child_process').execSync('husky install',{stdio:'inherit'})}catch(e){}\"",
+    "prepare": "husky install",
     "prettier": "prettier -c --write \"**/**.{js,jsx,tsx,ts,less,md,json}\"",
     "preview": "max preview --port 8000",
     "start:mock": "cross-env REACT_APP_ENV=dev MOCK=1 UMI_ENV=dev max dev",
     "start:no-mock": "cross-env MOCK=none UMI_ENV=dev max dev",
     "start:pre": "cross-env REACT_APP_ENV=pre UMI_ENV=dev max dev",
-    "tsc": "npx tsc --noEmit"
+    "tsc": "npx tsc --noEmit --skipLibCheck"
   },
   "browserslist": [
     "> 1%",

@@ -7,10 +7,10 @@ export default function Logo() {
   const { sidebarCollapsed } = useModel('global')
   return (
     <img
-      src={sidebarCollapsed ? '/platform/img/logo-small.png' : '/platform/img/pc-logo.svg'}
+      src={sidebarCollapsed ? '/platform/img/logo-small.png' : '/platform/img/pc-logo.png'}
       alt="logo"
       onClick={() => push('/')}
-      className={cn(sidebarCollapsed ? '!h-[30px] !w-[30px]' : '!h-[70px] w-[230px]')}
+      className={cn(sidebarCollapsed ? '!h-[30px] !w-[30px]' : '!h-[40px] w-auto')}
     />
   )
 }

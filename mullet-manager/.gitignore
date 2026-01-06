@@ -13,6 +13,7 @@ _roadhog-api-doc
 .DS_Store
 npm-debug.log*
 pnpm-debug.log
+yarn-error.log
 
 /coverage
 .idea
@@ -23,6 +24,7 @@ package-lock.json
 
 
 # visual studio code
+.VSCodeCounter
 .history
 *.log
 functions/*
@@ -42,3 +44,12 @@ build
 
 # .docker-volumes/nginx/html
 .docker-volumes/nginx/log
+# .env.local
+
+# Sentry Config File
+.sentryclirc
+
+# Build archives
+*.zip
+*.tar.gz
+*.tgz
