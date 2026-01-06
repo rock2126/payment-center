@@ -33,7 +33,8 @@ import java.util.List;
 public class RedeemApplyListener {
 
 	private static final PublicKey lpAddress = new PublicKey("9DpsVGhz6kbfbJTjt44nzEAvkmoTeo8ZW9XkSuhc3LLD");
-	private static final PublicKey usdcMintAddress = new PublicKey("Gh9ZwEmdLJ8DscKNTkTqPbNwLNNBjuSzaG9Vp2KGtKJr");
+	// Mainnet USDC mint address
+	private static final PublicKey usdcMintAddress = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
 	private static final PublicKey programId = new PublicKey("8KYGPUeMKA8vPfzfzu3qCZYHAqhbY3n31iHPCdHDPgpN");
 
 	@Autowired
