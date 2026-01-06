@@ -157,7 +157,8 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 	public Boolean tradeRecordSolana(SyncSolanaEntity syncSolana, Boolean isRetry) {
 		String signature = null;
 		try {
-			RpcClient rpcClient = SolanajConnectUtil.connectCustom(syncSolana.getNetwork());
+			// 使用配置的 Mainnet RPC
+			RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
 			JSONObject syncInfoJson = JSONObject.parseObject(syncSolana.getSyncInfoJson());
 			String bagOrderId = syncInfoJson.getString("bagOrderId");
 			String programId = syncSolana.getProgramId();
@@ -201,7 +202,8 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 	public Boolean addSubMarginSolana(SyncSolanaEntity syncSolana, Boolean isRetry) {
 		String signature = null;
 		try {
-			RpcClient rpcClient = SolanajConnectUtil.connectCustom(syncSolana.getNetwork());
+			// 使用配置的 Mainnet RPC
+			RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
 			JSONObject syncInfoJson = JSONObject.parseObject(syncSolana.getSyncInfoJson());
 			String bagOrderId = syncInfoJson.getString("bagOrderId");
 			String tradeAccountId = String.valueOf(syncSolana.getTradeAccountId());
@@ -237,7 +239,8 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 	public Boolean withdrawSolana(SyncSolanaEntity syncSolana, Boolean isRetry) {
 		String signature = null;
 		try {
-			RpcClient rpcClient = SolanajConnectUtil.connectCustom(syncSolana.getNetwork());
+			// 使用配置的 Mainnet RPC
+			RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
 			Account signer = SolanajUtil.walletPrivateKey();
 			String tradeAccountId = String.valueOf(syncSolana.getTradeAccountId());
 
@@ -274,7 +277,8 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 	public Boolean followPoolCreate(SyncSolanaEntity syncSolana, Boolean isRetry) {
 		String signature = null;
 		try {
-			RpcClient rpcClient = SolanajConnectUtil.connectCustom(syncSolana.getNetwork());
+			// 使用配置的 Mainnet RPC
+			RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
 			Account signer = SolanajUtil.walletPrivateKey();
 			String tradeAccountId = String.valueOf(syncSolana.getTradeAccountId());
 
@@ -316,7 +320,8 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 	public Boolean followPoolDivvy(SyncSolanaEntity syncSolana, Boolean isRetry) {
 		String signature = null;
 		try {
-			RpcClient rpcClient = SolanajConnectUtil.connectCustom(syncSolana.getNetwork());
+			// 使用配置的 Mainnet RPC
+			RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
 			Account signer = SolanajUtil.walletPrivateKey();
 
 			// 校验是否有同账户的链上信息没有处理
@@ -358,7 +363,8 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 	public Boolean followPurchaseShares(SyncSolanaEntity syncSolana, Boolean isRetry) {
 		String signature = null;
 		try {
-			RpcClient rpcClient = SolanajConnectUtil.connectCustom(syncSolana.getNetwork());
+			// 使用配置的 Mainnet RPC
+			RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
 			Account signer = SolanajUtil.walletPrivateKey();
 
 			// 校验是否有同账户的链上信息没有处理
@@ -397,7 +403,8 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 	public Boolean followRedeemShares(SyncSolanaEntity syncSolana, Boolean isRetry) {
 		String signature = null;
 		try {
-			RpcClient rpcClient = SolanajConnectUtil.connectCustom(syncSolana.getNetwork());
+			// 使用配置的 Mainnet RPC
+			RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
 			Account signer = SolanajUtil.walletPrivateKey();
 
 			// 校验是否有同账户的链上信息没有处理

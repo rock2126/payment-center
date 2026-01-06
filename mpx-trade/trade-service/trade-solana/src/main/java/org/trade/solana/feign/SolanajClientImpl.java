@@ -107,7 +107,8 @@ public class SolanajClientImpl implements ISolanajClient {
 	@PostMapping(API_PREFIX + "/confirmedTransaction")
 	public R<Boolean> confirmedTransaction(@RequestHeader("Blade-Requested-With") String bladeRequestedWith, @RequestBody String signature) {
 		try {
-			RpcClient rpcClient = SolanajConnectUtil.connectCustom(Cluster.DEVNET.getEndpoint());
+			// 使用配置的 Mainnet RPC
+			RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
 			ConfirmedTransaction transaction = rpcClient.getApi().getTransaction(signature);
 			if (transaction != null && transaction.getMeta() != null) {
 				if (transaction.getMeta().getErr() == null) {

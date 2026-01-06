@@ -189,7 +189,8 @@ public class SyncSolanaInfoCron {
 			try {
 				// 修改 SyncSolanaEntity 记录
 				String signature = solanaEntity.getSignature();
-				RpcClient rpcClient = SolanajConnectUtil.connectCustom(solanaEntity.getNetwork());
+				// 使用配置的 Mainnet RPC（默认使用 Ankr，避免公共 RPC 限流）
+				RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
 				ConfirmedTransaction transaction = rpcClient.getApi().getTransaction(signature);
 				if (transaction != null && transaction.getMeta() != null) {
 					SyncSolanaEntity syncSolanaUpdate = new SyncSolanaEntity();
