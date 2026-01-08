@@ -436,8 +436,8 @@ export class CoboApiHandler {
         if (!txHash && d.chainId === 'SOL') {
           try {
             const { getSolanaDepositTransaction } = await import('../routes/deposit-monitor');
-            const ankrKey = this.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
-            const rpcUrl = this.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
+            // 🔥 使用Helius RPC（性能更好）
+            const rpcUrl = this.env.SOLANA_RPC_URL || 'https://mainnet.helius-rpc.com/?api-key=9a3e5cbf-72f4-4738-b243-af6a0b439df9';
             // 从tokenId提取mint地址（SOL_USDC -> USDC）
             const tokenSymbol = d.token.split('_')[1] || 'USDC';
             const tokenMintMap: Record<string, string> = {
