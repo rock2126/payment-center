@@ -65,16 +65,19 @@ const TOKEN_CONFIG = {
 
 // RPC 配置
 const getRpcUrl = (chain: string, env: Env) => {
-  const ankrKey = env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+  // 🔥 Standalone mode: prefer process.env, fallback to env (Cloudflare Workers)
+  const ankrKey = process.env.ANKR_API_KEY || env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
   const rpcs: Record<string, string> = {
     tron: `https://rpc.ankr.com/premium-http/tron/${ankrKey}`,
-    ethereum: env.ETHEREUM_RPC_URL || `https://rpc.ankr.com/eth/${ankrKey}`,
-    arbitrum: `https://rpc.ankr.com/arbitrum/${ankrKey}`,
-    bsc: `https://rpc.ankr.com/bsc/${ankrKey}`,
+    ethereum: process.env.ETHEREUM_RPC_URL || env.ETHEREUM_RPC_URL || `https://rpc.ankr.com/eth/${ankrKey}`,
+    arbitrum: process.env.ARBITRUM_RPC_URL || `https://rpc.ankr.com/arbitrum/${ankrKey}`,
+    bsc: process.env.BSC_MAINNET_RPC_URL || `https://rpc.ankr.com/bsc/${ankrKey}`,
     // 🔥 优先使用Helius（性能更好），fallback到Ankr
-    solana: env.SOLANA_RPC_URL || 'https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3',
+    solana: process.env.SOLANA_RPC_URL || env.SOLANA_RPC_URL || 'https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3',
   };
-  return rpcs[chain] || '';
+  const rpcUrl = rpcs[chain] || '';
+  console.log(`[getRpcUrl] Chain: ${chain}, URL: ${rpcUrl.slice(0, 50)}...`);
+  return rpcUrl;
 };
 
 interface DepositDetection {

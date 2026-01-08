@@ -325,11 +325,18 @@ app.get('/check', async (c) => {
     const privyAuth = getPrivyServerAuthClient(c.env);
 
     const authHeader = c.req.header('Authorization');
+    console.log('[TRON Wallet] Check - Auth header present:', !!authHeader);
+    console.log('[TRON Wallet] Check - Auth header starts with Bearer:', authHeader?.startsWith('Bearer '));
+    
     if (!authHeader?.startsWith('Bearer ')) {
       return c.json({ error: 'Missing or invalid authorization header' }, 401);
     }
 
     const accessToken = authHeader.substring(7);
+    console.log('[TRON Wallet] Check - Token length:', accessToken.length);
+    console.log('[TRON Wallet] Check - Token preview:', accessToken.substring(0, 50) + '...');
+    console.log('[TRON Wallet] Check - Token parts:', accessToken.split('.').length);
+    
     const claims = await privyAuth.verifyAuthToken(accessToken);
 
     // Get tradeAccountId from query params
