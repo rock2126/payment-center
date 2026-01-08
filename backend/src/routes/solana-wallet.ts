@@ -21,6 +21,7 @@ import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
 import type { Redis } from 'ioredis';
 import { WalletMappingService } from '../services/wallet-mapping';
+import { getStandaloneContext } from '../standalone/context';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -276,11 +277,9 @@ app.get('/check', async (c) => {
       return c.json({ error: 'Missing tradeAccountId query param' }, 400);
     }
 
-    // Get wallet from database
-    const { walletService } = getServices(c.env);
-    if (!walletService) {
-      return c.json({ error: 'Wallet service not available' }, 500);
-    }
+    // Get wallet from database using standalone context
+    const { privyDb } = getStandaloneContext();
+    const walletService = new WalletMappingService(privyDb);
 
     const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'solana');
     
@@ -861,11 +860,9 @@ app.get('/internal/get', async (c) => {
 
     console.log('[Solana Wallet Internal] Getting wallet for tradeAccountId:', tradeAccountId);
 
-    // Check database
-    const { walletService } = getServices(c.env);
-    if (!walletService) {
-      return c.json({ success: false, error: 'Wallet service not available' }, 500);
-    }
+    // Check database using standalone context
+    const { privyDb } = getStandaloneContext();
+    const walletService = new WalletMappingService(privyDb);
 
     const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'solana');
     
@@ -946,11 +943,9 @@ app.post('/transfer', async (c) => {
       privyUserId: claims.userId,
     });
 
-    // Get wallet from database
-    const { walletService } = getServices(c.env);
-    if (!walletService) {
-      return c.json({ error: 'Wallet service not available' }, 500);
-    }
+    // Get wallet from database using standalone context
+    const { privyDb } = getStandaloneContext();
+    const walletService = new WalletMappingService(privyDb);
 
     const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'solana');
     if (!wallet) {
@@ -1143,11 +1138,9 @@ app.post('/memo', async (c) => {
       memoLength: memo.length,
     });
 
-    // Get wallet from database
-    const { walletService } = getServices(c.env);
-    if (!walletService) {
-      return c.json({ success: false, error: 'Wallet service not available' }, 500);
-    }
+    // Get wallet from database using standalone context
+    const { privyDb } = getStandaloneContext();
+    const walletService = new WalletMappingService(privyDb);
 
     const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'solana');
     if (!wallet) {

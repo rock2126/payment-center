@@ -19,6 +19,7 @@ import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
 import type { Redis } from 'ioredis';
 import { WalletMappingService } from '../services/wallet-mapping';
+import { getStandaloneContext } from '../standalone/context';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -253,11 +254,9 @@ app.get('/check', async (c) => {
 
     const chainType = CHAIN_TYPE_MAP[chain];
     
-    // Get services
-    const { walletService } = getServices(c.env);
-    if (!walletService) {
-      return c.json({ error: 'Wallet service not available' }, 500);
-    }
+    // Get wallet service from standalone context
+    const { privyDb } = getStandaloneContext();
+    const walletService = new WalletMappingService(privyDb);
 
     // Check database for existing wallet
     const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'evm' as any);
@@ -313,11 +312,9 @@ app.get('/all', async (c) => {
     const claims = await privyAuth.verifyAuthToken(accessToken);
     const userId = claims.userId;
 
-    // Get all wallets from database
-    const { walletService } = getServices(c.env);
-    if (!walletService) {
-      return c.json({ error: 'Wallet service not available' }, 500);
-    }
+    // Get all wallets from database using standalone context
+    const { privyDb } = getStandaloneContext();
+    const walletService = new WalletMappingService(privyDb);
 
     const wallets: Array<{
       chain: string;
