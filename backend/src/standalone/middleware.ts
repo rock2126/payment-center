@@ -17,6 +17,7 @@ export async function standaloneMiddleware(c: Context<{ Bindings: Env }>, next: 
   c.set('privyDb', ctx.privyDb);
   c.set('redis', ctx.redis);
   c.set('kv', ctx.kv);
+  c.set('walletService', ctx.walletService);
   c.set('pgPool', ctx.pgPool);
   c.set('privyPool', ctx.privyPool);
   

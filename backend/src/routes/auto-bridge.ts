@@ -22,8 +22,11 @@ import { getRedis } from '../adapters/redis';
 const app = new Hono<{ Bindings: Env }>();
 
 // Helper to get services from env
-async function getServices(env: Env): Promise<{ redis: Redis | null; walletService: WalletMappingService | null; walletMappingService: WalletMappingService | null }> {
+async function getServices(env: Env): Promise<{ redis: Redis; walletService: WalletMappingService | null; walletMappingService: WalletMappingService | null }> {
   const redis = await getRedis(env);
+  if (!redis) {
+    throw new Error('Redis connection not available');
+  }
   const walletService = (env as any).walletService || null;
   return {
     redis,
@@ -1723,6 +1726,11 @@ export async function processPendingBridges(env: Env): Promise<{
   try {
     // 🔥 从数据库获取所有钱包
     const { walletMappingService } = await getServices(env);
+    
+    if (!walletMappingService) {
+      console.log('[AutoBridge] WalletMappingService not available, skipping scan');
+      return { processed, success, failed, skipped };
+    }
     
     // 并行查询所有链的钱包
     const [solanaWallets, evmWallets, tronWallets] = await Promise.all([

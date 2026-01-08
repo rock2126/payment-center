@@ -7,6 +7,7 @@ import { Pool } from 'pg';
 import Redis from 'ioredis';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { createKVService, KVService } from '../services/kv';
+import { WalletMappingService } from '../services/wallet-mapping';
 import * as schema from '../database/postgres-schema';
 import * as privySchema from '../database/privy-schema';
 import { startCronJobs, stopCronJobs } from './cron';
@@ -20,6 +21,7 @@ export interface StandaloneContext {
   privyDb: ReturnType<typeof drizzle<typeof privySchema>>;
   redis: Redis;
   kv: KVService;
+  walletService: WalletMappingService;
   pgPool: Pool;
   privyPool: Pool;
 }
@@ -71,11 +73,15 @@ export async function initStandaloneContext(): Promise<StandaloneContext> {
     pool: pgPool,
   });
 
+  // Initialize WalletMappingService
+  const walletService = new WalletMappingService(privyDb);
+
   _context = {
     db,
     privyDb,
     redis,
     kv,
+    walletService,
     pgPool,
     privyPool,
   };
@@ -88,6 +94,7 @@ export async function initStandaloneContext(): Promise<StandaloneContext> {
     PRIVY_DB: privyDb as any,
     REDIS: redis,
     KV: kv as any,
+    walletService: walletService as any,
     PRIVY_APP_ID: process.env.PRIVY_APP_ID || '',
     PRIVY_APP_SECRET: process.env.PRIVY_APP_SECRET || '',
     PRIVY_EMBEDDED_WALLET_SECRET: process.env.PRIVY_EMBEDDED_WALLET_SECRET || '',
