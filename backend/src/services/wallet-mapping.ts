@@ -36,11 +36,11 @@ export class WalletMappingService {
     const address = await this.db
       .select()
       .from(schema.privyAddresses)
-      .where(eq(schema.privyAddresses.walletId, wallet.id))
+      .where(eq(schema.privyAddresses.walletId, String(wallet.id)))
       .limit(1);
 
     return {
-      walletId: wallet.privyWalletId,
+      walletId: wallet.privyWalletId || wallet.walletId,
       address: address[0]?.address || '',
       publicKey: wallet.publicKey || undefined,
     };
@@ -65,7 +65,7 @@ export class WalletMappingService {
     const address = await this.db
       .select()
       .from(schema.privyAddresses)
-      .where(eq(schema.privyAddresses.walletId, wallet[0].id))
+      .where(eq(schema.privyAddresses.walletId, String(wallet[0].id)))
       .limit(1);
 
     return {
