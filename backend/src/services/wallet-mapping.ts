@@ -89,20 +89,22 @@ export class WalletMappingService {
     const [wallet] = await this.db
       .insert(schema.privyWallets)
       .values({
-        userId: params.tradeAccountId,
+        walletId: params.walletId, // Required: use walletId from params
         privyWalletId: params.walletId,
+        userId: params.tradeAccountId,
+        vaultId: 'privy', // Default vault for privy wallets
+        walletName: `${params.chain}-wallet-${params.tradeAccountId}`,
         chainType: params.chain,
         walletType: 'privy',
         publicKey: params.publicKey || null,
-        isImported: false,
       })
       .returning();
 
     // Insert into privy_addresses
     await this.db.insert(schema.privyAddresses).values({
-      walletId: wallet.id,
+      walletId: String(wallet.id),
       address: params.address,
-      chainType: params.chain,
+      chainId: params.chain,
       addressType: 'wallet_address',
       isDefault: true,
     });
