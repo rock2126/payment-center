@@ -35,16 +35,16 @@ function getServices(env: Env): { redis: Redis | null; walletService: WalletMapp
 // Initialize Privy server-auth client (for token verification)
 function getPrivyServerAuthClient(env: Env) {
   return new PrivyServerAuthClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || ''
+    appId: process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
+    appSecret: process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || ''
   });
 }
 
 // Initialize Privy Node client (for wallets().create())
 function getPrivyNodeClient(env: Env) {
   return new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
+    appId: process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
+    appSecret: process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || '',
   });
 }
 
@@ -122,7 +122,7 @@ app.post('/create', async (c) => {
     }
 
     // Get Authorization Key ID from environment
-    const authKeyId = c.env.SESSION_SIGNER_ID;
+    const authKeyId = process.env.SESSION_SIGNER_ID || '';
     if (!authKeyId) {
       throw new Error('SESSION_SIGNER_ID not configured - cannot create server-owned wallet');
     }
@@ -762,8 +762,8 @@ app.get('/balance', async (c) => {
     }
 
     // 获取 RPC URL
-    const ankrKey = c.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
-    const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
+    const ankrKey = process.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+    const rpcUrl = process.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
 
     // USDC Mint 地址 (Solana mainnet)
     const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -847,7 +847,7 @@ app.get('/internal/get', async (c) => {
   try {
     // Verify internal API key
     const apiKey = c.req.header('X-API-Key');
-    const expectedApiKey = c.env.INTERNAL_API_KEY || c.env.COBO_BACKEND_API_KEY;
+    const expectedApiKey = process.env.INTERNAL_API_KEY || process.env.COBO_BACKEND_API_KEY || '';
     
     if (!apiKey || apiKey !== expectedApiKey) {
       console.error('[Solana Wallet Internal] Invalid API key');
@@ -1001,8 +1001,8 @@ app.post('/transfer', async (c) => {
     });
 
     // Check if destination ATA exists
-    const ankrKey = c.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
-    const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
+    const ankrKey = process.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+    const rpcUrl = process.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
 
     const destAtaResponse = await fetch(rpcUrl, {
       method: 'POST',
@@ -1064,9 +1064,9 @@ app.post('/transfer', async (c) => {
     // Get authorization context for server-owned wallet
     const authContext = {
       authorization_private_keys: [
-        c.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
-          ? c.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
-          : c.env.SESSION_SIGNER_PRIVATE_KEY || '',
+        process.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
+          ? process.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
+          : process.env.SESSION_SIGNER_PRIVATE_KEY || '',
       ],
     };
 
@@ -1216,9 +1216,9 @@ app.post('/memo', async (c) => {
     // Get authorization context for server-owned wallet
     const authContext = {
       authorization_private_keys: [
-        c.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
-          ? c.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
-          : c.env.SESSION_SIGNER_PRIVATE_KEY || '',
+        process.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
+          ? process.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
+          : process.env.SESSION_SIGNER_PRIVATE_KEY || '',
       ],
     };
 

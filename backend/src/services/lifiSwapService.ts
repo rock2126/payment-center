@@ -306,8 +306,8 @@ export class LiFiSwapService {
     walletId: string
   ): Promise<string | null> {
     try {
-      const privyAppId = this.env.PRIVY_APP_ID;
-      const privyAppSecret = this.env.PRIVY_APP_SECRET;
+      const privyAppId = process.env.PRIVY_APP_ID || '';
+      const privyAppSecret = process.env.PRIVY_APP_SECRET || '';
 
       if (!privyAppId || !privyAppSecret) {
         console.error(`[LiFiSwap] Missing Privy credentials`);
@@ -325,9 +325,9 @@ export class LiFiSwapService {
       // 准备 authorization context（使用 session signer）
       const authContext = {
         authorization_private_keys: [
-          this.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
-            ? this.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
-            : this.env.SESSION_SIGNER_PRIVATE_KEY || '',
+          process.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
+            ? process.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
+            : process.env.SESSION_SIGNER_PRIVATE_KEY || '',
         ],
       };
 

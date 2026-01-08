@@ -81,15 +81,15 @@ const EVM_CHAIN_CONFIG: Record<string, { chainId: number }> = {
 // Initialize Privy clients
 function getPrivyServerAuthClient(env: Env) {
   return new PrivyServerAuthClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || ''
+    appId: process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
+    appSecret: process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || ''
   });
 }
 
 function getPrivyNodeClient(env: Env) {
   return new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
+    appId: process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
+    appSecret: process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || '',
   });
 }
 
@@ -318,9 +318,9 @@ app.post('/withdraw', async (c) => {
 
     const authContext = {
       authorization_private_keys: [
-        c.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
-          ? c.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
-          : c.env.SESSION_SIGNER_PRIVATE_KEY || '',
+        process.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
+          ? process.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
+          : process.env.SESSION_SIGNER_PRIVATE_KEY || '',
       ],
     };
 
@@ -465,9 +465,9 @@ async function handleTronTwoHopBridge(c: any, params: {
 
     const authContext = {
       authorization_private_keys: [
-        c.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
-          ? c.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
-          : c.env.SESSION_SIGNER_PRIVATE_KEY || '',
+        process.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
+          ? process.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
+          : process.env.SESSION_SIGNER_PRIVATE_KEY || '',
       ],
     };
 

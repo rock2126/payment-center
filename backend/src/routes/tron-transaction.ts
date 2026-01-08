@@ -33,36 +33,37 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 // Initialize Privy server clients
 function getPrivyServerClient(env: Env) {
   return new PrivyServerClient(
-    env.PRIVY_APP_ID || '',
-    env.PRIVY_APP_SECRET || ''
+    process.env.PRIVY_APP_ID || '',
+    process.env.PRIVY_APP_SECRET || ''
   );
 }
 
 function getPrivyNodeClient(env: Env) {
   // Initialize Privy Node SDK client
   return new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
+    appId: process.env.PRIVY_APP_ID || '',
+    appSecret: process.env.PRIVY_APP_SECRET || '',
   });
 }
 
 function getAuthorizationContext(env: Env): AuthorizationContext {
   // Get authorization context for Session Signer
-  if (!env.SESSION_SIGNER_PRIVATE_KEY) {
+  const sessionSignerPrivateKey = process.env.SESSION_SIGNER_PRIVATE_KEY || '';
+  if (!sessionSignerPrivateKey) {
     throw new Error('SESSION_SIGNER_PRIVATE_KEY not configured');
   }
   
   console.log('[PrivyClient] Creating authorization context with Session Signer key');
   console.log('[PrivyClient] Key format check:', {
-    hasWalletAuthPrefix: env.SESSION_SIGNER_PRIVATE_KEY.startsWith('wallet-auth:'),
-    keyLength: env.SESSION_SIGNER_PRIVATE_KEY.length,
-    firstChars: env.SESSION_SIGNER_PRIVATE_KEY.substring(0, 20) + '...'
+    hasWalletAuthPrefix: sessionSignerPrivateKey.startsWith('wallet-auth:'),
+    keyLength: sessionSignerPrivateKey.length,
+    firstChars: sessionSignerPrivateKey.substring(0, 20) + '...'
   });
   
   // Remove 'wallet-auth:' prefix if present, as the SDK expects just the base64 key
-  const privateKey = env.SESSION_SIGNER_PRIVATE_KEY.startsWith('wallet-auth:')
-    ? env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
-    : env.SESSION_SIGNER_PRIVATE_KEY;
+  const privateKey = sessionSignerPrivateKey.startsWith('wallet-auth:')
+    ? sessionSignerPrivateKey.substring('wallet-auth:'.length)
+    : sessionSignerPrivateKey;
   
   return {
     authorization_private_keys: [privateKey],
@@ -288,7 +289,7 @@ app.post('/sponsor-and-sign', async (c) => {
     // 基础限额：10次/天
     // VIP 用户（持有 ≥1000 MTLP）：50次/天
     // 鲸鱼用户（持有 ≥10000 MTLP）：无限制
-    const BASE_LIMIT = parseInt(c.env.MAX_SPONSORED_TX_PER_DAY || '10');
+    const BASE_LIMIT = parseInt(process.env.MAX_SPONSORED_TX_PER_DAY || '10');
     let MAX_SPONSORED_TX_PER_DAY = BASE_LIMIT;
     
     // TODO: 从数据库查询用户 MTLP 持仓量来动态调整限额
@@ -358,7 +359,7 @@ app.post('/sponsor-and-sign', async (c) => {
     // ====== 防滥用检查结束 ======
 
     // Check if sponsor wallet is configured
-    const sponsorPrivateKey = c.env.TRON_SPONSOR_PRIVATE_KEY;
+    const sponsorPrivateKey = process.env.TRON_SPONSOR_PRIVATE_KEY || '';
     if (!sponsorPrivateKey) {
       return c.json({ 
         error: 'TRON sponsor wallet not configured',
@@ -368,7 +369,7 @@ app.post('/sponsor-and-sign', async (c) => {
 
     // Initialize TronWeb for server operations (using Ankr RPC)
     const { TronWeb } = await import('tronweb');
-    const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${c.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'}`;
+    const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${process.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'}`;
     
     const tronWeb = new TronWeb({
       fullHost: ankrRpcUrl,
@@ -604,7 +605,7 @@ app.get('/sponsor-stats', async (c) => {
   try {
     // 需要管理员权限
     const apiKey = c.req.header('X-API-Key');
-    if (apiKey !== c.env.KEY) {
+    if (apiKey !== process.env.KEY) {
       return c.json({ error: 'Unauthorized' }, 401);
     }
 
@@ -635,14 +636,15 @@ app.get('/sponsor-stats', async (c) => {
 
     // 获取赞助钱包余额
     let sponsorBalance = 'N/A';
-    if (c.env.TRON_SPONSOR_PRIVATE_KEY) {
+    const tronSponsorPrivateKey = process.env.TRON_SPONSOR_PRIVATE_KEY || '';
+    if (tronSponsorPrivateKey) {
       try {
         const { TronWeb } = await import('tronweb');
         const tronWeb = new TronWeb({
-          fullHost: `https://rpc.ankr.com/premium-http/tron/${c.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'}`,
-          privateKey: c.env.TRON_SPONSOR_PRIVATE_KEY,
+          fullHost: `https://rpc.ankr.com/premium-http/tron/${process.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'}`,
+          privateKey: tronSponsorPrivateKey,
         });
-        const address = tronWeb.address.fromPrivateKey(c.env.TRON_SPONSOR_PRIVATE_KEY);
+        const address = tronWeb.address.fromPrivateKey(tronSponsorPrivateKey);
         const balance = await tronWeb.trx.getBalance(address);
         sponsorBalance = `${(balance / 1_000_000).toFixed(2)} TRX`;
       } catch (error) {
@@ -658,7 +660,7 @@ app.get('/sponsor-stats', async (c) => {
         .sort(([, a], [, b]) => b - a)
         .slice(0, 10)
         .map(([userId, count]) => ({ userId, count })),
-      limit: parseInt(c.env.MAX_SPONSORED_TX_PER_DAY || '10'),
+      limit: parseInt(process.env.MAX_SPONSORED_TX_PER_DAY || '10'),
       status: sponsorBalance !== 'N/A' && parseFloat(sponsorBalance) < 1000 ? 'LOW_BALANCE_WARNING' : 'OK'
     });
 

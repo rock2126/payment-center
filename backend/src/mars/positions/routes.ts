@@ -30,7 +30,7 @@ app.get('/:userAddress', async (c) => {
     }
 
     // Get Neon database connection
-    const sql = neon(c.env.NEON_DATABASE_URL);
+    const sql = neon(process.env.NEON_DATABASE_URL || '');
     
     // Query cached positions from database
     let positions = await sql`
@@ -45,7 +45,7 @@ app.get('/:userAddress', async (c) => {
       console.log(`🔍 No cached positions for ${userAddress}, fetching live data...`);
       
       try {
-        const collector = await getUserPositionsCollector(c.env.SOLANA_RPC_URL);
+        const collector = await getUserPositionsCollector(process.env.SOLANA_RPC_URL || '');
         const livePositions = await collector.fetchUserPositions(userAddress);
         
         if (livePositions.length === 0) {
@@ -287,11 +287,11 @@ app.post('/:userAddress/refresh', async (c) => {
     }
 
     // Get fresh data from blockchain
-    const collector = await getUserPositionsCollector(c.env.SOLANA_RPC_URL);
+    const collector = await getUserPositionsCollector(process.env.SOLANA_RPC_URL || '');
     const positions = await collector.fetchUserPositions(userAddress);
 
     // Save to database
-    const sql = neon(c.env.NEON_DATABASE_URL);
+    const sql = neon(process.env.NEON_DATABASE_URL || '');
     
     // If no positions found on-chain, mark existing positions as inactive
     if (positions.length === 0) {

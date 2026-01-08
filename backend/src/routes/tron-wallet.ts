@@ -27,16 +27,16 @@ const app = new Hono<{ Bindings: Env }>();
 // Initialize Privy server-auth client (for token verification)
 function getPrivyServerAuthClient(env: Env) {
   return new PrivyServerAuthClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || ''
+    appId: process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
+    appSecret: process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || ''
   });
 }
 
 // Initialize Privy Node client (for wallets().create())
 function getPrivyNodeClient(env: Env) {
   return new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
+    appId: process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
+    appSecret: process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || '',
   });
 }
 
@@ -105,7 +105,7 @@ app.post('/create', async (c) => {
     }
 
     // Get Authorization Key ID from environment
-    const authKeyId = c.env.SESSION_SIGNER_ID;
+    const authKeyId = process.env.SESSION_SIGNER_ID || '';
     if (!authKeyId) {
       throw new Error('SESSION_SIGNER_ID not configured - cannot create server-owned wallet');
     }
@@ -164,8 +164,8 @@ app.post('/create', async (c) => {
         });
       }
       
-      let faucetPrivateKey = c.env.TRON_OKX_FAUCET_PRIVATE_KEY;
-      const initialTrxAmount = parseFloat(c.env.TRON_INITIAL_FUNDING || '1'); // Default 1 TRX
+      let faucetPrivateKey = process.env.TRON_OKX_FAUCET_PRIVATE_KEY || '';
+      const initialTrxAmount = parseFloat(process.env.TRON_INITIAL_FUNDING || '1'); // Default 1 TRX
       
       // 兼容 0x 前缀
       if (faucetPrivateKey?.startsWith('0x')) {
@@ -182,7 +182,7 @@ app.post('/create', async (c) => {
         const { TronWeb } = await import('tronweb');
         
         // 使用 Ankr Premium RPC
-        const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${c.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'}`;
+        const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${process.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'}`;
         const tronWeb = new TronWeb({
           fullHost: ankrRpcUrl,
           privateKey: faucetPrivateKey,

@@ -69,8 +69,8 @@ export async function processTronBridgeTasks(env: any) {
     
     // Initialize Privy Node Client
     const privyNode = new PrivyClient({
-      appId: env.PRIVY_APP_ID,
-      appSecret: env.PRIVY_APP_SECRET,
+      appId: process.env.PRIVY_APP_ID || '',
+      appSecret: process.env.PRIVY_APP_SECRET || '',
     });
 
     // 处理每个任务
@@ -231,9 +231,9 @@ async function processTask(taskId: string, env: any, privyNode: any): Promise<bo
     // 准备授权上下文
     const authContext = {
       authorization_private_keys: [
-        env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
-          ? env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
-          : env.SESSION_SIGNER_PRIVATE_KEY || '',
+        process.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
+          ? process.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
+          : process.env.SESSION_SIGNER_PRIVATE_KEY || '',
       ],
     };
 

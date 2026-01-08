@@ -8,8 +8,8 @@ import { getStandaloneContext } from "../standalone/context";
 // Initialize Privy Node client (for wallets)
 function getPrivyNodeClient(env: Env) {
   return new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
+    appId: process.env.PRIVY_APP_ID || '',
+    appSecret: process.env.PRIVY_APP_SECRET || '',
   });
 }
 
@@ -101,7 +101,7 @@ export function createCoboRoutes() {
       const requestId = providedRequestId || `TF-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 
       // 检查是否是 LB/LD 钱包地址（协议金库）
-      const lbLdWalletAddress = c.env.LB_LD_WALLET_ADDRESS;
+      const lbLdWalletAddress = process.env.LB_LD_WALLET_ADDRESS || '';
       const isLbLdWallet = lbLdWalletAddress && fromAddress.toLowerCase() === lbLdWalletAddress.toLowerCase();
 
       if (isLbLdWallet) {
@@ -316,11 +316,11 @@ export function createCoboRoutes() {
       // 创建 Privy Server Wallet
       const { PrivyClient } = await import('@privy-io/node');
       const privyNode = new PrivyClient({
-        appId: c.env.PRIVY_APP_ID || '',
-        appSecret: c.env.PRIVY_APP_SECRET || '',
+        appId: process.env.PRIVY_APP_ID || '',
+        appSecret: process.env.PRIVY_APP_SECRET || '',
       });
 
-      const authKeyId = c.env.SESSION_SIGNER_ID;
+      const authKeyId = process.env.SESSION_SIGNER_ID || '';
       if (!authKeyId) {
         return c.json({
           code: 500,
@@ -633,8 +633,8 @@ async function handlePrivyTransfer(
 
   // Initialize Privy client
   const privyNode = new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
+    appId: process.env.PRIVY_APP_ID || '',
+    appSecret: process.env.PRIVY_APP_SECRET || '',
   });
 
   // Get authorization context for LB/LD wallet
@@ -803,16 +803,16 @@ async function handleUserPrivyTransfer(
 
   // Initialize Privy client
   const privyNode = new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
+    appId: process.env.PRIVY_APP_ID || '',
+    appSecret: process.env.PRIVY_APP_SECRET || '',
   });
 
   // Get authorization context for user wallet (SESSION_SIGNER)
   const authContext = {
     authorization_private_keys: [
-      env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
-        ? env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
-        : env.SESSION_SIGNER_PRIVATE_KEY || '',
+      process.env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
+        ? process.env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
+        : process.env.SESSION_SIGNER_PRIVATE_KEY || '',
     ],
   };
 

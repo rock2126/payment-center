@@ -46,8 +46,8 @@ const CHAIN_TYPE_MAP: Record<SupportedChain, string> = {
 
 // Initialize Privy server-auth client (for token verification)
 function getPrivyServerAuthClient(env: Env) {
-  const appId = env.PRIVY_APP_ID || '';
-  const appSecret = env.PRIVY_APP_SECRET || '';
+  const appId = process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '';
+  const appSecret = process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || '';
   console.log('[Server Wallet] Initializing Privy with:', {
     appIdLength: appId.length,
     appIdPrefix: appId.substring(0, 10),
@@ -63,8 +63,8 @@ function getPrivyServerAuthClient(env: Env) {
 // Initialize Privy Node client (for wallets().create())
 function getPrivyNodeClient(env: Env) {
   return new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
+    appId: process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
+    appSecret: process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || '',
   });
 }
 
@@ -143,7 +143,7 @@ app.post('/create', async (c) => {
     }
 
     // Get Authorization Key ID from environment
-    const authKeyId = c.env.SESSION_SIGNER_ID;
+    const authKeyId = process.env.SESSION_SIGNER_ID || '';
     if (!authKeyId) {
       throw new Error('SESSION_SIGNER_ID not configured - cannot create server-owned wallet');
     }

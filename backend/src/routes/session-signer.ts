@@ -10,23 +10,26 @@ const app = new Hono<{ Bindings: any }>();
 
 // Get Privy client with authorization key
 function getPrivyClientWithAuthKey(env: any) {
-  if (!env.PRIVY_APP_ID || !env.PRIVY_APP_SECRET) {
+  const appId = process.env.PRIVY_APP_ID || '';
+  const appSecret = process.env.PRIVY_APP_SECRET || '';
+  if (!appId || !appSecret) {
     throw new Error('PRIVY_APP_ID or PRIVY_APP_SECRET not configured');
   }
 
-  if (!env.SESSION_SIGNER_PRIVATE_KEY) {
+  const signerPrivateKey = process.env.SESSION_SIGNER_PRIVATE_KEY || '';
+  if (!signerPrivateKey) {
     throw new Error('SESSION_SIGNER_PRIVATE_KEY not configured. Please set up Session Signer first.');
   }
 
   // Remove 'wallet-auth:' prefix if present
-  const authorizationPrivateKey = env.SESSION_SIGNER_PRIVATE_KEY.startsWith('wallet-auth:')
-    ? env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
-    : env.SESSION_SIGNER_PRIVATE_KEY;
+  const authorizationPrivateKey = signerPrivateKey.startsWith('wallet-auth:')
+    ? signerPrivateKey.substring('wallet-auth:'.length)
+    : signerPrivateKey;
 
   // Initialize Privy client with authorization key for session signing
   const privy = new PrivyClient(
-    env.PRIVY_APP_ID,
-    env.PRIVY_APP_SECRET,
+    appId,
+    appSecret,
     {
       walletApi: {
         authorizationPrivateKey: authorizationPrivateKey,
@@ -58,26 +61,28 @@ app.post('/add-session-signer', async (c) => {
     console.log('[SessionSigner] Adding session signer for wallet:', walletAddress);
 
     // Verify user token
-    const privy = new PrivyClient(c.env.PRIVY_APP_ID, c.env.PRIVY_APP_SECRET);
+    const privy = new PrivyClient(process.env.PRIVY_APP_ID || '', process.env.PRIVY_APP_SECRET || '');
     const claims = await privy.verifyAuthToken(accessToken);
     console.log('[SessionSigner] User verified:', claims.userId);
 
     // Get Session Signer ID from environment
-    if (!c.env.SESSION_SIGNER_ID) {
+    if (!process.env.SESSION_SIGNER_ID) {
       return c.json({
         error: 'SESSION_SIGNER_ID not configured. Please register your authorization key in Privy Dashboard first.',
       }, 500);
     }
 
+    const sessionSignerId = process.env.SESSION_SIGNER_ID || '';
+
     // Note: The actual addSessionSigners API call should be made from the frontend
     // using Privy React SDK's useSessionSigners hook.
     // This endpoint just validates the configuration.
 
-    console.log('[SessionSigner] Session Signer ID configured:', c.env.SESSION_SIGNER_ID);
+    console.log('[SessionSigner] Session Signer ID configured:', sessionSignerId);
 
     return c.json({
       message: 'Session signer configuration ready',
-      signerId: c.env.SESSION_SIGNER_ID,
+      signerId: sessionSignerId,
       walletAddress,
       // Return this info to frontend so it can call addSessionSigners
       instructions: 'Call addSessionSigners from frontend with useSessionSigners hook',

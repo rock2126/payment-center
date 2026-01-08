@@ -38,7 +38,7 @@ export function createDexRoutes() {
 					version: '2.0.0',
 					architecture: 'unified-graphql',
 					subgraph: {
-						url: c.env.SUBGRAPH_URL || 'mock',
+						url: process.env.SUBGRAPH_URL || 'mock',
 						healthy: subgraphHealth.healthy,
 						blockNumber: subgraphHealth.blockNumber,
 						indexingErrors: subgraphHealth.hasIndexingErrors

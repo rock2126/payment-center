@@ -78,26 +78,27 @@ const TOKEN_CONFIG: Record<string, Record<string, { address: string; decimals: n
 // Privy 客户端
 function getPrivyServerAuthClient(env: Env) {
   return new PrivyServerAuthClient(
-    env.PRIVY_APP_ID || '',
-    env.PRIVY_APP_SECRET || ''
+    process.env.PRIVY_APP_ID || '',
+    process.env.PRIVY_APP_SECRET || ''
   );
 }
 
 function getPrivyNodeClient(env: Env) {
   return new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
+    appId: process.env.PRIVY_APP_ID || '',
+    appSecret: process.env.PRIVY_APP_SECRET || '',
   });
 }
 
 function getAuthorizationContext(env: Env): AuthorizationContext {
-  if (!env.SESSION_SIGNER_PRIVATE_KEY) {
+  const sessionSignerPrivateKey = process.env.SESSION_SIGNER_PRIVATE_KEY || '';
+  if (!sessionSignerPrivateKey) {
     throw new Error('SESSION_SIGNER_PRIVATE_KEY not configured');
   }
   
-  const privateKey = env.SESSION_SIGNER_PRIVATE_KEY.startsWith('wallet-auth:')
-    ? env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
-    : env.SESSION_SIGNER_PRIVATE_KEY;
+  const privateKey = sessionSignerPrivateKey.startsWith('wallet-auth:')
+    ? sessionSignerPrivateKey.substring('wallet-auth:'.length)
+    : sessionSignerPrivateKey;
   
   return {
     authorization_private_keys: [privateKey],

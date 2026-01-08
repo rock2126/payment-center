@@ -79,26 +79,27 @@ const TOKEN_CONFIG: Record<string, Record<string, { address: string; decimals: n
 // Privy 客户端
 function getPrivyServerAuthClient(env: Env) {
   return new PrivyServerAuthClient(
-    env.PRIVY_APP_ID || '',
-    env.PRIVY_APP_SECRET || ''
+    process.env.PRIVY_APP_ID || '',
+    process.env.PRIVY_APP_SECRET || ''
   );
 }
 
 function getPrivyNodeClient(env: Env) {
   return new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
+    appId: process.env.PRIVY_APP_ID || '',
+    appSecret: process.env.PRIVY_APP_SECRET || '',
   });
 }
 
 function getAuthorizationContext(env: Env): AuthorizationContext {
-  if (!env.SESSION_SIGNER_PRIVATE_KEY) {
+  const sessionSignerPrivateKey = process.env.SESSION_SIGNER_PRIVATE_KEY || '';
+  if (!sessionSignerPrivateKey) {
     throw new Error('SESSION_SIGNER_PRIVATE_KEY not configured');
   }
   
-  const privateKey = env.SESSION_SIGNER_PRIVATE_KEY.startsWith('wallet-auth:')
-    ? env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
-    : env.SESSION_SIGNER_PRIVATE_KEY;
+  const privateKey = sessionSignerPrivateKey.startsWith('wallet-auth:')
+    ? sessionSignerPrivateKey.substring('wallet-auth:'.length)
+    : sessionSignerPrivateKey;
   
   return {
     authorization_private_keys: [privateKey],
@@ -107,7 +108,7 @@ function getAuthorizationContext(env: Env): AuthorizationContext {
 
 // 获取 RPC URL
 function getRpcUrl(chain: string, env: Env): string {
-  const ankrKey = env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+  const ankrKey = process.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
   const rpcs: Record<string, string> = {
     ethereum: `https://rpc.ankr.com/eth/${ankrKey}`,
     bsc: `https://rpc.ankr.com/bsc/${ankrKey}`,
@@ -259,8 +260,8 @@ async function autoSponsorTronWallet(
     };
   }
   
-  const faucetPrivateKey = env.TRON_OKX_FAUCET_PRIVATE_KEY;
-  const fundingAmount = env.TRON_INITIAL_FUNDING || '18'; // 从环境变量读取，默认18 TRX
+  const faucetPrivateKey = process.env.TRON_OKX_FAUCET_PRIVATE_KEY || '';
+  const fundingAmount = process.env.TRON_INITIAL_FUNDING || '18'; // 从环境变量读取，默认18 TRX
   
   if (!faucetPrivateKey) {
     console.error(`[AutoSponsor:TRON] Faucet private key not configured`);
@@ -279,8 +280,8 @@ async function autoSponsorTronWallet(
       privateKey = privateKey.substring(2);
     }
     
-    const ankrRpcUrl = env.ANKR_API_KEY 
-      ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}`
+    const ankrRpcUrl = process.env.ANKR_API_KEY 
+      ? `https://rpc.ankr.com/premium-http/tron/${process.env.ANKR_API_KEY}`
       : 'https://api.trongrid.io';
     
     const tronWeb = new TronWeb({ fullHost: ankrRpcUrl, privateKey });
@@ -371,18 +372,18 @@ async function autoSponsorWallet(
   let explorerUrl: string;
   
   if (chain === 'arbitrum') {
-    rpcUrl = env.ARBITRUM_RPC_URL || `https://rpc.ankr.com/arbitrum/${env.ANKR_API_KEY || ''}`;
-    faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY; // 统一使用 ETHEREUM_FAUCET_PRIVATE_KEY
+    rpcUrl = process.env.ARBITRUM_RPC_URL || `https://rpc.ankr.com/arbitrum/${process.env.ANKR_API_KEY || ''}`;
+    faucetPrivateKey = process.env.ETHEREUM_FAUCET_PRIVATE_KEY || ''; // 统一使用 ETHEREUM_FAUCET_PRIVATE_KEY
     fundingAmount = '0.001'; // 0.001 ETH (~$3)
     explorerUrl = 'https://arbiscan.io/tx/';
   } else if (chain === 'bsc') {
-    rpcUrl = env.BSC_MAINNET_RPC_URL || `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY || ''}`;
-    faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY; // 统一使用 ETHEREUM_FAUCET_PRIVATE_KEY
+    rpcUrl = process.env.BSC_MAINNET_RPC_URL || `https://rpc.ankr.com/bsc/${process.env.ANKR_API_KEY || ''}`;
+    faucetPrivateKey = process.env.ETHEREUM_FAUCET_PRIVATE_KEY || ''; // 统一使用 ETHEREUM_FAUCET_PRIVATE_KEY
     fundingAmount = '0.005'; // 0.005 BNB (~$3)
     explorerUrl = 'https://bscscan.com/tx/';
   } else if (chain === 'ethereum') {
-    rpcUrl = env.ETHEREUM_RPC_URL || `https://rpc.ankr.com/eth/${env.ANKR_API_KEY || ''}`;
-    faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY; // 统一使用 ETHEREUM_FAUCET_PRIVATE_KEY
+    rpcUrl = process.env.ETHEREUM_RPC_URL || `https://rpc.ankr.com/eth/${process.env.ANKR_API_KEY || ''}`;
+    faucetPrivateKey = process.env.ETHEREUM_FAUCET_PRIVATE_KEY || ''; // 统一使用 ETHEREUM_FAUCET_PRIVATE_KEY
     fundingAmount = '0.001'; // 0.001 ETH (~$3)
     explorerUrl = 'https://etherscan.io/tx/';
   } else {
@@ -599,7 +600,7 @@ async function buildTronBridgeTx(
   console.log(`[AutoBridge:TRON] Target contract (base58): ${DLN_SOURCE_ADDRESS}`);
   
   // 1. 使用 fallback() 创建基础交易
-  const feeLimitTrx = parseFloat(env.TRON_BRIDGE_FEE_LIMIT || '30');
+  const feeLimitTrx = parseFloat(process.env.TRON_BRIDGE_FEE_LIMIT || '30');
   const baseTransaction = await tronWebInstance.transactionBuilder.triggerSmartContract(
     DLN_SOURCE_ADDRESS,
     'fallback()',
@@ -759,7 +760,7 @@ async function processTronDeposit(
     createTxUrl.searchParams.append('prependOperatingExpenses', 'false');
     
     // 添加滑点容忍度（默认 5%）
-    const slippage = env.DEBRIDGE_SLIPPAGE || '5';
+    const slippage = process.env.DEBRIDGE_SLIPPAGE || '5';
     createTxUrl.searchParams.append('slippage', slippage);
     
     const quoteResponse = await fetch(createTxUrl.toString(), {
