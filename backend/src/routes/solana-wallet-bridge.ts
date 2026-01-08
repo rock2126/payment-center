@@ -80,17 +80,17 @@ const EVM_CHAIN_CONFIG: Record<string, { chainId: number }> = {
 
 // Initialize Privy clients
 function getPrivyServerAuthClient(env: Env) {
-  return new PrivyServerAuthClient({
-    appId: process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
-    appSecret: process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || ''
-  });
+  return new PrivyServerAuthClient(
+    process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
+    process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || ''
+  );
 }
 
 function getPrivyNodeClient(env: Env) {
-  return new PrivyClient({
-    appId: process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
-    appSecret: process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || '',
-  });
+  return new PrivyClient(
+    process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
+    process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || ''
+  );
 }
 
 /**

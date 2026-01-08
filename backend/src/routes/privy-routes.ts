@@ -7,10 +7,10 @@ import { getStandaloneContext } from "../standalone/context";
 
 // Initialize Privy Node client (for wallets)
 function getPrivyNodeClient(env: Env) {
-  return new PrivyClient({
-    appId: process.env.PRIVY_APP_ID || '',
-    appSecret: process.env.PRIVY_APP_SECRET || '',
-  });
+  return new PrivyClient(
+    process.env.PRIVY_APP_ID || '',
+    process.env.PRIVY_APP_SECRET || ''
+  );
 }
 
 /**
@@ -315,10 +315,10 @@ export function createCoboRoutes() {
 
       // 创建 Privy Server Wallet
       const { PrivyClient } = await import('@privy-io/node');
-      const privyNode = new PrivyClient({
-        appId: process.env.PRIVY_APP_ID || '',
-        appSecret: process.env.PRIVY_APP_SECRET || '',
-      });
+      const privyNode = new PrivyClient(
+        process.env.PRIVY_APP_ID || '',
+        process.env.PRIVY_APP_SECRET || ''
+      );
 
       const authKeyId = process.env.SESSION_SIGNER_ID || '';
       if (!authKeyId) {
@@ -632,10 +632,10 @@ async function handlePrivyTransfer(
   console.log('[LB/LD Transfer] Sending transaction via Privy...');
 
   // Initialize Privy client
-  const privyNode = new PrivyClient({
-    appId: process.env.PRIVY_APP_ID || '',
-    appSecret: process.env.PRIVY_APP_SECRET || '',
-  });
+  const privyNode = new PrivyClient(
+    process.env.PRIVY_APP_ID || '',
+    process.env.PRIVY_APP_SECRET || ''
+  );
 
   // Get authorization context for LB/LD wallet
   const authContext = {
@@ -802,10 +802,10 @@ async function handleUserPrivyTransfer(
   console.log('[User Transfer] Sending transaction via Privy...');
 
   // Initialize Privy client
-  const privyNode = new PrivyClient({
-    appId: process.env.PRIVY_APP_ID || '',
-    appSecret: process.env.PRIVY_APP_SECRET || '',
-  });
+  const privyNode = new PrivyClient(
+    process.env.PRIVY_APP_ID || '',
+    process.env.PRIVY_APP_SECRET || ''
+  );
 
   // Get authorization context for user wallet (SESSION_SIGNER)
   const authContext = {

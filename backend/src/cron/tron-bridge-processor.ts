@@ -68,10 +68,10 @@ export async function processTronBridgeTasks(env: any) {
     const stillPending: string[] = [];
     
     // Initialize Privy Node Client
-    const privyNode = new PrivyClient({
-      appId: process.env.PRIVY_APP_ID || '',
-      appSecret: process.env.PRIVY_APP_SECRET || '',
-    });
+    const privyNode = new PrivyClient(
+      process.env.PRIVY_APP_ID || '',
+      process.env.PRIVY_APP_SECRET || ''
+    );
 
     // 处理每个任务
     for (const taskId of taskIds) {

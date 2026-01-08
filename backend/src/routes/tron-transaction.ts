@@ -40,10 +40,10 @@ function getPrivyServerClient(env: Env) {
 
 function getPrivyNodeClient(env: Env) {
   // Initialize Privy Node SDK client
-  return new PrivyClient({
-    appId: process.env.PRIVY_APP_ID || '',
-    appSecret: process.env.PRIVY_APP_SECRET || '',
-  });
+  return new PrivyClient(
+    process.env.PRIVY_APP_ID || '',
+    process.env.PRIVY_APP_SECRET || ''
+  );
 }
 
 function getAuthorizationContext(env: Env): AuthorizationContext {

@@ -34,18 +34,18 @@ function getServices(env: Env): { redis: Redis | null; walletService: WalletMapp
 
 // Initialize Privy server-auth client (for token verification)
 function getPrivyServerAuthClient(env: Env) {
-  return new PrivyServerAuthClient({
-    appId: process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
-    appSecret: process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || ''
-  });
+  return new PrivyServerAuthClient(
+    process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
+    process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || ''
+  );
 }
 
 // Initialize Privy Node client (for wallets().create())
 function getPrivyNodeClient(env: Env) {
-  return new PrivyClient({
-    appId: process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
-    appSecret: process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || '',
-  });
+  return new PrivyClient(
+    process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
+    process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || ''
+  );
 }
 
 /**

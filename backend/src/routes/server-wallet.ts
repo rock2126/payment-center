@@ -54,18 +54,18 @@ function getPrivyServerAuthClient(env: Env) {
     appSecretLength: appSecret.length,
     appSecretPrefix: appSecret.substring(0, 20)
   });
-  return new PrivyServerAuthClient({
+  return new PrivyServerAuthClient(
     appId,
     appSecret
-  });
+  );
 }
 
 // Initialize Privy Node client (for wallets().create())
 function getPrivyNodeClient(env: Env) {
-  return new PrivyClient({
-    appId: process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
-    appSecret: process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || '',
-  });
+  return new PrivyClient(
+    process.env.PRIVY_APP_ID || env.PRIVY_APP_ID || '',
+    process.env.PRIVY_APP_SECRET || env.PRIVY_APP_SECRET || ''
+  );
 }
 
 /**
