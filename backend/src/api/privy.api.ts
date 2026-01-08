@@ -437,7 +437,7 @@ export class CoboApiHandler {
           try {
             const { getSolanaDepositTransaction } = await import('../routes/deposit-monitor');
             // 🔥 使用Helius RPC（性能更好）
-            const rpcUrl = this.env.SOLANA_RPC_URL || 'https://mainnet.helius-rpc.com/?api-key=9a3e5cbf-72f4-4738-b243-af6a0b439df9';
+            const rpcUrl = this.env.SOLANA_RPC_URL || 'https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3';
             // 从tokenId提取mint地址（SOL_USDC -> USDC）
             const tokenSymbol = d.token.split('_')[1] || 'USDC';
             const tokenMintMap: Record<string, string> = {

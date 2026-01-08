@@ -57,7 +57,7 @@ const getRpcUrl = (chain: string, env: Env) => {
     arbitrum: `https://rpc.ankr.com/arbitrum/${ankrKey}`,
     bsc: `https://rpc.ankr.com/bsc/${ankrKey}`,
     // 🔥 优先使用Helius（性能更好），fallback到Ankr
-    solana: env.SOLANA_RPC_URL || 'https://mainnet.helius-rpc.com/?api-key=9a3e5cbf-72f4-4738-b243-af6a0b439df9',
+    solana: env.SOLANA_RPC_URL || 'https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3',
   };
   return rpcs[chain] || '';
 };
