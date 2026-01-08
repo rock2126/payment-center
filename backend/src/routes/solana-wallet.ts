@@ -104,10 +104,8 @@ app.post('/create', async (c) => {
     console.log('[Solana Wallet] Creating wallet for tradeAccountId:', tradeAccountId, 'privyUser:', privyUserId);
 
     // Check if wallet already exists using database
-    const { walletService, redis } = getServices(c.env);
-    if (!walletService) {
-      return c.json({ error: 'Wallet service not available' }, 500);
-    }
+    const { privyDb, redis } = getStandaloneContext();
+    const walletService = new WalletMappingService(privyDb);
 
     const existingWallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'solana');
     if (existingWallet) {

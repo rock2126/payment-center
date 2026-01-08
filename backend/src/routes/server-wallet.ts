@@ -122,11 +122,9 @@ app.post('/create', async (c) => {
     const chainType = CHAIN_TYPE_MAP[chain];
     console.log(`[Server Wallet] Creating ${chain} wallet for tradeAccountId:`, tradeAccountId, 'privyUser:', privyUserId);
 
-    // Get services
-    const { walletService, redis } = getServices(c.env);
-    if (!walletService) {
-      return c.json({ error: 'Wallet service not available' }, 500);
-    }
+    // Get services using standalone context
+    const { privyDb, redis } = getStandaloneContext();
+    const walletService = new WalletMappingService(privyDb);
 
     // For EVM chains, all use the same wallet (since addresses are the same across EVM chains)
     const existingWallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'evm' as any);
