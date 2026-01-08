@@ -205,7 +205,40 @@ export async function getSolanaDepositTransaction(
   tokenMint: string
 ): Promise<string | null> {
   try {
-    // 获取最近10笔交易，确保能覆盖到充值交易
+    console.log(`[getSolanaDepositTransaction] 🔍 Querying for wallet=${walletAddress.slice(0, 12)}... token=${tokenMint.slice(0, 12)}...`);
+    
+    // 🔥 第一步：获取该钱包的Token Account地址（USDC/USDT等代币账户）
+    let tokenAccountAddress: string | null = null;
+    try {
+      const tokenAccountsResponse = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'getTokenAccountsByOwner',
+          params: [
+            walletAddress,
+            { mint: tokenMint },
+            { encoding: 'jsonParsed' }
+          ],
+        }),
+      });
+      
+      const tokenAccountsResult = await tokenAccountsResponse.json() as any;
+      if (tokenAccountsResult.result?.value?.length > 0) {
+        tokenAccountAddress = tokenAccountsResult.result.value[0].pubkey;
+        console.log(`[getSolanaDepositTransaction] 📍 Found Token Account: ${tokenAccountAddress.slice(0, 12)}...`);
+      } else {
+        console.warn(`[getSolanaDepositTransaction] ⚠️ No Token Account found for ${tokenMint.slice(0, 12)}...`);
+        return null;
+      }
+    } catch (err) {
+      console.error(`[getSolanaDepositTransaction] ❌ Failed to get Token Account:`, err);
+      return null;
+    }
+    
+    // 🔥 第二步：查询Token Account的交易历史（充值交易发生在Token Account上！）
     const response = await fetch(rpcUrl, {
       method: 'POST',
       headers: { 
@@ -217,8 +250,8 @@ export async function getSolanaDepositTransaction(
         id: 1,
         method: 'getSignaturesForAddress',
         params: [
-          walletAddress,
-          { limit: 10 },  // 获取最近10笔
+          tokenAccountAddress,  // 🔥 查询Token Account而不是主钱包！
+          { limit: 10 },
         ],
       }),
     });
@@ -226,9 +259,11 @@ export async function getSolanaDepositTransaction(
     const result = await response.json() as any;
     
     if (!result.result || result.result.length === 0) {
-      console.warn(`[getSolanaDepositTransaction] No transactions found for ${walletAddress.slice(0, 10)}...`);
+      console.warn(`[getSolanaDepositTransaction] ❌ No transactions found for Token Account ${tokenAccountAddress?.slice(0, 10)}...`);
       return null;
     }
+
+    console.log(`[getSolanaDepositTransaction] 📋 Found ${result.result.length} transactions on Token Account`);
 
     // 🔥 只检查最近5分钟内的交易（充值刚刚发生）
     const fiveMinutesAgo = Math.floor(Date.now() / 1000) - 300;

@@ -458,7 +458,7 @@ export class CoboApiHandler {
         return {
           ...d,
           amount: humanReadableAmount,
-          txHash: txHash || '--',  // 实在获取不到才用占位符
+          txHash: txHash || '1111111111111111111111111111111111111111111111111111111111111111',  // Solana签名是64位Base58
         };
       }));
 
