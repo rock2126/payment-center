@@ -7,23 +7,27 @@ import { sql } from "drizzle-orm";
 export const privyWallets = pgTable("privy_wallets", {
   id: serial("id").primaryKey(),
   walletId: text("wallet_id").notNull().unique(),
+  privyWalletId: text("privy_wallet_id"), // Privy API wallet ID
   userId: text("user_id"), // Privy user ID (nullable for backward compatibility)
   vaultId: text("vault_id").notNull(),
   walletName: text("wallet_name").notNull(),
   walletType: text("wallet_type").default("MPC"),
   walletSubtype: text("wallet_subtype").default("Org-Controlled"),
+  chainType: text("chain_type"), // 'solana', 'tron', 'evm'
+  publicKey: text("public_key"), // Public key for certain chains
   status: text("status").default("active"), // active, inactive
   createdAt: timestamp("created_at", { mode: "date" }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { mode: "date" }).notNull().defaultNow(),
 }, (table) => [
   index("idx_wallet_id").on(table.walletId),
   index("idx_user_id").on(table.userId),
+  index("idx_chain_type").on(table.chainType),
 ]);
 
 // 表2: Privy地址表
 export const privyAddresses = pgTable("privy_addresses", {
   id: serial("id").primaryKey(),
-  walletId: text("wallet_id").notNull(), // Foreign key to privy_wallets
+  walletId: text("wallet_id").notNull(), // Foreign key to privy_wallets (stored as text)
   chainId: text("chain_id").notNull(), // ETH, SOL, TRON, ARB, BASE, MATIC, BNB, HYPE
   address: text("address").notNull(),
   addressEncoding: text("address_encoding"),

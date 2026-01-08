@@ -147,7 +147,7 @@ export class WalletMappingService {
       .from(schema.privyWallets)
       .innerJoin(
         schema.privyAddresses,
-        eq(schema.privyWallets.id, schema.privyAddresses.walletId)
+        eq(schema.privyWallets.walletId, schema.privyAddresses.walletId)
       )
       .where(eq(schema.privyWallets.chainType, chain));
 
