@@ -18,7 +18,6 @@ import { createCacheAdapter } from './adapters/cache'
 import { loadEnv } from './adapters/env'
 
 // Routes
-import { D1Agent } from './mcp/routes'
 import { createDBRoutes } from './database/routes'
 import { createCacheRoutes } from './cache/routes'
 import { createNeonCommissionRoutes } from './neon/commission-routes'
@@ -138,7 +137,6 @@ app.get('/', (c) => {
 // 注册路由
 console.log('📍 Registering routes...')
 
-app.route('/mcp', D1Agent)
 app.route('/v1/api/db', createDBRoutes())
 app.route('/v1/api/cache', createCacheRoutes())
 app.route('/api/neon/commission', createNeonCommissionRoutes())

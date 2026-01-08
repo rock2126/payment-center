@@ -91,7 +91,6 @@
     "@solana/kit": "^2.3.0",
     "@solana/spl-token": "^0.4.14",
     "@solana/web3.js": "^1.98.4",
-    "agents": "^0.2.9",
     "canonicalize": "^2.1.0",
     "cross-env": "^7.0.3",
     "decimal.js": "^10.6.0",
