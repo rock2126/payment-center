@@ -298,7 +298,28 @@ async function getSolanaDepositTransaction(
     return latestSig;
     
   } catch (error) {
-    console.error(`[getSolanaDepositTransaction] Error:`, error);
+    console.error(`[getSolanaDepositTransaction] ❌ Critical error:`, error);
+    // 🔥 即使出错也尝试简单获取最新交易，避免返回null
+    try {
+      const fallbackResponse = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'getSignaturesForAddress',
+          params: [walletAddress, { limit: 1 }],
+        }),
+      });
+      const fallbackResult = await fallbackResponse.json() as any;
+      if (fallbackResult.result?.length > 0) {
+        const sig = fallbackResult.result[0].signature;
+        console.warn(`[getSolanaDepositTransaction] 🆘 Fallback: using first signature: ${sig.slice(0, 12)}...`);
+        return sig;
+      }
+    } catch (fallbackError) {
+      console.error(`[getSolanaDepositTransaction] 💀 Fallback also failed:`, fallbackError);
+    }
     return null;
   }
 }
