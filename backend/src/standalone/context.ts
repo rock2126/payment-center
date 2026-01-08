@@ -9,6 +9,8 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { createKVService, KVService } from '../services/kv';
 import * as schema from '../database/postgres-schema';
 import * as privySchema from '../database/privy-schema';
+import { startCronJobs, stopCronJobs } from './cron';
+import type { Env } from '../index';
 
 /**
  * Standalone server context (injected into Hono context)
@@ -80,6 +82,22 @@ export async function initStandaloneContext(): Promise<StandaloneContext> {
 
   console.log('[Standalone] ✅ Context initialized successfully');
 
+  // 启动 cron 任务
+  const env: Env = {
+    DB: db as any,
+    PRIVY_DB: privyDb as any,
+    REDIS: redis,
+    KV: kv as any,
+    PRIVY_APP_ID: process.env.PRIVY_APP_ID || '',
+    PRIVY_APP_SECRET: process.env.PRIVY_APP_SECRET || '',
+    PRIVY_EMBEDDED_WALLET_SECRET: process.env.PRIVY_EMBEDDED_WALLET_SECRET || '',
+    JWT_SECRET: process.env.JWT_SECRET || '',
+    OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
+  };
+
+  startCronJobs(env);
+  console.log('[Standalone] ✅ Cron jobs started');
+
   return _context;
 }
 
@@ -100,6 +118,9 @@ export async function cleanupStandaloneContext(): Promise<void> {
   if (!_context) return;
 
   console.log('[Standalone] Cleaning up context...');
+
+  // 停止 cron 任务
+  stopCronJobs();
 
   await _context.redis.quit();
   await _context.pgPool.end();

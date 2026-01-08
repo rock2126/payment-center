@@ -10,7 +10,6 @@ import { cors } from 'hono/cors'
 import { logger } from 'hono/logger'
 import { prettyJSON } from 'hono/pretty-json'
 import { timing } from 'hono/timing'
-import { CronJob } from 'cron'
 
 // Standalone context
 import { initStandaloneContext, cleanupStandaloneContext } from './standalone/context'
@@ -33,8 +32,8 @@ import debridgeBridgeRoutes from './routes/debridge-bridge'
 import { createCoboRoutes } from './routes/privy-routes'
 import depositMonitorRoutes from './routes/deposit-monitor'
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge'
-import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge'
-import { processTronBridgeTasks } from './cron/tron-bridge-processor'
+import autoBridgeRoutes from './routes/auto-bridge'
+import cronRoutes from './routes/cron'
 
 // Load environment
 const serverEnv = loadEnv()
@@ -116,38 +115,14 @@ app.route('/api/deposit-monitor', depositMonitorRoutes)
 app.route('/api/server-wallet/bridge', serverWalletBridgeRoutes)
 app.route('/api/auto-bridge', autoBridgeRoutes)
 
+// Cron management routes
+app.route('/api/cron', cronRoutes)
+
 console.log('✅ Routes registered')
-
-// ==================== Cron Jobs (DISABLED FOR NOW) ====================
-// TODO: Enable after KV migration is complete
-
-// console.log('⏰ Setting up cron jobs...')
-
-// Cron 1: Every 1 minute - Auto bridge processing & deposit monitoring
-// new CronJob('*/1 * * * *', async () => {
-//   console.log('🌉 [CRON] Processing auto bridges...')
-//   
-//   try {
-//     const bridgeResult = await processPendingBridges(env)
-//     console.log(`✅ Auto bridge: processed ${bridgeResult.processed}`)
-//   } catch (error) {
-//     console.error('❌ Auto bridge processing failed:', error)
-//   }
-// }, null, true, 'UTC')
-
-// Cron 2: Every 2 minutes - Tron two-hop bridge processing  
-// new CronJob('*/2 * * * *', async () => {
-//   console.log('🔄 [CRON] Processing Tron bridge tasks...')
-//   
-//   try {
-//     await processTronBridgeTasks(env)
-//     console.log('✅ Tron bridge tasks processed')
-//   } catch (error) {
-//     console.error('❌ Tron bridge processing failed:', error)
-//   }
-// }, null, true, 'UTC')
-
-// console.log('✅ Cron jobs started')
+console.log('✅ Cron jobs running (managed by standalone/cron.ts)')
+console.log('   - Auto Bridge: every 1 minute')
+console.log('   - Tron Bridge: every 2 minutes')
+console.log('   - Log Cleanup: every Sunday at 2am')
 
 // ==================== Start Server ====================
 
