@@ -642,12 +642,15 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
 }
 
 /**
- * POST /api/deposit-monitor/scan
- * 
- * 扫描所有钱包的充值（由 Cron 触发或手动调用）
+ * 扫描所有钱包的充值（可被 Cron 直接调用）
+ * 返回检测到的充值列表
  */
-app.post('/scan', async (c) => {
-  const env = c.env;
+export async function checkAllWalletDeposits(env: Env): Promise<{
+  success: boolean;
+  scanned: number;
+  deposits: DepositDetection[];
+  duration: string;
+}> {
   const startTime = Date.now();
 
   try {
@@ -667,9 +670,8 @@ app.post('/scan', async (c) => {
     if (allDeposits.length > 0) {
       console.log(`[DepositMonitor] 🎉 Detected ${allDeposits.length} deposits in ${duration}ms`);
       
-      // TODO: 触发桥接或通知前端
+      // 记录待处理的桥接任务
       for (const deposit of allDeposits) {
-        // 记录待处理的桥接任务
         const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
         await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
           expirationTtl: 86400 * 7, // 7 天
@@ -677,15 +679,29 @@ app.post('/scan', async (c) => {
       }
     }
 
-    return c.json({
+    return {
       success: true,
       scanned: wallets.length,
       deposits: allDeposits,
       duration: `${duration}ms`,
-    });
+    };
 
   } catch (error: any) {
     console.error('[DepositMonitor] Scan error:', error);
+    throw error;
+  }
+}
+
+/**
+ * POST /api/deposit-monitor/scan
+ * 
+ * 扫描所有钱包的充值（由 Cron 触发或手动调用）
+ */
+app.post('/scan', async (c) => {
+  try {
+    const result = await checkAllWalletDeposits(c.env);
+    return c.json(result);
+  } catch (error: any) {
     return c.json({ error: error.message }, 500);
   }
 });
