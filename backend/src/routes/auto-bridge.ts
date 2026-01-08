@@ -1753,29 +1753,29 @@ export async function processPendingBridges(env: Env): Promise<{
     
     // 组装 Solana 钱包
     for (const wallet of solanaWallets) {
-      if (!tradeAccountWallets[wallet.tradeAccountId]) {
-        tradeAccountWallets[wallet.tradeAccountId] = {};
+      if (!tradeAccountWallets[wallet.userId]) {
+        tradeAccountWallets[wallet.userId] = {};
       }
-      tradeAccountWallets[wallet.tradeAccountId].solanaWalletId = wallet.walletId;
-      tradeAccountWallets[wallet.tradeAccountId].solanaAddress = wallet.address;
+      tradeAccountWallets[wallet.userId].solanaWalletId = wallet.walletId;
+      tradeAccountWallets[wallet.userId].solanaAddress = wallet.address;
     }
     
     // 组装 EVM 钱包
     for (const wallet of evmWallets) {
-      if (!tradeAccountWallets[wallet.tradeAccountId]) {
-        tradeAccountWallets[wallet.tradeAccountId] = {};
+      if (!tradeAccountWallets[wallet.userId]) {
+        tradeAccountWallets[wallet.userId] = {};
       }
-      tradeAccountWallets[wallet.tradeAccountId].evmWalletId = wallet.walletId;
-      tradeAccountWallets[wallet.tradeAccountId].evmAddress = wallet.address;
+      tradeAccountWallets[wallet.userId].evmWalletId = wallet.walletId;
+      tradeAccountWallets[wallet.userId].evmAddress = wallet.address;
     }
     
     // 组装 TRON 钱包
     for (const wallet of tronWallets) {
-      if (!tradeAccountWallets[wallet.tradeAccountId]) {
-        tradeAccountWallets[wallet.tradeAccountId] = {};
+      if (!tradeAccountWallets[wallet.userId]) {
+        tradeAccountWallets[wallet.userId] = {};
       }
-      tradeAccountWallets[wallet.tradeAccountId].tronWalletId = wallet.walletId;
-      tradeAccountWallets[wallet.tradeAccountId].tronAddress = wallet.address;
+      tradeAccountWallets[wallet.userId].tronWalletId = wallet.walletId;
+      tradeAccountWallets[wallet.userId].tronAddress = wallet.address;
     }
     
     console.log(`[AutoBridge] Found ${Object.keys(tradeAccountWallets).length} tradeAccounts with wallets`);

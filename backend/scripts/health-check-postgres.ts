@@ -93,13 +93,13 @@ async function main() {
     try {
       const db = drizzle(sql, { schema });
       
-      // Check if mars_vault_states table exists and get count
-      const stateCount = await db
+      // Check if kv_store table exists and get count
+      const kvCount = await db
         .select({ count: sqlOperator`count(*)` })
-        .from(schema.marsVaultStates);
+        .from(schema.kvStore);
       
       console.log(`   ✅ Drizzle ORM working`);
-      console.log(`   📊 Vault states in database: ${stateCount[0].count}`);
+      console.log(`   📊 KV store entries: ${kvCount[0].count}`);
     } catch (error) {
       console.error('   ❌ Drizzle ORM test failed:', error);
       console.error('   💡 Hint: Run migrations first (npm run migrate:postgres)');
@@ -110,34 +110,27 @@ async function main() {
     console.log('\n5️⃣  Testing write operations...');
     try {
       const db = drizzle(sql, { schema });
-      const testVault = `test_vault_${Date.now()}`;
-      const testTime = new Date();
+      const testKey = `test_key_${Date.now()}`;
+      const testValue = `test_value_${Date.now()}`;
       
-      // Insert test vault state
-      const [testState] = await db.insert(schema.marsVaultStates).values({
-        vaultAddress: testVault,
-        admin: 'test_admin',
-        baseTokenMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', // USDC
-        sharesMint: 'test_shares_mint',
-        totalDeposits: '0',
-        totalShares: '0',
-        status: 'active',
-        createdAt: testTime,
-        lastUpdated: testTime,
+      // Insert test KV entry
+      const [testKV] = await db.insert(schema.kvStore).values({
+        key: testKey,
+        value: testValue,
       }).returning();
 
       // Read it back
       const found = await db
         .select()
-        .from(schema.marsVaultStates)
-        .where(sqlOperator`vault_address = ${testVault}`);
+        .from(schema.kvStore)
+        .where(sqlOperator`key = ${testKey}`);
 
-      // Delete test vault state
+      // Delete test KV entry
       await db
-        .delete(schema.marsVaultStates)
-        .where(sqlOperator`vault_address = ${testVault}`);
+        .delete(schema.kvStore)
+        .where(sqlOperator`key = ${testKey}`);
 
-      if (found.length === 1 && found[0].admin === 'test_admin') {
+      if (found.length === 1 && found[0].value === testValue) {
         console.log('   ✅ Write/Read/Delete operations working');
       } else {
         console.log('   ❌ Data integrity check failed');
