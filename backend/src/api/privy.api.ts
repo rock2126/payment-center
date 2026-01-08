@@ -15,13 +15,17 @@ export class CoboApiHandler {
   private transactionService: TransactionService;
   private db: ReturnType<typeof drizzle>;
   private _executionCtx?: ExecutionContext; // 用于 waitUntil 后台任务
+  private env: any; // 保存env以便在方法中使用
 
   constructor(d1: D1Database, env: {
     COBO_API_KEY?: string;
     COBO_API_SECRET?: string;
     COBO_WEBHOOK_PUBKEY?: string;
     COBO_ENV?: string;
+    SOLANA_RPC_URL?: string;
+    ANKR_API_KEY?: string;
   }) {
+    this.env = env; // 保存env引用
     const baseUrl = env.COBO_ENV === "development" 
       ? "https://api.dev.cobo.com/v2"
       : "https://api.cobo.com/v2";
@@ -417,7 +421,7 @@ export class CoboApiHandler {
 
       // 🔥 将金额从原始单位转换为人类可读格式（Java 期望的格式）
       // 例如: 1000 (原始单位) -> "0.001" (人类可读, USDC 6位小数)
-      const formattedDeposits = deposits.map(d => {
+      const formattedDeposits = await Promise.all(deposits.map(async d => {
         // 获取代币小数位数
         const decimals = this.getTokenDecimals(d.token);
         // 转换为人类可读格式
@@ -427,15 +431,36 @@ export class CoboApiHandler {
         const fractionalPart = rawAmount % divisor;
         const humanReadableAmount = `${wholePart}.${fractionalPart.toString().padStart(decimals, '0')}`;
         
-        // 🔥 如果txHash为null，填充占位符（确保Java端signature字段不为空）
-        const txHash = d.txHash || `PENDING-${d.depositId || Date.now()}`;
+        // 🔥 如果txHash为null，实时调用getSolanaDepositTransaction获取真实签名
+        let txHash = d.txHash;
+        if (!txHash && d.chainId === 'SOL') {
+          try {
+            const { getSolanaDepositTransaction } = await import('../routes/deposit-monitor');
+            const ankrKey = this.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+            const rpcUrl = this.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
+            // 从tokenId提取mint地址（SOL_USDC -> USDC）
+            const tokenSymbol = d.token.split('_')[1] || 'USDC';
+            const tokenMintMap: Record<string, string> = {
+              'USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+              'USDT': 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+            };
+            const tokenMint = tokenMintMap[tokenSymbol];
+            
+            if (tokenMint && d.toAddress) {
+              txHash = await getSolanaDepositTransaction(rpcUrl, d.toAddress, tokenMint);
+              console.log(`[getPendingDeposits] 实时获取签名: ${txHash?.slice(0, 20)}... for deposit ${d.depositId}`);
+            }
+          } catch (err) {
+            console.error(`[getPendingDeposits] 获取签名失败:`, err);
+          }
+        }
         
         return {
           ...d,
           amount: humanReadableAmount,
-          txHash,  // 覆盖原有的txHash
+          txHash: txHash || '--',  // 实在获取不到才用占位符
         };
-      });
+      }));
 
       const lastDeposit = formattedDeposits[formattedDeposits.length - 1];
       // 注意：D1 中 created_at 存的是毫秒时间戳（数字），不是 Date 对象

@@ -197,8 +197,9 @@ async function checkSolanaTokenBalance(
 /**
  * 🔥 获取真正的充值交易签名
  * 余额增加了，就一定有对应的交易！必须找到真实的token转入交易
+ * 🔥 导出供 API 调用，实时获取交易签名
  */
-async function getSolanaDepositTransaction(
+export async function getSolanaDepositTransaction(
   rpcUrl: string,
   walletAddress: string,
   tokenMint: string
