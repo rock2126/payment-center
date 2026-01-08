@@ -26,10 +26,10 @@ const app = new Hono<{ Bindings: Env }>();
 
 // Initialize Privy server-auth client (for token verification)
 function getPrivyServerAuthClient(env: Env) {
-  return new PrivyServerAuthClient(
-    env.PRIVY_APP_ID || '',
-    env.PRIVY_APP_SECRET || ''
-  );
+  return new PrivyServerAuthClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || ''
+  });
 }
 
 // Initialize Privy Node client (for wallets().create())

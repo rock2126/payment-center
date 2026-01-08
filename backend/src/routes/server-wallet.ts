@@ -46,10 +46,18 @@ const CHAIN_TYPE_MAP: Record<SupportedChain, string> = {
 
 // Initialize Privy server-auth client (for token verification)
 function getPrivyServerAuthClient(env: Env) {
-  return new PrivyServerAuthClient(
-    env.PRIVY_APP_ID || '',
-    env.PRIVY_APP_SECRET || ''
-  );
+  const appId = env.PRIVY_APP_ID || '';
+  const appSecret = env.PRIVY_APP_SECRET || '';
+  console.log('[Server Wallet] Initializing Privy with:', {
+    appIdLength: appId.length,
+    appIdPrefix: appId.substring(0, 10),
+    appSecretLength: appSecret.length,
+    appSecretPrefix: appSecret.substring(0, 20)
+  });
+  return new PrivyServerAuthClient({
+    appId,
+    appSecret
+  });
 }
 
 // Initialize Privy Node client (for wallets().create())

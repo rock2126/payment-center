@@ -80,10 +80,10 @@ const EVM_CHAIN_CONFIG: Record<string, { chainId: number }> = {
 
 // Initialize Privy clients
 function getPrivyServerAuthClient(env: Env) {
-  return new PrivyServerAuthClient(
-    env.PRIVY_APP_ID || '',
-    env.PRIVY_APP_SECRET || ''
-  );
+  return new PrivyServerAuthClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || ''
+  });
 }
 
 function getPrivyNodeClient(env: Env) {
