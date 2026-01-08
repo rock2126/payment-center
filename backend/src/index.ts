@@ -263,23 +263,8 @@ export default {
 		try {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
-			case "*/1 * * * *": // Every 1 minute - Auto bridge processing & deposit monitoring
-				// 🔥 充值监控扫描（检测所有钱包的新充值）
-				console.log("🔍 Scanning deposits...");
-				try {
-					const { checkAllWalletDeposits } = await import('./routes/deposit-monitor');
-					const depositResult = await checkAllWalletDeposits(env);
-					console.log(`✅ Deposit scan: ${depositResult.deposits.length} new deposits detected`);
-					if (depositResult.deposits.length > 0) {
-						depositResult.deposits.forEach(d => {
-							console.log(`  💰 ${d.chain} ${d.token}: ${d.amount} → ${d.address.slice(0, 12)}... [${d.txHash?.slice(0, 12) || 'no-tx'}...]`);
-						});
-					}
-				} catch (error) {
-					console.error("❌ Deposit scan failed:", error);
-				}
-
-				// 🔥 自动桥接处理（处理检测到的充值）
+			case "*/1 * * * *": // Every 1 minute - Auto bridge processing
+				// 🔥 自动桥接处理
 				console.log("🌉 Processing auto bridges...");
 				try {
 					const bridgeResult = await processPendingBridges(env);
