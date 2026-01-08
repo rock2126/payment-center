@@ -21,7 +21,6 @@ import { loadEnv } from './adapters/env'
 import { D1Agent } from './mcp/routes'
 import { createDBRoutes } from './database/routes'
 import { createCacheRoutes } from './cache/routes'
-import { createIndexerRoutes } from './containers'
 import { createNeonCommissionRoutes } from './neon/commission-routes'
 import tronWalletRoutes from './routes/tron-wallet'
 import tronTransactionRoutes from './routes/tron-transaction'
@@ -142,7 +141,6 @@ console.log('📍 Registering routes...')
 app.route('/mcp', D1Agent)
 app.route('/v1/api/db', createDBRoutes())
 app.route('/v1/api/cache', createCacheRoutes())
-app.route('/api/indexer', createIndexerRoutes())
 app.route('/api/neon/commission', createNeonCommissionRoutes())
 
 // Privy & Wallet routes
