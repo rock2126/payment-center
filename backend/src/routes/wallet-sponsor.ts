@@ -152,7 +152,8 @@ async function sendFaucetAlert(chain: 'ethereum' | 'tron' | 'solana', balance: s
   }
 
   // 记录告警到 KV（24小时过期）
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+  await redis.setex(
     alertKey,
     JSON.stringify({
       chain,
@@ -165,7 +166,7 @@ async function sendFaucetAlert(chain: 'ethereum' | 'tron' | 'solana', balance: s
 
   // 记录到日志 KV
   const logKey = `faucet:alert:log:${chain}:${Date.now()}`;
-  const redis = await getRedis(env); await redis.setex(
+  await redis.setex(
     logKey,
     JSON.stringify({
       chain,
@@ -338,7 +339,8 @@ async function sponsorWallet(
     }
 
     // 5. 记录充值成功到 KV
-    const redis = await getRedis(env); await redis.setex(
+    const redis = await getRedis(env);
+    await redis.setex(
       sponsoredKey,
       JSON.stringify({
         txHash,
@@ -352,7 +354,7 @@ async function sponsorWallet(
 
     // 6. 记录日志
     const logKey = `${chain}:sponsor:log:${Date.now()}`;
-    const redis = await getRedis(env); await redis.setex(
+    await redis.setex(
       logKey,
       JSON.stringify({
         chain,
@@ -380,7 +382,8 @@ async function sponsorWallet(
     
     // 记录错误日志
     const errorKey = `${chain}:sponsor:error:${Date.now()}`;
-    const redis = await getRedis(env); await redis.setex(
+    const redisError = await getRedis(env);
+    await redisError.setex(
       errorKey,
       JSON.stringify({
         chain,
@@ -555,7 +558,8 @@ app.post('/set-vip', async (c) => {
     }
 
     // 保存到 KV
-    const redis = await getRedis(c.env); await redis.setex(
+    const redisVip = await getRedis(c.env);
+    await redisVip.setex(
       `user:vip:${privyUserId}`,
       JSON.stringify({
         tier,

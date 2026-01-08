@@ -257,7 +257,8 @@ async function handleWalletCreated(
 
       // 记录到 KV
       const logKey = `wallet:created:${chain}:${Date.now()}`;
-      const redis = await getRedis(env); await redis.setex(
+      const redis = await getRedis(env);
+    await redis.setex(
         logKey,
         JSON.stringify({
           chain,
@@ -331,7 +332,8 @@ async function handleWalletCreated(
           console.log(`✅ Ethereum wallet sponsored successfully: ${address}`);
 
           // 记录充值成功到钱包
-          const redis = await getRedis(env); await redis.setex(
+          const redis = await getRedis(env);
+    await redis.setex(
             sponsoredKey,
             JSON.stringify({
               txHash: tx.hash,
@@ -344,7 +346,7 @@ async function handleWalletCreated(
           );
 
           // 记录每日充值次数
-          const redis = await getRedis(env); await redis.setex(
+          await redis.setex(
             dailyLimitKey,
             String(currentCount + 1),
             86400, // 24小时过期
@@ -372,7 +374,8 @@ async function handleUserCreated(payload: WebhookPayload, env: Env): Promise<voi
   console.log('[Privy Webhook] 📝 New user created:', userId);
 
   // 记录用户创建到 KV
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:created:${userId}`,
     JSON.stringify({
       userId,
@@ -387,7 +390,8 @@ async function handleUserCreated(payload: WebhookPayload, env: Env): Promise<voi
   const vipKey = `user:vip:${userId}`;
   const existingVip = await (await getRedis(env)).get(vipKey);
   if (!existingVip) {
-    const redis = await getRedis(env); await redis.setex(vipKey, JSON.stringify({ tier: 'free', since: new Date().toISOString() }));
+    const redis = await getRedis(env);
+    await redis.setex(vipKey, JSON.stringify({ tier: 'free', since: new Date().toISOString() }));
   }
 }
 
@@ -401,7 +405,8 @@ async function handleUserAuthenticated(payload: WebhookPayload, env: Env): Promi
   console.log('[Privy Webhook] 🔐 User authenticated:', userId);
 
   // 更新最后登录时间
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:lastLogin:${userId}`,
     JSON.stringify({
       timestamp: new Date().toISOString(),
@@ -424,7 +429,8 @@ async function handleLinkedAccount(payload: WebhookPayload, env: Env): Promise<v
   if (!userId || !accountType) return;
 
   // 记录关联事件
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:linked:${userId}:${accountType}:${Date.now()}`,
     JSON.stringify({
       type: accountType,
@@ -448,7 +454,8 @@ async function handleUnlinkedAccount(payload: WebhookPayload, env: Env): Promise
   if (!userId || !accountType) return;
 
   // 记录取消关联事件
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:unlinked:${userId}:${accountType}:${Date.now()}`,
     JSON.stringify({
       type: accountType,
@@ -471,7 +478,8 @@ async function handleUpdatedAccount(payload: WebhookPayload, env: Env): Promise<
   if (!userId || !accountType) return;
 
   // 记录更新事件
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:updated:${userId}:${accountType}:${Date.now()}`,
     JSON.stringify({
       type: accountType,
@@ -493,7 +501,8 @@ async function handleTransferredAccount(payload: WebhookPayload, env: Env): Prom
   if (!userId) return;
 
   // 记录转移事件（这是重要的安全事件）
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:transferred:${userId}:${Date.now()}`,
     JSON.stringify({
       type: accountType,
@@ -514,7 +523,8 @@ async function handleUserDeleted(payload: WebhookPayload, env: Env): Promise<voi
   if (!userId) return;
 
   // 记录删除事件
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:deleted:${userId}`,
     JSON.stringify({
       deletedAt: new Date().toISOString(),
@@ -537,7 +547,8 @@ async function handleSessionRevoked(payload: WebhookPayload, env: Env): Promise<
   if (!userId) return;
 
   // 记录会话撤销（安全事件）
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:sessionRevoked:${userId}:${Date.now()}`,
     JSON.stringify({
       timestamp: new Date().toISOString(),
@@ -557,7 +568,8 @@ async function handleMfaEnabled(payload: WebhookPayload, env: Env): Promise<void
   if (!userId) return;
 
   // 记录 MFA 启用
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:mfa:${userId}`,
     JSON.stringify({
       enabled: true,
@@ -580,7 +592,8 @@ async function handleMfaDisabled(payload: WebhookPayload, env: Env): Promise<voi
   if (!userId) return;
 
   // 记录 MFA 禁用（安全事件）
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:mfa:${userId}`,
     JSON.stringify({
       enabled: false,
@@ -606,7 +619,8 @@ async function handlePrivateKeyExported(payload: WebhookPayload, env: Env): Prom
   if (!userId) return;
 
   // 记录私钥导出（高风险安全事件）
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:keyExported:${userId}:${Date.now()}`,
     JSON.stringify({
       exportedAt: new Date().toISOString(),
@@ -632,7 +646,8 @@ async function handleWalletRecoverySetup(payload: WebhookPayload, env: Env): Pro
   if (!userId) return;
 
   // 记录恢复设置
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:recoverySetup:${userId}`,
     JSON.stringify({
       setupAt: new Date().toISOString(),
@@ -652,7 +667,8 @@ async function handleWalletRecovered(payload: WebhookPayload, env: Env): Promise
   if (!userId) return;
 
   // 记录钱包恢复（安全事件）
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:walletRecovered:${userId}:${Date.now()}`,
     JSON.stringify({
       recoveredAt: new Date().toISOString(),
@@ -675,7 +691,8 @@ async function handleWalletDelegated(payload: WebhookPayload, env: Env): Promise
   if (!userId) return;
 
   // 记录委托事件
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:walletDelegated:${userId}:${Date.now()}`,
     JSON.stringify({
       delegatedAt: new Date().toISOString(),
@@ -695,7 +712,8 @@ async function handleWalletRevokedDelegation(payload: WebhookPayload, env: Env):
   if (!userId) return;
 
   // 记录撤销委托事件
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `user:walletDelegationRevoked:${userId}:${Date.now()}`,
     JSON.stringify({
       revokedAt: new Date().toISOString(),
@@ -717,7 +735,8 @@ async function handleTransactionBroadcasted(payload: WebhookPayload, env: Env): 
   console.log('[Privy Webhook] 📡 Transaction broadcasted - full payload:', JSON.stringify(payload, null, 2));
 
   // 记录交易广播
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `tx:broadcasted:${tx.id}`,
     JSON.stringify({
       ...tx,
@@ -754,7 +773,8 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
     });
 
     // 记录 Solana 交易确认
-    const redis = await getRedis(env); await redis.setex(
+    const redis = await getRedis(env);
+    await redis.setex(
       `tx:confirmed:solana:${txId}`,
       JSON.stringify({
         chain: 'solana',
@@ -769,7 +789,7 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
     );
 
     // 更新交易状态
-    const redis = await getRedis(env); await redis.setex(
+    await redis.setex(
       `tx:status:solana:${txHash}`,
       JSON.stringify({
         status: 'confirmed',
@@ -799,7 +819,8 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
   console.log('[Privy Webhook] ✅ EVM Transaction confirmed - full payload:', JSON.stringify(payload, null, 2));
 
   // 记录交易确认
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `tx:confirmed:${tx.id}`,
     JSON.stringify({
       ...tx,
@@ -810,7 +831,7 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
   );
 
   // 更新交易状态
-  const redis = await getRedis(env); await redis.setex(
+  await redis.setex(
     `tx:status:${tx.hash}`,
     JSON.stringify({
       status: 'confirmed',
@@ -838,7 +859,8 @@ async function handleTransactionExecutionReverted(payload: WebhookPayload, env: 
   });
 
   // 记录交易回滚
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `tx:reverted:${tx.id}`,
     JSON.stringify({
       ...tx,
@@ -866,7 +888,8 @@ async function handleTransactionFailed(payload: WebhookPayload, env: Env): Promi
   });
 
   // 记录交易失败
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `tx:failed:${tx.id}`,
     JSON.stringify({
       ...tx,
@@ -878,7 +901,8 @@ async function handleTransactionFailed(payload: WebhookPayload, env: Env): Promi
 
   // 更新交易状态
   if (tx.hash) {
-    const redis = await getRedis(env); await redis.setex(
+    const redis = await getRedis(env);
+    await redis.setex(
       `tx:status:${tx.hash}`,
       JSON.stringify({
         status: 'failed',
@@ -904,7 +928,8 @@ async function handleTransactionProviderError(payload: WebhookPayload, env: Env)
   });
 
   // 记录提供者错误
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `tx:providerError:${tx.id}`,
     JSON.stringify({
       ...tx,
@@ -932,7 +957,8 @@ async function handleTransactionReplaced(payload: WebhookPayload, env: Env): Pro
   });
 
   // 记录交易替换
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `tx:replaced:${tx.id}`,
     JSON.stringify({
       ...tx,
@@ -945,7 +971,8 @@ async function handleTransactionReplaced(payload: WebhookPayload, env: Env): Pro
 
   // 更新旧交易状态
   if (tx.hash) {
-    const redis = await getRedis(env); await redis.setex(
+    const redis = await getRedis(env);
+    await redis.setex(
       `tx:status:${tx.hash}`,
       JSON.stringify({
         status: 'replaced',
@@ -972,7 +999,8 @@ async function handleTransactionStillPending(payload: WebhookPayload, env: Env):
   });
 
   // 记录仍在等待状态
-  const redis = await getRedis(env); await redis.setex(
+  const redis = await getRedis(env);
+    await redis.setex(
     `tx:stillPending:${tx.id}`,
     JSON.stringify({
       ...tx,

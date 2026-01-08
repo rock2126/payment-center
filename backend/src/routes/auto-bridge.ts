@@ -17,14 +17,18 @@ import { PrivyClient, type AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
 import type { Redis } from 'ioredis';
 import { WalletMappingService } from '../services/wallet-mapping';
+import { getRedis } from '../adapters/redis';
 
 const app = new Hono<{ Bindings: Env }>();
 
 // Helper to get services from env
-function getServices(env: Env): { redis: Redis | null; walletService: WalletMappingService | null } {
+async function getServices(env: Env): Promise<{ redis: Redis | null; walletService: WalletMappingService | null; walletMappingService: WalletMappingService | null }> {
+  const redis = await getRedis(env);
+  const walletService = (env as any).walletService || null;
   return {
-    redis: (env as any).redis || null,
-    walletService: (env as any).walletService || null,
+    redis,
+    walletService,
+    walletMappingService: walletService, // alias
   };
 }
 
