@@ -11,6 +11,16 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
+import type { Redis } from 'ioredis';
+import { WalletMappingService } from '../services/wallet-mapping';
+
+// Helper to get services from env
+function getServices(env: Env): { redis: Redis | null; walletService: WalletMappingService | null } {
+  return {
+    redis: (env as any).redis || null,
+    walletService: (env as any).walletService || null,
+  };
+}
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -90,8 +100,9 @@ function getPrivyNodeClient(env: Env) {
 app.get('/task/:taskId', async (c) => {
   try {
     const taskId = c.req.param('taskId');
+    const { redis } = getServices(c.env);
     
-    const taskDataJson = await c.env.KV?.get(`bridge-task:${taskId}`);
+    const taskDataJson = redis ? await redis.get(`bridge-task:${taskId}`) : null;
     if (!taskDataJson) {
       return c.json({ error: 'Task not found' }, 404);
     }
@@ -216,13 +227,19 @@ app.post('/withdraw', async (c) => {
       }, 400);
     }
 
-    // Get wallet ID from KV
-    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
-    if (!walletId) {
+    // Get wallet from database
+    const { walletService } = getServices(c.env);
+    if (!walletService) {
+      return c.json({ error: 'Wallet service not available' }, 500);
+    }
+
+    const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'solana');
+    if (!wallet) {
       return c.json({ error: 'Server wallet not found for this account' }, 404);
     }
 
-    const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+    const walletId = wallet.walletId;
+    const walletAddress = wallet.address;
     console.log('[Solana Bridge] Found wallet:', walletAddress, 'ID:', walletId);
 
     // 🔥 Tron 需要两步桥接：Solana → BSC → Tron
@@ -380,15 +397,21 @@ async function handleTronTwoHopBridge(c: any, params: {
     console.log('[Solana Bridge - Tron] Step 1/2: Solana → BSC');
 
     // 获取用户的 BSC Server Wallet（作为中转）
-    const bscWalletId = await c.env.KV?.get(`evm:wallet:trade-account:${tradeAccountId}`);
-    if (!bscWalletId) {
+    const { walletService: walletSvc } = getServices(c.env);
+    if (!walletSvc) {
+      return c.json({ error: 'Wallet service not available' }, 500);
+    }
+
+    const bscWallet = await walletSvc.getWalletByTradeAccount(tradeAccountId, 'evm' as any);
+    if (!bscWallet) {
       return c.json({ 
         error: 'BSC wallet not found. Please create BSC wallet first.',
         hint: 'Try depositing to BSC first to create the wallet automatically.'
       }, 404);
     }
 
-    const bscWalletAddress = await c.env.KV?.get(`evm:wallet:address:${bscWalletId}`);
+    const bscWalletId = bscWallet.walletId;
+    const bscWalletAddress = bscWallet.address;
     console.log('[Solana Bridge - Tron] BSC intermediate wallet:', bscWalletAddress);
 
     // 源 token: Solana USDC/USDT
@@ -487,17 +510,20 @@ async function handleTronTwoHopBridge(c: any, params: {
     };
 
     // 保存任务数据
-    await c.env.KV?.put(
-      `bridge-task:${taskId}`,
-      JSON.stringify(taskData),
-      { expirationTtl: 86400 } // 24小时过期
-    );
+    const { redis } = getServices(c.env);
+    if (redis) {
+      await redis.setex(
+        `bridge-task:${taskId}`,
+        86400, // 24小时过期
+        JSON.stringify(taskData)
+      );
 
-    // 添加到待处理队列
-    const pendingTasks = await c.env.KV?.get('bridge-tasks:pending');
-    const taskIds = pendingTasks ? JSON.parse(pendingTasks) : [];
-    taskIds.push(taskId);
-    await c.env.KV?.put('bridge-tasks:pending', JSON.stringify(taskIds));
+      // 添加到待处理队列
+      const pendingTasks = await redis.get('bridge-tasks:pending');
+      const taskIds = pendingTasks ? JSON.parse(pendingTasks) : [];
+      taskIds.push(taskId);
+      await redis.set('bridge-tasks:pending', JSON.stringify(taskIds));
+    }
 
     console.log('[Solana Bridge - Tron] Task saved:', taskId);
 

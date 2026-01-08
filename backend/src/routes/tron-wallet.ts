@@ -19,6 +19,8 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
+import { WalletMappingService } from '../services/wallet-mapping';
+import { getStandaloneContext } from '../standalone/context';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -83,19 +85,19 @@ app.post('/create', async (c) => {
 
     console.log('[TRON Wallet] Creating server-owned TRON wallet for tradeAccountId:', tradeAccountId, 'privyUser:', privyUserId);
 
-    // 🔥 Check if tradeAccount already has a TRON wallet (stored in KV)
-    const existingWalletId = await c.env.KV?.get(`tron:wallet:trade-account:${tradeAccountId}`);
-    if (existingWalletId) {
-      // Get existing wallet info
-      const walletAddress = await c.env.KV?.get(`tron:wallet:address:${existingWalletId}`);
-      const walletPublicKey = await c.env.KV?.get(`tron:wallet:publicKey:${existingWalletId}`);
-      
-      console.log('[TRON Wallet] TradeAccount already has a wallet:', existingWalletId);
+    // Get wallet mapping service
+    const { privyDb } = getStandaloneContext();
+    const walletService = new WalletMappingService(privyDb);
+
+    // Check if tradeAccount already has a TRON wallet
+    const existingWallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'tron');
+    if (existingWallet) {
+      console.log('[TRON Wallet] TradeAccount already has a wallet:', existingWallet.walletId);
       return c.json({
-        address: walletAddress,
-        walletId: existingWalletId,
+        address: existingWallet.address,
+        walletId: existingWallet.walletId,
         chainType: 'tron',
-        publicKey: walletPublicKey,
+        publicKey: existingWallet.publicKey,
         tradeAccountId,
         existing: true,
         message: 'TradeAccount already has a TRON wallet'
@@ -123,28 +125,31 @@ app.post('/create', async (c) => {
     console.log('[TRON Wallet] Wallet ID:', wallet.id);
     console.log('[TRON Wallet] Owner ID:', wallet.owner_id);
 
-    // 🔥 Store wallet mapping using tradeAccountId as key (like Solana)
-    await c.env.KV?.put(`tron:wallet:trade-account:${tradeAccountId}`, wallet.id);
-    await c.env.KV?.put(`tron:wallet:address:${wallet.id}`, wallet.address);
-    await c.env.KV?.put(`tron:wallet:publicKey:${wallet.id}`, wallet.public_key || '');
-    await c.env.KV?.put(`tron:wallet:owner:${wallet.id}`, tradeAccountId);
-    // Also store reverse lookup by address
-    await c.env.KV?.put(`tron:wallet:by-address:${wallet.address}`, tradeAccountId);
+    // Store wallet mapping in database
+    await walletService.saveWallet({
+      tradeAccountId,
+      walletId: wallet.id,
+      address: wallet.address,
+      publicKey: wallet.public_key || undefined,
+      chain: 'tron',
+    });
 
     // Fund the new wallet with initial TRX (for first transactions)
     let fundingTxid: string | undefined;
     let fundingAmount = 0;
     
     try {
-      // 检查用户今天的转账次数限制（每天最多1次）
+      // Get Redis for funding rate limit
+      const { redis } = getStandaloneContext();
+      
+      // Check daily funding limit (1 time per day)
       const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
       const fundingKey = `tron:funding:${tradeAccountId}:${today}`;
-      const fundingCount = await c.env.KV?.get(fundingKey);
-      const currentCount = fundingCount ? parseInt(fundingCount) : 0;
+      const fundingCountStr = await redis.get(fundingKey);
+      const currentCount = fundingCountStr ? parseInt(fundingCountStr) : 0;
       
       if (currentCount >= 1) {
         console.log('[TRON Wallet] TradeAccount has reached daily funding limit:', currentCount);
-        // 继续创建钱包，但不资助
         return c.json({
           address: wallet.address,
           walletId: wallet.id,
@@ -197,10 +202,8 @@ app.post('/create', async (c) => {
           fundingAmount = initialTrxAmount;
           console.log('[TRON Wallet] ✅ Funded wallet successfully:', fundingTxid);
           
-          // 更新转账次数计数器（24小时后自动过期）
-          await c.env.KV?.put(fundingKey, (currentCount + 1).toString(), {
-            expirationTtl: 86400 // 24 hours
-          });
+          // Update funding counter (expires after 24 hours)
+          await redis.setex(fundingKey, 86400, (currentCount + 1).toString());
           console.log('[TRON Wallet] Updated funding count:', currentCount + 1, '/1 for today');
         } else {
           console.warn('[TRON Wallet] ⚠️ Funding transaction failed:', tx);
@@ -213,25 +216,8 @@ app.post('/create', async (c) => {
       console.error('[TRON Wallet] ⚠️ Failed to fund wallet (non-critical):', fundingError);
     }
 
-    // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
-    const eventKey = `server-wallet:created:tron:${Date.now()}`;
-    await c.env.KV?.put(
-      eventKey,
-      JSON.stringify({
-        type: 'server_wallet.created',
-        chain: 'tron',
-        chainType: 'tron',
-        address: wallet.address,
-        walletId: wallet.id,
-        ownerId: wallet.owner_id,
-        privyUserId: userId,
-        mode: 'server-owned (Mode 2)',
-        funding: fundingTxid ? { txid: fundingTxid, amount: fundingAmount } : null,
-        timestamp: new Date().toISOString(),
-      }),
-      { expirationTtl: 86400 * 90 } // 90天保留
-    );
-    console.log(`[TRON Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
+    // Log server wallet creation event
+    console.log(`[TRON Wallet] ✅ Created server-owned wallet - Address: ${wallet.address}, WalletID: ${wallet.id}`);
 
     return c.json({
       address: wallet.address,
@@ -294,29 +280,29 @@ app.get('/', async (c) => {
     const accessToken = authHeader.substring(7);
     const claims = await privyAuth.verifyAuthToken(accessToken);
 
-    // 🔥 Get tradeAccountId from query params
+    // Get tradeAccountId from query params
     const tradeAccountId = c.req.query('tradeAccountId');
     if (!tradeAccountId) {
       return c.json({ error: 'Missing tradeAccountId query parameter' }, 400);
     }
 
-    // Look up wallet from KV storage using tradeAccountId
-    const walletId = await c.env.KV?.get(`tron:wallet:trade-account:${tradeAccountId}`);
+    // Get wallet mapping service
+    const { privyDb } = getStandaloneContext();
+    const walletService = new WalletMappingService(privyDb);
+
+    // Look up wallet from database
+    const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'tron');
     
-    if (!walletId) {
+    if (!wallet) {
       return c.json({ exists: false, tradeAccountId });
     }
 
-    // Get wallet details from KV
-    const walletAddress = await c.env.KV?.get(`tron:wallet:address:${walletId}`);
-    const walletPublicKey = await c.env.KV?.get(`tron:wallet:publicKey:${walletId}`);
-
     return c.json({
       exists: true,
-      address: walletAddress,
-      walletId: walletId,
+      address: wallet.address,
+      walletId: wallet.walletId,
       chainType: 'tron',
-      publicKey: walletPublicKey,
+      publicKey: wallet.publicKey,
       tradeAccountId,
       mode: 'server-owned'
     });
@@ -346,25 +332,27 @@ app.get('/check', async (c) => {
     const accessToken = authHeader.substring(7);
     const claims = await privyAuth.verifyAuthToken(accessToken);
 
-    // 🔥 Get tradeAccountId from query params
+    // Get tradeAccountId from query params
     const tradeAccountId = c.req.query('tradeAccountId');
     if (!tradeAccountId) {
       return c.json({ error: 'Missing tradeAccountId query parameter' }, 400);
     }
 
-    // Check if tradeAccount has a wallet in KV
-    const walletId = await c.env.KV?.get(`tron:wallet:trade-account:${tradeAccountId}`);
+    // Get wallet mapping service
+    const { privyDb } = getStandaloneContext();
+    const walletService = new WalletMappingService(privyDb);
+
+    // Check if tradeAccount has a wallet
+    const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'tron');
     
-    if (!walletId) {
+    if (!wallet) {
       return c.json({ exists: false, chain: 'tron', tradeAccountId });
     }
 
-    const walletAddress = await c.env.KV?.get(`tron:wallet:address:${walletId}`);
-
     return c.json({
       exists: true,
-      address: walletAddress,
-      walletId: walletId,
+      address: wallet.address,
+      walletId: wallet.walletId,
       chain: 'tron',
       chainType: 'tron',
       tradeAccountId,
@@ -387,20 +375,22 @@ app.get('/by-wallet-id/:walletId', async (c) => {
   try {
     const walletId = c.req.param('walletId');
     
-    const walletAddress = await c.env.KV?.get(`tron:wallet:address:${walletId}`);
-    const walletPublicKey = await c.env.KV?.get(`tron:wallet:publicKey:${walletId}`);
-    const walletOwner = await c.env.KV?.get(`tron:wallet:owner:${walletId}`);
+    // Get wallet mapping service
+    const { privyDb } = getStandaloneContext();
+    const walletService = new WalletMappingService(privyDb);
     
-    if (!walletAddress) {
+    const wallet = await walletService.getWalletById(walletId);
+    
+    if (!wallet) {
       return c.json({ exists: false });
     }
     
     return c.json({
       exists: true,
       walletId,
-      address: walletAddress,
-      publicKey: walletPublicKey,
-      userId: walletOwner,
+      address: wallet.address,
+      publicKey: wallet.publicKey,
+      userId: wallet.owner,
       chainType: 'tron'
     });
   } catch (error: any) {

@@ -2,6 +2,12 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerClient } from '@privy-io/server-auth';
 import { PrivyClient, type AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
+import type { Redis } from 'ioredis';
+
+// Helper to get Redis from env
+function getRedis(env: Env): Redis | null {
+  return (env as any).redis || null;
+}
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -291,9 +297,10 @@ app.post('/sponsor-and-sign', async (c) => {
     // else if (mtlpBalance >= 1000) MAX_SPONSORED_TX_PER_DAY = 50; // VIP
     
     const rateLimitKey = `tron:sponsor:ratelimit:${claims.userId}:${new Date().toISOString().split('T')[0]}`;
+    const redis = getRedis(c.env);
     
     try {
-      const currentCount = await c.env.KV?.get(rateLimitKey);
+      const currentCount = redis ? await redis.get(rateLimitKey) : null;
       const count = currentCount ? parseInt(currentCount) : 0;
 
       if (count >= MAX_SPONSORED_TX_PER_DAY) {
@@ -319,9 +326,9 @@ app.post('/sponsor-and-sign', async (c) => {
       }
 
       // 递增计数器
-      await c.env.KV?.put(rateLimitKey, (count + 1).toString(), {
-        expirationTtl: 86400, // 24 hours
-      });
+      if (redis) {
+        await redis.setex(rateLimitKey, 86400, (count + 1).toString()); // 24 hours TTL
+      }
 
       console.log('[TronSponsor] Rate limit check passed:', count + 1, '/', MAX_SPONSORED_TX_PER_DAY);
       
@@ -564,11 +571,12 @@ async function logSponsorEvent(env: Env, event: {
   [key: string]: any;
 }) {
   try {
-    // 方案1: 存储到 KV (短期日志，7天过期)
+    // 存储到 Redis (短期日志，7天过期)
+    const redis = getRedis(env);
     const logKey = `tron:sponsor:log:${event.type}:${Date.now()}:${event.userId}`;
-    await env.KV?.put(logKey, JSON.stringify(event), {
-      expirationTtl: 604800, // 7 days
-    });
+    if (redis) {
+      await redis.setex(logKey, 604800, JSON.stringify(event)); // 7 days TTL
+    }
     
     // 方案2: 也可以存储到 D1 Database (长期分析)
     // await env.D1_DATABASE?.prepare(
@@ -601,23 +609,28 @@ app.get('/sponsor-stats', async (c) => {
     }
 
     const today = new Date().toISOString().split('T')[0];
+    const redis = getRedis(c.env);
     
     // 统计今日所有用户的赞助次数
-    const kvKeys = await c.env.KV?.list({ prefix: `tron:sponsor:ratelimit:` });
     let totalToday = 0;
     const userStats: Record<string, number> = {};
     
-    if (kvKeys) {
-      for (const key of kvKeys.keys) {
-        if (key.name.includes(today)) {
-          const count = await c.env.KV?.get(key.name);
+    if (redis) {
+      const pattern = `tron:sponsor:ratelimit:*:${today}`;
+      let cursor = '0';
+      do {
+        const [nextCursor, keys] = await redis.scan(cursor, 'MATCH', pattern, 'COUNT', 100);
+        cursor = nextCursor;
+        
+        for (const key of keys) {
+          const count = await redis.get(key);
           if (count) {
-            const userId = key.name.split(':')[3]; // Extract user ID
+            const userId = key.split(':')[3]; // Extract user ID
             userStats[userId] = parseInt(count);
             totalToday += parseInt(count);
           }
         }
-      }
+      } while (cursor !== '0');
     }
 
     // 获取赞助钱包余额

@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { CoboApiHandler } from "../api/privy.api";
 import type { Env } from "../index";
 import { PrivyClient } from "@privy-io/node";
+import { WalletMappingService } from "../services/wallet-mapping";
+import { getStandaloneContext } from "../standalone/context";
 
 // Initialize Privy Node client (for wallets)
 function getPrivyNodeClient(env: Env) {
@@ -128,16 +130,17 @@ export function createCoboRoutes() {
         });
       }
 
-      // 非 LB/LD 钱包 - 检查是否是用户的 Privy 钱包
-      // 通过 tradeAccountId 查找用户钱包
+      // Non LB/LD wallet - check if it's user's Privy wallet
+      // Lookup by tradeAccountId
       if (tradeAccountId) {
-        const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
-        const walletAddress = walletId ? await c.env.KV?.get(`solana:wallet:address:${walletId}`) : null;
+        const { privyDb } = getStandaloneContext();
+        const walletService = new WalletMappingService(privyDb);
+        const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'solana');
 
-        if (walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase()) {
+        if (wallet && wallet.address.toLowerCase() === fromAddress.toLowerCase()) {
           console.log('[Transfer] Using user Privy wallet for transfer');
           
-          const result = await handleUserPrivyTransfer(c.env, walletId!, {
+          const result = await handleUserPrivyTransfer(c.env, wallet.walletId, {
             fromAddress,
             toAddress,
             amount,
@@ -286,20 +289,22 @@ export function createCoboRoutes() {
 
       console.log('[v1/wallet/create] Creating Privy Server Wallet for tradeAccountId:', accountId);
 
-      // 检查是否已存在钱包
-      const existingWalletId = await c.env.KV?.get(`solana:wallet:trade-account:${accountId}`);
-      if (existingWalletId) {
-        const walletAddress = await c.env.KV?.get(`solana:wallet:address:${existingWalletId}`);
-        
-        console.log('[v1/wallet/create] TradeAccount already has wallet:', walletAddress);
+      // Get wallet mapping service
+      const { privyDb } = getStandaloneContext();
+      const walletService = new WalletMappingService(privyDb);
+
+      // Check if wallet already exists
+      const existingWallet = await walletService.getWalletByTradeAccount(accountId, 'solana');
+      if (existingWallet) {
+        console.log('[v1/wallet/create] TradeAccount already has wallet:', existingWallet.address);
         return c.json({
           code: 200,
           msg: "操作成功",
           success: true,
           data: {
-            walletAddress: walletAddress,
+            walletAddress: existingWallet.address,
             tradeAccountId: accountId,
-            walletId: existingWalletId,
+            walletId: existingWallet.walletId,
             walletName: walletName || `wallet_${accountId}`,
             walletType: "Privy Server Wallet",
             isNew: false,
@@ -332,37 +337,16 @@ export function createCoboRoutes() {
 
       console.log('[v1/wallet/create] Created Privy Solana wallet:', wallet.address);
 
-      // 存储钱包映射到 KV
-      await c.env.KV?.put(`solana:wallet:trade-account:${accountId}`, wallet.id);
-      await c.env.KV?.put(`solana:wallet:address:${wallet.id}`, wallet.address);
-      await c.env.KV?.put(`solana:wallet:owner:${wallet.id}`, accountId);
-      await c.env.KV?.put(`solana:wallet:by-address:${wallet.address}`, accountId);
+      // Save wallet mapping to database
+      await walletService.saveWallet({
+        tradeAccountId: accountId,
+        walletId: wallet.id,
+        address: wallet.address,
+        chain: 'solana',
+      });
 
-      // 🔥 同时写入 D1 数据库的 userDepositAddresses 表，供 Java 轮询充值使用
-      const d1 = c.env.D1_PRIVY_DATABASE;
-      if (d1) {
-        try {
-          const { drizzle } = await import('drizzle-orm/d1');
-          const coboSchema = await import('../database/privy-schema');
-          const db = drizzle(d1, { schema: coboSchema });
-          
-          const now = new Date();
-          await db.insert(coboSchema.userDepositAddresses).values({
-            userId: String(accountId),
-            chainId: 'SOL', // Solana
-            address: wallet.address,
-            walletId: wallet.id,
-            addressIndex: 0,
-            status: 'active',
-            createdAt: now,
-            updatedAt: now,
-          });
-          console.log('[v1/wallet/create] ✅ Saved address to D1 userDepositAddresses table');
-        } catch (dbError: any) {
-          // D1 写入失败不影响返回，只记录日志
-          console.error('[v1/wallet/create] ⚠️ Failed to save to D1:', dbError.message);
-        }
-      }
+      // Note: userDepositAddresses table will be automatically populated
+      // through the saveWallet() method in WalletMappingService
 
       // 返回与 Java 兼容的格式
       return c.json({

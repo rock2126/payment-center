@@ -55,7 +55,7 @@ const FAUCET_BALANCE_THRESHOLDS = {
 async function getUserVipTier(privyUserId: string, env: Env): Promise<keyof typeof VIP_TIERS> {
   try {
     // 从 KV 中获取用户 VIP 等级
-    const userTierData = await env.KV.get(`user:vip:${privyUserId}`);
+    const userTierData = await (await getRedis(env)).get(`user:vip:${privyUserId}`);
     if (userTierData) {
       const tier = JSON.parse(userTierData).tier;
       if (tier in VIP_TIERS) {
@@ -146,13 +146,13 @@ async function sendFaucetAlert(chain: 'ethereum' | 'tron' | 'solana', balance: s
   const alertKey = `faucet:alert:${chain}:${new Date().toISOString().split('T')[0]}`;
   
   // 检查今天是否已经发送过告警（避免重复告警）
-  const alreadySent = await env.KV.get(alertKey);
+  const alreadySent = await (await getRedis(env)).get(alertKey);
   if (alreadySent) {
     return;
   }
 
   // 记录告警到 KV（24小时过期）
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     alertKey,
     JSON.stringify({
       chain,
@@ -160,12 +160,12 @@ async function sendFaucetAlert(chain: 'ethereum' | 'tron' | 'solana', balance: s
       threshold,
       timestamp: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 }
+    86400,
   );
 
   // 记录到日志 KV
   const logKey = `faucet:alert:log:${chain}:${Date.now()}`;
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     logKey,
     JSON.stringify({
       chain,
@@ -174,7 +174,7 @@ async function sendFaucetAlert(chain: 'ethereum' | 'tron' | 'solana', balance: s
       message: `⚠️ ${chain.toUpperCase()} Faucet balance is LOW! Current: ${balance}, Threshold: ${threshold}`,
       timestamp: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 30 } // 30天保留
+    86400 * 30, // 30天保留
   );
 
   console.error(`🚨 FAUCET ALERT: ${chain.toUpperCase()} balance (${balance}) is below threshold (${threshold})`);
@@ -200,7 +200,7 @@ async function sponsorWallet(
 }> {
   // 1. 检查是否已经充值过
   const sponsoredKey = `${chain}:sponsored:${address}`;
-  const alreadySponsored = await env.KV.get(sponsoredKey);
+  const alreadySponsored = await (await getRedis(env)).get(sponsoredKey);
   if (alreadySponsored) {
     return {
       success: false,
@@ -338,7 +338,7 @@ async function sponsorWallet(
     }
 
     // 5. 记录充值成功到 KV
-    await env.KV.put(
+    const redis = await getRedis(env); await redis.setex(
       sponsoredKey,
       JSON.stringify({
         txHash,
@@ -347,12 +347,12 @@ async function sponsorWallet(
         privyUserId,
         timestamp: new Date().toISOString(),
       }),
-      { expirationTtl: 86400 * 365 } // 1年保留
+      86400 * 365, // 1年保留
     );
 
     // 6. 记录日志
     const logKey = `${chain}:sponsor:log:${Date.now()}`;
-    await env.KV.put(
+    const redis = await getRedis(env); await redis.setex(
       logKey,
       JSON.stringify({
         chain,
@@ -364,7 +364,7 @@ async function sponsorWallet(
         explorerUrl,
         timestamp: new Date().toISOString(),
       }),
-      { expirationTtl: 86400 * 30 } // 30天保留
+      86400 * 30, // 30天保留
     );
 
     console.log(`✅ Sponsored ${chain} wallet: ${address} with ${fundingAmount} (VIP: ${vipTier})`);
@@ -380,7 +380,7 @@ async function sponsorWallet(
     
     // 记录错误日志
     const errorKey = `${chain}:sponsor:error:${Date.now()}`;
-    await env.KV.put(
+    const redis = await getRedis(env); await redis.setex(
       errorKey,
       JSON.stringify({
         chain,
@@ -390,7 +390,7 @@ async function sponsorWallet(
         error: error instanceof Error ? error.message : 'Unknown error',
         timestamp: new Date().toISOString(),
       }),
-      { expirationTtl: 86400 * 7 } // 7天保留
+      86400 * 7, // 7天保留
     );
 
     // 记录交易失败事件
@@ -500,7 +500,7 @@ app.get('/status/:chain/:address', async (c) => {
     }
 
     const sponsoredKey = `${chain}:sponsored:${address}`;
-    const sponsorData = await c.env.KV.get(sponsoredKey);
+    const sponsorData = await (await getRedis(c.env)).get(sponsoredKey);
 
     if (sponsorData) {
       return c.json({
@@ -555,7 +555,7 @@ app.post('/set-vip', async (c) => {
     }
 
     // 保存到 KV
-    await c.env.KV.put(
+    const redis = await getRedis(c.env); await redis.setex(
       `user:vip:${privyUserId}`,
       JSON.stringify({
         tier,
@@ -596,7 +596,7 @@ app.get('/alerts', async (c) => {
     // 获取所有链的今日告警
     for (const chain of ['ethereum', 'tron', 'solana']) {
       const alertKey = `faucet:alert:${chain}:${new Date().toISOString().split('T')[0]}`;
-      const alertData = await c.env.KV.get(alertKey);
+      const alertData = await (await getRedis(c.env)).get(alertKey);
       
       if (alertData) {
         alerts.push(JSON.parse(alertData));

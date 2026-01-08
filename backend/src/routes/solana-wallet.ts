@@ -19,8 +19,18 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
+import type { Redis } from 'ioredis';
+import { WalletMappingService } from '../services/wallet-mapping';
 
 const app = new Hono<{ Bindings: Env }>();
+
+// Helper to get services from env
+function getServices(env: Env): { redis: Redis | null; walletService: WalletMappingService | null } {
+  return {
+    redis: (env as any).redis || null,
+    walletService: (env as any).walletService || null,
+  };
+}
 
 // Initialize Privy server-auth client (for token verification)
 function getPrivyServerAuthClient(env: Env) {
@@ -92,15 +102,18 @@ app.post('/create', async (c) => {
 
     console.log('[Solana Wallet] Creating wallet for tradeAccountId:', tradeAccountId, 'privyUser:', privyUserId);
 
-    // 🔥 Use tradeAccountId as the unique key (not privyUserId)
-    const existingWalletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
-    if (existingWalletId) {
-      const walletAddress = await c.env.KV?.get(`solana:wallet:address:${existingWalletId}`);
-      
-      console.log('[Solana Wallet] TradeAccount already has a Solana wallet:', existingWalletId);
+    // Check if wallet already exists using database
+    const { walletService, redis } = getServices(c.env);
+    if (!walletService) {
+      return c.json({ error: 'Wallet service not available' }, 500);
+    }
+
+    const existingWallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'solana');
+    if (existingWallet) {
+      console.log('[Solana Wallet] TradeAccount already has a Solana wallet:', existingWallet.walletId);
       return c.json({
-        address: walletAddress,
-        walletId: existingWalletId,
+        address: existingWallet.address,
+        walletId: existingWallet.walletId,
         chainType: 'solana',
         tradeAccountId,
         existing: true,
@@ -126,32 +139,36 @@ app.post('/create', async (c) => {
     console.log('[Solana Wallet] Wallet ID:', wallet.id);
     console.log('[Solana Wallet] Owner ID:', wallet.owner_id);
 
-    // Store wallet mapping in KV using tradeAccountId as key
-    await c.env.KV?.put(`solana:wallet:trade-account:${tradeAccountId}`, wallet.id);
-    await c.env.KV?.put(`solana:wallet:address:${wallet.id}`, wallet.address);
-    await c.env.KV?.put(`solana:wallet:owner:${wallet.id}`, tradeAccountId);
-    // Also store reverse lookup by address
-    await c.env.KV?.put(`solana:wallet:by-address:${wallet.address}`, tradeAccountId);
+    // Store wallet mapping in database
+    await walletService.saveWallet({
+      tradeAccountId,
+      walletId: wallet.id,
+      address: wallet.address,
+      publicKey: wallet.public_key || undefined,
+      chain: 'solana',
+    });
 
-    // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
-    const eventKey = `server-wallet:created:solana:${Date.now()}`;
-    await c.env.KV?.put(
-      eventKey,
-      JSON.stringify({
-        type: 'server_wallet.created',
-        chain: 'solana',
-        chainType: 'solana',
-        address: wallet.address,
-        walletId: wallet.id,
-        ownerId: wallet.owner_id,
-        tradeAccountId: tradeAccountId,
-        privyUserId: privyUserId,
-        mode: 'server-owned (Mode 2)',
-        timestamp: new Date().toISOString(),
-      }),
-      { expirationTtl: 86400 * 90 } // 90天保留
-    );
-    console.log(`[Solana Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
+    // 🔥 记录 Server Wallet 创建事件到 Redis（模拟 webhook 事件）
+    if (redis) {
+      const eventKey = `server-wallet:created:solana:${Date.now()}`;
+      await redis.setex(
+        eventKey,
+        86400 * 30, // 30 天 TTL
+        JSON.stringify({
+          type: 'server_wallet.created',
+          chain: 'solana',
+          chainType: 'solana',
+          address: wallet.address,
+          walletId: wallet.id,
+          ownerId: wallet.owner_id,
+          tradeAccountId: tradeAccountId,
+          privyUserId: privyUserId,
+          mode: 'server-owned (Mode 2)',
+          timestamp: new Date().toISOString(),
+        })
+      );
+      console.log(`[Solana Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
+    }
 
     return c.json({
       address: wallet.address,
@@ -259,15 +276,19 @@ app.get('/check', async (c) => {
       return c.json({ error: 'Missing tradeAccountId query param' }, 400);
     }
 
-    // 🔥 Check KV storage using tradeAccountId
-    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+    // Get wallet from database
+    const { walletService } = getServices(c.env);
+    if (!walletService) {
+      return c.json({ error: 'Wallet service not available' }, 500);
+    }
+
+    const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'solana');
     
-    if (walletId) {
-      const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+    if (wallet) {
       return c.json({
         exists: true,
-        address: walletAddress,
-        walletId: walletId,
+        address: wallet.address,
+        walletId: wallet.walletId,
         tradeAccountId,
         chain: 'solana',
         chainType: 'solana',
@@ -840,18 +861,22 @@ app.get('/internal/get', async (c) => {
 
     console.log('[Solana Wallet Internal] Getting wallet for tradeAccountId:', tradeAccountId);
 
-    // Check KV storage
-    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+    // Check database
+    const { walletService } = getServices(c.env);
+    if (!walletService) {
+      return c.json({ success: false, error: 'Wallet service not available' }, 500);
+    }
+
+    const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'solana');
     
-    if (walletId) {
-      const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
-      console.log('[Solana Wallet Internal] Found wallet:', walletAddress);
+    if (wallet) {
+      console.log('[Solana Wallet Internal] Found wallet:', wallet.address);
       
       return c.json({
         success: true,
         exists: true,
-        address: walletAddress,
-        walletId: walletId,
+        address: wallet.address,
+        walletId: wallet.walletId,
         tradeAccountId,
         chainType: 'solana',
       });
@@ -921,13 +946,19 @@ app.post('/transfer', async (c) => {
       privyUserId: claims.userId,
     });
 
-    // Get wallet ID from KV
-    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
-    if (!walletId) {
+    // Get wallet from database
+    const { walletService } = getServices(c.env);
+    if (!walletService) {
+      return c.json({ error: 'Wallet service not available' }, 500);
+    }
+
+    const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'solana');
+    if (!wallet) {
       return c.json({ error: 'Server wallet not found for this account' }, 404);
     }
 
-    const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+    const walletId = wallet.walletId;
+    const walletAddress = wallet.address;
     console.log('[Solana Transfer] Found wallet:', walletAddress, 'ID:', walletId);
 
     // Token mint addresses (Solana mainnet)
@@ -1112,9 +1143,14 @@ app.post('/memo', async (c) => {
       memoLength: memo.length,
     });
 
-    // Get wallet ID from KV by tradeAccountId
-    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
-    if (!walletId) {
+    // Get wallet from database
+    const { walletService } = getServices(c.env);
+    if (!walletService) {
+      return c.json({ success: false, error: 'Wallet service not available' }, 500);
+    }
+
+    const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'solana');
+    if (!wallet) {
       console.error('[Solana Memo] Wallet not found for tradeAccountId:', tradeAccountId);
       return c.json({
         success: false,
@@ -1122,15 +1158,8 @@ app.post('/memo', async (c) => {
       }, 404);
     }
 
-    const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
-    if (!walletAddress) {
-      console.error('[Solana Memo] Wallet address not found for walletId:', walletId);
-      return c.json({
-        success: false,
-        error: 'Wallet address not found'
-      }, 404);
-    }
-
+    const walletId = wallet.walletId;
+    const walletAddress = wallet.address;
     console.log('[Solana Memo] Found wallet:', walletAddress, 'ID:', walletId);
 
     // Import Solana dependencies

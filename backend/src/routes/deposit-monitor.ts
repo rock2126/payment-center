@@ -20,7 +20,22 @@
 import { Hono } from 'hono';
 import { eq } from 'drizzle-orm';
 import type { Env } from '../index';
+import type { Redis } from 'ioredis';
 import { LiFiSwapService } from '../services/lifiSwapService';
+import { WalletMappingService } from '../services/wallet-mapping';
+
+// Helper: Get services from context
+function getServices(env: Env) {
+  // @ts-ignore
+  const redis: Redis | null = env.redis || null;
+  // @ts-ignore
+  const db = env.db || null;
+  // @ts-ignore
+  const privyDb = env.privyDb || null;
+  
+  const walletService = db && privyDb ? new WalletMappingService(db, privyDb) : null;
+  return { redis, walletService };
+}
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -367,20 +382,13 @@ export async function getSolanaDepositTransaction(
  */
 async function getPrivyWalletIdByAddress(env: Env, walletAddress: string): Promise<string | null> {
   try {
-    // 遍历所有 walletId 查找对应的地址
-    const walletPrefix = 'solana:wallet:address:';
-    const list = await env.KV?.list({ prefix: walletPrefix, limit: 1000 });
-    
-    if (list?.keys) {
-      for (const key of list.keys) {
-        const address = await env.KV?.get(key.name);
-        if (address === walletAddress) {
-          // 从 key 中提取 walletId
-          const walletId = key.name.replace(walletPrefix, '');
-          console.log(`[getPrivyWalletIdByAddress] Found walletId: ${walletId.slice(0, 10)}... for address: ${walletAddress.slice(0, 10)}...`);
-          return walletId;
-        }
-      }
+    const { walletService } = getServices(env);
+    if (!walletService) return null;
+
+    const wallet = await walletService.findWalletByAddress('solana', walletAddress);
+    if (wallet) {
+      console.log(`[getPrivyWalletIdByAddress] Found walletId: ${wallet.walletId.slice(0, 10)}... for address: ${walletAddress.slice(0, 10)}...`);
+      return wallet.walletId;
     }
     
     console.log(`[getPrivyWalletIdByAddress] WalletId not found for address: ${walletAddress.slice(0, 10)}...`);
@@ -428,9 +436,10 @@ async function checkWalletDeposits(
 
       console.log(`[DepositMonitor] ${chain} ${symbol} balance:`, balanceResult);
 
-      // 从 KV 获取之前的余额
+      // 从 Redis 获取之前的余额
+      const { redis } = getServices(env);
       const balanceKey = `deposit:balance:${chain}:${symbol}:${walletAddress}`;
-      const previousBalance = await env.KV?.get(balanceKey) || '0';
+      const previousBalance = redis ? (await redis.get(balanceKey) || '0') : '0';
 
       console.log(`[DepositMonitor] Previous balance for ${balanceKey}:`, previousBalance);
 
@@ -478,13 +487,11 @@ async function checkWalletDeposits(
 
         // 🔥 先更新余额，防止重复检测同一笔充值
         // ⚠️ 即使 D1 保存失败，也要更新余额，否则会无限循环
-        await env.KV?.put(balanceKey, currentBalance);
+        if (redis) await redis.set(balanceKey, currentBalance);
 
-        // 记录充值事件到 KV
+        // 记录充值事件到 Redis
         const eventKey = `deposit:event:${chain}:${walletAddress}:${Date.now()}`;
-        await env.KV?.put(eventKey, JSON.stringify(depositRecord), {
-          expirationTtl: 86400 * 30, // 30 天
-        });
+        if (redis) await redis.setex(eventKey, 86400 * 30, JSON.stringify(depositRecord)); // 30 天 TTL
 
         // 🔥 写入 D1 数据库，供 Java 服务轮询
         try {
@@ -534,7 +541,7 @@ async function checkWalletDeposits(
         }
       } else {
         // 没有新充值，但检查是否有非 USDC 余额需要 swap
-        await env.KV?.put(balanceKey, currentBalance);
+        if (redis) await redis.set(balanceKey, currentBalance);
         
         // 🔥 如果 Solana 上有非 USDC 余额，自动 swap 成 USDC
         if (chain === 'solana' && symbol !== 'USDC' && currentBigInt > 0n) {
@@ -559,7 +566,7 @@ async function checkWalletDeposits(
                   txHash: swapResult.txHash,
                 });
                 // swap 成功后更新余额为 0
-                await env.KV?.put(balanceKey, '0');
+                if (redis) await redis.set(balanceKey, '0');
               } else {
                 console.error(`[DepositMonitor] ❌ Auto-swap failed:`, swapResult.error);
               }
@@ -663,30 +670,32 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
 
 /**
  * 获取所有需要监控的钱包
- * 🔥 支持 Privy 钱包（使用 solana:wallet:trade-account:* 键）
+ * 🔥 使用数据库（WalletMappingService）替代 KV
  */
 async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; address: string; userId: string }>> {
   const wallets: Array<{ chain: string; address: string; userId: string }> = [];
-
-  // 🔥 1. 首先从 KV 获取 Privy Server Wallet（使用 trade-account 作为 key）
-  const privyPrefix = 'solana:wallet:trade-account:';
-  const privyList = await env.KV?.list({ prefix: privyPrefix, limit: 1000 });
+  const { walletService } = getServices(env);
   
-  if (privyList?.keys) {
-    console.log(`[DepositMonitor] Found ${privyList.keys.length} Privy wallets in KV`);
-    for (const key of privyList.keys) {
-      const tradeAccountId = key.name.replace(privyPrefix, '');
-      const walletId = await env.KV?.get(key.name);
-      
-      if (walletId) {
-        const addressKey = `solana:wallet:address:${walletId}`;
-        const address = await env.KV?.get(addressKey);
-        
-        if (address) {
-          wallets.push({ chain: 'solana', address, userId: tradeAccountId });
-        }
+  if (!walletService) {
+    console.warn('[DepositMonitor] WalletMappingService not available');
+    return wallets;
+  }
+
+  // 🔥 从数据库获取所有 Solana 钱包
+  try {
+    const solanaWallets = await walletService.getAllWalletsByChain('solana');
+    for (const wallet of solanaWallets) {
+      if (wallet.address) {
+        wallets.push({ 
+          chain: 'solana', 
+          address: wallet.address, 
+          userId: wallet.userId || wallet.walletId 
+        });
       }
     }
+    console.log(`[DepositMonitor] Found ${solanaWallets.length} Solana wallets from database`);
+  } catch (error) {
+    console.error('[DepositMonitor] Error fetching Solana wallets:', error);
   }
 
   // 🔥 2. 也从 D1 数据库获取（userDepositAddresses 表）
@@ -731,39 +740,36 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
     }
   }
 
-  // 3. 传统的 KV 钱包映射（保持向后兼容）
-  const chains = ['tron', 'solana', 'evm'];
-  
-  for (const chain of chains) {
-    const prefix = `${chain}:wallet:user:`;
-    const list = await env.KV?.list({ prefix, limit: 1000 });
-
-    if (list?.keys) {
-      for (const key of list.keys) {
-        const userId = key.name.replace(prefix, '');
-        const walletId = await env.KV?.get(key.name);
-        
-        if (walletId) {
-          const addressKey = `${chain}:wallet:address:${walletId}`;
-          const address = await env.KV?.get(addressKey);
-          
-          if (address) {
-            // 避免重复
-            const exists = wallets.some(w => w.address === address);
-            if (!exists) {
-              // EVM 钱包需要展开到所有 EVM 链
-              if (chain === 'evm') {
-                wallets.push({ chain: 'ethereum', address, userId });
-                wallets.push({ chain: 'arbitrum', address, userId });
-                wallets.push({ chain: 'bsc', address, userId });
-              } else {
-                wallets.push({ chain, address, userId });
-              }
-            }
-          }
-        }
+  // 🔥 3. 获取其他链的钱包（TRON, EVM）
+  try {
+    const tronWallets = await walletService.getAllWalletsByChain('tron');
+    for (const wallet of tronWallets) {
+      if (wallet.address && !wallets.some(w => w.address === wallet.address)) {
+        wallets.push({ 
+          chain: 'tron', 
+          address: wallet.address, 
+          userId: wallet.userId || wallet.walletId 
+        });
       }
     }
+    console.log(`[DepositMonitor] Found ${tronWallets.length} TRON wallets from database`);
+  } catch (error) {
+    console.error('[DepositMonitor] Error fetching TRON wallets:', error);
+  }
+
+  try {
+    const evmWallets = await walletService.getAllWalletsByChain('evm');
+    for (const wallet of evmWallets) {
+      if (wallet.address && !wallets.some(w => w.address === wallet.address)) {
+        // EVM 钱包展开到所有 EVM 链
+        wallets.push({ chain: 'ethereum', address: wallet.address, userId: wallet.userId || wallet.walletId });
+        wallets.push({ chain: 'arbitrum', address: wallet.address, userId: wallet.userId || wallet.walletId });
+        wallets.push({ chain: 'bsc', address: wallet.address, userId: wallet.userId || wallet.walletId });
+      }
+    }
+    console.log(`[DepositMonitor] Found ${evmWallets.length} EVM wallets from database`);
+  } catch (error) {
+    console.error('[DepositMonitor] Error fetching EVM wallets:', error);
   }
 
   console.log(`[DepositMonitor] Total wallets to monitor: ${wallets.length}`);
@@ -804,12 +810,13 @@ export async function checkAllWalletDeposits(env: Env): Promise<{
     if (allDeposits.length > 0) {
       console.log(`[DepositMonitor] 🎉 Detected ${allDeposits.length} deposits in ${duration}ms`);
       
-      // 记录待处理的桥接任务
-      for (const deposit of allDeposits) {
-        const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
-        await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
-          expirationTtl: 86400 * 7, // 7 天
-        });
+      // 记录待处理的桥接任务到 Redis
+      const { redis } = getServices(env);
+      if (redis) {
+        for (const deposit of allDeposits) {
+          const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
+          await redis.setex(bridgeKey, 86400 * 7, JSON.stringify(deposit)); // 7 天 TTL
+        }
       }
     }
 
@@ -875,7 +882,8 @@ app.get('/debug/:chain/:address', async (c) => {
       }
 
       const balanceKey = `deposit:balance:${chain}:${symbol}:${address}`;
-      const previousBalance = await env.KV?.get(balanceKey);
+      const { redis } = getServices(env);
+      const previousBalance = redis ? await redis.get(balanceKey) : null;
 
       results.push({
         token: symbol,
@@ -948,18 +956,23 @@ app.get('/history/:address', async (c) => {
     // 查找所有链上的充值记录
     const events: DepositDetection[] = [];
     const chains = ['tron', 'ethereum', 'arbitrum', 'bsc', 'solana'];
+    const { redis } = getServices(env);
 
-    for (const chain of chains) {
-      const prefix = `deposit:event:${chain}:${address}:`;
-      const list = await env.KV?.list({ prefix, limit: 100 });
-
-      if (list?.keys) {
-        for (const key of list.keys) {
-          const data = await env.KV?.get(key.name);
-          if (data) {
-            events.push(JSON.parse(data));
+    if (redis) {
+      for (const chain of chains) {
+        const prefix = `deposit:event:${chain}:${address}:*`;
+        let cursor = '0';
+        do {
+          const [nextCursor, keys] = await redis.scan(cursor, 'MATCH', prefix, 'COUNT', 100);
+          cursor = nextCursor;
+          
+          for (const key of keys) {
+            const data = await redis.get(key);
+            if (data) {
+              events.push(JSON.parse(data));
+            }
           }
-        }
+        } while (cursor !== '0');
       }
     }
 
@@ -989,16 +1002,22 @@ app.get('/pending-bridges', async (c) => {
 
   try {
     const pending: DepositDetection[] = [];
-    const prefix = 'bridge:pending:';
-    const list = await env.KV?.list({ prefix, limit: 100 });
+    const prefix = 'bridge:pending:*';
+    const { redis } = getServices(env);
 
-    if (list?.keys) {
-      for (const key of list.keys) {
-        const data = await env.KV?.get(key.name);
-        if (data) {
-          pending.push(JSON.parse(data));
+    if (redis) {
+      let cursor = '0';
+      do {
+        const [nextCursor, keys] = await redis.scan(cursor, 'MATCH', prefix, 'COUNT', 100);
+        cursor = nextCursor;
+        
+        for (const key of keys) {
+          const data = await redis.get(key);
+          if (data) {
+            pending.push(JSON.parse(data));
+          }
         }
-      }
+      } while (cursor !== '0');
     }
 
     return c.json({
@@ -1036,11 +1055,12 @@ export async function scanAllDeposits(env: Env): Promise<{
   if (allDeposits.length > 0) {
     console.log(`[DepositMonitor] 🎉 Detected ${allDeposits.length} deposits in ${duration}ms`);
     
-    for (const deposit of allDeposits) {
-      const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
-      await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
-        expirationTtl: 86400 * 7,
-      });
+    const { redis } = getServices(env);
+    if (redis) {
+      for (const deposit of allDeposits) {
+        const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
+        await redis.setex(bridgeKey, 86400 * 7, JSON.stringify(deposit)); // 7 天
+      }
     }
   }
 
@@ -1067,10 +1087,14 @@ app.delete('/reset/:chain/:address', async (c) => {
     }
 
     const deletedKeys: string[] = [];
-    for (const symbol of Object.keys(tokens)) {
-      const balanceKey = `deposit:balance:${chain}:${symbol}:${address}`;
-      await env.KV?.delete(balanceKey);
-      deletedKeys.push(balanceKey);
+    const { redis } = getServices(env);
+    
+    if (redis) {
+      for (const symbol of Object.keys(tokens)) {
+        const balanceKey = `deposit:balance:${chain}:${symbol}:${address}`;
+        await redis.del(balanceKey);
+        deletedKeys.push(balanceKey);
+      }
     }
 
     return c.json({
@@ -1110,11 +1134,12 @@ export async function scanAllWalletDeposits(env: Env): Promise<{
   if (allDeposits.length > 0) {
     console.log(`[DepositMonitor] 🎉 Detected ${allDeposits.length} deposits in ${duration}ms`);
     
-    for (const deposit of allDeposits) {
-      const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
-      await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
-        expirationTtl: 86400 * 7,
-      });
+    const { redis } = getServices(env);
+    if (redis) {
+      for (const deposit of allDeposits) {
+        const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
+        await redis.setex(bridgeKey, 86400 * 7, JSON.stringify(deposit)); // 7 天 TTL
+      }
     }
   }
 

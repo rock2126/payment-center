@@ -1,7 +1,7 @@
 /**
  * Transaction Tracker Service
  * 
- * 追踪所有链上交易的状态，记录到 KV 存储
+ * 追踪所有链上交易的状态，使用 Redis 存储（替代 KV）
  * 由于我们使用自定义交易发送方式（不是 Privy Transaction API），
  * Privy 不会发送 transaction webhooks，所以我们需要自己追踪
  * 
@@ -14,6 +14,13 @@
  */
 
 import type { Env } from '../index';
+import type { Redis } from 'ioredis';
+
+// Helper: Get Redis from context or env
+function getRedis(env: Env): Redis | null {
+  // @ts-ignore - context may have redis
+  return env.redis || null;
+}
 
 export type TransactionStatus = 
   | 'pending'
@@ -66,25 +73,26 @@ export async function recordTransactionEvent(
     timestamp,
   };
 
-  // 保存事件
-  await env.KV?.put(
-    eventKey,
-    JSON.stringify(fullEvent),
-    { expirationTtl: 86400 * 90 } // 90天保留
-  );
+  // 保存事件到 Redis
+  const redis = getRedis(env);
+  if (redis) {
+    await redis.setex(eventKey, 86400 * 90, JSON.stringify(fullEvent)); // 90天保留
+  }
 
-  // 更新交易最新状态
-  await env.KV?.put(
-    `tx:status:${event.chain}:${event.txHash}`,
-    JSON.stringify({
-      status: event.status,
-      lastUpdate: timestamp,
-      blockNumber: event.blockNumber,
-      gasUsed: event.gasUsed,
-      errorMessage: event.errorMessage,
-    }),
-    { expirationTtl: 86400 * 365 } // 1年保留
-  );
+  // 更新交易最新状态到 Redis
+  if (redis) {
+    await redis.setex(
+      `tx:status:${event.chain}:${event.txHash}`,
+      86400 * 365, // 1年保留
+      JSON.stringify({
+        status: event.status,
+        lastUpdate: timestamp,
+        blockNumber: event.blockNumber,
+        gasUsed: event.gasUsed,
+        errorMessage: event.errorMessage,
+      })
+    );
+  }
 
   console.log(`[TransactionTracker] 📝 Recorded ${event.status} event for ${event.chain} tx: ${event.txHash.substring(0, 20)}...`);
   
@@ -189,7 +197,10 @@ export async function getTransactionStatus(
   gasUsed?: string;
   errorMessage?: string;
 } | null> {
-  const data = await env.KV?.get(`tx:status:${chain}:${txHash}`);
+  const redis = getRedis(env);
+  if (!redis) return null;
+  
+  const data = await redis.get(`tx:status:${chain}:${txHash}`);
   return data ? JSON.parse(data) : null;
 }
 
@@ -208,15 +219,23 @@ export async function getUserTransactions(
     ? `tx:user:${privyUserId}:${chain}:`
     : `tx:user:${privyUserId}:`;
   
-  const list = await env.KV?.list({ prefix, limit });
-  
-  if (!list?.keys.length) {
-    return [];
-  }
+  const redis = getRedis(env);
+  if (!redis) return [];
 
+  // Use Redis SCAN to find keys
+  const keys: string[] = [];
+  let cursor = '0';
+  do {
+    const [nextCursor, foundKeys] = await redis.scan(cursor, 'MATCH', `${prefix}*`, 'COUNT', limit);
+    keys.push(...foundKeys);
+    cursor = nextCursor;
+    if (keys.length >= limit) break;
+  } while (cursor !== '0');
+
+  // Get values for all keys
   const events: TransactionEvent[] = [];
-  for (const key of list.keys) {
-    const data = await env.KV?.get(key.name);
+  for (const key of keys.slice(0, limit)) {
+    const data = await redis.get(key);
     if (data) {
       events.push(JSON.parse(data));
     }
@@ -236,17 +255,20 @@ export async function recordTransactionWithUserIndex(
 ): Promise<string> {
   const eventKey = await recordTransactionEvent(env, event);
   
-  // 如果有用户 ID，创建用户索引
+  // 如果有用户 ID，创建用户索引到 Redis
   if (event.privyUserId) {
-    const userIndexKey = `tx:user:${event.privyUserId}:${event.chain}:${event.txHash}`;
-    await env.KV?.put(
-      userIndexKey,
-      JSON.stringify({
-        ...event,
-        timestamp: new Date().toISOString(),
-      }),
-      { expirationTtl: 86400 * 365 } // 1年保留
-    );
+    const redis = getRedis(env);
+    if (redis) {
+      const userIndexKey = `tx:user:${event.privyUserId}:${event.chain}:${event.txHash}`;
+      await redis.setex(
+        userIndexKey,
+        86400 * 365, // 1年保留
+        JSON.stringify({
+          ...event,
+          timestamp: new Date().toISOString(),
+        })
+      );
+    }
   }
 
   return eventKey;

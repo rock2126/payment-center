@@ -17,8 +17,18 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
+import type { Redis } from 'ioredis';
+import { WalletMappingService } from '../services/wallet-mapping';
 
 const app = new Hono<{ Bindings: Env }>();
+
+// Helper to get services
+function getServices(env: Env): { redis: Redis | null; walletService: WalletMappingService | null } {
+  return {
+    redis: (env as any).redis || null,
+    walletService: (env as any).walletService || null,
+  };
+}
 
 // Supported chains for this generic route
 // Note: TRON and Solana have their own dedicated routes
@@ -103,20 +113,19 @@ app.post('/create', async (c) => {
     const chainType = CHAIN_TYPE_MAP[chain];
     console.log(`[Server Wallet] Creating ${chain} wallet for tradeAccountId:`, tradeAccountId, 'privyUser:', privyUserId);
 
-    // 🔥 Use tradeAccountId as the unique key (like Solana)
-    // For EVM chains, all use the same wallet (since addresses are the same across EVM chains)
-    const storageKey = 'evm';
+    // Get services
+    const { walletService, redis } = getServices(c.env);
+    if (!walletService) {
+      return c.json({ error: 'Wallet service not available' }, 500);
+    }
 
-    // Check if tradeAccount already has a wallet (stored in KV)
-    const existingWalletId = await c.env.KV?.get(`${storageKey}:wallet:trade-account:${tradeAccountId}`);
-    if (existingWalletId) {
-      // Get existing wallet info
-      const walletAddress = await c.env.KV?.get(`${storageKey}:wallet:address:${existingWalletId}`);
-      
-      console.log(`[Server Wallet] TradeAccount already has an EVM wallet for ${chain}:`, existingWalletId);
+    // For EVM chains, all use the same wallet (since addresses are the same across EVM chains)
+    const existingWallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'evm' as any);
+    if (existingWallet) {
+      console.log(`[Server Wallet] TradeAccount already has an EVM wallet for ${chain}:`, existingWallet.walletId);
       return c.json({
-        address: walletAddress,
-        walletId: existingWalletId,
+        address: existingWallet.address,
+        walletId: existingWallet.walletId,
         chain,
         chainType,
         tradeAccountId,
@@ -144,32 +153,36 @@ app.post('/create', async (c) => {
     console.log('[Server Wallet] Wallet ID:', wallet.id);
     console.log('[Server Wallet] Owner ID:', wallet.owner_id);
 
-    // 🔥 Store wallet mapping using tradeAccountId as key (like Solana)
-    await c.env.KV?.put(`${storageKey}:wallet:trade-account:${tradeAccountId}`, wallet.id);
-    await c.env.KV?.put(`${storageKey}:wallet:address:${wallet.id}`, wallet.address);
-    await c.env.KV?.put(`${storageKey}:wallet:owner:${wallet.id}`, tradeAccountId);
-    // Also store reverse lookup by address
-    await c.env.KV?.put(`${storageKey}:wallet:by-address:${wallet.address}`, tradeAccountId);
+    // Store wallet in database
+    await walletService.saveWallet({
+      tradeAccountId,
+      walletId: wallet.id,
+      address: wallet.address,
+      publicKey: wallet.public_key || undefined,
+      chain: 'evm' as any,
+    });
 
-    // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
-    const eventKey = `server-wallet:created:${chain}:${Date.now()}`;
-    await c.env.KV?.put(
-      eventKey,
-      JSON.stringify({
-        type: 'server_wallet.created',
-        chain,
-        chainType,
-        address: wallet.address,
-        walletId: wallet.id,
-        ownerId: wallet.owner_id,
-        tradeAccountId,
-        privyUserId,
-        mode: 'server-owned (Mode 2)',
-        timestamp: new Date().toISOString(),
-      }),
-      { expirationTtl: 86400 * 90 } // 90天保留
-    );
-    console.log(`[Server Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
+    // 🔥 记录 Server Wallet 创建事件到 Redis
+    if (redis) {
+      const eventKey = `server-wallet:created:${chain}:${Date.now()}`;
+      await redis.setex(
+        eventKey,
+        86400 * 90, // 90天保留
+        JSON.stringify({
+          type: 'server_wallet.created',
+          chain,
+          chainType,
+          address: wallet.address,
+          walletId: wallet.id,
+          ownerId: wallet.owner_id,
+          tradeAccountId,
+          privyUserId,
+          mode: 'server-owned (Mode 2)',
+          timestamp: new Date().toISOString(),
+        })
+      );
+      console.log(`[Server Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
+    }
 
     return c.json({
       address: wallet.address,
@@ -231,19 +244,21 @@ app.get('/check', async (c) => {
     }
 
     const chainType = CHAIN_TYPE_MAP[chain];
-    // 🔥 Use tradeAccountId as key
-    const storageKey = 'evm';
-
-    // Check KV for existing wallet
-    const existingWalletId = await c.env.KV?.get(`${storageKey}:wallet:trade-account:${tradeAccountId}`);
     
-    if (existingWalletId) {
-      const walletAddress = await c.env.KV?.get(`${storageKey}:wallet:address:${existingWalletId}`);
-      
+    // Get services
+    const { walletService } = getServices(c.env);
+    if (!walletService) {
+      return c.json({ error: 'Wallet service not available' }, 500);
+    }
+
+    // Check database for existing wallet
+    const wallet = await walletService.getWalletByTradeAccount(tradeAccountId, 'evm' as any);
+    
+    if (wallet) {
       return c.json({
         exists: true,
-        address: walletAddress,
-        walletId: existingWalletId,
+        address: wallet.address,
+        walletId: wallet.walletId,
         chain,
         chainType,
         tradeAccountId,
@@ -290,39 +305,48 @@ app.get('/all', async (c) => {
     const claims = await privyAuth.verifyAuthToken(accessToken);
     const userId = claims.userId;
 
-    // Check all chains
+    // Get all wallets from database
+    const { walletService } = getServices(c.env);
+    if (!walletService) {
+      return c.json({ error: 'Wallet service not available' }, 500);
+    }
+
     const wallets: Array<{
       chain: string;
       address: string | null;
       walletId: string | null;
     }> = [];
 
-    for (const chain of SUPPORTED_CHAINS) {
-      const walletId = await c.env.KV?.get(`${chain}:wallet:user:${userId}`);
-      const address = walletId ? await c.env.KV?.get(`${chain}:wallet:address:${walletId}`) : null;
-      
-      wallets.push({
-        chain,
-        address: address || null,
-        walletId: walletId || null,
-      });
+    // Get EVM wallets
+    const evmWallet = await walletService.getWalletByTradeAccount(userId, 'evm' as any);
+    if (evmWallet) {
+      for (const chain of SUPPORTED_CHAINS) {
+        wallets.push({
+          chain,
+          address: evmWallet.address,
+          walletId: evmWallet.walletId,
+        });
+      }
+    } else {
+      for (const chain of SUPPORTED_CHAINS) {
+        wallets.push({ chain, address: null, walletId: null });
+      }
     }
 
-    // Also check TRON and Solana (from their dedicated routes)
-    const tronWalletId = await c.env.KV?.get(`tron:wallet:user:${userId}`);
-    const tronAddress = tronWalletId ? await c.env.KV?.get(`tron:wallet:address:${tronWalletId}`) : null;
+    // Get TRON wallet
+    const tronWallet = await walletService.getWalletByTradeAccount(userId, 'tron');
     wallets.push({
       chain: 'tron',
-      address: tronAddress || null,
-      walletId: tronWalletId || null,
+      address: tronWallet?.address || null,
+      walletId: tronWallet?.walletId || null,
     });
 
-    const solanaWalletId = await c.env.KV?.get(`solana:wallet:user:${userId}`);
-    const solanaAddress = solanaWalletId ? await c.env.KV?.get(`solana:wallet:address:${solanaWalletId}`) : null;
+    // Get Solana wallet
+    const solanaWallet = await walletService.getWalletByTradeAccount(userId, 'solana');
     wallets.push({
       chain: 'solana',
-      address: solanaAddress || null,
-      walletId: solanaWalletId || null,
+      address: solanaWallet?.address || null,
+      walletId: solanaWallet?.walletId || null,
     });
 
     return c.json({

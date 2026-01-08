@@ -257,7 +257,7 @@ async function handleWalletCreated(
 
       // 记录到 KV
       const logKey = `wallet:created:${chain}:${Date.now()}`;
-      await env.KV.put(
+      const redis = await getRedis(env); await redis.setex(
         logKey,
         JSON.stringify({
           chain,
@@ -265,7 +265,7 @@ async function handleWalletCreated(
           privyUserId: payload.user.id,
           timestamp: new Date().toISOString(),
         }),
-        { expirationTtl: 86400 * 30 } // 30天保留
+        86400 * 30, // 30天保留
       );
 
       console.log(`✅ Recorded ${chain} wallet creation: ${address}`);
@@ -275,7 +275,7 @@ async function handleWalletCreated(
         try {
           // 检查是否已经充值过（防重复）
           const sponsoredKey = `ethereum:sponsored:${address}`;
-          const alreadySponsored = await env.KV.get(sponsoredKey);
+          const alreadySponsored = await (await getRedis(env)).get(sponsoredKey);
           
           if (alreadySponsored) {
             console.log(`⏭️  Ethereum wallet already sponsored: ${address}`);
@@ -285,7 +285,7 @@ async function handleWalletCreated(
           // 🔥 每日限制：每个用户每天只能获得一次 ETH 资助
           const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
           const dailyLimitKey = `ethereum:funding:${payload.user.id}:${today}`;
-          const existingCount = await env.KV.get(dailyLimitKey);
+          const existingCount = await (await getRedis(env)).get(dailyLimitKey);
           const currentCount = existingCount ? parseInt(existingCount, 10) : 0;
 
           if (currentCount >= 1) {
@@ -295,7 +295,7 @@ async function handleWalletCreated(
 
           // 获取用户 VIP 等级
           const vipKey = `user:vip:${payload.user.id}`;
-          const vipData = await env.KV.get(vipKey);
+          const vipData = await (await getRedis(env)).get(vipKey);
           const vipTier = vipData ? JSON.parse(vipData).tier : 'free';
           
           // VIP 等级对应的充值金额（ETH）
@@ -331,7 +331,7 @@ async function handleWalletCreated(
           console.log(`✅ Ethereum wallet sponsored successfully: ${address}`);
 
           // 记录充值成功到钱包
-          await env.KV.put(
+          const redis = await getRedis(env); await redis.setex(
             sponsoredKey,
             JSON.stringify({
               txHash: tx.hash,
@@ -340,14 +340,14 @@ async function handleWalletCreated(
               privyUserId: payload.user.id,
               timestamp: new Date().toISOString(),
             }),
-            { expirationTtl: 86400 * 365 } // 1年保留
+            86400 * 365, // 1年保留
           );
 
           // 记录每日充值次数
-          await env.KV.put(
+          const redis = await getRedis(env); await redis.setex(
             dailyLimitKey,
             String(currentCount + 1),
-            { expirationTtl: 86400 } // 24小时过期
+            86400, // 24小时过期
           );
 
         } catch (error) {
@@ -372,7 +372,7 @@ async function handleUserCreated(payload: WebhookPayload, env: Env): Promise<voi
   console.log('[Privy Webhook] 📝 New user created:', userId);
 
   // 记录用户创建到 KV
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:created:${userId}`,
     JSON.stringify({
       userId,
@@ -380,14 +380,14 @@ async function handleUserCreated(payload: WebhookPayload, env: Env): Promise<voi
       createdAt: payload.user?.created_at,
       timestamp: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 365 } // 1年保留
+    86400 * 365, // 1年保留
   );
 
   // 初始化用户为 free tier
   const vipKey = `user:vip:${userId}`;
-  const existingVip = await env.KV.get(vipKey);
+  const existingVip = await (await getRedis(env)).get(vipKey);
   if (!existingVip) {
-    await env.KV.put(vipKey, JSON.stringify({ tier: 'free', since: new Date().toISOString() }));
+    const redis = await getRedis(env); await redis.setex(vipKey, JSON.stringify({ tier: 'free', since: new Date().toISOString() }));
   }
 }
 
@@ -401,13 +401,13 @@ async function handleUserAuthenticated(payload: WebhookPayload, env: Env): Promi
   console.log('[Privy Webhook] 🔐 User authenticated:', userId);
 
   // 更新最后登录时间
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:lastLogin:${userId}`,
     JSON.stringify({
       timestamp: new Date().toISOString(),
       linkedAccountsCount: payload.user?.linked_accounts?.length || 0,
     }),
-    { expirationTtl: 86400 * 30 } // 30天保留
+    86400 * 30, // 30天保留
   );
 }
 
@@ -424,14 +424,14 @@ async function handleLinkedAccount(payload: WebhookPayload, env: Env): Promise<v
   if (!userId || !accountType) return;
 
   // 记录关联事件
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:linked:${userId}:${accountType}:${Date.now()}`,
     JSON.stringify({
       type: accountType,
       address,
       timestamp: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 365 } // 1年保留
+    86400 * 365, // 1年保留
   );
 }
 
@@ -448,14 +448,14 @@ async function handleUnlinkedAccount(payload: WebhookPayload, env: Env): Promise
   if (!userId || !accountType) return;
 
   // 记录取消关联事件
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:unlinked:${userId}:${accountType}:${Date.now()}`,
     JSON.stringify({
       type: accountType,
       address,
       timestamp: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 365 } // 1年保留
+    86400 * 365, // 1年保留
   );
 }
 
@@ -471,13 +471,13 @@ async function handleUpdatedAccount(payload: WebhookPayload, env: Env): Promise<
   if (!userId || !accountType) return;
 
   // 记录更新事件
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:updated:${userId}:${accountType}:${Date.now()}`,
     JSON.stringify({
       type: accountType,
       timestamp: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 90 } // 90天保留
+    86400 * 90, // 90天保留
   );
 }
 
@@ -493,13 +493,13 @@ async function handleTransferredAccount(payload: WebhookPayload, env: Env): Prom
   if (!userId) return;
 
   // 记录转移事件（这是重要的安全事件）
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:transferred:${userId}:${Date.now()}`,
     JSON.stringify({
       type: accountType,
       timestamp: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 365 } // 1年保留
+    86400 * 365, // 1年保留
   );
 }
 
@@ -514,12 +514,12 @@ async function handleUserDeleted(payload: WebhookPayload, env: Env): Promise<voi
   if (!userId) return;
 
   // 记录删除事件
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:deleted:${userId}`,
     JSON.stringify({
       deletedAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 365 } // 1年保留（用于审计）
+    86400 * 365, // 1年保留（用于审计）
   );
 
   // 可选：清理用户相关数据
@@ -537,12 +537,12 @@ async function handleSessionRevoked(payload: WebhookPayload, env: Env): Promise<
   if (!userId) return;
 
   // 记录会话撤销（安全事件）
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:sessionRevoked:${userId}:${Date.now()}`,
     JSON.stringify({
       timestamp: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 30 } // 30天保留
+    86400 * 30, // 30天保留
   );
 }
 
@@ -557,13 +557,13 @@ async function handleMfaEnabled(payload: WebhookPayload, env: Env): Promise<void
   if (!userId) return;
 
   // 记录 MFA 启用
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:mfa:${userId}`,
     JSON.stringify({
       enabled: true,
       enabledAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 365 * 5 } // 5年保留
+    86400 * 365 * 5, // 5年保留
   );
 
   // 可以给用户发送通知或提升安全等级
@@ -580,13 +580,13 @@ async function handleMfaDisabled(payload: WebhookPayload, env: Env): Promise<voi
   if (!userId) return;
 
   // 记录 MFA 禁用（安全事件）
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:mfa:${userId}`,
     JSON.stringify({
       enabled: false,
       disabledAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 365 * 5 } // 5年保留
+    86400 * 365 * 5, // 5年保留
   );
 
   // 重要：MFA 禁用是高风险事件，可能需要：
@@ -606,12 +606,12 @@ async function handlePrivateKeyExported(payload: WebhookPayload, env: Env): Prom
   if (!userId) return;
 
   // 记录私钥导出（高风险安全事件）
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:keyExported:${userId}:${Date.now()}`,
     JSON.stringify({
       exportedAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 365 * 5 } // 5年保留（合规需要）
+    86400 * 365 * 5, // 5年保留（合规需要）
   );
 
   // 重要：私钥导出后，该钱包不再由 Privy 独家控制
@@ -632,12 +632,12 @@ async function handleWalletRecoverySetup(payload: WebhookPayload, env: Env): Pro
   if (!userId) return;
 
   // 记录恢复设置
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:recoverySetup:${userId}`,
     JSON.stringify({
       setupAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 365 } // 1年保留
+    86400 * 365, // 1年保留
   );
 }
 
@@ -652,12 +652,12 @@ async function handleWalletRecovered(payload: WebhookPayload, env: Env): Promise
   if (!userId) return;
 
   // 记录钱包恢复（安全事件）
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:walletRecovered:${userId}:${Date.now()}`,
     JSON.stringify({
       recoveredAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 365 } // 1年保留
+    86400 * 365, // 1年保留
   );
 
   // 重要：钱包恢复可能意味着用户丢失了原设备
@@ -675,12 +675,12 @@ async function handleWalletDelegated(payload: WebhookPayload, env: Env): Promise
   if (!userId) return;
 
   // 记录委托事件
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:walletDelegated:${userId}:${Date.now()}`,
     JSON.stringify({
       delegatedAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 365 } // 1年保留
+    86400 * 365, // 1年保留
   );
 }
 
@@ -695,12 +695,12 @@ async function handleWalletRevokedDelegation(payload: WebhookPayload, env: Env):
   if (!userId) return;
 
   // 记录撤销委托事件
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `user:walletDelegationRevoked:${userId}:${Date.now()}`,
     JSON.stringify({
       revokedAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 365 } // 1年保留
+    86400 * 365, // 1年保留
   );
 }
 
@@ -717,14 +717,14 @@ async function handleTransactionBroadcasted(payload: WebhookPayload, env: Env): 
   console.log('[Privy Webhook] 📡 Transaction broadcasted - full payload:', JSON.stringify(payload, null, 2));
 
   // 记录交易广播
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `tx:broadcasted:${tx.id}`,
     JSON.stringify({
       ...tx,
       status: 'broadcasted',
       broadcastedAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 30 } // 30天保留
+    86400 * 30, // 30天保留
   );
 }
 
@@ -754,7 +754,7 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
     });
 
     // 记录 Solana 交易确认
-    await env.KV.put(
+    const redis = await getRedis(env); await redis.setex(
       `tx:confirmed:solana:${txId}`,
       JSON.stringify({
         chain: 'solana',
@@ -765,25 +765,25 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
         status: 'confirmed',
         confirmedAt: new Date().toISOString(),
       }),
-      { expirationTtl: 86400 * 90 } // 90天保留
+      86400 * 90, // 90天保留
     );
 
     // 更新交易状态
-    await env.KV.put(
+    const redis = await getRedis(env); await redis.setex(
       `tx:status:solana:${txHash}`,
       JSON.stringify({
         status: 'confirmed',
         confirmedAt: new Date().toISOString(),
       }),
-      { expirationTtl: 86400 * 365 } // 1年保留
+      86400 * 365, // 1年保留
     );
 
     // 清除该钱包的 USDT 余额缓存，以便下次检测到 USDC
     if (walletId) {
-      const walletAddress = await env.KV.get(`solana:wallet:address:${walletId}`);
+      const walletAddress = await (await getRedis(env)).get(`solana:wallet:address:${walletId}`);
       if (walletAddress) {
         // 清除 USDT 余额缓存，强制重新检查
-        await env.KV.delete(`deposit:balance:solana:USDT:${walletAddress}`);
+        await (await getRedis(env)).del(`deposit:balance:solana:USDT:${walletAddress}`);
         console.log(`[Privy Webhook] Cleared USDT balance cache for ${walletAddress}`);
       }
     }
@@ -799,18 +799,18 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
   console.log('[Privy Webhook] ✅ EVM Transaction confirmed - full payload:', JSON.stringify(payload, null, 2));
 
   // 记录交易确认
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `tx:confirmed:${tx.id}`,
     JSON.stringify({
       ...tx,
       status: 'confirmed',
       confirmedAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 90 } // 90天保留
+    86400 * 90, // 90天保留
   );
 
   // 更新交易状态
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `tx:status:${tx.hash}`,
     JSON.stringify({
       status: 'confirmed',
@@ -819,7 +819,7 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
       effectiveGasPrice: tx.effective_gas_price,
       confirmedAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 365 } // 1年保留
+    86400 * 365, // 1年保留
   );
 }
 
@@ -838,14 +838,14 @@ async function handleTransactionExecutionReverted(payload: WebhookPayload, env: 
   });
 
   // 记录交易回滚
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `tx:reverted:${tx.id}`,
     JSON.stringify({
       ...tx,
       status: 'reverted',
       revertedAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 90 } // 90天保留
+    86400 * 90, // 90天保留
   );
 
   // 可能需要通知用户或触发重试逻辑
@@ -866,26 +866,26 @@ async function handleTransactionFailed(payload: WebhookPayload, env: Env): Promi
   });
 
   // 记录交易失败
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `tx:failed:${tx.id}`,
     JSON.stringify({
       ...tx,
       status: 'failed',
       failedAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 90 } // 90天保留
+    86400 * 90, // 90天保留
   );
 
   // 更新交易状态
   if (tx.hash) {
-    await env.KV.put(
+    const redis = await getRedis(env); await redis.setex(
       `tx:status:${tx.hash}`,
       JSON.stringify({
         status: 'failed',
         errorMessage: tx.error_message,
         failedAt: new Date().toISOString(),
       }),
-      { expirationTtl: 86400 * 365 } // 1年保留
+      86400 * 365, // 1年保留
     );
   }
 }
@@ -904,14 +904,14 @@ async function handleTransactionProviderError(payload: WebhookPayload, env: Env)
   });
 
   // 记录提供者错误
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `tx:providerError:${tx.id}`,
     JSON.stringify({
       ...tx,
       status: 'provider_error',
       errorAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 30 } // 30天保留
+    86400 * 30, // 30天保留
   );
 
   // 提供者错误可能需要重试
@@ -932,7 +932,7 @@ async function handleTransactionReplaced(payload: WebhookPayload, env: Env): Pro
   });
 
   // 记录交易替换
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `tx:replaced:${tx.id}`,
     JSON.stringify({
       ...tx,
@@ -940,19 +940,19 @@ async function handleTransactionReplaced(payload: WebhookPayload, env: Env): Pro
       replacedByHash: tx.replaced_by_hash,
       replacedAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 30 } // 30天保留
+    86400 * 30, // 30天保留
   );
 
   // 更新旧交易状态
   if (tx.hash) {
-    await env.KV.put(
+    const redis = await getRedis(env); await redis.setex(
       `tx:status:${tx.hash}`,
       JSON.stringify({
         status: 'replaced',
         replacedByHash: tx.replaced_by_hash,
         replacedAt: new Date().toISOString(),
       }),
-      { expirationTtl: 86400 * 365 } // 1年保留
+      86400 * 365, // 1年保留
     );
   }
 }
@@ -972,14 +972,14 @@ async function handleTransactionStillPending(payload: WebhookPayload, env: Env):
   });
 
   // 记录仍在等待状态
-  await env.KV.put(
+  const redis = await getRedis(env); await redis.setex(
     `tx:stillPending:${tx.id}`,
     JSON.stringify({
       ...tx,
       status: 'still_pending',
       lastCheckedAt: new Date().toISOString(),
     }),
-    { expirationTtl: 86400 * 7 } // 7天保留
+    86400 * 7, // 7天保留
   );
 
   // 长时间 pending 的交易可能需要：

@@ -2,13 +2,20 @@
  * Tron Bridge Processor - Cron Job Handler
  * 
  * 定期检查并处理待执行的 Tron 两步桥接任务：
- * 1. 从 KV 读取待处理任务列表
+ * 1. 从 Redis 读取待处理任务列表
  * 2. 检查第一步（Solana → BSC）是否完成
  * 3. 如果完成，执行第二步（BSC → Tron）
  * 4. 更新任务状态
  */
 
 import { PrivyClient } from '@privy-io/node';
+import type { Redis } from 'ioredis';
+
+// Helper: Get Redis from context or env
+function getRedis(env: any): Redis | null {
+  // @ts-ignore
+  return env.redis || null;
+}
 
 // deBridge API 配置
 const DEBRIDGE_API_BASE_URL = 'https://api.dln.trade/v1.0';
@@ -37,8 +44,14 @@ export async function processTronBridgeTasks(env: any) {
   console.log('[Tron Bridge Cron] Starting task processing...');
 
   try {
-    // 获取待处理任务列表
-    const pendingTasksJson = await env.KV?.get('bridge-tasks:pending');
+    // 从 Redis 获取待处理任务列表
+    const redis = getRedis(env);
+    if (!redis) {
+      console.log('[Tron Bridge Cron] Redis not available');
+      return;
+    }
+
+    const pendingTasksJson = await redis.get('bridge-tasks:pending');
     if (!pendingTasksJson) {
       console.log('[Tron Bridge Cron] No pending tasks');
       return;
@@ -68,8 +81,8 @@ export async function processTronBridgeTasks(env: any) {
       }
     }
 
-    // 更新待处理列表
-    await env.KV?.put('bridge-tasks:pending', JSON.stringify(stillPending));
+    // 更新待处理列表到 Redis
+    await redis.set('bridge-tasks:pending', JSON.stringify(stillPending));
     console.log(`[Tron Bridge Cron] Completed. ${stillPending.length} tasks still pending.`);
 
   } catch (error: any) {
@@ -82,8 +95,11 @@ export async function processTronBridgeTasks(env: any) {
  * @returns true 如果任务已完成，false 如果仍在等待
  */
 async function processTask(taskId: string, env: any, privyNode: any): Promise<boolean> {
-  // 读取任务数据
-  const taskDataJson = await env.KV?.get(`bridge-task:${taskId}`);
+  // 从 Redis 读取任务数据
+  const redis = getRedis(env);
+  if (!redis) return false;
+
+  const taskDataJson = await redis.get(`bridge-task:${taskId}`);
   if (!taskDataJson) {
     console.warn(`[Tron Bridge Cron] Task ${taskId} not found in KV`);
     return true; // 数据不存在，视为已完成（避免无限循环）
@@ -104,7 +120,7 @@ async function processTask(taskId: string, env: any, privyNode: any): Promise<bo
     console.warn(`[Tron Bridge Cron] Task ${taskId} expired after 24 hours`);
     taskData.step2.status = 'failed';
     taskData.step2.error = 'Task expired';
-    await env.KV?.put(`bridge-task:${taskId}`, JSON.stringify(taskData));
+    await redis.setex(`bridge-task:${taskId}`, 86400 * 7, JSON.stringify(taskData)); // 7天 TTL
     return true;
   }
 
@@ -113,7 +129,7 @@ async function processTask(taskId: string, env: any, privyNode: any): Promise<bo
     console.warn(`[Tron Bridge Cron] Task ${taskId} exceeded max retries`);
     taskData.step2.status = 'failed';
     taskData.step2.error = 'Max retries exceeded';
-    await env.KV?.put(`bridge-task:${taskId}`, JSON.stringify(taskData));
+    await redis.setex(`bridge-task:${taskId}`, 86400 * 7, JSON.stringify(taskData)); // 7天 TTL
     return true;
   }
 
@@ -125,7 +141,7 @@ async function processTask(taskId: string, env: any, privyNode: any): Promise<bo
     if (!statusResponse.ok) {
       console.warn(`[Tron Bridge Cron] Failed to check order status for ${taskId}`);
       taskData.step2.retryCount++;
-      await env.KV?.put(`bridge-task:${taskId}`, JSON.stringify(taskData));
+      await redis.setex(`bridge-task:${taskId}`, 86400 * 7, JSON.stringify(taskData)); // 7天 TTL
       return false; // 继续等待下次重试
     }
 
@@ -136,7 +152,7 @@ async function processTask(taskId: string, env: any, privyNode: any): Promise<bo
     if (orderStatus.status === 'ClaimedCancel') {
       taskData.step2.status = 'failed';
       taskData.step2.error = 'Step 1 order was cancelled';
-      await env.KV?.put(`bridge-task:${taskId}`, JSON.stringify(taskData));
+      await redis.setex(`bridge-task:${taskId}`, 86400 * 7, JSON.stringify(taskData)); // 7天 TTL
       return true;
     }
 
@@ -144,7 +160,7 @@ async function processTask(taskId: string, env: any, privyNode: any): Promise<bo
     if (orderStatus.status !== 'Fulfilled' && orderStatus.status !== 'SentOrderCancel') {
       console.log(`[Tron Bridge Cron] Task ${taskId} still waiting for step 1 completion`);
       taskData.step2.retryCount++;
-      await env.KV?.put(`bridge-task:${taskId}`, JSON.stringify(taskData));
+      await redis.setex(`bridge-task:${taskId}`, 86400 * 7, JSON.stringify(taskData)); // 7天 TTL
       return false;
     }
 
@@ -153,7 +169,7 @@ async function processTask(taskId: string, env: any, privyNode: any): Promise<bo
   } catch (error: any) {
     console.error(`[Tron Bridge Cron] Error checking order status for ${taskId}:`, error.message);
     taskData.step2.retryCount++;
-    await env.KV?.put(`bridge-task:${taskId}`, JSON.stringify(taskData));
+    await redis.setex(`bridge-task:${taskId}`, 86400 * 7, JSON.stringify(taskData)); // 7天 TTL
     return false;
   }
 
@@ -161,7 +177,7 @@ async function processTask(taskId: string, env: any, privyNode: any): Promise<bo
   try {
     taskData.step2.status = 'processing';
     taskData.updatedAt = Date.now();
-    await env.KV?.put(`bridge-task:${taskId}`, JSON.stringify(taskData));
+    await redis.setex(`bridge-task:${taskId}`, 86400 * 7, JSON.stringify(taskData)); // 7天 TTL
 
     const { destinationAddress, targetToken, amount, bscWalletId, bscWalletAddress } = taskData.step2;
 
@@ -240,7 +256,7 @@ async function processTask(taskId: string, env: any, privyNode: any): Promise<bo
     taskData.step2.orderId = step2OrderId;
     taskData.step2.completedAt = Date.now();
     taskData.updatedAt = Date.now();
-    await env.KV?.put(`bridge-task:${taskId}`, JSON.stringify(taskData));
+    await redis.setex(`bridge-task:${taskId}`, 86400 * 7, JSON.stringify(taskData)); // 7天 TTL
 
     return true; // 任务完成
 
@@ -252,7 +268,7 @@ async function processTask(taskId: string, env: any, privyNode: any): Promise<bo
     taskData.step2.error = error.message;
     taskData.step2.failedAt = Date.now();
     taskData.updatedAt = Date.now();
-    await env.KV?.put(`bridge-task:${taskId}`, JSON.stringify(taskData));
+    await redis.setex(`bridge-task:${taskId}`, 86400 * 7, JSON.stringify(taskData)); // 7天 TTL
 
     return true; // 任务结束（失败）
   }
