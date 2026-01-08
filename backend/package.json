@@ -1,7 +1,7 @@
 {
-  "name": "mars-backend-serverless",
+  "name": "mars-backend",
   "version": "1.0.0",
-  "description": "Mars Backend - Serverless Cloudflare Workers",
+  "description": "Mars Backend - Standalone Server",
   "main": "src/index.ts",
   "scripts": {
     "build": "echo 'No build needed for Cloudflare Workers'",
@@ -76,11 +76,9 @@
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4",
-    "wrangler": "4.42.1",
-    "@types/better-sqlite3": "^7.6.12"
+    "wrangler": "4.42.1"
   },
   "dependencies": {
-    "@cloudflare/containers": "^0.0.28",
     "@cobo/cobo-waas2": "^1.27.0",
     "@hono/zod-validator": "^0.7.0",
     "@kamino-finance/farms-sdk": "^3.2.13",
@@ -94,7 +92,6 @@
     "@solana/spl-token": "^0.4.14",
     "@solana/web3.js": "^1.98.4",
     "agents": "^0.2.9",
-    "better-sqlite3": "^12.2.0",
     "canonicalize": "^2.1.0",
     "cross-env": "^7.0.3",
     "decimal.js": "^10.6.0",

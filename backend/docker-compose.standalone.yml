@@ -5,9 +5,13 @@ services:
   # Backend Service (Bun)
   # ==========================================
   backend:
+    image: mars-backend:latest
     build:
       context: .
       dockerfile: Dockerfile.standalone
+      args:
+        http_proxy: http://host.docker.internal:7890
+        https_proxy: http://host.docker.internal:7890
     container_name: mars-backend
     restart: unless-stopped
     ports:

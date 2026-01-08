@@ -13,6 +13,10 @@ FROM base AS deps
 # Install Python for native dependencies
 RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt/lists/*
 
+# Set proxy for npm/node-gyp downloads
+ENV http_proxy=http://host.docker.internal:7890 \
+    https_proxy=http://host.docker.internal:7890
+
 COPY package.json ./
 COPY bun.lockb* ./
 RUN bun install --production
@@ -24,6 +28,10 @@ FROM base AS builder
 
 # Install Python for native dependencies
 RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt/lists/*
+
+# Set proxy for npm/node-gyp downloads
+ENV http_proxy=http://host.docker.internal:7890 \
+    https_proxy=http://host.docker.internal:7890
 
 COPY package.json ./
 COPY bun.lockb* ./
