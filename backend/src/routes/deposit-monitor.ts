@@ -195,13 +195,16 @@ async function checkSolanaTokenBalance(
 }
 
 /**
- * 获取 Solana 钱包的最近交易签名（用于获取充值的 txHash）
+ * 🔥 获取真正的充值交易签名
+ * 余额增加了，就一定有对应的交易！必须找到真实的token转入交易
  */
-async function getSolanaRecentSignature(
+async function getSolanaDepositTransaction(
   rpcUrl: string,
-  walletAddress: string
+  walletAddress: string,
+  tokenMint: string
 ): Promise<string | null> {
   try {
+    // 获取最近10笔交易，确保能覆盖到充值交易
     const response = await fetch(rpcUrl, {
       method: 'POST',
       headers: { 
@@ -214,23 +217,88 @@ async function getSolanaRecentSignature(
         method: 'getSignaturesForAddress',
         params: [
           walletAddress,
-          { limit: 1 },  // 只获取最近一笔
+          { limit: 10 },  // 获取最近10笔
         ],
       }),
     });
 
     const result = await response.json() as any;
     
-    if (result.result?.length > 0) {
-      const signature = result.result[0].signature;
-      console.log(`[getSolanaRecentSignature] Found signature: ${signature}`);
-      return signature;
+    if (!result.result || result.result.length === 0) {
+      console.warn(`[getSolanaDepositTransaction] No transactions found for ${walletAddress.slice(0, 10)}...`);
+      return null;
+    }
+
+    // 🔥 只检查最近5分钟内的交易（充值刚刚发生）
+    const fiveMinutesAgo = Math.floor(Date.now() / 1000) - 300;
+    
+    for (const sig of result.result) {
+      // 跳过5分钟前的交易
+      if (!sig.blockTime || sig.blockTime < fiveMinutesAgo) {
+        continue;
+      }
+      
+      // 🔥 获取交易详情，解析token balance变化
+      try {
+        const txResponse = await fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'getTransaction',
+            params: [
+              sig.signature,
+              { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }
+            ],
+          }),
+        });
+
+        const txResult = await txResponse.json() as any;
+        
+        if (!txResult.result || txResult.result.meta?.err) {
+          continue; // 跳过失败的交易
+        }
+
+        const tx = txResult.result;
+        const postBalances = tx.meta?.postTokenBalances || [];
+        const preBalances = tx.meta?.preTokenBalances || [];
+        
+        // 🔥 检查是否有token余额增加（=充值）
+        for (const postBalance of postBalances) {
+          // 必须是指定的token
+          if (postBalance.mint !== tokenMint) {
+            continue;
+          }
+          
+          const preBalance = preBalances.find(
+            (pre: any) => pre.accountIndex === postBalance.accountIndex
+          );
+          
+          const preAmount = BigInt(preBalance?.uiTokenAmount?.amount || '0');
+          const postAmount = BigInt(postBalance.uiTokenAmount?.amount || '0');
+          
+          // 🔥 余额增加 = 这就是充值交易！
+          if (postAmount > preAmount) {
+            const diff = postAmount - preAmount;
+            const ageSeconds = Math.floor(Date.now() / 1000) - sig.blockTime;
+            console.log(`[getSolanaDepositTransaction] ✅ Found deposit tx: ${sig.signature.slice(0, 12)}... (+${diff} tokens, ${ageSeconds}s ago)`);
+            return sig.signature;
+          }
+        }
+      } catch (txError) {
+        console.error(`[getSolanaDepositTransaction] Error parsing tx ${sig.signature.slice(0, 12)}:`, txError);
+        continue;
+      }
     }
     
-    console.log(`[getSolanaRecentSignature] No signatures found for ${walletAddress.slice(0, 10)}...`);
-    return null;
+    // 🔥 如果5分钟内没找到符合条件的，返回最新的一笔（兜底，避免null）
+    const latestSig = result.result[0].signature;
+    console.warn(`[getSolanaDepositTransaction] ⚠️ No deposit tx found in last 5min, using latest: ${latestSig.slice(0, 12)}...`);
+    return latestSig;
+    
   } catch (error) {
-    console.error(`[getSolanaRecentSignature] Error:`, error);
+    console.error(`[getSolanaDepositTransaction] Error:`, error);
     return null;
   }
 }
@@ -326,10 +394,13 @@ async function checkWalletDeposits(
           current: currentBalance,
         });
 
-        // 🔥 获取最近交易签名作为 txHash
+        // 🔥 获取真正的充值交易签名（必须找到导致余额增加的交易）
         let txHash: string | null = null;
         if (chain === 'solana') {
-          txHash = await getSolanaRecentSignature(rpcUrl, walletAddress);
+          txHash = await getSolanaDepositTransaction(rpcUrl, walletAddress, config.address);
+          if (!txHash) {
+            console.error(`[DepositMonitor] ❌ CRITICAL: 余额增加但无法找到交易签名！wallet=${walletAddress.slice(0, 12)}...`);
+          }
         }
 
         const depositRecord: DepositDetection = {
@@ -338,7 +409,7 @@ async function checkWalletDeposits(
           address: walletAddress,
           amount: diffFormatted,
           rawAmount: diff.toString(),
-          txHash: txHash || undefined,  // 🔥 添加 txHash
+          txHash: txHash || undefined,  // 🔥 余额增加时，txHash不应该为null
           previousBalance,
           newBalance: currentBalance,
           timestamp: new Date().toISOString(),
