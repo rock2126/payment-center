@@ -427,9 +427,13 @@ export class CoboApiHandler {
         const fractionalPart = rawAmount % divisor;
         const humanReadableAmount = `${wholePart}.${fractionalPart.toString().padStart(decimals, '0')}`;
         
+        // 🔥 如果txHash为null，填充占位符（确保Java端signature字段不为空）
+        const txHash = d.txHash || `PENDING-${d.depositId || Date.now()}`;
+        
         return {
           ...d,
           amount: humanReadableAmount,
+          txHash,  // 覆盖原有的txHash
         };
       });
 

@@ -749,12 +749,17 @@ export async function checkAllWalletDeposits(env: Env): Promise<{
     const wallets = await getMonitoredWallets(env);
     console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 
-    const allDeposits: DepositDetection[] = [];
+    // 🔥 并发扫描所有钱包，显著提升速度
+    const depositPromises = wallets.map(wallet => 
+      checkWalletDeposits(env, wallet.chain, wallet.address, wallet.userId)
+        .catch(error => {
+          console.error(`[DepositMonitor] Error scanning ${wallet.chain}:${wallet.address.slice(0, 10)}:`, error);
+          return []; // 失败时返回空数组，不影响其他钱包
+        })
+    );
 
-    for (const wallet of wallets) {
-      const deposits = await checkWalletDeposits(env, wallet.chain, wallet.address, wallet.userId);
-      allDeposits.push(...deposits);
-    }
+    const depositResults = await Promise.all(depositPromises);
+    const allDeposits = depositResults.flat();
 
     const duration = Date.now() - startTime;
 
