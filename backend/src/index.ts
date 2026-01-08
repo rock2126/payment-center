@@ -34,6 +34,9 @@ import depositMonitorRoutes from './routes/deposit-monitor';
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
+// Standalone server context
+import { initStandaloneContext, getStandaloneContext } from './standalone/context';
+import { standaloneMiddleware } from './standalone/middleware';
 
 export interface Env {
 	D1_DATABASE?: D1Database;
@@ -99,6 +102,22 @@ export { D1Agent } from './mcp/routes';
 export { SubstreamsIndexerContainer } from './containers';
 export { WebSocketDO } from './websocket';
 
+// Initialize standalone context for Bun deployment
+const isStandalone = !globalThis.process?.env?.CLOUDFLARE_WORKERS;
+let contextInitPromise: Promise<void> | null = null;
+
+if (isStandalone) {
+  contextInitPromise = (async () => {
+    try {
+      await initStandaloneContext();
+      console.log('[Standalone] ✅ Server ready');
+    } catch (error) {
+      console.error('[Standalone] ❌ Failed to initialize:', error);
+      throw error;
+    }
+  })();
+}
+
 // Create main Hono app
 const app = new Hono<{ Bindings: Env }>();
 
@@ -111,6 +130,11 @@ app.use('*', cors({
 	allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
 	allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
 }));
+
+// Inject standalone context (PostgreSQL, Redis, KV)
+if (isStandalone) {
+	app.use('*', standaloneMiddleware);
+}
 
 // Root endpoint
 app.get('/', (c) => {
@@ -126,16 +150,18 @@ app.get('/', (c) => {
 
 // Health check endpoint  
 app.get('/health', (c) => {
+	const ctx = isStandalone ? getStandaloneContext() : null;
+	
 	return c.json({
-		status: 'ok',
+		status: 'healthy',
 		timestamp: new Date().toISOString(),
-		services: ['d1', 'kv', 'dex-graphql', 'mars-lifi'],
-		architecture: 'pure-graphql',
-		framework: 'hono',
-		cache: {
-			kvAvailable: !!c.env.KV,
-			strategies: ['STATIC', 'POOLS', 'PRICE', 'USER', 'ANALYTICS', 'HEALTH', 'METADATA']
-		}
+		version: '2.0.0-standalone',
+		runtime: isStandalone ? 'bun' : 'cloudflare-workers',
+		services: {
+			postgresql: isStandalone && ctx ? 'connected' : 'n/a',
+			redis: isStandalone && ctx ? 'connected' : 'n/a',
+			kv: isStandalone && ctx ? 'hybrid' : c.env.KV ? 'cloudflare' : 'n/a',
+		},
 	});
 });
 
