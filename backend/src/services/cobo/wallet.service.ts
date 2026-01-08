@@ -78,8 +78,8 @@ export class WalletService {
       updatedAt: new Date(),
     });
 
-    // 4. 同时保存到 cobo_addresses 表
-    await this.db.insert(schema.coboAddresses).values({
+    // 4. 同时保存到 privy_addresses 表
+    await this.db.insert(schema.privyAddresses).values({
       walletId,
       chainId,
       address: newAddress,
@@ -194,11 +194,11 @@ export class WalletService {
   ): Promise<schema.CoboAddress[]> {
     const query = this.db
       .select()
-      .from(schema.coboAddresses)
-      .where(eq(schema.coboAddresses.walletId, walletId));
+      .from(schema.privyAddresses)
+      .where(eq(schema.privyAddresses.walletId, walletId));
 
     if (chainId) {
-      return query.where(eq(schema.coboAddresses.chainId, chainId));
+      return query.where(eq(schema.privyAddresses.chainId, chainId));
     }
 
     return query;
@@ -225,7 +225,7 @@ export class WalletService {
 
       // 保存钱包信息到数据库
       if (response.wallet_id) {
-        await this.db.insert(schema.coboWallets).values({
+        await this.db.insert(schema.privyWallets).values({
           walletId: response.wallet_id,
           vaultId: params.vaultId,
           walletName: params.name,
@@ -301,9 +301,9 @@ export class WalletService {
         count: params.count || 1,
       });
 
-      // 保存地址到 cobo_addresses 表
+      // 保存地址到 privy_addresses 表
       for (const address of response.addresses) {
-        await this.db.insert(schema.coboAddresses).values({
+        await this.db.insert(schema.privyAddresses).values({
           walletId: params.walletId,
           chainId: params.chainId,
           address,

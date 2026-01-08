@@ -1,0 +1,62 @@
+# ==========================================
+# Multi-stage Build for Bun Backend
+# ==========================================
+
+FROM oven/bun:1 AS base
+WORKDIR /app
+
+# ==========================================
+# Dependencies stage
+# ==========================================
+FROM base AS deps
+
+# Install Python for native dependencies
+RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt/lists/*
+
+COPY package.json ./
+COPY bun.lockb* ./
+RUN bun install --production
+
+# ==========================================
+# Build stage (if needed for TypeScript compilation)
+# ==========================================
+FROM base AS builder
+
+# Install Python for native dependencies
+RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt/lists/*
+
+COPY package.json ./
+COPY bun.lockb* ./
+COPY . .
+RUN bun install
+
+# Generate Drizzle types
+RUN bun run generate:postgres || echo "Drizzle generation skipped"
+
+# ==========================================
+# Production stage
+# ==========================================
+FROM base AS runner
+
+# Install production dependencies
+COPY --from=deps /app/node_modules ./node_modules
+
+# Copy source code
+COPY --from=builder /app/src ./src
+COPY --from=builder /app/drizzle ./drizzle
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/tsconfig.json ./tsconfig.json
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+  CMD bun run -e "fetch('http://localhost:3000/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"
+
+# Expose ports
+EXPOSE 3000
+
+# Environment
+ENV NODE_ENV=production
+ENV PORT=3000
+
+# Run the application
+CMD ["bun", "run", "src/server.ts"]

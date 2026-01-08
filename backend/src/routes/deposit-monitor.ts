@@ -584,9 +584,9 @@ async function checkWalletDeposits(
  * 🔥 将充值记录写入 D1 数据库，供 Java 服务轮询
  */
 async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<void> {
-  const d1 = env.D1_COBO_DATABASE;
+  const d1 = env.D1_PRIVY_DATABASE;
   if (!d1) {
-    console.warn('[DepositMonitor] D1_COBO_DATABASE not configured, skipping D1 save');
+    console.warn('[DepositMonitor] D1_PRIVY_DATABASE not configured, skipping D1 save');
     return;
   }
 
@@ -690,7 +690,7 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
   }
 
   // 🔥 2. 也从 D1 数据库获取（userDepositAddresses 表）
-  const d1 = env.D1_COBO_DATABASE;
+  const d1 = env.D1_PRIVY_DATABASE;
   if (d1) {
     try {
       const { drizzle } = await import('drizzle-orm/d1');

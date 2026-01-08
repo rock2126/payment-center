@@ -89,7 +89,7 @@ export interface Env {
 	COBO_API_SECRET?: string; // Set via: wrangler secret put COBO_API_SECRET
 	COBO_WEBHOOK_PUBKEY?: string; // Cobo Portal 公钥，用于验证 Webhook 签名
 	COBO_ENV?: string; // production or development
-	D1_COBO_DATABASE?: D1Database; // Separate D1 database for Cobo charging/withdrawal system
+	D1_PRIVY_DATABASE?: D1Database; // Separate D1 database for Privy wallet/withdrawal system
 	// WebSocket Durable Object
 	WEBSOCKET_DO?: DurableObjectNamespace;
 }

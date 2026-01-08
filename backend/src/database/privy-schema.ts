@@ -1,10 +1,10 @@
 import { integer, sqliteTable, text, index } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
-// ==================== Cobo WaaS 充提系统表 ====================
+// ==================== Privy Wallet 充提系统表 ====================
 
-// 表1: Cobo钱包信息表
-export const coboWallets = sqliteTable("cobo_wallets", {
+// 表1: Privy钱包信息表
+export const privyWallets = sqliteTable("privy_wallets", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   walletId: text("wallet_id").notNull().unique(),
   userId: text("user_id"), // Privy user ID (nullable for backward compatibility)
@@ -20,10 +20,10 @@ export const coboWallets = sqliteTable("cobo_wallets", {
   index("idx_user_id").on(table.userId),
 ]);
 
-// 表2: Cobo地址表
-export const coboAddresses = sqliteTable("cobo_addresses", {
+// 表2: Privy地址表
+export const privyAddresses = sqliteTable("privy_addresses", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  walletId: text("wallet_id").notNull(), // Foreign key to cobo_wallets
+  walletId: text("wallet_id").notNull(), // Foreign key to privy_wallets
   chainId: text("chain_id").notNull(), // ETH, SOL, TRON, ARB, BASE, MATIC, BNB, HYPE
   address: text("address").notNull(),
   addressEncoding: text("address_encoding"),
@@ -42,7 +42,7 @@ export const userDepositAddresses = sqliteTable("user_deposit_addresses", {
   userId: text("user_id").notNull(), // Privy user ID
   chainId: text("chain_id").notNull(), // ETH, SOL, TRON, ARB, BASE, MATIC, BNB, HYPE
   address: text("address").notNull(), // 用户专属充值地址
-  walletId: text("wallet_id").notNull(), // Foreign key to cobo_wallets
+  walletId: text("wallet_id").notNull(), // Foreign key to privy_wallets
   addressIndex: integer("address_index"), // HD钱包派生索引
   status: text("status").default("active"), // active, inactive
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
@@ -71,7 +71,7 @@ export const userBalances = sqliteTable("user_balances", {
 export const deposits = sqliteTable("deposits", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   depositId: text("deposit_id").notNull().unique(), // Internal ID
-  transactionId: text("transaction_id").unique(), // Cobo transaction ID
+  transactionId: text("transaction_id").unique(), // Privy transaction ID
   userId: text("user_id").notNull(), // 通过to_address查询得到
   walletId: text("wallet_id").notNull(),
   chainId: text("chain_id").notNull(),
@@ -98,7 +98,7 @@ export const deposits = sqliteTable("deposits", {
 export const withdrawals = sqliteTable("withdrawals", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   withdrawId: text("withdraw_id").notNull().unique(),
-  transactionId: text("transaction_id").unique(), // Cobo transaction ID
+  transactionId: text("transaction_id").unique(), // Privy transaction ID
   userId: text("user_id").notNull(),
   walletId: text("wallet_id").notNull(),
   chainId: text("chain_id").notNull(),
@@ -113,7 +113,7 @@ export const withdrawals = sqliteTable("withdrawals", {
   riskStatus: text("risk_status"), // approved, rejected, manual_review
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
-  submittedAt: integer("submitted_at", { mode: "timestamp_ms" }), // 提交到Cobo的时间
+  submittedAt: integer("submitted_at", { mode: "timestamp_ms" }), // 提交到Privy的时间
   completedAt: integer("completed_at", { mode: "timestamp_ms" }),
   
   // 审核相关
@@ -130,9 +130,9 @@ export const withdrawals = sqliteTable("withdrawals", {
 // 表7: 交易日志表
 export const transactionLogs = sqliteTable("transaction_logs", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  transactionId: text("transaction_id").notNull().unique(), // Cobo transaction ID
+  transactionId: text("transaction_id").notNull().unique(), // Privy transaction ID
   eventType: text("event_type").notNull(), // webhook event type
-  eventId: text("event_id"), // Cobo event ID
+  eventId: text("event_id"), // Privy event ID
   payload: text("payload").notNull(), // JSON payload
   processed: integer("processed", { mode: "boolean" }).default(false),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
@@ -163,10 +163,10 @@ export const bridgeOrders = sqliteTable("bridge_orders", {
   fulfillTxHash: text("fulfill_tx_hash"),           // 目标链交易哈希
   retryCount: integer("retry_count").default(0),
   lastError: text("last_error"),
-  // 关联的 Cobo 充值/提现记录
-  coboDepositId: text("cobo_deposit_id"),
+  // 关联的 Privy 充值/提现记录
+  privyDepositId: text("privy_deposit_id"),
   privyTransactionId: text("privy_transaction_id"),
-  coboWithdrawalId: text("cobo_withdrawal_id"),
+  privyWithdrawalId: text("privy_withdrawal_id"),
   // 两跳桥接相关（TRON → ETH → SOL）
   isTwoHop: integer("is_two_hop", { mode: "boolean" }).default(false),
   firstHopOrderId: text("first_hop_order_id"),      // 第一跳订单 ID
@@ -181,13 +181,13 @@ export const bridgeOrders = sqliteTable("bridge_orders", {
   index("idx_bridge_status").on(table.status),
   index("idx_bridge_type").on(table.type),
   index("idx_bridge_created").on(table.createdAt),
-  index("idx_bridge_cobo_deposit").on(table.coboDepositId),
+  index("idx_bridge_privy_deposit").on(table.privyDepositId),
 ]);
 
 // ==================== Types ====================
 
-export type CoboWallet = typeof coboWallets.$inferSelect;
-export type CoboAddress = typeof coboAddresses.$inferSelect;
+export type PrivyWallet = typeof privyWallets.$inferSelect;
+export type PrivyAddress = typeof privyAddresses.$inferSelect;
 export type UserDepositAddress = typeof userDepositAddresses.$inferSelect;
 export type UserBalance = typeof userBalances.$inferSelect;
 export type Deposit = typeof deposits.$inferSelect;
@@ -195,8 +195,8 @@ export type Withdrawal = typeof withdrawals.$inferSelect;
 export type TransactionLog = typeof transactionLogs.$inferSelect;
 export type BridgeOrder = typeof bridgeOrders.$inferSelect;
 
-export type NewCoboWallet = typeof coboWallets.$inferInsert;
-export type NewCoboAddress = typeof coboAddresses.$inferInsert;
+export type NewPrivyWallet = typeof privyWallets.$inferInsert;
+export type NewPrivyAddress = typeof privyAddresses.$inferInsert;
 export type NewUserDepositAddress = typeof userDepositAddresses.$inferInsert;
 export type NewUserBalance = typeof userBalances.$inferInsert;
 export type NewDeposit = typeof deposits.$inferInsert;

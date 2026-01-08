@@ -200,7 +200,7 @@ export interface BridgeOrder {
   retryCount: number;
   lastError?: string;
   // 关联的 Cobo 充值记录
-  coboDepositId?: string;
+  privyDepositId?: string;
   coboTransactionId?: string;
 }
 
@@ -490,7 +490,7 @@ export async function createConsolidationBridgeOrder(params: {
   sourceAddress: string;        // 源地址 (Cobo 托管地址)
   destinationAddress: string;   // Solana USDC 接收地址
   intermediateAddress?: string; // 中转地址（两跳时使用用户的 BSC 地址）
-  coboDepositId?: string;
+  privyDepositId?: string;
   coboTransactionId?: string;
 }): Promise<{
   quote: DeBridgeQuote | null;
@@ -505,7 +505,7 @@ export async function createConsolidationBridgeOrder(params: {
     sourceAddress,
     destinationAddress,
     intermediateAddress,
-    coboDepositId,
+    privyDepositId,
     coboTransactionId,
   } = params;
 
@@ -557,7 +557,7 @@ export async function createConsolidationBridgeOrder(params: {
       updatedAt: Date.now(),
       retryCount: 0,
       lastError: `Amount too small: ${formatAmount(sourceAmount)} < $10 minimum`,
-      coboDepositId,
+      privyDepositId,
       coboTransactionId,
     };
 
@@ -625,7 +625,7 @@ export async function createConsolidationBridgeOrder(params: {
     createdAt: Date.now(),
     updatedAt: Date.now(),
     retryCount: 0,
-    coboDepositId,
+    privyDepositId,
     coboTransactionId,
   };
 

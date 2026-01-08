@@ -62,7 +62,7 @@ function mapToCoboChainId(chain: string): string {
 }
 
 interface Env {
-  D1_COBO_DATABASE?: D1Database;
+  D1_PRIVY_DATABASE?: D1Database;
   KV?: KVNamespace;
   COBO_API_KEY?: string;
   COBO_API_SECRET?: string;
@@ -150,7 +150,7 @@ app.post('/estimate', async (c: Context) => {
  *   sourceAmount: string,     // 最小单位
  *   sourceAddress: string,    // Cobo 托管地址
  *   destinationAddress: string, // Solana USDC 接收地址
- *   coboDepositId?: string,
+ *   privyDepositId?: string,
  *   coboTransactionId?: string,
  * }
  */
@@ -164,7 +164,7 @@ app.post('/consolidate', async (c: Context) => {
       sourceAmount,
       sourceAddress,
       destinationAddress,
-      coboDepositId,
+      privyDepositId,
       coboTransactionId,
     } = body;
 
@@ -202,7 +202,7 @@ app.post('/consolidate', async (c: Context) => {
       sourceAmount,
       sourceAddress: sourceAddress || '',
       destinationAddress,
-      coboDepositId,
+      privyDepositId,
       coboTransactionId,
     });
 
@@ -223,7 +223,7 @@ app.post('/consolidate', async (c: Context) => {
     }
 
     // 保存订单到数据库
-    const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const db = drizzle(c.env.D1_PRIVY_DATABASE!, { schema });
     
     await db.insert(schema.bridgeOrders).values({
       orderId: order.orderId,
@@ -241,7 +241,7 @@ app.post('/consolidate', async (c: Context) => {
       isTwoHop: requiresTwoHop,
       firstHopOrderId: requiresTwoHop ? order.orderId : null,
       currentHop: 1,
-      coboDepositId: coboDepositId || null,
+      privyDepositId: privyDepositId || null,
       coboTransactionId: coboTransactionId || null,
       retryCount: 0,
       createdAt: new Date(),
@@ -368,7 +368,7 @@ app.post('/withdraw', async (c: Context) => {
     }
 
     // 保存订单到数据库
-    const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const db = drizzle(c.env.D1_PRIVY_DATABASE!, { schema });
     
     await db.insert(schema.bridgeOrders).values({
       orderId: order.orderId,
@@ -451,7 +451,7 @@ app.get('/status/:orderId', async (c: Context) => {
     }
 
     // 先查询本地数据库
-    const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const db = drizzle(c.env.D1_PRIVY_DATABASE!, { schema });
     const localOrder = await db
       .select()
       .from(schema.bridgeOrders)
@@ -498,7 +498,7 @@ app.get('/orders', async (c: Context) => {
       }, 400);
     }
 
-    const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const db = drizzle(c.env.D1_PRIVY_DATABASE!, { schema });
 
     // 构建查询条件
     let conditions = [eq(schema.bridgeOrders.userId, userId)];
@@ -564,7 +564,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
   console.log('[DeBridge Monitor] 🔍 Starting bridge order check...');
 
   const kv = env.KV;
-  const db = drizzle(env.D1_COBO_DATABASE!, { schema });
+  const db = drizzle(env.D1_PRIVY_DATABASE!, { schema });
 
   if (!kv) {
     throw new Error('KV namespace not available');
@@ -580,7 +580,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
   
   // 初始化 Cobo 服务（用于执行合约调用）
   let transactionService: TransactionService | null = null;
-  if (env.COBO_API_KEY && env.COBO_API_SECRET && env.D1_COBO_DATABASE) {
+  if (env.COBO_API_KEY && env.COBO_API_SECRET && env.D1_PRIVY_DATABASE) {
     const baseUrl = env.COBO_ENV === 'development' 
       ? 'https://api.dev.cobo.com/v2'
       : 'https://api.cobo.com/v2';
@@ -589,7 +589,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
       apiSecret: env.COBO_API_SECRET,
       baseUrl,
     });
-    transactionService = new TransactionService(httpClient, env.D1_COBO_DATABASE);
+    transactionService = new TransactionService(httpClient, env.D1_PRIVY_DATABASE);
     console.log('[DeBridge Monitor] ✅ Cobo TransactionService initialized');
   } else {
     console.warn('[DeBridge Monitor] ⚠️ Cobo API not configured, bridge execution will be skipped');
@@ -642,8 +642,8 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
         // 获取用户的 wallet 信息
         const userWallet = await db
           .select()
-          .from(schema.coboWallets)
-          .where(eq(schema.coboWallets.userId, order.userId))
+          .from(schema.privyWallets)
+          .where(eq(schema.privyWallets.userId, order.userId))
           .limit(1);
 
         if (!userWallet.length || !userWallet[0]) {
@@ -767,8 +767,8 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
       // 获取用户的 wallet 信息
       const userWallet = await db
         .select()
-        .from(schema.coboWallets)
-        .where(eq(schema.coboWallets.userId, order.userId))
+        .from(schema.privyWallets)
+        .where(eq(schema.privyWallets.userId, order.userId))
         .limit(1);
 
       if (!userWallet.length || !userWallet[0]) {
@@ -936,8 +936,8 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
       // 获取用户钱包
       const userWallet = await db
         .select()
-        .from(schema.coboWallets)
-        .where(eq(schema.coboWallets.userId, order.userId))
+        .from(schema.privyWallets)
+        .where(eq(schema.privyWallets.userId, order.userId))
         .limit(1);
 
       if (!userWallet.length || !userWallet[0]) {
@@ -1339,7 +1339,7 @@ app.get('/debug/pending', async (c: Context) => {
     const pendingOrdersRaw = await kv.get(PENDING_ORDERS_KEY);
     const pendingOrders = pendingOrdersRaw ? JSON.parse(pendingOrdersRaw) : [];
 
-    const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const db = drizzle(c.env.D1_PRIVY_DATABASE!, { schema });
     const orders = await db
       .select()
       .from(schema.bridgeOrders)

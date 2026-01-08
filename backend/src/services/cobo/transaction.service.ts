@@ -51,8 +51,8 @@ export class TransactionService {
     if (walletId) {
       const walletInfo = await this.db
         .select()
-        .from(schema.coboWallets)
-        .where(eq(schema.coboWallets.walletId, walletId))
+        .from(schema.privyWallets)
+        .where(eq(schema.privyWallets.walletId, walletId))
         .limit(1);
 
       if (walletInfo.length === 0 || !walletInfo[0].userId) {

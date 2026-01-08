@@ -9,6 +9,12 @@
     "dev": "npx wrangler dev",
     "development": "npx wrangler deploy --env development",
     "start": "npx wrangler dev",
+    "bun:dev": "bun run --watch src/server.ts",
+    "bun:start": "bun run src/server.ts",
+    "docker:up": "docker-compose -f docker-compose.standalone.yml up -d",
+    "docker:down": "docker-compose -f docker-compose.standalone.yml down",
+    "docker:logs": "docker-compose -f docker-compose.standalone.yml logs -f backend",
+    "docker:build": "docker-compose -f docker-compose.standalone.yml build",
     "setup-kv": "chmod +x scripts/setup-kv.sh && ./scripts/setup-kv.sh",
     "cache:status": "curl -H 'Authorization: Bearer $KEY' https://your-worker.workers.dev/v1/api/cache/status",
     "cache:clear": "curl -X POST -H 'Authorization: Bearer $KEY' https://your-worker.workers.dev/v1/api/cache/clear-all",
@@ -70,7 +76,8 @@
     "tsx": "^4.20.6",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4",
-    "wrangler": "4.42.1"
+    "wrangler": "4.42.1",
+    "@types/better-sqlite3": "^7.6.12"
   },
   "dependencies": {
     "@cloudflare/containers": "^0.0.28",
@@ -98,6 +105,8 @@
     "postgres": "^3.4.7",
     "tronweb": "^6.0.0",
     "viem": "^2.31.6",
+    "ioredis": "^5.5.1",
+    "cron": "^3.2.2",
     "zod": "^4.1.12"
   }
 }

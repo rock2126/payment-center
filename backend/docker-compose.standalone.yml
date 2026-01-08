@@ -1,0 +1,164 @@
+version: '3.8'
+
+services:
+  # ==========================================
+  # Backend Service (Bun)
+  # ==========================================
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.standalone
+    container_name: mars-backend
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      
+      # Database
+      DATABASE_URL: postgresql://mars:mars_password@postgres:5432/mars_backend
+      PRIVY_DATABASE_URL: postgresql://mars:mars_password@postgres:5432/mars_privy
+      
+      # Redis
+      REDIS_URL: redis://redis:6379
+      
+      # API Keys (从 .env 文件加载)
+      KEY: ${KEY}
+      PRIVY_APP_SECRET: ${PRIVY_APP_SECRET}
+      SESSION_SIGNER_PRIVATE_KEY: ${SESSION_SIGNER_PRIVATE_KEY}
+      TRON_OKX_SPONSOR_PRIVATE_KEY: ${TRON_OKX_SPONSOR_PRIVATE_KEY}
+      TRON_FAUCET_PRIVATE_KEY: ${TRON_FAUCET_PRIVATE_KEY}
+      LB_LD_WALLET_PRIVATE_KEY: ${LB_LD_WALLET_PRIVATE_KEY}
+      
+      # Privy
+      PRIVY_APP_ID: ${PRIVY_APP_ID}
+      PRIVY_CLIENT_ID: ${PRIVY_CLIENT_ID}
+      SESSION_SIGNER_ID: ${SESSION_SIGNER_ID}
+      PRIVY_WEBHOOK_SIGNING_KEY: ${PRIVY_WEBHOOK_SIGNING_KEY}
+      
+      # RPC URLs
+      SOLANA_RPC_URL: ${SOLANA_RPC_URL}
+      SOLANA_DEVNET_RPC_URL: ${SOLANA_DEVNET_RPC_URL}
+      BSC_MAINNET_RPC_URL: ${BSC_MAINNET_RPC_URL}
+      BSC_TESTNET_RPC_URL: ${BSC_TESTNET_RPC_URL}
+      ETHEREUM_RPC_URL: ${ETHEREUM_RPC_URL:-}
+      ARBITRUM_RPC_URL: ${ARBITRUM_RPC_URL:-}
+      
+      # TRON
+      TRONGRID_API_KEY: ${TRONGRID_API_KEY}
+      ANKR_API_KEY: ${ANKR_API_KEY}
+      TRON_INITIAL_FUNDING: "30"
+      TRON_BRIDGE_FEE_LIMIT: "30"
+      
+      # Cobo
+      COBO_APP_KEY: ${COBO_APP_KEY}
+      COBO_APP_SECRET: ${COBO_APP_SECRET}
+      COBO_ORG_ID: ${COBO_ORG_ID}
+      COBO_VAULT_ID: ${COBO_VAULT_ID}
+      
+      # LB/LD Wallet
+      LB_LD_WALLET_ADDRESS: ${LB_LD_WALLET_ADDRESS}
+      
+      # GraphQL
+      SUBGRAPH_URL: ${SUBGRAPH_URL}
+      SUBGRAPH_HEALTH_URL: ${SUBGRAPH_HEALTH_URL:-}
+      
+      # Jupiter
+      JUPITER_API_BASE_URL: "https://api.jup.ag/ultra"
+      JUPITER_LITE_API_BASE_URL: "https://lite-api.jup.ag"
+      JUPITER_LEND_API_BASE_URL: "https://dev.jup.ag"
+      
+      # Misc
+      SOLANA_CLUSTER: "mainnet-beta"
+      DEBRIDGE_SLIPPAGE: "5"
+      LOG_LEVEL: "info"
+      ENABLE_CONSOLE_LOGS: "true"
+      ENABLE_STRUCTURED_LOGS: "true"
+      
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    networks:
+      - mars-network
+    volumes:
+      - ./logs:/app/logs
+
+  # ==========================================
+  # PostgreSQL Database
+  # ==========================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: mars-postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: mars
+      POSTGRES_PASSWORD: mars_password
+      POSTGRES_DB: mars_backend
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-databases.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - mars-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mars -d mars_backend"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ==========================================
+  # Redis Cache
+  # ==========================================
+  redis:
+    image: redis:7-alpine
+    container_name: mars-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-}
+    volumes:
+      - redis_data:/data
+    networks:
+      - mars-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # ==========================================
+  # pgAdmin (Optional - for database management)
+  # ==========================================
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: mars-pgadmin
+    restart: unless-stopped
+    ports:
+      - "5050:80"
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@mars.com
+      PGADMIN_DEFAULT_PASSWORD: admin
+      PGADMIN_CONFIG_SERVER_MODE: 'False'
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+    networks:
+      - mars-network
+    profiles:
+      - debug
+
+networks:
+  mars-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  pgadmin_data:
+    driver: local

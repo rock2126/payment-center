@@ -206,27 +206,27 @@ export class CoboApiHandler {
         );
       }
 
-      // 查找 walletId 和 userId：通过 fromAddress 从 coboAddresses 查 walletId，再从 coboWallets 查 userId
+      // 查找 walletId 和 userId：通过 fromAddress 从 privyAddresses 查 walletId，再从 privyWallets 查 userId
       let walletId = providedWalletId;
       let resolvedUserId = effectiveUserId;
       
       if (fromAddress) {
-        // 根据 fromAddress 从 coboAddresses 表查找 walletId
+        // 根据 fromAddress 从 privyAddresses 表查找 walletId
         const addressRecord = await this.db
           .select()
-          .from(schema.coboAddresses)
-          .where(eq(schema.coboAddresses.address, fromAddress))
+          .from(schema.privyAddresses)
+          .where(eq(schema.privyAddresses.address, fromAddress))
           .limit(1);
         
         if (addressRecord.length > 0) {
           walletId = walletId || addressRecord[0].walletId;
           
-          // 通过 walletId 从 coboWallets 表查找 userId
+          // 通过 walletId 从 privyWallets 表查找 userId
           if (!resolvedUserId && walletId) {
             const walletRecord = await this.db
               .select()
-              .from(schema.coboWallets)
-              .where(eq(schema.coboWallets.walletId, walletId))
+              .from(schema.privyWallets)
+              .where(eq(schema.privyWallets.walletId, walletId))
               .limit(1);
             
             if (walletRecord.length > 0 && walletRecord[0].userId) {
@@ -236,12 +236,12 @@ export class CoboApiHandler {
         }
       }
       
-      // 如果还没有 walletId，尝试通过 userId 从 coboWallets 查找
+      // 如果还没有 walletId，尝试通过 userId 从 privyWallets 查找
       if (!walletId && resolvedUserId) {
         const walletRecord = await this.db
           .select()
-          .from(schema.coboWallets)
-          .where(eq(schema.coboWallets.userId, resolvedUserId))
+          .from(schema.privyWallets)
+          .where(eq(schema.privyWallets.userId, resolvedUserId))
           .limit(1);
         
         if (walletRecord.length > 0) {
@@ -1066,8 +1066,8 @@ export class CoboApiHandler {
       // 通过 wallet_id 查找用户信息
       const walletInfo = await this.db
         .select()
-        .from(schema.coboWallets)
-        .where(eq(schema.coboWallets.walletId, wallet_id))
+        .from(schema.privyWallets)
+        .where(eq(schema.privyWallets.walletId, wallet_id))
         .limit(1);
 
       console.log(`[Auto-Consolidation] Wallet query result:`, walletInfo);
@@ -1080,15 +1080,15 @@ export class CoboApiHandler {
       const userId = walletInfo[0].userId;
       console.log(`[Auto-Consolidation] Found wallet, user_id: ${userId}`);
 
-      // 获取 Solana USDC 充值地址（从 cobo_addresses 表）
+      // 获取 Solana USDC 充值地址（从 privy_addresses 表）
       console.log(`[Auto-Consolidation] Querying Solana address for wallet_id: ${wallet_id}`);
       const solanaMapping = await this.db
         .select()
-        .from(schema.coboAddresses)
+        .from(schema.privyAddresses)
         .where(
           and(
-            eq(schema.coboAddresses.walletId, wallet_id),
-            eq(schema.coboAddresses.chainId, 'SOL')
+            eq(schema.privyAddresses.walletId, wallet_id),
+            eq(schema.privyAddresses.chainId, 'SOL')
           )
         )
         .limit(1);
@@ -1106,11 +1106,11 @@ export class CoboApiHandler {
       // 获取用户的 BSC 地址（用于两跳桥接中转）
       const bscMapping = await this.db
         .select()
-        .from(schema.coboAddresses)
+        .from(schema.privyAddresses)
         .where(
           and(
-            eq(schema.coboAddresses.walletId, wallet_id),
-            eq(schema.coboAddresses.chainId, 'BSC_BNB')
+            eq(schema.privyAddresses.walletId, wallet_id),
+            eq(schema.privyAddresses.chainId, 'BSC_BNB')
           )
         )
         .limit(1);
@@ -1275,7 +1275,7 @@ export class CoboApiHandler {
             firstHopOrderId: null,
             secondHopOrderId: requiresTwoHop ? solanaAddress : null, // 存储最终 Solana 地址
             currentHop: 1,
-            coboDepositId: depositId || null,
+            privyDepositId: depositId || null,
             coboTransactionId: transactionId || null,
             retryCount: 0,
             createdAt: new Date(),
@@ -1727,8 +1727,8 @@ export class CoboApiHandler {
       // 从数据库查询用户的钱包
       const userWallets = await this.db
         .select()
-        .from(schema.coboWallets)
-        .where(eq(schema.coboWallets.userId, userId))
+        .from(schema.privyWallets)
+        .where(eq(schema.privyWallets.userId, userId))
         .limit(1);
 
       if (userWallets.length === 0) {
@@ -1800,16 +1800,16 @@ export class CoboApiHandler {
       // 1. 先通过 userId 查询用户是否已有钱包
       const existingWallet = await this.db
         .select()
-        .from(schema.coboWallets)
-        .where(eq(schema.coboWallets.userId, userId))
+        .from(schema.privyWallets)
+        .where(eq(schema.privyWallets.userId, userId))
         .limit(1);
 
       if (existingWallet.length > 0) {
         // 用户已有钱包，查询该钱包的充值地址
         const existingAddress = await this.db
           .select()
-          .from(schema.coboAddresses)
-          .where(eq(schema.coboAddresses.walletId, existingWallet[0].walletId))
+          .from(schema.privyAddresses)
+          .where(eq(schema.privyAddresses.walletId, existingWallet[0].walletId))
           .limit(1);
 
         if (existingAddress.length > 0) {
@@ -1866,9 +1866,9 @@ export class CoboApiHandler {
 
         // 保存用户关联
         await this.db
-          .update(schema.coboWallets)
+          .update(schema.privyWallets)
           .set({ userId })
-          .where(eq(schema.coboWallets.walletId, walletId));
+          .where(eq(schema.privyWallets.walletId, walletId));
       }
 
       // 4. 创建 SOL 充值地址
@@ -1881,8 +1881,8 @@ export class CoboApiHandler {
       // 查询钱包信息以获取 walletName 和 walletType
       const walletInfo = await this.db
         .select()
-        .from(schema.coboWallets)
-        .where(eq(schema.coboWallets.walletId, walletId))
+        .from(schema.privyWallets)
+        .where(eq(schema.privyWallets.walletId, walletId))
         .limit(1);
 
       return new Response(
