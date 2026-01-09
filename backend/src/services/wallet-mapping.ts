@@ -5,11 +5,12 @@
  */
 
 import { eq, and, sql } from 'drizzle-orm';
-import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../database/privy-schema';
 
 export class WalletMappingService {
-  constructor(private db: NodePgDatabase<typeof schema>) {}
+  constructor(private privyDb: any) {
+    console.log('[WalletMappingService] Initialized with privy database');
+  }
 
   /**
    * Get wallet ID by trade account ID and chain
@@ -19,7 +20,7 @@ export class WalletMappingService {
     address: string;
     publicKey?: string;
   } | null> {
-    const result = await this.db
+    const result = await this.privyDb
       .select()
       .from(schema.privyWallets)
       .where(
@@ -33,7 +34,7 @@ export class WalletMappingService {
     if (!result[0]) return null;
 
     const wallet = result[0];
-    const address = await this.db
+    const address = await this.privyDb
       .select()
       .from(schema.privyAddresses)
       .where(eq(schema.privyAddresses.walletId, String(wallet.id)))
@@ -54,7 +55,7 @@ export class WalletMappingService {
     publicKey?: string;
     owner: string;
   } | null> {
-    const wallet = await this.db
+    const wallet = await this.privyDb
       .select()
       .from(schema.privyWallets)
       .where(eq(schema.privyWallets.privyWalletId, walletId))
@@ -62,7 +63,7 @@ export class WalletMappingService {
 
     if (!wallet[0]) return null;
 
-    const address = await this.db
+    const address = await this.privyDb
       .select()
       .from(schema.privyAddresses)
       .where(eq(schema.privyAddresses.walletId, String(wallet[0].id)))
@@ -86,7 +87,7 @@ export class WalletMappingService {
     chain: 'tron' | 'solana';
   }): Promise<void> {
     // Insert into privy_wallets
-    const [wallet] = await this.db
+    const [wallet] = await this.privyDb
       .insert(schema.privyWallets)
       .values({
         walletId: params.walletId, // Required: use walletId from params
@@ -101,7 +102,7 @@ export class WalletMappingService {
       .returning();
 
     // Insert into privy_addresses
-    await this.db.insert(schema.privyAddresses).values({
+    await this.privyDb.insert(schema.privyAddresses).values({
       walletId: String(wallet.id),
       address: params.address,
       chainId: params.chain,
@@ -114,7 +115,7 @@ export class WalletMappingService {
    * Get trade account ID by wallet address
    */
   async getTradeAccountByAddress(address: string): Promise<string | null> {
-    const result = await this.db
+    const result = await this.privyDb
       .select({
         userId: schema.privyWallets.userId,
       })
@@ -139,27 +140,58 @@ export class WalletMappingService {
     userId: string;
     publicKey?: string;
   }>> {
-    const wallets = await this.db
-      .select({
-        walletId: schema.privyWallets.privyWalletId,
-        userId: schema.privyWallets.userId,
-        publicKey: schema.privyWallets.publicKey,
-        address: schema.privyAddresses.address,
-      })
-      .from(schema.privyWallets)
-      .innerJoin(
-        schema.privyAddresses,
-        // privy_addresses.wallet_id stores the privy_wallets.id (numeric)
-        // We need to cast or use the numeric id
-        sql`${schema.privyAddresses.walletId} = CAST(${schema.privyWallets.id} AS TEXT)`
-      )
-      .where(eq(schema.privyWallets.chainType, chain));
+    try {
+      console.log(`[WalletMappingService] Querying wallets for chain ${chain}`);
+      
+      // Get all wallets using select()
+      const wallets = await this.privyDb
+        .select({
+          id: schema.privyWallets.id,
+          privyWalletId: schema.privyWallets.privyWalletId,
+          userId: schema.privyWallets.userId,
+          publicKey: schema.privyWallets.publicKey,
+        })
+        .from(schema.privyWallets)
+        .where(eq(schema.privyWallets.chainType, chain));
 
-    return wallets.map(w => ({
-      walletId: w.walletId,
-      address: w.address,
-      userId: w.userId,
-      publicKey: w.publicKey || undefined,
-    }));
+      console.log(`[WalletMappingService] Query executed, found ${wallets.length} wallets`);
+
+      if (wallets.length === 0) {
+        return [];
+      }
+
+      // Get addresses for each wallet
+      const results: Array<{
+        walletId: string;
+        address: string;
+        userId: string;
+        publicKey?: string;
+      }> = [];
+
+      for (const wallet of wallets) {
+        const addr = await this.privyDb
+          .select({
+            address: schema.privyAddresses.address,
+          })
+          .from(schema.privyAddresses)
+          .where(eq(schema.privyAddresses.walletId, String(wallet.id)))
+          .limit(1);
+
+        if (addr.length > 0) {
+          results.push({
+            walletId: wallet.privyWalletId || '',
+            address: addr[0].address,
+            userId: wallet.userId || '',
+            publicKey: wallet.publicKey || undefined,
+          });
+        }
+      }
+
+      console.log(`[WalletMappingService] Loaded ${results.length} wallet addresses for chain ${chain}`);
+      return results;
+    } catch (error) {
+      console.error(`[WalletMappingService] Error querying wallets for chain ${chain}:`, error);
+      return [];
+    }
   }
 }

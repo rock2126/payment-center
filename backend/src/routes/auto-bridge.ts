@@ -24,8 +24,8 @@ const app = new Hono<{ Bindings: Env }>();
 // Helper to get services from env
 async function getServices(env: Env): Promise<{ redis: Redis; walletService: WalletMappingService | null; walletMappingService: WalletMappingService | null }> {
   // 🔥 Use standalone context (for Cron jobs)
-  const { redis, db, privyDb } = getStandaloneContext();
-  const walletService = db && privyDb ? new WalletMappingService(db, privyDb) : null;
+  const { redis, privyDb } = getStandaloneContext();
+  const walletService = privyDb ? new WalletMappingService(privyDb) : null;
   
   return {
     redis,

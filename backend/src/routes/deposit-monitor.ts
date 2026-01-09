@@ -28,9 +28,9 @@ import { getStandaloneContext } from '../standalone/context';
 // Helper: Get services from context
 function getServices(env: Env) {
   // 🔥 Use standalone context for Redis (Docker/Bun mode)
-  const { redis, db, privyDb } = getStandaloneContext();
+  const { redis, privyDb } = getStandaloneContext();
   
-  const walletService = db && privyDb ? new WalletMappingService(db, privyDb) : null;
+  const walletService = privyDb ? new WalletMappingService(privyDb) : null;
   return { redis, walletService };
 }
 
