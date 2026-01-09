@@ -23,15 +23,12 @@ import type { Env } from '../index';
 import type { Redis } from 'ioredis';
 import { LiFiSwapService } from '../services/lifiSwapService';
 import { WalletMappingService } from '../services/wallet-mapping';
+import { getStandaloneContext } from '../standalone/context';
 
 // Helper: Get services from context
 function getServices(env: Env) {
-  // @ts-ignore
-  const redis: Redis | null = env.redis || null;
-  // @ts-ignore
-  const db = env.db || null;
-  // @ts-ignore
-  const privyDb = env.privyDb || null;
+  // 🔥 Use standalone context for Redis (Docker/Bun mode)
+  const { redis, db, privyDb } = getStandaloneContext();
   
   const walletService = db && privyDb ? new WalletMappingService(db, privyDb) : null;
   return { redis, walletService };
@@ -76,7 +73,7 @@ const getRpcUrl = (chain: string, env: Env) => {
     solana: process.env.SOLANA_RPC_URL || env.SOLANA_RPC_URL || 'https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3',
   };
   const rpcUrl = rpcs[chain] || '';
-  console.log(`[getRpcUrl] Chain: ${chain}, URL: ${rpcUrl.slice(0, 50)}...`);
+  // 🔇 减少日志: console.log(`[getRpcUrl] Chain: ${chain}, URL: ${rpcUrl.slice(0, 50)}...`);
   return rpcUrl;
 };
 
@@ -174,8 +171,8 @@ async function checkSolanaTokenBalance(
   mintAddress: string,
   decimals: number
 ): Promise<{ balance: string; formatted: string }> {
-  console.log(`[checkSolanaTokenBalance] RPC URL: ${rpcUrl.slice(0, 50)}...`);
-  console.log(`[checkSolanaTokenBalance] Wallet: ${walletAddress}, Mint: ${mintAddress}`);
+  // 🔇 减少日志: console.log(`[checkSolanaTokenBalance] RPC URL: ${rpcUrl.slice(0, 50)}...`);
+  // 🔇 减少日志: console.log(`[checkSolanaTokenBalance] Wallet: ${walletAddress}, Mint: ${mintAddress}`);
   
   const response = await fetch(rpcUrl, {
     method: 'POST',
@@ -196,7 +193,7 @@ async function checkSolanaTokenBalance(
   });
 
   const result = await response.json() as any;
-  console.log(`[checkSolanaTokenBalance] Response:`, JSON.stringify(result).slice(0, 200));
+  // 🔇 减少日志: console.log(`[checkSolanaTokenBalance] Response:`, JSON.stringify(result).slice(0, 200));
   
   if (result.error) {
     console.error(`[checkSolanaTokenBalance] RPC Error:`, result.error);
@@ -207,11 +204,11 @@ async function checkSolanaTokenBalance(
     const tokenAccount = result.result.value[0];
     const balance = tokenAccount.account.data.parsed.info.tokenAmount.amount;
     const formatted = (Number(balance) / Math.pow(10, decimals)).toFixed(decimals);
-    console.log(`[checkSolanaTokenBalance] Found balance: ${balance} (${formatted})`);
+    // 🔇 减少日志: console.log(`[checkSolanaTokenBalance] Found balance: ${balance} (${formatted})`);
     return { balance, formatted };
   }
 
-  console.log(`[checkSolanaTokenBalance] No token account found, returning 0`);
+  // 🔇 减少日志: console.log(`[checkSolanaTokenBalance] No token account found, returning 0`);
   return { balance: '0', formatted: '0.000000' };
 }
 
@@ -427,7 +424,7 @@ async function checkWalletDeposits(
     try {
       let balanceResult: { balance: string; formatted: string };
 
-      console.log(`[DepositMonitor] Checking ${chain} ${symbol} for ${walletAddress.slice(0, 10)}...`);
+      // 🔇 减少日志: console.log(`[DepositMonitor] Checking ${chain} ${symbol} for ${walletAddress.slice(0, 10)}...`);
 
       // 根据链类型选择检查方法
       if (chain === 'tron') {
@@ -439,20 +436,20 @@ async function checkWalletDeposits(
         balanceResult = await checkEvmTokenBalance(rpcUrl, walletAddress, config.address, config.decimals);
       }
 
-      console.log(`[DepositMonitor] ${chain} ${symbol} balance:`, balanceResult);
+      // 🔇 减少日志: console.log(`[DepositMonitor] ${chain} ${symbol} balance:`, balanceResult);
 
       // 从 Redis 获取之前的余额
       const { redis } = getServices(env);
       const balanceKey = `deposit:balance:${chain}:${symbol}:${walletAddress}`;
       const previousBalance = redis ? (await redis.get(balanceKey) || '0') : '0';
 
-      console.log(`[DepositMonitor] Previous balance for ${balanceKey}:`, previousBalance);
+      // 🔇 减少日志: console.log(`[DepositMonitor] Previous balance for ${balanceKey}:`, previousBalance);
 
       const currentBalance = balanceResult.balance;
       const previousBigInt = BigInt(previousBalance);
       const currentBigInt = BigInt(currentBalance);
 
-      console.log(`[DepositMonitor] Comparing: prev=${previousBigInt}, curr=${currentBigInt}`);
+      // 🔇 减少日志: console.log(`[DepositMonitor] Comparing: prev=${previousBigInt}, curr=${currentBigInt}`);
 
       // 检测余额增加
       if (currentBigInt > previousBigInt) {
@@ -930,9 +927,12 @@ app.get('/check/:chain/:address', async (c) => {
     // 从请求头获取用户 ID（可选）
     const userId = c.req.header('X-Privy-User-Id') || 'unknown';
 
-    console.log(`[DepositMonitor] Checking ${chain}/${address}`);
+    // 🔇 减少日志: console.log(`[DepositMonitor] Checking ${chain}/${address}`);
     const deposits = await checkWalletDeposits(env, chain, address, userId);
-    console.log(`[DepositMonitor] Found ${deposits.length} deposits`);
+    // 🔇 只在有充值时打印
+    if (deposits.length > 0) {
+      console.log(`[DepositMonitor] ✅ Found ${deposits.length} deposits for ${chain}/${address.slice(0, 10)}...`);
+    }
 
     return c.json({
       success: true,

@@ -15,11 +15,13 @@
 
 import type { Env } from '../index';
 import type { Redis } from 'ioredis';
+import { getStandaloneContext } from '../standalone/context';
 
 // Helper: Get Redis from context or env
 function getRedis(env: Env): Redis | null {
-  // @ts-ignore - context may have redis
-  return env.redis || null;
+  // 🔥 Use standalone context for Redis (Docker/Bun mode)
+  const { redis } = getStandaloneContext();
+  return redis || null;
 }
 
 export type TransactionStatus = 
