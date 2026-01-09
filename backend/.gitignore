@@ -53,8 +53,6 @@ coverage/
 # Cloudflare Workers Specific
 # ====================
 .wrangler/
-wrangler.toml
-!wrangler.example.toml
 
 # D1 Database
 *.db
