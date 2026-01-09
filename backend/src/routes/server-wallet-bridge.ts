@@ -107,7 +107,7 @@ function getAuthorizationContext(env: Env): AuthorizationContext {
 
 // 获取 RPC URL
 function getRpcUrl(chain: string, env: Env): string {
-  const ankrKey = env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+  const ankrKey = env.ANKR_API_KEY || 'ac6e9c5a2f23e042f1f63c8235e84b8bec0cdae478e82e2e7519f0693fbadb93';
   const rpcs: Record<string, string> = {
     ethereum: `https://rpc.ankr.com/eth/${ankrKey}`,
     bsc: `https://rpc.ankr.com/bsc/${ankrKey}`,
@@ -559,7 +559,7 @@ app.get('/status/:orderId', async (c) => {
 
 // ========== TRON 相关辅助函数 ==========
 
-const TRON_API_BASE = 'https://rpc.ankr.com/premium-http/tron/0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+const TRON_API_BASE = process.env.TRON_RPC_URL || 'https://rpc.ankr.com/premium-http/tron/ac6e9c5a2f23e042f1f63c8235e84b8bec0cdae478e82e2e7519f0693fbadb93';
 
 /**
  * TRON 地址转换: Base58 -> Hex
