@@ -5,7 +5,6 @@
 
 import { Hono } from 'hono';
 import { neon } from '@neondatabase/serverless';
-import { getUserPositionsCollector } from '../../services/userPositionsCollector';
 
 type Bindings = {
   NEON_DATABASE_URL: string;

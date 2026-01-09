@@ -10,17 +10,7 @@
 
 import { PrivyClient } from '@privy-io/node';
 import type { Redis } from 'ioredis';
-import { getRedis as getRedisAdapter } from '../adapters/redis';
-
-// Helper: Get Redis from context or env
-async function getRedisAsync(env: any): Promise<Redis | null> {
-  try {
-    return await getRedisAdapter(env);
-  } catch (e) {
-    console.error('[Tron Bridge] Error getting Redis:', e);
-    return null;
-  }
-}
+import { getStandaloneContext } from '../standalone/context';
 
 // deBridge API 配置
 const DEBRIDGE_API_BASE_URL = 'https://api.dln.trade/v1.0';
@@ -50,12 +40,8 @@ export async function processTronBridgeTasks(env: any) {
 
   try {
     // 从 Redis 获取待处理任务列表
-    const redis = await getRedisAsync(env);
-    if (!redis) {
-      console.log('[Tron Bridge Cron] Redis not available');
-      return;
-    }
-
+    const { redis } = getStandaloneContext();
+    
     const pendingTasksJson = await redis.get('bridge-tasks:pending');
     if (!pendingTasksJson) {
       console.log('[Tron Bridge Cron] No pending tasks');
@@ -101,8 +87,7 @@ export async function processTronBridgeTasks(env: any) {
  */
 async function processTask(taskId: string, env: any, privyNode: any): Promise<boolean> {
   // 从 Redis 读取任务数据
-  const redis = await getRedisAsync(env);
-  if (!redis) return false;
+  const { redis } = getStandaloneContext();
 
   const taskDataJson = await redis.get(`bridge-task:${taskId}`);
   if (!taskDataJson) {

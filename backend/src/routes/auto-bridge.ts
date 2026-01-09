@@ -17,17 +17,16 @@ import { PrivyClient, type AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
 import type { Redis } from 'ioredis';
 import { WalletMappingService } from '../services/wallet-mapping';
-import { getRedis } from '../adapters/redis';
+import { getStandaloneContext } from '../standalone/context';
 
 const app = new Hono<{ Bindings: Env }>();
 
 // Helper to get services from env
 async function getServices(env: Env): Promise<{ redis: Redis; walletService: WalletMappingService | null; walletMappingService: WalletMappingService | null }> {
-  const redis = await getRedis(env);
-  if (!redis) {
-    throw new Error('Redis connection not available');
-  }
-  const walletService = (env as any).walletService || null;
+  // 🔥 Use standalone context (for Cron jobs)
+  const { redis, db, privyDb } = getStandaloneContext();
+  const walletService = db && privyDb ? new WalletMappingService(db, privyDb) : null;
+  
   return {
     redis,
     walletService,
