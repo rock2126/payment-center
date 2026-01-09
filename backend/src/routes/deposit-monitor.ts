@@ -99,8 +99,14 @@ async function checkEvmTokenBalance(
   tokenAddress: string,
   decimals: number
 ): Promise<{ balance: string; formatted: string }> {
-  // balanceOf(address) selector
-  const data = `0x70a08231000000000000000000000000${walletAddress.slice(2).toLowerCase()}`;
+  // 确保地址格式正确
+  const cleanAddress = walletAddress.startsWith('0x') 
+    ? walletAddress.slice(2).toLowerCase() 
+    : walletAddress.toLowerCase();
+  
+  // balanceOf(address) selector - 地址需要补齐到 64 位（32 bytes）
+  const paddedAddress = cleanAddress.padStart(64, '0');
+  const data = `0x70a08231${paddedAddress}`;
 
   const response = await fetch(rpcUrl, {
     method: 'POST',
