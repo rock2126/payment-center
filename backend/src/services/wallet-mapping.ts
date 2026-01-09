@@ -4,7 +4,7 @@
  * 使用 privy_wallets 和 privy_addresses 表
  */
 
-import { eq, and } from 'drizzle-orm';
+import { eq, and, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as schema from '../database/privy-schema';
 
@@ -149,7 +149,9 @@ export class WalletMappingService {
       .from(schema.privyWallets)
       .innerJoin(
         schema.privyAddresses,
-        eq(schema.privyWallets.walletId, schema.privyAddresses.walletId)
+        // privy_addresses.wallet_id stores the privy_wallets.id (numeric)
+        // We need to cast or use the numeric id
+        sql`${schema.privyAddresses.walletId} = CAST(${schema.privyWallets.id} AS TEXT)`
       )
       .where(eq(schema.privyWallets.chainType, chain));
 
