@@ -124,7 +124,7 @@ async function checkFaucetBalance(chain: 'ethereum' | 'tron' | 'solana', env: En
       }
       
       const connection = new Connection(
-        env.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'
+        env.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/ac6e9c5a2f23e042f1f63c8235e84b8bec0cdae478e82e2e7519f0693fbadb93'
       );
       const faucetKeypair = Keypair.fromSecretKey(bs58.decode(faucetPrivateKey));
       const balanceLamports = await connection.getBalance(faucetKeypair.publicKey);
@@ -313,7 +313,7 @@ async function sponsorWallet(
       }
       
       const connection = new Connection(
-        env.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'
+        env.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/ac6e9c5a2f23e042f1f63c8235e84b8bec0cdae478e82e2e7519f0693fbadb93'
       );
       const faucetKeypair = Keypair.fromSecretKey(bs58.decode(faucetPrivateKey));
       const recipientPubkey = new PublicKey(address);

@@ -50,7 +50,7 @@ const TOKEN_CONFIG = {
 
 // RPC 配置
 const getRpcUrl = (chain: string, env: Env) => {
-  const ankrKey = env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+  const ankrKey = env.ANKR_API_KEY || 'ac6e9c5a2f23e042f1f63c8235e84b8bec0cdae478e82e2e7519f0693fbadb93';
   const rpcs: Record<string, string> = {
     tron: `https://rpc.ankr.com/premium-http/tron/${ankrKey}`,
     ethereum: env.ETHEREUM_RPC_URL || `https://rpc.ankr.com/eth/${ankrKey}`,

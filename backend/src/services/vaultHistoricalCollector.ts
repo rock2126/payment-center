@@ -36,7 +36,7 @@ const NEON_DATABASE_URL = process.env.NEON_DATABASE_URL ||
 
 // Solana RPC URL
 const SOLANA_RPC_URL = process.env.SOLANA_RPC_URL || 
-  'https://rpc.ankr.com/solana/0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+  'https://rpc.ankr.com/solana/ac6e9c5a2f23e042f1f63c8235e84b8bec0cdae478e82e2e7519f0693fbadb93';
 
 interface VaultSnapshot {
   vaultAddress: string;

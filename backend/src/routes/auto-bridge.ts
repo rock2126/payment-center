@@ -90,7 +90,7 @@ function getAuthorizationContext(env: Env): AuthorizationContext {
 
 // 获取 RPC URL
 function getRpcUrl(chain: string, env: Env): string {
-  const ankrKey = env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+  const ankrKey = env.ANKR_API_KEY || 'ac6e9c5a2f23e042f1f63c8235e84b8bec0cdae478e82e2e7519f0693fbadb93';
   const rpcs: Record<string, string> = {
     ethereum: `https://rpc.ankr.com/eth/${ankrKey}`,
     bsc: `https://rpc.ankr.com/bsc/${ankrKey}`,
@@ -460,7 +460,7 @@ async function sendRawTransaction(rpcUrl: string, signedTx: string): Promise<str
 
 // ========== TRON 相关辅助函数 ==========
 
-const TRON_API_BASE = 'https://rpc.ankr.com/premium-http/tron/0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+const TRON_API_BASE = 'https://rpc.ankr.com/premium-http/tron/ac6e9c5a2f23e042f1f63c8235e84b8bec0cdae478e82e2e7519f0693fbadb93';
 
 /**
  * 构建 TRC20 approve 交易
@@ -565,7 +565,7 @@ async function buildTronBridgeTx(
   // 使用 TronWeb 构建交易（与前端相同的方法）
   const { TronWeb } = await import('tronweb');
   
-  const ankrApiKey = '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+  const ankrApiKey = 'ac6e9c5a2f23e042f1f63c8235e84b8bec0cdae478e82e2e7519f0693fbadb93';
   const tronWebInstance = new TronWeb({
     fullHost: `https://rpc.ankr.com/premium-http/tron/${ankrApiKey}`,
   });
