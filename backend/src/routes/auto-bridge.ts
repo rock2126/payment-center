@@ -1635,7 +1635,8 @@ async function checkEvmBalance(
   
   const result = await response.json() as any;
   if (result.error) {
-    console.error(`[AutoBridge] RPC error:`, result.error);
+    const errorMsg = result.error?.message || result.error?.data || JSON.stringify(result.error);
+    console.error(`[AutoBridge] RPC error for ${tokenAddress}:`, errorMsg);
     return BigInt(0);
   }
   

@@ -119,7 +119,9 @@ async function checkEvmTokenBalance(
   const result = await response.json() as any;
   
   if (result.error) {
-    throw new Error(`RPC error: ${result.error.message}`);
+    console.error(`[checkEvmTokenBalance] RPC error response:`, JSON.stringify(result));
+    const errorMsg = result.error?.message || result.error?.data || JSON.stringify(result.error);
+    throw new Error(`RPC error: ${errorMsg}`);
   }
 
   const balance = result.result || '0x0';

@@ -166,7 +166,9 @@ async function getAllowance(
   
   const result = await response.json() as any;
   if (result.error) {
-    throw new Error(`RPC error: ${result.error.message}`);
+    console.error(`[getERC20Balance] RPC error response:`, JSON.stringify(result));
+    const errorMsg = result.error?.message || result.error?.data || JSON.stringify(result.error);
+    throw new Error(`RPC error: ${errorMsg}`);
   }
   
   return BigInt(result.result || '0');
