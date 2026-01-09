@@ -48,6 +48,7 @@ services:
       BSC_TESTNET_RPC_URL: ${BSC_TESTNET_RPC_URL}
       ETHEREUM_RPC_URL: ${ETHEREUM_RPC_URL:-}
       ARBITRUM_RPC_URL: ${ARBITRUM_RPC_URL:-}
+      TRON_RPC_URL: ${TRON_RPC_URL:-https://rpc.ankr.com/premium-http/tron/ac6e9c5a2f23e042f1f63c8235e84b8bec0cdae478e82e2e7519f0693fbadb93}
       
       # TRON
       TRONGRID_API_KEY: ${TRONGRID_API_KEY}

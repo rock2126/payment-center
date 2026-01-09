@@ -182,7 +182,7 @@ app.post('/create', async (c) => {
         const { TronWeb } = await import('tronweb');
         
         // 使用 Ankr Premium RPC
-        const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${process.env.ANKR_API_KEY || '0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374'}`;
+        const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${process.env.ANKR_API_KEY || 'ac6e9c5a2f23e042f1f63c8235e84b8bec0cdae478e82e2e7519f0693fbadb93'}`;
         const tronWeb = new TronWeb({
           fullHost: ankrRpcUrl,
           privateKey: faucetPrivateKey,
