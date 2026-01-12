@@ -826,6 +826,29 @@ export default [
       }
     ]
   },
+  // 结算对账管理
+  {
+    path: '/:lng/settlement',
+    name: 'settlement',
+    icon: 'icon-caidan-duizhang',
+    code: 'settlement', // 需要与后台配置的菜单编号code一致
+    routes: [
+      {
+        path: '/:lng/settlement/financial-summary',
+        component: './admin/settlement/financial-summary',
+        name: 'financial-summary',
+        access: 'canAdmin', // 权限配置
+        code: 'settlement:financial-summary' // 需要与后台配置的菜单编号code一致
+      },
+      {
+        path: '/:lng/settlement/audit-logs',
+        component: './admin/settlement/audit-logs',
+        name: 'audit-logs',
+        access: 'canAdmin', // 权限配置
+        code: 'settlement:audit-logs' // 需要与后台配置的菜单编号code一致
+      }
+    ]
+  },
   // 微盘收款资源管理
   {
     path: '/:lng/receive-payment',
