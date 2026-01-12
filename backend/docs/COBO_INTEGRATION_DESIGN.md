@@ -1607,13 +1607,13 @@ console.log('Created Wallet ID:', response.data.wallet_id);
 **手动检查 Gas 余额**：
 ```bash
 # 检查 Ethereum Gas (ETH)
-curl https://api.mulletfinance.xyz/api/v1/balance?userId=test&chainId=ETH&tokenId=ETH_ETH
+curl https://chain.mullet.top/api/v1/balance?userId=test&chainId=ETH&tokenId=ETH_ETH
 
 # 检查 Solana Gas (SOL)
-curl https://api.mulletfinance.xyz/api/v1/balance?userId=test&chainId=SOL&tokenId=SOL_SOL
+curl https://chain.mullet.top/api/v1/balance?userId=test&chainId=SOL&tokenId=SOL_SOL
 
 # 检查 TRON Gas (TRX)
-curl https://api.mulletfinance.xyz/api/v1/balance?userId=test&chainId=TRON&tokenId=TRON_TRX
+curl https://chain.mullet.top/api/v1/balance?userId=test&chainId=TRON&tokenId=TRON_TRX
 ```
 
 **⚠️ 重要提示**：
@@ -1627,7 +1627,7 @@ curl https://api.mulletfinance.xyz/api/v1/balance?userId=test&chainId=TRON&token
 npm run deploy
 
 # 2. 在 Cobo Portal 配置 Webhook
-# URL: https://api.mulletfinance.xyz/api/v1/webhooks/cobo
+# URL: https://chain.mullet.top/api/v1/webhooks/cobo
 # Events: 
 #   - wallets.transaction.created
 #   - wallets.transaction.updated  

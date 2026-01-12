@@ -114,16 +114,16 @@ https://your-domain.com/api/v1/webhooks/cobo
 
 ```bash
 # 查询所有充值交易（包括确认中和已完成）
-curl "https://api.mulletfinance.xyz/api/v1/transactions?types=Deposit&statuses=Confirming,Completed&limit=10"
+curl "https://chain.mullet.top/api/v1/transactions?types=Deposit&statuses=Confirming,Completed&limit=10"
 
 # 查询特定钱包的 ETH 链充值
-curl "https://api.mulletfinance.xyz/api/v1/transactions?walletIds=4887566c-3311-46a3-9dc7-16183e72d4f5&chainIds=ETH&types=Deposit"
+curl "https://chain.mullet.top/api/v1/transactions?walletIds=4887566c-3311-46a3-9dc7-16183e72d4f5&chainIds=ETH&types=Deposit"
 
 # 查询特定地址的交易
-curl "https://api.mulletfinance.xyz/api/v1/transactions?addresses=0x24efee3c958a288f4ec0fb6b771112ee334b290d"
+curl "https://chain.mullet.top/api/v1/transactions?addresses=0x24efee3c958a288f4ec0fb6b771112ee334b290d"
 
 # 查询特定交易哈希
-curl "https://api.mulletfinance.xyz/api/v1/transactions?transactionHashes=0xa279999c20c5712146fc9c73c7e0497b20a89eca57e29a0971bccb3c41577b6f"
+curl "https://chain.mullet.top/api/v1/transactions?transactionHashes=0xa279999c20c5712146fc9c73c7e0497b20a89eca57e29a0971bccb3c41577b6f"
 ```
 
 **响应示例**:
@@ -171,7 +171,7 @@ curl "https://api.mulletfinance.xyz/api/v1/transactions?transactionHashes=0xa279
 **示例请求**:
 
 ```bash
-curl "https://api.mulletfinance.xyz/api/v1/transactions/e1458e82-9ae1-4512-8b49-7dc127df3577"
+curl "https://chain.mullet.top/api/v1/transactions/e1458e82-9ae1-4512-8b49-7dc127df3577"
 ```
 
 **响应示例**:
@@ -282,7 +282,7 @@ async function getDepositHistory(walletId: string) {
 
 ```typescript
 // 前端订阅交易状态更新
-const ws = new WebSocket('wss://api.mulletfinance.xyz/ws');
+const ws = new WebSocket('wss://chain.mullet.top/ws');
 
 ws.onmessage = (event) => {
   const update = JSON.parse(event.data);
@@ -349,7 +349,7 @@ curl "http://localhost:8787/api/v1/transactions?walletIds=4887566c-3311-46a3-9dc
 
 ```bash
 # 替换为生产域名
-curl "https://api.mulletfinance.xyz/api/v1/transactions?types=Deposit&limit=10"
+curl "https://chain.mullet.top/api/v1/transactions?types=Deposit&limit=10"
 ```
 
 ---

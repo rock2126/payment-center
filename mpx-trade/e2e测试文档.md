@@ -55,7 +55,7 @@
 | 服务 | 地址 | 说明 |
 |------|------|------|
 | mpx-trade | localhost:8080 | Java 微服务（本地启动） |
-| backend | https://api.mulletfinance.xyz | Cloudflare Workers |
+| backend | https://chain.mullet.top | Cloudflare Workers |
 | RabbitMQ | 172.31.31.132:5672 | 消息队列 |
 | RabbitMQ 管理 | 172.31.31.132:15672 | 管理界面 (guest/guest) |
 | MySQL | 172.31.31.132:3306 | 数据库 |
@@ -76,7 +76,7 @@
 curl -u guest:guest http://172.31.31.132:15672/api/overview
 
 # 2. 检查 Backend API
-curl https://api.mulletfinance.xyz/api/v1/health
+curl https://chain.mullet.top/api/v1/health
 
 # 3. 检查 MySQL
 mysql -h 172.31.31.132 -u root -p -e "SELECT 1"
@@ -620,7 +620,7 @@ curl -u guest:guest http://172.31.31.132:15672/api/exchanges/%2F/fundsChangeExch
 
 ```bash
 # 直接测试 API
-curl -X POST https://api.mulletfinance.xyz/api/v1/wallet/create \
+curl -X POST https://chain.mullet.top/api/v1/wallet/create \
   -H "Content-Type: application/json" \
   -d '{"accountId": 171274779}'
 ```

@@ -185,7 +185,7 @@ async function checkSolanaTokenBalance(
     method: 'POST',
     headers: { 
       'Content-Type': 'application/json',
-      'Origin': 'https://api.mulletfinance.xyz',
+      'Origin': 'https://chain.mullet.top',
     },
     body: JSON.stringify({
       jsonrpc: '2.0',
@@ -268,7 +268,7 @@ export async function getSolanaDepositTransaction(
       method: 'POST',
       headers: { 
         'Content-Type': 'application/json',
-        'Origin': 'https://api.mulletfinance.xyz',
+        'Origin': 'https://chain.mullet.top',
       },
       body: JSON.stringify({
         jsonrpc: '2.0',

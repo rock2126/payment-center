@@ -39,7 +39,7 @@ class CfWorkersApiServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        when(config.getBaseUrl()).thenReturn("https://api.mulletfinance.xyz");
+        when(config.getBaseUrl()).thenReturn("https://chain.mullet.top");
         when(config.getApiKey()).thenReturn("test-api-key");
         // 注入 mock 的 RestTemplate
         ReflectionTestUtils.setField(cfWorkersApiService, "restTemplate", restTemplate);

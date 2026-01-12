@@ -196,7 +196,7 @@ https://tronscan.org/#/transaction/{finalTxHash}
 ### 最小测试
 ```bash
 # 测试请求
-curl -X POST https://api.mulletfinance.xyz/api/solana-wallet-bridge/withdraw \
+curl -X POST https://chain.mullet.top/api/solana-wallet-bridge/withdraw \
   -H "Authorization: Bearer <TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{

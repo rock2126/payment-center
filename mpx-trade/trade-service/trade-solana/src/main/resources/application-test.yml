@@ -18,7 +18,7 @@ solana:
 # Privy Backend API 配置
 cobo:
   backend:
-    base-url: https://api.mulletfinance.xyz
+    base-url: https://chain.mullet.top
     api-key: ${COBO_BACKEND_API_KEY:}
     poll-interval: 5000
     deposit-poll-interval: 10000

@@ -112,7 +112,7 @@ withdrawModalRef.current?.show(accountItem)
 
 ### 后端 API 调用示例
 ```bash
-curl -X POST https://api.mulletfinance.xyz/api/solana-wallet-bridge/withdraw \
+curl -X POST https://chain.mullet.top/api/solana-wallet-bridge/withdraw \
   -H "Authorization: Bearer <PRIVY_TOKEN>" \
   -H "Content-Type: application/json" \
   -d '{
