@@ -253,6 +253,7 @@ export default defineConfig({
   mfsu: false, // 不使用mfsu，否则引入tradingview组件会有兼容问题
   requestRecord: {},
   tailwindcss: {},
+  esbuildMinifyIIFE: true, // 解决打包 esbuild helpers 冲突
   // 将 node 的环境变量注入 define 配置中，可以在浏览器window.xx获取
   // 不在通过这种方式，通过public/platform/config.js 获取
   define: {
