@@ -111,7 +111,49 @@ export class GlobalStore {
       // 获取菜单权限
       const menu = await getMenuRoutes().catch((e) => e)
       const buttons = await getMenuButtons().catch((e) => e)
-      const menuData = menu?.length ? menu : (STORAGE_GET_MENU() as User.MenuItem[]) // 获取菜单
+      let menuData = menu?.length ? menu : (STORAGE_GET_MENU() as User.MenuItem[]) // 获取菜单
+      
+      // 添加结算对账菜单（如果不存在）
+      const settlementMenuExists = menuData?.some((item) => item.code === 'settlement')
+      if (!settlementMenuExists && menuData?.length) {
+        const settlementMenu = {
+          id: 'settlement_menu_id',
+          name: 'settlement',
+          alias: 'settlement',
+          code: 'settlement',
+          path: '/:lng/settlement',
+          icon: 'icon-peizhi',
+          type: 1,
+          children: [
+            {
+              id: 'settlement_financial_summary',
+              name: 'financial-summary',
+              alias: 'financial-summary',
+              code: 'settlement:financial-summary',
+              path: '/:lng/settlement/financial-summary',
+              type: 2
+            },
+            {
+              id: 'settlement_audit_logs',
+              name: 'audit-logs',
+              alias: 'audit-logs',
+              code: 'settlement:audit-logs',
+              path: '/:lng/settlement/audit-logs',
+              type: 2
+            }
+          ]
+        }
+        
+        // 找到版本管理菜单的位置，在其前面插入结算对账菜单
+        const versionMenuIndex = menuData.findIndex((item) => item.code === 'version')
+        if (versionMenuIndex !== -1) {
+          menuData.splice(versionMenuIndex, 0, settlementMenu as any)
+        } else {
+          // 如果找不到版本菜单，则添加到最后
+          menuData = [...menuData, settlementMenu as any]
+        }
+      }
+      
       const menuButtons = buttons?.length ? buttons : STORAGE_GET_MENU_BUTTON() // 获取按钮权限  // 根据菜单获取菜单编码
       const localUserInfo = STORAGE_GET_USER_INFO() || {}
 
