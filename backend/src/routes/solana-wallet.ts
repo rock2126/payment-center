@@ -741,7 +741,7 @@ app.get('/balance', async (c) => {
     }
 
     // 获取 RPC URL
-    const ankrKey = c.env.ANKR_API_KEY || 'ac6e9c5a2f23e042f1f63c8235e84b8bec0cdae478e82e2e7519f0693fbadb93';
+    const ankrKey = c.env.ANKR_API_KEY || '61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
     const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
 
     // USDC Mint 地址 (Solana mainnet)
@@ -970,7 +970,7 @@ app.post('/transfer', async (c) => {
     });
 
     // Check if destination ATA exists
-    const ankrKey = c.env.ANKR_API_KEY || 'ac6e9c5a2f23e042f1f63c8235e84b8bec0cdae478e82e2e7519f0693fbadb93';
+    const ankrKey = c.env.ANKR_API_KEY || '61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
     const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
 
     const destAtaResponse = await fetch(rpcUrl, {
