@@ -148,7 +148,6 @@ app.post('/create', async (c) => {
     });
 
     // 🔥 同时写入 D1 userDepositAddresses 表（供 deposit-monitor 查询）
-    const { privyDb } = getStandaloneContext();
     if (privyDb) {
       try {
         const privySchema = await import('../database/privy-schema');

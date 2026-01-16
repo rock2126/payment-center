@@ -171,7 +171,6 @@ app.post('/create', async (c) => {
 
     // 🔥 同时写入 userDepositAddresses 表（供 deposit-monitor 查询）
     // EVM 钱包需要写入多个链的地址映射
-    const { privyDb } = getStandaloneContext();
     if (privyDb) {
       try {
         const privySchema = await import('../database/privy-schema');
