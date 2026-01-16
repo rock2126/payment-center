@@ -336,4 +336,221 @@ app.post('/raw-sign', async (c) => {
   }
 });
 
+// ============================================
+// secp256k1 纯 JavaScript 验证实现
+// ============================================
+
+// secp256k1 曲线参数
+const SECP256K1 = {
+  p: BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F'),
+  n: BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141'),
+  Gx: BigInt('0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798'),
+  Gy: BigInt('0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8'),
+};
+
+function mod(a: bigint, m: bigint): bigint {
+  const result = a % m;
+  return result >= 0n ? result : result + m;
+}
+
+function modInverse(a: bigint, m: bigint): bigint | null {
+  if (a === 0n) return null;
+  a = mod(a, m);
+  if (a === 0n) return null;
+  
+  let [old_r, r] = [a, m];
+  let [old_s, s] = [1n, 0n];
+  
+  while (r !== 0n) {
+    const q = old_r / r;
+    [old_r, r] = [r, old_r - q * r];
+    [old_s, s] = [s, old_s - q * s];
+  }
+  
+  if (old_r !== 1n) return null;
+  return mod(old_s, m);
+}
+
+type Point = { x: bigint; y: bigint } | null;
+
+function pointAdd(p1: Point, p2: Point): Point {
+  if (p1 === null) return p2;
+  if (p2 === null) return p1;
+  
+  const { p } = SECP256K1;
+  
+  if (p1.x === p2.x && p1.y === p2.y) {
+    // Point doubling
+    const denom = modInverse(mod(2n * p1.y, p), p);
+    if (denom === null) return null;
+    const s = mod(mod(3n * p1.x * p1.x, p) * denom, p);
+    const x3 = mod(s * s - 2n * p1.x, p);
+    const y3 = mod(s * (p1.x - x3) - p1.y, p);
+    return { x: x3, y: y3 };
+  }
+  
+  if (p1.x === p2.x) {
+    return null; // Point at infinity
+  }
+  
+  // Point addition
+  const denom = modInverse(mod(p2.x - p1.x, p), p);
+  if (denom === null) return null;
+  const s = mod(mod(p2.y - p1.y, p) * denom, p);
+  const x3 = mod(s * s - p1.x - p2.x, p);
+  const y3 = mod(s * (p1.x - x3) - p1.y, p);
+  return { x: x3, y: y3 };
+}
+
+function scalarMult(k: bigint, point: Point): Point {
+  let result: Point = null;
+  let addend: Point = point;
+  
+  while (k > 0n) {
+    if (k & 1n) {
+      result = pointAdd(result, addend);
+    }
+    addend = pointAdd(addend, addend);
+    k >>= 1n;
+  }
+  
+  return result;
+}
+
+function verifySecp256k1Signature(
+  messageHash: Uint8Array,
+  signature: Uint8Array,
+  publicKey: Uint8Array
+): boolean {
+  try {
+    // 解析签名
+    const r = BigInt('0x' + Array.from(signature.slice(0, 32)).map(b => b.toString(16).padStart(2, '0')).join(''));
+    const s = BigInt('0x' + Array.from(signature.slice(32, 64)).map(b => b.toString(16).padStart(2, '0')).join(''));
+    
+    // 验证 r, s 范围
+    if (r <= 0n || r >= SECP256K1.n || s <= 0n || s >= SECP256K1.n) {
+      return false;
+    }
+    
+    // 解析公钥
+    let pubX: bigint, pubY: bigint;
+    if (publicKey[0] === 0x04 && publicKey.length === 65) {
+      pubX = BigInt('0x' + Array.from(publicKey.slice(1, 33)).map(b => b.toString(16).padStart(2, '0')).join(''));
+      pubY = BigInt('0x' + Array.from(publicKey.slice(33, 65)).map(b => b.toString(16).padStart(2, '0')).join(''));
+    } else {
+      return false; // 只支持未压缩公钥
+    }
+    
+    // 解析消息哈希
+    const z = BigInt('0x' + Array.from(messageHash).map(b => b.toString(16).padStart(2, '0')).join(''));
+    
+    // ECDSA 验证
+    const sInv = modInverse(s, SECP256K1.n);
+    if (sInv === null) return false;
+    
+    const u1 = mod(z * sInv, SECP256K1.n);
+    const u2 = mod(r * sInv, SECP256K1.n);
+    
+    const G: Point = { x: SECP256K1.Gx, y: SECP256K1.Gy };
+    const Q: Point = { x: pubX, y: pubY };
+    
+    const p1 = scalarMult(u1, G);
+    const p2 = scalarMult(u2, Q);
+    const R = pointAdd(p1, p2);
+    
+    if (R === null) return false;
+    
+    return mod(R.x, SECP256K1.n) === r;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * POST /api/kms/verify
+ * 验证 secp256k1 签名
+ * 
+ * Body: {
+ *   messageHash: string,  // Hex 格式的消息哈希
+ *   signature: string,    // Hex 格式的签名 (64 字节 r+s)
+ *   publicKey: string,    // Hex 格式的公钥 (65 字节未压缩)
+ * }
+ */
+app.post('/verify', async (c) => {
+  try {
+    const { messageHash, signature, publicKey } = await c.req.json() as {
+      messageHash: string;
+      signature: string;
+      publicKey: string;
+    };
+    
+    if (!messageHash || !signature || !publicKey) {
+      return c.json({ 
+        success: false,
+        error: 'Missing required parameters: messageHash, signature, publicKey' 
+      }, 400);
+    }
+    
+    // 解析 messageHash
+    const cleanHash = messageHash.startsWith('0x') ? messageHash.slice(2) : messageHash;
+    if (cleanHash.length !== 64) {
+      return c.json({ 
+        success: false,
+        error: 'messageHash must be 32 bytes (64 hex chars)' 
+      }, 400);
+    }
+    const hashBytes = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) {
+      hashBytes[i] = parseInt(cleanHash.slice(i * 2, i * 2 + 2), 16);
+    }
+    
+    // 解析 signature
+    const cleanSig = signature.startsWith('0x') ? signature.slice(2) : signature;
+    if (cleanSig.length !== 128) {
+      return c.json({ 
+        success: false,
+        error: 'signature must be 64 bytes (128 hex chars)' 
+      }, 400);
+    }
+    const sigBytes = new Uint8Array(64);
+    for (let i = 0; i < 64; i++) {
+      sigBytes[i] = parseInt(cleanSig.slice(i * 2, i * 2 + 2), 16);
+    }
+    
+    // 解析 publicKey
+    const cleanPubKey = publicKey.startsWith('0x') ? publicKey.slice(2) : publicKey;
+    if (cleanPubKey.length !== 130) {
+      return c.json({ 
+        success: false,
+        error: 'publicKey must be 65 bytes uncompressed (130 hex chars starting with 04)' 
+      }, 400);
+    }
+    const pubKeyBytes = new Uint8Array(65);
+    for (let i = 0; i < 65; i++) {
+      pubKeyBytes[i] = parseInt(cleanPubKey.slice(i * 2, i * 2 + 2), 16);
+    }
+    
+    // 验证签名
+    const valid = verifySecp256k1Signature(hashBytes, sigBytes, pubKeyBytes);
+    
+    return c.json({
+      success: true,
+      valid,
+      details: {
+        messageHashLength: hashBytes.length,
+        signatureLength: sigBytes.length,
+        publicKeyFormat: pubKeyBytes[0] === 0x04 ? 'uncompressed' : 'unknown',
+      }
+    });
+    
+  } catch (error) {
+    console.error('[KMS Verify] Error:', error);
+    return c.json({
+      success: false,
+      error: 'Verification failed',
+      message: error instanceof Error ? error.message : String(error),
+    }, 500);
+  }
+});
+
 export default app;

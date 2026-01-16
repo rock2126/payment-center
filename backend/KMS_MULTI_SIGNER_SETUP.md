@@ -160,6 +160,35 @@ Content-Type: application/json
 }
 ```
 
+### 6. 签名验证 API
+
+验证 secp256k1 ECDSA 签名是否有效。
+
+```bash
+POST /api/kms/verify
+Content-Type: application/json
+
+{
+  "messageHash": "0x...",  // 32 字节 hex 格式的消息哈希
+  "signature": "...",      // 64 字节 hex 格式的签名 (r + s)
+  "publicKey": "04..."     // 65 字节未压缩公钥
+}
+```
+
+响应：
+
+```json
+{
+  "success": true,
+  "valid": true,
+  "details": {
+    "messageHashLength": 32,
+    "signatureLength": 64,
+    "publicKeyFormat": "uncompressed"
+  }
+}
+```
+
 ## 使用场景
 
 ### 场景 1: 单签名（仅 Privy）
@@ -227,12 +256,13 @@ MULTI_SIGNER_THRESHOLD = "1"
 4. **设置 IAM 策略限制 KMS 密钥使用**
 5. **监控 CloudTrail 日志以审计签名操作**
 
-## 生产环境测试结果 ✅
+## 测试结果
 
-**测试时间**: 2026-01-16  
 **API 域名**: <https://api.mulletfinance.xyz>
 
 ### 1. KMS 状态测试
+
+**请求**:
 
 ```bash
 curl -s https://api.mulletfinance.xyz/api/kms/status | jq .
@@ -276,6 +306,8 @@ curl -s https://api.mulletfinance.xyz/api/kms/status | jq .
 
 ### 2. 公钥获取测试
 
+**请求**:
+
 ```bash
 curl -s https://api.mulletfinance.xyz/api/kms/public-key | jq .
 ```
@@ -293,30 +325,155 @@ curl -s https://api.mulletfinance.xyz/api/kms/public-key | jq .
 
 ### 3. 签名测试
 
+**请求**:
+
 ```bash
 curl -s -X POST https://api.mulletfinance.xyz/api/kms/sign \
   -H "Content-Type: application/json" \
   -d '{"hash": "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"}' | jq .
 ```
 
+**请求参数**:
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `hash` | string | ✅ | 32 字节 hex 格式的消息哈希 (带或不带 0x 前缀) |
+
 **响应**:
 
 ```json
 {
-  "signature": "0xa327470c21ad61eb3e4cc26e74efc2f46b94461088506bae3931bf6def6709040c1a91f82c5f78ae8e69a0b08b86d8392c18c68a36dfa2b045e06df93fb62099",
-  "r": "0xa327470c21ad61eb3e4cc26e74efc2f46b94461088506bae3931bf6def670904",
-  "s": "0x0c1a91f82c5f78ae8e69a0b08b86d8392c18c68a36dfa2b045e06df93fb62099",
+  "signature": "0x90bc138d34c01bce8eb63e87fa27b267001e0bd0bd0e6d0da44bb8a62eac36ca4195d826dc1fbf24d739720119874862907eb134cb3ad2f2af741f3439064c48",
+  "r": "0x90bc138d34c01bce8eb63e87fa27b267001e0bd0bd0e6d0da44bb8a62eac36ca",
+  "s": "0x4195d826dc1fbf24d739720119874862907eb134cb3ad2f2af741f3439064c48",
   "success": true
 }
 ```
+
+**响应字段**:
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `signature` | string | 64 字节签名 (r + s 拼接) |
+| `r` | string | 签名 r 值 (32 字节) |
+| `s` | string | 签名 s 值 (32 字节，已 Low-S 规范化) |
+| `success` | boolean | 签名是否成功 |
+
+### 4. 签名验证测试
+
+**请求**:
+
+```bash
+curl -s -X POST https://api.mulletfinance.xyz/api/kms/verify \
+  -H "Content-Type: application/json" \
+  -d '{
+    "messageHash": "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+    "signature": "90bc138d34c01bce8eb63e87fa27b267001e0bd0bd0e6d0da44bb8a62eac36ca4195d826dc1fbf24d739720119874862907eb134cb3ad2f2af741f3439064c48",
+    "publicKey": "04f9517bc6f3ef3dcc8d683c2b695b1499e8d9408efc85ef8af4b803f04cbfffb247042c3f380618fe3ad9bc8156c5ad802ff241dbcd3d858789984f3a97bbd231"
+  }' | jq .
+```
+
+**请求参数**:
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `messageHash` | string | ✅ | 32 字节 hex 格式的消息哈希 |
+| `signature` | string | ✅ | 64 字节 hex 格式的签名 (r + s) |
+| `publicKey` | string | ✅ | 65 字节未压缩公钥 (以 04 开头) |
+
+**响应 (有效签名)**:
+
+```json
+{
+  "success": true,
+  "valid": true,
+  "details": {
+    "messageHashLength": 32,
+    "signatureLength": 64,
+    "publicKeyFormat": "uncompressed"
+  }
+}
+```
+
+**响应 (无效签名)**:
+
+```json
+{
+  "success": true,
+  "valid": false,
+  "details": {
+    "messageHashLength": 32,
+    "signatureLength": 64,
+    "publicKeyFormat": "uncompressed"
+  }
+}
+```
+
+**响应字段**:
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `success` | boolean | API 请求是否成功 |
+| `valid` | boolean | 签名是否有效 |
+| `details.messageHashLength` | number | 消息哈希长度 (字节) |
+| `details.signatureLength` | number | 签名长度 (字节) |
+| `details.publicKeyFormat` | string | 公钥格式 |
+
+### 5. 无效签名验证测试
+
+**测试方法**: 将有效签名的最后一个字节从 `48` 改为 `00`
+
+**请求**:
+
+```bash
+curl -s -X POST https://api.mulletfinance.xyz/api/kms/verify \
+  -H "Content-Type: application/json" \
+  -d '{
+    "messageHash": "0x1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+    "signature": "90bc138d34c01bce8eb63e87fa27b267001e0bd0bd0e6d0da44bb8a62eac36ca4195d826dc1fbf24d739720119874862907eb134cb3ad2f2af741f3439064c00",
+    "publicKey": "04f9517bc6f3ef3dcc8d683c2b695b1499e8d9408efc85ef8af4b803f04cbfffb247042c3f380618fe3ad9bc8156c5ad802ff241dbcd3d858789984f3a97bbd231"
+  }' | jq .
+```
+
+**响应**:
+
+```json
+{
+  "success": true,
+  "valid": false,
+  "details": {
+    "messageHashLength": 32,
+    "signatureLength": 64,
+    "publicKeyFormat": "uncompressed"
+  }
+}
+```
+
+**验证原理**:
+
+签名验证使用 secp256k1 ECDSA 数学公式：
+
+```
+给定: 消息哈希 z, 签名 (r, s), 公钥 Q
+
+1. s_inv = s⁻¹ mod n          // 计算 s 的模逆
+2. u1 = z * s_inv mod n
+3. u2 = r * s_inv mod n
+4. R = u1*G + u2*Q            // 椭圆曲线点运算
+5. 验证: R.x mod n == r       // 相等则签名有效
+```
+
+任何对签名的修改（即使只改一个字节）都会导致 `R.x mod n != r`，验证失败。
 
 ### 测试结果总结
 
 | 端点 | 状态 | 说明 |
 |------|------|------|
-| `/api/kms/status` | ✅ 通过 | KMS 和 Privy 都已启用 |
-| `/api/kms/public-key` | ✅ 通过 | 成功获取 secp256k1 公钥 |
-| `/api/kms/sign` | ✅ 通过 | 签名成功，返回 r/s 值 |
+| `GET /api/kms/status` | ✅ 通过 | KMS 和 Privy 都已启用 |
+| `GET /api/kms/public-key` | ✅ 通过 | 成功获取 secp256k1 公钥 (65 字节) |
+| `POST /api/kms/sign` | ✅ 通过 | 签名成功，Low-S 已规范化 |
+| `POST /api/kms/verify` | ✅ 通过 | 有效签名验证通过 |
+| 无效签名验证 | ✅ 通过 | 正确拒绝篡改的签名 |
 
 ### 当前生产配置
 
