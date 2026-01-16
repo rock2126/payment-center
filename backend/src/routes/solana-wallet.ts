@@ -133,6 +133,32 @@ app.post('/create', async (c) => {
     // Also store reverse lookup by address
     await c.env.KV?.put(`solana:wallet:by-address:${wallet.address}`, tradeAccountId);
 
+    // 🔥 同时写入 D1 数据库的 userDepositAddresses 表，供 Java 轮询充值使用
+    const d1 = c.env.D1_COBO_DATABASE;
+    if (d1) {
+      try {
+        const { drizzle } = await import('drizzle-orm/d1');
+        const coboSchema = await import('../database/privy-schema');
+        const db = drizzle(d1, { schema: coboSchema });
+        
+        const now = new Date();
+        await db.insert(coboSchema.userDepositAddresses).values({
+          userId: String(tradeAccountId),
+          chainId: 'SOL',
+          address: wallet.address,
+          walletId: wallet.id,
+          addressIndex: 0,
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        });
+        console.log('[Solana Wallet] ✅ Saved address to D1 userDepositAddresses table');
+      } catch (dbError: any) {
+        // D1 写入失败不影响返回，只记录日志
+        console.error('[Solana Wallet] ⚠️ Failed to save to D1:', dbError.message);
+      }
+    }
+
     // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
     const eventKey = `server-wallet:created:solana:${Date.now()}`;
     await c.env.KV?.put(

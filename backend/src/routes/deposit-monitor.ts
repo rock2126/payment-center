@@ -598,19 +598,83 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     const depositId = `DEP-${Date.now()}-${deposit.address.slice(0, 8)}`;
     const now = new Date();
 
-    // 查询 walletId（从 userDepositAddresses 表）
+    // 🔥 查询 tradeAccountId 和 walletId（从 userDepositAddresses 表）
+    let tradeAccountId = deposit.privyUserId || '';
     let walletId = 'unknown';
+    
     try {
       const addressInfo = await db
-        .select({ walletId: coboSchema.userDepositAddresses.walletId })
+        .select({ 
+          walletId: coboSchema.userDepositAddresses.walletId,
+          userId: coboSchema.userDepositAddresses.userId 
+        })
         .from(coboSchema.userDepositAddresses)
         .where(eq(coboSchema.userDepositAddresses.address, deposit.address))
         .limit(1);
-      if (addressInfo.length > 0 && addressInfo[0]?.walletId) {
-        walletId = addressInfo[0].walletId;
+      
+      if (addressInfo.length > 0) {
+        if (addressInfo[0]?.walletId) {
+          walletId = addressInfo[0].walletId;
+        }
+        // 🔥 如果传入的 privyUserId 为空，使用数据库中的 userId
+        if (!tradeAccountId && addressInfo[0]?.userId) {
+          tradeAccountId = addressInfo[0].userId;
+          console.log(`[DepositMonitor] 🔧 Retrieved tradeAccountId from DB: ${tradeAccountId}`);
+        }
       }
     } catch (e) {
-      console.warn('[DepositMonitor] Failed to lookup walletId:', e);
+      console.warn('[DepositMonitor] Failed to lookup wallet info:', e);
+    }
+    
+    // 🔥 如果还是没有找到 tradeAccountId，从 KV 查询
+    if (!tradeAccountId) {
+      try {
+        // 🔥 方法1: 优先使用反向映射 solana:wallet:by-address:{address} -> tradeAccountId
+        const byAddressKey = `solana:wallet:by-address:${deposit.address}`;
+        const directTradeAccountId = await env.KV?.get(byAddressKey);
+        if (directTradeAccountId) {
+          tradeAccountId = directTradeAccountId;
+          console.log(`[DepositMonitor] 🔧 Retrieved tradeAccountId from by-address mapping: ${tradeAccountId}`);
+        }
+      } catch (kvError) {
+        console.warn('[DepositMonitor] Failed to lookup tradeAccountId from by-address:', kvError);
+      }
+    }
+    
+    // 🔥 方法2: 如果反向映射没找到，遍历所有钱包查找
+    if (!tradeAccountId) {
+      try {
+        // 通过地址查找对应的 tradeAccountId (从 solana:wallet:trade-account:* 映射)
+        const privyPrefix = 'solana:wallet:trade-account:';
+        const privyList = await env.KV?.list({ prefix: privyPrefix, limit: 1000 });
+        
+        if (privyList?.keys) {
+          for (const key of privyList.keys) {
+            const kvTradeAccountId = key.name.replace(privyPrefix, '');
+            const kvWalletId = await env.KV?.get(key.name);
+            
+            if (kvWalletId) {
+              const addressKey = `solana:wallet:address:${kvWalletId}`;
+              const kvAddress = await env.KV?.get(addressKey);
+              
+              if (kvAddress === deposit.address) {
+                tradeAccountId = kvTradeAccountId;
+                console.log(`[DepositMonitor] 🔧 Retrieved tradeAccountId from KV scan: ${tradeAccountId}`);
+                break;
+              }
+            }
+          }
+        }
+      } catch (kvError) {
+        console.warn('[DepositMonitor] Failed to lookup tradeAccountId from KV scan:', kvError);
+      }
+    }
+    
+    // 🔥 如果实在找不到，记录错误并抛出异常，避免写入 'unknown'
+    if (!tradeAccountId) {
+      const errorMsg = `Cannot find tradeAccountId for address ${deposit.address}`;
+      console.error(`[DepositMonitor] ❌ ${errorMsg}`);
+      throw new Error(errorMsg);
     }
 
     // 将链名转换为 chainId 格式
@@ -628,7 +692,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     await db.insert(coboSchema.deposits).values({
       depositId,
       transactionId: deposit.txHash || null,
-      userId: deposit.privyUserId || 'unknown',
+      userId: tradeAccountId,  // 🔥 现在一定有值了
       walletId,
       chainId,
       tokenId: `${chainId}_${deposit.token}`, // 如 SOL_USDC
@@ -683,8 +747,13 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
         const address = await env.KV?.get(addressKey);
         
         if (address) {
+          console.log(`[DepositMonitor] 📍 Wallet: ${address.slice(0, 12)}... -> tradeAccountId: ${tradeAccountId}`);
           wallets.push({ chain: 'solana', address, userId: tradeAccountId });
+        } else {
+          console.warn(`[DepositMonitor] ⚠️ No address found for walletId: ${walletId}, tradeAccountId: ${tradeAccountId}`);
         }
+      } else {
+        console.warn(`[DepositMonitor] ⚠️ No walletId found for tradeAccount: ${tradeAccountId}`);
       }
     }
   }
