@@ -572,8 +572,8 @@ async function verifySecp256k1Signature(
   const u2 = mod(r * sInv, n);
 
   // 点乘: R = u1*G + u2*P
-  const point1 = scalarMult(Gx, Gy, u1, p, n);
-  const point2 = scalarMult(Px, Py, u2, p, n);
+  const point1 = scalarMult(Gx, Gy, u1, p);
+  const point2 = scalarMult(Px, Py, u2, p);
   
   if (!point1 || !point2) return false;
   
@@ -628,7 +628,9 @@ function pointAdd(
 ): { x: bigint; y: bigint } | null {
   if (x1 === x2 && y1 === y2) {
     // 点倍乘
-    const s = mod(3n * x1 * x1 * modInverse(2n * y1, p)!, p);
+    const denom = modInverse(2n * y1, p);
+    if (denom === null) return null;
+    const s = mod(3n * x1 * x1 * denom, p);
     const x3 = mod(s * s - 2n * x1, p);
     const y3 = mod(s * (x1 - x3) - y1, p);
     return { x: x3, y: y3 };
@@ -639,7 +641,9 @@ function pointAdd(
     return null;
   }
   
-  const s = mod((y2 - y1) * modInverse(x2 - x1, p)!, p);
+  const denom = modInverse(mod(x2 - x1, p), p);
+  if (denom === null) return null;
+  const s = mod((y2 - y1) * denom, p);
   const x3 = mod(s * s - x1 - x2, p);
   const y3 = mod(s * (x1 - x3) - y1, p);
   return { x: x3, y: y3 };
@@ -649,23 +653,24 @@ function pointAdd(
 function scalarMult(
   x: bigint, y: bigint,
   k: bigint,
-  p: bigint, n: bigint
+  p: bigint
 ): { x: bigint; y: bigint } | null {
   if (k === 0n) return null;
   
   let result: { x: bigint; y: bigint } | null = null;
-  let current = { x, y };
+  let current: { x: bigint; y: bigint } | null = { x, y };
   
   while (k > 0n) {
     if (k & 1n) {
       if (result === null) {
         result = current;
-      } else {
+      } else if (current) {
         result = pointAdd(result.x, result.y, current.x, current.y, p);
-        if (!result) return null;
       }
     }
-    current = pointAdd(current.x, current.y, current.x, current.y, p)!;
+    if (current) {
+      current = pointAdd(current.x, current.y, current.x, current.y, p);
+    }
     k >>= 1n;
   }
   
