@@ -354,6 +354,102 @@ kmsRoutes.post('/raw-sign', async (c) => {
   }
 });
 
+/**
+ * 验证 secp256k1 签名
+ */
+kmsRoutes.post('/verify', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { messageHash, signature, publicKey } = body;
+
+    if (!messageHash || !signature || !publicKey) {
+      return c.json({
+        success: false,
+        error: 'messageHash, signature, and publicKey are required',
+      }, 400);
+    }
+
+    // 解析消息哈希
+    let msgBytes: Uint8Array;
+    if (typeof messageHash === 'string') {
+      const cleanHash = messageHash.startsWith('0x') ? messageHash.slice(2) : messageHash;
+      msgBytes = hexToBytes(cleanHash);
+    } else if (Array.isArray(messageHash)) {
+      msgBytes = new Uint8Array(messageHash);
+    } else {
+      return c.json({ success: false, error: 'Invalid messageHash format' }, 400);
+    }
+
+    if (msgBytes.length !== 32) {
+      return c.json({
+        success: false,
+        error: `Invalid hash length: expected 32 bytes, got ${msgBytes.length}`,
+      }, 400);
+    }
+
+    // 解析签名 (r || s, 64 字节)
+    let sigBytes: Uint8Array;
+    if (typeof signature === 'string') {
+      const cleanSig = signature.startsWith('0x') ? signature.slice(2) : signature;
+      sigBytes = hexToBytes(cleanSig);
+    } else if (Array.isArray(signature)) {
+      sigBytes = new Uint8Array(signature);
+    } else if (signature.r && signature.s) {
+      // 对象格式 { r, s }
+      const r = signature.r.startsWith('0x') ? signature.r.slice(2) : signature.r;
+      const s = signature.s.startsWith('0x') ? signature.s.slice(2) : signature.s;
+      sigBytes = hexToBytes(r + s);
+    } else {
+      return c.json({ success: false, error: 'Invalid signature format' }, 400);
+    }
+
+    if (sigBytes.length !== 64) {
+      return c.json({
+        success: false,
+        error: `Invalid signature length: expected 64 bytes, got ${sigBytes.length}`,
+      }, 400);
+    }
+
+    // 解析公钥 (未压缩 65 字节或压缩 33 字节)
+    let pubBytes: Uint8Array;
+    if (typeof publicKey === 'string') {
+      const cleanPub = publicKey.startsWith('0x') ? publicKey.slice(2) : publicKey;
+      pubBytes = hexToBytes(cleanPub);
+    } else if (Array.isArray(publicKey)) {
+      pubBytes = new Uint8Array(publicKey);
+    } else {
+      return c.json({ success: false, error: 'Invalid publicKey format' }, 400);
+    }
+
+    if (pubBytes.length !== 65 && pubBytes.length !== 33) {
+      return c.json({
+        success: false,
+        error: `Invalid public key length: expected 65 (uncompressed) or 33 (compressed) bytes, got ${pubBytes.length}`,
+      }, 400);
+    }
+
+    // 使用 secp256k1 验证签名
+    const isValid = await verifySecp256k1Signature(msgBytes, sigBytes, pubBytes);
+
+    return c.json({
+      success: true,
+      valid: isValid,
+      details: {
+        messageHash: Array.from(msgBytes).map(b => b.toString(16).padStart(2, '0')).join(''),
+        signatureLength: sigBytes.length,
+        publicKeyLength: pubBytes.length,
+        publicKeyFormat: pubBytes.length === 65 ? 'uncompressed' : 'compressed',
+      },
+    });
+  } catch (error) {
+    console.error('[KMS Routes] Verify failed:', error);
+    return c.json({
+      success: false,
+      error: error instanceof Error ? error.message : 'Unknown error',
+    }, 500);
+  }
+});
+
 // 辅助函数：Hex 字符串转 Uint8Array
 function hexToBytes(hex: string): Uint8Array {
   const cleanHex = hex.startsWith('0x') ? hex.slice(2) : hex;
@@ -416,6 +512,201 @@ function compressPublicKey(uncompressedHex: string): string {
   const prefix = (yLast % 2 === 0) ? '02' : '03';
   
   return prefix + x;
+}
+
+/**
+ * secp256k1 签名验证
+ * 使用纯 JavaScript 实现，不依赖外部库
+ */
+async function verifySecp256k1Signature(
+  messageHash: Uint8Array,
+  signature: Uint8Array,
+  publicKey: Uint8Array
+): Promise<boolean> {
+  // secp256k1 曲线参数
+  const p = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F');
+  const n = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141');
+  const Gx = BigInt('0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798');
+  const Gy = BigInt('0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8');
+
+  // 解析签名 r, s
+  const r = bytesToBigInt(signature.slice(0, 32));
+  const s = bytesToBigInt(signature.slice(32, 64));
+
+  // 验证 r, s 范围
+  if (r <= 0n || r >= n || s <= 0n || s >= n) {
+    return false;
+  }
+
+  // 解析公钥
+  let Px: bigint, Py: bigint;
+  if (publicKey.length === 65 && publicKey[0] === 0x04) {
+    // 未压缩格式
+    Px = bytesToBigInt(publicKey.slice(1, 33));
+    Py = bytesToBigInt(publicKey.slice(33, 65));
+  } else if (publicKey.length === 33 && (publicKey[0] === 0x02 || publicKey[0] === 0x03)) {
+    // 压缩格式 - 需要解压缩
+    const decompressed = decompressPublicKey(publicKey);
+    if (!decompressed) return false;
+    Px = decompressed.x;
+    Py = decompressed.y;
+  } else {
+    return false;
+  }
+
+  // 验证公钥在曲线上
+  if (!isOnCurve(Px, Py, p)) {
+    return false;
+  }
+
+  // 计算 z (消息哈希)
+  const z = bytesToBigInt(messageHash);
+
+  // 计算 s^(-1) mod n
+  const sInv = modInverse(s, n);
+  if (sInv === null) return false;
+
+  // u1 = z * s^(-1) mod n
+  const u1 = mod(z * sInv, n);
+  // u2 = r * s^(-1) mod n
+  const u2 = mod(r * sInv, n);
+
+  // 点乘: R = u1*G + u2*P
+  const point1 = scalarMult(Gx, Gy, u1, p, n);
+  const point2 = scalarMult(Px, Py, u2, p, n);
+  
+  if (!point1 || !point2) return false;
+  
+  const R = pointAdd(point1.x, point1.y, point2.x, point2.y, p);
+  if (!R) return false;
+
+  // 验证 R.x mod n == r
+  return mod(R.x, n) === r;
+}
+
+// 辅助函数：字节数组转 BigInt
+function bytesToBigInt(bytes: Uint8Array): bigint {
+  let result = 0n;
+  for (const byte of bytes) {
+    result = (result << 8n) + BigInt(byte);
+  }
+  return result;
+}
+
+// 辅助函数：模运算
+function mod(a: bigint, m: bigint): bigint {
+  return ((a % m) + m) % m;
+}
+
+// 辅助函数：模逆元 (扩展欧几里得算法)
+function modInverse(a: bigint, m: bigint): bigint | null {
+  let [old_r, r] = [a, m];
+  let [old_s, s] = [1n, 0n];
+  
+  while (r !== 0n) {
+    const quotient = old_r / r;
+    [old_r, r] = [r, old_r - quotient * r];
+    [old_s, s] = [s, old_s - quotient * s];
+  }
+  
+  if (old_r !== 1n) return null;
+  return mod(old_s, m);
+}
+
+// 辅助函数：检查点是否在曲线上 (y^2 = x^3 + 7)
+function isOnCurve(x: bigint, y: bigint, p: bigint): boolean {
+  const left = mod(y * y, p);
+  const right = mod(x * x * x + 7n, p);
+  return left === right;
+}
+
+// 辅助函数：点加法
+function pointAdd(
+  x1: bigint, y1: bigint,
+  x2: bigint, y2: bigint,
+  p: bigint
+): { x: bigint; y: bigint } | null {
+  if (x1 === x2 && y1 === y2) {
+    // 点倍乘
+    const s = mod(3n * x1 * x1 * modInverse(2n * y1, p)!, p);
+    const x3 = mod(s * s - 2n * x1, p);
+    const y3 = mod(s * (x1 - x3) - y1, p);
+    return { x: x3, y: y3 };
+  }
+  
+  if (x1 === x2) {
+    // 垂直线，返回无穷远点
+    return null;
+  }
+  
+  const s = mod((y2 - y1) * modInverse(x2 - x1, p)!, p);
+  const x3 = mod(s * s - x1 - x2, p);
+  const y3 = mod(s * (x1 - x3) - y1, p);
+  return { x: x3, y: y3 };
+}
+
+// 辅助函数：标量乘法 (double-and-add)
+function scalarMult(
+  x: bigint, y: bigint,
+  k: bigint,
+  p: bigint, n: bigint
+): { x: bigint; y: bigint } | null {
+  if (k === 0n) return null;
+  
+  let result: { x: bigint; y: bigint } | null = null;
+  let current = { x, y };
+  
+  while (k > 0n) {
+    if (k & 1n) {
+      if (result === null) {
+        result = current;
+      } else {
+        result = pointAdd(result.x, result.y, current.x, current.y, p);
+        if (!result) return null;
+      }
+    }
+    current = pointAdd(current.x, current.y, current.x, current.y, p)!;
+    k >>= 1n;
+  }
+  
+  return result;
+}
+
+// 辅助函数：解压缩公钥
+function decompressPublicKey(compressed: Uint8Array): { x: bigint; y: bigint } | null {
+  const p = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F');
+  const prefix = compressed[0];
+  const x = bytesToBigInt(compressed.slice(1));
+  
+  // y^2 = x^3 + 7 mod p
+  const y2 = mod(x * x * x + 7n, p);
+  
+  // 计算模平方根 (p ≡ 3 mod 4, 所以 y = y2^((p+1)/4) mod p)
+  const y = modPow(y2, (p + 1n) / 4n, p);
+  
+  // 根据前缀选择正确的 y
+  const isEven = (y & 1n) === 0n;
+  const wantEven = prefix === 0x02;
+  
+  if (isEven === wantEven) {
+    return { x, y };
+  } else {
+    return { x, y: p - y };
+  }
+}
+
+// 辅助函数：模幂运算
+function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
+  let result = 1n;
+  base = base % mod;
+  while (exp > 0n) {
+    if (exp & 1n) {
+      result = (result * base) % mod;
+    }
+    exp >>= 1n;
+    base = (base * base) % mod;
+  }
+  return result;
 }
 
 export default kmsRoutes;
