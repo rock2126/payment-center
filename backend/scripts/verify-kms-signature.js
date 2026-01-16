@@ -73,25 +73,30 @@ async function testKMS() {
   }
   console.log();
   
-  // 5. 多次签名一致性测试
-  console.log('5. 签名一致性测试 (同一消息)');
+  // 5. 签名 + 验证完整性测试
+  console.log('5. 签名完整性测试 (签名后立即验证)');
   const sig1 = await fetch(`${baseUrl}/sign`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ messageHash: testHash })
   }).then(r => r.json());
   
-  const sig2 = await fetch(`${baseUrl}/sign`, {
+  // 验证刚生成的签名
+  const verifyRes1 = await fetch(`${baseUrl}/verify`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messageHash: testHash })
+    body: JSON.stringify({
+      messageHash: testHash,
+      signature: sig1.signature.raw,
+      publicKey: publicKey
+    })
   }).then(r => r.json());
   
-  // KMS 签名是确定性的，所以同一消息应该产生相同签名
-  const same = sig1.signature?.raw === sig2.signature?.raw;
-  console.log('   签名1:', sig1.signature?.raw?.slice(0, 16) + '...');
-  console.log('   签名2:', sig2.signature?.raw?.slice(0, 16) + '...');
-  console.log('   确定性:', same ? '✅ 相同 (确定性签名)' : '⚠️ 不同 (随机k值)');
+  // AWS KMS 使用随机 k 值，每次签名不同但都有效
+  console.log('   签名:', sig1.signature?.raw?.slice(0, 24) + '...');
+  console.log('   验证:', verifyRes1.valid ? '✅ 签名有效' : '❌ 签名无效');
+  console.log('   说明: AWS KMS 使用随机 k 值 (非 RFC 6979 确定性)');
+  console.log('         每次签名不同，但都是有效的 ECDSA 签名');
   console.log();
   
   // 6. 测试签名验证端点
