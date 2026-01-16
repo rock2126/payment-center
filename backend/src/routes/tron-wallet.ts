@@ -134,6 +134,27 @@ app.post('/create', async (c) => {
       chain: 'tron',
     });
 
+    // 🔥 同时写入 userDepositAddresses 表（供 deposit-monitor 查询）
+    try {
+      const { privyDb } = getStandaloneContext();
+      if (privyDb) {
+        const privySchema = await import('../database/privy-schema');
+        await privyDb.insert(privySchema.userDepositAddresses).values({
+          userId: tradeAccountId,
+          chainId: 'TRON',
+          address: wallet.address,
+          walletId: wallet.id,
+          status: 'active',
+        });
+        console.log(`[TRON Wallet] ✅ Saved wallet to userDepositAddresses: tradeAccountId=${tradeAccountId}, address=${wallet.address.slice(0, 12)}...`);
+      }
+    } catch (d1Error: any) {
+      // 如果是重复键错误，忽略
+      if (!d1Error.message?.includes('UNIQUE') && !d1Error.message?.includes('duplicate')) {
+        console.warn('[TRON Wallet] Failed to save to userDepositAddresses:', d1Error.message);
+      }
+    }
+
     // Fund the new wallet with initial TRX (for first transactions)
     let fundingTxid: string | undefined;
     let fundingAmount = 0;

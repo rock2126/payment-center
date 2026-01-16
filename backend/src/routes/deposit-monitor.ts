@@ -614,20 +614,65 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     const depositId = `DEP-${Date.now()}-${deposit.address.slice(0, 8)}`;
     const now = new Date();
 
-    // 查询 walletId（从 userDepositAddresses 表）
+    // 🔥 多层查询 tradeAccountId（userId）：
+    // 1. 优先使用 deposit.privyUserId
+    // 2. 从 userDepositAddresses 表通过地址查询
+    // 3. 从 privyWallets + privyAddresses 表通过地址查询（使用 WalletMappingService 逻辑）
+    let tradeAccountId = deposit.privyUserId || null;
     let walletId = 'unknown';
+
+    // 从 userDepositAddresses 表查询
     try {
       const addressInfo = await db
-        .select({ walletId: coboSchema.userDepositAddresses.walletId })
+        .select({ 
+          walletId: coboSchema.userDepositAddresses.walletId,
+          userId: coboSchema.userDepositAddresses.userId
+        })
         .from(coboSchema.userDepositAddresses)
         .where(eq(coboSchema.userDepositAddresses.address, deposit.address))
         .limit(1);
-      if (addressInfo.length > 0 && addressInfo[0]?.walletId) {
-        walletId = addressInfo[0].walletId;
+      if (addressInfo.length > 0) {
+        if (addressInfo[0]?.walletId) {
+          walletId = addressInfo[0].walletId;
+        }
+        if (!tradeAccountId && addressInfo[0]?.userId) {
+          tradeAccountId = addressInfo[0].userId;
+          console.log(`[DepositMonitor] Found tradeAccountId from userDepositAddresses: ${tradeAccountId}`);
+        }
       }
     } catch (e) {
-      console.warn('[DepositMonitor] Failed to lookup walletId:', e);
+      console.warn('[DepositMonitor] Failed to lookup from userDepositAddresses:', e);
     }
+
+    // 如果还没找到，从 privyWallets + privyAddresses 表查询
+    if (!tradeAccountId) {
+      try {
+        const walletInfo = await db
+          .select({
+            userId: coboSchema.privyWallets.userId,
+          })
+          .from(coboSchema.privyAddresses)
+          .innerJoin(
+            coboSchema.privyWallets,
+            eq(coboSchema.privyAddresses.walletId, coboSchema.privyWallets.id)
+          )
+          .where(eq(coboSchema.privyAddresses.address, deposit.address))
+          .limit(1);
+        if (walletInfo.length > 0 && walletInfo[0]?.userId) {
+          tradeAccountId = walletInfo[0].userId;
+          console.log(`[DepositMonitor] Found tradeAccountId from privyWallets: ${tradeAccountId}`);
+        }
+      } catch (e) {
+        console.warn('[DepositMonitor] Failed to lookup from privyWallets:', e);
+      }
+    }
+
+    // 🔥 如果还是没找到 tradeAccountId，抛出错误，不能使用 'unknown'
+    if (!tradeAccountId) {
+      throw new Error(`Cannot find tradeAccountId for deposit address: ${deposit.address}, cannot save with unknown userId`);
+    }
+
+    console.log(`[DepositMonitor] Saving deposit: tradeAccountId=${tradeAccountId}, walletId=${walletId}, address=${deposit.address.slice(0, 12)}...`);
 
     // 将链名转换为 chainId 格式
     const chainIdMap: Record<string, string> = {
@@ -644,7 +689,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     await db.insert(coboSchema.deposits).values({
       depositId,
       transactionId: deposit.txHash || null,
-      userId: deposit.privyUserId || 'unknown',
+      userId: tradeAccountId,
       walletId,
       chainId,
       tokenId: `${chainId}_${deposit.token}`, // 如 SOL_USDC

@@ -147,6 +147,27 @@ app.post('/create', async (c) => {
       chain: 'solana',
     });
 
+    // 🔥 同时写入 D1 userDepositAddresses 表（供 deposit-monitor 查询）
+    const { privyDb } = getStandaloneContext();
+    if (privyDb) {
+      try {
+        const privySchema = await import('../database/privy-schema');
+        await privyDb.insert(privySchema.userDepositAddresses).values({
+          userId: tradeAccountId,
+          chainId: 'SOL',
+          address: wallet.address,
+          walletId: wallet.id,
+          status: 'active',
+        });
+        console.log(`[Solana Wallet] ✅ Saved wallet to userDepositAddresses: tradeAccountId=${tradeAccountId}, address=${wallet.address.slice(0, 12)}...`);
+      } catch (d1Error: any) {
+        // 如果是重复键错误，忽略
+        if (!d1Error.message?.includes('UNIQUE') && !d1Error.message?.includes('duplicate')) {
+          console.warn('[Solana Wallet] Failed to save to userDepositAddresses:', d1Error.message);
+        }
+      }
+    }
+
     // 🔥 记录 Server Wallet 创建事件到 Redis（模拟 webhook 事件）
     if (redis) {
       const eventKey = `server-wallet:created:solana:${Date.now()}`;

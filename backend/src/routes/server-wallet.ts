@@ -169,6 +169,35 @@ app.post('/create', async (c) => {
       chain: 'evm' as any,
     });
 
+    // 🔥 同时写入 userDepositAddresses 表（供 deposit-monitor 查询）
+    // EVM 钱包需要写入多个链的地址映射
+    const { privyDb } = getStandaloneContext();
+    if (privyDb) {
+      try {
+        const privySchema = await import('../database/privy-schema');
+        const evmChainIds = ['ETH', 'ARB', 'BSC', 'BASE', 'MATIC'];
+        for (const evmChainId of evmChainIds) {
+          try {
+            await privyDb.insert(privySchema.userDepositAddresses).values({
+              userId: tradeAccountId,
+              chainId: evmChainId,
+              address: wallet.address,
+              walletId: wallet.id,
+              status: 'active',
+            });
+          } catch (insertError: any) {
+            // 忽略重复键错误
+            if (!insertError.message?.includes('UNIQUE') && !insertError.message?.includes('duplicate')) {
+              console.warn(`[Server Wallet] Failed to save ${evmChainId} to userDepositAddresses:`, insertError.message);
+            }
+          }
+        }
+        console.log(`[Server Wallet] ✅ Saved EVM wallet to userDepositAddresses: tradeAccountId=${tradeAccountId}, address=${wallet.address.slice(0, 12)}...`);
+      } catch (d1Error: any) {
+        console.warn('[Server Wallet] Failed to save to userDepositAddresses:', d1Error.message);
+      }
+    }
+
     // 🔥 记录 Server Wallet 创建事件到 Redis
     if (redis) {
       const eventKey = `server-wallet:created:${chain}:${Date.now()}`;
