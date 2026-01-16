@@ -99,6 +99,17 @@ MAX_SPONSORED_TX_PER_DAY = "999999"  # Maximum sponsored transactions per user p
 # Cobo WaaS 2.0 Configuration
 COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"  # vault_user
 
+# AWS KMS Configuration (for multi-signer support)
+# Set secrets via: wrangler secret put AWS_ACCESS_KEY_ID
+# Set secrets via: wrangler secret put AWS_SECRET_ACCESS_KEY
+AWS_KMS_REGION = "ap-east-1"  # AWS region (Hong Kong)
+# AWS_KMS_KEY_ID is set as secret
+
+# Multi-Signer Configuration
+MULTI_SIGNER_MODE = "single"  # Options: single, multi, threshold
+MULTI_SIGNER_ENABLED = "privy,kms"  # Options: privy, kms, or privy,kms
+# MULTI_SIGNER_THRESHOLD = "2"  # Required for threshold mode
+
 # ⚠️ Sensitive information should use secrets instead of vars
 # Run this command to set secret:
 # wrangler secret put SUBGRAPH_AUTH_TOKEN

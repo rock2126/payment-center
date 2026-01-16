@@ -34,6 +34,7 @@ import depositMonitorRoutes from './routes/deposit-monitor';
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
+import kmsRoutes from './routes/kms-routes';
 
 export interface Env {
 	D1_DATABASE?: D1Database;
@@ -92,6 +93,15 @@ export interface Env {
 	D1_COBO_DATABASE?: D1Database; // Separate D1 database for Cobo charging/withdrawal system
 	// WebSocket Durable Object
 	WEBSOCKET_DO?: DurableObjectNamespace;
+	// AWS KMS Configuration (for multi-signer support)
+	AWS_KMS_REGION?: string; // AWS region (e.g., 'ap-east-1')
+	AWS_KMS_KEY_ID?: string; // KMS Key ARN
+	AWS_ACCESS_KEY_ID?: string; // Set via: wrangler secret put AWS_ACCESS_KEY_ID
+	AWS_SECRET_ACCESS_KEY?: string; // Set via: wrangler secret put AWS_SECRET_ACCESS_KEY
+	// Multi-Signer Configuration
+	MULTI_SIGNER_MODE?: 'single' | 'multi' | 'threshold'; // Signing mode
+	MULTI_SIGNER_THRESHOLD?: string; // Threshold for threshold mode
+	MULTI_SIGNER_ENABLED?: string; // Enabled signers: 'privy', 'kms', or 'privy,kms'
 }
 
 // Export Durable Objects for wrangler
@@ -176,6 +186,7 @@ app.route('/api/deposit-monitor', depositMonitorRoutes); // Multi-chain deposit 
 app.route('/api/server-wallet-bridge', serverWalletBridgeRoutes); // Server Wallet bridge to Solana
 app.route('/api/auto-bridge', autoBridgeRoutes); // Auto bridge service (cron triggered)
 app.route('/api/v1', createCoboRoutes()); // Cobo WaaS 2.0 charging/withdrawal system
+app.route('/api/kms', kmsRoutes); // AWS KMS signing (multi-signer support)
 
 // WebSocket routes
 app.route('/ws', createWebSocketRoutes());

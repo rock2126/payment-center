@@ -1,0 +1,339 @@
+/**
+ * KMS Signing Routes
+ * 
+ * AWS KMS 签名 API 端点
+ * 支持 Solana 和 TRON (secp256k1) 签名
+ */
+
+import { Hono } from 'hono';
+import type { Env } from '../index';
+import { createKMSSigner, KMSSigner } from '../services/kms-signer';
+import { createMultiSignerManager, MultiSignerManager } from '../services/multi-signer';
+import { PrivyClient as PrivyServerClient } from '@privy-io/server-auth';
+
+const app = new Hono<{ Bindings: Env }>();
+
+// 缓存 KMS Signer 实例
+let cachedKMSSigner: KMSSigner | null = null;
+let cachedMultiSigner: MultiSignerManager | null = null;
+
+function getKMSSigner(env: Env): KMSSigner | null {
+  if (cachedKMSSigner) return cachedKMSSigner;
+  
+  if (!env.AWS_KMS_REGION || !env.AWS_KMS_KEY_ID || 
+      !env.AWS_ACCESS_KEY_ID || !env.AWS_SECRET_ACCESS_KEY) {
+    return null;
+  }
+  
+  cachedKMSSigner = createKMSSigner({
+    region: env.AWS_KMS_REGION,
+    keyId: env.AWS_KMS_KEY_ID,
+    accessKeyId: env.AWS_ACCESS_KEY_ID,
+    secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
+  });
+  
+  return cachedKMSSigner;
+}
+
+function getMultiSigner(env: Env): MultiSignerManager {
+  if (cachedMultiSigner) return cachedMultiSigner;
+  cachedMultiSigner = createMultiSignerManager(env);
+  return cachedMultiSigner;
+}
+
+/**
+ * GET /api/kms/status
+ * 获取 KMS 签名器状态
+ */
+app.get('/status', async (c) => {
+  const kmsSigner = getKMSSigner(c.env);
+  const multiSigner = getMultiSigner(c.env);
+  
+  return c.json({
+    kms: {
+      enabled: !!kmsSigner,
+      region: c.env.AWS_KMS_REGION || null,
+      keyId: c.env.AWS_KMS_KEY_ID ? '***' + c.env.AWS_KMS_KEY_ID.slice(-8) : null,
+    },
+    multiSigner: {
+      config: multiSigner.getConfig(),
+      availableSigners: multiSigner.getAvailableSigners(),
+    },
+  });
+});
+
+/**
+ * GET /api/kms/public-key
+ * 获取 KMS 公钥
+ */
+app.get('/public-key', async (c) => {
+  const kmsSigner = getKMSSigner(c.env);
+  
+  if (!kmsSigner) {
+    return c.json({ error: 'KMS not configured' }, 503);
+  }
+  
+  try {
+    const publicKey = await kmsSigner.getPublicKey();
+    const publicKeyHex = Array.from(publicKey).map(b => b.toString(16).padStart(2, '0')).join('');
+    
+    // 计算压缩公钥
+    const x = publicKey.slice(1, 33);
+    const y = publicKey.slice(33, 65);
+    const prefix = (y[31]! & 1) === 0 ? '02' : '03';
+    const compressedKeyHex = prefix + Array.from(x).map(b => b.toString(16).padStart(2, '0')).join('');
+    
+    return c.json({
+      uncompressed: publicKeyHex,
+      compressed: compressedKeyHex,
+      format: 'secp256k1',
+      keyId: c.env.AWS_KMS_KEY_ID ? '***' + c.env.AWS_KMS_KEY_ID.slice(-8) : null,
+    });
+  } catch (error) {
+    console.error('[KMS] Failed to get public key:', error);
+    return c.json({ 
+      error: 'Failed to get public key',
+      message: error instanceof Error ? error.message : String(error),
+    }, 500);
+  }
+});
+
+/**
+ * POST /api/kms/sign
+ * 使用 KMS 签名消息哈希
+ * 
+ * Body: {
+ *   hash: string,  // Hex 格式的 32 字节消息哈希
+ * }
+ */
+app.post('/sign', async (c) => {
+  const kmsSigner = getKMSSigner(c.env);
+  
+  if (!kmsSigner) {
+    return c.json({ error: 'KMS not configured' }, 503);
+  }
+  
+  try {
+    const { hash } = await c.req.json() as { hash: string };
+    
+    if (!hash) {
+      return c.json({ error: 'Missing hash parameter' }, 400);
+    }
+    
+    // 解析 hex 哈希
+    const cleanHash = hash.startsWith('0x') ? hash.slice(2) : hash;
+    if (cleanHash.length !== 64) {
+      return c.json({ error: 'Hash must be 32 bytes (64 hex chars)' }, 400);
+    }
+    
+    const hashBytes = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) {
+      hashBytes[i] = parseInt(cleanHash.slice(i * 2, i * 2 + 2), 16);
+    }
+    
+    console.log('[KMS] Signing hash:', cleanHash.slice(0, 16) + '...');
+    
+    const result = await kmsSigner.signHash(hashBytes);
+    
+    const signatureHex = Array.from(result.signature).map(b => b.toString(16).padStart(2, '0')).join('');
+    
+    console.log('[KMS] ✅ Signature created');
+    
+    return c.json({
+      signature: '0x' + signatureHex,
+      r: '0x' + signatureHex.slice(0, 64),
+      s: '0x' + signatureHex.slice(64, 128),
+      success: true,
+    });
+  } catch (error) {
+    console.error('[KMS] Signing error:', error);
+    return c.json({
+      error: 'Signing failed',
+      message: error instanceof Error ? error.message : String(error),
+    }, 500);
+  }
+});
+
+/**
+ * POST /api/kms/multi-sign
+ * 多签名 API：同时使用 Privy 和 KMS 签名
+ * 
+ * Body: {
+ *   walletId: string,           // Privy 钱包 ID
+ *   hash: string,               // Hex 格式的消息哈希
+ *   privyTransaction?: string,  // Base64 编码的 Privy 交易（可选）
+ *   sponsor?: boolean,          // 是否使用 gas sponsorship
+ * }
+ */
+app.post('/multi-sign', async (c) => {
+  const multiSigner = getMultiSigner(c.env);
+  
+  // 验证用户身份
+  const authHeader = c.req.header('Authorization');
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return c.json({ error: 'Missing or invalid Authorization header' }, 401);
+  }
+  
+  const userAccessToken = authHeader.substring(7);
+  
+  try {
+    // 验证 Privy token
+    const privyServer = new PrivyServerClient(
+      c.env.PRIVY_APP_ID || '',
+      c.env.PRIVY_APP_SECRET || ''
+    );
+    const claims = await privyServer.verifyAuthToken(userAccessToken);
+    console.log('[KMS Multi-Sign] User verified:', claims.userId);
+    
+    const { walletId, hash, privyTransaction, sponsor } = await c.req.json() as {
+      walletId: string;
+      hash: string;
+      privyTransaction?: string;
+      sponsor?: boolean;
+    };
+    
+    if (!walletId || !hash) {
+      return c.json({ error: 'Missing required parameters: walletId, hash' }, 400);
+    }
+    
+    // 解析哈希
+    const cleanHash = hash.startsWith('0x') ? hash.slice(2) : hash;
+    if (cleanHash.length !== 64) {
+      return c.json({ error: 'Hash must be 32 bytes (64 hex chars)' }, 400);
+    }
+    
+    const hashBytes = new Uint8Array(32);
+    for (let i = 0; i < 32; i++) {
+      hashBytes[i] = parseInt(cleanHash.slice(i * 2, i * 2 + 2), 16);
+    }
+    
+    console.log('[KMS Multi-Sign] Starting multi-sign for wallet:', walletId);
+    
+    // 执行多签名
+    const result = await multiSigner.multiSign(walletId, hashBytes, {
+      privyTransaction,
+      sponsor: sponsor ?? true,
+    });
+    
+    // 格式化签名结果
+    const signatures = result.signatures.map(sig => ({
+      signer: sig.signer,
+      success: sig.success,
+      signature: sig.signature.length > 0 
+        ? '0x' + Array.from(sig.signature).map(b => b.toString(16).padStart(2, '0')).join('')
+        : null,
+      txHash: sig.txHash || null,
+      error: sig.error || null,
+    }));
+    
+    return c.json({
+      success: result.success,
+      signatures,
+      totalWeight: result.totalWeight,
+      requiredWeight: result.requiredWeight,
+      finalTxHash: result.finalTxHash,
+    });
+    
+  } catch (error) {
+    console.error('[KMS Multi-Sign] Error:', error);
+    return c.json({
+      error: 'Multi-sign failed',
+      message: error instanceof Error ? error.message : String(error),
+    }, 500);
+  }
+});
+
+/**
+ * POST /api/kms/raw-sign
+ * 原始签名 API（用于 TRON 等链）
+ * 同时使用 Privy rawSign 和 KMS
+ * 
+ * Body: {
+ *   walletId: string,  // Privy 钱包 ID
+ *   hash: string,      // Hex 格式的交易哈希
+ *   useBoth?: boolean, // 是否同时使用 Privy 和 KMS
+ * }
+ */
+app.post('/raw-sign', async (c) => {
+  const multiSigner = getMultiSigner(c.env);
+  
+  // 验证用户身份
+  const authHeader = c.req.header('Authorization');
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return c.json({ error: 'Missing or invalid Authorization header' }, 401);
+  }
+  
+  const userAccessToken = authHeader.substring(7);
+  
+  try {
+    // 验证 Privy token
+    const privyServer = new PrivyServerClient(
+      c.env.PRIVY_APP_ID || '',
+      c.env.PRIVY_APP_SECRET || ''
+    );
+    const claims = await privyServer.verifyAuthToken(userAccessToken);
+    console.log('[KMS Raw-Sign] User verified:', claims.userId);
+    
+    const { walletId, hash, useBoth } = await c.req.json() as {
+      walletId: string;
+      hash: string;
+      useBoth?: boolean;
+    };
+    
+    if (!walletId || !hash) {
+      return c.json({ error: 'Missing required parameters: walletId, hash' }, 400);
+    }
+    
+    console.log('[KMS Raw-Sign] Starting raw-sign for wallet:', walletId);
+    
+    const results: any[] = [];
+    
+    // Privy rawSign
+    if (multiSigner.isSignerAvailable('privy')) {
+      const privyResult = await multiSigner.rawSignWithPrivy(walletId, hash);
+      results.push({
+        signer: 'privy',
+        success: privyResult.success,
+        signature: privyResult.signature.length > 0
+          ? '0x' + Array.from(privyResult.signature).map(b => b.toString(16).padStart(2, '0')).join('')
+          : null,
+        error: privyResult.error,
+      });
+    }
+    
+    // KMS sign (if useBoth or configured)
+    if (useBoth && multiSigner.isSignerAvailable('kms')) {
+      const cleanHash = hash.startsWith('0x') ? hash.slice(2) : hash;
+      const hashBytes = new Uint8Array(32);
+      for (let i = 0; i < 32; i++) {
+        hashBytes[i] = parseInt(cleanHash.slice(i * 2, i * 2 + 2), 16);
+      }
+      
+      const kmsResult = await multiSigner.signWithKMS(hashBytes);
+      results.push({
+        signer: 'kms',
+        success: kmsResult.success,
+        signature: kmsResult.signature.length > 0
+          ? '0x' + Array.from(kmsResult.signature).map(b => b.toString(16).padStart(2, '0')).join('')
+          : null,
+        error: kmsResult.error,
+      });
+    }
+    
+    const success = results.some(r => r.success);
+    
+    return c.json({
+      success,
+      signatures: results,
+    });
+    
+  } catch (error) {
+    console.error('[KMS Raw-Sign] Error:', error);
+    return c.json({
+      error: 'Raw-sign failed',
+      message: error instanceof Error ? error.message : String(error),
+    }, 500);
+  }
+});
+
+export default app;
