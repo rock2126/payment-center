@@ -70,6 +70,15 @@ export interface ServerEnv {
   COBO_APP_SECRET: string
   COBO_ORG_ID: string
   COBO_VAULT_ID: string
+  
+  // AWS KMS (Multi-Signer)
+  AWS_KMS_REGION?: string
+  AWS_KMS_KEY_ID?: string
+  AWS_ACCESS_KEY_ID?: string
+  AWS_SECRET_ACCESS_KEY?: string
+  MULTI_SIGNER_MODE?: string
+  MULTI_SIGNER_ENABLED?: string
+  MULTI_SIGNER_THRESHOLD?: string
 }
 
 /**
@@ -142,6 +151,15 @@ export function loadEnv(): ServerEnv {
     COBO_APP_SECRET: process.env.COBO_APP_SECRET || '',
     COBO_ORG_ID: process.env.COBO_ORG_ID || '',
     COBO_VAULT_ID: process.env.COBO_VAULT_ID || '',
+    
+    // AWS KMS (Multi-Signer)
+    AWS_KMS_REGION: process.env.AWS_KMS_REGION || 'ap-east-1',
+    AWS_KMS_KEY_ID: process.env.AWS_KMS_KEY_ID,
+    AWS_ACCESS_KEY_ID: process.env.AWS_ACCESS_KEY_ID,
+    AWS_SECRET_ACCESS_KEY: process.env.AWS_SECRET_ACCESS_KEY,
+    MULTI_SIGNER_MODE: process.env.MULTI_SIGNER_MODE || 'single',
+    MULTI_SIGNER_ENABLED: process.env.MULTI_SIGNER_ENABLED || 'privy,kms',
+    MULTI_SIGNER_THRESHOLD: process.env.MULTI_SIGNER_THRESHOLD,
   }
 
   // 验证必需的环境变量

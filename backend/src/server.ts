@@ -34,6 +34,7 @@ import depositMonitorRoutes from './routes/deposit-monitor'
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge'
 import autoBridgeRoutes from './routes/auto-bridge'
 import cronRoutes from './routes/cron'
+import kmsRoutes from './routes/kms-routes'
 
 // Load environment
 const serverEnv = loadEnv()
@@ -117,6 +118,9 @@ app.route('/api/auto-bridge', autoBridgeRoutes)
 
 // Cron management routes
 app.route('/api/cron', cronRoutes)
+
+// AWS KMS Multi-Signer routes
+app.route('/api/kms', kmsRoutes)
 
 console.log('✅ Routes registered')
 console.log('✅ Cron jobs running (managed by standalone/cron.ts)')
