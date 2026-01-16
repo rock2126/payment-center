@@ -672,23 +672,55 @@ export class TransactionService {
 
     const finalResults = allResults.slice(0, limit);
 
+    // 🔥 对于 userId 为 'unknown' 的记录，从 userDepositAddresses 表查找真实的 tradeAccountId
+    const addressesNeedingLookup = finalResults
+      .filter(r => !r.userId || r.userId === 'unknown')
+      .map(r => r.address);
+    
+    const addressToUserIdMap: Record<string, string> = {};
+    
+    if (addressesNeedingLookup.length > 0) {
+      // 从 userDepositAddresses 表查询 address -> userId 映射
+      const addressMappings = await this.db
+        .select({
+          address: schema.userDepositAddresses.address,
+          userId: schema.userDepositAddresses.userId,
+        })
+        .from(schema.userDepositAddresses)
+        .where(inArray(schema.userDepositAddresses.address, addressesNeedingLookup));
+      
+      for (const mapping of addressMappings) {
+        addressToUserIdMap[mapping.address] = mapping.userId;
+      }
+      
+      console.log(`[getPendingDeposits] 🔥 Resolved ${Object.keys(addressToUserIdMap).length}/${addressesNeedingLookup.length} unknown userIds from userDepositAddresses`);
+    }
+
     // 转换为 mpx-trade 期望的格式
     // 注意：D1 中 created_at 存的是毫秒时间戳，需要转换为 Date 对象以便 JSON 序列化为 ISO 字符串
-    return finalResults.map(r => ({
-      id: r.id,
-      coboTransactionId: r.coboTransactionId,
-      address: r.address,
-      amount: r.amount,
-      token: r.token,
-      status: r.status,
-      txHash: r.txHash,
-      fromAddress: r.fromAddress,
-      confirmations: r.confirmations,
-      createdAt: typeof r.createdAt === 'number' ? new Date(r.createdAt) : r.createdAt,
-      confirmedAt: typeof r.confirmedAt === 'number' ? new Date(r.confirmedAt) : r.confirmedAt,
-      processed: r.status === 'confirmed',
-      tradeAccountId: r.userId,  // 🔥 添加 tradeAccountId 用于 trade-core 回调
-    }));
+    return finalResults.map(r => {
+      // 🔥 优先使用 deposits 表的 userId，如果是 'unknown' 则从 userDepositAddresses 查找
+      let tradeAccountId = r.userId;
+      if (!tradeAccountId || tradeAccountId === 'unknown') {
+        tradeAccountId = addressToUserIdMap[r.address] || 'unknown';
+      }
+      
+      return {
+        id: r.id,
+        coboTransactionId: r.coboTransactionId,
+        address: r.address,
+        amount: r.amount,
+        token: r.token,
+        status: r.status,
+        txHash: r.txHash,
+        fromAddress: r.fromAddress,
+        confirmations: r.confirmations,
+        createdAt: typeof r.createdAt === 'number' ? new Date(r.createdAt) : r.createdAt,
+        confirmedAt: typeof r.confirmedAt === 'number' ? new Date(r.confirmedAt) : r.confirmedAt,
+        processed: r.status === 'confirmed',
+        tradeAccountId,  // 🔥 使用解析后的 tradeAccountId
+      };
+    });
   }
 
   /**
