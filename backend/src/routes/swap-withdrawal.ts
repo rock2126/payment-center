@@ -23,7 +23,7 @@
 
 import { Hono } from 'hono';
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and, desc, sql } from 'drizzle-orm';
+import { eq, and, desc, sql, not, inArray } from 'drizzle-orm';
 import { PrivyClient } from '@privy-io/node';
 import type { AuthorizationContext } from '@privy-io/node';
 import * as schema from '../database/privy-schema';
@@ -153,6 +153,62 @@ async function getJupiterSwapTx(params: {
     throw new Error(`Jupiter swap tx failed: ${error}`);
   }
   return resp.json() as Promise<{ swapTransaction: string }>;
+}
+
+/**
+ * 通过 LiFi REST API 获取 Solana 内 Swap 报价 + 交易数据（一次调用）
+ *
+ * LiFi /quote 直接返回 transactionRequest，无需单独获取 swap tx。
+ * Solana-to-Solana 同链 swap 使用 tool=jupiter/lifuelswap 等。
+ */
+async function getLiFiDepositQuote(params: {
+  fromMint: string;
+  toMint: string;
+  fromAmount: string;         // smallest unit string
+  fromAddress: string;        // Solana wallet address
+  slippageBps?: number;       // default 50
+  integrator: string;
+}): Promise<{
+  toAmount: string;           // expected output (smallest unit)
+  toAmountMin: string;        // min output after slippage
+  serializedTx: string;       // base64 serialized Solana tx from LiFi
+  tool: string;               // which underlying dex LiFi chose
+}> {
+  const { fromMint, toMint, fromAmount, fromAddress, slippageBps = 50, integrator } = params;
+
+  const url = new URL(`${LIFI_API_URL}/quote`);
+  url.searchParams.set('fromChain', 'SOL');
+  url.searchParams.set('toChain', 'SOL');
+  url.searchParams.set('fromToken', fromMint);
+  url.searchParams.set('toToken', toMint);
+  url.searchParams.set('fromAmount', fromAmount);
+  url.searchParams.set('fromAddress', fromAddress);
+  url.searchParams.set('toAddress', fromAddress);   // same wallet for deposit swap
+  url.searchParams.set('integrator', integrator);
+  url.searchParams.set('allowSlippage', String(slippageBps / 10000)); // LiFi uses decimal e.g. 0.005
+
+  const resp = await fetch(url.toString(), {
+    headers: { 'x-lifi-integrator': integrator },
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text();
+    throw new Error(`LiFi quote failed (${resp.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const data: any = await resp.json();
+
+  const serializedTx = data?.transactionRequest?.data;
+  if (!serializedTx) {
+    throw new Error(`LiFi quote response missing transactionRequest.data: ${JSON.stringify(data).slice(0, 200)}`);
+  }
+
+  return {
+    toAmount: data.estimate?.toAmount ?? '0',
+    toAmountMin: data.estimate?.toAmountMin ?? '0',
+    serializedTx,
+    tool: data.toolDetails?.name ?? data.tool ?? 'lifi',
+  };
 }
 
 /**
@@ -1068,6 +1124,193 @@ async function updatePendingSwapSummary(params: {
   } catch (err: any) {
     console.error('[SwapRoute] updatePendingSwapSummary error:', err.message);
   }
+}
+
+// ================================================================
+// CRON: Auto-swap Solana non-USDC deposits → USDC
+// ================================================================
+/**
+ * processDepositAutoSwaps
+ *
+ * Called every minute by the every-1-min cron trigger.
+ * Finds completed Solana non-USDC deposits that have no active swap
+ * order yet, then gets a Jupiter quote, signs with the Privy server
+ * wallet, and submits the swap.
+ *
+ * The subsequent `processSwapOrders` call (same cron tick) polls
+ * submitted orders and calls ledger.completeDeposit once confirmed.
+ */
+export async function processDepositAutoSwaps(
+  db: ReturnType<typeof drizzle>,
+  env: Env,
+): Promise<{ scanned: number; submitted: number; skipped: number; failed: number }> {
+  const result = { scanned: 0, submitted: 0, skipped: 0, failed: 0 };
+
+  try {
+    // 1. Find completed Solana non-USDC deposits (limit 20 per tick)
+    const candidates = await db
+      .select()
+      .from(schema.deposits)
+      .where(
+        and(
+          eq(schema.deposits.chainId, 'SOL'),
+          eq(schema.deposits.status, 'completed'),
+          // Exclude USDC — token_id format: 'SOL_USDC'
+          not(eq(schema.deposits.tokenId, 'SOL_USDC')),
+        ),
+      )
+      .orderBy(schema.deposits.createdAt)
+      .limit(20);
+
+    if (!candidates.length) return result;
+    result.scanned = candidates.length;
+
+    // 2. Filter out deposits that already have a live swap order
+    const depositIds = candidates.map(d => d.depositId);
+    const existingSwaps = await db
+      .select({ depositId: schema.swapOrders.depositId })
+      .from(schema.swapOrders)
+      .where(
+        and(
+          inArray(schema.swapOrders.depositId, depositIds),
+          not(eq(schema.swapOrders.status, 'failed')),
+        ),
+      );
+    const swappedIds = new Set(existingSwaps.map(r => r.depositId).filter(Boolean));
+
+    // 3. Process each eligible deposit
+    for (const deposit of candidates) {
+      if (swappedIds.has(deposit.depositId)) {
+        result.skipped++;
+        continue;
+      }
+
+      // tokenId format: 'SOL_USDT' → fromToken = 'USDT'
+      const fromTokenSymbol = deposit.tokenId.split('_').slice(1).join('_');
+      const fromTokenInfo = getTokenInfo(fromTokenSymbol);
+      if (!fromTokenInfo) {
+        console.warn(`[DepositAutoSwap] Unknown token ${deposit.tokenId} for deposit ${deposit.depositId}, skipping`);
+        result.skipped++;
+        continue;
+      }
+      if (fromTokenSymbol === 'USDC') {
+        result.skipped++;
+        continue;
+      }
+
+      const orderId = generateOrderId();
+      const now = Date.now();
+      const USDC = SOLANA_TOKENS['USDC']!;
+      const fromAmount = deposit.amount; // already in smallest unit from Cobo
+      const userId = deposit.userId;
+      const walletId = deposit.walletId;
+      const walletAddress = deposit.toAddress;
+      const depositId = deposit.depositId;
+
+      console.log(`[DepositAutoSwap] Swapping deposit ${depositId}: ${fromAmount} ${fromTokenSymbol} → USDC wallet=${walletAddress.slice(0, 8)}...`);
+
+      // 4a. Create swap order in pending_signature
+      await db.insert(schema.swapOrders).values({
+        orderId,
+        userId,
+        type: 'deposit',
+        sourceChain: 'SOL',
+        sourceToken: fromTokenSymbol,
+        sourceAmount: fromAmount,
+        sourceAddress: walletAddress,
+        destinationChain: 'SOL',
+        destinationToken: 'USDC',
+        destinationAddress: walletAddress,
+        slippage: '0.5',
+        swapTool: 'lifi',
+        status: 'pending_signature',
+        depositId,
+        createdAt: new Date(now),
+        updatedAt: new Date(now),
+      });
+
+      await recordLedgerEvent({
+        userId,
+        eventType: 'deposit_swap_started',
+        swapOrderId: orderId,
+        depositId,
+        chain: 'SOL',
+        token: fromTokenSymbol,
+        amount: fromAmount,
+        db,
+      });
+
+      // 4b. LiFi quote (returns serialized tx in one call)
+      let lifiResult: Awaited<ReturnType<typeof getLiFiDepositQuote>>;
+      try {
+        lifiResult = await getLiFiDepositQuote({
+          fromMint: fromTokenInfo.mint,
+          toMint: USDC.mint,
+          fromAmount,
+          fromAddress: walletAddress,
+          slippageBps: 50,
+          integrator: getLiFiIntegrator(),
+        });
+        await db.update(schema.swapOrders)
+          .set({
+            expectedAmount: lifiResult.toAmount,
+            quoteId: String(now),
+            swapTool: lifiResult.tool,
+            status: 'signed',
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.swapOrders.orderId, orderId));
+      } catch (qErr: any) {
+        console.error(`[DepositAutoSwap] LiFi quote failed for ${orderId}:`, qErr.message);
+        await db.update(schema.swapOrders)
+          .set({ status: 'failed', lastError: `LiFi quote: ${qErr.message}`, updatedAt: new Date() })
+          .where(eq(schema.swapOrders.orderId, orderId));
+        await reportChannelException({
+          userId, swapOrderId: orderId, depositId,
+          ioType: 'deposit', channelType: 'swap',
+          chain: 'SOL', token: fromTokenSymbol, amount: fromAmount, address: walletAddress,
+          reason: 'swap_not_arrived', detail: `LiFi quote failed (auto-swap): ${qErr.message}`, db,
+        });
+        result.failed++;
+        continue;
+      }
+
+      // 4c. Sign + send the LiFi-provided serialized transaction via Privy server wallet
+      let txHash: string;
+      try {
+        txHash = await signAndSendSolanaWithPrivy({
+          serializedTransaction: lifiResult.serializedTx,
+          walletId,
+          env,
+        });
+      } catch (txErr: any) {
+        console.error(`[DepositAutoSwap] Sign/send failed for ${orderId}:`, txErr.message);
+        await db.update(schema.swapOrders)
+          .set({ status: 'failed', lastError: txErr.message, updatedAt: new Date() })
+          .where(eq(schema.swapOrders.orderId, orderId));
+        await reportChannelException({
+          userId, swapOrderId: orderId, depositId,
+          ioType: 'deposit', channelType: 'swap',
+          chain: 'SOL', token: fromTokenSymbol, amount: fromAmount, address: walletAddress,
+          reason: 'signature_failed', detail: `Auto-swap sign failed: ${txErr.message}`, db,
+        });
+        result.failed++;
+        continue;
+      }
+
+      // 4d. Mark submitted — processSwapOrders() will confirm on next tick(s)
+      await db.update(schema.swapOrders)
+        .set({ status: 'submitted', txHash, updatedAt: new Date() })
+        .where(eq(schema.swapOrders.orderId, orderId));
+
+      console.log(`[DepositAutoSwap] ✅ Submitted orderId=${orderId} txHash=${txHash.slice(0, 16)}...`);
+      result.submitted++;
+    }
+  } catch (err: any) {
+    console.error('[DepositAutoSwap] Fatal error:', err.message);
+  }
+
+  return result;
 }
 
 export default app;
