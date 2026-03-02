@@ -498,6 +498,44 @@ async function buildTronApproveTx(
 }
 
 /**
+ * 查询 TRC20 allowance
+ */
+async function getTronAllowance(
+  tokenAddress: string,
+  ownerAddress: string,
+  spenderHex: string, // EVM hex 格式 0x...
+  env: Env
+): Promise<bigint> {
+  try {
+    const ownerHex = ownerAddress.startsWith('T')
+      ? tronBase58ToHex(ownerAddress).slice(2)
+      : ownerAddress.replace('0x', '');
+    const spenderClean = spenderHex.replace('0x', '').slice(-40).padStart(64, '0');
+    const ownerPadded = ownerHex.slice(-40).padStart(64, '0');
+    const parameter = ownerPadded + spenderClean;
+
+    const response = await fetch(`https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}/wallet/triggerconstantcontract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        owner_address: ownerAddress,
+        contract_address: tokenAddress,
+        function_selector: 'allowance(address,address)',
+        parameter,
+        visible: true,
+      }),
+    });
+    const result = await response.json() as any;
+    if (result.constant_result?.[0]) {
+      return BigInt('0x' + result.constant_result[0]);
+    }
+  } catch (e) {
+    // ignore
+  }
+  return BigInt(0);
+}
+
+/**
  * 签名 TRON 交易 (使用 Privy Server Wallet)
  */
 async function signTronTransaction(
@@ -1388,27 +1426,57 @@ async function executeTronBridge(
     console.log(`[AutoBridge:TRON] txData.tx.data exists: ${!!txData.tx?.data}`);
     console.log(`[AutoBridge:TRON] txData.fixFee: ${txData.fixFee}`);
     
-    // 2. 构建并签名 approve 交易
+    // 2. 构建并签名 approve 交易（用 MAX uint256，永不过期）
     const debridgeTronContract = txData.tx?.allowanceTarget || 'TRg4ZrHPb3tQnHQKYmLpHTaJvdcq1pUU7F';
-    
-    const approveTx = await buildTronApproveTx(
-      tokenConfig.address,
-      walletAddress,
-      debridgeTronContract,
-      amount,
-      env
-    );
-    
-    const signedApproveTx = await signTronTransaction(privyNode, walletId, authContext, approveTx);
-    const approveTxId = await broadcastTronTransaction(signedApproveTx, env);
-    console.log(`[AutoBridge:TRON] ✅ Approve tx: ${approveTxId}`);
-    
-    // 等待 approve 确认
-    await new Promise(resolve => setTimeout(resolve, 5000));
-    
-    // 3. 重新获取桥接交易（approve后需要再次调用API）
-    if (!txData.tx || !txData.tx.data) {
-      console.log(`[AutoBridge:TRON] No bridge tx in initial response, fetching again after approve...`);
+    const debridgeTronContractHex = debridgeTronContract.startsWith('T')
+      ? tronBase58ToHex(debridgeTronContract)
+      : debridgeTronContract;
+
+    // 先检查当前 allowance，避免不必要的 approve
+    const currentAllowance = await getTronAllowance(tokenConfig.address, walletAddress, debridgeTronContractHex, env);
+    const requiredAmount = BigInt(amount);
+    console.log(`[AutoBridge:TRON] Current allowance: ${currentAllowance}, required: ${requiredAmount}`);
+
+    let approveTxId = '';
+    if (currentAllowance < requiredAmount) {
+      // 使用 MAX uint256 approve，避免每次重新 approve
+      const MAX_UINT256 = '115792089237316195423570985008687907853269984665640564039457584007913129639935';
+      const approveTx = await buildTronApproveTx(
+        tokenConfig.address,
+        walletAddress,
+        debridgeTronContract,
+        MAX_UINT256,
+        env
+      );
+
+      const signedApproveTx = await signTronTransaction(privyNode, walletId, authContext, approveTx);
+      approveTxId = await broadcastTronTransaction(signedApproveTx, env);
+      console.log(`[AutoBridge:TRON] ✅ Approve tx: ${approveTxId}`);
+
+      // 轮询 allowance 确认（最多等 30 秒，每 4 秒一次）
+      console.log(`[AutoBridge:TRON] Waiting for approve to confirm on-chain...`);
+      let approved = false;
+      for (let i = 0; i < 8; i++) {
+        await new Promise(resolve => setTimeout(resolve, 4000));
+        const newAllowance = await getTronAllowance(tokenConfig.address, walletAddress, debridgeTronContractHex, env);
+        console.log(`[AutoBridge:TRON] Allowance check ${i + 1}/8: ${newAllowance}`);
+        if (newAllowance >= requiredAmount) {
+          console.log(`[AutoBridge:TRON] ✅ Approve confirmed on-chain`);
+          approved = true;
+          break;
+        }
+      }
+      if (!approved) {
+        console.warn(`[AutoBridge:TRON] ⚠️ Approve not confirmed in 32s, will retry next cron`);
+        return { success: false, error: 'Approve tx not confirmed in time, will retry' };
+      }
+    } else {
+      console.log(`[AutoBridge:TRON] ✅ Allowance already sufficient, skipping approve`);
+    }
+
+    // 3. 重新获取桥接交易（approve后重新拉 API，确保 txData 最新）
+    if (approveTxId || !txData.tx || !txData.tx.data) {
+      console.log(`[AutoBridge:TRON] Fetching fresh deBridge tx after approve...`);
       
       const retryQuoteResponse = await fetch(createTxUrl.toString(), {
         headers: { Accept: 'application/json' },
