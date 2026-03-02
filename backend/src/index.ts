@@ -34,6 +34,7 @@ import depositMonitorRoutes from './routes/deposit-monitor';
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
+import { checkFaucetWalletBalances } from './cron/wallet-balance-monitor';
 import swapWithdrawalRoutes, { processSwapOrders } from './routes/swap-withdrawal';
 import fundFlowRoutes from './routes/fund-flow';
 import verifyRoutes from './routes/verify-routes';
@@ -321,6 +322,16 @@ export default {
 					console.log("✅ Tron bridge processing completed");
 				} catch (error) {
 					console.error("❌ Tron bridge processing failed:", error);
+				}
+				break;
+
+			case "*/10 * * * *": // Every 10 minutes - Faucet wallet balance monitoring
+				console.log("💰 Checking faucet wallet balances...");
+				try {
+					await checkFaucetWalletBalances(env);
+					console.log("✅ Faucet wallet balance check completed");
+				} catch (error) {
+					console.error("❌ Faucet wallet balance check failed:", error);
 				}
 				break;
 

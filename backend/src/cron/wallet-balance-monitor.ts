@@ -1,0 +1,190 @@
+/**
+ * Faucet Wallet Balance Monitor
+ *
+ * 定时检查以下 faucet 钱包余额，低于阈值时通过 Lark webhook 告警。
+ *
+ * 监控地址：
+ *   ETH  : 0x1871eaaa7c53194bde15d2948867e86143c8c820
+ *   BNB  : 0x1871eaaa7c53194bde15d2948867e86143c8c820  (同一 EVM 地址)
+ *   TRX  : TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj
+ *   SOL  : 9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y
+ */
+
+import type { Env } from '../index';
+
+// ── 配置 ────────────────────────────────────────────────────────────────────
+
+const LARK_WEBHOOK_URL =
+  'https://open.larksuite.com/open-apis/bot/v2/hook/5bb8d4c7-a0f3-4d9c-8c1e-caab1783febc';
+
+/** 要监控的钱包地址 */
+const MONITOR_ADDRESSES = {
+  eth: '0x1871eaaa7c53194bde15d2948867e86143c8c820',
+  bnb: '0x1871eaaa7c53194bde15d2948867e86143c8c820',
+  trx: 'TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj',
+  sol: '9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y',
+} as const;
+
+/** 告警阈值（低于此值时发送告警） */
+const ALERT_THRESHOLDS = {
+  eth: 0.05,  // 0.05 ETH
+  bnb: 0.05,  // 0.05 BNB
+  trx: 500,   // 500 TRX
+  sol: 0.5,   // 0.5 SOL
+} as const;
+
+/** 告警去重间隔（秒）—— 同一链在此时间内只打一次告警 */
+const ALERT_DEDUP_TTL = 6 * 3600; // 6 小时
+
+// ── 余额查询 ─────────────────────────────────────────────────────────────────
+
+async function getEvmBalance(address: string, rpcUrl: string): Promise<string> {
+  const { ethers } = await import('ethers');
+  const provider = new ethers.JsonRpcProvider(rpcUrl);
+  const balanceWei = await provider.getBalance(address);
+  return ethers.formatEther(balanceWei);
+}
+
+async function getTrxBalance(address: string, env: Env): Promise<string> {
+  const { TronWeb } = await import('tronweb');
+  const fullHost = env.ANKR_API_KEY
+    ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}`
+    : 'https://api.trongrid.io';
+  // TronWeb constructor requires a privateKey for signing; pass dummy for read-only
+  const tronWeb = new TronWeb({ fullHost, privateKey: 'a'.repeat(64) });
+  const balanceSun: number = await tronWeb.trx.getBalance(address);
+  return (balanceSun / 1_000_000).toFixed(2);
+}
+
+async function getSolBalance(address: string, env: Env): Promise<string> {
+  const { Connection, PublicKey } = await import('@solana/web3.js');
+  const rpcUrl =
+    env.SOLANA_RPC_URL ??
+    (env.ANKR_API_KEY
+      ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`
+      : 'https://api.mainnet-beta.solana.com');
+  const connection = new Connection(rpcUrl);
+  const lamports = await connection.getBalance(new PublicKey(address));
+  return (lamports / 1e9).toFixed(4);
+}
+
+// ── Lark 通知 ─────────────────────────────────────────────────────────────────
+
+async function sendLarkMessage(text: string): Promise<void> {
+  const webhookUrl = LARK_WEBHOOK_URL;
+  try {
+    const res = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        msg_type: 'text',
+        content: { text },
+      }),
+    });
+    if (!res.ok) {
+      console.error(`[WalletMonitor] Lark webhook failed: ${res.status} ${await res.text()}`);
+    }
+  } catch (err) {
+    console.error('[WalletMonitor] Failed to send Lark message:', err);
+  }
+}
+
+// ── 主函数 ────────────────────────────────────────────────────────────────────
+
+interface ChainResult {
+  chain: string;
+  balance: string;
+  unit: string;
+  below: boolean;
+  threshold: number;
+  error?: string;
+}
+
+export async function checkFaucetWalletBalances(env: Env): Promise<void> {
+  const ethRpcUrl =
+    env.ETHEREUM_RPC_URL ??
+    (env.ANKR_API_KEY ? `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/eth');
+  const bscRpcUrl =
+    (env as any).BSC_MAINNET_RPC_URL ??
+    (env.ANKR_API_KEY ? `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/bsc');
+
+  // 并行查余额
+  const [ethResult, bnbResult, trxResult, solResult] = await Promise.allSettled([
+    getEvmBalance(MONITOR_ADDRESSES.eth, ethRpcUrl),
+    getEvmBalance(MONITOR_ADDRESSES.bnb, bscRpcUrl),
+    getTrxBalance(MONITOR_ADDRESSES.trx, env),
+    getSolBalance(MONITOR_ADDRESSES.sol, env),
+  ]);
+
+  function toChainResult(
+    label: string,
+    unit: string,
+    threshold: number,
+    settled: PromiseSettledResult<string>
+  ): ChainResult {
+    if (settled.status === 'fulfilled') {
+      const balance = settled.value;
+      return { chain: label, balance, unit, below: parseFloat(balance) < threshold, threshold };
+    }
+    return { chain: label, balance: '?', unit, below: false, threshold, error: String((settled as PromiseRejectedResult).reason) };
+  }
+
+  const results: ChainResult[] = [
+    toChainResult('ETH', 'ETH', ALERT_THRESHOLDS.eth, ethResult),
+    toChainResult('BNB', 'BNB', ALERT_THRESHOLDS.bnb, bnbResult),
+    toChainResult('TRX', 'TRX', ALERT_THRESHOLDS.trx, trxResult),
+    toChainResult('SOL', 'SOL', ALERT_THRESHOLDS.sol, solResult),
+  ];
+
+  const hasAlert = results.some((r) => r.below || r.error);
+  const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+
+  // 构建消息正文
+  const lines = results.map((r) => {
+    if (r.error) return `❌ ${r.chain}: 查询失败 — ${r.error}`;
+    if (r.below)  return `🚨 ${r.chain}: ${r.balance} ${r.unit}  ⚠️ 低于 ${r.threshold} ${r.unit}`;
+    return           `✅ ${r.chain}: ${r.balance} ${r.unit}`;
+  });
+
+  const header = hasAlert ? '🚨【Faucet 余额告警】' : '📊【Faucet 余额巡检】';
+  const message = [header, timestamp, '', ...lines].join('\n');
+
+  console.log(`[WalletMonitor] ${message}`);
+
+  if (!env.KV) {
+    // KV 不可用时直接发
+    await sendLarkMessage(message);
+    return;
+  }
+
+  if (hasAlert) {
+    // 告警：每条链单独去重，6 小时内不重复发
+    const alertChains = results
+      .filter((r) => r.below || r.error)
+      .map((r) => r.chain);
+
+    const newAlerts: string[] = [];
+    for (const chain of alertChains) {
+      const dedupKey = `wallet-monitor:alert:${chain}`;
+      const already = await env.KV.get(dedupKey);
+      if (!already) {
+        await env.KV.put(dedupKey, '1', { expirationTtl: ALERT_DEDUP_TTL });
+        newAlerts.push(chain);
+      }
+    }
+
+    if (newAlerts.length > 0) {
+      await sendLarkMessage(message);
+    } else {
+      console.log('[WalletMonitor] Alert deduped, skipping Lark notification.');
+    }
+  } else {
+    // 正常巡检：每 4 小时发一次摘要
+    const summaryKey = 'wallet-monitor:summary';
+    const lastSent = await env.KV.get(summaryKey);
+    if (!lastSent) {
+      await env.KV.put(summaryKey, '1', { expirationTtl: 4 * 3600 });
+      await sendLarkMessage(message);
+    }
+  }
+}
