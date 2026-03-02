@@ -4,12 +4,14 @@
  * 路由前缀：/api/trade-payment/paymentApi
  *
  * 入金管理：
- *   GET  /deposit/depositOrderListPage          — 入金分页列表
+ *   GET  /deposit/depositOrderListPage          — 入金分页列表（简版）
+ *   GET  /deposit/depositDetailList             — 入金明细列表（含通道订单+路由+Gas费）
  *   GET  /deposit/getDepositOrderByOrderNo       — 按单号查入金详情
  *
  * 出金管理：
  *   GET  /withdrawl/withdrawalOrderApprovalList — 待审批出金列表
  *   GET  /withdrawl/withdrawalOrderPageList     — 出金全部列表
+ *   GET  /withdrawl/withdrawalDetailList        — 出金明细列表（含通道订单+路由+Gas费）
  *   POST /withdrawl/approval                    — 审批 approve/reject
  *
  * 渠道配置：
@@ -25,6 +27,9 @@
  * 待跨链交易（演示页）：
  *   GET  /pendingBridge/userList     — 用户维度待跨链明细（待跨链交易数量 + 充值笔数）
  *   GET  /pendingBridge/summary      — 链+币种维度汇总（待跨链交易数量 + 关联账户数）
+ *
+ * 出入金统计（演示页）：
+ *   GET  /stats/overview             — 累计入金/出金、时序图、币种分布、通道分布
  */
 
 import { Hono } from 'hono';
@@ -191,6 +196,242 @@ tradePaymentRoutes.get('/deposit/getDepositOrderByOrderNo', async (c) => {
   }
 });
 
+/**
+ * GET /deposit/depositDetailList
+ * 入金明细列表（富化版：含通道订单、路由、Gas费、到账USDC金额）
+ *
+ * 列：入金订单ID、通道订单ID、支付通道、用户ID、交易账户ID、发起地址、
+ *     发起网络、发起币种、发起数额、路由(Wallet/Bridge/Swap)、txHash、
+ *     到账金额(USDC)、用户支付Gas费、更新时间
+ *
+ * Query:
+ *   orderNo        — 入金订单ID（精确）
+ *   channelOrderId — 通道订单ID（swapOrders.orderId 或 bridgeOrders.orderId）
+ *   channel        — 支付通道：privy / debridge / jupiter / lifi / rango / rocketx（模糊）
+ *   userId         — 用户ID（精确）
+ *   tradeAccountId — 交易账户ID（精确）
+ *   fromAddress    — 发起地址（精确）
+ *   fromChain      — 发起链网络：SOL / ETH / TRON / BSC / ARB / BASE
+ *   fromToken      — 发起币种：USDC / USDT / SOL / ETH…（tokenId 模糊前缀）
+ *   status         — 订单状态：pending / confirming / completed / failed
+ *   startTime      — 起始时间（ms）
+ *   endTime        — 结束时间（ms）
+ *   current        — 当前页（默认1）
+ *   pageSize       — 每页条数（默认20，最大100）
+ */
+tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+
+  const orderNo        = c.req.query('orderNo')?.trim();
+  const channelOrderId = c.req.query('channelOrderId')?.trim();
+  const channelFilter  = c.req.query('channel')?.trim().toLowerCase();
+  const userId         = c.req.query('userId')?.trim();
+  const tradeAccId     = c.req.query('tradeAccountId')?.trim();
+  const fromAddress    = c.req.query('fromAddress')?.trim();
+  const fromChain      = c.req.query('fromChain')?.trim().toUpperCase();
+  const fromToken      = c.req.query('fromToken')?.trim().toUpperCase();
+  const statusFilter   = c.req.query('status')?.trim().toLowerCase();
+  const startTime      = c.req.query('startTime') ? parseInt(c.req.query('startTime')!) : undefined;
+  const endTime        = c.req.query('endTime')   ? parseInt(c.req.query('endTime')!)   : undefined;
+  const current        = Math.max(1, parseInt(c.req.query('current')   ?? '1'));
+  const pageSize       = Math.min(100, parseInt(c.req.query('pageSize') ?? '20'));
+
+  try {
+    // ── If channelOrderId filter: resolve deposit IDs via swap/bridge tables first ──
+    let channelDepositIds: string[] | null = null;
+    if (channelOrderId) {
+      const [swapHits, bridgeHits] = await Promise.all([
+        db.select({ depositId: swapOrders.depositId })
+          .from(swapOrders).where(eq(swapOrders.orderId, channelOrderId)).limit(10),
+        db.select({ coboDepositId: bridgeOrders.coboDepositId })
+          .from(bridgeOrders).where(eq(bridgeOrders.orderId, channelOrderId)).limit(10),
+      ]);
+      channelDepositIds = [
+        ...swapHits.map(r => r.depositId).filter(Boolean) as string[],
+        ...bridgeHits.map(r => r.coboDepositId).filter(Boolean) as string[],
+      ];
+      if (channelDepositIds.length === 0) {
+        // No match — return empty
+        return c.json({ success: true, data: { records: [], total: 0, current, pageSize, pages: 0 } });
+      }
+    }
+
+    // ── If channel filter points to bridge/swap-only type, resolve deposiIDs ──
+    // bridge channels: debridge, rango, rocketx → only deposits that have a bridgeOrder
+    // swap channels: jupiter, lifi, orca → only deposits that have a swapOrder
+    // privy → direct deposits (no related bridge/swap order, chainId=SOL)
+    const bridgeChannels = ['debridge', 'rango', 'rocketx'];
+    const swapChannels   = ['jupiter', 'lifi', 'orca', 'raydium'];
+
+    let channelFilterDepositIds: string[] | null = null;
+    if (channelFilter) {
+      if (bridgeChannels.includes(channelFilter)) {
+        const rows = await db.select({ id: bridgeOrders.coboDepositId })
+          .from(bridgeOrders)
+          .where(and(
+            sql`lower(${bridgeOrders.type}) != 'withdrawal'`,
+          ))
+          .limit(2000);
+        channelFilterDepositIds = rows.map(r => r.id).filter(Boolean) as string[];
+      } else if (swapChannels.includes(channelFilter)) {
+        const rows = await db.select({ id: swapOrders.depositId })
+          .from(swapOrders)
+          .where(and(
+            eq(swapOrders.type, 'deposit'),
+            sql`lower(${swapOrders.swapTool}) = ${channelFilter}`,
+          ))
+          .limit(2000);
+        channelFilterDepositIds = rows.map(r => r.id).filter(Boolean) as string[];
+      }
+      // 'privy' → handled after fetch by filtering rows with no linked order
+    }
+
+    // Merge channelOrderId + channel deposit ID filters
+    let requiredDepositIds: string[] | null = null;
+    if (channelDepositIds !== null && channelFilterDepositIds !== null) {
+      const set = new Set(channelFilterDepositIds);
+      requiredDepositIds = channelDepositIds.filter(id => set.has(id));
+    } else {
+      requiredDepositIds = channelDepositIds ?? channelFilterDepositIds;
+    }
+
+    // ── Build deposit query conditions ──
+    const conditions: any[] = [];
+    if (orderNo)      conditions.push(eq(deposits.depositId, orderNo));
+    if (userId)       conditions.push(eq(deposits.userId, userId));
+    if (tradeAccId)   conditions.push(eq(deposits.tradeAccountId, tradeAccId));
+    if (fromAddress)  conditions.push(eq(deposits.fromAddress, fromAddress));
+    if (fromChain)    conditions.push(eq(deposits.chainId, fromChain));
+    if (fromToken)    conditions.push(like(deposits.tokenId, `%${fromToken}%`));
+    if (statusFilter) conditions.push(eq(deposits.status, statusFilter));
+    if (startTime)    conditions.push(gte(deposits.createdAt, new Date(startTime)));
+    if (endTime)      conditions.push(lte(deposits.createdAt, new Date(endTime)));
+    if (requiredDepositIds) {
+      conditions.push(inArray(deposits.depositId, requiredDepositIds.slice(0, 300)));
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    // Count + page fetch
+    const [rows, countRows] = await Promise.all([
+      db.select().from(deposits).where(whereClause)
+        .orderBy(desc(deposits.updatedAt))
+        .limit(pageSize).offset((current - 1) * pageSize),
+      db.select({ count: sql<number>`count(*)` }).from(deposits).where(whereClause),
+    ]);
+
+    const total = countRows[0]?.count ?? 0;
+
+    if (rows.length === 0) {
+      return c.json({ success: true, data: { records: [], total, current, pageSize, pages: Math.ceil(total / pageSize) } });
+    }
+
+    // ── Enrich: batch-fetch linked swap/bridge orders ──
+    const depositIds = rows.map(r => r.depositId);
+
+    const [linkedSwaps, linkedBridges] = await Promise.all([
+      db.select().from(swapOrders)
+        .where(and(
+          eq(swapOrders.type, 'deposit'),
+          inArray(swapOrders.depositId, depositIds),
+        ))
+        .orderBy(desc(swapOrders.createdAt))
+        .limit(depositIds.length * 3),
+      db.select().from(bridgeOrders)
+        .where(and(
+          inArray(bridgeOrders.coboDepositId, depositIds),
+        ))
+        .orderBy(desc(bridgeOrders.createdAt))
+        .limit(depositIds.length * 3),
+    ]);
+
+    // Build maps: depositId → latest swap/bridge row
+    const swapMap  = new Map<string, typeof linkedSwaps[0]>();
+    const bridgeMap = new Map<string, typeof linkedBridges[0]>();
+    for (const s of linkedSwaps)  { if (!swapMap.has(s.depositId!))         swapMap.set(s.depositId!, s); }
+    for (const b of linkedBridges){ if (!bridgeMap.has(b.coboDepositId!))   bridgeMap.set(b.coboDepositId!, b); }
+
+    // ── Derive route + channel + amounts ──
+    const records = rows.map(r => {
+      const swap   = swapMap.get(r.depositId);
+      const bridge = bridgeMap.get(r.depositId);
+
+      let route: string;
+      let channel: string;
+      let channelOrderIdVal: string | null;
+      let txHashVal: string | null;
+      let arrivedAmountUsdc: string | null;
+      let gasFee: string | null;
+      let gasFeeToken: string | null;
+
+      if (bridge) {
+        route            = 'Bridge';
+        channel          = 'deBridge';
+        channelOrderIdVal = bridge.orderId;
+        txHashVal        = bridge.fulfillTxHash ?? bridge.txHash ?? r.txHash ?? null;
+        arrivedAmountUsdc = bridge.actualAmount ?? bridge.expectedAmount ?? null;
+        gasFee           = null;  // bridge gas not tracked per-user in this table
+        gasFeeToken      = null;
+      } else if (swap) {
+        route            = 'Swap';
+        channel          = swap.swapTool ?? 'LiFi';
+        channelOrderIdVal = swap.orderId;
+        txHashVal        = swap.txHash ?? r.txHash ?? null;
+        arrivedAmountUsdc = swap.actualAmount ?? swap.expectedAmount ?? null;
+        gasFee           = swap.gasFee ?? null;
+        gasFeeToken      = r.chainId === 'SOL' ? 'SOL' : r.chainId;
+      } else {
+        route            = 'Wallet';
+        channel          = 'Privy';
+        channelOrderIdVal = null;
+        txHashVal        = r.txHash ?? null;
+        arrivedAmountUsdc = r.amount;  // direct deposit: amount is already USDC
+        gasFee           = null;
+        gasFeeToken      = null;
+      }
+
+      // Post-filter for 'privy' channel filter
+      if (channelFilter === 'privy' && route !== 'Wallet') return null;
+
+      return {
+        orderNo:           r.depositId,
+        channelOrderId:    channelOrderIdVal,
+        channel,
+        route,
+        userId:            r.userId,
+        tradeAccountId:    r.tradeAccountId ?? null,
+        fromAddress:       r.fromAddress,
+        fromChain:         r.chainId,
+        fromToken:         r.tokenId,
+        fromAmount:        r.amount,
+        txHash:            txHashVal,
+        arrivedAmountUsdc,
+        gasFee,
+        gasFeeToken,
+        status:            r.status,
+        uiStatus:          mapDepositStatus(r.status),
+        createdAt:         r.createdAt ? new Date(r.createdAt).getTime() : null,
+        updatedAt:         r.updatedAt ? new Date(r.updatedAt).getTime() : null,
+        completedAt:       r.completedAt ? new Date(r.completedAt).getTime() : null,
+      };
+    }).filter(Boolean);
+
+    return c.json({
+      success: true,
+      data: {
+        records,
+        total,
+        current,
+        pageSize,
+        pages: Math.ceil(total / pageSize),
+      },
+    });
+  } catch (err: any) {
+    console.error('[depositDetailList] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
 // ================================================================
 // 出金管理
 // ================================================================
@@ -341,6 +582,231 @@ function mapWithdrawalStatus(s: string | null): string {
     default:           return s ?? 'WAIT';
   }
 }
+
+/**
+ * GET /withdrawl/withdrawalDetailList
+ * 出金明细列表（富化版：含通道订单、路由、Gas费、到账数额）
+ *
+ * 列：出金订单ID、通道订单ID、支付通道、用户ID、交易账户ID、接收地址、
+ *     接收链网络、接收币种、发起数额(USDC)、路由(Wallet/Bridge/Swap)、
+ *     txHash、到账数额、用户支付Gas费(USDC)、更新时间
+ *
+ * Query:
+ *   orderNo        — 出金订单ID（精确）
+ *   channelOrderId — 通道订单ID（swapOrders.orderId 或 bridgeOrders.orderId）
+ *   channel        — 支付通道：privy / debridge / jupiter / lifi / rango / rocketx
+ *   userId         — 用户ID（精确）
+ *   tradeAccountId — 交易账户ID（精确）
+ *   toAddress      — 接收地址（精确）
+ *   toChain        — 接收链网络：SOL / ETH / TRON / BSC / ARB / BASE
+ *   toToken        — 接收币种（tokenId 模糊前缀）
+ *   status         — 订单状态：pending / submitted / processing / completed / failed
+ *   startTime      — 起始时间（ms）
+ *   endTime        — 结束时间（ms）
+ *   current        — 当前页（默认1）
+ *   pageSize       — 每页条数（默认20，最大100）
+ */
+tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+
+  const orderNo        = c.req.query('orderNo')?.trim();
+  const channelOrderId = c.req.query('channelOrderId')?.trim();
+  const channelFilter  = c.req.query('channel')?.trim().toLowerCase();
+  const userId         = c.req.query('userId')?.trim();
+  const tradeAccId     = c.req.query('tradeAccountId')?.trim();
+  const toAddress      = c.req.query('toAddress')?.trim();
+  const toChain        = c.req.query('toChain')?.trim().toUpperCase();
+  const toToken        = c.req.query('toToken')?.trim().toUpperCase();
+  const statusFilter   = c.req.query('status')?.trim().toLowerCase();
+  const startTime      = c.req.query('startTime') ? parseInt(c.req.query('startTime')!) : undefined;
+  const endTime        = c.req.query('endTime')   ? parseInt(c.req.query('endTime')!)   : undefined;
+  const current        = Math.max(1, parseInt(c.req.query('current')   ?? '1'));
+  const pageSize       = Math.min(100, parseInt(c.req.query('pageSize') ?? '20'));
+
+  try {
+    // ── Resolve withdrawal IDs from channelOrderId filter ──
+    let channelWithdrawIds: string[] | null = null;
+    if (channelOrderId) {
+      const [swapHits, bridgeHits] = await Promise.all([
+        db.select({ withdrawalId: swapOrders.withdrawalId })
+          .from(swapOrders).where(eq(swapOrders.orderId, channelOrderId)).limit(10),
+        db.select({ coboWithdrawalId: bridgeOrders.coboWithdrawalId })
+          .from(bridgeOrders).where(eq(bridgeOrders.orderId, channelOrderId)).limit(10),
+      ]);
+      channelWithdrawIds = [
+        ...swapHits.map(r => r.withdrawalId).filter(Boolean) as string[],
+        ...bridgeHits.map(r => r.coboWithdrawalId).filter(Boolean) as string[],
+      ];
+      if (channelWithdrawIds.length === 0) {
+        return c.json({ success: true, data: { records: [], total: 0, current, pageSize, pages: 0 } });
+      }
+    }
+
+    // ── Resolve withdrawal IDs from channel filter ──
+    const bridgeChannels = ['debridge', 'rango', 'rocketx'];
+    const swapChannels   = ['jupiter', 'lifi', 'orca', 'raydium'];
+
+    let channelFilterWithdrawIds: string[] | null = null;
+    if (channelFilter) {
+      if (bridgeChannels.includes(channelFilter)) {
+        const rows = await db.select({ id: bridgeOrders.coboWithdrawalId })
+          .from(bridgeOrders)
+          .where(eq(bridgeOrders.type, 'withdrawal'))
+          .limit(2000);
+        channelFilterWithdrawIds = rows.map(r => r.id).filter(Boolean) as string[];
+      } else if (swapChannels.includes(channelFilter)) {
+        const rows = await db.select({ id: swapOrders.withdrawalId })
+          .from(swapOrders)
+          .where(and(
+            eq(swapOrders.type, 'withdrawal'),
+            sql`lower(${swapOrders.swapTool}) = ${channelFilter}`,
+          ))
+          .limit(2000);
+        channelFilterWithdrawIds = rows.map(r => r.id).filter(Boolean) as string[];
+      }
+      // 'privy' → direct SOL withdrawals, handled by post-filter
+    }
+
+    // Merge the two ID filters
+    let requiredWithdrawIds: string[] | null = null;
+    if (channelWithdrawIds !== null && channelFilterWithdrawIds !== null) {
+      const set = new Set(channelFilterWithdrawIds);
+      requiredWithdrawIds = channelWithdrawIds.filter(id => set.has(id));
+    } else {
+      requiredWithdrawIds = channelWithdrawIds ?? channelFilterWithdrawIds;
+    }
+
+    // ── Build withdrawals query conditions ──
+    const conditions: any[] = [];
+    if (orderNo)      conditions.push(eq(withdrawals.withdrawId, orderNo));
+    if (userId)       conditions.push(eq(withdrawals.userId, userId));
+    if (tradeAccId)   conditions.push(eq(withdrawals.tradeAccountId, tradeAccId));
+    if (toAddress)    conditions.push(eq(withdrawals.toAddress, toAddress));
+    if (toChain)      conditions.push(eq(withdrawals.chainId, toChain));
+    if (toToken)      conditions.push(like(withdrawals.tokenId, `%${toToken}%`));
+    if (statusFilter) conditions.push(eq(withdrawals.status, statusFilter));
+    if (startTime)    conditions.push(gte(withdrawals.createdAt, new Date(startTime)));
+    if (endTime)      conditions.push(lte(withdrawals.createdAt, new Date(endTime)));
+    if (requiredWithdrawIds) {
+      conditions.push(inArray(withdrawals.withdrawId, requiredWithdrawIds.slice(0, 300)));
+    }
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [rows, countRows] = await Promise.all([
+      db.select().from(withdrawals).where(whereClause)
+        .orderBy(desc(withdrawals.updatedAt))
+        .limit(pageSize).offset((current - 1) * pageSize),
+      db.select({ count: sql<number>`count(*)` }).from(withdrawals).where(whereClause),
+    ]);
+
+    const total = countRows[0]?.count ?? 0;
+
+    if (rows.length === 0) {
+      return c.json({ success: true, data: { records: [], total, current, pageSize, pages: Math.ceil(total / pageSize) } });
+    }
+
+    // ── Enrich: batch-fetch linked swap/bridge orders ──
+    const withdrawIds = rows.map(r => r.withdrawId);
+
+    const [linkedSwaps, linkedBridges] = await Promise.all([
+      db.select().from(swapOrders)
+        .where(and(
+          eq(swapOrders.type, 'withdrawal'),
+          inArray(swapOrders.withdrawalId, withdrawIds),
+        ))
+        .orderBy(desc(swapOrders.createdAt))
+        .limit(withdrawIds.length * 3),
+      db.select().from(bridgeOrders)
+        .where(and(
+          eq(bridgeOrders.type, 'withdrawal'),
+          inArray(bridgeOrders.coboWithdrawalId, withdrawIds),
+        ))
+        .orderBy(desc(bridgeOrders.createdAt))
+        .limit(withdrawIds.length * 3),
+    ]);
+
+    // Build maps: withdrawId → latest linked order
+    const swapMap   = new Map<string, typeof linkedSwaps[0]>();
+    const bridgeMap = new Map<string, typeof linkedBridges[0]>();
+    for (const s of linkedSwaps)   { if (!swapMap.has(s.withdrawalId!))          swapMap.set(s.withdrawalId!, s); }
+    for (const b of linkedBridges) { if (!bridgeMap.has(b.coboWithdrawalId!))    bridgeMap.set(b.coboWithdrawalId!, b); }
+
+    const records = rows.map(r => {
+      const swap   = swapMap.get(r.withdrawId);
+      const bridge = bridgeMap.get(r.withdrawId);
+
+      let route: string;
+      let channel: string;
+      let channelOrderIdVal: string | null;
+      let txHashVal: string | null;
+      let arrivedAmount: string | null;
+      let gasFeeUsdc: string | null;
+
+      if (bridge) {
+        route             = 'Bridge';
+        channel           = 'deBridge';
+        channelOrderIdVal = bridge.orderId;
+        txHashVal         = bridge.fulfillTxHash ?? bridge.txHash ?? r.txHash ?? null;
+        arrivedAmount     = bridge.actualAmount ?? bridge.expectedAmount ?? null;
+        gasFeeUsdc        = null; // bridge protocol fee tracked in bridge order but not per-user gas
+      } else if (swap) {
+        route             = 'Swap';
+        channel           = swap.swapTool ?? 'LiFi';
+        channelOrderIdVal = swap.orderId;
+        txHashVal         = swap.txHash ?? r.txHash ?? null;
+        arrivedAmount     = swap.actualAmount ?? swap.expectedAmount ?? null;
+        gasFeeUsdc        = swap.gasFee ?? null;
+      } else {
+        route             = 'Wallet';
+        channel           = 'Privy';
+        channelOrderIdVal = null;
+        txHashVal         = r.txHash ?? null;
+        arrivedAmount     = r.amount; // direct Solana transfer: amount is what arrives
+        gasFeeUsdc        = r.fee ?? null;
+      }
+
+      // Post-filter for 'privy' channel filter
+      if (channelFilter === 'privy' && route !== 'Wallet') return null;
+
+      return {
+        orderNo:           r.withdrawId,
+        channelOrderId:    channelOrderIdVal,
+        channel,
+        route,
+        userId:            r.userId,
+        tradeAccountId:    r.tradeAccountId ?? null,
+        toAddress:         r.toAddress,
+        toChain:           r.chainId,
+        toToken:           r.tokenId,
+        fromAmountUsdc:    r.amount,    // amount user initiated withdrawal for (USDC)
+        txHash:            txHashVal,
+        arrivedAmount,
+        gasFeeUsdc,
+        status:            r.status,
+        uiStatus:          mapWithdrawalStatus(r.status),
+        riskStatus:        r.riskStatus ?? null,
+        createdAt:         r.createdAt   ? new Date(r.createdAt).getTime()   : null,
+        updatedAt:         r.updatedAt   ? new Date(r.updatedAt).getTime()   : null,
+        completedAt:       r.completedAt ? new Date(r.completedAt).getTime() : null,
+      };
+    }).filter(Boolean);
+
+    return c.json({
+      success: true,
+      data: {
+        records,
+        total,
+        current,
+        pageSize,
+        pages: Math.ceil(total / pageSize),
+      },
+    });
+  } catch (err: any) {
+    console.error('[withdrawalDetailList] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
 
 /**
  * POST /withdrawl/approval
@@ -1028,6 +1494,229 @@ tradePaymentRoutes.get('/pendingBridge/summary', async (c) => {
     return c.json({ success: true, data: summary });
   } catch (err: any) {
     console.error('[PendingBridgeSummary] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// 出入金统计（演示页）
+// ================================================================
+
+/**
+ * GET /stats/overview
+ * 出入金统计全量数据，供演示页「当日数据」或自定义时间段使用
+ *
+ * 返回：
+ *   summary      — 累计入金/出金总额 + 较上一周期变化百分比
+ *   timeSeries   — 按小时（< 3天）或按天分组的入金/出金趋势折线图数据
+ *   tokenBreakdown — 出入金币种横条图（按 tokenId 分组）
+ *   channelBreakdown — 通道饼图
+ *     deposit:    direct(SOL USDC 直充) | swap(SOL 非USDC 换入) | bridge(跨链)
+ *     withdrawal: direct(Solana 直转) | bridge(跨链出金)
+ *
+ * Query:
+ *   startTime   — 起始 ms 时间戳（默认今日 00:00:00）
+ *   endTime     — 结束 ms 时间戳（默认现在）
+ *   granularity — hour | day（不填则自动：< 3天 → hour，否则 → day）
+ */
+tradePaymentRoutes.get('/stats/overview', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+
+  // ---- Parse time range ----
+  const now = Date.now();
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+
+  const startTime = c.req.query('startTime') ? parseInt(c.req.query('startTime')!) : todayStart.getTime();
+  const endTime   = c.req.query('endTime')   ? parseInt(c.req.query('endTime')!)   : now;
+  const rangeMs   = endTime - startTime;
+
+  const autoGran  = rangeMs < 3 * 24 * 60 * 60 * 1000 ? 'hour' : 'day';
+  const gran      = (c.req.query('granularity') === 'day' ? 'day' : c.req.query('granularity') === 'hour' ? 'hour' : autoGran) as 'hour' | 'day';
+
+  // Previous period (same duration immediately before)
+  const prevStartTime = startTime - rangeMs;
+  const prevEndTime   = startTime;
+
+  try {
+    // ---- Fetch completed deposits + withdrawals for current + prev period ----
+    const [allDeposits, allWithdrawals] = await Promise.all([
+      db.select({
+        depositId:  deposits.depositId,
+        amount:     deposits.amount,
+        tokenId:    deposits.tokenId,
+        chainId:    deposits.chainId,
+        status:     deposits.status,
+        createdAt:  deposits.createdAt,
+      })
+        .from(deposits)
+        .where(and(
+          eq(deposits.status, 'completed'),
+          gte(deposits.createdAt, new Date(prevStartTime)),
+          lte(deposits.createdAt, new Date(endTime)),
+        ))
+        .orderBy(asc(deposits.createdAt))
+        .limit(5000),
+
+      db.select({
+        withdrawId: withdrawals.withdrawId,
+        amount:     withdrawals.amount,
+        tokenId:    withdrawals.tokenId,
+        chainId:    withdrawals.chainId,
+        status:     withdrawals.status,
+        createdAt:  withdrawals.createdAt,
+      })
+        .from(withdrawals)
+        .where(and(
+          eq(withdrawals.status, 'completed'),
+          gte(withdrawals.createdAt, new Date(prevStartTime)),
+          lte(withdrawals.createdAt, new Date(endTime)),
+        ))
+        .orderBy(asc(withdrawals.createdAt))
+        .limit(5000),
+    ]);
+
+    // ---- Helpers ----
+    const toMs = (v: any): number =>
+      v instanceof Date ? v.getTime() : typeof v === 'number' ? v : parseInt(v);
+
+    const toBigInt = (s: string | null | undefined): bigint => {
+      try { return BigInt(s ?? '0'); } catch { return 0n; }
+    };
+
+    const granKey = (ms: number): string => {
+      const d = new Date(ms);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      if (gran === 'hour') {
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:00`;
+      }
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    };
+
+    // Classify deposit channel
+    const depositChannel = (d: { chainId: string; tokenId: string }): string => {
+      if (d.chainId === 'SOL') {
+        return d.tokenId === 'SOL_USDC' || d.tokenId === 'SOL_USDT' ? 'direct' : 'swap';
+      }
+      // ETH, TRON, BSC, ARB, BASE... → bridge
+      return `bridge_${d.chainId.toLowerCase()}`;
+    };
+
+    // Classify withdrawal channel
+    const withdrawalChannel = (w: { chainId: string }): string => {
+      if (w.chainId === 'SOL') return 'direct';
+      return `bridge_${w.chainId.toLowerCase()}`;
+    };
+
+    // Split into current / prev
+    const curDeposits  = allDeposits .filter(r => toMs(r.createdAt) >= startTime);
+    const prevDeposits = allDeposits .filter(r => toMs(r.createdAt) <  startTime);
+    const curWithdraws = allWithdrawals.filter(r => toMs(r.createdAt) >= startTime);
+    const prevWithdraws = allWithdrawals.filter(r => toMs(r.createdAt) <  startTime);
+
+    // ---- Summary ----
+    const sumAmounts = (rows: typeof curDeposits) =>
+      rows.reduce((acc, r) => acc + toBigInt(r.amount), 0n);
+
+    const curDepTotal  = sumAmounts(curDeposits);
+    const prevDepTotal = sumAmounts(prevDeposits);
+    const curWdTotal   = sumAmounts(curWithdraws);
+    const prevWdTotal  = sumAmounts(prevWithdraws);
+
+    const pctChange = (cur: bigint, prev: bigint): number | null => {
+      if (prev === 0n) return null;
+      return Number(((cur - prev) * 10000n) / prev) / 100;
+    };
+
+    // ---- Time series ----
+    // Merge all current rows into a map keyed by granKey
+    const tsMap = new Map<string, { depositAmount: bigint; withdrawalAmount: bigint }>();
+
+    // Pre-generate all bucket keys in the range so chart has no gaps
+    const bucketMs = gran === 'hour' ? 3600_000 : 86400_000;
+    for (let t = startTime; t <= endTime; t += bucketMs) {
+      const k = granKey(t);
+      if (!tsMap.has(k)) tsMap.set(k, { depositAmount: 0n, withdrawalAmount: 0n });
+    }
+
+    for (const r of curDeposits) {
+      const k = granKey(toMs(r.createdAt));
+      if (!tsMap.has(k)) tsMap.set(k, { depositAmount: 0n, withdrawalAmount: 0n });
+      tsMap.get(k)!.depositAmount += toBigInt(r.amount);
+    }
+    for (const r of curWithdraws) {
+      const k = granKey(toMs(r.createdAt));
+      if (!tsMap.has(k)) tsMap.set(k, { depositAmount: 0n, withdrawalAmount: 0n });
+      tsMap.get(k)!.withdrawalAmount += toBigInt(r.amount);
+    }
+
+    const timeSeries = [...tsMap.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([time, v]) => ({
+        time,
+        depositAmount:    v.depositAmount.toString(),
+        withdrawalAmount: v.withdrawalAmount.toString(),
+      }));
+
+    // ---- Token breakdown ----
+    const tokenDepMap  = new Map<string, bigint>();
+    const tokenWdMap   = new Map<string, bigint>();
+    for (const r of curDeposits) {
+      tokenDepMap.set(r.tokenId, (tokenDepMap.get(r.tokenId) ?? 0n) + toBigInt(r.amount));
+    }
+    for (const r of curWithdraws) {
+      tokenWdMap.set(r.tokenId, (tokenWdMap.get(r.tokenId) ?? 0n) + toBigInt(r.amount));
+    }
+    const sortByAmount = (map: Map<string, bigint>) =>
+      [...map.entries()]
+        .sort(([, a], [, b]) => (a > b ? -1 : a < b ? 1 : 0))
+        .map(([tokenId, amount]) => ({ tokenId, amount: amount.toString() }));
+
+    // ---- Channel breakdown ----
+    const chanDepMap = new Map<string, bigint>();
+    const chanWdMap  = new Map<string, bigint>();
+    for (const r of curDeposits) {
+      const ch = depositChannel(r);
+      chanDepMap.set(ch, (chanDepMap.get(ch) ?? 0n) + toBigInt(r.amount));
+    }
+    for (const r of curWithdraws) {
+      const ch = withdrawalChannel(r);
+      chanWdMap.set(ch, (chanWdMap.get(ch) ?? 0n) + toBigInt(r.amount));
+    }
+
+    return c.json({
+      success: true,
+      data: {
+        period: { startTime, endTime, granularity: gran },
+        summary: {
+          deposit: {
+            total:         curDepTotal.toString(),
+            prevTotal:     prevDepTotal.toString(),
+            changePercent: pctChange(curDepTotal, prevDepTotal),
+            count:         curDeposits.length,
+            prevCount:     prevDeposits.length,
+          },
+          withdrawal: {
+            total:         curWdTotal.toString(),
+            prevTotal:     prevWdTotal.toString(),
+            changePercent: pctChange(curWdTotal, prevWdTotal),
+            count:         curWithdraws.length,
+            prevCount:     prevWithdraws.length,
+          },
+        },
+        timeSeries,
+        tokenBreakdown: {
+          deposit:    sortByAmount(tokenDepMap),
+          withdrawal: sortByAmount(tokenWdMap),
+        },
+        channelBreakdown: {
+          deposit:    sortByAmount(chanDepMap),
+          withdrawal: sortByAmount(chanWdMap),
+        },
+      },
+    });
+  } catch (err: any) {
+    console.error('[StatsOverview] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
