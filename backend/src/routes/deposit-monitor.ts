@@ -983,6 +983,11 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
             MATIC: 'polygon',
           };
           const chain = chainMap[addr.chainId] || addr.chainId.toLowerCase();
+          // 只监控 TOKEN_CONFIG 支持的链，过滤掉 arbitrum 等不需要监控的链
+          if (!TOKEN_CONFIG[chain as keyof typeof TOKEN_CONFIG]) {
+            console.log(`[DepositMonitor] Skipping unsupported chain: ${chain} (chainId: ${addr.chainId})`);
+            continue;
+          }
           wallets.push({ chain, address: addr.address, userId: addr.userId });
         }
       }
@@ -1171,6 +1176,12 @@ app.get('/check/:chain/:address', async (c) => {
   const env = c.env;
   const chain = c.req.param('chain');
   const address = c.req.param('address');
+
+  // 不支持的链直接返回，不浪费 RPC 调用
+  const SUPPORTED_CHAINS = Object.keys(TOKEN_CONFIG);
+  if (!SUPPORTED_CHAINS.includes(chain)) {
+    return c.json({ success: false, chain, address, deposits: [], message: `Chain '${chain}' is not monitored` }, 400);
+  }
 
   try {
     // 从请求头获取用户 ID（可选）
