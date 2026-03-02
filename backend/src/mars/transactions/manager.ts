@@ -390,7 +390,7 @@ export class MarsTransactionManager {
    */
   private getSolanaConnection(): Connection {
     // 从环境变量或默认值获取RPC URL
-    const rpcUrl = this.env?.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
+    const rpcUrl = this.env?.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${this.env?.ANKR_API_KEY}`;
     return new Connection(rpcUrl, 'confirmed');
   }
 

@@ -118,7 +118,7 @@ wrangler secret put PRIVY_WEBHOOK_SIGNING_KEY
 ```bash
 # .dev.vars
 ETHEREUM_INITIAL_FUNDING=0.001
-TRON_INITIAL_FUNDING=10
+TRON_INITIAL_FUNDING=40
 SOLANA_INITIAL_FUNDING=0.01
 ```
 这些只影响默认金额，VIP 等级会覆盖这些值。
@@ -174,7 +174,7 @@ ETHEREUM_INITIAL_FUNDING=0.001
 # ========================================
 TRON_FAUCET_PRIVATE_KEY=your_64_character_hex_private_key_without_0x
 ANKR_API_KEY=6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3
-TRON_INITIAL_FUNDING=10
+TRON_INITIAL_FUNDING=40
 # 可选: TRON_SPONSOR_PRIVATE_KEY (用于交易赞助，不同于 faucet)
 
 # ========================================

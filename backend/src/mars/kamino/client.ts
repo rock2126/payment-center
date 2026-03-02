@@ -304,6 +304,6 @@ export function createKaminoSDKClient(
     SOLANA_RPC_URL?: string;
   }
 ): KaminoSDKClient {
-  const rpcEndpoint = env?.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
+  const rpcEndpoint = env?.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${env?.ANKR_API_KEY}`;
   return new KaminoSDKClient(rpcEndpoint, cache);
 }

@@ -607,7 +607,7 @@ async function handlePrivyTransfer(
   });
 
   // Check if destination ATA exists
-  const ankrKey = env.ANKR_API_KEY || '61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
+  const ankrKey = env.ANKR_API_KEY;
   const rpcUrl = env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
 
   const destAtaResponse = await fetch(rpcUrl, {
@@ -781,7 +781,7 @@ async function handleUserPrivyTransfer(
   });
 
   // Check if destination ATA exists
-  const ankrKey = env.ANKR_API_KEY || '61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
+  const ankrKey = env.ANKR_API_KEY;
   const rpcUrl = env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
 
   const destAtaResponse = await fetch(rpcUrl, {

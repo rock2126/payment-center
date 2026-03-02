@@ -550,7 +550,7 @@ app.get('/status/:orderId', async (c) => {
 
 // ========== TRON 相关辅助函数 ==========
 
-const TRON_API_BASE = 'https://rpc.ankr.com/premium-http/tron/61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
+const TRON_API_BASE = (ankrKey: string) => `https://rpc.ankr.com/premium-http/tron/${ankrKey}`;
 
 /**
  * TRON 地址转换: Base58 -> Hex
@@ -582,9 +582,10 @@ async function buildTronApproveTx(
   tokenAddress: string,
   ownerAddress: string,
   spenderAddress: string,
-  amount: string
+  amount: string,
+  ankrKey: string
 ): Promise<any> {
-  const response = await fetch(`${TRON_API_BASE}/wallet/triggersmartcontract`, {
+  const response = await fetch(`${TRON_API_BASE(ankrKey)}/wallet/triggersmartcontract`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -649,8 +650,8 @@ async function signTronTransaction(
 /**
  * 广播 TRON 交易
  */
-async function broadcastTronTransaction(signedTx: any): Promise<string> {
-  const response = await fetch(`${TRON_API_BASE}/wallet/broadcasttransaction`, {
+async function broadcastTronTransaction(signedTx: any, ankrKey: string): Promise<string> {
+  const response = await fetch(`${TRON_API_BASE(ankrKey)}/wallet/broadcasttransaction`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(signedTx)
@@ -665,7 +666,7 @@ async function broadcastTronTransaction(signedTx: any): Promise<string> {
       const sigWithOtherId = signedTx.signature[0].slice(0, -2) + '1c';
       const retryTx = { ...signedTx, signature: [sigWithOtherId] };
       
-      const retryResponse = await fetch(`${TRON_API_BASE}/wallet/broadcasttransaction`, {
+      const retryResponse = await fetch(`${TRON_API_BASE(ankrKey)}/wallet/broadcasttransaction`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(retryTx)
@@ -795,7 +796,8 @@ app.post('/bridge-tron-to-bsc', async (c) => {
       tokenConfig.address,
       walletAddress,
       debridgeTronContract,
-      amount
+      amount,
+      c.env.ANKR_API_KEY
     );
     
     console.log('[TRON Bridge] Approve tx built:', approveTx.txID?.slice(0, 16) + '...');
@@ -805,7 +807,7 @@ app.post('/bridge-tron-to-bsc', async (c) => {
     
     // 广播 approve 交易
     console.log('[TRON Bridge] Broadcasting approve tx...');
-    const approveTxId = await broadcastTronTransaction(signedApproveTx);
+    const approveTxId = await broadcastTronTransaction(signedApproveTx, c.env.ANKR_API_KEY);
     console.log('[TRON Bridge] ✅ Approve tx:', approveTxId);
     
     // 等待 approve 确认（约 3 秒）
@@ -835,7 +837,7 @@ app.post('/bridge-tron-to-bsc', async (c) => {
     
     // 广播桥接交易
     console.log('[TRON Bridge] Broadcasting bridge tx...');
-    const bridgeTxId = await broadcastTronTransaction(signedBridgeTx);
+    const bridgeTxId = await broadcastTronTransaction(signedBridgeTx, c.env.ANKR_API_KEY);
     console.log('[TRON Bridge] ✅ Bridge tx:', bridgeTxId);
     
     // 返回结果

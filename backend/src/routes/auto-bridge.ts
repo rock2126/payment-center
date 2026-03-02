@@ -236,7 +236,7 @@ async function autoSponsorTronWallet(
   }
   
   const faucetPrivateKey = env.TRON_OKX_FAUCET_PRIVATE_KEY;
-  const fundingAmount = env.TRON_INITIAL_FUNDING || '18'; // 从环境变量读取，默认18 TRX
+  const fundingAmount = env.TRON_INITIAL_FUNDING || '40'; // 从环境变量读取，默认40 TRX
   
   if (!faucetPrivateKey) {
     console.error(`[AutoSponsor:TRON] Faucet private key not configured`);
@@ -1300,7 +1300,7 @@ async function executeTronBridge(
     
     // 🔥 检查 TRX 余额（用于gas费）
     let trxBalance = await getTronNativeBalance(walletAddress);
-    const fundingAmount = env.TRON_INITIAL_FUNDING || '18';
+    const fundingAmount = env.TRON_INITIAL_FUNDING || '40';
     const requiredTrx = BigInt(parseFloat(fundingAmount) * 1_000_000); // 从环境变量读取，单位：TRX
     
     console.log(`[AutoBridge:TRON] TRX balance: ${trxBalance} sun, required: ${requiredTrx} sun`);

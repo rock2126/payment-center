@@ -26,7 +26,7 @@ import { PublicKey } from '@solana/web3.js';
 import Decimal from 'decimal.js';
 
 // Solana RPC endpoint
-const SOLANA_RPC = process.env.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
+const SOLANA_RPC = process.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${process.env.ANKR_API_KEY}`;
 
 // Protocol addresses
 const PYUSD_VAULT_ADDRESS = 'A2wsxhA7pF4B2UKVfXocb6TAAP9ipfPJam6oMKgDE5BK';

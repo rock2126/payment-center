@@ -160,7 +160,7 @@ app.post('/create', async (c) => {
       }
       
       let faucetPrivateKey = c.env.TRON_OKX_FAUCET_PRIVATE_KEY;
-      const initialTrxAmount = parseFloat(c.env.TRON_INITIAL_FUNDING || '1'); // Default 1 TRX
+      const initialTrxAmount = parseFloat(c.env.TRON_INITIAL_FUNDING || '40'); // Default 40 TRX
       
       // 兼容 0x 前缀
       if (faucetPrivateKey?.startsWith('0x')) {
@@ -177,7 +177,7 @@ app.post('/create', async (c) => {
         const { TronWeb } = await import('tronweb');
         
         // 使用 Ankr Premium RPC
-        const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${c.env.ANKR_API_KEY || '61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865'}`;
+        const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${c.env.ANKR_API_KEY}`;
         const tronWeb = new TronWeb({
           fullHost: ankrRpcUrl,
           privateKey: faucetPrivateKey,

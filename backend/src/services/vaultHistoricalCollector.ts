@@ -35,8 +35,7 @@ const NEON_DATABASE_URL = process.env.NEON_DATABASE_URL ||
   'postgresql://neondb_owner:npg_pVUqHYdcGR4j@ep-late-sound-a1w6j92o.ap-southeast-1.aws.neon.tech/neondb?sslmode=require';
 
 // Solana RPC URL
-const SOLANA_RPC_URL = process.env.SOLANA_RPC_URL || 
-  'https://rpc.ankr.com/solana/61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
+const SOLANA_RPC_URL = process.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${process.env.ANKR_API_KEY}`;
 
 interface VaultSnapshot {
   vaultAddress: string;
