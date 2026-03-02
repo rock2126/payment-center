@@ -92,7 +92,7 @@ PRIVY_WEBHOOK_SIGNING_KEY = "whsec_cMm+DbbY4DiPZxPvORbbOUuVXnvMvogC"
 TRONGRID_API_KEY = "7bcda08c-dc0e-4aec-9645-d153d5ea258d"
 ANKR_API_KEY = "dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 
-# Wallet balance monitor dedup: 'true'=出现重复告警直80分钟内不重发, 'false'=每次都发
+# Wallet balance monitor dedup: 'true'=出现重复告警6小时内不重发, 'false'=每次都发
 WALLET_MONITOR_DEDUP = "false"
 
 # TRON Transaction Sponsorship Configuration
