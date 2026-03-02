@@ -1196,9 +1196,9 @@ app.get('/check/:chain/:address', async (c) => {
       timestamp: new Date().toISOString(),
     };
 
-    // 缓存 30 秒（只缓存无充值的响应；有充值时不缓存，让下次轮询能立即拿到最新状态）
+    // 缓存 60 秒（KV 最低 TTL 为 60 秒；只缓存无充值的响应，有充值时不缓存）
     if (deposits.length === 0) {
-      await env.KV?.put(cacheKey, JSON.stringify(responseBody), { expirationTtl: 30 });
+      await env.KV?.put(cacheKey, JSON.stringify(responseBody), { expirationTtl: 60 });
     }
 
     return c.json(responseBody);
