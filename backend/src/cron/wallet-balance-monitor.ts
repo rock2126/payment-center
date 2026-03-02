@@ -146,7 +146,7 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
     return           `✅ ${r.chain}: ${r.balance} ${r.unit}`;
   });
 
-  const header = hasAlert ? '🚨【gas faucet 余额告警】' : '�【gas faucet 余额巡检】';
+  const header = hasAlert ? '🚨【gas faucet 余额告警】' : '💰【gas faucet 余额巡检】';
   const message = [header, timestamp, '', ...lines].join('\n');
 
   console.log(`[WalletMonitor] ${message}`);
