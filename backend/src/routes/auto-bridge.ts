@@ -452,7 +452,7 @@ async function sendRawTransaction(rpcUrl: string, signedTx: string): Promise<str
 // ========== TRON 相关辅助函数 ==========
 
 /**
- * 构建 TRC20 approve 交易（与前端一致：使用 TronWeb typed parameters）
+ * 构建 TRC20 approve 交易
  */
 async function buildTronApproveTx(
   tokenAddress: string,
@@ -474,7 +474,7 @@ async function buildTronApproveTx(
   const result = await tronWeb.transactionBuilder.triggerSmartContract(
     tokenAddress,
     'approve(address,uint256)',
-    { feeLimit: 50_000_000, callValue: 0 }, // 50 TRX，与前端一致
+    { feeLimit: 50_000_000, callValue: 0 }, // 50 TRX
     parameter,
     ownerAddress
   );
@@ -586,7 +586,7 @@ async function buildTronBridgeTx(
     fullHost: `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}`,
   });
   
-  // 从 deBridge API 响应中获取目标合约地址（与前端一致：使用 allowanceTarget，不是 tx.to）
+  // 从 deBridge API 响应中获取目标合约地址（使用 allowanceTarget，不是 tx.to）
   // allowanceTarget 是 hex 格式（0x...），需 fromHex 转为 TRON base58
   const targetContractHex = txData.tx?.allowanceTarget || txData.tx?.to || '0xE6f924E3C42350684aF70F798c3cA2533A4c5Bd0';
   const DLN_SOURCE_ADDRESS = tronWebInstance.address.fromHex(targetContractHex);
@@ -1439,7 +1439,7 @@ async function executeTronBridge(
 
     let approveTxId = '';
     if (currentAllowance < requiredAmount) {
-      // approve 精确 amount，与前端一致
+      // approve 精确 amount
       const approveTx = await buildTronApproveTx(
         tokenConfig.address,
         walletAddress,
