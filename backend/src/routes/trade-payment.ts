@@ -22,13 +22,15 @@
 
 import { Hono } from 'hono';
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and, like, gte, lte, desc, sql, or } from 'drizzle-orm';
+import { eq, and, like, gte, lte, desc, asc, sql, or, inArray } from 'drizzle-orm';
 import { randomBytes } from 'crypto';
 import type { Env } from '../index';
 import {
   deposits,
   withdrawals,
   channelConfigs,
+  swapOrders,
+  bridgeOrders,
   type NewChannelConfig,
 } from '../database/privy-schema';
 import {
@@ -550,6 +552,269 @@ tradePaymentRoutes.post('/channelConfig/updateStatus', async (c) => {
 
     return c.json({ success: true, data: { channelId, isActive: Boolean(isActive) } });
   } catch (err: any) {
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// 通道订单管理（Swap + Bridge 统一列表）
+// ================================================================
+
+/**
+ * GET /channel/orderPageList
+ * 渠道订单分页列表（Swap 订单 + Bridge 订单 合并，仅管理后台使用）
+ *
+ * Query params:
+ *   ioOrderId      — 关联出入金订单 ID（depositId / withdrawId 模糊匹配）
+ *   channelOrderId — 通道订单 ID（swapOrders.orderId / bridgeOrders.orderId）
+ *   channel        — 通道名称（jupiter / lifi / debridge / rango / rocketx 等，不区分大小写）
+ *   type           — 类型：deposit(入金) / withdrawal(出金)
+ *   fromAddress    — 发起地址
+ *   toAddress      — 接收地址
+ *   fromChain      — 发起链网络（SOL / ETH / TRON）
+ *   fromToken      — 发起币种（USDT / USDC）
+ *   toChain        — 接收链网络
+ *   toToken        — 接收币种
+ *   status         — 订单状态：completed(完成) / failed(失败) / exception(交易异常)
+ *   timeField      — 时间字段：createdAt(发起时间，默认) / updatedAt(最后更新时间)
+ *   startTime      — 起始时间（ms timestamp）
+ *   endTime        — 结束时间（ms timestamp）
+ *   current        — 当前页（默认 1）
+ *   pageSize       — 每页条数（默认 20，最大 100）
+ */
+tradePaymentRoutes.get('/channel/orderPageList', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+
+  // ---- Parse params ----
+  const ioOrderId      = c.req.query('ioOrderId')?.trim();
+  const channelOrderId = c.req.query('channelOrderId')?.trim();
+  const channel        = c.req.query('channel')?.trim().toLowerCase();
+  const typeFilter     = c.req.query('type')?.trim().toLowerCase();     // deposit | withdrawal
+  const fromAddress    = c.req.query('fromAddress')?.trim();
+  const toAddress      = c.req.query('toAddress')?.trim();
+  const fromChain      = c.req.query('fromChain')?.trim().toUpperCase();
+  const fromToken      = c.req.query('fromToken')?.trim().toUpperCase();
+  const toChain        = c.req.query('toChain')?.trim().toUpperCase();
+  const toToken        = c.req.query('toToken')?.trim().toUpperCase();
+  const statusFilter   = c.req.query('status')?.trim().toLowerCase();   // completed | failed | exception
+  const timeField      = c.req.query('timeField') === 'updatedAt' ? 'updatedAt' : 'createdAt';
+  const startTime      = c.req.query('startTime') ? parseInt(c.req.query('startTime')!) : undefined;
+  const endTime        = c.req.query('endTime')   ? parseInt(c.req.query('endTime')!)   : undefined;
+  const current        = Math.max(1, parseInt(c.req.query('current')   ?? '1'));
+  const pageSize       = Math.min(100, parseInt(c.req.query('pageSize') ?? '20'));
+
+  try {
+    // ================================================================
+    // 1. Query swapOrders (same-chain swap: SOL non-USDC ↔ USDC)
+    // ================================================================
+    const swapConditions: any[] = [];
+
+    if (channelOrderId) swapConditions.push(eq(swapOrders.orderId, channelOrderId));
+    if (fromAddress)    swapConditions.push(eq(swapOrders.sourceAddress, fromAddress));
+    if (toAddress)      swapConditions.push(eq(swapOrders.destinationAddress, toAddress));
+    if (fromChain)      swapConditions.push(eq(swapOrders.sourceChain, fromChain));
+    if (fromToken)      swapConditions.push(eq(swapOrders.sourceToken, fromToken));
+    if (toChain)        swapConditions.push(eq(swapOrders.destinationChain, toChain));
+    if (toToken)        swapConditions.push(eq(swapOrders.destinationToken, toToken));
+    if (typeFilter)     swapConditions.push(eq(swapOrders.type, typeFilter));
+
+    if (ioOrderId) {
+      swapConditions.push(or(
+        eq(swapOrders.depositId, ioOrderId),
+        eq(swapOrders.withdrawalId, ioOrderId),
+      ));
+    }
+
+    if (channel) {
+      swapConditions.push(eq(swapOrders.swapTool, channel));
+    }
+
+    // Status mapping: 'exception' = failed with a lastError message
+    if (statusFilter === 'completed') {
+      swapConditions.push(eq(swapOrders.status, 'completed'));
+    } else if (statusFilter === 'failed') {
+      swapConditions.push(and(eq(swapOrders.status, 'failed'), sql`${swapOrders.lastError} IS NULL`));
+    } else if (statusFilter === 'exception') {
+      swapConditions.push(and(eq(swapOrders.status, 'failed'), sql`${swapOrders.lastError} IS NOT NULL`));
+    }
+
+    const swapTimeCol = timeField === 'updatedAt' ? swapOrders.updatedAt : swapOrders.createdAt;
+    if (startTime) swapConditions.push(gte(swapTimeCol, new Date(startTime)));
+    if (endTime)   swapConditions.push(lte(swapTimeCol, new Date(endTime)));
+
+    // Skip swap table if channel filter is a known bridge protocol
+    const bridgeOnlyChannels = ['debridge', 'rango', 'rocketx', 'lifi-bridge'];
+    const skipSwap = channel !== undefined && bridgeOnlyChannels.includes(channel);
+
+    // ================================================================
+    // 2. Query bridgeOrders (cross-chain: ETH/TRON → SOL)
+    // ================================================================
+    const bridgeConditions: any[] = [];
+
+    if (channelOrderId) bridgeConditions.push(eq(bridgeOrders.orderId, channelOrderId));
+    if (fromAddress)    bridgeConditions.push(eq(bridgeOrders.sourceAddress, fromAddress));
+    if (toAddress)      bridgeConditions.push(eq(bridgeOrders.destinationAddress, toAddress));
+    if (fromChain)      bridgeConditions.push(eq(bridgeOrders.sourceChain, fromChain));
+    if (fromToken)      bridgeConditions.push(eq(bridgeOrders.sourceToken, fromToken));
+    if (toChain)        bridgeConditions.push(eq(bridgeOrders.destinationChain, toChain));
+    if (toToken)        bridgeConditions.push(eq(bridgeOrders.destinationToken, toToken));
+
+    if (ioOrderId) {
+      bridgeConditions.push(or(
+        eq(bridgeOrders.coboDepositId, ioOrderId),
+        eq(bridgeOrders.coboWithdrawalId, ioOrderId),
+      ));
+    }
+
+    // bridgeOrders.type: 'consolidation'(=入金) | 'withdrawal'(=出金)
+    if (typeFilter === 'deposit') {
+      bridgeConditions.push(eq(bridgeOrders.type, 'consolidation'));
+    } else if (typeFilter === 'withdrawal') {
+      bridgeConditions.push(eq(bridgeOrders.type, 'withdrawal'));
+    }
+
+    if (statusFilter === 'completed') {
+      bridgeConditions.push(or(eq(bridgeOrders.status, 'fulfilled'), eq(bridgeOrders.status, 'completed')));
+    } else if (statusFilter === 'failed' || statusFilter === 'exception') {
+      bridgeConditions.push(eq(bridgeOrders.status, 'failed'));
+    }
+
+    const bridgeTimeCol = timeField === 'updatedAt' ? bridgeOrders.updatedAt : bridgeOrders.createdAt;
+    if (startTime) bridgeConditions.push(gte(bridgeTimeCol, new Date(startTime)));
+    if (endTime)   bridgeConditions.push(lte(bridgeTimeCol, new Date(endTime)));
+
+    // Skip bridge table if channel filter is a swap-only tool
+    const swapOnlyChannels = ['jupiter', 'lifi', 'raydium', 'orca'];
+    const skipBridge = channel !== undefined && swapOnlyChannels.includes(channel);
+
+    // ================================================================
+    // 3. Fetch both tables in parallel (up to 500 each to allow in-JS pagination)
+    // ================================================================
+    const [swapRows, bridgeRows] = await Promise.all([
+      skipSwap ? [] : db
+        .select()
+        .from(swapOrders)
+        .where(swapConditions.length > 0 ? and(...swapConditions) : undefined)
+        .orderBy(desc(swapTimeCol))
+        .limit(500),
+      skipBridge ? [] : db
+        .select()
+        .from(bridgeOrders)
+        .where(bridgeConditions.length > 0 ? and(...bridgeConditions) : undefined)
+        .orderBy(desc(bridgeTimeCol))
+        .limit(500),
+    ]);
+
+    // ================================================================
+    // 4. Normalize to unified shape
+    // ================================================================
+    type ChannelOrder = {
+      channelOrderId: string;
+      ioOrderId: string | null;          // depositId or withdrawId
+      channel: string;                   // swapTool or bridge protocol
+      type: 'deposit' | 'withdrawal';
+      sourceTxHash: string | null;
+      fromAddress: string | null;
+      fromChain: string;
+      fromToken: string;
+      fromAmount: string;
+      toAddress: string;
+      toChain: string;
+      toToken: string;
+      toAmount: string | null;           // actualAmount (null if pending)
+      expectedAmount: string | null;
+      protocolFee: string | null;
+      gasFee: string | null;
+      slippage: string | null;
+      status: string;
+      uiStatus: string;                  // completed | failed | exception | pending
+      createdAt: number;
+      updatedAt: number;
+      orderKind: 'swap' | 'bridge';
+    };
+
+    const normalizedSwap: ChannelOrder[] = (swapRows as any[]).map(r => ({
+      channelOrderId: r.orderId,
+      ioOrderId: r.depositId ?? r.withdrawalId ?? null,
+      channel: r.swapTool ?? 'unknown',
+      type: r.type === 'deposit' ? 'deposit' : 'withdrawal',
+      sourceTxHash: r.txHash ?? null,
+      fromAddress: r.sourceAddress ?? null,
+      fromChain: r.sourceChain,
+      fromToken: r.sourceToken,
+      fromAmount: r.sourceAmount,
+      toAddress: r.destinationAddress,
+      toChain: r.destinationChain,
+      toToken: r.destinationToken,
+      toAmount: r.actualAmount ?? null,
+      expectedAmount: r.expectedAmount ?? null,
+      protocolFee: r.protocolFee ?? null,
+      gasFee: r.gasFee ?? null,
+      slippage: r.slippage ?? null,
+      status: r.status,
+      uiStatus: r.status === 'completed' ? 'completed'
+        : (r.status === 'failed' && r.lastError) ? 'exception'
+        : r.status === 'failed' ? 'failed'
+        : 'pending',
+      createdAt: r.createdAt instanceof Date ? r.createdAt.getTime() : Number(r.createdAt),
+      updatedAt: r.updatedAt instanceof Date ? r.updatedAt.getTime() : Number(r.updatedAt),
+      orderKind: 'swap',
+    }));
+
+    const normalizedBridge: ChannelOrder[] = (bridgeRows as any[]).map(r => ({
+      channelOrderId: r.orderId,
+      ioOrderId: r.coboDepositId ?? r.coboWithdrawalId ?? null,
+      channel: 'debridge',   // currently only deBridge is used for cross-chain
+      type: r.type === 'withdrawal' ? 'withdrawal' : 'deposit',
+      sourceTxHash: r.txHash ?? null,
+      fromAddress: r.sourceAddress ?? null,
+      fromChain: r.sourceChain,
+      fromToken: r.sourceToken,
+      fromAmount: r.sourceAmount,
+      toAddress: r.destinationAddress,
+      toChain: r.destinationChain,
+      toToken: r.destinationToken,
+      toAmount: r.actualAmount ?? null,
+      expectedAmount: r.expectedAmount ?? null,
+      protocolFee: null,     // bridge fee not tracked per-order
+      gasFee: null,
+      slippage: null,
+      status: r.status,
+      uiStatus: (r.status === 'fulfilled' || r.status === 'completed') ? 'completed'
+        : r.status === 'failed' ? 'failed'
+        : 'pending',
+      createdAt: r.createdAt instanceof Date ? r.createdAt.getTime() : Number(r.createdAt),
+      updatedAt: r.updatedAt instanceof Date ? r.updatedAt.getTime() : Number(r.updatedAt),
+      orderKind: 'bridge',
+    }));
+
+    // ================================================================
+    // 5. Merge, sort by timeField desc, paginate
+    // ================================================================
+    const all = [...normalizedSwap, ...normalizedBridge];
+    all.sort((a, b) => {
+      const ta = timeField === 'updatedAt' ? b.updatedAt : b.createdAt;
+      const tb = timeField === 'updatedAt' ? a.updatedAt : a.createdAt;
+      return ta - tb;
+    });
+
+    const total  = all.length;
+    const offset = (current - 1) * pageSize;
+    const page   = all.slice(offset, offset + pageSize);
+
+    return c.json({
+      success: true,
+      data: {
+        records: page,
+        total,
+        current,
+        pageSize,
+        pages: Math.ceil(total / pageSize),
+        hasMore: offset + pageSize < total,
+      },
+    });
+  } catch (err: any) {
+    console.error('[ChannelOrderList] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
