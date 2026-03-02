@@ -1188,7 +1188,40 @@ app.get('/check/:chain/:address', async (c) => {
     // 从请求头获取用户 ID（可选）
     const userId = c.req.header('X-Privy-User-Id') || 'unknown';
 
-    // 🔥 KV 缓存：30 秒内同一 (chain, address) 不重复查询 Ankr，节省 RPC 调用次数
+    // 🔥 优先查询最近 5 分钟内 cron 已检测到的 KV 事件
+    // 解决竞态：cron 先消费余额变化，前端余额比较看不到变化，但 KV 事件还存着
+    const recentDeposits: DepositDetection[] = [];
+    const fiveMinutesAgo = Date.now() - 5 * 60 * 1000;
+    const eventPrefix = `deposit:event:${chain}:${address}:`;
+    const eventList = await env.KV?.list({ prefix: eventPrefix, limit: 20 });
+    if (eventList?.keys) {
+      for (const key of eventList.keys) {
+        // key name: deposit:event:${chain}:${address}:${timestamp}
+        const tsStr = key.name.slice(eventPrefix.length);
+        const ts = parseInt(tsStr, 10);
+        if (!isNaN(ts) && ts >= fiveMinutesAgo) {
+          const data = await env.KV?.get(key.name);
+          if (data) {
+            recentDeposits.push(JSON.parse(data));
+          }
+        }
+      }
+    }
+
+    if (recentDeposits.length > 0) {
+      recentDeposits.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+      console.log(`[DepositMonitor] ✅ Found ${recentDeposits.length} recent KV events for ${chain}/${address} (cron already processed)`);
+      return c.json({
+        success: true,
+        chain,
+        address,
+        deposits: recentDeposits,
+        timestamp: new Date().toISOString(),
+        source: 'kv-events',
+      });
+    }
+
+    // 🔥 KV 缓存：60 秒内同一 (chain, address) 不重复查询 Ankr，节省 RPC 调用次数
     const cacheKey = `deposit:check-cache:${chain}:${address}`;
     const cached = await env.KV?.get(cacheKey);
     if (cached) {
