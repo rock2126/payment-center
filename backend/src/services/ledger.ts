@@ -9,7 +9,7 @@
  */
 
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, sql, gte, lte, inArray } from 'drizzle-orm';
 import {
   ledgerEvents,
   userBalances,
@@ -441,21 +441,54 @@ export async function getAvailableBalance(params: {
 }
 
 /**
- * 查询用户 Ledger 历史
+ * 查询用户 Ledger 历史（统一资金流水）
  */
 export async function getLedgerHistory(params: {
   userId: string;
   limit?: number;
   offset?: number;
+  eventTypes?: string[];          // 按事件类型过滤
+  token?: string;                 // 按 token 过滤（如 USDC）
+  chain?: string;                 // 按链过滤
+  startTime?: number;             // 毫秒时间戳（含）
+  endTime?: number;               // 毫秒时间戳（含）
   db: ReturnType<typeof drizzle>;
-}): Promise<typeof ledgerEvents.$inferSelect[]> {
-  const { userId, limit = 50, offset = 0, db } = params;
+}): Promise<{records: typeof ledgerEvents.$inferSelect[], total: number}> {
+  const { userId, limit = 50, offset = 0, eventTypes, token, chain, startTime, endTime, db } = params;
 
-  return db
-    .select()
-    .from(ledgerEvents)
-    .where(eq(ledgerEvents.userId, userId))
-    .orderBy(sql`${ledgerEvents.createdAt} DESC`)
-    .limit(limit)
-    .offset(offset);
+  // Build where conditions
+  const conditions = [eq(ledgerEvents.userId, userId)];
+  if (eventTypes && eventTypes.length > 0) {
+    conditions.push(inArray(ledgerEvents.eventType, eventTypes));
+  }
+  if (token) {
+    conditions.push(eq(ledgerEvents.token, token));
+  }
+  if (chain) {
+    conditions.push(eq(ledgerEvents.chain, chain));
+  }
+  if (startTime) {
+    conditions.push(gte(ledgerEvents.createdAt, new Date(startTime)));
+  }
+  if (endTime) {
+    conditions.push(lte(ledgerEvents.createdAt, new Date(endTime)));
+  }
+
+  const whereClause = and(...conditions);
+
+  const [records, countRows] = await Promise.all([
+    db
+      .select()
+      .from(ledgerEvents)
+      .where(whereClause)
+      .orderBy(sql`${ledgerEvents.createdAt} DESC`)
+      .limit(limit)
+      .offset(offset),
+    db
+      .select({ count: sql<number>`count(*)` })
+      .from(ledgerEvents)
+      .where(whereClause),
+  ]);
+
+  return { records, total: countRows[0]?.count ?? 0 };
 }

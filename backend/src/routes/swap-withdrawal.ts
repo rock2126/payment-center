@@ -483,7 +483,39 @@ app.post('/withdraw', async (c) => {
       return c.json({ success: false, code: 400, msg: '出金目标已是 USDC，请使用直接出金接口' }, 400);
     }
 
+    // 🔒 出金安全验证（OTP 令牌校验）
+    const verifyToken = body.verifyToken as string | undefined;
+    if (verifyToken) {
+      const { validateVerifyToken } = await import('./verify-routes');
+      const tokenCheck = await validateVerifyToken(verifyToken, db);
+      if (!tokenCheck.valid) {
+        return c.json({ success: false, code: 401, msg: '安全验证令牌无效或已过期，请重新验证' }, 401);
+      }
+    }
+
     const receiveAddress = destinationAddress || walletAddress;
+
+    // 🔒 大额出金审批
+    const { checkApprovalRequired, createApprovalRequest } = await import('../services/withdrawalApproval');
+    if (checkApprovalRequired(usdcAmount)) {
+      const draftWithdrawId = `wd_pending_${Date.now().toString(36)}`;
+      const approval = await createApprovalRequest({
+        withdrawId: draftWithdrawId,
+        userId,
+        amount: usdcAmount,
+        tokenId: 'SOL_USDC',
+        chainId: 'SOL',
+        toAddress: receiveAddress,
+        db,
+      });
+      return c.json({
+        success: true,
+        requiresApproval: true,
+        approvalId: approval.approvalId,
+        code: 202,
+        msg: `出金金额 ${usdcAmount} USDC 超过 10,000 USDC 限额，已提交人工审批`,
+      }, 202);
+    }
 
     // 风控检查
     const riskCheck = await checkAndIncrementWithdrawLimit({ userId, amount: usdcAmount, destinationAddress: receiveAddress, db });

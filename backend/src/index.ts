@@ -35,6 +35,9 @@ import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
 import swapWithdrawalRoutes, { processSwapOrders } from './routes/swap-withdrawal';
+import fundFlowRoutes from './routes/fund-flow';
+import verifyRoutes from './routes/verify-routes';
+import tradePaymentRoutes from './routes/trade-payment';
 import * as coboDatabaseSchema from './database/privy-schema';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import kmsRoutes from './routes/kms-routes';
@@ -191,6 +194,9 @@ app.route('/api/auto-bridge', autoBridgeRoutes); // Auto bridge service (cron tr
 app.route('/api/v1', createCoboRoutes()); // Cobo WaaS 2.0 charging/withdrawal system
 app.route('/api/kms', kmsRoutes); // AWS KMS signing (multi-signer support)
 app.route('/api/swap', swapWithdrawalRoutes); // Swap deposit/withdrawal (Solana non-USDC ↔ USDC)
+app.route('/api/fund-flow', fundFlowRoutes); // 统一资金流水 API
+app.route('/api/verify', verifyRoutes); // 出金安全验证 (OTP / wallet-sign)
+app.route('/api/trade-payment/paymentApi', tradePaymentRoutes); // 管理后台出入金 API
 
 // WebSocket routes
 app.route('/ws', createWebSocketRoutes());

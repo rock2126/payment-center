@@ -403,6 +403,40 @@ app.post('/withdraw', async (c: Context) => {
       }, 400);
     }
 
+    // 🔒 出金安全验证（OTP 令牌校验）
+    const verifyToken = body.verifyToken as string | undefined;
+    if (verifyToken) {
+      const debridgeVerifyDb = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+      const { validateVerifyToken } = await import('./verify-routes');
+      const tokenCheck = await validateVerifyToken(verifyToken, debridgeVerifyDb);
+      if (!tokenCheck.valid) {
+        return c.json({ success: false, code: 401, msg: '安全验证令牌无效或已过期，请重新验证' }, 401);
+      }
+    }
+
+    // 🔒 大额出金审批
+    const { checkApprovalRequired, createApprovalRequest } = await import('../services/withdrawalApproval');
+    if (checkApprovalRequired(amount)) {
+      const debridgeApprovalDb = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+      const draftWithdrawId = `wd_bridge_pending_${Date.now().toString(36)}`;
+      const approval = await createApprovalRequest({
+        withdrawId: draftWithdrawId,
+        userId,
+        amount,
+        tokenId: 'SOL_USDC',
+        chainId: 'SOL',
+        toAddress: destinationAddress,
+        db: debridgeApprovalDb,
+      });
+      return c.json({
+        success: true,
+        requiresApproval: true,
+        approvalId: approval.approvalId,
+        code: 202,
+        msg: `出金金额超过 10,000 USDC 审批限额，已提交人工审批`,
+      }, 202);
+    }
+
     // 🔒 风控检查
     const debridgeOut = drizzle(c.env.D1_COBO_DATABASE!, { schema });
     const withdrawRisk = await checkAndIncrementWithdrawLimit({

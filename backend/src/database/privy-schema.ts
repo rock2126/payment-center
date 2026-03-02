@@ -61,6 +61,7 @@ export const userBalances = sqliteTable("user_balances", {
   chainId: text("chain_id").notNull(),
   balance: text("balance").notNull().default("0"), // Decimal stored as string
   frozenBalance: text("frozen_balance").notNull().default("0"), // Pending withdrawals
+  tradeAccountId: text("trade_account_id"),              // 交易账户区分（空=默认账户）
   lastUpdated: integer("last_updated", { mode: "timestamp_ms" }).notNull(),
 }, (table) => [
   index("idx_user_balances").on(table.userId),
@@ -83,6 +84,7 @@ export const deposits = sqliteTable("deposits", {
   status: text("status").notNull().default("pending"), // pending, confirming, completed, failed
   confirmations: integer("confirmations").default(0),
   requiredConfirmations: integer("required_confirmations"),
+  tradeAccountId: text("trade_account_id"),              // 所属交易账户 ID（空=默认账户）
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   completedAt: integer("completed_at", { mode: "timestamp_ms" }),
@@ -120,6 +122,8 @@ export const withdrawals = sqliteTable("withdrawals", {
   approvedBy: text("approved_by"),
   approvedAt: integer("approved_at", { mode: "timestamp_ms" }),
   rejectionReason: text("rejection_reason"),
+  // 多交易账户支持
+  tradeAccountId: text("trade_account_id"),              // 所属交易账户 ID（空=默认账户）
 }, (table) => [
   index("idx_withdrawal_user").on(table.userId),
   index("idx_withdrawal_tx").on(table.transactionId),
@@ -349,6 +353,72 @@ export const riskLimits = sqliteTable("risk_limits", {
   index("idx_risk_blocked").on(table.isBlocked),
 ]);
 
+// 表15: 出金审批工作流表（大额提现 >10000 USDC 需人工审批）
+export const withdrawalApprovals = sqliteTable("withdrawal_approvals", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  approvalId: text("approval_id").notNull().unique(),    // 审批单 ID
+  withdrawId: text("withdraw_id").notNull(),             // 关联 withdrawals.withdraw_id
+  userId: text("user_id").notNull(),
+  amount: text("amount").notNull(),                      // USD 金额（字符串存储）
+  tokenId: text("token_id").notNull(),                   // USDC 等
+  chainId: text("chain_id").notNull(),
+  toAddress: text("to_address").notNull(),
+  // WAIT | APPROVE | REJECT
+  status: text("status").notNull().default("WAIT"),
+  // 审批人1
+  approver1: text("approver_1"),
+  approver1At: integer("approver_1_at", { mode: "timestamp_ms" }),
+  approver1Action: text("approver_1_action"),            // approve | reject
+  // 审批人2
+  approver2: text("approver_2"),
+  approver2At: integer("approver_2_at", { mode: "timestamp_ms" }),
+  approver2Action: text("approver_2_action"),
+  reason: text("reason"),                                // 拒绝原因
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  index("idx_wa_approval_id").on(table.approvalId),
+  index("idx_wa_withdraw_id").on(table.withdrawId),
+  index("idx_wa_user_id").on(table.userId),
+  index("idx_wa_status").on(table.status),
+]);
+
+// 表16: OTP 验证码表（出金安全验证）
+export const otpVerifications = sqliteTable("otp_verifications", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  otpId: text("otp_id").notNull().unique(),              // 验证记录 ID
+  userId: text("user_id").notNull(),
+  purpose: text("purpose").notNull().default("withdrawal"), // withdrawal
+  code: text("code").notNull(),                          // 6 位数字
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  verifiedAt: integer("verified_at", { mode: "timestamp_ms" }),
+  verifyToken: text("verify_token"),                     // 核验成功后颁发的一次性令牌
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  index("idx_otp_id").on(table.otpId),
+  index("idx_otp_user").on(table.userId),
+  index("idx_otp_token").on(table.verifyToken),
+]);
+
+// 表17: 渠道配置表（管理后台维护）
+export const channelConfigs = sqliteTable("channel_configs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  channelId: text("channel_id").notNull().unique(),      // 渠道唯一 ID
+  channelType: text("channel_type").notNull(),           // bridge | swap | direct
+  channelName: text("channel_name").notNull(),           // 展示名称
+  isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
+  feeRate: text("fee_rate").default("0"),                // 手续费率（百分比）
+  minAmount: text("min_amount").default("0"),            // 最小出金额
+  maxAmount: text("max_amount").default("0"),            // 最大出金额（0=不限）
+  configJson: text("config_json"),                       // 额外配置（JSON）
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  index("idx_cc_channel_id").on(table.channelId),
+  index("idx_cc_type").on(table.channelType),
+  index("idx_cc_active").on(table.isActive),
+]);
+
 // ==================== Types ====================
 
 export type CoboWallet = typeof coboWallets.$inferSelect;
@@ -365,6 +435,9 @@ export type PendingBridgeSummary = typeof pendingBridgeSummary.$inferSelect;
 export type PendingSwapSummary = typeof pendingSwapSummary.$inferSelect;
 export type ChannelException = typeof channelExceptions.$inferSelect;
 export type RiskLimit = typeof riskLimits.$inferSelect;
+export type WithdrawalApproval = typeof withdrawalApprovals.$inferSelect;
+export type OtpVerification = typeof otpVerifications.$inferSelect;
+export type ChannelConfig = typeof channelConfigs.$inferSelect;
 
 export type NewCoboWallet = typeof coboWallets.$inferInsert;
 export type NewCoboAddress = typeof coboAddresses.$inferInsert;
@@ -380,3 +453,6 @@ export type NewPendingBridgeSummary = typeof pendingBridgeSummary.$inferInsert;
 export type NewPendingSwapSummary = typeof pendingSwapSummary.$inferInsert;
 export type NewChannelException = typeof channelExceptions.$inferInsert;
 export type NewRiskLimit = typeof riskLimits.$inferInsert;
+export type NewWithdrawalApproval = typeof withdrawalApprovals.$inferInsert;
+export type NewOtpVerification = typeof otpVerifications.$inferInsert;
+export type NewChannelConfig = typeof channelConfigs.$inferInsert;
