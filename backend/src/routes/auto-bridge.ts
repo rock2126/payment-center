@@ -90,7 +90,7 @@ function getAuthorizationContext(env: Env): AuthorizationContext {
 
 // 获取 RPC URL
 function getRpcUrl(chain: string, env: Env): string {
-  const ankrKey = env.ANKR_API_KEY || '61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
+  const ankrKey = env.ANKR_API_KEY;
   const rpcs: Record<string, string> = {
     ethereum: `https://rpc.ankr.com/eth/${ankrKey}`,
     bsc: `https://rpc.ankr.com/bsc/${ankrKey}`,
@@ -460,8 +460,6 @@ async function sendRawTransaction(rpcUrl: string, signedTx: string): Promise<str
 
 // ========== TRON 相关辅助函数 ==========
 
-const TRON_API_BASE = 'https://rpc.ankr.com/premium-http/tron/61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
-
 /**
  * 构建 TRC20 approve 交易
  */
@@ -469,7 +467,8 @@ async function buildTronApproveTx(
   tokenAddress: string,
   ownerAddress: string,
   spenderAddress: string,
-  amount: string
+  amount: string,
+  env: Env
 ): Promise<any> {
   // 将 TRON base58 地址转换为 hex（用于参数编码）
   // spenderAddress 可能是 T... 格式或已经是 hex
@@ -485,7 +484,7 @@ async function buildTronApproveTx(
   const amountHex = BigInt(amount).toString(16).padStart(64, '0');
   const parameter = spenderHex.slice(-40).padStart(64, '0') + amountHex;
   
-  const response = await fetch(`${TRON_API_BASE}/wallet/triggersmartcontract`, {
+  const response = await fetch(`https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}/wallet/triggersmartcontract`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -565,9 +564,8 @@ async function buildTronBridgeTx(
   // 使用 TronWeb 构建交易（与前端相同的方法）
   const { TronWeb } = await import('tronweb');
   
-  const ankrApiKey = '61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
   const tronWebInstance = new TronWeb({
-    fullHost: `https://rpc.ankr.com/premium-http/tron/${ankrApiKey}`,
+    fullHost: `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}`,
   });
   
   // 从 deBridge API 响应中获取目标合约地址，并转换为 TRON base58 格式
@@ -619,8 +617,8 @@ async function buildTronBridgeTx(
 /**
  * 广播 TRON 交易
  */
-async function broadcastTronTransaction(signedTx: any): Promise<string> {
-  const response = await fetch(`${TRON_API_BASE}/wallet/broadcasttransaction`, {
+async function broadcastTronTransaction(signedTx: any, env: Env): Promise<string> {
+  const response = await fetch(`https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}/wallet/broadcasttransaction`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(signedTx)
@@ -635,7 +633,7 @@ async function broadcastTronTransaction(signedTx: any): Promise<string> {
       const sigWithOtherId = signedTx.signature[0].slice(0, -2) + '1c';
       const retryTx = { ...signedTx, signature: [sigWithOtherId] };
       
-      const retryResponse = await fetch(`${TRON_API_BASE}/wallet/broadcasttransaction`, {
+      const retryResponse = await fetch(`https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}/wallet/broadcasttransaction`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(retryTx)
@@ -768,11 +766,12 @@ async function processTronDeposit(
       tokenConfig.address,
       tronWallet.address,
       debridgeTronContract,
-      amount
+      amount,
+      env
     );
     
     const signedApproveTx = await signTronTransaction(privyNode, tronWallet.walletId, authContext, approveTx);
-    const approveTxId = await broadcastTronTransaction(signedApproveTx);
+    const approveTxId = await broadcastTronTransaction(signedApproveTx, env);
     console.log(`[AutoBridge:TRON] Approve tx: ${approveTxId}`);
     
     // 等待 approve 确认
@@ -783,7 +782,7 @@ async function processTronDeposit(
     if (txData.tx && txData.tx.data) {
       console.log(`[AutoBridge:TRON] Executing bridge tx...`);
       const signedBridgeTx = await signTronTransaction(privyNode, tronWallet.walletId, authContext, txData.tx);
-      tronBridgeTxId = await broadcastTronTransaction(signedBridgeTx);
+      tronBridgeTxId = await broadcastTronTransaction(signedBridgeTx, env);
       console.log(`[AutoBridge:TRON] Bridge tx: ${tronBridgeTxId}`);
     } else {
       console.log(`[AutoBridge:TRON] deBridge didn't return TRON tx data, approve only`);
@@ -1404,11 +1403,12 @@ async function executeTronBridge(
       tokenConfig.address,
       walletAddress,
       debridgeTronContract,
-      amount
+      amount,
+      env
     );
     
     const signedApproveTx = await signTronTransaction(privyNode, walletId, authContext, approveTx);
-    const approveTxId = await broadcastTronTransaction(signedApproveTx);
+    const approveTxId = await broadcastTronTransaction(signedApproveTx, env);
     console.log(`[AutoBridge:TRON] ✅ Approve tx: ${approveTxId}`);
     
     // 等待 approve 确认
@@ -1460,7 +1460,7 @@ async function executeTronBridge(
         // 构建完整的桥接交易
         const bridgeTx = await buildTronBridgeTx(retryTxData, walletAddress, env);
         const signedBridgeTx = await signTronTransaction(privyNode, walletId, authContext, bridgeTx);
-        const bridgeTxId = await broadcastTronTransaction(signedBridgeTx);
+        const bridgeTxId = await broadcastTronTransaction(signedBridgeTx, env);
         console.log(`[AutoBridge:TRON] ✅ Bridge tx: ${bridgeTxId}`);
         
         // 保存桥接订单
@@ -1536,7 +1536,7 @@ async function executeTronBridge(
       // 构建完整的桥接交易
       const bridgeTx = await buildTronBridgeTx(txData, walletAddress, env);
       const signedBridgeTx = await signTronTransaction(privyNode, walletId, authContext, bridgeTx);
-      const bridgeTxId = await broadcastTronTransaction(signedBridgeTx);
+      const bridgeTxId = await broadcastTronTransaction(signedBridgeTx, env);
       console.log(`[AutoBridge:TRON] ✅ Bridge tx: ${bridgeTxId}`);
       
       // 保存桥接订单
@@ -1663,7 +1663,8 @@ async function checkEvmBalance(
  */
 async function checkTronBalance(
   walletAddress: string,
-  tokenAddress: string
+  tokenAddress: string,
+  env: Env
 ): Promise<bigint> {
   try {
     // 将钱包地址转换为 hex 格式作为参数（去掉 41 前缀只保留 40 字符）
@@ -1679,7 +1680,7 @@ async function checkTronBalance(
     }
     const parameter = addressHex.padStart(64, '0');
     
-    const response = await fetch(`${TRON_API_BASE}/wallet/triggersmartcontract`, {
+    const response = await fetch(`https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}/wallet/triggersmartcontract`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1920,7 +1921,7 @@ export async function processPendingBridges(env: Env): Promise<{
           const tokenConfig = TOKEN_CONFIG.tron?.[token];
           if (!tokenConfig) continue;
           
-          const balance = await checkTronBalance(tronAddress, tokenConfig.address);
+          const balance = await checkTronBalance(tronAddress, tokenConfig.address, env);
           
           if (balance >= MIN_BRIDGE_AMOUNT) {
             console.log(`[AutoBridge] 🎯 Found TRON ${token} balance: ${balance.toString()} for ${tronAddress}`);
