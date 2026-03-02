@@ -70,7 +70,7 @@ export interface Env {
 	TRONGRID_API_KEY?: string;
 	ANKR_API_KEY?: string;
 	// TRON Transaction Sponsorship
-	TRON_OKX_SPONSOR_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_OKX_SPONSOR_PRIVATE_KEY
+	TRON_SPONSOR_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_SPONSOR_PRIVATE_KEY (TRON energy/bandwidth sponsorship)
 	TRON_OKX_FAUCET_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_OKX_FAUCET_PRIVATE_KEY
 	TRON_INITIAL_FUNDING?: string; // Initial TRX amount for new wallets	TRON_BRIDGE_FEE_LIMIT?: string; // Fee limit for TRON bridge transactions (in TRX)	MAX_SPONSORED_TX_PER_DAY?: string; // Rate limit for sponsored transactions
 	DEBRIDGE_SLIPPAGE?: string; // deBridge slippage tolerance in percentage (e.g., "3" = 3%)
