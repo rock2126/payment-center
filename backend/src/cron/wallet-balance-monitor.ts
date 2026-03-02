@@ -27,8 +27,8 @@ const MONITOR_ADDRESSES = {
 
 /** 告警阈值（低于此值时发送告警） */
 const ALERT_THRESHOLDS = {
-  eth: 0.05,  // 0.05 ETH
-  bnb: 0.05,  // 0.05 BNB
+  eth: 0.1,  // 0.1 ETH
+  bnb: 0.1,  // 0.1 BNB
   trx: 500,   // 500 TRX
   sol: 0.5,   // 0.5 SOL
 } as const;
