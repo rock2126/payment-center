@@ -323,7 +323,7 @@ export default {
 				}
 					break;
 				
-			case "*/2 * * * *": // Every 2 minutes - Tron bridge + Faucet wallet balance monitoring
+			case "*/2 * * * *": // Every 2 minutes - Tron bridge processing
 				// 🔥 Tron 两步桥接处理（Solana → BSC → Tron）
 				console.log("🌉 Processing Tron two-hop bridges...");
 				try {
@@ -332,7 +332,9 @@ export default {
 				} catch (error) {
 					console.error("❌ Tron bridge processing failed:", error);
 				}
+				break;
 
+			case "*/10 * * * *": // Every 10 minutes - Faucet wallet balance monitoring
 				// 💰 Faucet 钱包余额监控
 				console.log("💰 Checking faucet wallet balances...");
 				try {
