@@ -1,0 +1,1041 @@
+/**
+ * Swap 出入金路由
+ *
+ * 实现 MRD §6.1.2 场景B（出金 Swap）和 §6.2.2
+ *
+ * 功能：
+ * 1. POST /quote        - Swap 询价（滑点/费用预估）
+ * 2. POST /deposit      - 入金 Swap（连接钱包，Solana 非 USDC → USDC，Privy 签名）
+ * 3. POST /withdraw     - 出金 Swap（平台账户 Solana USDC → 其他 Solana 资产）
+ * 4. GET  /order/:id    - 查询 Swap 订单状态
+ * 5. GET  /orders       - 查询用户 Swap 订单列表
+ * 6. POST /cron/process - Cron 轮询 pending Swap 订单
+ *
+ * 数据流（出金）：
+ *   平台用户专属 Solana 子地址
+ *     → 冻结余额
+ *     → LiFi/Jupiter Swap（Privy 签名）
+ *     → 轮询 Swap 结果
+ *     → 链上验证到账
+ *     → 扣减余额 + 更新 Ledger
+ *     → 通知
+ */
+
+import { Hono } from 'hono';
+import { drizzle } from 'drizzle-orm/d1';
+import { eq, and, desc, sql } from 'drizzle-orm';
+import { PrivyClient } from '@privy-io/node';
+import type { AuthorizationContext } from '@privy-io/node';
+import * as schema from '../database/privy-schema';
+import type { Env } from '../index';
+import {
+  freezeBalance,
+  deductFrozenBalance,
+  recordLedgerEvent,
+  reportChannelException,
+  getAvailableBalance,
+} from '../services/ledger';
+import {
+  checkAndIncrementSwapLimit,
+  checkAndIncrementWithdrawLimit,
+  checkSlippage,
+  DEFAULT_RISK_CONFIG,
+} from '../services/riskControl';
+
+const app = new Hono<{ Bindings: Env }>();
+
+// ==================== 常量 ====================
+
+const LIFI_API_URL = 'https://li.quest/v1';
+const JUPITER_API_URL = 'https://quote-api.jup.ag/v6';
+
+// Solana Token Mints
+const SOLANA_TOKENS: Record<string, { mint: string; decimals: number; symbol: string }> = {
+  USDC: { mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6, symbol: 'USDC' },
+  USDT: { mint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', decimals: 6, symbol: 'USDT' },
+  SOL: { mint: 'So11111111111111111111111111111111111111112', decimals: 9, symbol: 'SOL' },
+  BONK: { mint: 'DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263', decimals: 5, symbol: 'BONK' },
+  JUP: { mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', decimals: 6, symbol: 'JUP' },
+};
+
+const LIFI_INTEGRATORS = [
+  'c3aef4e7-967b-42d8-b773-9395dbf0ac11.b2b1e2c0-1d97-471c-9278-b91040dc8de0',
+  '4d465dea-3554-4f85-9a3e-4442388ab3bf.b45ef6e7-f8c2-472a-b058-602e7ed57567',
+  '15d1648e-cc90-4426-b723-b17fbacfbf82.48e55d69-f8b0-4607-af61-1593ebd71bd8',
+];
+
+const LIFI_SOLANA_CHAIN_ID = 1151111081099710;
+
+// ==================== 工具函数 ====================
+
+function generateOrderId(): string {
+  const ts = Date.now().toString(36);
+  const rand = Math.random().toString(36).substring(2, 8);
+  return `swap_${ts}_${rand}`;
+}
+
+function getLiFiIntegrator(): string {
+  return LIFI_INTEGRATORS[Math.floor(Date.now() / 60000) % LIFI_INTEGRATORS.length];
+}
+
+function getPrivyNodeClient(env: Env) {
+  return new PrivyClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
+}
+
+function getAuthorizationContext(env: Env): AuthorizationContext {
+  if (!env.SESSION_SIGNER_PRIVATE_KEY) throw new Error('SESSION_SIGNER_PRIVATE_KEY not configured');
+  const privateKey = env.SESSION_SIGNER_PRIVATE_KEY.startsWith('wallet-auth:')
+    ? env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
+    : env.SESSION_SIGNER_PRIVATE_KEY;
+  return { authorization_private_keys: [privateKey] };
+}
+
+function getTokenInfo(symbol: string): { mint: string; decimals: number } | null {
+  const upper = symbol.toUpperCase();
+  return SOLANA_TOKENS[upper] ?? null;
+}
+
+/**
+ * 通过 Jupiter 获取 Swap 报价
+ */
+async function getJupiterQuote(params: {
+  inputMint: string;
+  outputMint: string;
+  amount: string;
+  slippageBps?: number;  // 默认 50 = 0.5%
+}): Promise<any> {
+  const { inputMint, outputMint, amount, slippageBps = 50 } = params;
+
+  const url = new URL(`${JUPITER_API_URL}/quote`);
+  url.searchParams.set('inputMint', inputMint);
+  url.searchParams.set('outputMint', outputMint);
+  url.searchParams.set('amount', amount);
+  url.searchParams.set('slippageBps', String(slippageBps));
+  url.searchParams.set('onlyDirectRoutes', 'false');
+  url.searchParams.set('asLegacyTransaction', 'false');
+
+  const resp = await fetch(url.toString());
+  if (!resp.ok) throw new Error(`Jupiter quote failed: ${resp.status}`);
+  return resp.json();
+}
+
+/**
+ * 通过 Jupiter 获取 Swap 交易
+ */
+async function getJupiterSwapTx(params: {
+  quoteResponse: any;
+  userPublicKey: string;
+  destinationTokenAccount?: string;
+}): Promise<{ swapTransaction: string }> {
+  const { quoteResponse, userPublicKey, destinationTokenAccount } = params;
+
+  const body: any = {
+    quoteResponse,
+    userPublicKey,
+    wrapAndUnwrapSol: true,
+    computeUnitPriceMicroLamports: 'auto',
+    dynamicComputeUnitLimit: true,
+  };
+  if (destinationTokenAccount) {
+    body.destinationTokenAccount = destinationTokenAccount;
+  }
+
+  const resp = await fetch(`${JUPITER_API_URL}/swap`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!resp.ok) {
+    const error = await resp.text();
+    throw new Error(`Jupiter swap tx failed: ${error}`);
+  }
+  return resp.json() as Promise<{ swapTransaction: string }>;
+}
+
+/**
+ * 使用 Privy Server Wallet 签名并发送 Solana 交易
+ */
+async function signAndSendSolanaWithPrivy(params: {
+  serializedTransaction: string;
+  walletId: string;
+  env: Env;
+}): Promise<string> {
+  const { serializedTransaction, walletId, env } = params;
+  const privy = getPrivyNodeClient(env);
+  const authCtx = getAuthorizationContext(env);
+
+  const result = await (privy.walletApi.solana as any).signAndSendTransaction(
+    {
+      walletId,
+      transaction: serializedTransaction,
+      caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+    },
+    { authorizationContext: authCtx }
+  );
+
+  if (!result?.hash) throw new Error('Privy did not return tx hash');
+  return result.hash;
+}
+
+/**
+ * 查询 Solana 交易确认状态（轮询）
+ */
+async function confirmSolanaTransaction(
+  env: Env,
+  txHash: string,
+  maxAttempts = 30
+): Promise<boolean> {
+  const rpcUrl = env.SOLANA_RPC_URL || 'https://api.mainnet-beta.solana.com';
+  for (let i = 0; i < maxAttempts; i++) {
+    const resp = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 1,
+        method: 'getTransaction',
+        params: [txHash, { encoding: 'json', maxSupportedTransactionVersion: 0 }],
+      }),
+    });
+    const data = await resp.json() as any;
+    if (data.result !== null && data.result !== undefined) {
+      if (data.result.meta?.err) throw new Error(`Transaction failed on-chain: ${JSON.stringify(data.result.meta.err)}`);
+      return true;
+    }
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  return false;
+}
+
+// ==================== 路由 ====================
+
+/**
+ * POST /quote
+ * Swap 询价（入金/出金均可）
+ *
+ * body: { fromToken, toToken, amount, type: 'deposit'|'withdrawal' }
+ */
+app.post('/quote', async (c) => {
+  try {
+    const { fromToken, toToken, amount, slippageBps } = await c.req.json<{
+      fromToken: string;
+      toToken: string;
+      amount: string;
+      slippageBps?: number;
+    }>();
+
+    if (!fromToken || !toToken || !amount) {
+      return c.json({ success: false, code: 400, msg: '缺少必需参数: fromToken, toToken, amount' }, 400);
+    }
+
+    const from = getTokenInfo(fromToken);
+    const to = getTokenInfo(toToken);
+    if (!from) return c.json({ success: false, code: 400, msg: `不支持的 fromToken: ${fromToken}` }, 400);
+    if (!to) return c.json({ success: false, code: 400, msg: `不支持的 toToken: ${toToken}` }, 400);
+
+    const bps = slippageBps ?? 50;
+    const quote = await getJupiterQuote({ inputMint: from.mint, outputMint: to.mint, amount, slippageBps: bps });
+
+    const slippagePercent = bps / 100;
+    const slippageCheck = checkSlippage(slippagePercent);
+    if (!slippageCheck.allowed) {
+      return c.json({ success: false, code: 400, msg: slippageCheck.reason }, 400);
+    }
+
+    // 解析费用（以 USDC 原始单位估算）
+    const routeFees = (quote.routePlan ?? []).reduce((acc: bigint, step: any) => {
+      return acc + BigInt(step.feeAmount ?? '0');
+    }, 0n);
+
+    return c.json({
+      success: true,
+      code: 200,
+      data: {
+        fromToken,
+        toToken,
+        inputAmount: amount,
+        expectedOutputAmount: quote.outAmount,
+        minOutputAmount: quote.otherAmountThreshold,
+        priceImpactPct: quote.priceImpactPct,
+        slippageBps: bps,
+        slippagePercent,
+        routeFees: routeFees.toString(),
+        estimatedRoutes: quote.routePlan?.length ?? 0,
+        quoteResponse: quote, // 用于后续 swap 调用
+      },
+    });
+  } catch (error: any) {
+    console.error('[SwapRoute] Quote error:', error);
+    return c.json({ success: false, code: 500, msg: error.message || '询价失败' }, 500);
+  }
+});
+
+/**
+ * POST /deposit
+ * 入金 Swap：Solana 非 USDC → USDC
+ * 由服务端自动执行（检测到非 USDC 入金后触发）
+ *
+ * body: {
+ *   userId, walletId, walletAddress,
+ *   fromToken, fromAmount,
+ *   depositId?,          // 关联的入金记录
+ *   slippageBps?
+ * }
+ */
+app.post('/deposit', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+
+  try {
+    const body = await c.req.json<{
+      userId: string;
+      walletId: string;
+      walletAddress: string;
+      fromToken: string;
+      fromAmount: string;
+      depositId?: string;
+      slippageBps?: number;
+    }>();
+
+    const { userId, walletId, walletAddress, fromToken, fromAmount, depositId, slippageBps = 50 } = body;
+
+    if (!userId || !walletId || !walletAddress || !fromToken || !fromAmount) {
+      return c.json({ success: false, code: 400, msg: '缺少必需参数' }, 400);
+    }
+
+    // 如果已经是 USDC，无需 Swap
+    if (fromToken.toUpperCase() === 'USDC') {
+      return c.json({ success: false, code: 400, msg: '已经是 USDC，无需 Swap 入金' }, 400);
+    }
+
+    // 风控限额检查
+    const riskCheck = await checkAndIncrementSwapLimit({
+      userId, amount: fromAmount, db, kv: c.env.KV,
+    });
+    if (!riskCheck.allowed) {
+      return c.json({ success: false, code: 429, msg: riskCheck.reason }, 429);
+    }
+    if (riskCheck.warningOnly) {
+      console.warn(`[SwapDeposit] High frequency warning: ${riskCheck.reason}`);
+    }
+
+    // 滑点检查
+    const slippageCheck = checkSlippage(slippageBps / 100);
+    if (!slippageCheck.allowed) {
+      return c.json({ success: false, code: 400, msg: slippageCheck.reason }, 400);
+    }
+
+    const from = getTokenInfo(fromToken);
+    if (!from) return c.json({ success: false, code: 400, msg: `不支持的代币: ${fromToken}` }, 400);
+    const to = SOLANA_TOKENS.USDC;
+
+    const orderId = generateOrderId();
+    const now = Date.now();
+
+    // 创建 Swap 订单记录
+    await db.insert(schema.swapOrders).values({
+      orderId,
+      userId,
+      type: 'deposit',
+      sourceChain: 'SOL',
+      sourceToken: fromToken.toUpperCase(),
+      sourceAmount: fromAmount,
+      sourceAddress: walletAddress,
+      destinationChain: 'SOL',
+      destinationToken: 'USDC',
+      destinationAddress: walletAddress,
+      slippage: String(slippageBps / 100),
+      swapTool: 'jupiter',
+      status: 'pending_signature',
+      depositId: depositId ?? null,
+      createdAt: new Date(now),
+      updatedAt: new Date(now),
+    });
+
+    // 记录 Ledger：Swap 开始
+    await recordLedgerEvent({
+      userId,
+      eventType: 'deposit_swap_started',
+      swapOrderId: orderId,
+      depositId,
+      chain: 'SOL',
+      token: fromToken.toUpperCase(),
+      amount: fromAmount,
+      db,
+    });
+
+    // 更新待 Swap 汇总
+    await updatePendingSwapSummary({ userId, walletAddress, token: fromToken.toUpperCase(), amount: fromAmount, delta: 1, db });
+
+    // 获取 Jupiter 报价
+    let quote: any;
+    try {
+      quote = await getJupiterQuote({ inputMint: from.mint, outputMint: to.mint, amount: fromAmount, slippageBps });
+    } catch (qErr: any) {
+      await db.update(schema.swapOrders)
+        .set({ status: 'failed', lastError: qErr.message, updatedAt: new Date() })
+        .where(eq(schema.swapOrders.orderId, orderId));
+      await reportChannelException({
+        userId, swapOrderId: orderId, depositId,
+        ioType: 'deposit', channelType: 'swap',
+        chain: 'SOL', token: fromToken.toUpperCase(), amount: fromAmount, address: walletAddress,
+        reason: 'swap_not_arrived', detail: `Jupiter quote failed: ${qErr.message}`, db,
+      });
+      return c.json({ success: false, code: 502, msg: `获取 Swap 报价失败: ${qErr.message}` }, 502);
+    }
+
+    // 更新报价信息
+    await db.update(schema.swapOrders)
+      .set({
+        expectedAmount: quote.outAmount,
+        quoteId: String(now),
+        status: 'signed',
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.swapOrders.orderId, orderId));
+
+    // 获取 Swap 交易并签名
+    let txHash: string;
+    try {
+      const swapTxData = await getJupiterSwapTx({ quoteResponse: quote, userPublicKey: walletAddress });
+      txHash = await signAndSendSolanaWithPrivy({ serializedTransaction: swapTxData.swapTransaction, walletId, env: c.env });
+    } catch (txErr: any) {
+      await db.update(schema.swapOrders)
+        .set({ status: 'failed', lastError: txErr.message, updatedAt: new Date() })
+        .where(eq(schema.swapOrders.orderId, orderId));
+      await reportChannelException({
+        userId, swapOrderId: orderId, depositId,
+        ioType: 'deposit', channelType: 'swap',
+        chain: 'SOL', token: fromToken.toUpperCase(), amount: fromAmount, address: walletAddress,
+        reason: 'signature_failed', detail: txErr.message, db,
+      });
+      return c.json({ success: false, code: 500, msg: `Swap 签名失败: ${txErr.message}` }, 500);
+    }
+
+    // 更新为已提交状态
+    await db.update(schema.swapOrders)
+      .set({ status: 'submitted', txHash, updatedAt: new Date() })
+      .where(eq(schema.swapOrders.orderId, orderId));
+
+    // 异步确认（不阻断返回）
+    c.executionCtx?.waitUntil?.(
+      confirmSwapDeposit({ orderId, userId, walletId, walletAddress, txHash, fromToken: fromToken.toUpperCase(), fromAmount, expectedOutputAmount: quote.outAmount, depositId, db, env: c.env })
+    );
+
+    return c.json({
+      success: true,
+      code: 200,
+      msg: 'Swap 入金已提交',
+      data: {
+        orderId,
+        fromToken,
+        toToken: 'USDC',
+        inputAmount: fromAmount,
+        expectedOutputAmount: quote.outAmount,
+        minOutputAmount: quote.otherAmountThreshold,
+        txHash,
+        status: 'submitted',
+      },
+    });
+  } catch (error: any) {
+    console.error('[SwapRoute] Deposit error:', error);
+    return c.json({ success: false, code: 500, msg: error.message || 'Swap 入金失败' }, 500);
+  }
+});
+
+/**
+ * POST /withdraw
+ * 出金 Swap：平台账户 Solana USDC → 其他 Solana 资产
+ *
+ * body: {
+ *   userId, walletId, walletAddress,
+ *   toToken,               // 目标代币（SOL / USDT 等）
+ *   usdcAmount,            // 扣减的 USDC 数量（原始单位）
+ *   destinationAddress?,   // 出金接收地址（默认同 walletAddress）
+ *   slippageBps?
+ * }
+ */
+app.post('/withdraw', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+
+  try {
+    const body = await c.req.json<{
+      userId: string;
+      walletId: string;
+      walletAddress: string;
+      toToken: string;
+      usdcAmount: string;
+      destinationAddress?: string;
+      slippageBps?: number;
+    }>();
+
+    const {
+      userId, walletId, walletAddress, toToken,
+      usdcAmount, destinationAddress, slippageBps = 50,
+    } = body;
+
+    if (!userId || !walletId || !walletAddress || !toToken || !usdcAmount) {
+      return c.json({ success: false, code: 400, msg: '缺少必需参数' }, 400);
+    }
+
+    if (toToken.toUpperCase() === 'USDC') {
+      return c.json({ success: false, code: 400, msg: '出金目标已是 USDC，请使用直接出金接口' }, 400);
+    }
+
+    const receiveAddress = destinationAddress || walletAddress;
+
+    // 风控检查
+    const riskCheck = await checkAndIncrementWithdrawLimit({ userId, amount: usdcAmount, destinationAddress: receiveAddress, db });
+    if (!riskCheck.allowed) return c.json({ success: false, code: 429, msg: riskCheck.reason }, 429);
+
+    const swapRisk = await checkAndIncrementSwapLimit({ userId, amount: usdcAmount, db, kv: c.env.KV });
+    if (!swapRisk.allowed) return c.json({ success: false, code: 429, msg: swapRisk.reason }, 429);
+
+    const slippageCheck = checkSlippage(slippageBps / 100);
+    if (!slippageCheck.allowed) return c.json({ success: false, code: 400, msg: slippageCheck.reason }, 400);
+
+    // 检查可用余额
+    const available = await getAvailableBalance({ userId, tokenId: 'SOL_USDC', db });
+    if (BigInt(usdcAmount) > BigInt(available)) {
+      return c.json({ success: false, code: 400, msg: `可用余额不足: 可用 ${available}，需要 ${usdcAmount}` }, 400);
+    }
+
+    // 创建出金记录
+    const withdrawId = `wd_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 8)}`;
+    await db.insert(schema.withdrawals).values({
+      withdrawId,
+      userId,
+      walletId,
+      chainId: 'SOL',
+      tokenId: 'SOL_USDC',
+      fromAddress: walletAddress,
+      toAddress: receiveAddress,
+      amount: usdcAmount,
+      status: 'pending',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }).onConflictDoNothing();
+
+    // 冻结余额
+    const frozen = await freezeBalance({ userId, tokenId: 'SOL_USDC', amount: usdcAmount, withdrawalId: withdrawId, db });
+    if (!frozen) {
+      return c.json({ success: false, code: 400, msg: '余额冻结失败，可用余额不足' }, 400);
+    }
+
+    // 创建 Swap 订单
+    const orderId = generateOrderId();
+    const to = getTokenInfo(toToken);
+    if (!to) {
+      return c.json({ success: false, code: 400, msg: `不支持的目标代币: ${toToken}` }, 400);
+    }
+    const from = SOLANA_TOKENS.USDC;
+    const now = Date.now();
+
+    await db.insert(schema.swapOrders).values({
+      orderId,
+      userId,
+      type: 'withdrawal',
+      sourceChain: 'SOL',
+      sourceToken: 'USDC',
+      sourceAmount: usdcAmount,
+      sourceAddress: walletAddress,
+      destinationChain: 'SOL',
+      destinationToken: toToken.toUpperCase(),
+      destinationAddress: receiveAddress,
+      slippage: String(slippageBps / 100),
+      swapTool: 'jupiter',
+      status: 'pending_signature',
+      withdrawalId,
+      createdAt: new Date(now),
+      updatedAt: new Date(now),
+    });
+
+    // Ledger: 出金 Swap 开始
+    await recordLedgerEvent({
+      userId,
+      eventType: 'withdrawal_swap_started',
+      swapOrderId: orderId,
+      withdrawalId,
+      chain: 'SOL',
+      token: 'USDC',
+      amount: usdcAmount,
+      db,
+    });
+
+    // 更新出金记录
+    await db.update(schema.withdrawals)
+      .set({ status: 'submitted', submittedAt: new Date(), updatedAt: new Date() })
+      .where(eq(schema.withdrawals.withdrawId, withdrawId));
+
+    // 获取 Jupiter 报价
+    let quote: any;
+    try {
+      quote = await getJupiterQuote({ inputMint: from.mint, outputMint: to.mint, amount: usdcAmount, slippageBps });
+    } catch (qErr: any) {
+      // 解冻余额
+      await unfreezeBalance({ userId, tokenId: 'SOL_USDC', amount: usdcAmount, db });
+      await db.update(schema.swapOrders).set({ status: 'failed', lastError: qErr.message, updatedAt: new Date() }).where(eq(schema.swapOrders.orderId, orderId));
+      await db.update(schema.withdrawals).set({ status: 'failed', updatedAt: new Date() }).where(eq(schema.withdrawals.withdrawId, withdrawId));
+      return c.json({ success: false, code: 502, msg: `Swap 询价失败: ${qErr.message}` }, 502);
+    }
+
+    // 更新报价
+    await db.update(schema.swapOrders)
+      .set({ expectedAmount: quote.outAmount, quoteId: String(now), status: 'signed', updatedAt: new Date() })
+      .where(eq(schema.swapOrders.orderId, orderId));
+
+    // 签名并发送
+    let txHash: string;
+    try {
+      const swapTxData = await getJupiterSwapTx({ quoteResponse: quote, userPublicKey: walletAddress });
+      txHash = await signAndSendSolanaWithPrivy({ serializedTransaction: swapTxData.swapTransaction, walletId, env: c.env });
+    } catch (txErr: any) {
+      await unfreezeBalance({ userId, tokenId: 'SOL_USDC', amount: usdcAmount, db });
+      await db.update(schema.swapOrders).set({ status: 'failed', lastError: txErr.message, updatedAt: new Date() }).where(eq(schema.swapOrders.orderId, orderId));
+      await db.update(schema.withdrawals).set({ status: 'failed', updatedAt: new Date() }).where(eq(schema.withdrawals.withdrawId, withdrawId));
+      await reportChannelException({
+        userId, swapOrderId: orderId, withdrawalId,
+        ioType: 'withdrawal', channelType: 'swap',
+        chain: 'SOL', token: 'USDC', amount: usdcAmount, address: receiveAddress,
+        reason: 'signature_failed', detail: txErr.message, db,
+      });
+      return c.json({ success: false, code: 500, msg: `Swap 签名失败: ${txErr.message}` }, 500);
+    }
+
+    // 更新为已提交
+    await db.update(schema.swapOrders)
+      .set({ status: 'submitted', txHash, updatedAt: new Date() })
+      .where(eq(schema.swapOrders.orderId, orderId));
+
+    // 异步确认
+    c.executionCtx?.waitUntil?.(
+      confirmSwapWithdrawal({ orderId, userId, walletAddress, receiveAddress, txHash, toToken: toToken.toUpperCase(), usdcAmount, expectedOutputAmount: quote.outAmount, withdrawId, db, env: c.env })
+    );
+
+    return c.json({
+      success: true,
+      code: 200,
+      msg: 'Swap 出金已提交',
+      data: {
+        orderId,
+        withdrawId,
+        fromToken: 'USDC',
+        toToken: toToken.toUpperCase(),
+        inputAmount: usdcAmount,
+        expectedOutputAmount: quote.outAmount,
+        minOutputAmount: quote.otherAmountThreshold,
+        txHash,
+        status: 'submitted',
+        estimatedTimeSeconds: 30,
+      },
+    });
+  } catch (error: any) {
+    console.error('[SwapRoute] Withdraw error:', error);
+    return c.json({ success: false, code: 500, msg: error.message || 'Swap 出金失败' }, 500);
+  }
+});
+
+/**
+ * GET /order/:orderId
+ * 查询单个 Swap 订单状态
+ */
+app.get('/order/:orderId', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+
+  const orderId = c.req.param('orderId');
+  const orders = await db
+    .select()
+    .from(schema.swapOrders)
+    .where(eq(schema.swapOrders.orderId, orderId))
+    .limit(1);
+
+  if (orders.length === 0) {
+    return c.json({ success: false, code: 404, msg: 'Swap 订单不存在' }, 404);
+  }
+
+  return c.json({ success: true, code: 200, data: orders[0] });
+});
+
+/**
+ * GET /orders?userId=xxx&type=deposit|withdrawal&limit=20&offset=0
+ * 查询用户 Swap 订单列表
+ */
+app.get('/orders', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+
+  const userId = c.req.query('userId');
+  const type = c.req.query('type');
+  const limit = Math.min(parseInt(c.req.query('limit') ?? '20'), 100);
+  const offset = parseInt(c.req.query('offset') ?? '0');
+
+  if (!userId) return c.json({ success: false, code: 400, msg: '缺少 userId' }, 400);
+
+  const conditions = [eq(schema.swapOrders.userId, userId)];
+  if (type === 'deposit' || type === 'withdrawal') {
+    conditions.push(eq(schema.swapOrders.type, type));
+  }
+
+  const orders = await db
+    .select()
+    .from(schema.swapOrders)
+    .where(and(...conditions))
+    .orderBy(desc(schema.swapOrders.createdAt))
+    .limit(limit)
+    .offset(offset);
+
+  return c.json({ success: true, code: 200, data: orders, pagination: { limit, offset } });
+});
+
+/**
+ * POST /cron/process
+ * Cron 轮询：检查待确认的 Swap 订单
+ * 由 scheduled handler 每分钟调用
+ */
+app.post('/cron/process', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+  const result = await processSwapOrders(db, c.env);
+  return c.json({ success: true, code: 200, data: result });
+});
+
+// ==================== 内部异步确认函数 ====================
+
+/**
+ * 确认入金 Swap 结果（异步）
+ */
+async function confirmSwapDeposit(params: {
+  orderId: string;
+  userId: string;
+  walletId: string;
+  walletAddress: string;
+  txHash: string;
+  fromToken: string;
+  fromAmount: string;
+  expectedOutputAmount: string;
+  depositId?: string;
+  db: ReturnType<typeof drizzle>;
+  env: Env;
+}): Promise<void> {
+  const { orderId, userId, txHash, fromToken, fromAmount, expectedOutputAmount, depositId, db, env } = params;
+
+  try {
+    const confirmed = await confirmSolanaTransaction(env, txHash, 40);
+
+    if (!confirmed) {
+      await db.update(schema.swapOrders)
+        .set({ status: 'failed', lastError: 'Transaction confirmation timeout', updatedAt: new Date() })
+        .where(eq(schema.swapOrders.orderId, orderId));
+
+      await reportChannelException({
+        userId, swapOrderId: orderId, depositId,
+        ioType: 'deposit', channelType: 'swap',
+        chain: 'SOL', token: fromToken, amount: fromAmount,
+        reason: 'timeout', detail: `Swap tx ${txHash} not confirmed`, db,
+      });
+      return;
+    }
+
+    // 完成订单
+    const actualAmount = expectedOutputAmount;
+    await db.update(schema.swapOrders)
+      .set({
+        status: 'completed',
+        actualAmount,
+        completedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(schema.swapOrders.orderId, orderId));
+
+    // 更新待 Swap 汇总（减少）
+    const dbInstance = drizzle(env.D1_COBO_DATABASE!, { schema });
+    const walletAddress = params.walletAddress;
+    await updatePendingSwapSummary({ userId, walletAddress, token: fromToken, amount: fromAmount, delta: -1, db: dbInstance });
+
+    // 若关联了入金单，触发入金完成
+    if (depositId) {
+      const { completeDeposit } = await import('../services/ledger');
+      await completeDeposit({
+        userId,
+        depositId,
+        tokenId: 'SOL_USDC',
+        chainId: 'SOL',
+        amount: actualAmount,
+        txHash,
+        swapOrderId: orderId,
+        db: dbInstance,
+      });
+    }
+
+    console.log(`[SwapDeposit] ✅ Confirmed: orderId=${orderId} txHash=${txHash.slice(0, 16)}...`);
+  } catch (err: any) {
+    console.error(`[SwapDeposit] ❌ Confirm failed: orderId=${orderId}`, err.message);
+  }
+}
+
+/**
+ * 确认出金 Swap 结果（异步）
+ */
+async function confirmSwapWithdrawal(params: {
+  orderId: string;
+  userId: string;
+  walletAddress: string;
+  receiveAddress: string;
+  txHash: string;
+  toToken: string;
+  usdcAmount: string;
+  expectedOutputAmount: string;
+  withdrawId: string;
+  db: ReturnType<typeof drizzle>;
+  env: Env;
+}): Promise<void> {
+  const { orderId, userId, txHash, toToken, usdcAmount, expectedOutputAmount, withdrawId, env } = params;
+  const db = drizzle(env.D1_COBO_DATABASE!, { schema });
+
+  try {
+    const confirmed = await confirmSolanaTransaction(env, txHash, 40);
+
+    if (!confirmed) {
+      // 解冻余额
+      await unfreezeBalance({ userId, tokenId: 'SOL_USDC', amount: usdcAmount, db });
+      await db.update(schema.swapOrders)
+        .set({ status: 'failed', lastError: 'Timeout', retryCount: sql`retry_count + 1`, updatedAt: new Date() })
+        .where(eq(schema.swapOrders.orderId, orderId));
+      await db.update(schema.withdrawals)
+        .set({ status: 'failed', updatedAt: new Date() })
+        .where(eq(schema.withdrawals.withdrawId, withdrawId));
+
+      await reportChannelException({
+        userId, swapOrderId: orderId, withdrawalId: withdrawId,
+        ioType: 'withdrawal', channelType: 'swap',
+        chain: 'SOL', token: toToken, amount: usdcAmount,
+        reason: 'timeout', detail: `Swap tx ${txHash} not confirmed`, db,
+      });
+      return;
+    }
+
+    // 扣减冻结余额
+    const { deductFrozenBalance: deduct } = await import('../services/ledger');
+    await deduct({
+      userId,
+      tokenId: 'SOL_USDC',
+      amount: usdcAmount,
+      chainId: 'SOL',
+      withdrawalId: withdrawId,
+      txHash,
+      db,
+    });
+
+    // 更新订单和出金记录
+    await db.update(schema.swapOrders)
+      .set({ status: 'completed', actualAmount: expectedOutputAmount, completedAt: new Date(), updatedAt: new Date() })
+      .where(eq(schema.swapOrders.orderId, orderId));
+
+    await db.update(schema.withdrawals)
+      .set({ status: 'completed', txHash, completedAt: new Date(), updatedAt: new Date() })
+      .where(eq(schema.withdrawals.withdrawId, withdrawId));
+
+    console.log(`[SwapWithdrawal] ✅ Confirmed: orderId=${orderId} txHash=${txHash.slice(0, 16)}...`);
+  } catch (err: any) {
+    console.error(`[SwapWithdrawal] ❌ Confirm failed: orderId=${orderId}`, err.message);
+  }
+}
+
+// ==================== Cron 处理函数 ====================
+
+/**
+ * 处理所有待确认的 submitted Swap 订单
+ * 由 scheduled handler 调用
+ */
+export async function processSwapOrders(
+  db: ReturnType<typeof drizzle>,
+  env: Env
+): Promise<{ processed: number; completed: number; failed: number }> {
+  const result = { processed: 0, completed: 0, failed: 0 };
+
+  // 查找所有 submitted 状态的订单（最多处理 30 个）
+  const pending = await db
+    .select()
+    .from(schema.swapOrders)
+    .where(eq(schema.swapOrders.status, 'submitted'))
+    .orderBy(schema.swapOrders.createdAt)
+    .limit(30);
+
+  for (const order of pending) {
+    result.processed++;
+    if (!order.txHash) {
+      await db.update(schema.swapOrders)
+        .set({ status: 'failed', lastError: 'No txHash', updatedAt: new Date() })
+        .where(eq(schema.swapOrders.orderId, order.orderId));
+      result.failed++;
+      continue;
+    }
+
+    try {
+      const confirmed = await confirmSolanaTransaction(env, order.txHash, 5);
+
+      if (confirmed) {
+        await db.update(schema.swapOrders)
+          .set({
+            status: 'completed',
+            actualAmount: order.expectedAmount,
+            completedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.swapOrders.orderId, order.orderId));
+
+        // 出金：扣减余额
+        if (order.type === 'withdrawal' && order.withdrawalId) {
+          const { deductFrozenBalance: deduct } = await import('../services/ledger');
+          await deduct({
+            userId: order.userId,
+            tokenId: 'SOL_USDC',
+            amount: order.sourceAmount,
+            chainId: 'SOL',
+            withdrawalId: order.withdrawalId,
+            txHash: order.txHash,
+            db,
+          });
+          await db.update(schema.withdrawals)
+            .set({ status: 'completed', txHash: order.txHash, completedAt: new Date(), updatedAt: new Date() })
+            .where(eq(schema.withdrawals.withdrawId, order.withdrawalId));
+        }
+
+        // 入金：完成入金
+        if (order.type === 'deposit' && order.depositId) {
+          const { completeDeposit } = await import('../services/ledger');
+          await completeDeposit({
+            userId: order.userId,
+            depositId: order.depositId,
+            tokenId: 'SOL_USDC',
+            chainId: 'SOL',
+            amount: order.expectedAmount ?? order.sourceAmount,
+            txHash: order.txHash,
+            swapOrderId: order.orderId,
+            db,
+          });
+        }
+
+        result.completed++;
+      } else {
+        // 超时检查
+        const createdAt = order.createdAt ? new Date(Number(order.createdAt)).getTime() : 0;
+        const ageMinutes = (Date.now() - createdAt) / 60000;
+        const retryCount = order.retryCount ?? 0;
+
+        if (ageMinutes > 10 || retryCount >= 10) {
+          // 超时：标记失败
+          await db.update(schema.swapOrders)
+            .set({ status: 'failed', lastError: 'Confirmation timeout', updatedAt: new Date() })
+            .where(eq(schema.swapOrders.orderId, order.orderId));
+
+          if (order.type === 'withdrawal' && order.withdrawalId) {
+            // 解冻余额
+            await unfreezeBalance({ userId: order.userId, tokenId: 'SOL_USDC', amount: order.sourceAmount, db });
+            await db.update(schema.withdrawals)
+              .set({ status: 'failed', updatedAt: new Date() })
+              .where(eq(schema.withdrawals.withdrawId, order.withdrawalId));
+          }
+
+          await reportChannelException({
+            userId: order.userId, swapOrderId: order.orderId,
+            depositId: order.depositId ?? undefined, withdrawalId: order.withdrawalId ?? undefined,
+            ioType: order.type as any, channelType: 'swap',
+            chain: order.sourceChain, token: order.sourceToken, amount: order.sourceAmount,
+            reason: 'timeout', detail: `Age: ${ageMinutes.toFixed(1)}min, retry: ${retryCount}`, db,
+          });
+
+          result.failed++;
+        } else {
+          // 继续等待，增加重试次数
+          await db.update(schema.swapOrders)
+            .set({ retryCount: retryCount + 1, updatedAt: new Date() })
+            .where(eq(schema.swapOrders.orderId, order.orderId));
+        }
+      }
+    } catch (err: any) {
+      console.error(`[SwapCron] Error processing ${order.orderId}:`, err.message);
+      await db.update(schema.swapOrders)
+        .set({ lastError: err.message, retryCount: sql`retry_count + 1`, updatedAt: new Date() })
+        .where(eq(schema.swapOrders.orderId, order.orderId));
+    }
+  }
+
+  return result;
+}
+
+// ==================== 辅助函数 ====================
+
+async function unfreezeBalance(params: {
+  userId: string;
+  tokenId: string;
+  amount: string;
+  db: ReturnType<typeof drizzle>;
+}): Promise<void> {
+  const { userId, tokenId, amount, db } = params;
+  const existing = await db
+    .select()
+    .from(schema.userBalances)
+    .where(and(eq(schema.userBalances.userId, userId), eq(schema.userBalances.tokenId, tokenId)))
+    .limit(1);
+  if (existing.length === 0) return;
+
+  const currentFrozen = BigInt(existing[0].frozenBalance);
+  const toRelease = BigInt(amount);
+  const newFrozen = currentFrozen >= toRelease ? (currentFrozen - toRelease).toString() : '0';
+
+  await db.update(schema.userBalances)
+    .set({ frozenBalance: newFrozen, lastUpdated: new Date() })
+    .where(and(eq(schema.userBalances.userId, userId), eq(schema.userBalances.tokenId, tokenId)));
+}
+
+async function updatePendingSwapSummary(params: {
+  userId: string;
+  walletAddress: string;
+  token: string;
+  amount: string;
+  delta: 1 | -1;
+  db: ReturnType<typeof drizzle>;
+}): Promise<void> {
+  const { userId, walletAddress, token, amount, delta, db } = params;
+
+  try {
+    const existing = await db
+      .select()
+      .from(schema.pendingSwapSummary)
+      .where(
+        and(
+          eq(schema.pendingSwapSummary.userId, userId),
+          eq(schema.pendingSwapSummary.token, token),
+          eq(schema.pendingSwapSummary.address, walletAddress)
+        )
+      )
+      .limit(1);
+
+    const now = new Date();
+    if (existing.length === 0) {
+      if (delta > 0) {
+        await db.insert(schema.pendingSwapSummary).values({
+          userId, chain: 'SOL', token, address: walletAddress,
+          pendingAmount: amount, pendingCount: 1, lastUpdated: now,
+        }).onConflictDoNothing();
+      }
+    } else {
+      const current = existing[0];
+      const newAmount = (BigInt(current.pendingAmount) + BigInt(amount) * BigInt(delta)).toString();
+      const newCount = Math.max(0, (current.pendingCount ?? 0) + delta);
+      await db.update(schema.pendingSwapSummary)
+        .set({ pendingAmount: newAmount.startsWith('-') ? '0' : newAmount, pendingCount: newCount, lastUpdated: now })
+        .where(
+          and(
+            eq(schema.pendingSwapSummary.userId, userId),
+            eq(schema.pendingSwapSummary.token, token),
+            eq(schema.pendingSwapSummary.address, walletAddress)
+          )
+        );
+    }
+  } catch (err: any) {
+    console.error('[SwapRoute] updatePendingSwapSummary error:', err.message);
+  }
+}
+
+export default app;

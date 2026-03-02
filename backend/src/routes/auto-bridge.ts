@@ -1000,6 +1000,28 @@ async function processPendingDeposit(
       expirationTtl: 86400 * 30, // 30 天
     });
     
+    // 📝 Ledger：入金 Bridge 已启动
+    if (privyUserId && env.D1_COBO_DATABASE) {
+      try {
+        const { drizzle } = await import('drizzle-orm/d1');
+        const coboSchema = await import('../database/privy-schema');
+        const ledger = await import('../services/ledger');
+        const db = drizzle(env.D1_COBO_DATABASE, { schema: coboSchema });
+        await ledger.recordLedgerEvent({
+          userId: privyUserId,
+          eventType: 'deposit_bridge_started',
+          bridgeOrderId: result.orderId || result.txHash || '',
+          chain,
+          token: token.toUpperCase(),
+          amount,
+          metadata: { solanaAddress, walletAddress },
+          db,
+        });
+      } catch (ledgerErr: any) {
+        console.warn('[AutoBridge] Ledger deposit_bridge_started failed:', ledgerErr.message);
+      }
+    }
+    
     console.log(`[AutoBridge] ✅ Bridge initiated: ${result.txHash}`);
     return {
       success: true,
@@ -2101,6 +2123,21 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
                 completedAt: now,
               });
               
+              // 📝 Ledger: 完成入金
+              if (order.userId && order.userId !== 'unknown') {
+                const ledger = await import('../services/ledger');
+                await ledger.completeDeposit({
+                  userId: order.userId,
+                  depositId,
+                  tokenId: 'SOL_USDC',
+                  chainId: 'SOL',
+                  amount: order.rawAmount || order.amount,
+                  txHash: order.bscToSolanaOrderId || '',
+                  bridgeOrderId: order.bscToSolanaOrderId || '',
+                  db,
+                }).catch((e: any) => console.warn('[AutoBridge:TRON] Ledger completeDeposit failed:', e.message));
+              }
+              
               console.log(`[AutoBridge:TRON] ✅ Saved TRON bridge deposit to D1: ${depositId}, amount=${order.amount}`);
             } catch (dbError: any) {
               console.error('[AutoBridge:TRON] ❌ Failed to save TRON bridge deposit to D1:', dbError.message);
@@ -2169,6 +2206,21 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               updatedAt: now,
               completedAt: now,
             });
+            
+            // 📝 Ledger: 完成入金
+            if (order.userId && order.userId !== 'unknown') {
+              const ledger = await import('../services/ledger');
+              await ledger.completeDeposit({
+                userId: order.userId,
+                depositId,
+                tokenId: 'SOL_USDC',
+                chainId: 'SOL',
+                amount: order.rawAmount || order.amount,
+                txHash: order.stage2TxHash || order.txHash || '',
+                bridgeOrderId: order.orderId || '',
+                db,
+              }).catch((e: any) => console.warn('[AutoBridge] Ledger completeDeposit failed:', e.message));
+            }
             
             console.log(`[AutoBridge] ✅ Saved bridge deposit to D1: ${depositId}, amount=${order.amount}`);
           } catch (dbError: any) {

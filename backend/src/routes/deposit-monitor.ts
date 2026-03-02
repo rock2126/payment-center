@@ -18,9 +18,11 @@
  */
 
 import { Hono } from 'hono';
-import { eq } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import type { Env } from '../index';
 import { LiFiSwapService } from '../services/lifiSwapService';
+import { recordLedgerEvent, completeDeposit, reportChannelException } from '../services/ledger';
+import { checkAndIncrementBridgeLimit } from '../services/riskControl';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -499,31 +501,66 @@ async function checkWalletDeposits(
           // ⚠️ D1 失败不影响余额更新，避免无限重复检测
         }
 
-        // 🔥 Solana 非 USDC 自动 swap 成 USDC
+        // 🔥 Solana 非 USDC 自动 swap 成 USDC（调用 swap-withdrawal 路由）
         if (chain === 'solana' && symbol !== 'USDC' && LiFiSwapService.needsSwap(symbol)) {
           try {
             console.log(`[DepositMonitor] 🔄 Solana ${symbol} deposit detected, triggering auto-swap to USDC...`);
             
-            // 获取 walletId (Privy Server Wallet ID) 用于签名
             const walletId = await getPrivyWalletIdByAddress(env, walletAddress);
             
             if (walletId) {
-              const swapService = new LiFiSwapService(env);
-              const swapResult = await swapService.swapToUsdc(
-                config.address, // token mint
-                diff.toString(), // amount in raw units
-                walletAddress,
-                walletId
-              );
+              // 查找关联的 depositId
+              let linkedDepositId: string | undefined;
+              if (env.D1_COBO_DATABASE) {
+                try {
+                  const { drizzle: drizzleImport } = await import('drizzle-orm/d1');
+                  const coboSch = await import('../database/privy-schema');
+                  const dbInner = drizzleImport(env.D1_COBO_DATABASE, { schema: coboSch });
+                  const found = await dbInner
+                    .select({ depositId: coboSch.deposits.depositId })
+                    .from(coboSch.deposits)
+                    .where(eq(coboSch.deposits.toAddress, walletAddress))
+                    .orderBy(coboSch.deposits.createdAt)
+                    .limit(1);
+                  if (found.length > 0) linkedDepositId = found[0].depositId;
+                } catch (_) {}
+              }
 
-              if (swapResult.success) {
-                console.log(`[DepositMonitor] ✅ Auto-swap successful:`, {
-                  from: `${swapResult.inputAmount} ${swapResult.inputToken}`,
-                  to: `${swapResult.outputAmount} USDC`,
-                  txHash: swapResult.txHash,
-                  });
-              } else {
-                console.error(`[DepositMonitor] ❌ Auto-swap failed:`, swapResult.error);
+              // 优先使用新的 swap-withdrawal service（带 Ledger + 风控）
+              try {
+                const { default: swapRoute } = await import('./swap-withdrawal');
+                const swapResp = await swapRoute.fetch(
+                  new Request('https://internal/deposit', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      userId: privyUserId,
+                      walletId,
+                      walletAddress,
+                      fromToken: symbol,
+                      fromAmount: diff.toString(),
+                      depositId: linkedDepositId,
+                      slippageBps: 50,
+                    }),
+                  }),
+                  env as any
+                );
+                const swapResult = await swapResp.json() as any;
+                if (swapResult.success) {
+                  console.log(`[DepositMonitor] ✅ Auto-swap via SwapRoute submitted: orderId=${swapResult.data?.orderId}`);
+                } else {
+                  throw new Error(swapResult.msg || 'SwapRoute failed');
+                }
+              } catch (swapRouteErr: any) {
+                // Fallback：使用旧的 LiFiSwapService
+                console.warn(`[DepositMonitor] ⚠️ SwapRoute failed, fallback to LiFiSwapService: ${swapRouteErr.message}`);
+                const swapService = new LiFiSwapService(env);
+                const swapResult = await swapService.swapToUsdc(config.address, diff.toString(), walletAddress, walletId);
+                if (swapResult.success) {
+                  console.log(`[DepositMonitor] ✅ Fallback auto-swap successful: txHash=${swapResult.txHash}`);
+                } else {
+                  console.error(`[DepositMonitor] ❌ Fallback auto-swap failed:`, swapResult.error);
+                }
               }
             } else {
               console.warn(`[DepositMonitor] ⚠️ Cannot auto-swap: walletId not found for ${walletAddress.slice(0, 10)}...`);
@@ -709,6 +746,167 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     });
 
     console.log(`[DepositMonitor] ✅ Saved deposit to D1: ${depositId}, amount=${deposit.amount} ${deposit.token}`);
+
+    // ==================== Ledger 集成 ====================
+    const isSolanaUsdc = chainId === 'SOL' && deposit.token === 'USDC';
+    const isSolanaNonUsdc = chainId === 'SOL' && deposit.token !== 'USDC';
+    const isNonSolana = chainId !== 'SOL';
+
+    // 1. 记录「检测到充值」Ledger 事件
+    await recordLedgerEvent({
+      userId: tradeAccountId,
+      eventType: 'deposit_detected',
+      depositId,
+      chain: chainId,
+      token: deposit.token,
+      amount: deposit.rawAmount,
+      txHash: deposit.txHash || undefined,
+      metadata: { address: deposit.address, isSolanaUsdc, isSolanaNonUsdc, isNonSolana },
+      db,
+    });
+
+    // 2. Solana USDC 直通：立即完成入金，更新余额 + 开放交易权限
+    if (isSolanaUsdc) {
+      try {
+        await completeDeposit({
+          userId: tradeAccountId,
+          depositId,
+          tokenId: 'SOL_USDC',
+          chainId: 'SOL',
+          amount: deposit.rawAmount,
+          txHash: deposit.txHash || undefined,
+          db,
+        });
+        // 同步更新 deposit 状态为 completed（已在 insert 时设置）
+      } catch (ledgerErr: any) {
+        console.error(`[DepositMonitor] Ledger completeDeposit failed for ${depositId}:`, ledgerErr.message);
+      }
+    }
+
+    // 3. Solana 非 USDC：记录待 Swap 汇总
+    if (isSolanaNonUsdc) {
+      try {
+        const existingSummary = await db
+          .select()
+          .from(coboSchema.pendingSwapSummary)
+          .where(
+            and(
+              eq(coboSchema.pendingSwapSummary.userId, tradeAccountId),
+              eq(coboSchema.pendingSwapSummary.token, deposit.token),
+              eq(coboSchema.pendingSwapSummary.address, deposit.address)
+            )
+          )
+          .limit(1);
+
+        const newPendingAmount = (BigInt(existingSummary[0]?.pendingAmount ?? '0') + BigInt(deposit.rawAmount)).toString();
+        const newCount = (existingSummary[0]?.pendingCount ?? 0) + 1;
+
+        if (existingSummary.length === 0) {
+          await db.insert(coboSchema.pendingSwapSummary).values({
+            userId: tradeAccountId,
+            chain: 'SOL',
+            token: deposit.token,
+            address: deposit.address,
+            pendingAmount: deposit.rawAmount,
+            pendingCount: 1,
+            lastDepositTxHash: deposit.txHash || null,
+            lastUpdated: now,
+          }).onConflictDoNothing();
+        } else {
+          await db.update(coboSchema.pendingSwapSummary)
+            .set({ pendingAmount: newPendingAmount, pendingCount: newCount, lastDepositTxHash: deposit.txHash || null, lastUpdated: now })
+            .where(
+              and(
+                eq(coboSchema.pendingSwapSummary.userId, tradeAccountId),
+                eq(coboSchema.pendingSwapSummary.token, deposit.token),
+                eq(coboSchema.pendingSwapSummary.address, deposit.address)
+              )
+            );
+        }
+        console.log(`[DepositMonitor] 📋 PendingSwap updated: user=${tradeAccountId.slice(0, 8)}... ${deposit.token}=${newPendingAmount}`);
+      } catch (summaryErr: any) {
+        console.error(`[DepositMonitor] PendingSwap update failed:`, summaryErr.message);
+      }
+    }
+
+    // 4. 非 Solana 链：风控检查 + 记录待 Bridge 汇总
+    if (isNonSolana) {
+      // 风控：检查 Bridge 日限额
+      try {
+        const riskCheck = await checkAndIncrementBridgeLimit({
+          userId: tradeAccountId,
+          amount: deposit.rawAmount,
+          db,
+        });
+        if (!riskCheck.allowed) {
+          console.warn(`[DepositMonitor] ⚠️ Bridge risk limit hit for ${tradeAccountId.slice(0, 8)}...: ${riskCheck.reason}`);
+          await reportChannelException({
+            userId: tradeAccountId,
+            depositId,
+            ioType: 'deposit',
+            channelType: 'bridge',
+            chain: chainId,
+            token: deposit.token,
+            amount: deposit.rawAmount,
+            address: deposit.address,
+            reason: 'other',
+            detail: `Risk limit: ${riskCheck.reason}`,
+            db,
+          });
+          // 即使风控拦截，仍记录汇总（后续人工处理）
+        }
+      } catch (riskErr: any) {
+        console.error(`[DepositMonitor] Risk check error:`, riskErr.message);
+      }
+
+      // 更新待 Bridge 汇总
+      try {
+        const existingBridgeSummary = await db
+          .select()
+          .from(coboSchema.pendingBridgeSummary)
+          .where(
+            and(
+              eq(coboSchema.pendingBridgeSummary.userId, tradeAccountId),
+              eq(coboSchema.pendingBridgeSummary.chain, chainId),
+              eq(coboSchema.pendingBridgeSummary.token, deposit.token),
+              eq(coboSchema.pendingBridgeSummary.address, deposit.address)
+            )
+          )
+          .limit(1);
+
+        const newPendingAmount = (BigInt(existingBridgeSummary[0]?.pendingAmount ?? '0') + BigInt(deposit.rawAmount)).toString();
+        const newCount = (existingBridgeSummary[0]?.pendingCount ?? 0) + 1;
+
+        if (existingBridgeSummary.length === 0) {
+          await db.insert(coboSchema.pendingBridgeSummary).values({
+            userId: tradeAccountId,
+            chain: chainId,
+            token: deposit.token,
+            address: deposit.address,
+            pendingAmount: deposit.rawAmount,
+            pendingCount: 1,
+            lastDepositTxHash: deposit.txHash || null,
+            lastUpdated: now,
+          }).onConflictDoNothing();
+        } else {
+          await db.update(coboSchema.pendingBridgeSummary)
+            .set({ pendingAmount: newPendingAmount, pendingCount: newCount, lastDepositTxHash: deposit.txHash || null, lastUpdated: now })
+            .where(
+              and(
+                eq(coboSchema.pendingBridgeSummary.userId, tradeAccountId),
+                eq(coboSchema.pendingBridgeSummary.chain, chainId),
+                eq(coboSchema.pendingBridgeSummary.token, deposit.token),
+                eq(coboSchema.pendingBridgeSummary.address, deposit.address)
+              )
+            );
+        }
+        console.log(`[DepositMonitor] 📋 PendingBridge updated: user=${tradeAccountId.slice(0, 8)}... ${chainId}/${deposit.token}=${newPendingAmount}`);
+      } catch (summaryErr: any) {
+        console.error(`[DepositMonitor] PendingBridge update failed:`, summaryErr.message);
+      }
+    }
+    // ==================== Ledger 集成结束 ====================
+
   } catch (error: any) {
     console.error('[DepositMonitor] ❌ Failed to save deposit to D1:', {
       error: error.message,

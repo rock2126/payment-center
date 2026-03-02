@@ -34,6 +34,9 @@ import depositMonitorRoutes from './routes/deposit-monitor';
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
+import swapWithdrawalRoutes, { processSwapOrders } from './routes/swap-withdrawal';
+import * as coboDatabaseSchema from './database/privy-schema';
+import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import kmsRoutes from './routes/kms-routes';
 
 export interface Env {
@@ -187,6 +190,7 @@ app.route('/api/server-wallet-bridge', serverWalletBridgeRoutes); // Server Wall
 app.route('/api/auto-bridge', autoBridgeRoutes); // Auto bridge service (cron triggered)
 app.route('/api/v1', createCoboRoutes()); // Cobo WaaS 2.0 charging/withdrawal system
 app.route('/api/kms', kmsRoutes); // AWS KMS signing (multi-signer support)
+app.route('/api/swap', swapWithdrawalRoutes); // Swap deposit/withdrawal (Solana non-USDC ↔ USDC)
 
 // WebSocket routes
 app.route('/ws', createWebSocketRoutes());
@@ -291,6 +295,15 @@ export default {
 					console.log(`✅ Bridge orders: checked ${orderResult.checked}, completed ${orderResult.completed}, pending ${orderResult.stillPending}, failed ${orderResult.failed}`);
 				} catch (error) {
 					console.error("❌ Bridge order check failed:", error);
+				}
+
+				// 🔥 Swap 订单状态跟踪
+				console.log("🔄 Processing pending swap orders...");
+				try {
+					const swapResult = await processSwapOrders(drizzleD1(env.D1_COBO_DATABASE!, { schema: coboDatabaseSchema }), env);
+					console.log(`✅ Swap orders: processed ${swapResult.processed}, completed ${swapResult.completed}, failed ${swapResult.failed}`);
+				} catch (error) {
+					console.error("❌ Swap order processing failed:", error);
 				}
 					break;
 				

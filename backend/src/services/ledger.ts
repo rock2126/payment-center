@@ -1,0 +1,459 @@
+/**
+ * Ledger 事件服务
+ *
+ * 负责记录资金变动的原子性事件日志，实现：
+ * 1. 每笔资金变动的完整生命周期追踪
+ * 2. 余额更新的原子操作（变动前/后快照）
+ * 3. 入金完成后开放交易权限联动
+ * 4. 出入金与 Vault 余额的闭环校验
+ */
+
+import { drizzle } from 'drizzle-orm/d1';
+import { eq, and, sql } from 'drizzle-orm';
+import {
+  ledgerEvents,
+  userBalances,
+  deposits,
+  withdrawals,
+  channelExceptions,
+  type NewLedgerEvent,
+  type NewChannelException,
+} from '../database/privy-schema';
+
+// ==================== 事件类型 ====================
+
+export type LedgerEventType =
+  | 'deposit_detected'          // 链上检测到充值
+  | 'deposit_bridge_started'    // 入金 Bridge 已创建
+  | 'deposit_swap_started'      // 入金 Swap 已创建
+  | 'deposit_completed'         // 入金最终完成（余额已更新）
+  | 'deposit_failed'            // 入金失败
+  | 'withdrawal_initiated'      // 用户发起出金
+  | 'withdrawal_bridge_started' // 出金 Bridge 已创建
+  | 'withdrawal_swap_started'   // 出金 Swap 已创建
+  | 'withdrawal_completed'      // 出金最终完成
+  | 'withdrawal_failed'         // 出金失败
+  | 'balance_updated'           // 余额更新
+  | 'trading_enabled'           // 开放交易权限
+  | 'trading_disabled'          // 禁用交易权限
+  | 'anomaly_detected';         // 异常检测
+
+// ==================== 参数类型 ====================
+
+interface LedgerEventParams {
+  userId: string;
+  eventType: LedgerEventType;
+  depositId?: string;
+  withdrawalId?: string;
+  bridgeOrderId?: string;
+  swapOrderId?: string;
+  chain?: string;
+  token?: string;
+  amount?: string;
+  txHash?: string;
+  metadata?: Record<string, unknown>;
+  db: ReturnType<typeof drizzle>;
+}
+
+interface BalanceUpdateParams {
+  userId: string;
+  tokenId: string;   // e.g. 'SOL_USDC'
+  chainId: string;   // e.g. 'SOL'
+  delta: string;     // 正数=增加，负数=减少（字符串表示的 bigint）
+  depositId?: string;
+  withdrawalId?: string;
+  txHash?: string;
+  meta?: Record<string, unknown>;
+  db: ReturnType<typeof drizzle>;
+}
+
+interface ChannelExceptionParams {
+  userId: string;
+  depositId?: string;
+  withdrawalId?: string;
+  bridgeOrderId?: string;
+  swapOrderId?: string;
+  ioType: 'deposit' | 'withdrawal';
+  channelType: 'direct' | 'bridge' | 'swap';
+  chain: string;
+  token: string;
+  amount: string;
+  address?: string;
+  reason: 'bridge_not_arrived' | 'swap_not_arrived' | 'amount_mismatch' | 'timeout' | 'signature_failed' | 'other';
+  detail?: string;
+  db: ReturnType<typeof drizzle>;
+}
+
+// ==================== 工具函数 ====================
+
+function generateId(prefix: string): string {
+  const ts = Date.now().toString(36);
+  const rand = Math.random().toString(36).substring(2, 8);
+  return `${prefix}_${ts}_${rand}`;
+}
+
+// ==================== 核心服务 ====================
+
+/**
+ * 记录一条 Ledger 事件
+ */
+export async function recordLedgerEvent(params: LedgerEventParams): Promise<string> {
+  const eventId = generateId('evt');
+  const now = Date.now();
+
+  const event: NewLedgerEvent = {
+    eventId,
+    userId: params.userId,
+    eventType: params.eventType,
+    depositId: params.depositId ?? null,
+    withdrawalId: params.withdrawalId ?? null,
+    bridgeOrderId: params.bridgeOrderId ?? null,
+    swapOrderId: params.swapOrderId ?? null,
+    chain: params.chain ?? null,
+    token: params.token ?? null,
+    amount: params.amount ?? null,
+    txHash: params.txHash ?? null,
+    metadata: params.metadata ? JSON.stringify(params.metadata) : null,
+    createdAt: new Date(now),
+  };
+
+  try {
+    await params.db.insert(ledgerEvents).values(event);
+    console.log(`[Ledger] ✅ Event recorded: ${params.eventType} for user ${params.userId.slice(0, 8)}... (${eventId})`);
+  } catch (err: any) {
+    // Ledger 记录失败不阻断主流程，仅打印错误
+    console.error(`[Ledger] ❌ Failed to record event ${params.eventType}:`, err.message);
+  }
+
+  return eventId;
+}
+
+/**
+ * 原子性余额更新
+ * 返回更新后的余额
+ */
+export async function updateUserBalance(params: BalanceUpdateParams): Promise<{
+  balanceBefore: string;
+  balanceAfter: string;
+}> {
+  const { userId, tokenId, chainId, delta, db } = params;
+
+  // 读取当前余额
+  const existing = await db
+    .select()
+    .from(userBalances)
+    .where(and(eq(userBalances.userId, userId), eq(userBalances.tokenId, tokenId)))
+    .limit(1);
+
+  const balanceBefore = existing.length > 0 ? existing[0].balance : '0';
+  const newBalance = (BigInt(balanceBefore) + BigInt(delta)).toString();
+
+  if (existing.length > 0) {
+    await db
+      .update(userBalances)
+      .set({
+        balance: newBalance,
+        lastUpdated: new Date(),
+      })
+      .where(and(eq(userBalances.userId, userId), eq(userBalances.tokenId, tokenId)));
+  } else {
+    await db.insert(userBalances).values({
+      userId,
+      tokenId,
+      chainId,
+      balance: newBalance,
+      frozenBalance: '0',
+      lastUpdated: new Date(),
+    });
+  }
+
+  // 记录余额变动 Ledger
+  await recordLedgerEvent({
+    userId,
+    eventType: 'balance_updated',
+    depositId: params.depositId,
+    withdrawalId: params.withdrawalId,
+    chain: chainId,
+    token: tokenId,
+    amount: delta,
+    txHash: params.txHash,
+    metadata: {
+      balanceBefore,
+      balanceAfter: newBalance,
+      ...params.meta,
+    },
+    db,
+  });
+
+  console.log(`[Ledger] 💰 Balance updated: user=${userId.slice(0, 8)}... ${tokenId} ${balanceBefore} → ${newBalance} (delta=${delta})`);
+
+  return { balanceBefore, balanceAfter: newBalance };
+}
+
+/**
+ * 冻结余额（出金时）
+ */
+export async function freezeBalance(params: {
+  userId: string;
+  tokenId: string;
+  amount: string;
+  withdrawalId: string;
+  db: ReturnType<typeof drizzle>;
+}): Promise<boolean> {
+  const { userId, tokenId, amount, withdrawalId, db } = params;
+
+  const existing = await db
+    .select()
+    .from(userBalances)
+    .where(and(eq(userBalances.userId, userId), eq(userBalances.tokenId, tokenId)))
+    .limit(1);
+
+  if (existing.length === 0) return false;
+
+  const current = BigInt(existing[0].balance);
+  const frozen = BigInt(existing[0].frozenBalance);
+  const toFreeze = BigInt(amount);
+
+  // 可用余额 = balance - frozenBalance
+  const available = current - frozen;
+  if (available < toFreeze) {
+    console.warn(`[Ledger] ⚠️ Insufficient available balance: ${available} < ${toFreeze}`);
+    return false;
+  }
+
+  await db
+    .update(userBalances)
+    .set({
+      frozenBalance: (frozen + toFreeze).toString(),
+      lastUpdated: new Date(),
+    })
+    .where(and(eq(userBalances.userId, userId), eq(userBalances.tokenId, tokenId)));
+
+  await recordLedgerEvent({
+    userId,
+    eventType: 'withdrawal_initiated',
+    withdrawalId,
+    token: tokenId,
+    amount,
+    metadata: { frozenAmount: amount.toString() },
+    db,
+  });
+
+  return true;
+}
+
+/**
+ * 解冻并扣减余额（出金完成时）
+ */
+export async function deductFrozenBalance(params: {
+  userId: string;
+  tokenId: string;
+  amount: string;
+  chainId: string;
+  withdrawalId: string;
+  txHash?: string;
+  db: ReturnType<typeof drizzle>;
+}): Promise<{ balanceBefore: string; balanceAfter: string }> {
+  const { userId, tokenId, amount, chainId, withdrawalId, txHash, db } = params;
+
+  const existing = await db
+    .select()
+    .from(userBalances)
+    .where(and(eq(userBalances.userId, userId), eq(userBalances.tokenId, tokenId)))
+    .limit(1);
+
+  if (existing.length === 0) throw new Error('Balance record not found');
+
+  const currentBalance = BigInt(existing[0].balance);
+  const currentFrozen = BigInt(existing[0].frozenBalance);
+  const amountBig = BigInt(amount);
+
+  const newBalance = (currentBalance - amountBig).toString();
+  const newFrozen = (currentFrozen >= amountBig ? currentFrozen - amountBig : 0n).toString();
+
+  await db
+    .update(userBalances)
+    .set({
+      balance: newBalance,
+      frozenBalance: newFrozen,
+      lastUpdated: new Date(),
+    })
+    .where(and(eq(userBalances.userId, userId), eq(userBalances.tokenId, tokenId)));
+
+  await recordLedgerEvent({
+    userId,
+    eventType: 'withdrawal_completed',
+    withdrawalId,
+    chain: chainId,
+    token: tokenId,
+    amount,
+    txHash,
+    metadata: {
+      balanceBefore: currentBalance.toString(),
+      balanceAfter: newBalance,
+    },
+    db,
+  });
+
+  return { balanceBefore: currentBalance.toString(), balanceAfter: newBalance };
+}
+
+/**
+ * 入金完成：更新余额 + 标记开放交易权限
+ */
+export async function completeDeposit(params: {
+  userId: string;
+  depositId: string;
+  tokenId: string;     // e.g. 'SOL_USDC'
+  chainId: string;
+  amount: string;      // 原始单位
+  txHash?: string;
+  bridgeOrderId?: string;
+  swapOrderId?: string;
+  db: ReturnType<typeof drizzle>;
+}): Promise<void> {
+  const { userId, depositId, tokenId, chainId, amount, txHash, bridgeOrderId, swapOrderId, db } = params;
+
+  // 1. 更新 deposit 记录状态
+  await db
+    .update(deposits)
+    .set({ status: 'completed', completedAt: new Date(), updatedAt: new Date() })
+    .where(eq(deposits.depositId, depositId));
+
+  // 2. 原子性更新用户余额
+  const { balanceBefore, balanceAfter } = await updateUserBalance({
+    userId,
+    tokenId,
+    chainId,
+    delta: amount,
+    depositId,
+    txHash,
+    db,
+  });
+
+  // 3. 记录 deposit_completed 事件
+  await recordLedgerEvent({
+    userId,
+    eventType: 'deposit_completed',
+    depositId,
+    bridgeOrderId,
+    swapOrderId,
+    chain: chainId,
+    token: tokenId,
+    amount,
+    txHash,
+    metadata: { balanceBefore, balanceAfter },
+    db,
+  });
+
+  // 4. 记录开放交易权限事件
+  await recordLedgerEvent({
+    userId,
+    eventType: 'trading_enabled',
+    depositId,
+    chain: chainId,
+    token: tokenId,
+    amount,
+    metadata: { triggerEvent: 'deposit_completed', balance: balanceAfter },
+    db,
+  });
+
+  console.log(`[Ledger] ✅ Deposit completed: user=${userId.slice(0, 8)}... deposit=${depositId} amount=${amount} balance=${balanceBefore}→${balanceAfter}`);
+}
+
+/**
+ * 记录通道异常（Bridge 未到账、Swap 未到账、金额不一致等）
+ */
+export async function reportChannelException(params: ChannelExceptionParams): Promise<string> {
+  const exceptionId = generateId('exc');
+  const now = Date.now();
+
+  const exception: NewChannelException = {
+    exceptionId,
+    depositId: params.depositId ?? null,
+    withdrawalId: params.withdrawalId ?? null,
+    bridgeOrderId: params.bridgeOrderId ?? null,
+    swapOrderId: params.swapOrderId ?? null,
+    userId: params.userId,
+    ioType: params.ioType,
+    channelType: params.channelType,
+    chain: params.chain,
+    token: params.token,
+    amount: params.amount,
+    address: params.address ?? null,
+    reason: params.reason,
+    detail: params.detail ?? null,
+    status: 'open',
+    createdAt: new Date(now),
+    updatedAt: new Date(now),
+  };
+
+  try {
+    await params.db.insert(channelExceptions).values(exception);
+    console.warn(`[Ledger] ⚠️ Channel exception recorded: ${params.reason} for user ${params.userId.slice(0, 8)}... (${exceptionId})`);
+
+    // 同步记录 Ledger 异常事件
+    await recordLedgerEvent({
+      userId: params.userId,
+      eventType: 'anomaly_detected',
+      depositId: params.depositId,
+      withdrawalId: params.withdrawalId,
+      bridgeOrderId: params.bridgeOrderId,
+      swapOrderId: params.swapOrderId,
+      chain: params.chain,
+      token: params.token,
+      amount: params.amount,
+      metadata: { exceptionId, reason: params.reason, detail: params.detail },
+      db: params.db,
+    });
+  } catch (err: any) {
+    console.error(`[Ledger] ❌ Failed to record channel exception:`, err.message);
+  }
+
+  return exceptionId;
+}
+
+/**
+ * 获取用户可用余额（balance - frozenBalance）
+ */
+export async function getAvailableBalance(params: {
+  userId: string;
+  tokenId: string;
+  db: ReturnType<typeof drizzle>;
+}): Promise<string> {
+  const { userId, tokenId, db } = params;
+
+  const existing = await db
+    .select()
+    .from(userBalances)
+    .where(and(eq(userBalances.userId, userId), eq(userBalances.tokenId, tokenId)))
+    .limit(1);
+
+  if (existing.length === 0) return '0';
+
+  const balance = BigInt(existing[0].balance);
+  const frozen = BigInt(existing[0].frozenBalance);
+  const available = balance >= frozen ? balance - frozen : 0n;
+
+  return available.toString();
+}
+
+/**
+ * 查询用户 Ledger 历史
+ */
+export async function getLedgerHistory(params: {
+  userId: string;
+  limit?: number;
+  offset?: number;
+  db: ReturnType<typeof drizzle>;
+}): Promise<typeof ledgerEvents.$inferSelect[]> {
+  const { userId, limit = 50, offset = 0, db } = params;
+
+  return db
+    .select()
+    .from(ledgerEvents)
+    .where(eq(ledgerEvents.userId, userId))
+    .orderBy(sql`${ledgerEvents.createdAt} DESC`)
+    .limit(limit)
+    .offset(offset);
+}

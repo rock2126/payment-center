@@ -184,6 +184,171 @@ export const bridgeOrders = sqliteTable("bridge_orders", {
   index("idx_bridge_cobo_deposit").on(table.coboDepositId),
 ]);
 
+// 表9: Swap 订单明细表（Solana 链内 swap 或跨链 swap）
+export const swapOrders = sqliteTable("swap_orders", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  orderId: text("order_id").notNull().unique(),          // 内部 Swap 订单 ID
+  userId: text("user_id").notNull(),                     // 用户 ID
+  type: text("type").notNull(),                          // deposit | withdrawal
+  // 来源
+  sourceChain: text("source_chain").notNull(),           // Solana
+  sourceToken: text("source_token").notNull(),           // USDT / SOL / 其他
+  sourceAmount: text("source_amount").notNull(),         // 原始单位
+  sourceAddress: text("source_address"),                 // 发起地址
+  sourceTxHash: text("source_tx_hash"),                  // 发起链交易哈希
+  // 目标
+  destinationChain: text("destination_chain").notNull(), // Solana
+  destinationToken: text("destination_token").notNull(), // USDC
+  destinationAddress: text("destination_address").notNull(),
+  expectedAmount: text("expected_amount"),               // 预期到账
+  actualAmount: text("actual_amount"),                   // 实际到账
+  // 费用
+  protocolFee: text("protocol_fee"),                     // 协议费
+  gasFee: text("gas_fee"),                               // Gas 费
+  slippage: text("slippage"),                            // 滑点（百分比，如 "0.5"）
+  // 工具
+  swapTool: text("swap_tool"),                           // jupiter | lifi | raydium
+  quoteId: text("quote_id"),                             // 报价 ID
+  // 状态: pending_signature | signed | submitted | completed | failed
+  status: text("status").notNull().default("pending_signature"),
+  txHash: text("tx_hash"),                               // 执行交易哈希
+  retryCount: integer("retry_count").default(0),
+  lastError: text("last_error"),
+  // 关联出入金
+  depositId: text("deposit_id"),
+  withdrawalId: text("withdrawal_id"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  completedAt: integer("completed_at", { mode: "timestamp_ms" }),
+}, (table) => [
+  index("idx_swap_order_id").on(table.orderId),
+  index("idx_swap_user").on(table.userId),
+  index("idx_swap_type").on(table.type),
+  index("idx_swap_status").on(table.status),
+  index("idx_swap_created").on(table.createdAt),
+]);
+
+// 表10: Ledger 事件表（资金变动原子性日志）
+export const ledgerEvents = sqliteTable("ledger_events", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  eventId: text("event_id").notNull().unique(),          // 唯一事件 ID（UUID）
+  userId: text("user_id").notNull(),                     // 用户 ID
+  // 事件类型: deposit_detected | deposit_bridge_started | deposit_swap_started |
+  //           deposit_completed | withdrawal_initiated | withdrawal_bridge_started |
+  //           withdrawal_swap_started | withdrawal_completed | balance_updated |
+  //           trading_enabled | trading_disabled | anomaly_detected
+  eventType: text("event_type").notNull(),
+  // 关联对象
+  depositId: text("deposit_id"),
+  withdrawalId: text("withdrawal_id"),
+  bridgeOrderId: text("bridge_order_id"),
+  swapOrderId: text("swap_order_id"),
+  // 金额快照
+  chain: text("chain"),
+  token: text("token"),
+  amount: text("amount"),
+  balanceBefore: text("balance_before"),                 // 操作前余额
+  balanceAfter: text("balance_after"),                   // 操作后余额
+  // 元数据
+  txHash: text("tx_hash"),
+  metadata: text("metadata"),                            // JSON 额外信息
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  index("idx_ledger_event_id").on(table.eventId),
+  index("idx_ledger_user").on(table.userId),
+  index("idx_ledger_type").on(table.eventType),
+  index("idx_ledger_deposit").on(table.depositId),
+  index("idx_ledger_withdrawal").on(table.withdrawalId),
+  index("idx_ledger_created").on(table.createdAt),
+]);
+
+// 表11: 待 Bridge 汇总表（统计分配给用户的非 Solana 链待执行余额）
+export const pendingBridgeSummary = sqliteTable("pending_bridge_summary", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: text("user_id").notNull(),
+  chain: text("chain").notNull(),                        // ETH, TRON, BSC, ARB 等
+  token: text("token").notNull(),                        // USDT, USDC
+  address: text("address").notNull(),                    // 用户专属充值地址
+  pendingAmount: text("pending_amount").notNull().default("0"), // 待执行数量（原始单位）
+  pendingCount: integer("pending_count").default(0),     // 待处理笔数
+  lastDepositTxHash: text("last_deposit_tx_hash"),
+  lastUpdated: integer("last_updated", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  index("idx_pending_bridge_user").on(table.userId),
+  index("idx_pending_bridge_chain").on(table.chain),
+  index("idx_pending_bridge_addr").on(table.address),
+]);
+
+// 表12: 待 Swap 汇总表（统计分配给用户的 Solana 链非 USDC 待执行余额）
+export const pendingSwapSummary = sqliteTable("pending_swap_summary", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: text("user_id").notNull(),
+  chain: text("chain").notNull().default("SOL"),         // Solana
+  token: text("token").notNull(),                        // USDT, SOL 等
+  address: text("address").notNull(),                    // Solana 钱包地址
+  pendingAmount: text("pending_amount").notNull().default("0"),
+  pendingCount: integer("pending_count").default(0),
+  lastDepositTxHash: text("last_deposit_tx_hash"),
+  lastUpdated: integer("last_updated", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  index("idx_pending_swap_user").on(table.userId),
+  index("idx_pending_swap_addr").on(table.address),
+]);
+
+// 表13: 通道异常交易明细表
+export const channelExceptions = sqliteTable("channel_exceptions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  exceptionId: text("exception_id").notNull().unique(), // 异常记录 ID
+  depositId: text("deposit_id"),
+  withdrawalId: text("withdrawal_id"),
+  bridgeOrderId: text("bridge_order_id"),
+  swapOrderId: text("swap_order_id"),
+  userId: text("user_id").notNull(),
+  // deposit | withdrawal
+  ioType: text("io_type").notNull(),
+  // direct | bridge | swap
+  channelType: text("channel_type").notNull(),
+  chain: text("chain").notNull(),
+  token: text("token").notNull(),
+  amount: text("amount").notNull(),
+  address: text("address"),
+  // bridge_not_arrived | swap_not_arrived | amount_mismatch | timeout | signature_failed | other
+  reason: text("reason").notNull(),
+  detail: text("detail"),                               // 详细描述
+  // open | resolved | ignored
+  status: text("status").notNull().default("open"),
+  resolvedAt: integer("resolved_at", { mode: "timestamp_ms" }),
+  resolvedBy: text("resolved_by"),
+  resolveNote: text("resolve_note"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  index("idx_exception_id").on(table.exceptionId),
+  index("idx_exception_user").on(table.userId),
+  index("idx_exception_status").on(table.status),
+  index("idx_exception_type").on(table.ioType),
+  index("idx_exception_created").on(table.createdAt),
+]);
+
+// 表14: 风控限额表（用户每日 Bridge/Swap 使用量）
+export const riskLimits = sqliteTable("risk_limits", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  userId: text("user_id").notNull(),
+  dateKey: text("date_key").notNull(),                  // YYYY-MM-DD
+  bridgeCountToday: integer("bridge_count_today").default(0),
+  bridgeAmountToday: text("bridge_amount_today").default("0"), // USD，6位精度
+  swapCountToday: integer("swap_count_today").default(0),
+  swapAmountToday: text("swap_amount_today").default("0"),
+  withdrawCountToday: integer("withdraw_count_today").default(0),
+  withdrawAmountToday: text("withdraw_amount_today").default("0"),
+  isBlocked: integer("is_blocked", { mode: "boolean" }).default(false),
+  blockReason: text("block_reason"),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  index("idx_risk_user_date").on(table.userId, table.dateKey),
+  index("idx_risk_blocked").on(table.isBlocked),
+]);
+
 // ==================== Types ====================
 
 export type CoboWallet = typeof coboWallets.$inferSelect;
@@ -194,6 +359,12 @@ export type Deposit = typeof deposits.$inferSelect;
 export type Withdrawal = typeof withdrawals.$inferSelect;
 export type TransactionLog = typeof transactionLogs.$inferSelect;
 export type BridgeOrder = typeof bridgeOrders.$inferSelect;
+export type SwapOrder = typeof swapOrders.$inferSelect;
+export type LedgerEvent = typeof ledgerEvents.$inferSelect;
+export type PendingBridgeSummary = typeof pendingBridgeSummary.$inferSelect;
+export type PendingSwapSummary = typeof pendingSwapSummary.$inferSelect;
+export type ChannelException = typeof channelExceptions.$inferSelect;
+export type RiskLimit = typeof riskLimits.$inferSelect;
 
 export type NewCoboWallet = typeof coboWallets.$inferInsert;
 export type NewCoboAddress = typeof coboAddresses.$inferInsert;
@@ -203,3 +374,9 @@ export type NewDeposit = typeof deposits.$inferInsert;
 export type NewWithdrawal = typeof withdrawals.$inferInsert;
 export type NewTransactionLog = typeof transactionLogs.$inferInsert;
 export type NewBridgeOrder = typeof bridgeOrders.$inferInsert;
+export type NewSwapOrder = typeof swapOrders.$inferInsert;
+export type NewLedgerEvent = typeof ledgerEvents.$inferInsert;
+export type NewPendingBridgeSummary = typeof pendingBridgeSummary.$inferInsert;
+export type NewPendingSwapSummary = typeof pendingSwapSummary.$inferInsert;
+export type NewChannelException = typeof channelExceptions.$inferInsert;
+export type NewRiskLimit = typeof riskLimits.$inferInsert;

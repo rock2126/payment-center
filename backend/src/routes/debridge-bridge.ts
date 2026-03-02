@@ -37,6 +37,18 @@ import {
 } from '../services/debridgeService';
 import { CoboHttpClient } from '../services/cobo/http-client';
 import { TransactionService } from '../services/cobo/transaction.service';
+import {
+  recordLedgerEvent,
+  completeDeposit,
+  freezeBalance,
+  deductFrozenBalance,
+  reportChannelException,
+} from '../services/ledger';
+import {
+  checkAndIncrementBridgeLimit,
+  checkAndIncrementWithdrawLimit,
+  checkSlippage,
+} from '../services/riskControl';
 
 // KV 键前缀
 const KV_PREFIX = 'BRIDGE_ORDER';
@@ -248,6 +260,55 @@ app.post('/consolidate', async (c: Context) => {
       updatedAt: new Date(),
     }).onConflictDoNothing();
 
+    // 📝 Ledger：入金 Bridge 已启动
+    await recordLedgerEvent({
+      userId,
+      eventType: 'deposit_bridge_started',
+      bridgeOrderId: order.orderId,
+      chain: sourceChain,
+      token: sourceToken,
+      amount: sourceAmount,
+      metadata: { destinationChain: order.destinationChain, requiresTwoHop, coboDepositId },
+      db,
+    });
+
+    // 📝 更新待 Bridge 汇总（减少，因为 Bridge 已启动）
+    try {
+      const existingBridgeSummary = await db
+        .select()
+        .from(schema.pendingBridgeSummary)
+        .where(
+          and(
+            eq(schema.pendingBridgeSummary.userId, userId),
+            eq(schema.pendingBridgeSummary.chain, sourceChain),
+            eq(schema.pendingBridgeSummary.token, sourceToken),
+            eq(schema.pendingBridgeSummary.address, sourceAddress || '')
+          )
+        )
+        .limit(1);
+
+      if (existingBridgeSummary.length > 0) {
+        const cur = existingBridgeSummary[0]!;
+        const newAmount = (BigInt(cur.pendingAmount) - BigInt(sourceAmount));
+        await db.update(schema.pendingBridgeSummary)
+          .set({
+            pendingAmount: newAmount > 0n ? newAmount.toString() : '0',
+            pendingCount: Math.max(0, (cur.pendingCount ?? 1) - 1),
+            lastUpdated: new Date(),
+          })
+          .where(
+            and(
+              eq(schema.pendingBridgeSummary.userId, userId),
+              eq(schema.pendingBridgeSummary.chain, sourceChain),
+              eq(schema.pendingBridgeSummary.token, sourceToken),
+              eq(schema.pendingBridgeSummary.address, sourceAddress || '')
+            )
+          );
+      }
+    } catch (summaryErr: any) {
+      console.warn('[DeBridge] PendingBridgeSummary update failed:', summaryErr.message);
+    }
+
     // 添加到 KV 待处理列表
     const kv = c.env.KV;
     if (kv) {
@@ -342,6 +403,27 @@ app.post('/withdraw', async (c: Context) => {
       }, 400);
     }
 
+    // 🔒 风控检查
+    const debridgeOut = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const withdrawRisk = await checkAndIncrementWithdrawLimit({
+      userId,
+      amount,
+      destinationAddress,
+      db: debridgeOut,
+    });
+    if (!withdrawRisk.allowed) {
+      return c.json({ success: false, code: 429, msg: withdrawRisk.reason }, 429);
+    }
+    const bridgeRisk = await checkAndIncrementBridgeLimit({
+      userId,
+      amount,
+      destinationAddress,
+      db: debridgeOut,
+    });
+    if (!bridgeRisk.allowed) {
+      return c.json({ success: false, code: 429, msg: bridgeRisk.reason }, 429);
+    }
+
     // 创建出金桥接订单
     const { quote, order, requiresTwoHop } = await createWithdrawalBridgeOrder({
       userId,
@@ -367,6 +449,19 @@ app.post('/withdraw', async (c: Context) => {
       }, 400);
     }
 
+    // 检查可用余额 + 冻结
+    const dbForWithdraw = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const frozenOk = await freezeBalance({
+      userId,
+      tokenId: 'SOL_USDC',
+      amount,
+      withdrawalId: order.orderId,
+      db: dbForWithdraw,
+    });
+    if (!frozenOk) {
+      return c.json({ success: false, code: 400, msg: '可用余额不足，无法执行出金' }, 400);
+    }
+
     // 保存订单到数据库
     const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
     
@@ -390,6 +485,18 @@ app.post('/withdraw', async (c: Context) => {
       createdAt: new Date(),
       updatedAt: new Date(),
     }).onConflictDoNothing();
+
+    // 📝 Ledger：出金 Bridge 已启动
+    await recordLedgerEvent({
+      userId,
+      eventType: 'withdrawal_bridge_started',
+      bridgeOrderId: order.orderId,
+      chain: 'SOL',
+      token: 'USDC',
+      amount,
+      metadata: { destinationChain: order.destinationChain, destinationToken: order.destinationToken, requiresTwoHop },
+      db,
+    });
 
     // 添加到 KV 待处理列表
     const kv = c.env.KV;
@@ -1174,7 +1281,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
 
         fulfilled++;
 
-        // 如果是归集订单，更新用户余额
+        // 如果是归集订单，触发 Ledger completeDeposit
         if (localOrder.type === 'consolidation') {
           console.log(`[DeBridge Monitor] 📈 Updating user balance for consolidation`);
           
@@ -1182,24 +1289,47 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
           if (localOrder.isTwoHop && localOrder.currentHop === 1) {
             console.log(`[DeBridge Monitor] 🔄 Two-hop bridge: Starting second hop`);
             // TODO: 创建第二跳订单 (BSC → SOL)
-            // 这需要等待第一跳资金到账后再发起
           } else {
-            // 最终到账，更新用户 Solana USDC 余额
+            // 最终到账，通过 Ledger.completeDeposit 更新余额 + 发出事件
             try {
               if (localOrder.userId) {
-                await updateUserBalance(db, localOrder.userId, actualAmount);
-                console.log(`[DeBridge Monitor] ✅ User balance updated`);
+                await completeDeposit({
+                  userId: localOrder.userId,
+                  depositId: localOrder.coboDepositId || undefined,
+                  tokenId: 'SOL_USDC',
+                  chainId: 'SOL',
+                  amount: actualAmount,
+                  txHash: debridgeStatus.orderId,
+                  bridgeOrderId: orderId,
+                  db,
+                });
+                console.log(`[DeBridge Monitor] ✅ Ledger deposit completed`);
               }
             } catch (balanceError) {
-              console.error(`[DeBridge Monitor] ❌ Failed to update balance:`, balanceError);
+              console.error(`[DeBridge Monitor] ❌ Failed to complete deposit in ledger:`, balanceError);
             }
           }
         }
 
-        // 如果是出金订单，记录完成
+        // 如果是出金订单，扣减冻结余额 + Ledger 记录
         if (localOrder.type === 'withdrawal') {
-          console.log(`[DeBridge Monitor] 💸 Withdrawal completed: ${orderId}`);
-          // 可以发送通知给用户
+          console.log(`[DeBridge Monitor] 💸 Withdrawal bridge fulfilled: ${orderId}`);
+          try {
+            if (localOrder.userId) {
+              await deductFrozenBalance({
+                userId: localOrder.userId,
+                tokenId: 'SOL_USDC',
+                amount: localOrder.sourceAmount || actualAmount,
+                chainId: localOrder.destinationChain || 'unknown',
+                withdrawalId: orderId,
+                txHash: debridgeStatus.orderId,
+                db,
+              });
+              console.log(`[DeBridge Monitor] ✅ Ledger withdrawal completed`);
+            }
+          } catch (withdrawErr) {
+            console.error(`[DeBridge Monitor] ❌ Failed to deduct frozen balance:`, withdrawErr);
+          }
         }
 
       } else if (debridgeStatus.status === 'OrderCancelled') {
@@ -1216,7 +1346,35 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
         
         failed++;
 
-        // 如果是归集订单被取消，可能需要退款处理
+        // 记录通道异常
+        if (localOrder.userId) {
+          const ioType = localOrder.type === 'consolidation' ? 'deposit' : 'withdrawal';
+          await reportChannelException({
+            userId: localOrder.userId,
+            bridgeOrderId: orderId,
+            ioType,
+            channelType: 'bridge',
+            chain: localOrder.sourceChain || 'unknown',
+            token: localOrder.sourceToken || 'USDC',
+            amount: localOrder.sourceAmount || '0',
+            reason: 'bridge_cancelled',
+            db,
+          }).catch((e: any) => console.warn('[DeBridge Monitor] reportChannelException failed:', e.message));
+
+          // 出金订单取消 → 解冻余额
+          if (localOrder.type === 'withdrawal') {
+            await deductFrozenBalance({
+              userId: localOrder.userId,
+              tokenId: 'SOL_USDC',
+              amount: localOrder.sourceAmount || '0',
+              chainId: localOrder.destinationChain || 'unknown',
+              withdrawalId: orderId,
+              txHash: 'cancelled',
+              db,
+            }).catch((e: any) => console.warn('[DeBridge Monitor] deductFrozenBalance on cancel failed:', e.message));
+          }
+        }
+
         if (localOrder.type === 'consolidation') {
           console.warn(`[DeBridge Monitor] ⚠️ Consolidation cancelled, may need refund`);
         }
