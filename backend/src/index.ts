@@ -305,7 +305,7 @@ export default {
 				}
 
 				// 🔥 检查桥接订单状态
-				console.log("📊 Checking bridge order status...");
+				console.log("Checking bridge order status...");
 				try {
 					const orderResult = await checkBridgeOrderStatus(env);
 					console.log(`✅ Bridge orders: checked ${orderResult.checked}, completed ${orderResult.completed}, pending ${orderResult.stillPending}, failed ${orderResult.failed}`);
