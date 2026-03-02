@@ -106,7 +106,7 @@ function getAuthorizationContext(env: Env): AuthorizationContext {
 
 // 获取 RPC URL
 function getRpcUrl(chain: string, env: Env): string {
-  const ankrKey = env.ANKR_API_KEY || '61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
+  const ankrKey = env.ANKR_API_KEY;
   const rpcs: Record<string, string> = {
     ethereum: `https://rpc.ankr.com/eth/${ankrKey}`,
     bsc: `https://rpc.ankr.com/bsc/${ankrKey}`,
