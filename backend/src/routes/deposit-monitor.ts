@@ -1184,17 +1184,32 @@ app.get('/check/:chain/:address', async (c) => {
     // 从请求头获取用户 ID（可选）
     const userId = c.req.header('X-Privy-User-Id') || 'unknown';
 
+    // 🔥 KV 缓存：30 秒内同一 (chain, address) 不重复查询 Ankr，节省 RPC 调用次数
+    const cacheKey = `deposit:check-cache:${chain}:${address}`;
+    const cached = await env.KV?.get(cacheKey);
+    if (cached) {
+      console.log(`[DepositMonitor] Cache hit for ${chain}/${address}`);
+      return c.json(JSON.parse(cached));
+    }
+
     console.log(`[DepositMonitor] Checking ${chain}/${address}`);
     const deposits = await checkWalletDeposits(env, chain, address, userId);
     console.log(`[DepositMonitor] Found ${deposits.length} deposits`);
 
-    return c.json({
+    const responseBody = {
       success: true,
       chain,
       address,
       deposits,
       timestamp: new Date().toISOString(),
-    });
+    };
+
+    // 缓存 30 秒（只缓存无充值的响应；有充值时不缓存，让下次轮询能立即拿到最新状态）
+    if (deposits.length === 0) {
+      await env.KV?.put(cacheKey, JSON.stringify(responseBody), { expirationTtl: 30 });
+    }
+
+    return c.json(responseBody);
 
   } catch (error: any) {
     console.error(`[DepositMonitor] Check error for ${chain}/${address}:`, error);
