@@ -18,9 +18,101 @@ import {
   userBalances,
   deposits,
   withdrawals,
+  bridgeOrders,
+  swapOrders,
 } from '../database/privy-schema';
 
 const fundFlowRoutes = new Hono<{ Bindings: Env }>();
+
+// ----------------------------------------------------------------
+// Helpers: UI status & timeline for deposits
+// ----------------------------------------------------------------
+function computeDepositUiStatus(status: string): { uiStatus: string; uiStatusLabel: string } {
+  const map: Record<string, { uiStatus: string; uiStatusLabel: string }> = {
+    pending:    { uiStatus: 'pending',    uiStatusLabel: '待处理' },
+    confirming: { uiStatus: 'confirming', uiStatusLabel: '确认中' },
+    completed:  { uiStatus: 'completed',  uiStatusLabel: '到账成功' },
+    failed:     { uiStatus: 'failed',     uiStatusLabel: '存款失败' },
+  };
+  return map[status] ?? { uiStatus: status, uiStatusLabel: status };
+}
+
+function buildDepositTimeline(uiStatus: string) {
+  const steps = [
+    { step: 'initiated',  label: '发起存款' },
+    { step: 'confirming', label: '网络确认中' },
+    { step: 'completed',  label: '存款到账' },
+  ];
+  const order: Record<string, number> = { pending: 1, confirming: 2, completed: 3 };
+  const current = order[uiStatus] ?? 1;
+  if (uiStatus === 'failed') {
+    return [...steps.map(s => ({ ...s, completed: false, active: false })),
+            { step: 'failed', label: '存款失败', completed: false, active: true }];
+  }
+  return steps.map((s, i) => ({
+    ...s,
+    completed: i + 1 < current,
+    active: i + 1 === current,
+  }));
+}
+
+// ----------------------------------------------------------------
+// Helpers: UI status & timeline for withdrawals
+// ----------------------------------------------------------------
+type BridgeRow = { status: string } | null | undefined;
+type SwapRow   = { status: string } | null | undefined;
+
+function computeWithdrawUiStatus(
+  status: string,
+  bridge: BridgeRow,
+  swap: SwapRow,
+): { uiStatus: string; uiStatusLabel: string } {
+  if (status === 'failed')    return { uiStatus: 'failed',    uiStatusLabel: '取现失败' };
+  if (status === 'completed') return { uiStatus: 'completed', uiStatusLabel: '取现到账' };
+
+  if (swap && ['pending_signature', 'signed', 'submitted'].includes(swap.status)) {
+    return { uiStatus: 'swapping', uiStatusLabel: 'Swap中' };
+  }
+  if (bridge && bridge.status !== 'failed' && bridge.status !== 'fulfilled') {
+    return { uiStatus: 'bridging', uiStatusLabel: '跨链兑换中' };
+  }
+  if (status === 'submitted')  return { uiStatus: 'confirming', uiStatusLabel: '待网络确认' };
+  if (status === 'processing') return { uiStatus: 'processing', uiStatusLabel: '系统处理中' };
+  return { uiStatus: 'pending', uiStatusLabel: '发起取现' };
+}
+
+function buildWithdrawTimeline(uiStatus: string, hasBridgeStep: boolean) {
+  const base: { step: string; label: string; order: number }[] = [
+    { step: 'initiated',  label: '发起取现', order: 1 },
+    { step: 'processing', label: '系统处理', order: 2 },
+  ];
+  let nextOrder = 3;
+  if (hasBridgeStep) {
+    base.push({ step: 'bridging', label: '跨链兑换', order: nextOrder++ });
+  }
+  if (uiStatus === 'swapping') {
+    base.push({ step: 'swapping', label: 'Swap中', order: nextOrder++ });
+  }
+  base.push({ step: 'confirming', label: '网络确认中', order: nextOrder++ });
+  base.push({ step: 'completed',  label: '取现到账',   order: nextOrder });
+
+  const statusOrder: Record<string, number> = {
+    pending: 1, processing: 2, swapping: 3, bridging: 3,
+    confirming: nextOrder - 1, completed: nextOrder,
+  };
+  const current = statusOrder[uiStatus] ?? 1;
+
+  if (uiStatus === 'failed') {
+    return [...base.slice(0, -1).map(s => ({ step: s.step, label: s.label, completed: false, active: false })),
+            { step: 'failed', label: '取现失败', completed: false, active: true }];
+  }
+  return base.map(s => ({
+    step: s.step,
+    label: s.label,
+    completed: s.order < current,
+    active: s.order === current,
+  }));
+}
 
 // ----------------------------------------------------------------
 // GET /api/fund-flow/history
@@ -130,23 +222,39 @@ fundFlowRoutes.get('/summary', async (c) => {
 
 // ----------------------------------------------------------------
 // GET /api/fund-flow/deposit/:depositId
-// 入金订单详情
+// 入金订单详情（含 uiStatus / timeline / networkFee 说明）
 // ----------------------------------------------------------------
 fundFlowRoutes.get('/deposit/:depositId', async (c) => {
   const db = drizzle(c.env.D1_COBO_DATABASE!);
   const { depositId } = c.req.param();
 
   try {
-    const rows = await db
+    const [row] = await db
       .select()
       .from(deposits)
       .where(eq(deposits.depositId, depositId))
       .limit(1);
 
-    if (!rows.length) {
+    if (!row) {
       return c.json({ error: 'Deposit not found' }, 404);
     }
-    return c.json({ success: true, data: rows[0] });
+
+    const { uiStatus, uiStatusLabel } = computeDepositUiStatus(row.status);
+    const timeline = buildDepositTimeline(uiStatus);
+
+    return c.json({
+      success: true,
+      data: {
+        ...row,
+        type: 'deposit',
+        uiStatus,
+        uiStatusLabel,
+        timeline,
+        // 平台无法追踪用户链上 gas，返回 null
+        networkFee: null,
+        networkFeeToken: null,
+      },
+    });
   } catch (err: any) {
     return c.json({ error: err.message }, 500);
   }
@@ -154,23 +262,87 @@ fundFlowRoutes.get('/deposit/:depositId', async (c) => {
 
 // ----------------------------------------------------------------
 // GET /api/fund-flow/withdrawal/:withdrawId
-// 出金订单详情
+// 出金订单详情（含 uiStatus / timeline / bridge & swap 关联订单）
 // ----------------------------------------------------------------
 fundFlowRoutes.get('/withdrawal/:withdrawId', async (c) => {
   const db = drizzle(c.env.D1_COBO_DATABASE!);
   const { withdrawId } = c.req.param();
 
   try {
-    const rows = await db
+    // 1. Fetch withdrawal row
+    const [row] = await db
       .select()
       .from(withdrawals)
       .where(eq(withdrawals.withdrawId, withdrawId))
       .limit(1);
 
-    if (!rows.length) {
+    if (!row) {
       return c.json({ error: 'Withdrawal not found' }, 404);
     }
-    return c.json({ success: true, data: rows[0] });
+
+    // 2. Parallel: look up related bridge order and swap order
+    const [bridgeRows, swapRows] = await Promise.all([
+      db.select()
+        .from(bridgeOrders)
+        .where(eq(bridgeOrders.coboWithdrawalId, withdrawId))
+        .orderBy(sql`created_at DESC`)
+        .limit(1),
+      db.select()
+        .from(swapOrders)
+        .where(eq(swapOrders.withdrawalId, withdrawId))
+        .orderBy(sql`created_at DESC`)
+        .limit(1),
+    ]);
+
+    const bridge = bridgeRows[0] ?? null;
+    const swap   = swapRows[0]   ?? null;
+
+    // 3. Compute UI display status
+    const { uiStatus, uiStatusLabel } = computeWithdrawUiStatus(row.status, bridge, swap);
+
+    // 4. Build timeline (bridge step only when a bridge order exists)
+    const timeline = buildWithdrawTimeline(uiStatus, bridge !== null);
+
+    return c.json({
+      success: true,
+      data: {
+        ...row,
+        type: 'withdrawal',
+        uiStatus,
+        uiStatusLabel,
+        timeline,
+        // Gas fee alias (DB stores as `fee`, UI expects `networkFee`)
+        networkFee: row.fee ?? null,
+        networkFeeToken: row.chainId ?? null,
+        // Related orders (null when not applicable)
+        bridgeOrder: bridge
+          ? {
+              orderId: bridge.orderId,
+              status: bridge.status,
+              sourceChain: bridge.sourceChain,
+              sourceToken: bridge.sourceToken,
+              destinationChain: bridge.destinationChain,
+              destinationToken: bridge.destinationToken,
+              expectedAmount: bridge.expectedAmount,
+              actualAmount: bridge.actualAmount,
+              txHash: bridge.txHash,
+              fulfillTxHash: bridge.fulfillTxHash,
+            }
+          : null,
+        swapOrder: swap
+          ? {
+              orderId: swap.orderId,
+              status: swap.status,
+              sourceToken: swap.sourceToken,
+              destinationToken: swap.destinationToken,
+              expectedAmount: swap.expectedAmount,
+              actualAmount: swap.actualAmount,
+              txHash: swap.txHash,
+              swapTool: swap.swapTool,
+            }
+          : null,
+      },
+    });
   } catch (err: any) {
     return c.json({ error: err.message }, 500);
   }
