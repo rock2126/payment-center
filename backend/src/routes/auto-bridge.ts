@@ -224,25 +224,38 @@ async function autoSponsorTronWallet(
 }> {
   console.log(`[AutoSponsor:TRON] Starting auto-sponsor for wallet: ${address}`);
   
-  // 检查是否已经充值过（24小时内）
-  const sponsoredKey = `tron:sponsored:${address}:${tradeAccountId}`;
-  const alreadySponsored = await env.KV?.get(sponsoredKey);
-  if (alreadySponsored) {
-    console.log(`[AutoSponsor:TRON] Wallet already sponsored within 24h`);
-    return {
-      success: false,
-      message: 'Wallet already sponsored within 24 hours',
-    };
-  }
-  
   const faucetPrivateKey = env.TRON_OKX_FAUCET_PRIVATE_KEY;
-  const fundingAmount = env.TRON_INITIAL_FUNDING || '40'; // 从环境变量读取，默认40 TRX
+  const targetAmount = parseFloat(env.TRON_INITIAL_FUNDING || '40'); // 目标余额：40 TRX
   
   if (!faucetPrivateKey) {
     console.error(`[AutoSponsor:TRON] Faucet private key not configured`);
     return {
       success: false,
       message: 'TRON faucet not configured',
+    };
+  }
+
+  // 先检查当前余额，计算需要补多少
+  const currentBalanceSun = await getTronNativeBalance(address);
+  const targetSun = BigInt(Math.floor(targetAmount * 1_000_000));
+  
+  if (currentBalanceSun >= targetSun) {
+    console.log(`[AutoSponsor:TRON] Balance already sufficient: ${Number(currentBalanceSun) / 1e6} TRX >= ${targetAmount} TRX`);
+    return { success: true, amount: '0', message: 'Balance already sufficient' };
+  }
+  
+  // 计算补差值（顶到 targetAmount TRX）
+  const topUpSun = targetSun - currentBalanceSun;
+  const topUpTrx = (Number(topUpSun) / 1_000_000).toFixed(6);
+  
+  // 检查是否已经充值过（24小时内），仅在真正需要充值时检查
+  const sponsoredKey = `tron:sponsored:${address}:${tradeAccountId}`;
+  const alreadySponsored = await env.KV?.get(sponsoredKey);
+  if (alreadySponsored) {
+    console.log(`[AutoSponsor:TRON] Wallet already sponsored within 24h (current: ${Number(currentBalanceSun) / 1e6} TRX)`);
+    return {
+      success: false,
+      message: 'Wallet already sponsored within 24 hours',
     };
   }
   
@@ -262,9 +275,9 @@ async function autoSponsorTronWallet(
     const tronWeb = new TronWeb({ fullHost: ankrRpcUrl, privateKey });
     const faucetAddress = tronWeb.address.fromPrivateKey(privateKey);
     
-    console.log(`[AutoSponsor:TRON] Sending ${fundingAmount} TRX from faucet ${faucetAddress} to ${address}`);
+    console.log(`[AutoSponsor:TRON] Topping up ${topUpTrx} TRX (current: ${Number(currentBalanceSun)/1e6} TRX → target: ${targetAmount} TRX) from faucet ${faucetAddress} to ${address}`);
     
-    const amountSun = parseFloat(fundingAmount) * 1_000_000;
+    const amountSun = Number(topUpSun);
     const transaction = await tronWeb.transactionBuilder.sendTrx(address, amountSun, faucetAddress);
     const signedTx = await tronWeb.trx.sign(transaction, privateKey);
     const broadcast = await tronWeb.trx.sendRawTransaction(signedTx);
@@ -292,7 +305,9 @@ async function autoSponsorTronWallet(
         address,
         tradeAccountId,
         txHash,
-        amount: fundingAmount,
+        amount: topUpTrx,
+        targetAmount,
+        previousBalance: Number(currentBalanceSun) / 1e6,
         timestamp: new Date().toISOString(),
       }),
       { expirationTtl: 86400 * 30 } // 30天保留
@@ -301,8 +316,8 @@ async function autoSponsorTronWallet(
     return {
       success: true,
       txHash,
-      amount: fundingAmount,
-      message: `Sponsored ${fundingAmount} TRX`,
+      amount: topUpTrx,
+      message: `Topped up ${topUpTrx} TRX to reach ${targetAmount} TRX`,
     };
   } catch (error: any) {
     console.error(`[AutoSponsor:TRON] Error:`, error);
