@@ -68,6 +68,9 @@ SOLANA_RPC_URL = "https://rpc.ankr.com/solana/dbc061fd3f64df6eebb0bd7c521656aedf
 SOLANA_DEVNET_RPC_URL = "https://devnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3"
 SOLANA_CLUSTER = "mainnet-beta"
 
+# Ethereum - Ankr Premium RPC
+ETHEREUM_RPC_URL = "https://rpc.ankr.com/eth/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
+
 # BSC - Infura
 BSC_MAINNET_RPC_URL = "https://bsc-mainnet.infura.io/v3/402b910bd7e24d2a866ac48ab3741e75"
 BSC_TESTNET_RPC_URL = "https://bsc-testnet.infura.io/v3/402b910bd7e24d2a866ac48ab3741e75"

@@ -53,7 +53,7 @@ const getRpcUrl = (chain: string, env: Env) => {
   const rpcs: Record<string, string> = {
     tron: withAnkr('https://rpc.ankr.com/premium-http/tron'),
     ethereum: env.ETHEREUM_RPC_URL || withAnkr('https://rpc.ankr.com/eth'),
-    bsc: withAnkr('https://rpc.ankr.com/bsc'),
+    bsc: env.BSC_MAINNET_RPC_URL || withAnkr('https://rpc.ankr.com/bsc'),
     // 🔥 优先使用Helius（性能更好），fallback到Ankr
     solana: env.SOLANA_RPC_URL || 'https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3',
   };
