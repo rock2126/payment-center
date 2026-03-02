@@ -80,6 +80,8 @@ export interface Env {
 	ETHEREUM_RPC_URL?: string; // Ethereum RPC endpoint
 	ETHEREUM_INITIAL_FUNDING?: string; // Initial ETH amount for new wallets (default: 0.001 ETH)
 	BSC_MAINNET_RPC_URL?: string; // BSC Mainnet RPC endpoint
+	// Wallet balance monitor dedup toggle: set to 'false' to bypass dedup and always send Lark alerts
+	WALLET_MONITOR_DEDUP?: string;
 	// Solana Faucet (for new wallet funding)
 	SOLANA_FAUCET_PRIVATE_KEY?: string; // Set via: wrangler secret put SOLANA_FAUCET_PRIVATE_KEY
 	SOLANA_INITIAL_FUNDING?: string; // Initial SOL amount for new wallets (default: 0.01 SOL)

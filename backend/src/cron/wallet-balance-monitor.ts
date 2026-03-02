@@ -151,14 +151,16 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
 
   console.log(`[WalletMonitor] ${message}`);
 
-  if (!env.KV) {
-    // KV 不可用时直接发
+  // WALLET_MONITOR_DEDUP=false 时跳过所有去重直接发送
+  const dedupEnabled = env.WALLET_MONITOR_DEDUP !== 'false';
+
+  if (!env.KV || !dedupEnabled) {
     await sendLarkMessage(message);
     return;
   }
 
   if (hasAlert) {
-    // 告警：每条链单独去重，6 小时内不重复发
+    // 告警：每条链单独去重，30 分钟内不重复发
     const alertChains = results
       .filter((r) => r.below || r.error)
       .map((r) => r.chain);
