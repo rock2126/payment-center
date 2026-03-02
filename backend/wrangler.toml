@@ -71,9 +71,9 @@ SOLANA_CLUSTER = "mainnet-beta"
 # Ethereum - Ankr Premium RPC
 ETHEREUM_RPC_URL = "https://rpc.ankr.com/eth/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 
-# BSC - Infura
-BSC_MAINNET_RPC_URL = "https://bsc-mainnet.infura.io/v3/402b910bd7e24d2a866ac48ab3741e75"
-BSC_TESTNET_RPC_URL = "https://bsc-testnet.infura.io/v3/402b910bd7e24d2a866ac48ab3741e75"
+# BSC - Ankr Premium RPC
+BSC_MAINNET_RPC_URL = "https://rpc.ankr.com/bsc/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
+BSC_TESTNET_RPC_URL = "https://rpc.ankr.com/bsc_testnet_chapel/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 
 # Privy Configuration (for TRON wallet creation)
 PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
@@ -210,9 +210,9 @@ SOLANA_RPC_URL = "https://rpc.ankr.com/solana/dbc061fd3f64df6eebb0bd7c521656aedf
 SOLANA_DEVNET_RPC_URL = "https://rpc.ankr.com/solana_devnet/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 SOLANA_CLUSTER = "mainnet-beta"
 
-# BSC - Infura
-BSC_MAINNET_RPC_URL = "https://bsc-mainnet.infura.io/v3/402b910bd7e24d2a866ac48ab3741e75"
-BSC_TESTNET_RPC_URL = "https://bsc-testnet.infura.io/v3/402b910bd7e24d2a866ac48ab3741e75"
+# BSC - Ankr Premium RPC
+BSC_MAINNET_RPC_URL = "https://rpc.ankr.com/bsc/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
+BSC_TESTNET_RPC_URL = "https://rpc.ankr.com/bsc_testnet_chapel/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 
 [env.development.ai]
 binding = "AI"
@@ -253,9 +253,9 @@ SOLANA_RPC_URL = "https://rpc.ankr.com/solana/dbc061fd3f64df6eebb0bd7c521656aedf
 SOLANA_DEVNET_RPC_URL = "https://rpc.ankr.com/solana_devnet/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 SOLANA_CLUSTER = "mainnet-beta"
 
-# BSC - Infura
-BSC_MAINNET_RPC_URL = "https://bsc-mainnet.infura.io/v3/402b910bd7e24d2a866ac48ab3741e75"
-BSC_TESTNET_RPC_URL = "https://bsc-testnet.infura.io/v3/402b910bd7e24d2a866ac48ab3741e75"
+# BSC - Ankr Premium RPC
+BSC_MAINNET_RPC_URL = "https://rpc.ankr.com/bsc/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
+BSC_TESTNET_RPC_URL = "https://rpc.ankr.com/bsc_testnet_chapel/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 
 [env.production.ai]
 binding = "AI"
