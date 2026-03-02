@@ -131,88 +131,6 @@ app.post('/create', async (c) => {
     // Also store reverse lookup by address
     await c.env.KV?.put(`tron:wallet:by-address:${wallet.address}`, tradeAccountId);
 
-    // Fund the new wallet with initial TRX (for first transactions)
-    let fundingTxid: string | undefined;
-    let fundingAmount = 0;
-    
-    try {
-      // 检查用户今天的转账次数限制（每天最多1次）
-      const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD
-      const fundingKey = `tron:funding:${tradeAccountId}:${today}`;
-      const fundingCount = await c.env.KV?.get(fundingKey);
-      const currentCount = fundingCount ? parseInt(fundingCount) : 0;
-      
-      if (currentCount >= 1) {
-        console.log('[TRON Wallet] TradeAccount has reached daily funding limit:', currentCount);
-        // 继续创建钱包，但不资助
-        return c.json({
-          address: wallet.address,
-          walletId: wallet.id,
-          chainType: 'tron',
-          publicKey: wallet.public_key,
-          tradeAccountId,
-          ownerId: wallet.owner_id,
-          funding: {
-            message: 'Daily funding limit reached (1 time per day)',
-            limitReached: true
-          }
-        });
-      }
-      
-      let faucetPrivateKey = c.env.TRON_OKX_FAUCET_PRIVATE_KEY;
-      const initialTrxAmount = parseFloat(c.env.TRON_INITIAL_FUNDING || '40'); // Default 40 TRX
-      
-      // 兼容 0x 前缀
-      if (faucetPrivateKey?.startsWith('0x')) {
-        faucetPrivateKey = faucetPrivateKey.substring(2);
-      }
-      
-      // 日志输出 faucet private key
-      console.log('[TRON Wallet] Faucet private key configured:', !!faucetPrivateKey);
-      console.log('[TRON Wallet] Initial funding amount:', initialTrxAmount, 'TRX');
-      
-      if (faucetPrivateKey && initialTrxAmount > 0) {
-        console.log('[TRON Wallet] Funding new wallet with', initialTrxAmount, 'TRX...');
-        
-        const { TronWeb } = await import('tronweb');
-        
-        // 使用 Ankr Premium RPC
-        const ankrRpcUrl = `https://rpc.ankr.com/premium-http/tron/${c.env.ANKR_API_KEY}`;
-        const tronWeb = new TronWeb({
-          fullHost: ankrRpcUrl,
-          privateKey: faucetPrivateKey,
-        });
-        
-        // Convert TRX to SUN (1 TRX = 1,000,000 SUN)
-        const amountInSun = Number(tronWeb.toSun(initialTrxAmount));
-        
-        // Create and send transaction
-        const tx = await tronWeb.trx.sendTransaction(
-          wallet.address,
-          amountInSun
-        );
-        
-        if (tx.result) {
-          fundingTxid = tx.txid || tx.transaction?.txID;
-          fundingAmount = initialTrxAmount;
-          console.log('[TRON Wallet] ✅ Funded wallet successfully:', fundingTxid);
-          
-          // 更新转账次数计数器（24小时后自动过期）
-          await c.env.KV?.put(fundingKey, (currentCount + 1).toString(), {
-            expirationTtl: 86400 // 24 hours
-          });
-          console.log('[TRON Wallet] Updated funding count:', currentCount + 1, '/1 for today');
-        } else {
-          console.warn('[TRON Wallet] ⚠️ Funding transaction failed:', tx);
-        }
-      } else {
-        console.log('[TRON Wallet] Skipping funding: faucet not configured or amount is 0');
-      }
-    } catch (fundingError) {
-      // Don't fail wallet creation if funding fails
-      console.error('[TRON Wallet] ⚠️ Failed to fund wallet (non-critical):', fundingError);
-    }
-
     // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
     const eventKey = `server-wallet:created:tron:${Date.now()}`;
     await c.env.KV?.put(
@@ -224,9 +142,9 @@ app.post('/create', async (c) => {
         address: wallet.address,
         walletId: wallet.id,
         ownerId: wallet.owner_id,
-        privyUserId: userId,
+        privyUserId: privyUserId,
         mode: 'server-owned (Mode 2)',
-        funding: fundingTxid ? { txid: fundingTxid, amount: fundingAmount } : null,
+        funding: null,
         timestamp: new Date().toISOString(),
       }),
       { expirationTtl: 86400 * 90 } // 90天保留
@@ -239,13 +157,8 @@ app.post('/create', async (c) => {
       chainType: 'tron',
       publicKey: wallet.public_key,
       ownerId: wallet.owner_id,
-      funding: fundingTxid ? {
-        txid: fundingTxid,
-        amount: fundingAmount,
-        explorer: `https://tronscan.org/#/transaction/${fundingTxid}`,
-        message: `Initial ${fundingAmount} TRX funded for gas fees`
-      } : {
-        message: 'No initial funding (faucet not configured)'
+      funding: {
+        message: 'No initial funding — gas funded on-demand at bridge time'
       }
     });
 
