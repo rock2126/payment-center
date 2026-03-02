@@ -25,7 +25,7 @@ const DEBRIDGE_CHAIN_IDS: Record<string, number> = {
   ARBITRUM: 42161,
   BASE: 8453,
   SOLANA: 7565164,
-  TRON: 728126428, // TRON mainnet
+  TRON: 100000026, // TRON mainnet (deBridge chain ID)
 };
 
 // Token addresses for each chain

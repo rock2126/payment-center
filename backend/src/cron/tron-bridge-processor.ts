@@ -26,7 +26,7 @@ const DEBRIDGE_TOKENS: Record<string, Record<string, string>> = {
 
 const DEBRIDGE_CHAIN_IDS: Record<string, number | undefined> = {
   BSC: 56,
-  TRON: 195, // deBridge Tron chain ID
+  TRON: 100000026, // deBridge Tron chain ID (NOT 195, NOT 728126428)
 };
 
 /**
@@ -166,21 +166,29 @@ async function processTask(taskId: string, env: any, privyNode: any): Promise<bo
     const { destinationAddress, targetToken, amount, bscWalletId, bscWalletAddress } = taskData.step2;
 
     // Token 地址
-    const bscTokenAddress = targetToken === 'USDT' 
-      ? DEBRIDGE_TOKENS.BSC?.USDT 
-      : DEBRIDGE_TOKENS.BSC?.USDC;
-    
+    // 注意：TRON 只支持 USDT，没有可靠的 USDC
+    const bscTokenAddress = DEBRIDGE_TOKENS.BSC?.USDT; // 统一用 BSC USDT 中转
     const tronTokenAddress = DEBRIDGE_TOKENS.Tron?.USDT;
 
     if (!bscTokenAddress || !tronTokenAddress) {
       throw new Error('Token configuration error');
     }
 
+    // ⚠️ 重要：BSC USDT 有 18 位小数，但 amount 传入是 6 位小数（USDC 单位）
+    // 需要将 6位小数 amount 转换为 18位小数（乘以 10^12）
+    // 但由于 step1 桥接有手续费，实际到账 BSC 金额 < amount
+    // 这里保守处理：使用 95% 的预期到账量（已扣除约 5% 费用）作为 step2 金额
+    // deBridge 实际会用 BSC 钱包余额，所以传入一个略小于预期余额的值
+    const amountIn6Decimals = BigInt(amount);
+    const amountIn18Decimals = amountIn6Decimals * BigInt(1_000_000_000_000); // 6→18 decimals
+    // 取 95% 以防止因 step1 手续费导致余额不足
+    const step2Amount = ((amountIn18Decimals * BigInt(95)) / BigInt(100)).toString();
+
     // 调用 deBridge API - BSC → Tron
     const step2TxUrl = new URL(`${DEBRIDGE_API_BASE_URL}/dln/order/create-tx`);
     step2TxUrl.searchParams.append('srcChainId', String(DEBRIDGE_CHAIN_IDS.BSC!));
     step2TxUrl.searchParams.append('srcChainTokenIn', bscTokenAddress);
-    step2TxUrl.searchParams.append('srcChainTokenInAmount', amount);
+    step2TxUrl.searchParams.append('srcChainTokenInAmount', step2Amount);
     step2TxUrl.searchParams.append('dstChainId', String(DEBRIDGE_CHAIN_IDS.TRON!));
     step2TxUrl.searchParams.append('dstChainTokenOut', tronTokenAddress);
     step2TxUrl.searchParams.append('dstChainTokenOutRecipient', destinationAddress);
