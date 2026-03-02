@@ -318,7 +318,7 @@ async function autoSponsorTronWallet(
 async function autoSponsorWallet(
   chain: string,
   address: string,
-  tradeAccountId: string,
+  tradeAccountId: string | undefined,
   env: Env
 ): Promise<{
   success: boolean;
@@ -1049,9 +1049,10 @@ async function executeBridge(
     amount: string;
     token: string;
     solanaAddress: string;
+    tradeAccountId?: string;
   }
 ): Promise<{ success: boolean; txHash?: string; orderId?: string; error?: string }> {
-  const { chain, walletId, walletAddress, amount, token, solanaAddress } = params;
+  const { chain, walletId, walletAddress, amount, token, solanaAddress, tradeAccountId } = params;
   const privyNode = getPrivyNodeClient(env);
   const authContext = getAuthorizationContext(env);
   
@@ -1856,6 +1857,7 @@ export async function processPendingBridges(env: Env): Promise<{
                   amount: balance.toString(),
                   token,
                   solanaAddress,
+                  tradeAccountId,
                 });
                 
                 if (result.success) {
