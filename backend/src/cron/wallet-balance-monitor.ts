@@ -165,7 +165,7 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
   }
 
   if (hasAlert) {
-    // 告警：每条链单独去重，30 分钟内不重复发
+    // 告警：每条链单独去重，6 小时内不重复发
     const alertChains = results
       .filter((r) => r.below || r.error)
       .map((r) => r.chain);
