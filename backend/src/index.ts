@@ -334,16 +334,16 @@ export default {
 				}
 				break;
 
-			case "*/10 * * * *": // Every 10 minutes - Faucet wallet balance monitoring
-				// 💰 Faucet 钱包余额监控
-				console.log("💰 Checking faucet wallet balances...");
-				try {
-					await checkFaucetWalletBalances(env);
-					console.log("✅ Faucet wallet balance check completed");
-				} catch (error) {
-					console.error("❌ Faucet wallet balance check failed:", error);
-				}
-				break;
+			// case "*/10 * * * *": // Every 10 minutes - Faucet wallet balance monitoring
+			// 	// 💰 Faucet 钱包余额监控
+			// 	console.log("💰 Checking faucet wallet balances...");
+			// 	try {
+			// 		await checkFaucetWalletBalances(env);
+			// 		console.log("✅ Faucet wallet balance check completed");
+			// 	} catch (error) {
+			// 		console.error("❌ Faucet wallet balance check failed:", error);
+			// 	}
+			// 	break;
 
 			case "0 2 * * 0": // log-cleanup - Clean logs every Sunday at 2am
 					console.log("🧹 Running log cleanup...");
