@@ -268,17 +268,51 @@ async function confirmSolanaTransaction(
 // ==================== 路由 ====================
 
 /**
- * POST /quote
- * Swap 询价（入金/出金均可）
+ * GET /quote
+ * LiFi Swap 询价（前端便捷调用，query params）
  *
- * body: { fromToken, toToken, amount, type: 'deposit'|'withdrawal' }
+ * ?fromToken=USDT&toToken=USDC&amount=1000000&fromAddress=<solana_addr>&slippageBps=50
+ */
+app.get('/quote', async (c) => {
+  try {
+    const fromToken   = c.req.query('fromToken');
+    const toToken     = c.req.query('toToken');
+    const amount      = c.req.query('amount');
+    const fromAddress = c.req.query('fromAddress');
+    const slippageBps = parseInt(c.req.query('slippageBps') ?? '50');
+
+    if (!fromToken || !toToken || !amount) {
+      return c.json({ success: false, code: 400, msg: '缺少必需参数: fromToken, toToken, amount' }, 400);
+    }
+
+    return c.json(await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps }));
+  } catch (error: any) {
+    console.error('[SwapRoute] GET /quote error:', error);
+    return c.json({ success: false, code: 500, msg: error.message || '询价失败' }, 500);
+  }
+});
+
+/**
+ * POST /quote
+ * LiFi Swap 询价（入金/出金均支持）
+ *
+ * body: { fromToken, toToken, amount, fromAddress?, slippageBps? }
+ *
+ * 返回字段：
+ *   expectedOutputAmount  — 预期到账数量（最小单位）
+ *   minOutputAmount       — 最低到账数量（滑点后）
+ *   priceImpactPct        — 价格影响百分比
+ *   tool                  — LiFi 选用的底层 DEX
+ *   estimatedGasUSD       — 估算手续费（美元）
+ *   lifiQuote             — LiFi 原始 quote（含 serializedTx，可透传给后端 /deposit 跳过二次 quote）
  */
 app.post('/quote', async (c) => {
   try {
-    const { fromToken, toToken, amount, slippageBps } = await c.req.json<{
+    const { fromToken, toToken, amount, fromAddress, slippageBps } = await c.req.json<{
       fromToken: string;
       toToken: string;
       amount: string;
+      fromAddress?: string;
       slippageBps?: number;
     }>();
 
@@ -286,47 +320,95 @@ app.post('/quote', async (c) => {
       return c.json({ success: false, code: 400, msg: '缺少必需参数: fromToken, toToken, amount' }, 400);
     }
 
-    const from = getTokenInfo(fromToken);
-    const to = getTokenInfo(toToken);
-    if (!from) return c.json({ success: false, code: 400, msg: `不支持的 fromToken: ${fromToken}` }, 400);
-    if (!to) return c.json({ success: false, code: 400, msg: `不支持的 toToken: ${toToken}` }, 400);
-
-    const bps = slippageBps ?? 50;
-    const quote = await getJupiterQuote({ inputMint: from.mint, outputMint: to.mint, amount, slippageBps: bps });
-
-    const slippagePercent = bps / 100;
-    const slippageCheck = checkSlippage(slippagePercent);
-    if (!slippageCheck.allowed) {
-      return c.json({ success: false, code: 400, msg: slippageCheck.reason }, 400);
-    }
-
-    // 解析费用（以 USDC 原始单位估算）
-    const routeFees = (quote.routePlan ?? []).reduce((acc: bigint, step: any) => {
-      return acc + BigInt(step.feeAmount ?? '0');
-    }, 0n);
-
-    return c.json({
-      success: true,
-      code: 200,
-      data: {
-        fromToken,
-        toToken,
-        inputAmount: amount,
-        expectedOutputAmount: quote.outAmount,
-        minOutputAmount: quote.otherAmountThreshold,
-        priceImpactPct: quote.priceImpactPct,
-        slippageBps: bps,
-        slippagePercent,
-        routeFees: routeFees.toString(),
-        estimatedRoutes: quote.routePlan?.length ?? 0,
-        quoteResponse: quote, // 用于后续 swap 调用
-      },
-    });
+    return c.json(await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps }));
   } catch (error: any) {
-    console.error('[SwapRoute] Quote error:', error);
+    console.error('[SwapRoute] POST /quote error:', error);
     return c.json({ success: false, code: 500, msg: error.message || '询价失败' }, 500);
   }
 });
+
+/**
+ * 共享 LiFi 询价逻辑（GET / POST 共用）
+ */
+async function _lifiQuote(params: {
+  fromToken: string;
+  toToken: string;
+  amount: string;
+  fromAddress?: string;
+  slippageBps?: number;
+}) {
+  const { fromToken, toToken, amount, fromAddress, slippageBps = 50 } = params;
+
+  const from = getTokenInfo(fromToken);
+  const to   = getTokenInfo(toToken);
+  if (!from) return { success: false, code: 400, msg: `不支持的 fromToken: ${fromToken}` };
+  if (!to)   return { success: false, code: 400, msg: `不支持的 toToken: ${toToken}` };
+
+  const slippageCheck = checkSlippage(slippageBps / 100);
+  if (!slippageCheck.allowed) {
+    return { success: false, code: 400, msg: slippageCheck.reason };
+  }
+
+  // LiFi requires a fromAddress to compute routing; use a placeholder when caller
+  // only wants a price estimate (no wallet connected yet).
+  const resolvedAddress = fromAddress ?? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const integrator = getLiFiIntegrator();
+
+  const url = new URL(`${LIFI_API_URL}/quote`);
+  url.searchParams.set('fromChain', 'SOL');
+  url.searchParams.set('toChain', 'SOL');
+  url.searchParams.set('fromToken', from.mint);
+  url.searchParams.set('toToken', to.mint);
+  url.searchParams.set('fromAmount', amount);
+  url.searchParams.set('fromAddress', resolvedAddress);
+  url.searchParams.set('toAddress', resolvedAddress);
+  url.searchParams.set('integrator', integrator);
+  url.searchParams.set('allowSlippage', String(slippageBps / 10000));
+
+  const resp = await fetch(url.toString(), {
+    headers: { 'x-lifi-integrator': integrator },
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text();
+    throw new Error(`LiFi quote failed (${resp.status}): ${errText.slice(0, 300)}`);
+  }
+
+  const lifi: any = await resp.json();
+
+  // Normalized fields for frontend consumption
+  const toAmount    = lifi.estimate?.toAmount ?? '0';
+  const toAmountMin = lifi.estimate?.toAmountMin ?? '0';
+  const gasCostUSD  = (lifi.estimate?.gasCosts ?? [])
+    .reduce((sum: number, g: any) => sum + parseFloat(g.amountUSD ?? '0'), 0)
+    .toFixed(4);
+  const feeCostUSD  = (lifi.estimate?.feeCosts ?? [])
+    .reduce((sum: number, f: any) => sum + parseFloat(f.amountUSD ?? '0'), 0)
+    .toFixed(4);
+
+  return {
+    success: true,
+    code: 200,
+    data: {
+      fromToken: fromToken.toUpperCase(),
+      toToken: toToken.toUpperCase(),
+      inputAmount: amount,
+      expectedOutputAmount: toAmount,
+      minOutputAmount: toAmountMin,
+      priceImpactPct: lifi.estimate?.priceImpact ?? null,
+      slippageBps,
+      slippagePercent: slippageBps / 100,
+      tool: lifi.toolDetails?.name ?? lifi.tool ?? 'lifi',
+      estimatedGasUSD: gasCostUSD,
+      estimatedFeeUSD: feeCostUSD,
+      // Include serialized tx only when a real address was provided
+      // Frontend can cache this and pass back serializedTx to skip re-quoting
+      serializedTx: fromAddress ? (lifi.transactionRequest?.data ?? null) : null,
+      // Raw LiFi response for advanced use
+      lifiQuote: lifi,
+    },
+  };
+}
 
 /**
  * POST /deposit
