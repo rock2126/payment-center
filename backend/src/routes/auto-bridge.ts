@@ -1755,7 +1755,7 @@ export async function processPendingBridges(env: Env): Promise<{
       tronAddress?: string;
     }> = {};
     
-    // 🚀 优化：每个 tradeAccount 并行查询，内部查询也并行
+    // 优化：每个 tradeAccount 并行查询，内部查询也并行
     const tradeAccountIds = solanaList.keys.map(key => key.name.replace(solanaPrefix, ''));
     
     const results = await Promise.all(
