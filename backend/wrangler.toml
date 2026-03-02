@@ -99,7 +99,7 @@ WALLET_MONITOR_DEDUP = "false"
 # TRON Transaction Sponsorship Configuration
 # Secrets configured via: wrangler secret put TRON_SPONSOR_PRIVATE_KEY
 # Secrets configured via: wrangler secret put TRON_FAUCET_PRIVATE_KEY
-TRON_INITIAL_FUNDING = "50"  # TRX amount to send to wallet when bridging (gas for bridge tx)
+TRON_INITIAL_FUNDING = "40"  # TRX amount to send to wallet when bridging (gas for bridge tx)
 
 # TRON Sponsorship Rate Limiting
 MAX_SPONSORED_TX_PER_DAY = "999999"  # Maximum sponsored transactions per user per day (unlimited for testing)
