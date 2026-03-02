@@ -597,15 +597,16 @@ async function buildTronBridgeTx(
     fullHost: `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}`,
   });
   
-  // 从 deBridge API 响应中获取目标合约地址，并转换为 TRON base58 格式
-  const targetContractHex = txData.tx?.to || '0xE6f924E3C42350684aF70F798c3cA2533A4c5Bd0';
+  // 从 deBridge API 响应中获取目标合约地址（与前端一致：使用 allowanceTarget，不是 tx.to）
+  // allowanceTarget 是 hex 格式（0x...），需 fromHex 转为 TRON base58
+  const targetContractHex = txData.tx?.allowanceTarget || txData.tx?.to || '0xE6f924E3C42350684aF70F798c3cA2533A4c5Bd0';
   const DLN_SOURCE_ADDRESS = tronWebInstance.address.fromHex(targetContractHex);
   
   console.log(`[AutoBridge:TRON] Target contract (hex): ${targetContractHex}`);
   console.log(`[AutoBridge:TRON] Target contract (base58): ${DLN_SOURCE_ADDRESS}`);
   
   // 1. 使用 fallback() 创建基础交易
-  const feeLimitTrx = parseFloat(env.TRON_BRIDGE_FEE_LIMIT || '30');
+  const feeLimitTrx = parseFloat(env.TRON_BRIDGE_FEE_LIMIT || '50');
   const baseTransaction = await tronWebInstance.transactionBuilder.triggerSmartContract(
     DLN_SOURCE_ADDRESS,
     'fallback()',
@@ -1427,10 +1428,20 @@ async function executeTronBridge(
     console.log(`[AutoBridge:TRON] txData.fixFee: ${txData.fixFee}`);
     
     // 2. 构建并签名 approve 交易（用 MAX uint256，永不过期）
-    const debridgeTronContract = txData.tx?.allowanceTarget || 'TRg4ZrHPb3tQnHQKYmLpHTaJvdcq1pUU7F';
-    const debridgeTronContractHex = debridgeTronContract.startsWith('T')
-      ? tronBase58ToHex(debridgeTronContract)
-      : debridgeTronContract;
+    // allowanceTarget 是 hex 格式（0x...），需要用 fromHex 转成 base58，与前端逻辑一致
+    // fallback: 若 allowanceTarget 不存在，用 tx.to（同一合约）
+    const allowanceTargetHex = txData.tx?.allowanceTarget || txData.tx?.to || '0xE6f924E3C42350684aF70F798c3cA2533A4c5Bd0';
+    const { TronWeb: TronWebForAddr } = await import('tronweb');
+    const _twAddr = new TronWebForAddr({ fullHost: 'https://api.trongrid.io' });
+    // allowanceTarget 是 hex → 转 base58
+    const debridgeTronContract = allowanceTargetHex.startsWith('0x') || allowanceTargetHex.startsWith('41')
+      ? _twAddr.address.fromHex(allowanceTargetHex)
+      : allowanceTargetHex; // 已经是 base58
+    const debridgeTronContractHex = allowanceTargetHex.startsWith('0x')
+      ? allowanceTargetHex
+      : tronBase58ToHex(debridgeTronContract);
+    console.log(`[AutoBridge:TRON] allowanceTarget raw: ${allowanceTargetHex}`);
+    console.log(`[AutoBridge:TRON] approve spender (base58): ${debridgeTronContract}`);
 
     // 先检查当前 allowance，避免不必要的 approve
     const currentAllowance = await getTronAllowance(tokenConfig.address, walletAddress, debridgeTronContractHex, env);
