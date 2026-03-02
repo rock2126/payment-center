@@ -342,32 +342,21 @@ async function autoSponsorWallet(
 }> {
   console.log(`[AutoSponsor] Starting auto-sponsor for ${chain} wallet: ${address}`);
   
-  // 检查是否已经充值过（24小时内）
-  const sponsoredKey = `${chain}:sponsored:${address}:${tradeAccountId}`;
-  const alreadySponsored = await env.KV?.get(sponsoredKey);
-  if (alreadySponsored) {
-    console.log(`[AutoSponsor] Wallet already sponsored within 24h`);
-    return {
-      success: false,
-      message: 'Wallet already sponsored within 24 hours',
-    };
-  }
-  
   // 根据链选择 RPC 和 faucet 配置
   let rpcUrl: string;
   let faucetPrivateKey: string | undefined;
-  let fundingAmount: string; // ETH/BNB amount
+  let targetAmount: string; // 目标余额
   let explorerUrl: string;
   
   if (chain === 'bsc') {
     rpcUrl = env.BSC_MAINNET_RPC_URL || `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY || ''}`;
-    faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY; // 统一使用 ETHEREUM_FAUCET_PRIVATE_KEY
-    fundingAmount = '0.005'; // 0.005 BNB (~$3)
+    faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY;
+    targetAmount = '0.005'; // 目标余额：0.005 BNB
     explorerUrl = 'https://bscscan.com/tx/';
   } else if (chain === 'ethereum') {
     rpcUrl = env.ETHEREUM_RPC_URL || `https://rpc.ankr.com/eth/${env.ANKR_API_KEY || ''}`;
-    faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY; // 统一使用 ETHEREUM_FAUCET_PRIVATE_KEY
-    fundingAmount = '0.001'; // 0.001 ETH (~$3)
+    faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY;
+    targetAmount = '0.001'; // 目标余额：0.001 ETH
     explorerUrl = 'https://etherscan.io/tx/';
   } else {
     return {
@@ -387,13 +376,37 @@ async function autoSponsorWallet(
   try {
     const { ethers } = await import('ethers');
     const provider = new ethers.JsonRpcProvider(rpcUrl);
+
+    // 检查当前余额，算补差值
+    const currentBalanceWei = await provider.getBalance(address);
+    const targetWei = ethers.parseEther(targetAmount);
+
+    if (currentBalanceWei >= targetWei) {
+      console.log(`[AutoSponsor] ${chain} balance already sufficient: ${ethers.formatEther(currentBalanceWei)} >= ${targetAmount}`);
+      return { success: true, amount: '0', message: 'Balance already sufficient' };
+    }
+
+    const topUpWei = targetWei - currentBalanceWei;
+    const topUpAmount = ethers.formatEther(topUpWei);
+
+    // 检查是否已经充值过（24小时内），仅在真正需要充值时检查
+    const sponsoredKey = `${chain}:sponsored:${address}:${tradeAccountId}`;
+    const alreadySponsored = await env.KV?.get(sponsoredKey);
+    if (alreadySponsored) {
+      console.log(`[AutoSponsor] Wallet already sponsored within 24h (current: ${ethers.formatEther(currentBalanceWei)} ${chain === 'bsc' ? 'BNB' : 'ETH'})`);
+      return {
+        success: false,
+        message: 'Wallet already sponsored within 24 hours',
+      };
+    }
+
     const faucetWallet = new ethers.Wallet(faucetPrivateKey, provider);
     
-    console.log(`[AutoSponsor] Sending ${fundingAmount} native from faucet ${faucetWallet.address} to ${address}`);
+    console.log(`[AutoSponsor] Topping up ${topUpAmount} (current: ${ethers.formatEther(currentBalanceWei)} → target: ${targetAmount}) from faucet ${faucetWallet.address} to ${address}`);
     
     const tx = await faucetWallet.sendTransaction({
       to: address,
-      value: ethers.parseEther(fundingAmount),
+      value: topUpWei,
     });
     
     console.log(`[AutoSponsor] Transaction sent: ${tx.hash}`);
@@ -423,7 +436,9 @@ async function autoSponsorWallet(
         address,
         tradeAccountId,
         txHash: tx.hash,
-        amount: fundingAmount,
+        amount: topUpAmount,
+        targetAmount,
+        previousBalance: ethers.formatEther(currentBalanceWei),
         timestamp: new Date().toISOString(),
       }),
       { expirationTtl: 86400 * 30 } // 30天保留
@@ -432,8 +447,8 @@ async function autoSponsorWallet(
     return {
       success: true,
       txHash: tx.hash,
-      amount: fundingAmount,
-      message: `Sponsored ${fundingAmount} native token`,
+      amount: topUpAmount,
+      message: `Topped up ${topUpAmount} to reach ${targetAmount}`,
     };
   } catch (error: any) {
     console.error(`[AutoSponsor] Error:`, error);
@@ -1336,7 +1351,7 @@ async function executeTronBridge(
           console.log(`[AutoBridge:TRON] ✅ Auto-sponsor success! TxHash: ${sponsorResult.txHash}`);
           
           // 等待几秒让交易确认
-          await new Promise(resolve => setTimeout(resolve, 5000));
+          await new Promise(resolve => setTimeout(resolve, 10000));
           
           // 重新检查余额
           trxBalance = await getTronNativeBalance(walletAddress);
