@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text, index } from "drizzle-orm/sqlite-core";
+import { integer, sqliteTable, text, index, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
 // ==================== Cobo WaaS 充提系统表 ====================
@@ -409,11 +409,19 @@ export const channelConfigs = sqliteTable("channel_configs", {
   sortOrder: integer("sort_order").notNull().default(0), // 权重排序
   integrationMode: text("integration_mode").notNull().default("API"), // API | SDK | contract
   officialUrl: text("official_url").default(""),         // 官网/文档地址
+  apiKey: text("api_key").default(""),                   // API Key
   feeType: text("fee_type").notNull().default("percentage"), // fixed | percentage
   feeRate: text("fee_rate").default("0"),                // 收费值
   markupEnabled: integer("markup_enabled", { mode: "boolean" }).notNull().default(false), // 交易加价开关
   markupType: text("markup_type"),                       // fixed | percentage | null
   markupValue: text("markup_value").default("0"),        // 加价值
+  slippageMode: text("slippage_mode").default("auto"),   // auto | fixed
+  slippageValue: text("slippage_value").default("0"),   // fixed slippage %
+  supportsAtomic: integer("supports_atomic", { mode: "boolean" }).notNull().default(true),         // 是否支持原子交易
+  supportsAutoRefund: integer("supports_auto_refund", { mode: "boolean" }).notNull().default(true), // 是否支持自动回退
+  supportsManualRecovery: integer("supports_manual_recovery", { mode: "boolean" }).notNull().default(true), // 是否支持人工捞回
+  orderValiditySeconds: integer("order_validity_seconds"),   // 订单有效时长(s)
+  timeoutCancelSeconds: integer("timeout_cancel_seconds"),   // 超时未完成取消(s)
   isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
   minAmount: text("min_amount").default("0"),            // 最小出金额
   maxAmount: text("max_amount").default("0"),            // 最大出金额（0=不限）
@@ -424,6 +432,25 @@ export const channelConfigs = sqliteTable("channel_configs", {
   index("idx_cc_channel_id").on(table.channelId),
   index("idx_cc_type").on(table.channelType),
   index("idx_cc_active").on(table.isActive),
+]);
+
+// 表19: 通道商支持的链和币种配置
+export const channelTokenConfigs = sqliteTable("channel_token_configs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  channelId: text("channel_id").notNull(),               // 关联 channel_configs.channel_id
+  chainId: text("chain_id").notNull(),                   // ETH | SOL | TRON | BSC | ARB | BASE | OP
+  tokenSymbol: text("token_symbol").notNull(),           // ETH | USDT | USDC ...
+  contractAddress: text("contract_address").default(""), // 合约地址
+  contractDecimals: integer("contract_decimals").notNull().default(18), // 合约小数位
+  minDepositAmount: text("min_deposit_amount").notNull().default("0"),  // 最低入金交易数量
+  sellEnabled: integer("sell_enabled", { mode: "boolean" }).notNull().default(true), // 出售状态
+  buyEnabled: integer("buy_enabled",   { mode: "boolean" }).notNull().default(true), // 购买状态
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  index("idx_ctc_channel").on(table.channelId),
+  index("idx_ctc_chain").on(table.channelId, table.chainId),
+  uniqueIndex("idx_ctc_uniq").on(table.channelId, table.chainId, table.tokenSymbol),
 ]);
 
 // 表18: 出入金币种配置表（按链+币种维护合约/限额/状态）
@@ -465,7 +492,34 @@ export type ChannelException = typeof channelExceptions.$inferSelect;
 export type RiskLimit = typeof riskLimits.$inferSelect;
 export type WithdrawalApproval = typeof withdrawalApprovals.$inferSelect;
 export type OtpVerification = typeof otpVerifications.$inferSelect;
-export type ChannelConfig = typeof channelConfigs.$inferSelect;
+export type ChannelConfig      = typeof channelConfigs.$inferSelect;
+export type ChannelTokenConfig = typeof channelTokenConfigs.$inferSelect;
+
+// ─── 对账批次 ────────────────────────────────────────────────────────────────
+export const reconciliationBatches = sqliteTable("reconciliation_batches", {
+  id:               integer("id").primaryKey({ autoIncrement: true }),
+  batchNo:          text("batch_no").notNull().unique(),
+  userId:           text("user_id"),
+  tradeAccountId:   text("trade_account_id"),
+  walletAddress:    text("wallet_address"),
+  type:             text("type").notNull().default("deposit"),       // deposit | withdrawal
+  executedAt:       integer("executed_at"),                          // ms timestamp
+  batchTxTotal:     text("batch_tx_total"),                          // USDC 最小单位字符串（比对中可为空）
+  onchainTxTotal:   text("onchain_tx_total"),                        // 链上总额（可为空）
+  difference:       text("difference").notNull().default("0"),       // 差额 USDC
+  differenceCount:  integer("difference_count").notNull().default(0),// 差额笔数
+  // comparing | difference_pending | auto_fixing | closed
+  status:           text("status").notNull().default("comparing"),
+  closedAt:         integer("closed_at"),                            // ms timestamp
+  createdAt:        integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt:        integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => ({
+  idxBatchNo:  index("idx_reconciliation_batch_no").on(t.batchNo),
+  idxStatus:   index("idx_reconciliation_status").on(t.status),
+  idxType:     index("idx_reconciliation_type").on(t.type),
+  idxUser:     index("idx_reconciliation_user").on(t.userId),
+  idxAccount:  index("idx_reconciliation_account").on(t.tradeAccountId),
+}));
 
 export type NewCoboWallet = typeof coboWallets.$inferInsert;
 export type NewCoboAddress = typeof coboAddresses.$inferInsert;
@@ -483,6 +537,39 @@ export type NewChannelException = typeof channelExceptions.$inferInsert;
 export type NewRiskLimit = typeof riskLimits.$inferInsert;
 export type NewWithdrawalApproval = typeof withdrawalApprovals.$inferInsert;
 export type NewOtpVerification = typeof otpVerifications.$inferInsert;
-export type NewChannelConfig = typeof channelConfigs.$inferInsert;
-export type TokenConfig    = typeof tokenConfigs.$inferSelect;
+export type NewChannelConfig      = typeof channelConfigs.$inferInsert;
+export type NewChannelTokenConfig = typeof channelTokenConfigs.$inferInsert;
+export type TokenConfig           = typeof tokenConfigs.$inferSelect;
 export type NewTokenConfig = typeof tokenConfigs.$inferInsert;
+export type ReconciliationBatch    = typeof reconciliationBatches.$inferSelect;
+export type NewReconciliationBatch = typeof reconciliationBatches.$inferInsert;
+
+// ─── 用户交易明细 ─────────────────────────────────────────────────────────────
+export const userTransactions = sqliteTable("user_transactions", {
+  id:              integer("id").primaryKey({ autoIncrement: true }),
+  orderId:         text("order_id").notNull().unique(),   // 内部交易订单ID
+  txHash:          text("tx_hash"),                       // 链上 TxHash
+  userId:          text("user_id").notNull(),             // 用户 ID
+  tradeAccountId:  text("trade_account_id"),              // 交易账户 ID
+  walletAddress:   text("wallet_address"),                // 账户链上地址
+  // type: deposit | withdrawal | open_position | close_position | transfer
+  type:            text("type").notNull().default("deposit"),
+  fromAddress:     text("from_address"),                  // 发起地址
+  toAddress:       text("to_address"),                    // 接收地址
+  amount:          text("amount").notNull().default("0"), // 带符号数字字符串（USDC），"+3000.113" / "-413.2341"
+  // status: pending_packing | packing_failed | packing_success | on_chain_confirming | confirmed | confirmation_failed
+  status:          text("status").notNull().default("pending_packing"),
+  tradedAt:        integer("traded_at"),                  // 交易时间 ms
+  createdAt:       integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt:       integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => ({
+  idxOrderId:  index("idx_user_tx_order_id").on(t.orderId),
+  idxUser:     index("idx_user_tx_user_id").on(t.userId),
+  idxAccount:  index("idx_user_tx_account").on(t.tradeAccountId),
+  idxType:     index("idx_user_tx_type").on(t.type),
+  idxStatus:   index("idx_user_tx_status").on(t.status),
+  idxTradedAt: index("idx_user_tx_traded_at").on(t.tradedAt),
+}));
+
+export type UserTransaction    = typeof userTransactions.$inferSelect;
+export type NewUserTransaction = typeof userTransactions.$inferInsert;

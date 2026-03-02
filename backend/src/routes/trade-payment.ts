@@ -17,9 +17,15 @@
  * 渠道配置：
  *   GET  /channelConfig/list         — 渠道列表
  *   GET  /channelConfig/detail       — 渠道详情
- *   POST /channelConfig/save         — 新增渠道
+ *   POST /channelConfig/save         — 新增渠道（常规+费率+其它属性）
  *   POST /channelConfig/update       — 更新渠道
  *   POST /channelConfig/updateStatus — 开关渠道
+ *
+ * 通道商链和币种：
+ *   GET  /channelTokenConfig/list    — 渠道支持的币种和链（按 channelId+chainId 筛选）
+ *   POST /channelTokenConfig/save    — 新增渠道支持币种
+ *   POST /channelTokenConfig/update  — 更新渠道币种配置
+ *   POST /channelTokenConfig/delete  — 删除渠道币种
  *
  * 通道订单（Swap + Bridge 统一）：
  *   GET  /channel/orderPageList      — Swap+Bridge 通道订单分页列表
@@ -31,6 +37,10 @@
  * 出入金统计（演示页）：
  *   GET  /stats/overview             — 累计入金/出金、时序图、币种分布、通道分布
  *
+ * 资产管理：
+ *   GET  /assets/healthMonitor       — 资产健康监控（LP池净资产、风险敞口、热冷钱包、24h提现等）
+ *   GET  /assets/lpMonitor           — LP池监控（总资产、链上余额、保证金覆盖率、风险率）
+ *
  * 跨链和Swap交易明细（演示页）：
  *   GET  /swapBridge/orderList        — 跨链(Bridge)+Swap 交易明细统一列表
  *
@@ -40,6 +50,14 @@
  *   POST /tokenConfig/save            — 新增币种配置
  *   POST /tokenConfig/update          — 更新币种配置
  *   POST /tokenConfig/updateStatus    — 开关入金/出金状态
+ *
+ * 对账管理：
+ *   GET  /reconciliation/summary     — 对账概览 KPI（当前差异金额、未关闭批次、今日出入金总额）
+ *   GET  /reconciliation/batchList   — 对账批次分页列表（按用户ID/交易账户ID/钱包地址筛选）
+ *
+ * 用户资产：
+ *   GET  /user/assetSummary          — 用户资产信息卡（userId/tradeAccountId/钱包地址/链上余额/持仓保证金/PnL）
+ *   GET  /user/transactionList       — 用户交易明细分页列表（类型/状态筛选）
  */
 
 import { Hono } from 'hono';
@@ -50,13 +68,18 @@ import type { Env } from '../index';
 import {
   deposits,
   withdrawals,
+  userBalances,
   channelConfigs,
+  channelTokenConfigs,
+  reconciliationBatches,
+  userTransactions,
   swapOrders,
   bridgeOrders,
   pendingBridgeSummary,
   pendingSwapSummary,
   tokenConfigs,
   type NewChannelConfig,
+  type NewChannelTokenConfig,
 } from '../database/privy-schema';
 import {
   listPendingApprovals,
@@ -954,9 +977,12 @@ tradePaymentRoutes.get('/channelConfig/detail', async (c) => {
  * 新增通道商
  * Body: {
  *   channelId, channelName, channelType, sortOrder?,
- *   integrationMode?, officialUrl?,
+ *   integrationMode?, officialUrl?, apiKey?,
  *   feeType?, feeRate?,
  *   markupEnabled?, markupType?, markupValue?,
+ *   slippageMode?, slippageValue?,
+ *   supportsAtomic?, supportsAutoRefund?, supportsManualRecovery?,
+ *   orderValiditySeconds?, timeoutCancelSeconds?,
  *   minAmount?, maxAmount?, configJson?
  * }
  */
@@ -966,9 +992,12 @@ tradePaymentRoutes.post('/channelConfig/save', async (c) => {
 
   const {
     channelId, channelName, channelType, sortOrder,
-    integrationMode, officialUrl,
+    integrationMode, officialUrl, apiKey,
     feeType, feeRate,
     markupEnabled, markupType, markupValue,
+    slippageMode, slippageValue,
+    supportsAtomic, supportsAutoRefund, supportsManualRecovery,
+    orderValiditySeconds, timeoutCancelSeconds,
     minAmount, maxAmount, configJson,
   } = body;
 
@@ -981,20 +1010,28 @@ tradePaymentRoutes.post('/channelConfig/save', async (c) => {
     channelId,
     channelName,
     channelType,
-    sortOrder:       sortOrder       ?? 0,
-    integrationMode: integrationMode ?? 'API',
-    officialUrl:     officialUrl     ?? '',
-    feeType:         feeType         ?? 'percentage',
-    feeRate:         feeRate         ?? '0',
-    markupEnabled:   Boolean(markupEnabled ?? false),
-    markupType:      markupType      ?? null,
-    markupValue:     markupValue     ?? '0',
-    isActive:        true,
-    minAmount:       minAmount       ?? '0',
-    maxAmount:       maxAmount       ?? '0',
-    configJson:      configJson ? JSON.stringify(configJson) : undefined,
-    createdAt:       now,
-    updatedAt:       now,
+    sortOrder:              sortOrder              ?? 0,
+    integrationMode:        integrationMode        ?? 'API',
+    officialUrl:            officialUrl            ?? '',
+    apiKey:                 apiKey                 ?? '',
+    feeType:                feeType                ?? 'percentage',
+    feeRate:                feeRate                ?? '0',
+    markupEnabled:          Boolean(markupEnabled ?? false),
+    markupType:             markupType             ?? null,
+    markupValue:            markupValue            ?? '0',
+    slippageMode:           slippageMode           ?? 'auto',
+    slippageValue:          slippageValue          ?? '0',
+    supportsAtomic:         Boolean(supportsAtomic         ?? true),
+    supportsAutoRefund:     Boolean(supportsAutoRefund     ?? true),
+    supportsManualRecovery: Boolean(supportsManualRecovery ?? true),
+    orderValiditySeconds:   orderValiditySeconds   ?? null,
+    timeoutCancelSeconds:   timeoutCancelSeconds   ?? null,
+    isActive:               true,
+    minAmount:              minAmount              ?? '0',
+    maxAmount:              maxAmount              ?? '0',
+    configJson:             configJson ? JSON.stringify(configJson) : undefined,
+    createdAt:              now,
+    updatedAt:              now,
   };
 
   try {
@@ -1010,9 +1047,12 @@ tradePaymentRoutes.post('/channelConfig/save', async (c) => {
  * POST /channelConfig/update
  * 更新通道商配置
  * Body: { channelId, channelName?, channelType?, sortOrder?,
- *         integrationMode?, officialUrl?,
+ *         integrationMode?, officialUrl?, apiKey?,
  *         feeType?, feeRate?,
  *         markupEnabled?, markupType?, markupValue?,
+ *         slippageMode?, slippageValue?,
+ *         supportsAtomic?, supportsAutoRefund?, supportsManualRecovery?,
+ *         orderValiditySeconds?, timeoutCancelSeconds?,
  *         minAmount?, maxAmount?, configJson? }
  */
 tradePaymentRoutes.post('/channelConfig/update', async (c) => {
@@ -1021,28 +1061,39 @@ tradePaymentRoutes.post('/channelConfig/update', async (c) => {
 
   const {
     channelId, channelName, channelType, sortOrder,
-    integrationMode, officialUrl,
+    integrationMode, officialUrl, apiKey,
     feeType, feeRate,
     markupEnabled, markupType, markupValue,
+    slippageMode, slippageValue,
+    supportsAtomic, supportsAutoRefund, supportsManualRecovery,
+    orderValiditySeconds, timeoutCancelSeconds,
     minAmount, maxAmount, configJson,
   } = body;
 
   if (!channelId) return c.json({ error: 'channelId is required' }, 400);
 
   const updateData: Partial<NewChannelConfig> = { updatedAt: new Date() };
-  if (channelName      !== undefined) updateData.channelName      = channelName;
-  if (channelType      !== undefined) updateData.channelType      = channelType;
-  if (sortOrder        !== undefined) updateData.sortOrder        = Number(sortOrder);
-  if (integrationMode  !== undefined) updateData.integrationMode  = integrationMode;
-  if (officialUrl      !== undefined) updateData.officialUrl      = officialUrl;
-  if (feeType          !== undefined) updateData.feeType          = feeType;
-  if (feeRate          !== undefined) updateData.feeRate          = feeRate;
-  if (markupEnabled    !== undefined) updateData.markupEnabled    = Boolean(markupEnabled);
-  if (markupType       !== undefined) updateData.markupType       = markupType;
-  if (markupValue      !== undefined) updateData.markupValue      = markupValue;
-  if (minAmount        !== undefined) updateData.minAmount        = minAmount;
-  if (maxAmount        !== undefined) updateData.maxAmount        = maxAmount;
-  if (configJson       !== undefined) updateData.configJson       = JSON.stringify(configJson);
+  if (channelName              !== undefined) updateData.channelName              = channelName;
+  if (channelType              !== undefined) updateData.channelType              = channelType;
+  if (sortOrder                !== undefined) updateData.sortOrder                = Number(sortOrder);
+  if (integrationMode          !== undefined) updateData.integrationMode          = integrationMode;
+  if (officialUrl              !== undefined) updateData.officialUrl              = officialUrl;
+  if (apiKey                   !== undefined) updateData.apiKey                   = apiKey;
+  if (feeType                  !== undefined) updateData.feeType                  = feeType;
+  if (feeRate                  !== undefined) updateData.feeRate                  = feeRate;
+  if (markupEnabled            !== undefined) updateData.markupEnabled            = Boolean(markupEnabled);
+  if (markupType               !== undefined) updateData.markupType               = markupType;
+  if (markupValue              !== undefined) updateData.markupValue              = markupValue;
+  if (slippageMode             !== undefined) updateData.slippageMode             = slippageMode;
+  if (slippageValue            !== undefined) updateData.slippageValue            = slippageValue;
+  if (supportsAtomic           !== undefined) updateData.supportsAtomic           = Boolean(supportsAtomic);
+  if (supportsAutoRefund       !== undefined) updateData.supportsAutoRefund       = Boolean(supportsAutoRefund);
+  if (supportsManualRecovery   !== undefined) updateData.supportsManualRecovery   = Boolean(supportsManualRecovery);
+  if (orderValiditySeconds     !== undefined) updateData.orderValiditySeconds     = orderValiditySeconds;
+  if (timeoutCancelSeconds     !== undefined) updateData.timeoutCancelSeconds     = timeoutCancelSeconds;
+  if (minAmount                !== undefined) updateData.minAmount                = minAmount;
+  if (maxAmount                !== undefined) updateData.maxAmount                = maxAmount;
+  if (configJson               !== undefined) updateData.configJson               = JSON.stringify(configJson);
 
   try {
     await db
@@ -1081,6 +1132,138 @@ tradePaymentRoutes.post('/channelConfig/updateStatus', async (c) => {
     return c.json({ success: true, data: { channelId, isActive: Boolean(isActive) } });
   } catch (err: any) {
     console.error('[channelConfig/updateStatus] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// 通道商链和币种配置（channelTokenConfig）
+// ================================================================
+
+/**
+ * GET /channelTokenConfig/list
+ * 通道商支持的币种列表
+ * Query: channelId（必填）, chainId（可选，按链筛选）
+ */
+tradePaymentRoutes.get('/channelTokenConfig/list', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const { channelId, chainId } = c.req.query();
+
+  if (!channelId) return c.json({ error: 'channelId is required' }, 400);
+
+  const conditions: any[] = [eq(channelTokenConfigs.channelId, channelId)];
+  if (chainId) conditions.push(eq(channelTokenConfigs.chainId, chainId));
+
+  try {
+    const rows = await db
+      .select()
+      .from(channelTokenConfigs)
+      .where(and(...conditions))
+      .orderBy(asc(channelTokenConfigs.chainId), asc(channelTokenConfigs.tokenSymbol));
+
+    return c.json({ success: true, data: rows });
+  } catch (err: any) {
+    console.error('[channelTokenConfig/list] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /channelTokenConfig/save
+ * 新增通道商支持的币种
+ * Body: { channelId, chainId, tokenSymbol, contractAddress?, contractDecimals?,
+ *         minDepositAmount?, sellEnabled?, buyEnabled? }
+ */
+tradePaymentRoutes.post('/channelTokenConfig/save', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const body = await c.req.json();
+
+  const {
+    channelId, chainId, tokenSymbol,
+    contractAddress, contractDecimals,
+    minDepositAmount, sellEnabled, buyEnabled,
+  } = body;
+
+  if (!channelId || !chainId || !tokenSymbol) {
+    return c.json({ error: 'channelId, chainId and tokenSymbol are required' }, 400);
+  }
+
+  const now = new Date();
+  const row: NewChannelTokenConfig = {
+    channelId,
+    chainId,
+    tokenSymbol,
+    contractAddress:  contractAddress  ?? '',
+    contractDecimals: contractDecimals ?? 18,
+    minDepositAmount: minDepositAmount ?? '0',
+    sellEnabled:      Boolean(sellEnabled ?? true),
+    buyEnabled:       Boolean(buyEnabled  ?? true),
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  try {
+    await db.insert(channelTokenConfigs).values(row);
+    return c.json({ success: true, data: { channelId, chainId, tokenSymbol } });
+  } catch (err: any) {
+    console.error('[channelTokenConfig/save] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /channelTokenConfig/update
+ * 更新通道商币种配置
+ * Body: { id, contractAddress?, contractDecimals?, minDepositAmount?,
+ *         sellEnabled?, buyEnabled? }
+ */
+tradePaymentRoutes.post('/channelTokenConfig/update', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const body = await c.req.json();
+
+  const { id, contractAddress, contractDecimals, minDepositAmount, sellEnabled, buyEnabled } = body;
+
+  if (!id) return c.json({ error: 'id is required' }, 400);
+
+  const updateData: Partial<NewChannelTokenConfig> = { updatedAt: new Date() };
+  if (contractAddress  !== undefined) updateData.contractAddress  = contractAddress;
+  if (contractDecimals !== undefined) updateData.contractDecimals = Number(contractDecimals);
+  if (minDepositAmount !== undefined) updateData.minDepositAmount = minDepositAmount;
+  if (sellEnabled      !== undefined) updateData.sellEnabled      = Boolean(sellEnabled);
+  if (buyEnabled       !== undefined) updateData.buyEnabled       = Boolean(buyEnabled);
+
+  try {
+    await db
+      .update(channelTokenConfigs)
+      .set(updateData)
+      .where(eq(channelTokenConfigs.id, Number(id)));
+
+    return c.json({ success: true, data: { id } });
+  } catch (err: any) {
+    console.error('[channelTokenConfig/update] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /channelTokenConfig/delete
+ * 删除通道商币种配置
+ * Body: { id }
+ */
+tradePaymentRoutes.post('/channelTokenConfig/delete', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const { id } = await c.req.json();
+
+  if (!id) return c.json({ error: 'id is required' }, 400);
+
+  try {
+    await db
+      .delete(channelTokenConfigs)
+      .where(eq(channelTokenConfigs.id, Number(id)));
+
+    return c.json({ success: true, data: { id } });
+  } catch (err: any) {
+    console.error('[channelTokenConfig/delete] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
@@ -1669,7 +1852,7 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
     const prevWithdraws = allWithdrawals.filter(r => toMs(r.createdAt) <  startTime);
 
     // ---- Summary ----
-    const sumAmounts = (rows: typeof curDeposits) =>
+    const sumAmounts = (rows: Array<{ amount: string }>) =>
       rows.reduce((acc, r) => acc + toBigInt(r.amount), 0n);
 
     const curDepTotal  = sumAmounts(curDeposits);
@@ -1799,7 +1982,7 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
  */
 tradePaymentRoutes.get('/swapBridge/orderList', async (c) => {
   try {
-    const db = c.env.DB ? drizzle(c.env.DB) : drizzle(c.env.DB_D1);
+    const db = drizzle(c.env.D1_COBO_DATABASE!);
     const {
       linkedOrderId,
       orderId,
@@ -1991,7 +2174,7 @@ tradePaymentRoutes.get('/swapBridge/orderList', async (c) => {
  */
 tradePaymentRoutes.get('/tokenConfig/list', async (c) => {
   try {
-    const db = c.env.DB ? drizzle(c.env.DB) : drizzle(c.env.DB_D1);
+    const db = drizzle(c.env.D1_COBO_DATABASE!);
     const { chainId, keyword } = c.req.query();
 
     const conds: any[] = [];
@@ -2022,7 +2205,7 @@ tradePaymentRoutes.get('/tokenConfig/list', async (c) => {
  */
 tradePaymentRoutes.get('/tokenConfig/detail', async (c) => {
   try {
-    const db = c.env.DB ? drizzle(c.env.DB) : drizzle(c.env.DB_D1);
+    const db = drizzle(c.env.D1_COBO_DATABASE!);
     const { id } = c.req.query();
     if (!id) return c.json({ error: 'id is required' }, 400);
 
@@ -2045,7 +2228,7 @@ tradePaymentRoutes.get('/tokenConfig/detail', async (c) => {
  */
 tradePaymentRoutes.post('/tokenConfig/save', async (c) => {
   try {
-    const db = c.env.DB ? drizzle(c.env.DB) : drizzle(c.env.DB_D1);
+    const db = drizzle(c.env.D1_COBO_DATABASE!);
     const body = await c.req.json();
     const now = new Date();
     const {
@@ -2083,7 +2266,7 @@ tradePaymentRoutes.post('/tokenConfig/save', async (c) => {
  */
 tradePaymentRoutes.post('/tokenConfig/update', async (c) => {
   try {
-    const db = c.env.DB ? drizzle(c.env.DB) : drizzle(c.env.DB_D1);
+    const db = drizzle(c.env.D1_COBO_DATABASE!);
     const body = await c.req.json();
     const { id, ...rest } = body;
     if (!id) return c.json({ error: 'id is required' }, 400);
@@ -2118,7 +2301,7 @@ tradePaymentRoutes.post('/tokenConfig/update', async (c) => {
  */
 tradePaymentRoutes.post('/tokenConfig/updateStatus', async (c) => {
   try {
-    const db = c.env.DB ? drizzle(c.env.DB) : drizzle(c.env.DB_D1);
+    const db = drizzle(c.env.D1_COBO_DATABASE!);
     const { id, type, enabled } = await c.req.json();
     if (!id || !type) return c.json({ error: 'id and type are required' }, 400);
     if (type !== 'deposit' && type !== 'withdrawal') {
@@ -2135,6 +2318,690 @@ tradePaymentRoutes.post('/tokenConfig/updateStatus', async (c) => {
     return c.json({ success: true, data: updated });
   } catch (err: any) {
     console.error('[tokenConfig/updateStatus] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// 资产管理 - 资产健康监控
+// ================================================================
+
+/**
+ * GET /assets/healthMonitor
+ * 资产健康监控仪表盘
+ *
+ * 返回字段：
+ *   lpNetAssets            — LP池净资产（已完成入金 - 已完成出金）
+ *   riskExposure           — 当前风险敞口（待处理 bridge/swap 金额）
+ *   riskCoverageRate       — 风险覆盖率 = lpNetAssets / riskExposure * 100%
+ *   riskStatus             — safe | warning | danger
+ *   onchainAssetTotal      — 链上资产总额（已完成入金量）
+ *   lpOnchainAssetTotal    — LP池链上资产总额（已达目标链）
+ *   userOnchainAssetTotal  — 用户链上资产总额（用户余额表 balance 夸和）
+ *   userTotalAssets        — 用户链上总资产（含冻结）
+ *   tradeAccountAssets     — 交易账户剩余总资产
+ *   userPositionLockedMargin — 用户持仓锁定保证金（frozenBalance 夸和）
+ *   userAssetDifference    — 用户资产差额（余额表 vs 净入资）
+ *   hotWalletAssets        — 热钱包资产（近 30 日已完成入金 - 已完成出金）
+ *   coldWalletAssets       — 冷钱包资产（全局净资产 - 热钱包资产）
+ *   withdrawal24h          — 24小时已提现金额
+ *   pendingWithdrawalAmount — 待处理提现数额
+ *   deposit24h             — 24小时已入金金额
+ *   pendingBridgeAmount    — 待跨链等待金额
+ *   pendingSwapAmount      — 待 Swap 金额
+ *   updatedAt              — 数据计算时间
+ */
+tradePaymentRoutes.get('/assets/healthMonitor', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const now = Date.now();
+  const ts24hAgo = now - 24 * 60 * 60 * 1000;
+  const ts30dAgo = now - 30 * 24 * 60 * 60 * 1000;
+
+  try {
+    // 并行执行其予查询
+    const [
+      userBalanceRows,
+      completedDepositsTotal,
+      completedWithdrawalsTotal,
+      deposit24hRows,
+      withdrawal24hRows,
+      pendingWithdrawalRows,
+      pendingBridgeRows,
+      pendingSwapRows,
+      hotDeposit30d,
+      hotWithdrawal30d,
+    ] = await Promise.all([
+      // 1. 用户余额表汇总
+      db.select({
+        totalBalance:  sql<string>`CAST(SUM(CAST(balance AS REAL)) AS TEXT)`,
+        totalFrozen:   sql<string>`CAST(SUM(CAST(frozen_balance AS REAL)) AS TEXT)`,
+      }).from(userBalances).all(),
+
+      // 2. 全量已完成入金总金额
+      db.select({
+        total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)`,
+      }).from(deposits)
+        .where(eq(deposits.status, 'completed'))
+        .all(),
+
+      // 3. 全量已完成出金总金额
+      db.select({
+        total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)`,
+      }).from(withdrawals)
+        .where(eq(withdrawals.status, 'completed'))
+        .all(),
+
+      // 4. 24h 已完成入金
+      db.select({
+        total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)`,
+      }).from(deposits)
+        .where(and(
+          eq(deposits.status, 'completed'),
+          gte(deposits.completedAt, new Date(ts24hAgo))
+        ))
+        .all(),
+
+      // 5. 24h 已完成出金
+      db.select({
+        total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)`,
+      }).from(withdrawals)
+        .where(and(
+          eq(withdrawals.status, 'completed'),
+          gte(withdrawals.completedAt, new Date(ts24hAgo))
+        ))
+        .all(),
+
+      // 6. 待处理出金（pending / submitted / processing）
+      db.select({
+        total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)`,
+        count: sql<number>`COUNT(*)`,
+      }).from(withdrawals)
+        .where(inArray(withdrawals.status, ['pending', 'submitted', 'processing']))
+        .all(),
+
+      // 7. 待 Bridge 汇总
+      db.select({
+        total: sql<string>`CAST(SUM(CAST(pending_amount AS REAL)) AS TEXT)`,
+        count: sql<number>`SUM(pending_count)`,
+      }).from(pendingBridgeSummary).all(),
+
+      // 8. 待 Swap 汇总
+      db.select({
+        total: sql<string>`CAST(SUM(CAST(pending_amount AS REAL)) AS TEXT)`,
+        count: sql<number>`SUM(pending_count)`,
+      }).from(pendingSwapSummary).all(),
+
+      // 9. 近 30d 热钱包入金
+      db.select({
+        total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)`,
+      }).from(deposits)
+        .where(and(
+          eq(deposits.status, 'completed'),
+          gte(deposits.completedAt, new Date(ts30dAgo))
+        ))
+        .all(),
+
+      // 10. 近 30d 热钱包出金
+      db.select({
+        total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)`,
+      }).from(withdrawals)
+        .where(and(
+          eq(withdrawals.status, 'completed'),
+          gte(withdrawals.completedAt, new Date(ts30dAgo))
+        ))
+        .all(),
+    ]);
+
+    // 计算派生指标
+    const toNum = (v: string | null | undefined) => parseFloat(v ?? '0') || 0;
+    const fmt   = (n: number) => n.toFixed(4);
+
+    const totalBalance  = toNum(userBalanceRows[0]?.totalBalance);
+    const totalFrozen   = toNum(userBalanceRows[0]?.totalFrozen);
+    const completedDep  = toNum(completedDepositsTotal[0]?.total);
+    const completedWd   = toNum(completedWithdrawalsTotal[0]?.total);
+    const dep24h        = toNum(deposit24hRows[0]?.total);
+    const wd24h         = toNum(withdrawal24hRows[0]?.total);
+    const pendingWdAmt  = toNum(pendingWithdrawalRows[0]?.total);
+    const pendingWdCnt  = Number(pendingWithdrawalRows[0]?.count ?? 0);
+    const bridgeAmt     = toNum(pendingBridgeRows[0]?.total);
+    const bridgeCnt     = Number(pendingBridgeRows[0]?.count  ?? 0);
+    const swapAmt       = toNum(pendingSwapRows[0]?.total);
+    const swapCnt       = Number(pendingSwapRows[0]?.count   ?? 0);
+    const hotDep30d     = toNum(hotDeposit30d[0]?.total);
+    const hotWd30d      = toNum(hotWithdrawal30d[0]?.total);
+
+    // LP池净资产 = 全量已完成入金 - 已完成出金
+    const lpNetAssets = completedDep - completedWd;
+
+    // 当前风险敞口 = 待跨链 + 待 Swap + 待处理出金
+    const riskExposure = bridgeAmt + swapAmt + pendingWdAmt;
+
+    // 风险覆盖率
+    const riskCoverageRate = riskExposure > 0
+      ? (lpNetAssets / riskExposure) * 100
+      : Infinity;
+    const riskStatus = riskCoverageRate === Infinity
+      ? 'safe'
+      : riskCoverageRate >= 200 ? 'safe'
+      : riskCoverageRate >= 120 ? 'warning'
+      : 'danger';
+
+    // 热钱包资产 = 近 30d 净入资
+    const hotWalletAssets  = Math.max(0, hotDep30d - hotWd30d);
+    // 冷钱包资产 = 全局净资产 - 热钱包
+    const coldWalletAssets = Math.max(0, lpNetAssets - hotWalletAssets);
+
+    // 用户资产差额 = 用户余额表 balance 和 - 已完成入金 + 已完成出金
+    const userAssetDifference = totalBalance - (completedDep - completedWd);
+
+    return c.json({
+      success: true,
+      data: {
+        // LP池和风险
+        lpNetAssets:              fmt(lpNetAssets),
+        lpNetAssetsChange24h:     fmt(dep24h - wd24h),
+        riskExposure:             fmt(riskExposure),
+        riskCoverageRate:         riskCoverageRate === Infinity ? 'N/A' : fmt(riskCoverageRate) + '%',
+        riskStatus,
+
+        // 链上资产
+        onchainAssetTotal:        fmt(completedDep),
+        onchainAssetChange24h:    fmt(dep24h),
+        lpOnchainAssetTotal:      fmt(Math.max(0, lpNetAssets)),
+        lpOnchainAssetChange24h:  fmt(dep24h - wd24h),
+        userOnchainAssetTotal:    fmt(totalBalance),
+        userOnchainAssetChange24h: fmt(dep24h),
+
+        // 用户资产
+        userTotalAssets:          fmt(totalBalance + totalFrozen),
+        tradeAccountAssets:       fmt(totalBalance),      // 全部为交易账户资产
+        userPositionLockedMargin: fmt(totalFrozen),
+        userAssetDifference:      fmt(userAssetDifference),
+
+        // 热冷钱包
+        hotWalletAssets:          fmt(hotWalletAssets),
+        coldWalletAssets:         fmt(coldWalletAssets),
+
+        // 24h 提现
+        withdrawal24h:            fmt(wd24h),
+        pendingWithdrawalAmount:  fmt(pendingWdAmt),
+        pendingWithdrawalCount:   pendingWdCnt,
+        deposit24h:               fmt(dep24h),
+
+        // 待处理跨链/Swap
+        pendingBridgeAmount:      fmt(bridgeAmt),
+        pendingBridgeCount:       bridgeCnt,
+        pendingSwapAmount:        fmt(swapAmt),
+        pendingSwapCount:         swapCnt,
+
+        updatedAt: new Date(now).toISOString(),
+      },
+    });
+  } catch (err: any) {
+    console.error('[assets/healthMonitor] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /assets/lpMonitor
+ * LP池监控
+ *
+ * 返回字段：
+ *   lpTotalAssets          — LP池总资产（已完成入金 - 已完成出金）
+ *   lpTotalAssetsChange24h — 过24h变动量
+ *   lpOnchainBalance       — LP池链上地址余额（待跨链 + 待Swap金额，即在途中资产）
+ *   lpOnchainBalanceChange24h
+ *   userMargin             — 当前用户持仓保证金（frozenBalance 夸和）
+ *   userUnrealizedPnl      — 用户未平仓PnL（balance和 - 入金元本值简住）
+ *   marginCoverageRate     — 保证金覆盖率 = lpTotalAssets / userMargin * 100%
+ *   marginCoverageStatus   — safe | warning | danger
+ *   riskRate               — 风险率 = userMargin / lpTotalAssets * 100%
+ *   riskStatus             — safe | warning | danger
+ *   updatedAt
+ */
+tradePaymentRoutes.get('/assets/lpMonitor', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const now = Date.now();
+  const ts24hAgo = now - 24 * 60 * 60 * 1000;
+
+  try {
+    const [
+      completedDepositsTotal,
+      completedWithdrawalsTotal,
+      deposit24hRows,
+      withdrawal24hRows,
+      userBalanceRows,
+      pendingBridgeRows,
+      pendingSwapRows,
+    ] = await Promise.all([
+      // 全量已完成入金
+      db.select({ total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)` })
+        .from(deposits).where(eq(deposits.status, 'completed')).all(),
+
+      // 全量已完成出金
+      db.select({ total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)` })
+        .from(withdrawals).where(eq(withdrawals.status, 'completed')).all(),
+
+      // 24h 已完成入金
+      db.select({ total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)` })
+        .from(deposits)
+        .where(and(eq(deposits.status, 'completed'), gte(deposits.completedAt, new Date(ts24hAgo))))
+        .all(),
+
+      // 24h 已完成出金
+      db.select({ total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)` })
+        .from(withdrawals)
+        .where(and(eq(withdrawals.status, 'completed'), gte(withdrawals.completedAt, new Date(ts24hAgo))))
+        .all(),
+
+      // 用户余额表汇总
+      db.select({
+        totalBalance: sql<string>`CAST(SUM(CAST(balance AS REAL)) AS TEXT)`,
+        totalFrozen:  sql<string>`CAST(SUM(CAST(frozen_balance AS REAL)) AS TEXT)`,
+      }).from(userBalances).all(),
+
+      // 待 Bridge 金额（链上地址持有中资产）
+      db.select({ total: sql<string>`CAST(SUM(CAST(pending_amount AS REAL)) AS TEXT)` })
+        .from(pendingBridgeSummary).all(),
+
+      // 待 Swap 金额
+      db.select({ total: sql<string>`CAST(SUM(CAST(pending_amount AS REAL)) AS TEXT)` })
+        .from(pendingSwapSummary).all(),
+    ]);
+
+    const toNum = (v: string | null | undefined) => parseFloat(v ?? '0') || 0;
+    const fmt   = (n: number) => n.toFixed(4);
+
+    const completedDep  = toNum(completedDepositsTotal[0]?.total);
+    const completedWd   = toNum(completedWithdrawalsTotal[0]?.total);
+    const dep24h        = toNum(deposit24hRows[0]?.total);
+    const wd24h         = toNum(withdrawal24hRows[0]?.total);
+    const totalBalance  = toNum(userBalanceRows[0]?.totalBalance);
+    const totalFrozen   = toNum(userBalanceRows[0]?.totalFrozen);
+    const bridgeAmt     = toNum(pendingBridgeRows[0]?.total);
+    const swapAmt       = toNum(pendingSwapRows[0]?.total);
+
+    // LP池总资产 = 已完成入金 - 已完成出金
+    const lpTotalAssets = completedDep - completedWd;
+
+    // LP池链上地址余额 = 待跨链 + 待Swap（转账中，尚未到账的资产）
+    const lpOnchainBalance = bridgeAmt + swapAmt;
+
+    // 用户保证金 = 冻结余额
+    const userMargin = totalFrozen;
+
+    // 用户未平仓PnL = 当前余额 - 净入金（简化估算）
+    const netDeployed = completedDep - completedWd; // LP投入资中
+    const userUnrealizedPnl = totalBalance - lpTotalAssets; // 用户余额 vs LP净资产
+
+    // 保证金覆盖率 = LP总资产 / 用户保证金
+    const marginCoverage = userMargin > 0 ? (lpTotalAssets / userMargin) * 100 : Infinity;
+    const marginCoverageStatus = marginCoverage === Infinity ? 'safe'
+      : marginCoverage >= 200 ? 'safe'
+      : marginCoverage >= 110 ? 'warning'
+      : 'danger';
+
+    // 风险率 = 用户保证金 / LP总资产
+    const riskRate = lpTotalAssets > 0 ? (userMargin / lpTotalAssets) * 100 : 0;
+    const riskStatus = riskRate <= 50 ? 'safe' : riskRate <= 80 ? 'warning' : 'danger';
+
+    return c.json({
+      success: true,
+      data: {
+        lpTotalAssets:             fmt(lpTotalAssets),
+        lpTotalAssetsChange24h:    fmt(dep24h - wd24h),
+        lpOnchainBalance:          fmt(lpOnchainBalance),
+        lpOnchainBalanceChange24h: fmt(dep24h),
+        userMargin:                fmt(userMargin),
+        userUnrealizedPnl:         fmt(userUnrealizedPnl),
+        marginCoverageRate:        marginCoverage === Infinity ? 'N/A' : fmt(marginCoverage) + '%',
+        marginCoverageStatus,
+        riskRate:                  fmt(riskRate) + '%',
+        riskStatus,
+        updatedAt: new Date(now).toISOString(),
+      },
+    });
+  } catch (err: any) {
+    console.error('[assets/lpMonitor] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /reconciliation/summary
+ * 对账-出入金对账 — KPI 汇总卡片
+ * 返回：当前差异金额、未关闭批次数、今日入金总额、今日出金总额、今日调账总额
+ */
+tradePaymentRoutes.get('/reconciliation/summary', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const now = Date.now();
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayMs = todayStart.getTime();
+
+    // 未关闭批次 + 差异金额（status != 'closed'）
+    const openBatches = await db
+      .select()
+      .from(reconciliationBatches)
+      .where(sql`${reconciliationBatches.status} != 'closed'`)
+      .all();
+
+    const pendingBatchCount = openBatches.length;
+    const currentDifferenceAmount = openBatches.reduce((sum, b) => {
+      return sum + Math.abs(Number(b.difference ?? '0'));
+    }, 0);
+
+    // 今日入金总额（deposits, completed, today）
+    const todayDeposits = await db
+      .select({ total: sql<number>`COALESCE(SUM(CAST(${deposits.amount} AS REAL)), 0)` })
+      .from(deposits)
+      .where(
+        and(
+          eq(deposits.status, 'completed'),
+          gte(deposits.createdAt, new Date(todayMs))
+        )
+      )
+      .get();
+
+    // 今日出金总额（withdrawals, completed, today）
+    const todayWithdrawals = await db
+      .select({ total: sql<number>`COALESCE(SUM(CAST(${withdrawals.amount} AS REAL)), 0)` })
+      .from(withdrawals)
+      .where(
+        and(
+          eq(withdrawals.status, 'completed'),
+          gte(withdrawals.createdAt, new Date(todayMs))
+        )
+      )
+      .get();
+
+    // 今日调账总额（今日已关闭的批次差额之和）
+    const todayAdjustment = await db
+      .select()
+      .from(reconciliationBatches)
+      .where(
+        and(
+          eq(reconciliationBatches.status, 'closed'),
+          gte(reconciliationBatches.closedAt, todayMs)
+        )
+      )
+      .all();
+
+    const adjustmentTotal = todayAdjustment.reduce((sum, b) => {
+      return sum + Math.abs(Number(b.difference ?? '0'));
+    }, 0);
+
+    return c.json({
+      success: true,
+      data: {
+        currentDifferenceAmount: String(currentDifferenceAmount),
+        pendingBatchCount,
+        todayDepositTotal:    String(Math.round(Number(todayDeposits?.total ?? 0))),
+        todayWithdrawalTotal: String(Math.round(Number(todayWithdrawals?.total ?? 0))),
+        todayAdjustmentTotal: String(adjustmentTotal),
+        updatedAt: now,
+      },
+    });
+  } catch (err: any) {
+    console.error('[reconciliation/summary] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /reconciliation/batchList
+ * 对账-出入金对账 — 批次分页列表
+ * 查询参数: userId, tradeAccountId, walletAddress, type, status, current, pageSize
+ */
+tradePaymentRoutes.get('/reconciliation/batchList', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const q = c.req.query();
+
+    const userId        = q.userId        || '';
+    const tradeAcctId  = q.tradeAccountId || '';
+    const walletAddr   = q.walletAddress  || '';
+    const typeFilter   = q.type           || '';  // deposit | withdrawal
+    const statusFilter = q.status         || '';  // comparing | difference_pending | auto_fixing | closed
+    const current      = Math.max(1, parseInt(q.current   || '1',  10));
+    const pageSize     = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+    const offset       = (current - 1) * pageSize;
+
+    const conditions: any[] = [];
+    if (userId)       conditions.push(like(reconciliationBatches.userId,        `%${userId}%`));
+    if (tradeAcctId)  conditions.push(like(reconciliationBatches.tradeAccountId, `%${tradeAcctId}%`));
+    if (walletAddr)   conditions.push(like(reconciliationBatches.walletAddress,  `%${walletAddr}%`));
+    if (typeFilter)   conditions.push(eq(reconciliationBatches.type,   typeFilter));
+    if (statusFilter) conditions.push(eq(reconciliationBatches.status, statusFilter));
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [rows, countRow] = await Promise.all([
+      db
+        .select()
+        .from(reconciliationBatches)
+        .where(whereClause)
+        .orderBy(desc(reconciliationBatches.createdAt))
+        .limit(pageSize)
+        .offset(offset)
+        .all(),
+      db
+        .select({ total: sql<number>`COUNT(*)` })
+        .from(reconciliationBatches)
+        .where(whereClause)
+        .get(),
+    ]);
+
+    const total = Number(countRow?.total ?? 0);
+
+    // UI 状态标签映射
+    const statusLabel: Record<string, string> = {
+      comparing:          '帐目比对中',
+      difference_pending: '存在差异，等待处理',
+      auto_fixing:        '自动修复中',
+      closed:             '已关闭',
+    };
+
+    const records = rows.map((b) => ({
+      id:                   b.id,
+      batchNo:              b.batchNo,
+      type:                 b.type,             // deposit | withdrawal
+      uiType:               b.type === 'deposit' ? '入金' : '出金',
+      userId:               b.userId,
+      tradeAccountId:       b.tradeAccountId,
+      walletAddress:        b.walletAddress,
+      createdAt:            b.createdAt,
+      executedAt:           b.executedAt,
+      batchTxTotal:         b.batchTxTotal,
+      onchainTxTotal:       b.onchainTxTotal,
+      difference:           b.difference,
+      differenceCount:      b.differenceCount,
+      status:               b.status,
+      uiStatus:             statusLabel[b.status] ?? b.status,
+      closedAt:             b.closedAt,
+      updatedAt:            b.updatedAt,
+    }));
+
+    return c.json({
+      success: true,
+      data: {
+        records,
+        total,
+        current,
+        pageSize,
+        pages: Math.ceil(total / pageSize),
+      },
+    });
+  } catch (err: any) {
+    console.error('[reconciliation/batchList] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /user/assetSummary
+ * 用户资产-交易明细 — 顶部用户信息卡片
+ * 测试参数: userId（必填）
+ */
+tradePaymentRoutes.get('/user/assetSummary', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const userId = c.req.query('userId') || '';
+    if (!userId) return c.json({ success: false, code: 400, msg: 'userId is required' }, 400);
+
+    // 从 user_balances 获取该用户的账户信息 + 链上余额
+    const balanceRow = await db
+      .select()
+      .from(userBalances)
+      .where(eq(userBalances.userId, userId))
+      .get();
+
+    // 从 user_transactions 获取控制信息快照
+    const lastTx = await db
+      .select()
+      .from(userTransactions)
+      .where(eq(userTransactions.userId, userId))
+      .orderBy(desc(userTransactions.tradedAt))
+      .limit(1)
+      .get();
+
+    // 持仓PnL: 开仓(open_position)求和 + 平仓(close_position)求和
+    const pnlRows = await db
+      .select({ type: userTransactions.type, amount: userTransactions.amount })
+      .from(userTransactions)
+      .where(
+        and(
+          eq(userTransactions.userId, userId),
+          sql`${userTransactions.type} IN ('open_position', 'close_position')`
+        )
+      )
+      .all();
+
+    const positionPnl = pnlRows.reduce((sum, r) => {
+      const v = parseFloat(r.amount.replace('+', ''));
+      return sum + (isNaN(v) ? 0 : v);
+    }, 0);
+
+    const positionMargin = pnlRows
+      .filter(r => r.type === 'open_position')
+      .reduce((sum, r) => {
+        const v = Math.abs(parseFloat(r.amount.replace('+', '')));
+        return sum + (isNaN(v) ? 0 : v);
+      }, 0);
+
+    const onchainBalance = parseFloat(balanceRow?.balance ?? '0') / 1e6;
+
+    return c.json({
+      success: true,
+      data: {
+        userId,
+        tradeAccountId:  lastTx?.tradeAccountId ?? null,
+        walletAddress:   lastTx?.walletAddress ?? balanceRow?.tradeAccountId ?? null,
+        onchainBalance:  onchainBalance.toFixed(4),
+        positionMargin:  positionMargin.toFixed(4),
+        positionPnl:     positionPnl.toFixed(4),
+      },
+    });
+  } catch (err: any) {
+    console.error('[user/assetSummary] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /user/transactionList
+ * 用户资产-交易明细 — 交易记录分页列表
+ * 查询参数: userId, orderId, txHash, type, status, current, pageSize
+ */
+tradePaymentRoutes.get('/user/transactionList', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const q = c.req.query();
+
+    const userId       = q.userId   || '';
+    const orderId      = q.orderId  || '';
+    const txHashQ      = q.txHash   || '';
+    const typeFilter   = q.type     || '';
+    const statusFilter = q.status   || '';
+    const current      = Math.max(1, parseInt(q.current   || '1',  10));
+    const pageSize     = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+    const offset       = (current - 1) * pageSize;
+
+    if (!userId) return c.json({ success: false, code: 400, msg: 'userId is required' }, 400);
+
+    const conditions: any[] = [eq(userTransactions.userId, userId)];
+    if (orderId)      conditions.push(like(userTransactions.orderId, `%${orderId}%`));
+    if (txHashQ)      conditions.push(like(userTransactions.txHash, `%${txHashQ}%`));
+    if (typeFilter)   conditions.push(eq(userTransactions.type, typeFilter));
+    if (statusFilter) conditions.push(eq(userTransactions.status, statusFilter));
+
+    const whereClause = and(...conditions);
+
+    const [rows, countRow] = await Promise.all([
+      db
+        .select()
+        .from(userTransactions)
+        .where(whereClause)
+        .orderBy(desc(userTransactions.tradedAt))
+        .limit(pageSize)
+        .offset(offset)
+        .all(),
+      db
+        .select({ total: sql<number>`COUNT(*)` })
+        .from(userTransactions)
+        .where(whereClause)
+        .get(),
+    ]);
+
+    const total = Number(countRow?.total ?? 0);
+
+    // UI 映射
+    const typeLabel: Record<string, string> = {
+      deposit:        '充値',
+      withdrawal:     '出金',
+      open_position:  '开仓',
+      close_position: '平仓',
+      transfer:       '划转',
+    };
+    const statusLabel: Record<string, string> = {
+      pending_packing:   '待打包',
+      packing_failed:    '打包失败',
+      packing_success:   '打包成功待确认',
+      on_chain_confirming: '链上确认中',
+      confirmed:         '确认完成',
+      confirmation_failed: '确认失败',
+    };
+
+    const records = rows.map((r) => ({
+      id:              r.id,
+      orderId:         r.orderId,
+      txHash:          r.txHash,
+      type:            r.type,
+      uiType:          typeLabel[r.type] ?? r.type,
+      fromAddress:     r.fromAddress,
+      toAddress:       r.toAddress,
+      amount:          r.amount,
+      status:          r.status,
+      uiStatus:        statusLabel[r.status] ?? r.status,
+      tradedAt:        r.tradedAt,
+      updatedAt:       r.updatedAt,
+    }));
+
+    return c.json({
+      success: true,
+      data: {
+        records,
+        total,
+        current,
+        pageSize,
+        pages: Math.ceil(total / pageSize),
+      },
+    });
+  } catch (err: any) {
+    console.error('[user/transactionList] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });

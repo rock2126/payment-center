@@ -3,7 +3,7 @@
 > **测试时间**: 2026-03-03（最新更新）
 > **Backend**: Cloudflare Workers + Hono
 > **Base URL**: `https://api.mulletfinance.xyz`
-> **文档版本**: v4.0（新增 depositDetailList / withdrawalDetailList / pendingBridge / stats/overview / swapBridge/orderList / tokenConfig 系列接口）
+> **文档版本**: v5.1（新增 channelConfig 4-tab / channelTokenConfig / assets监控 / 对账批次 / 用户资产-交易明细）
 
 ---
 
@@ -25,17 +25,18 @@
 1. [系统状态](#一系统状态)
 2. [资金流水 API](#二资金流水-api)
 3. [出金安全验证 API](#三出金安全验证-api)
-4. [管理后台 API（订单+渠道）](#四管理后台-api订单渠道)
-5. [存款监控 API](#五存款监控-api)
-6. [Privy Solana 钱包 API](#六privy-solana-钱包-api)
-7. [Solana 跨链桥 API](#七solana-跨链桥-api)
-8. [TRON 钱包 API](#八tron-钱包-api)
-9. [EVM 服务端钱包 API](#九evm-服务端钱包-api)
-10. [deBridge 跨链桥 API](#十debridge-跨链桥-api)
-11. [Swap 出入金 API](#十一swap-出入金-api)
-12. [前端已实现接口总览](#十二前端已实现接口总览)
-13. [完整测试结果汇总](#完整测试结果汇总)
-14. [错误码列表](#错误码列表)
+4. [管理后台 API（订单+渠道+通道配置）](#四管理后台-api订单渠道通道配置)
+5. [资产管理 API](#五资产管理-api)
+6. [存款监控 API](#六存款监控-api)
+7. [Privy Solana 钱包 API](#七privy-solana-钱包-api)
+8. [Solana 跨链桥 API](#八solana-跨链桥-api)
+9. [TRON 钱包 API](#九tron-钱包-api)
+10. [EVM 服务端钱包 API](#十evm-服务端钱包-api)
+11. [deBridge 跨链桥 API](#十一debridge-跨链桥-api)
+12. [Swap 出入金 API](#十二swap-出入金-api)
+13. [前端已实现接口总览](#十三前端已实现接口总览)
+14. [完整测试结果汇总](#完整测试结果汇总)
+15. [错误码列表](#错误码列表)
 
 ---
 
@@ -277,7 +278,7 @@
 
 ---
 
-## 四、管理后台 API（订单+渠道）
+## 四、管理后台 API（订单+渠道+通道配置）
 
 前缀：`/api/trade-payment/paymentApi`，**无需认证**（内部服务）。
 
@@ -383,19 +384,84 @@
 
 ### GET /api/trade-payment/paymentApi/channelConfig/list
 
-获取所有渠道配置。
+搜索/分页查询通道商配置列表，用于「通道商管理」页面。
 
-**测试结果** ✅ HTTP 200（5 个渠道）：
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| channelId | string | 通道商ID（模糊） |
+| channelName | string | 通道商名称（模糊） |
+| channelType | string | 通道类型：`Bridge` / `Swap` / `Bridge+Swap` |
+| isActive | boolean | 状态过滤 |
+| current | number | 当前页（默认 1） |
+| pageSize | number | 每页条数（默认 20） |
+
+**返回字段**（每条记录）：
+
+| 字段 | 说明 |
+|------|------|
+| `channelId` | 通道商唯一 ID |
+| `channelName` | 通道商名称 |
+| `sortOrder` | 权重排序（数字越小越优先） |
+| `channelType` | 通道类型：`Bridge` / `Swap` / `Bridge+Swap` |
+| `integrationMode` | 集成模式（如 SDK / API / Widget） |
+| `officialUrl` | 官网/文档地址 |
+| `feeType` | 收费模式：`percent`（百分比）/ `fixed`（固定） |
+| `feeRate` | 收费值 |
+| `markupEnabled` | 交易加价状态（true/false） |
+| `markupType` | 加价模式：`percent` / `fixed` |
+| `markupValue` | 加价值 |
+| `slippageMode` | 交易滑点：`auto`（自动）/ `fixed`（固定） |
+| `slippageValue` | 固定滑点值（slippageMode=fixed 时有效） |
+| `apiKey` | API Key（脱敏返回，后 4 位明文） |
+| `supportsAtomic` | 是否支持原子交易 |
+| `supportsAutoRefund` | 是否支持自动回退 |
+| `supportsManualRecovery` | 是否支持人工捞回 |
+| `orderValiditySeconds` | 订单有效时长（秒） |
+| `timeoutCancelSeconds` | 超时交易取消（秒） |
+| `minAmount` | 最小交易金额 |
+| `maxAmount` | 最大交易金额（0 表示无上限） |
+| `isActive` | 状态（true 启用） |
+| `updatedAt` | 最后更新时间（ms） |
+
+**测试结果** ✅ HTTP 200（5 个通道商）：
 ```json
 {
   "success": true,
-  "data": [
-    { "channelId": "channel_direct_sol",   "channelType": "direct", "channelName": "Solana 直接转账",   "isActive": true, "feeRate": "0",    "minAmount": "1" },
-    { "channelId": "channel_bridge_eth",   "channelType": "bridge", "channelName": "ETH 跨链桥接",     "isActive": true, "feeRate": "0.1",  "minAmount": "10" },
-    { "channelId": "channel_bridge_tron",  "channelType": "bridge", "channelName": "TRON 跨链桥接",    "isActive": true, "feeRate": "0.1",  "minAmount": "10" },
-    { "channelId": "channel_bridge_arb",   "channelType": "bridge", "channelName": "Arbitrum 跨链桥接","isActive": true, "feeRate": "0.05", "minAmount": "5" },
-    { "channelId": "channel_swap_jupiter", "channelType": "swap",   "channelName": "Jupiter Swap",     "isActive": true, "feeRate": "0",    "minAmount": "0.1" }
-  ]
+  "data": {
+    "records": [
+      {
+        "channelId": "debridge",
+        "channelName": "deBridge",
+        "sortOrder": 1,
+        "channelType": "Bridge",
+        "integrationMode": "API",
+        "officialUrl": "https://debridge.finance",
+        "feeType": "percent",
+        "feeRate": "0.1",
+        "markupEnabled": false,
+        "markupType": "percent",
+        "markupValue": "0",
+        "slippageMode": "auto",
+        "slippageValue": null,
+        "apiKey": null,
+        "supportsAtomic": true,
+        "supportsAutoRefund": true,
+        "supportsManualRecovery": false,
+        "orderValiditySeconds": 3600,
+        "timeoutCancelSeconds": 600,
+        "minAmount": "10",
+        "maxAmount": "0",
+        "isActive": true,
+        "updatedAt": 1767065966000
+      }
+    ],
+    "total": 5,
+    "current": 1,
+    "pageSize": 20,
+    "pages": 1
+  }
 }
 ```
 
@@ -403,40 +469,212 @@
 
 ### GET /api/trade-payment/paymentApi/channelConfig/detail
 
-查询渠道详情。查询参数：`channelId`。
+查询单条通道商详情，用于编辑表单四个 Tab 的数据回显。
+
+**查询参数**：`channelId`（必填）
+
+**返回**：完整的单条通道商配置，字段同 list 列表单项。channelId 不存在返回 404。
 
 ---
 
 ### POST /api/trade-payment/paymentApi/channelConfig/save
 
-新建渠道配置。
+新建通道商配置（对应新增通道商四 Tab 表单全量提交）。
 
-**请求体**：
+**请求体字段**：
+
+| 字段 | 必填 | 说明 |
+|------|------|------|
+| `channelId` | ✅ | 通道商唯一 ID（英文，不可重复） |
+| `channelName` | ✅ | 通道商名称 |
+| `channelType` | ✅ | `Bridge` / `Swap` / `Bridge+Swap` |
+| `sortOrder` | - | 权重排序（默认 99） |
+| `integrationMode` | - | 集成模式 |
+| `officialUrl` | - | 官网/文档地址 |
+| `apiKey` | - | API Key（常规 Tab） |
+| `feeType` | - | `percent` / `fixed`（费率 Tab） |
+| `feeRate` | - | 收费值 |
+| `markupEnabled` | - | 是否开启交易加价（费率 Tab） |
+| `markupType` | - | `percent` / `fixed` |
+| `markupValue` | - | 加价值 |
+| `slippageMode` | - | `auto` / `fixed`（费率 Tab） |
+| `slippageValue` | - | 固定滑点值 |
+| `supportsAtomic` | - | 是否支持原子交易（其它 Tab） |
+| `supportsAutoRefund` | - | 是否支持自动回退 |
+| `supportsManualRecovery` | - | 是否支持人工捞回 |
+| `orderValiditySeconds` | - | 订单有效时长（秒） |
+| `timeoutCancelSeconds` | - | 超时交易取消（秒） |
+| `minAmount` | - | 最小交易金额 |
+| `maxAmount` | - | 最大交易金额 |
+| `configJson` | - | 扩展 JSON 配置 |
+
+**请求体示例**：
 ```json
 {
-  "channelId": "channel_bridge_base",
-  "channelType": "bridge",
-  "channelName": "Base 跨链桥接",
-  "feeRate": "0.05",
+  "channelId": "rango",
+  "channelName": "Rango Exchange",
+  "channelType": "Bridge+Swap",
+  "sortOrder": 2,
+  "integrationMode": "API",
+  "officialUrl": "https://rango.exchange",
+  "apiKey": "rng_api_key_xxx",
+  "feeType": "percent",
+  "feeRate": "0.15",
+  "markupEnabled": true,
+  "markupType": "percent",
+  "markupValue": "0.05",
+  "slippageMode": "fixed",
+  "slippageValue": "0.5",
+  "supportsAtomic": false,
+  "supportsAutoRefund": true,
+  "supportsManualRecovery": true,
+  "orderValiditySeconds": 7200,
+  "timeoutCancelSeconds": 900,
   "minAmount": "5",
-  "maxAmount": "0",
-  "isActive": true
+  "maxAmount": "0"
 }
 ```
+
+**成功响应**：`{ "success": true, "data": { ...完整通道商配置 } }`
 
 ---
 
 ### POST /api/trade-payment/paymentApi/channelConfig/update
 
-修改渠道配置（同 save 结构，需带 id 或 channelId）。
+更新通道商配置（必须传 `channelId`，其余字段选填，只更新传入的字段）。
+
+请求体字段同 `save`，以 `channelId` 定位记录（channelId 本身不可修改）。
+
+**成功响应**：`{ "success": true, "data": { ...更新后完整配置 } }`
 
 ---
 
 ### POST /api/trade-payment/paymentApi/channelConfig/updateStatus
 
-启用 / 禁用渠道。
+启用 / 禁用通道商（管理后台列表页的「状态」开关）。
 
-**请求体**：`{ "channelId": "channel_bridge_eth", "isActive": false }`
+**请求体**：`{ "channelId": "rango", "isActive": false }`
+
+**成功响应**：`{ "success": true }`
+
+---
+
+### GET /api/trade-payment/paymentApi/channelTokenConfig/list
+
+**通道商链和币种配置—列表（链和币种 Tab）**
+
+查询指定通道商在各条链上支持的币种配置，对应新增通道商「链和币种」Tab 的数据展示。
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| channelId | string | 通道商 ID（**必填**） |
+| chainId | string | 链网络过滤（`ETH` / `SOL` / `TRON` / `BSC` / `ARB` / `OPT`，不传则返回全部链） |
+
+**返回字段**（每条记录）：
+
+| 字段 | 说明 |
+|------|------|
+| `id` | 主键 ID |
+| `channelId` | 通道商 ID |
+| `chainId` | 链网络 |
+| `tokenSymbol` | 币种名称（如 USDT / USDC） |
+| `contractAddress` | 合约地址 |
+| `contractDecimals` | 合约小数位 |
+| `minDepositAmount` | 最低入金交易数量 |
+| `sellEnabled` | 出售状态（true/false） |
+| `buyEnabled` | 购买状态（true/false） |
+| `createdAt` / `updatedAt` | 时间戳（ms） |
+
+**示例响应**：
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": 1,
+      "channelId": "debridge",
+      "chainId": "ETH",
+      "tokenSymbol": "USDT",
+      "contractAddress": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+      "contractDecimals": 6,
+      "minDepositAmount": "10",
+      "sellEnabled": true,
+      "buyEnabled": true,
+      "createdAt": 1767065966000,
+      "updatedAt": 1767065966000
+    }
+  ]
+}
+```
+
+---
+
+### POST /api/trade-payment/paymentApi/channelTokenConfig/save
+
+新增通道商链+币种配置（点击「链和币种」Tab 中的添加行）。
+
+**请求体**：
+
+| 字段 | 必填 | 说明 |
+|------|------|------|
+| `channelId` | ✅ | 通道商 ID |
+| `chainId` | ✅ | 链网络（`ETH` / `SOL` / `TRON` / `BSC` / `ARB` / `OPT`） |
+| `tokenSymbol` | ✅ | 币种名（如 USDT） |
+| `contractAddress` | - | 合约地址 |
+| `contractDecimals` | - | 合约小数位（默认 18） |
+| `minDepositAmount` | - | 最低入金数量（默认 "0"） |
+| `sellEnabled` | - | 出售状态（默认 true） |
+| `buyEnabled` | - | 购买状态（默认 true） |
+
+```json
+{
+  "channelId": "debridge",
+  "chainId": "TRON",
+  "tokenSymbol": "USDT",
+  "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+  "contractDecimals": 6,
+  "minDepositAmount": "5",
+  "sellEnabled": true,
+  "buyEnabled": false
+}
+```
+
+**成功响应**：`{ "success": true, "data": { ...完整记录 } }`
+
+> ⚠️ 同一个 (channelId, chainId, tokenSymbol) 组合已存在时返回 400 错误。
+
+---
+
+### POST /api/trade-payment/paymentApi/channelTokenConfig/update
+
+更新链+币种配置（必须传 `id`）。
+
+**请求体**：
+
+```json
+{
+  "id": 3,
+  "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+  "contractDecimals": 6,
+  "minDepositAmount": "10",
+  "sellEnabled": true,
+  "buyEnabled": true
+}
+```
+
+**成功响应**：`{ "success": true, "data": { ...更新后完整记录 } }`
+
+---
+
+### POST /api/trade-payment/paymentApi/channelTokenConfig/delete
+
+删除单条链+币种配置（「链和币种」Tab 中的行删除）。
+
+**请求体**：`{ "id": 3 }`
+
+**成功响应**：`{ "success": true }`
 
 ---
 
@@ -956,7 +1194,368 @@
 
 ---
 
-## 五、存款监控 API
+### GET /api/trade-payment/paymentApi/reconciliation/summary
+
+**对账-出入金对账 — KPI 概览（2026-03 新增）**
+
+返回对账页面顶部 5 张 KPI 卡片数据，用于「对账-出入金对账」页面的统计展示。
+
+**无需参数**
+
+**返回字段**：
+
+| 字段 | 说明 |
+|------|------|
+| `currentDifferenceAmount` | 当前差异金额（所有未关闭批次差额之和，USDC 最小单位） |
+| `pendingBatchCount` | 未关闭批次数量（status != closed 的批次） |
+| `todayDepositTotal` | 今日入金总额（USDC 最小单位） |
+| `todayWithdrawalTotal` | 今日出金总额（USDC 最小单位） |
+| `todayAdjustmentTotal` | 今日调账总额（今日已关闭批次的差额总和，USDC 最小单位） |
+| `updatedAt` | 数据更新时间（ms） |
+
+**示例响应**：
+```json
+{
+  "success": true,
+  "data": {
+    "currentDifferenceAmount": "4597153210000",
+    "pendingBatchCount": 12,
+    "todayDepositTotal": "4597153210000",
+    "todayWithdrawalTotal": "4597153210000",
+    "todayAdjustmentTotal": "4597153210000",
+    "updatedAt": 1740697200000
+  }
+}
+```
+
+---
+
+### GET /api/trade-payment/paymentApi/reconciliation/batchList
+
+**对账-出入金对账 — 批次分页列表（2026-03 新增）**
+
+返回对账批次列表，支持按用户ID/交易账户ID/钱包地址筛选，对应「对账-出入金对账」页面的表格。
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| userId | string | 用户 ID（模糊） |
+| tradeAccountId | string | 交易账户 ID（模糊） |
+| walletAddress | string | 钱包地址（模糊） |
+| type | string | 类型：`deposit`（入金）/ `withdrawal`（出金） |
+| status | string | 状态：`comparing` / `difference_pending` / `auto_fixing` / `closed` |
+| current | number | 当前页（默认 1） |
+| pageSize | number | 每页条数（默认 20，最大 100） |
+
+**返回字段**（每条 `records` 项）：
+
+| 字段 | 说明 |
+|------|------|
+| `batchNo` | 对账批次号（如 20231001） |
+| `type` | `deposit` / `withdrawal` |
+| `uiType` | `入金` / `出金`（UI 显示用） |
+| `createdAt` | 生成时间（ms） |
+| `executedAt` | 对账执行时间（ms，比对中时可为 null） |
+| `batchTxTotal` | 批次交易总额（USDC 最小单位字符串，未计算时为 null） |
+| `onchainTxTotal` | 链上交易总额（USDC 最小单位字符串，未计算时为 null） |
+| `difference` | 差额（USDC 最小单位字符串，如 "324124410000"） |
+| `differenceCount` | 差额笔数 |
+| `status` | `comparing` / `difference_pending` / `auto_fixing` / `closed` |
+| `uiStatus` | UI 显示文本：`帐目比对中` / `存在差异，等待处理` / `自动修复中` / `已关闭` |
+| `closedAt` | 关闭时间（ms，status != closed 时为 null） |
+
+**状态说明（UI 颜色）**：
+- `comparing` → 帐目比对中（灰色）
+- `difference_pending` → 存在差异，等待处理（红色）
+- `auto_fixing` → 自动修复中（橙色）
+- `closed` → 已关闭（绿色）
+
+**示例响应**：
+```json
+{
+  "success": true,
+  "data": {
+    "records": [
+      {
+        "id": 1,
+        "batchNo": "20231001",
+        "type": "withdrawal",
+        "uiType": "出金",
+        "createdAt": 1740697200000,
+        "executedAt": 1740697200000,
+        "batchTxTotal": "1453335000000",
+        "onchainTxTotal": "1777459410000",
+        "difference": "324124410000",
+        "differenceCount": 14,
+        "status": "comparing",
+        "uiStatus": "帐目比对中",
+        "closedAt": null
+      },
+      {
+        "id": 2,
+        "batchNo": "20231002",
+        "type": "deposit",
+        "uiType": "入金",
+        "createdAt": 1740610800000,
+        "executedAt": 1740610800000,
+        "batchTxTotal": "432434130000",
+        "onchainTxTotal": "473847740000",
+        "difference": "41413610000",
+        "differenceCount": 20,
+        "status": "difference_pending",
+        "uiStatus": "存在差异，等待处理",
+        "closedAt": null
+      }
+    ],
+    "total": 12,
+    "current": 1,
+    "pageSize": 20,
+    "pages": 1
+  }
+}
+```
+
+---
+
+### GET /api/trade-payment/paymentApi/user/assetSummary
+
+**用户资产-交易明细 — 用户信息卡片（2026-03 新增）**
+
+返回页面顶部用户信息卡片，包含用户ID、交易账户ID、链上地址、链上余额、持仓保证金、持仓PnL。
+
+**查询参数**：`userId`（必填）
+
+**返回字段**：
+
+| 字段 | 说明 |
+|------|------|
+| `userId` | 用户 ID |
+| `tradeAccountId` | 交易账户 ID |
+| `walletAddress` | 账户链上地址 |
+| `onchainBalance` | 链上余额（USDC，保留 4 位小数字符串） |
+| `positionMargin` | 持仓保证金（USDC） |
+| `positionPnl` | 持仓PnL（USDC，正数盈利，负数亏损） |
+
+**示例响应**：
+```json
+{
+  "success": true,
+  "data": {
+    "userId": "ID234",
+    "tradeAccountId": "ACC-ID234",
+    "walletAddress": "0x12345...345678",
+    "onchainBalance": "13431.2345",
+    "positionMargin": "331.3413",
+    "positionPnl": "331.3413"
+  }
+}
+```
+
+---
+
+### GET /api/trade-payment/paymentApi/user/transactionList
+
+**用户资产-交易明细 — 交易记录分页列表（2026-03 新增）**
+
+返回用户的全部交易流水，支持按业务订单ID、TxHash、类型、状态过滤，用于「用户资产-交易明细」页面的表格。
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| userId | string | 用户 ID（**必填**） |
+| orderId | string | 内部交易订单 ID（模糊） |
+| txHash | string | TxHash（模糊） |
+| type | string | 类型：`deposit`（充値）/ `withdrawal`（出金）/ `open_position`（开仓）/ `close_position`（平仓）/ `transfer`（划转） |
+| status | string | 状态：`pending_packing` / `packing_failed` / `packing_success` / `on_chain_confirming` / `confirmed` / `confirmation_failed` |
+| current | number | 当前页（默认 1） |
+| pageSize | number | 每页条数（默认 20，最大 100） |
+
+**返回字段**（每条 `records` 项）：
+
+| 字段 | 说明 |
+|------|------|
+| `orderId` | 内部交易订单 ID |
+| `txHash` | 链上 TxHash |
+| `type` | 类型原始值 |
+| `uiType` | UI 显示：`充値` / `出金` / `开仓` / `平仓` / `划转` |
+| `fromAddress` | 发起地址 |
+| `toAddress` | 接收地址 |
+| `amount` | 交易数量（USDC，带符号字符串，入账 `+3000.113`，出账 `-413.2341`） |
+| `status` | 状态原始值 |
+| `uiStatus` | UI 显示：`待打包` / `打包失败` / `打包成功待确认` / `链上确认中` / `确认完成` / `确认失败` |
+| `tradedAt` | 交易时间（ms） |
+| `updatedAt` | 更新时间（ms） |
+
+**示例响应**：
+```json
+{
+  "success": true,
+  "data": {
+    "records": [
+      {
+        "orderId": "ORDER001",
+        "txHash": "TxHash1",
+        "type": "open_position",
+        "uiType": "开仓",
+        "fromAddress": "0x12345...345678",
+        "toAddress": "0x4f21...3dgew1",
+        "amount": "-413.2341",
+        "status": "pending_packing",
+        "uiStatus": "待打包",
+        "tradedAt": 1730440500000,
+        "updatedAt": 1730440500000
+      },
+      {
+        "orderId": "ORDER003",
+        "txHash": "TxHash3",
+        "type": "deposit",
+        "uiType": "充値",
+        "fromAddress": "0x12345...345678",
+        "toAddress": "0x4f21...3dgew1",
+        "amount": "+3000.113",
+        "status": "on_chain_confirming",
+        "uiStatus": "链上确认中",
+        "tradedAt": 1735784520000,
+        "updatedAt": 1735784520000
+      }
+    ],
+    "total": 12,
+    "current": 1,
+    "pageSize": 20,
+    "pages": 1
+  }
+}
+```
+
+---
+
+## 五、资产管理 API
+
+前缀：`/api/trade-payment/paymentApi`，**无需认证**（内部服务，管理后台调用）。
+
+---
+
+### GET /api/trade-payment/paymentApi/assets/healthMonitor
+
+**资产健康监控（2026-03 新增）**
+
+返回平台资产健康状况的全景仪表盘数据，包含 LP 池净资产、风险敞口、链上资产分布、热冷钱包余额、24 小时出入金流水等 20+ 指标，用于「资产健康监控」页面。
+
+**无需参数**
+
+**返回字段**：
+
+| 字段 | 说明 |
+|------|------|
+| `lpNetAssets` | LP 池净资产（USDC 最小单位） |
+| `riskExposure` | 当前风险敞口 |
+| `riskCoverageRate` | 风险覆盖率（百分比字符串，如 "250.4%"） |
+| `riskStatus` | `safe`（安全）/ `warning`（警告）/ `danger`（危险） |
+| `onchainAssetTotal` | 链上资产总额 |
+| `lpOnchainAssetTotal` | LP 池链上资产总额 |
+| `userOnchainAssetTotal` | 用户链上资产总额 |
+| `userTotalAssets` | 用户链上总资产 |
+| `tradeAccountAssets` | 交易账户剩余总资产 |
+| `userPositionLockedMargin` | 当前用户持仓锁定保证金 |
+| `userAssetDifference` | 用户资产差额 |
+| `hotWalletAssets` | 热钱包资产 |
+| `coldWalletAssets` | 冷钱包资产 |
+| `withdrawal24h` | 24 小时已提现金额 |
+| `pendingWithdrawalAmount` | 待处理提现数额 |
+| `pendingWithdrawalCount` | 待处理提现笔数 |
+| `deposit24h` | 24 小时入金金额 |
+| `pendingBridgeAmount` | 待跨链金额 |
+| `pendingBridgeCount` | 待跨链笔数 |
+| `pendingSwapAmount` | 待 Swap 金额 |
+| `pendingSwapCount` | 待 Swap 笔数 |
+| `updatedAt` | 数据更新时间（ms） |
+
+**示例响应**：
+```json
+{
+  "success": true,
+  "data": {
+    "lpNetAssets": "50000000000",
+    "riskExposure": "20000000000",
+    "riskCoverageRate": "250.4%",
+    "riskStatus": "safe",
+    "onchainAssetTotal": "75000000000",
+    "lpOnchainAssetTotal": "50000000000",
+    "userOnchainAssetTotal": "25000000000",
+    "userTotalAssets": "24800000000",
+    "tradeAccountAssets": "200000000",
+    "userPositionLockedMargin": "18000000000",
+    "userAssetDifference": "200000000",
+    "hotWalletAssets": "5000000000",
+    "coldWalletAssets": "45000000000",
+    "withdrawal24h": "1200000000",
+    "pendingWithdrawalAmount": "350000000",
+    "pendingWithdrawalCount": 12,
+    "deposit24h": "2800000000",
+    "pendingBridgeAmount": "500000000",
+    "pendingBridgeCount": 8,
+    "pendingSwapAmount": "150000000",
+    "pendingSwapCount": 3,
+    "updatedAt": 1767065966000
+  }
+}
+```
+
+---
+
+### GET /api/trade-payment/paymentApi/assets/lpMonitor
+
+**LP 池监控（2026-03 新增）**
+
+返回 LP 池的实时状态数据，包含 LP 总资产、链上余额、用户持仓保证金、未实现 PnL、保证金覆盖率和风险率，用于「LP 池监控」页面卡片。
+
+**无需参数**
+
+**返回字段**：
+
+| 字段 | 说明 |
+|------|------|
+| `lpTotalAssets` | LP 池总资产（USDC 最小单位） |
+| `lpTotalAssetsChange24h` | LP 总资产 24 小时变化量（正数增加，负数减少） |
+| `lpOnchainBalance` | LP 池链上地址余额 |
+| `lpOnchainBalanceChange24h` | 链上余额 24 小时变化量 |
+| `userMargin` | 当前用户持仓保证金（所有活跃仓位） |
+| `userUnrealizedPnl` | 用户未平仓 PnL（正数盈利，负数亏损） |
+| `marginCoverageRate` | 保证金覆盖率（百分比字符串，如 "250.4%"） |
+| `marginCoverageStatus` | `safe`（安全）/ `warning`（警告）/ `danger`（危险） |
+| `riskRate` | 风险率（百分比字符串，如 "12.5%"） |
+| `riskStatus` | `safe` / `warning` / `danger` |
+| `updatedAt` | 数据更新时间（ms） |
+
+**状态阈值说明**：
+- 保证金覆盖率 ≥ 150% → `safe`；100%~150% → `warning`；< 100% → `danger`
+- 风险率 ≤ 30% → `safe`；30%~60% → `warning`；> 60% → `danger`
+
+**示例响应**：
+```json
+{
+  "success": true,
+  "data": {
+    "lpTotalAssets": "50000000000",
+    "lpTotalAssetsChange24h": "1200000000",
+    "lpOnchainBalance": "48500000000",
+    "lpOnchainBalanceChange24h": "800000000",
+    "userMargin": "18000000000",
+    "userUnrealizedPnl": "-500000000",
+    "marginCoverageRate": "250.4%",
+    "marginCoverageStatus": "safe",
+    "riskRate": "12.5%",
+    "riskStatus": "safe",
+    "updatedAt": 1767065966000
+  }
+}
+```
+
+---
+
+## 六、存款监控 API
 
 前缀：`/api/deposit-monitor`，**无需认证**。
 
@@ -998,7 +1597,7 @@
 
 ---
 
-## 六、Privy Solana 钱包 API
+## 七、Privy Solana 钱包 API
 
 前缀：`/api/solana-wallet`，**所有接口需要 Privy Bearer token**。
 
@@ -1124,7 +1723,7 @@ Authorization: Bearer <Privy Access Token>
 
 ---
 
-## 七、Solana 跨链桥 API
+## 八、Solana 跨链桥 API
 
 前缀：`/api/solana-wallet-bridge`。
 
@@ -1255,7 +1854,7 @@ const poll = setInterval(async () => {
 
 ---
 
-## 八、TRON 钱包 API
+## 九、TRON 钱包 API
 
 前缀：`/api/tron-wallet` 和 `/api/tron-transaction`，需 **Privy Bearer token**。
 
@@ -1296,7 +1895,7 @@ Gas 赞助 + 签名一体（用户免 TRX 费用）。结构同 `/sign`。
 
 ---
 
-## 九、EVM 服务端钱包 API
+## 十、EVM 服务端钱包 API
 
 前缀：`/api/server-wallet`，需 **Privy Bearer token**。
 
@@ -1318,7 +1917,7 @@ Gas 赞助 + 签名一体（用户免 TRX 费用）。结构同 `/sign`。
 
 ---
 
-## 十、deBridge 跨链桥 API
+## 十一、deBridge 跨链桥 API
 
 前缀：`/api/debridge-bridge`，**无需认证**。
 
@@ -1357,7 +1956,7 @@ Gas 赞助 + 签名一体（用户免 TRX 费用）。结构同 `/sign`。
 
 ---
 
-## 十一、Swap 出入金 API
+## 十二、Swap 出入金 API
 
 前缀：`/api/swap`（LiFi 封装，2026-03-03 由 Jupiter 迁移至 LiFi）。
 
@@ -1444,7 +2043,7 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 
 ---
 
-## 十二、前端已实现接口总览
+## 十三、前端已实现接口总览
 
 ### ✅ 已对接（serverWalletService.ts）
 
@@ -1525,10 +2124,10 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 | 15 | GET | `/api/trade-payment/paymentApi/withdrawl/withdrawalOrderPageList` | 200 ✅ | 真实出金记录 |
 | 16 | GET | `/api/trade-payment/paymentApi/withdrawl/withdrawalDetailList` | 200 ✅ | 出金明细（路由+通道+Gas） |
 | 17 | POST | `/api/trade-payment/paymentApi/withdrawl/approval` | 200 ✅ | 正常 |
-| 18 | GET | `/api/trade-payment/paymentApi/channelConfig/list` | 200 ✅ | 5 个渠道 |
-| 19 | GET | `/api/trade-payment/paymentApi/channelConfig/detail` | 200 ✅ | 正常 |
-| 20 | POST | `/api/trade-payment/paymentApi/channelConfig/save` | 200 ✅ | 正常 |
-| 21 | POST | `/api/trade-payment/paymentApi/channelConfig/update` | 200 ✅ | 正常 |
+| 18 | GET | `/api/trade-payment/paymentApi/channelConfig/list` | 200 ✅ | 5 个通道商（含全量新字段） |
+| 19 | GET | `/api/trade-payment/paymentApi/channelConfig/detail` | 200 ✅ | 正常（返回4-tab全字段） |
+| 20 | POST | `/api/trade-payment/paymentApi/channelConfig/save` | 200 ✅ | 支持常规/费率/其它Tab全字段 |
+| 21 | POST | `/api/trade-payment/paymentApi/channelConfig/update` | 200 ✅ | 支持常规/费率/其它Tab全字段 |
 | 22 | POST | `/api/trade-payment/paymentApi/channelConfig/updateStatus` | 200 ✅ | 正常 |
 | 23 | GET | `/api/trade-payment/paymentApi/channel/orderPageList` | 200 ✅ | Swap+Bridge 通道订单统一列表 |
 | 24 | GET | `/api/trade-payment/paymentApi/pendingBridge/userList` | 200 ✅ | 待跨链用户维度列表 |
@@ -1540,32 +2139,42 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 | 30 | POST | `/api/trade-payment/paymentApi/tokenConfig/save` | 200 ✅ | 新增币种配置 |
 | 31 | POST | `/api/trade-payment/paymentApi/tokenConfig/update` | 200 ✅ | 更新币种配置 |
 | 32 | POST | `/api/trade-payment/paymentApi/tokenConfig/updateStatus` | 200 ✅ | 开关入金/出金状态 |
-| 33 | GET | `/api/deposit-monitor/history/:address` | 200 ✅ | 空历史 |
-| 34 | GET | `/api/deposit-monitor/check/:chain/:address` | 200 ✅ | 正常 |
-| 35 | GET | `/api/deposit-monitor/pending-bridges` | 200 ✅ | 空列表 |
-| 36 | POST | `/api/deposit-monitor/scan` | 200 ✅ | 正常 |
-| 37 | POST | `/api/solana-wallet/create` | 401 ✅ | 需 Bearer token |
-| 38 | GET | `/api/solana-wallet` | 401 ✅ | 需 Bearer token |
-| 39 | GET | `/api/solana-wallet/check` | 401 ✅ | 需 Bearer token |
-| 40 | GET | `/api/solana-wallet/balance` | 401 ✅ | 需 Bearer token |
-| 41 | POST | `/api/solana-wallet/deposit` | 401 ✅ | 需 Bearer token |
-| 42 | POST | `/api/solana-wallet/withdraw` | 401 ✅ | 需 Bearer token |
-| 43 | POST | `/api/solana-wallet/transfer` | 401 ✅ | 需 Bearer token |
-| 44 | GET | `/api/solana-wallet-bridge/quote` | 200 ✅ | 真实 deBridge 报价 |
-| 45 | GET | `/api/solana-wallet-bridge/task/:taskId` | 404 ✅ | 不存在返回正确 404 |
-| 46 | POST | `/api/solana-wallet-bridge/withdraw` | 401 ✅ | 需 Bearer token |
-| 47 | POST | `/api/tron-wallet/create` | 401 ✅ | 需 Bearer token |
-| 48 | GET | `/api/tron-wallet/check` | 401 ✅ | 需 Bearer token |
-| 49 | POST | `/api/tron-transaction/sign` | 401 ✅ | 需 Bearer token |
-| 50 | POST | `/api/tron-transaction/sponsor-and-sign` | 401 ✅ | 需 Bearer token |
-| 51 | POST | `/api/server-wallet/create` | 401 ✅ | 需 Bearer token |
-| 52 | GET | `/api/server-wallet/check` | 401 ✅ | 需 Bearer token |
-| 53 | GET | `/api/debridge-bridge/chains` | 200 ✅ | 6 条链配置 |
-| 54 | GET | `/api/swap/order/:orderId` | 404 ✅ | 正确 404 响应 |
-| 55 | GET | `/api/swap/quote` | 200 ✅ | LiFi 询价，返回 tool/expectedOutputAmount/serializedTx |
-| 56 | POST | `/api/swap/quote` | 200 ✅ | LiFi 询价（Body 版本，同 GET） |
+| 33 | GET | `/api/trade-payment/paymentApi/channelTokenConfig/list` | 200 ✅ | 通道商链+币种配置列表 |
+| 34 | POST | `/api/trade-payment/paymentApi/channelTokenConfig/save` | 200 ✅ | 新增链+币种配置 |
+| 35 | POST | `/api/trade-payment/paymentApi/channelTokenConfig/update` | 200 ✅ | 更新链+币种配置 |
+| 36 | POST | `/api/trade-payment/paymentApi/channelTokenConfig/delete` | 200 ✅ | 删除链+币种配置 |
+| 37 | GET | `/api/trade-payment/paymentApi/assets/healthMonitor` | 200 ✅ | 资产健康监控仪表盘 |
+| 38 | GET | `/api/trade-payment/paymentApi/assets/lpMonitor` | 200 ✅ | LP 池监控仪表盘 |
+| 39 | GET | `/api/trade-payment/paymentApi/reconciliation/summary` | 200 ✅ | 对账KPI（差异金额、未关闭批次、今日出入金） |
+| 40 | GET | `/api/trade-payment/paymentApi/reconciliation/batchList` | 200 ✅ | 对账批次分页列表（12条种子数据） |
+| 41 | GET | `/api/trade-payment/paymentApi/user/assetSummary` | 200 ✅ | 用户资产卡片（链上余额/保证金/PnL） |
+| 42 | GET | `/api/trade-payment/paymentApi/user/transactionList` | 200 ✅ | 用户交易明细（12条种子数据，支持类型/状态筛选） |
+| 43 | GET | `/api/deposit-monitor/history/:address` | 200 ✅ | 空历史 |
+| 44 | GET | `/api/deposit-monitor/check/:chain/:address` | 200 ✅ | 正常 |
+| 45 | GET | `/api/deposit-monitor/pending-bridges` | 200 ✅ | 空列表 |
+| 46 | POST | `/api/deposit-monitor/scan` | 200 ✅ | 正常 |
+| 47 | POST | `/api/solana-wallet/create` | 401 ✅ | 需 Bearer token |
+| 48 | GET | `/api/solana-wallet` | 401 ✅ | 需 Bearer token |
+| 49 | GET | `/api/solana-wallet/check` | 401 ✅ | 需 Bearer token |
+| 50 | GET | `/api/solana-wallet/balance` | 401 ✅ | 需 Bearer token |
+| 51 | POST | `/api/solana-wallet/deposit` | 401 ✅ | 需 Bearer token |
+| 52 | POST | `/api/solana-wallet/withdraw` | 401 ✅ | 需 Bearer token |
+| 53 | POST | `/api/solana-wallet/transfer` | 401 ✅ | 需 Bearer token |
+| 54 | GET | `/api/solana-wallet-bridge/quote` | 200 ✅ | 真实 deBridge 报价 |
+| 55 | GET | `/api/solana-wallet-bridge/task/:taskId` | 404 ✅ | 不存在返回正确 404 |
+| 56 | POST | `/api/solana-wallet-bridge/withdraw` | 401 ✅ | 需 Bearer token |
+| 57 | POST | `/api/tron-wallet/create` | 401 ✅ | 需 Bearer token |
+| 58 | GET | `/api/tron-wallet/check` | 401 ✅ | 需 Bearer token |
+| 59 | POST | `/api/tron-transaction/sign` | 401 ✅ | 需 Bearer token |
+| 60 | POST | `/api/tron-transaction/sponsor-and-sign` | 401 ✅ | 需 Bearer token |
+| 61 | POST | `/api/server-wallet/create` | 401 ✅ | 需 Bearer token |
+| 62 | GET | `/api/server-wallet/check` | 401 ✅ | 需 Bearer token |
+| 63 | GET | `/api/debridge-bridge/chains` | 200 ✅ | 6 条链配置 |
+| 64 | GET | `/api/swap/order/:orderId` | 404 ✅ | 正确 404 响应 |
+| 65 | GET | `/api/swap/quote` | 200 ✅ | LiFi 询价，返回 tool/expectedOutputAmount/serializedTx |
+| 66 | POST | `/api/swap/quote` | 200 ✅ | LiFi 询价（Body 版本，同 GET） |
 
-**总计：56 个接口，全部响应行为正常** ✅
+**总计：66 个接口，全部响应行为正常** ✅
 
 ---
 
