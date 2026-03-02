@@ -93,6 +93,7 @@ async function sendLarkMessage(text: string): Promise<void> {
 
 interface ChainResult {
   chain: string;
+  address: string;
   balance: string;
   unit: string;
   below: boolean;
@@ -118,22 +119,23 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
 
   function toChainResult(
     label: string,
+    address: string,
     unit: string,
     threshold: number,
     settled: PromiseSettledResult<string>
   ): ChainResult {
     if (settled.status === 'fulfilled') {
       const balance = settled.value;
-      return { chain: label, balance, unit, below: parseFloat(balance) < threshold, threshold };
+      return { chain: label, address, balance, unit, below: parseFloat(balance) < threshold, threshold };
     }
-    return { chain: label, balance: '?', unit, below: false, threshold, error: String((settled as PromiseRejectedResult).reason) };
+    return { chain: label, address, balance: '?', unit, below: false, threshold, error: String((settled as PromiseRejectedResult).reason) };
   }
 
   const results: ChainResult[] = [
-    toChainResult('ETH', 'ETH', ALERT_THRESHOLDS.eth, ethResult),
-    toChainResult('BNB', 'BNB', ALERT_THRESHOLDS.bnb, bnbResult),
-    toChainResult('TRX', 'TRX', ALERT_THRESHOLDS.trx, trxResult),
-    toChainResult('SOL', 'SOL', ALERT_THRESHOLDS.sol, solResult),
+    toChainResult('ETH', MONITOR_ADDRESSES.eth, 'ETH', ALERT_THRESHOLDS.eth, ethResult),
+    toChainResult('BNB', MONITOR_ADDRESSES.bnb, 'BNB', ALERT_THRESHOLDS.bnb, bnbResult),
+    toChainResult('TRX', MONITOR_ADDRESSES.trx, 'TRX', ALERT_THRESHOLDS.trx, trxResult),
+    toChainResult('SOL', MONITOR_ADDRESSES.sol, 'SOL', ALERT_THRESHOLDS.sol, solResult),
   ];
 
   const hasAlert = results.some((r) => r.below || r.error);
@@ -141,8 +143,8 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
 
   // 构建消息正文
   const lines = results.map((r) => {
-    if (r.error) return `❌ ${r.chain}: 查询失败 — ${r.error}`;
-    if (r.below)  return `🚨 ${r.chain}: ${r.balance} ${r.unit}  ⚠️ 低于 ${r.threshold} ${r.unit}`;
+    if (r.error) return `❌ ${r.chain}: 查询失败 — ${r.error}\n   地址: ${r.address}`;
+    if (r.below)  return `🚨 ${r.chain}: ${r.balance} ${r.unit}  ⚠️ 低于 ${r.threshold} ${r.unit}\n   地址: ${r.address}`;
     return           `✅ ${r.chain}: ${r.balance} ${r.unit}`;
   });
 
