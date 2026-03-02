@@ -2,7 +2,7 @@
 
 Mars Liquid 后端服务是一个基于 Cloudflare Workers 构建的高性能无服务器 API，为 Mars 跨链 DeFi 协议提供完整的后端支持。集成了 DEX 交易、Mars 协议服务、数据库管理、缓存系统和 Substreams 数据索引。
 
-## 🚀 核心功能
+## 核心功能
 
 ### 🌊 Mars 协议服务
 - **收益聚合**: 通过 Kamino Earn 和 Jupiter Lend 集成实现自动化收益优化
