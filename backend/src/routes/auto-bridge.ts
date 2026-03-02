@@ -452,48 +452,37 @@ async function sendRawTransaction(rpcUrl: string, signedTx: string): Promise<str
 // ========== TRON 相关辅助函数 ==========
 
 /**
- * 构建 TRC20 approve 交易
+ * 构建 TRC20 approve 交易（与前端一致：使用 TronWeb typed parameters）
  */
 async function buildTronApproveTx(
   tokenAddress: string,
   ownerAddress: string,
-  spenderAddress: string,
+  spenderAddress: string, // base58 格式
   amount: string,
   env: Env
 ): Promise<any> {
-  // 将 TRON base58 地址转换为 hex（用于参数编码）
-  // spenderAddress 可能是 T... 格式或已经是 hex
-  let spenderHex: string;
-  if (spenderAddress.startsWith('T')) {
-    spenderHex = tronBase58ToHex(spenderAddress).slice(2); // 移除 0x 前缀
-  } else if (spenderAddress.startsWith('0x')) {
-    spenderHex = spenderAddress.slice(2);
-  } else {
-    spenderHex = spenderAddress;
-  }
-  
-  const amountHex = BigInt(amount).toString(16).padStart(64, '0');
-  const parameter = spenderHex.slice(-40).padStart(64, '0') + amountHex;
-  
-  const response = await fetch(`https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}/wallet/triggersmartcontract`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      owner_address: ownerAddress,
-      contract_address: tokenAddress,
-      function_selector: 'approve(address,uint256)',
-      parameter,
-      fee_limit: 100_000_000, // 100 TRX
-      call_value: 0,
-      visible: true
-    })
+  const { TronWeb } = await import('tronweb');
+  const tronWeb = new TronWeb({
+    fullHost: `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}`,
   });
-  
-  const result = await response.json() as any;
-  if (result.result?.code) {
-    throw new Error(`TRON API error: ${result.result.message}`);
+
+  const parameter = [
+    { type: 'address', value: spenderAddress },
+    { type: 'uint256', value: amount },
+  ];
+
+  const result = await tronWeb.transactionBuilder.triggerSmartContract(
+    tokenAddress,
+    'approve(address,uint256)',
+    { feeLimit: 50_000_000, callValue: 0 }, // 50 TRX，与前端一致
+    parameter,
+    ownerAddress
+  );
+
+  if (!result.result?.result) {
+    throw new Error(`Failed to build approve transaction: ${JSON.stringify(result.result)}`);
   }
-  
+
   return result.transaction;
 }
 
@@ -1450,13 +1439,12 @@ async function executeTronBridge(
 
     let approveTxId = '';
     if (currentAllowance < requiredAmount) {
-      // 使用 MAX uint256 approve，避免每次重新 approve
-      const MAX_UINT256 = '115792089237316195423570985008687907853269984665640564039457584007913129639935';
+      // approve 精确 amount，与前端一致
       const approveTx = await buildTronApproveTx(
         tokenConfig.address,
         walletAddress,
         debridgeTronContract,
-        MAX_UINT256,
+        amount,
         env
       );
 
