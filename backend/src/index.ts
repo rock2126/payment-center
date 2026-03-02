@@ -323,27 +323,27 @@ export default {
 				}
 					break;
 				
-			case "*/2 * * * *": // Every 2 minutes - Tron bridge processing
-				// 🔥 Tron 两步桥接处理（Solana → BSC → Tron）
-				console.log("🌉 Processing Tron two-hop bridges...");
-				try {
-					await processTronBridgeTasks(env);
-					console.log("✅ Tron bridge processing completed");
-				} catch (error) {
-					console.error("❌ Tron bridge processing failed:", error);
-				}
-				break;
-
-			// case "*/10 * * * *": // Every 10 minutes - Faucet wallet balance monitoring
-			// 	// 💰 Faucet 钱包余额监控
-			// 	console.log("💰 Checking faucet wallet balances...");
+			// case "*/2 * * * *": // Every 2 minutes - Tron bridge processing
+			// 	// 🔥 Tron 两步桥接处理（Solana → BSC → Tron）
+			// 	console.log("🌉 Processing Tron two-hop bridges...");
 			// 	try {
-			// 		await checkFaucetWalletBalances(env);
-			// 		console.log("✅ Faucet wallet balance check completed");
+			// 		await processTronBridgeTasks(env);
+			// 		console.log("✅ Tron bridge processing completed");
 			// 	} catch (error) {
-			// 		console.error("❌ Faucet wallet balance check failed:", error);
+			// 		console.error("❌ Tron bridge processing failed:", error);
 			// 	}
 			// 	break;
+
+			case "*/10 * * * *": // Every 10 minutes - Faucet wallet balance monitoring
+				// 💰 Faucet 钱包余额监控
+				console.log("💰 Checking faucet wallet balances...");
+				try {
+					await checkFaucetWalletBalances(env);
+					console.log("✅ Faucet wallet balance check completed");
+				} catch (error) {
+					console.error("❌ Faucet wallet balance check failed:", error);
+				}
+				break;
 
 			case "0 2 * * 0": // log-cleanup - Clean logs every Sunday at 2am
 					console.log("🧹 Running log cleanup...");
