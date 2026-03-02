@@ -150,7 +150,7 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
 
   const header = hasAlert ? '🚨【gas faucet 余额告警】' : '💰【gas faucet 余额巡检】';
   const footer = hasAlert
-    ? '\n💸💸💸\n🙏 求求了，请给 faucet 充值 gas 吧！不然用户的钱就出不来了！🙏\n💸💸💸'
+    ? '\n————————————————\n⛽ Gas 快没了，钱包在哭泣 😭\n请速速充值，拯救用户于水深火热之中 🚒💨\n————————————————'
     : '';
   const message = [header, timestamp, '', ...lines, footer].join('\n');
 
