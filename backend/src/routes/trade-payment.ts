@@ -30,6 +30,9 @@
  *
  * 出入金统计（演示页）：
  *   GET  /stats/overview             — 累计入金/出金、时序图、币种分布、通道分布
+ *
+ * 跨链和Swap交易明细（演示页）：
+ *   GET  /swapBridge/orderList        — 跨链(Bridge)+Swap 交易明细统一列表
  */
 
 import { Hono } from 'hono';
@@ -1717,6 +1720,215 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
     });
   } catch (err: any) {
     console.error('[StatsOverview] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /swapBridge/orderList
+ * 跨链和Swap交易明细统一列表
+ *
+ * Query params:
+ *   linkedOrderId  — 关联出入金订单ID（depositId / withdrawalId 精确匹配）
+ *   orderId        — 通道订单ID（精确）
+ *   channel        — jupiter | lifi | raydium | debridge
+ *   orderType      — deposit | withdrawal
+ *   fromAddress    — 发起地址
+ *   toAddress      — 接收地址
+ *   txHash         — 发起源txHash
+ *   fromChain      — 发起链网络
+ *   fromToken      — 发起币种（前缀模糊）
+ *   toChain        — 接收链网络
+ *   toToken        — 接收币种（前缀模糊）
+ *   status         — 订单状态（原始值）
+ *   startTime      — 发起时间起（ms）
+ *   endTime        — 发起时间止（ms）
+ *   current        — 页码（默认1）
+ *   pageSize       — 每页条数（默认20，最大100）
+ */
+tradePaymentRoutes.get('/swapBridge/orderList', async (c) => {
+  try {
+    const db = c.env.DB ? drizzle(c.env.DB) : drizzle(c.env.DB_D1);
+    const {
+      linkedOrderId,
+      orderId,
+      channel,
+      orderType,
+      fromAddress,
+      toAddress,
+      txHash,
+      fromChain,
+      fromToken,
+      toChain,
+      toToken,
+      status,
+      startTime,
+      endTime,
+      current  = '1',
+      pageSize = '20',
+    } = c.req.query();
+
+    const page  = Math.max(1, parseInt(current));
+    const limit = Math.min(100, parseInt(pageSize) || 20);
+
+    const isBridgeOnly = channel === 'debridge';
+    const isSwapOnly   = channel && channel !== 'debridge';
+
+    // ---------- swapOrders ----------
+    const swapConds: any[] = [];
+    if (orderId)     swapConds.push(eq(swapOrders.orderId, orderId));
+    if (isSwapOnly)  swapConds.push(eq(swapOrders.swapTool, channel));
+    if (orderType)   swapConds.push(eq(swapOrders.type, orderType));
+    if (fromAddress) swapConds.push(eq(swapOrders.sourceAddress, fromAddress));
+    if (toAddress)   swapConds.push(eq(swapOrders.destinationAddress, toAddress));
+    if (txHash)      swapConds.push(eq(swapOrders.sourceTxHash, txHash));
+    if (fromChain)   swapConds.push(eq(swapOrders.sourceChain, fromChain));
+    if (fromToken)   swapConds.push(like(swapOrders.sourceToken, `${fromToken}%`));
+    if (toChain)     swapConds.push(eq(swapOrders.destinationChain, toChain));
+    if (toToken)     swapConds.push(like(swapOrders.destinationToken, `${toToken}%`));
+    if (status)      swapConds.push(eq(swapOrders.status, status));
+    if (startTime)   swapConds.push(gte(swapOrders.createdAt, new Date(parseInt(startTime))));
+    if (endTime)     swapConds.push(lte(swapOrders.createdAt, new Date(parseInt(endTime))));
+    if (linkedOrderId) {
+      swapConds.push(or(
+        eq(swapOrders.depositId,   linkedOrderId),
+        eq(swapOrders.withdrawalId, linkedOrderId),
+      ));
+    }
+
+    // ---------- bridgeOrders ----------
+    const bridgeConds: any[] = [];
+    if (orderId) bridgeConds.push(eq(bridgeOrders.orderId, orderId));
+    if (orderType) {
+      const bType = orderType === 'deposit' ? 'consolidation' : 'withdrawal';
+      bridgeConds.push(eq(bridgeOrders.type, bType));
+    }
+    if (fromAddress) bridgeConds.push(eq(bridgeOrders.sourceAddress, fromAddress));
+    if (toAddress)   bridgeConds.push(eq(bridgeOrders.destinationAddress, toAddress));
+    if (txHash)      bridgeConds.push(eq(bridgeOrders.txHash, txHash));
+    if (fromChain)   bridgeConds.push(eq(bridgeOrders.sourceChain, fromChain));
+    if (fromToken)   bridgeConds.push(like(bridgeOrders.sourceToken, `${fromToken}%`));
+    if (toChain)     bridgeConds.push(eq(bridgeOrders.destinationChain, toChain));
+    if (toToken)     bridgeConds.push(like(bridgeOrders.destinationToken, `${toToken}%`));
+    if (status)      bridgeConds.push(eq(bridgeOrders.status, status));
+    if (startTime)   bridgeConds.push(gte(bridgeOrders.createdAt, new Date(parseInt(startTime))));
+    if (endTime)     bridgeConds.push(lte(bridgeOrders.createdAt, new Date(parseInt(endTime))));
+    if (linkedOrderId) {
+      bridgeConds.push(or(
+        eq(bridgeOrders.coboDepositId,   linkedOrderId),
+        eq(bridgeOrders.coboWithdrawalId, linkedOrderId),
+      ));
+    }
+
+    // Run queries (skip table if channel filter excludes it)
+    const [swapRows, bridgeRows] = await Promise.all([
+      isBridgeOnly ? Promise.resolve([]) :
+        db.select().from(swapOrders)
+          .where(swapConds.length ? and(...swapConds) : undefined)
+          .orderBy(desc(swapOrders.createdAt))
+          .all(),
+      isSwapOnly ? Promise.resolve([]) :
+        db.select().from(bridgeOrders)
+          .where(bridgeConds.length ? and(...bridgeConds) : undefined)
+          .orderBy(desc(bridgeOrders.createdAt))
+          .all(),
+    ]);
+
+    // Status UI mapping
+    const mapSwapUiStatus = (s: string) => {
+      switch (s) {
+        case 'pending_signature': return '待签名';
+        case 'signed':            return '签名完成待交易';
+        case 'submitted':         return '签名完成待交易';
+        case 'completed':         return '交易成功';
+        case 'failed':            return '交易失败';
+        case 'cancelled':         return '取消交易';
+        default:                  return s;
+      }
+    };
+    const mapBridgeUiStatus = (s: string) => {
+      switch (s) {
+        case 'pending':   return '待处理';
+        case 'fulfilled': return '交易成功';
+        case 'failed':    return '交易失败';
+        default:          return s;
+      }
+    };
+
+    // Normalise to unified shape
+    const swapMapped = swapRows.map(s => ({
+      kind:             'swap' as const,
+      linkedOrderId:    s.depositId ?? s.withdrawalId ?? null,
+      orderId:          s.orderId,
+      channel:          s.swapTool ?? 'swap',
+      orderType:        s.type,           // deposit | withdrawal
+      sourceTxHash:     s.sourceTxHash ?? null,
+      txHash:           s.txHash ?? null,
+      fromAddress:      s.sourceAddress ?? null,
+      fromChain:        s.sourceChain,
+      fromToken:        s.sourceToken,
+      fromAmount:       s.sourceAmount,
+      toAddress:        s.destinationAddress,
+      toChain:          s.destinationChain,
+      toToken:          s.destinationToken,
+      arrivedAmount:    s.actualAmount ?? null,
+      protocolFee:      s.protocolFee ?? null,
+      protocolFeeToken: s.sourceToken ?? null,
+      gasFee:           s.gasFee ?? null,
+      gasFeeToken:      s.sourceToken ?? null,
+      slippage:         s.slippage ? `${s.slippage}%` : null,
+      status:           s.status,
+      uiStatus:         mapSwapUiStatus(s.status),
+      createdAt:        s.createdAt.getTime(),
+      updatedAt:        s.updatedAt.getTime(),
+      completedAt:      s.completedAt?.getTime() ?? null,
+    }));
+
+    const bridgeMapped = bridgeRows.map(b => ({
+      kind:             'bridge' as const,
+      linkedOrderId:    b.coboDepositId ?? b.coboWithdrawalId ?? null,
+      orderId:          b.orderId,
+      channel:          'deBridge',
+      orderType:        b.type === 'consolidation' ? 'deposit' : 'withdrawal',
+      sourceTxHash:     b.txHash ?? null,  // bridge source-chain tx
+      txHash:           b.fulfillTxHash ?? null,
+      fromAddress:      b.sourceAddress ?? null,
+      fromChain:        b.sourceChain,
+      fromToken:        b.sourceToken,
+      fromAmount:       b.sourceAmount,
+      toAddress:        b.destinationAddress,
+      toChain:          b.destinationChain,
+      toToken:          b.destinationToken,
+      arrivedAmount:    b.actualAmount ?? null,
+      protocolFee:      null,
+      protocolFeeToken: null,
+      gasFee:           null,
+      gasFeeToken:      null,
+      slippage:         null,
+      status:           b.status,
+      uiStatus:         mapBridgeUiStatus(b.status),
+      createdAt:        b.createdAt.getTime(),
+      updatedAt:        b.updatedAt.getTime(),
+      completedAt:      b.completedAt?.getTime() ?? null,
+    }));
+
+    // Merge & sort by createdAt desc, then paginate
+    const all     = [...swapMapped, ...bridgeMapped].sort((a, b) => b.createdAt - a.createdAt);
+    const total   = all.length;
+    const records = all.slice((page - 1) * limit, page * limit);
+
+    return c.json({
+      success: true,
+      data: {
+        records,
+        total,
+        current: page,
+        pageSize: limit,
+        pages: Math.ceil(total / limit),
+      },
+    });
+  } catch (err: any) {
+    console.error('[swapBridge/orderList] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
