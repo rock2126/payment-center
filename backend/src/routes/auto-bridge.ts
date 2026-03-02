@@ -28,7 +28,6 @@ const CHAIN_CONFIG: Record<string, {
 }> = {
   ethereum: { chainId: 1, name: 'Ethereum' },
   bsc: { chainId: 56, name: 'BSC' },
-  arbitrum: { chainId: 42161, name: 'Arbitrum One' },
   polygon: { chainId: 137, name: 'Polygon' },
   optimism: { chainId: 10, name: 'Optimism' },
   base: { chainId: 8453, name: 'Base' },
@@ -37,10 +36,6 @@ const CHAIN_CONFIG: Record<string, {
 
 // Token 地址
 const TOKEN_CONFIG: Record<string, Record<string, { address: string; decimals: number }>> = {
-  arbitrum: {
-    USDT: { address: '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9', decimals: 6 },
-    USDC: { address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', decimals: 6 },
-  },
   bsc: {
     USDT: { address: '0x55d398326f99059ff775485246999027b3197955', decimals: 18 },
     USDC: { address: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d', decimals: 18 },
@@ -94,7 +89,6 @@ function getRpcUrl(chain: string, env: Env): string {
   const rpcs: Record<string, string> = {
     ethereum: `https://rpc.ankr.com/eth/${ankrKey}`,
     bsc: `https://rpc.ankr.com/bsc/${ankrKey}`,
-    arbitrum: `https://rpc.ankr.com/arbitrum/${ankrKey}`,
     polygon: `https://rpc.ankr.com/polygon/${ankrKey}`,
     optimism: `https://rpc.ankr.com/optimism/${ankrKey}`,
     base: `https://rpc.ankr.com/base/${ankrKey}`,
@@ -350,12 +344,7 @@ async function autoSponsorWallet(
   let fundingAmount: string; // ETH/BNB amount
   let explorerUrl: string;
   
-  if (chain === 'arbitrum') {
-    rpcUrl = env.ARBITRUM_RPC_URL || `https://rpc.ankr.com/arbitrum/${env.ANKR_API_KEY || ''}`;
-    faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY; // 统一使用 ETHEREUM_FAUCET_PRIVATE_KEY
-    fundingAmount = '0.001'; // 0.001 ETH (~$3)
-    explorerUrl = 'https://arbiscan.io/tx/';
-  } else if (chain === 'bsc') {
+  if (chain === 'bsc') {
     rpcUrl = env.BSC_MAINNET_RPC_URL || `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY || ''}`;
     faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY; // 统一使用 ETHEREUM_FAUCET_PRIVATE_KEY
     fundingAmount = '0.005'; // 0.005 BNB (~$3)
@@ -1712,7 +1701,7 @@ const MIN_BRIDGE_AMOUNT = BigInt(1_000_000); // 1 USDC (6 decimals)
 const MIN_BRIDGE_AMOUNT_18 = BigInt('1000000000000000000'); // 1 USDC (18 decimals for BSC)
 
 // EVM 链列表（所有 EVM 链共享同一个地址）
-const EVM_CHAINS = ['ethereum', 'arbitrum', 'bsc', 'base', 'polygon'];
+const EVM_CHAINS = ['ethereum', 'bsc', 'base', 'polygon'];
 
 /**
  * Cron 调用：扫描所有 Privy Server Wallet 余额，有余额就自动桥接

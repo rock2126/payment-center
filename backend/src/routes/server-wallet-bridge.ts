@@ -2,7 +2,7 @@
  * Server Wallet Bridge Service
  * 
  * 后端 Server Wallet 跨链桥接服务
- * 用于从 Server Wallet (Arbitrum, BSC, Ethereum 等) 桥接到 Solana
+ * 用于从 Server Wallet (BSC, Ethereum 等) 桥接到 Solana
  * 
  * 工作流程:
  * 1. 前端检测到充值后调用此 API
@@ -29,7 +29,6 @@ const CHAIN_CONFIG: Record<string, {
 }> = {
   ethereum: { chainId: 1, name: 'Ethereum', rpcUrl: '' },
   bsc: { chainId: 56, name: 'BSC', rpcUrl: '' },
-  arbitrum: { chainId: 42161, name: 'Arbitrum One', rpcUrl: '' },
   polygon: { chainId: 137, name: 'Polygon', rpcUrl: '' },
   optimism: { chainId: 10, name: 'Optimism', rpcUrl: '' },
   base: { chainId: 8453, name: 'Base', rpcUrl: '' },
@@ -45,10 +44,6 @@ const TOKEN_CONFIG: Record<string, Record<string, { address: string; decimals: n
   bsc: {
     USDT: { address: '0x55d398326f99059ff775485246999027b3197955', decimals: 18 },
     USDC: { address: '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d', decimals: 18 },
-  },
-  arbitrum: {
-    USDT: { address: '0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9', decimals: 6 },
-    USDC: { address: '0xaf88d065e77c8cc2239327c5edb3a432268e5831', decimals: 6 },
   },
   polygon: {
     USDT: { address: '0xc2132d05d31c914a87c6611c10748aeb04b58e8f', decimals: 6 },
@@ -110,7 +105,6 @@ function getRpcUrl(chain: string, env: Env): string {
   const rpcs: Record<string, string> = {
     ethereum: `https://rpc.ankr.com/eth/${ankrKey}`,
     bsc: `https://rpc.ankr.com/bsc/${ankrKey}`,
-    arbitrum: `https://rpc.ankr.com/arbitrum/${ankrKey}`,
     polygon: `https://rpc.ankr.com/polygon/${ankrKey}`,
     optimism: `https://rpc.ankr.com/optimism/${ankrKey}`,
     base: `https://rpc.ankr.com/base/${ankrKey}`,
@@ -298,7 +292,7 @@ async function waitForTransaction(rpcUrl: string, txHash: string, timeout = 2000
  * 使用 Server Wallet 从 EVM 链桥接到 Solana
  * 
  * Body:
- *   - chain: 'arbitrum' | 'bsc' | 'ethereum' | etc.
+ *   - chain: 'bsc' | 'ethereum' | etc.
  *   - walletId: Server Wallet ID
  *   - walletAddress: Server Wallet 地址
  *   - amount: 金额（最小单位）

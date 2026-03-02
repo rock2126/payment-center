@@ -8,7 +8,7 @@
  * - TRON: TRC20 USDT/USDC
  * - Ethereum: ERC20 USDT/USDC  
  * - Solana: SPL USDT/USDC
- * - Arbitrum/BSC/Base: ERC20 tokens
+ * - BSC/Base: ERC20 tokens
  * 
  * 使用方式:
  * 1. 通过 Cloudflare Cron 定时触发 (每分钟)
@@ -36,10 +36,6 @@ const TOKEN_CONFIG = {
     USDT: { address: '0xdAC17F958D2ee523a2206206994597C13D831ec7', decimals: 6 },
     USDC: { address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', decimals: 6 },
   },
-  arbitrum: {
-    USDT: { address: '0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9', decimals: 6 },
-    USDC: { address: '0xaf88d065e77c8cC2239327C5EDb3A432268e5831', decimals: 6 },
-  },
   bsc: {
     USDT: { address: '0x55d398326f99059fF775485246999027B3197955', decimals: 18 },
     USDC: { address: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', decimals: 18 },
@@ -52,11 +48,10 @@ const TOKEN_CONFIG = {
 
 // RPC 配置
 const getRpcUrl = (chain: string, env: Env) => {
-  const ankrKey = env.ANKR_API_KEY || '61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865';
+  const ankrKey = env.ANKR_API_KEY;
   const rpcs: Record<string, string> = {
     tron: `https://rpc.ankr.com/premium-http/tron/${ankrKey}`,
     ethereum: env.ETHEREUM_RPC_URL || `https://rpc.ankr.com/eth/${ankrKey}`,
-    arbitrum: `https://rpc.ankr.com/arbitrum/${ankrKey}`,
     bsc: `https://rpc.ankr.com/bsc/${ankrKey}`,
     // 🔥 优先使用Helius（性能更好），fallback到Ankr
     solana: env.SOLANA_RPC_URL || 'https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3',
@@ -719,7 +714,6 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       solana: 'SOL',
       ethereum: 'ETH',
       tron: 'TRON',
-      arbitrum: 'ARB',
       bsc: 'BSC',
       base: 'BASE',
       polygon: 'MATIC',
@@ -984,7 +978,6 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
             SOL: 'solana',
             ETH: 'ethereum',
             TRON: 'tron',
-            ARB: 'arbitrum',
             BSC: 'bsc',
             BASE: 'base',
             MATIC: 'polygon',
@@ -1021,7 +1014,6 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
               // EVM 钱包需要展开到所有 EVM 链
               if (chain === 'evm') {
                 wallets.push({ chain: 'ethereum', address, userId });
-                wallets.push({ chain: 'arbitrum', address, userId });
                 wallets.push({ chain: 'bsc', address, userId });
               } else {
                 wallets.push({ chain, address, userId });
@@ -1229,7 +1221,7 @@ app.get('/history/:address', async (c) => {
   try {
     // 查找所有链上的充值记录
     const events: DepositDetection[] = [];
-    const chains = ['tron', 'ethereum', 'arbitrum', 'bsc', 'solana'];
+    const chains = ['tron', 'ethereum', 'bsc', 'solana'];
 
     for (const chain of chains) {
       const prefix = `deposit:event:${chain}:${address}:`;
