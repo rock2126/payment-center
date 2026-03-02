@@ -1432,7 +1432,7 @@ async function executeTronBridge(
     // fallback: 若 allowanceTarget 不存在，用 tx.to（同一合约）
     const allowanceTargetHex = txData.tx?.allowanceTarget || txData.tx?.to || '0xE6f924E3C42350684aF70F798c3cA2533A4c5Bd0';
     const { TronWeb: TronWebForAddr } = await import('tronweb');
-    const _twAddr = new TronWebForAddr({ fullHost: 'https://api.trongrid.io' });
+    const _twAddr = new TronWebForAddr({ fullHost: `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` });
     // allowanceTarget 是 hex → 转 base58
     const debridgeTronContract = allowanceTargetHex.startsWith('0x') || allowanceTargetHex.startsWith('41')
       ? _twAddr.address.fromHex(allowanceTargetHex)
