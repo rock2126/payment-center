@@ -33,6 +33,13 @@
  *
  * 跨链和Swap交易明细（演示页）：
  *   GET  /swapBridge/orderList        — 跨链(Bridge)+Swap 交易明细统一列表
+ *
+ * 出入金币种配置：
+ *   GET  /tokenConfig/list            — 币种配置列表（按链筛选+语义搜索）
+ *   GET  /tokenConfig/detail          — 币种配置详情（按 id）
+ *   POST /tokenConfig/save            — 新增币种配置
+ *   POST /tokenConfig/update          — 更新币种配置
+ *   POST /tokenConfig/updateStatus    — 开关入金/出金状态
  */
 
 import { Hono } from 'hono';
@@ -48,6 +55,7 @@ import {
   bridgeOrders,
   pendingBridgeSummary,
   pendingSwapSummary,
+  tokenConfigs,
   type NewChannelConfig,
 } from '../database/privy-schema';
 import {
@@ -880,21 +888,23 @@ tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
 });
 
 // ================================================================
-// 渠道配置
+// 渠道配置（通道商管理）
 // ================================================================
 
 /**
  * GET /channelConfig/list
- * 渠道配置列表
+ * 通道商列表
+ * Query: channelId（ID模糊）, channelName（名称模糊）, channelType, isActive
  */
 tradePaymentRoutes.get('/channelConfig/list', async (c) => {
   const db = drizzle(c.env.D1_COBO_DATABASE!);
-  const channelType = c.req.query('channelType');
-  const isActive    = c.req.query('isActive');
+  const { channelId: channelIdKw, channelName: channelNameKw, channelType, isActive } = c.req.query();
 
   const conditions: any[] = [];
-  if (channelType) conditions.push(eq(channelConfigs.channelType, channelType));
-  if (isActive !== undefined) {
+  if (channelIdKw)   conditions.push(like(channelConfigs.channelId,   `%${channelIdKw}%`));
+  if (channelNameKw) conditions.push(like(channelConfigs.channelName, `%${channelNameKw}%`));
+  if (channelType)   conditions.push(eq(channelConfigs.channelType,   channelType));
+  if (isActive !== undefined && isActive !== '') {
     conditions.push(eq(channelConfigs.isActive, isActive === '1' || isActive === 'true'));
   }
 
@@ -903,18 +913,19 @@ tradePaymentRoutes.get('/channelConfig/list', async (c) => {
       .select()
       .from(channelConfigs)
       .where(conditions.length > 0 ? and(...conditions) : undefined)
-      .orderBy(desc(channelConfigs.createdAt));
+      .orderBy(asc(channelConfigs.sortOrder), asc(channelConfigs.id));
 
     return c.json({ success: true, data: rows });
   } catch (err: any) {
+    console.error('[channelConfig/list] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
 
 /**
  * GET /channelConfig/detail
- * 渠道详情
- * Query: channelId
+ * 通道商详情（编辑表单回显）
+ * Query: channelId（通道商唯一ID）
  */
 tradePaymentRoutes.get('/channelConfig/detail', async (c) => {
   const db = drizzle(c.env.D1_COBO_DATABASE!);
@@ -923,77 +934,115 @@ tradePaymentRoutes.get('/channelConfig/detail', async (c) => {
   if (!channelId) return c.json({ error: 'channelId is required' }, 400);
 
   try {
-    const rows = await db
+    const [row] = await db
       .select()
       .from(channelConfigs)
       .where(eq(channelConfigs.channelId, channelId))
-      .limit(1);
+      .limit(1)
+      .all();
 
-    if (!rows.length) return c.json({ error: 'Channel not found' }, 404);
-    return c.json({ success: true, data: rows[0] });
+    if (!row) return c.json({ error: 'Channel not found' }, 404);
+    return c.json({ success: true, data: row });
   } catch (err: any) {
+    console.error('[channelConfig/detail] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
 
 /**
  * POST /channelConfig/save
- * 新增渠道
- * Body: { channelType, channelName, feeRate, minAmount, maxAmount, configJson }
+ * 新增通道商
+ * Body: {
+ *   channelId, channelName, channelType, sortOrder?,
+ *   integrationMode?, officialUrl?,
+ *   feeType?, feeRate?,
+ *   markupEnabled?, markupType?, markupValue?,
+ *   minAmount?, maxAmount?, configJson?
+ * }
  */
 tradePaymentRoutes.post('/channelConfig/save', async (c) => {
   const db = drizzle(c.env.D1_COBO_DATABASE!);
   const body = await c.req.json();
 
-  const { channelType, channelName, feeRate, minAmount, maxAmount, configJson } = body;
+  const {
+    channelId, channelName, channelType, sortOrder,
+    integrationMode, officialUrl,
+    feeType, feeRate,
+    markupEnabled, markupType, markupValue,
+    minAmount, maxAmount, configJson,
+  } = body;
 
-  if (!channelType || !channelName) {
-    return c.json({ error: 'channelType and channelName are required' }, 400);
+  if (!channelId || !channelName || !channelType) {
+    return c.json({ error: 'channelId, channelName and channelType are required' }, 400);
   }
 
   const now = new Date();
-  const channelId = genId('channel');
-
   const newChannel: NewChannelConfig = {
     channelId,
-    channelType,
     channelName,
-    isActive: true,
-    feeRate:   feeRate   ?? '0',
-    minAmount: minAmount ?? '0',
-    maxAmount: maxAmount ?? '0',
-    configJson: configJson ? JSON.stringify(configJson) : undefined,
-    createdAt: now,
-    updatedAt: now,
+    channelType,
+    sortOrder:       sortOrder       ?? 0,
+    integrationMode: integrationMode ?? 'API',
+    officialUrl:     officialUrl     ?? '',
+    feeType:         feeType         ?? 'percentage',
+    feeRate:         feeRate         ?? '0',
+    markupEnabled:   Boolean(markupEnabled ?? false),
+    markupType:      markupType      ?? null,
+    markupValue:     markupValue     ?? '0',
+    isActive:        true,
+    minAmount:       minAmount       ?? '0',
+    maxAmount:       maxAmount       ?? '0',
+    configJson:      configJson ? JSON.stringify(configJson) : undefined,
+    createdAt:       now,
+    updatedAt:       now,
   };
 
   try {
     await db.insert(channelConfigs).values(newChannel);
     return c.json({ success: true, data: { channelId } });
   } catch (err: any) {
+    console.error('[channelConfig/save] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
 
 /**
  * POST /channelConfig/update
- * 更新渠道
- * Body: { channelId, channelName?, feeRate?, minAmount?, maxAmount?, configJson? }
+ * 更新通道商配置
+ * Body: { channelId, channelName?, channelType?, sortOrder?,
+ *         integrationMode?, officialUrl?,
+ *         feeType?, feeRate?,
+ *         markupEnabled?, markupType?, markupValue?,
+ *         minAmount?, maxAmount?, configJson? }
  */
 tradePaymentRoutes.post('/channelConfig/update', async (c) => {
   const db = drizzle(c.env.D1_COBO_DATABASE!);
   const body = await c.req.json();
 
-  const { channelId, channelName, feeRate, minAmount, maxAmount, configJson } = body;
+  const {
+    channelId, channelName, channelType, sortOrder,
+    integrationMode, officialUrl,
+    feeType, feeRate,
+    markupEnabled, markupType, markupValue,
+    minAmount, maxAmount, configJson,
+  } = body;
 
   if (!channelId) return c.json({ error: 'channelId is required' }, 400);
 
   const updateData: Partial<NewChannelConfig> = { updatedAt: new Date() };
-  if (channelName !== undefined) updateData.channelName = channelName;
-  if (feeRate      !== undefined) updateData.feeRate     = feeRate;
-  if (minAmount    !== undefined) updateData.minAmount   = minAmount;
-  if (maxAmount    !== undefined) updateData.maxAmount   = maxAmount;
-  if (configJson   !== undefined) updateData.configJson  = JSON.stringify(configJson);
+  if (channelName      !== undefined) updateData.channelName      = channelName;
+  if (channelType      !== undefined) updateData.channelType      = channelType;
+  if (sortOrder        !== undefined) updateData.sortOrder        = Number(sortOrder);
+  if (integrationMode  !== undefined) updateData.integrationMode  = integrationMode;
+  if (officialUrl      !== undefined) updateData.officialUrl      = officialUrl;
+  if (feeType          !== undefined) updateData.feeType          = feeType;
+  if (feeRate          !== undefined) updateData.feeRate          = feeRate;
+  if (markupEnabled    !== undefined) updateData.markupEnabled    = Boolean(markupEnabled);
+  if (markupType       !== undefined) updateData.markupType       = markupType;
+  if (markupValue      !== undefined) updateData.markupValue      = markupValue;
+  if (minAmount        !== undefined) updateData.minAmount        = minAmount;
+  if (maxAmount        !== undefined) updateData.maxAmount        = maxAmount;
+  if (configJson       !== undefined) updateData.configJson       = JSON.stringify(configJson);
 
   try {
     await db
@@ -1003,13 +1052,14 @@ tradePaymentRoutes.post('/channelConfig/update', async (c) => {
 
     return c.json({ success: true, data: { channelId } });
   } catch (err: any) {
+    console.error('[channelConfig/update] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
 
 /**
  * POST /channelConfig/updateStatus
- * 开关渠道
+ * 开关通道商状态
  * Body: { channelId, isActive: boolean }
  */
 tradePaymentRoutes.post('/channelConfig/updateStatus', async (c) => {
@@ -1030,6 +1080,7 @@ tradePaymentRoutes.post('/channelConfig/updateStatus', async (c) => {
 
     return c.json({ success: true, data: { channelId, isActive: Boolean(isActive) } });
   } catch (err: any) {
+    console.error('[channelConfig/updateStatus] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
@@ -1929,6 +1980,161 @@ tradePaymentRoutes.get('/swapBridge/orderList', async (c) => {
     });
   } catch (err: any) {
     console.error('[swapBridge/orderList] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /tokenConfig/list
+ * 币种配置列表
+ * Query: chainId, keyword (币种名称或合约地址模糊搜索)
+ */
+tradePaymentRoutes.get('/tokenConfig/list', async (c) => {
+  try {
+    const db = c.env.DB ? drizzle(c.env.DB) : drizzle(c.env.DB_D1);
+    const { chainId, keyword } = c.req.query();
+
+    const conds: any[] = [];
+    if (chainId) conds.push(eq(tokenConfigs.chainId, chainId));
+    if (keyword) {
+      conds.push(or(
+        like(tokenConfigs.tokenSymbol,    `%${keyword}%`),
+        like(tokenConfigs.contractAddress, `%${keyword}%`),
+      ));
+    }
+
+    const rows = await db.select().from(tokenConfigs)
+      .where(conds.length ? and(...conds) : undefined)
+      .orderBy(asc(tokenConfigs.chainId), asc(tokenConfigs.tokenSymbol))
+      .all();
+
+    return c.json({ success: true, data: rows });
+  } catch (err: any) {
+    console.error('[tokenConfig/list] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /tokenConfig/detail
+ * 单条币种配置详情（编辑表单回显）
+ * Query: id（必填）
+ */
+tradePaymentRoutes.get('/tokenConfig/detail', async (c) => {
+  try {
+    const db = c.env.DB ? drizzle(c.env.DB) : drizzle(c.env.DB_D1);
+    const { id } = c.req.query();
+    if (!id) return c.json({ error: 'id is required' }, 400);
+
+    const [row] = await db.select().from(tokenConfigs)
+      .where(eq(tokenConfigs.id, Number(id)))
+      .limit(1)
+      .all();
+
+    if (!row) return c.json({ error: 'record not found' }, 404);
+    return c.json({ success: true, data: row });
+  } catch (err: any) {
+    console.error('[tokenConfig/detail] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /tokenConfig/save
+ * 新增币种配置
+ */
+tradePaymentRoutes.post('/tokenConfig/save', async (c) => {
+  try {
+    const db = c.env.DB ? drizzle(c.env.DB) : drizzle(c.env.DB_D1);
+    const body = await c.req.json();
+    const now = new Date();
+    const {
+      chainId, tokenSymbol, contractAddress,
+      contractDecimals = 18, displayDecimals = 4,
+      minDepositAmount = '0', minWithdrawalAmount = '0', maxWithdrawalAmount = '0',
+      withdrawalFeeRate = '0',
+      withdrawalEnabled = true, depositEnabled = true,
+    } = body;
+    if (!chainId || !tokenSymbol) {
+      return c.json({ error: 'chainId and tokenSymbol are required' }, 400);
+    }
+    const [row] = await db.insert(tokenConfigs).values({
+      chainId, tokenSymbol, contractAddress: contractAddress ?? null,
+      contractDecimals: Number(contractDecimals),
+      displayDecimals:  Number(displayDecimals),
+      minDepositAmount:    String(minDepositAmount),
+      minWithdrawalAmount: String(minWithdrawalAmount),
+      maxWithdrawalAmount: String(maxWithdrawalAmount),
+      withdrawalFeeRate:   String(withdrawalFeeRate),
+      withdrawalEnabled: Boolean(withdrawalEnabled),
+      depositEnabled:    Boolean(depositEnabled),
+      createdAt: now, updatedAt: now,
+    }).returning();
+    return c.json({ success: true, data: row });
+  } catch (err: any) {
+    console.error('[tokenConfig/save] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /tokenConfig/update
+ * 更新币种配置（必须传 id）
+ */
+tradePaymentRoutes.post('/tokenConfig/update', async (c) => {
+  try {
+    const db = c.env.DB ? drizzle(c.env.DB) : drizzle(c.env.DB_D1);
+    const body = await c.req.json();
+    const { id, ...rest } = body;
+    if (!id) return c.json({ error: 'id is required' }, 400);
+
+    const updateData: Record<string, any> = { updatedAt: new Date() };
+    const allowed = [
+      'contractAddress', 'contractDecimals', 'displayDecimals',
+      'minDepositAmount', 'minWithdrawalAmount', 'maxWithdrawalAmount',
+      'withdrawalFeeRate', 'withdrawalEnabled', 'depositEnabled',
+    ];
+    for (const key of allowed) {
+      if (rest[key] !== undefined) updateData[key] = rest[key];
+    }
+
+    const [updated] = await db.update(tokenConfigs)
+      .set(updateData)
+      .where(eq(tokenConfigs.id, Number(id)))
+      .returning();
+
+    if (!updated) return c.json({ error: 'record not found' }, 404);
+    return c.json({ success: true, data: updated });
+  } catch (err: any) {
+    console.error('[tokenConfig/update] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /tokenConfig/updateStatus
+ * 开关入金/出金状态
+ * Body: { id, type: 'deposit'|'withdrawal', enabled: boolean }
+ */
+tradePaymentRoutes.post('/tokenConfig/updateStatus', async (c) => {
+  try {
+    const db = c.env.DB ? drizzle(c.env.DB) : drizzle(c.env.DB_D1);
+    const { id, type, enabled } = await c.req.json();
+    if (!id || !type) return c.json({ error: 'id and type are required' }, 400);
+    if (type !== 'deposit' && type !== 'withdrawal') {
+      return c.json({ error: 'type must be deposit or withdrawal' }, 400);
+    }
+
+    const field = type === 'deposit' ? { depositEnabled: Boolean(enabled) } : { withdrawalEnabled: Boolean(enabled) };
+    const [updated] = await db.update(tokenConfigs)
+      .set({ ...field, updatedAt: new Date() })
+      .where(eq(tokenConfigs.id, Number(id)))
+      .returning();
+
+    if (!updated) return c.json({ error: 'record not found' }, 404);
+    return c.json({ success: true, data: updated });
+  } catch (err: any) {
+    console.error('[tokenConfig/updateStatus] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });

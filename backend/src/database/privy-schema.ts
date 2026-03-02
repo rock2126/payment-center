@@ -404,10 +404,17 @@ export const otpVerifications = sqliteTable("otp_verifications", {
 export const channelConfigs = sqliteTable("channel_configs", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   channelId: text("channel_id").notNull().unique(),      // 渠道唯一 ID
-  channelType: text("channel_type").notNull(),           // bridge | swap | direct
   channelName: text("channel_name").notNull(),           // 展示名称
+  channelType: text("channel_type").notNull(),           // bridge | swap | bridge_swap
+  sortOrder: integer("sort_order").notNull().default(0), // 权重排序
+  integrationMode: text("integration_mode").notNull().default("API"), // API | SDK | contract
+  officialUrl: text("official_url").default(""),         // 官网/文档地址
+  feeType: text("fee_type").notNull().default("percentage"), // fixed | percentage
+  feeRate: text("fee_rate").default("0"),                // 收费值
+  markupEnabled: integer("markup_enabled", { mode: "boolean" }).notNull().default(false), // 交易加价开关
+  markupType: text("markup_type"),                       // fixed | percentage | null
+  markupValue: text("markup_value").default("0"),        // 加价值
   isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
-  feeRate: text("fee_rate").default("0"),                // 手续费率（百分比）
   minAmount: text("min_amount").default("0"),            // 最小出金额
   maxAmount: text("max_amount").default("0"),            // 最大出金额（0=不限）
   configJson: text("config_json"),                       // 额外配置（JSON）
@@ -417,6 +424,27 @@ export const channelConfigs = sqliteTable("channel_configs", {
   index("idx_cc_channel_id").on(table.channelId),
   index("idx_cc_type").on(table.channelType),
   index("idx_cc_active").on(table.isActive),
+]);
+
+// 表18: 出入金币种配置表（按链+币种维护合约/限额/状态）
+export const tokenConfigs = sqliteTable("token_configs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  chainId: text("chain_id").notNull(),                   // ETH, SOL, TRON, BSC, ARB, BASE, OP
+  tokenSymbol: text("token_symbol").notNull(),           // ETH, USDT, USDC, BNB, ARB
+  contractAddress: text("contract_address"),             // 合约地址（原生币可为空）
+  contractDecimals: integer("contract_decimals").notNull().default(18), // 合约小数位
+  displayDecimals: integer("display_decimals").notNull().default(4),   // 最小展示位
+  minDepositAmount: text("min_deposit_amount").notNull().default("0"),  // 最低入金数量
+  minWithdrawalAmount: text("min_withdrawal_amount").notNull().default("0"), // 最低出金数量
+  maxWithdrawalAmount: text("max_withdrawal_amount").notNull().default("0"), // 单笔最高出金（0=不限）
+  withdrawalFeeRate: text("withdrawal_fee_rate").notNull().default("0"),    // 出金手续费率（如 "0.2" 表示 0.2%）
+  withdrawalEnabled: integer("withdrawal_enabled", { mode: "boolean" }).notNull().default(true),
+  depositEnabled: integer("deposit_enabled",    { mode: "boolean" }).notNull().default(true),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  index("idx_tc_chain").on(table.chainId),
+  index("idx_tc_chain_token").on(table.chainId, table.tokenSymbol),
 ]);
 
 // ==================== Types ====================
@@ -456,3 +484,5 @@ export type NewRiskLimit = typeof riskLimits.$inferInsert;
 export type NewWithdrawalApproval = typeof withdrawalApprovals.$inferInsert;
 export type NewOtpVerification = typeof otpVerifications.$inferInsert;
 export type NewChannelConfig = typeof channelConfigs.$inferInsert;
+export type TokenConfig    = typeof tokenConfigs.$inferSelect;
+export type NewTokenConfig = typeof tokenConfigs.$inferInsert;
