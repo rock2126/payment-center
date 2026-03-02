@@ -34,7 +34,7 @@ import depositMonitorRoutes from './routes/deposit-monitor';
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
-import { checkFaucetWalletBalances } from './cron/wallet-balance-monitor';
+import { checkFaucetWalletBalances, resetWalletMonitorDedup } from './cron/wallet-balance-monitor';
 import swapWithdrawalRoutes, { processSwapOrders } from './routes/swap-withdrawal';
 import fundFlowRoutes from './routes/fund-flow';
 import verifyRoutes from './routes/verify-routes';
@@ -188,6 +188,12 @@ app.route('/api/solana-wallet-bridge', solanaWalletBridgeRoutes); // Solana wall
 app.route('/api/server-wallet', serverWalletRoutes); // Generic server wallet for EVM chains (ethereum, arbitrum, bsc, etc.)
 app.route('/webhooks', privyWebhooksRoutes); // Privy webhooks handler (event logging)
 app.route('/api/wallet-sponsor', walletSponsorRoutes); // On-demand wallet sponsorship (gas funding)
+
+// 清除余额监控告警去重 KV keys，让下次 cron 立即重发 Lark 通知
+app.post('/api/wallet-monitor/reset-dedup', async (c) => {
+  const result = await resetWalletMonitorDedup(c.env);
+  return c.json({ success: true, ...result });
+});
 app.route('/api/debridge-monitor', debridgeMonitorRoutes); // DeBridge order monitoring and auto-recharge
 app.route('/api/debridge-bridge', debridgeBridgeRoutes); // DeBridge cross-chain bridging (consolidation & withdrawal)
 app.route('/api/deposit-monitor', depositMonitorRoutes); // Multi-chain deposit monitoring

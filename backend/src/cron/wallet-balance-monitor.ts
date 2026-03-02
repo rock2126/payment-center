@@ -34,7 +34,7 @@ const ALERT_THRESHOLDS = {
 } as const;
 
 /** 告警去重间隔（秒）—— 同一链在此时间内只打一次告警 */
-const ALERT_DEDUP_TTL = 6 * 3600; // 6 小时
+const ALERT_DEDUP_TTL = 30 * 60; // 30 分钟
 
 // ── 余额查询 ─────────────────────────────────────────────────────────────────
 
@@ -105,7 +105,7 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
     env.ETHEREUM_RPC_URL ??
     (env.ANKR_API_KEY ? `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/eth');
   const bscRpcUrl =
-    (env as any).BSC_MAINNET_RPC_URL ??
+    env.BSC_MAINNET_RPC_URL ??
     (env.ANKR_API_KEY ? `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/bsc');
 
   // 并行查余额
@@ -187,4 +187,21 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
       await sendLarkMessage(message);
     }
   }
+}
+
+/**
+ * 清除所有告警去重 KV key，下次 cron 会立即重新发送 Lark 通知。
+ * 供 API endpoint 调用。
+ */
+export async function resetWalletMonitorDedup(env: Env): Promise<{ cleared: string[] }> {
+  if (!env.KV) return { cleared: [] };
+  const chains = ['ETH', 'BNB', 'TRX', 'SOL'];
+  const cleared: string[] = [];
+  for (const chain of chains) {
+    await env.KV.delete(`wallet-monitor:alert:${chain}`);
+    cleared.push(`wallet-monitor:alert:${chain}`);
+  }
+  await env.KV.delete('wallet-monitor:summary');
+  cleared.push('wallet-monitor:summary');
+  return { cleared };
 }
