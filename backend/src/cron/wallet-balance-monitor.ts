@@ -149,7 +149,10 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
   });
 
   const header = hasAlert ? '🚨【gas faucet 余额告警】' : '💰【gas faucet 余额巡检】';
-  const message = [header, timestamp, '', ...lines].join('\n');
+  const footer = hasAlert
+    ? '\n💸💸💸\n🙏 求求了，请给 faucet 充值 gas 吧！不然用户的钱就出不来了！🙏\n💸💸💸'
+    : '';
+  const message = [header, timestamp, '', ...lines, footer].join('\n');
 
   console.log(`[WalletMonitor] ${message}`);
 
