@@ -248,17 +248,6 @@ async function autoSponsorTronWallet(
   const topUpSun = targetSun - currentBalanceSun;
   const topUpTrx = (Number(topUpSun) / 1_000_000).toFixed(6);
   
-  // 检查是否已经充值过（24小时内），仅在真正需要充值时检查
-  const sponsoredKey = `tron:sponsored:${address}:${tradeAccountId}`;
-  const alreadySponsored = await env.KV?.get(sponsoredKey);
-  if (alreadySponsored) {
-    console.log(`[AutoSponsor:TRON] Wallet already sponsored within 24h (current: ${Number(currentBalanceSun) / 1e6} TRX)`);
-    return {
-      success: false,
-      message: 'Wallet already sponsored within 24 hours',
-    };
-  }
-  
   try {
     const { TronWeb } = await import('tronweb');
     let privateKey = faucetPrivateKey;
@@ -292,9 +281,6 @@ async function autoSponsorTronWallet(
     
     const txHash = broadcast.txid || broadcast.transaction?.txID;
     console.log(`[AutoSponsor:TRON] ✅ Transaction sent: ${txHash}`);
-    
-    // 标记已充值（24小时过期）- 只在交易成功后写入
-    await env.KV?.put(sponsoredKey, 'true', { expirationTtl: 86400 });
     
     // 记录到日志
     const logKey = `sponsor:log:tron:${Date.now()}`;
@@ -389,17 +375,6 @@ async function autoSponsorWallet(
     const topUpWei = targetWei - currentBalanceWei;
     const topUpAmount = ethers.formatEther(topUpWei);
 
-    // 检查是否已经充值过（24小时内），仅在真正需要充值时检查
-    const sponsoredKey = `${chain}:sponsored:${address}:${tradeAccountId}`;
-    const alreadySponsored = await env.KV?.get(sponsoredKey);
-    if (alreadySponsored) {
-      console.log(`[AutoSponsor] Wallet already sponsored within 24h (current: ${ethers.formatEther(currentBalanceWei)} ${chain === 'bsc' ? 'BNB' : 'ETH'})`);
-      return {
-        success: false,
-        message: 'Wallet already sponsored within 24 hours',
-      };
-    }
-
     const faucetWallet = new ethers.Wallet(faucetPrivateKey, provider);
     
     console.log(`[AutoSponsor] Topping up ${topUpAmount} (current: ${ethers.formatEther(currentBalanceWei)} → target: ${targetAmount}) from faucet ${faucetWallet.address} to ${address}`);
@@ -423,9 +398,6 @@ async function autoSponsorWallet(
     }
     
     console.log(`[AutoSponsor] ✅ Transaction confirmed in block ${receipt.blockNumber}`);
-    
-    // 标记已充值（24小时过期）- 只在交易成功后写入
-    await env.KV?.put(sponsoredKey, 'true', { expirationTtl: 86400 });
     
     // 记录到日志
     const logKey = `sponsor:log:${chain}:${Date.now()}`;
