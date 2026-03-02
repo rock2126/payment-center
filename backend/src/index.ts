@@ -35,7 +35,7 @@ import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
 import { checkFaucetWalletBalances, resetWalletMonitorDedup } from './cron/wallet-balance-monitor';
-import swapWithdrawalRoutes, { processSwapOrders } from './routes/swap-withdrawal';
+import swapWithdrawalRoutes, { processSwapOrders, processDepositAutoSwaps } from './routes/swap-withdrawal';
 import fundFlowRoutes from './routes/fund-flow';
 import verifyRoutes from './routes/verify-routes';
 import tradePaymentRoutes from './routes/trade-payment';
@@ -313,7 +313,16 @@ export default {
 					console.error("❌ Bridge order check failed:", error);
 				}
 
-				// 🔥 Swap 订单状态跟踪
+				// 🔥 Solana 非 USDC 入金 → 自动 Jupiter Swap 为 USDC
+				console.log("💱 Auto-swapping Solana non-USDC deposits...");
+				try {
+					const depositSwapResult = await processDepositAutoSwaps(drizzleD1(env.D1_COBO_DATABASE!, { schema: coboDatabaseSchema }), env);
+					console.log(`✅ Deposit auto-swap: scanned ${depositSwapResult.scanned}, submitted ${depositSwapResult.submitted}, skipped ${depositSwapResult.skipped}, failed ${depositSwapResult.failed}`);
+				} catch (error) {
+					console.error("❌ Deposit auto-swap failed:", error);
+				}
+
+				// 🔥 Swap 订单状态跟踪（确认已提交的 swap）
 				console.log("🔄 Processing pending swap orders...");
 				try {
 					const swapResult = await processSwapOrders(drizzleD1(env.D1_COBO_DATABASE!, { schema: coboDatabaseSchema }), env);
