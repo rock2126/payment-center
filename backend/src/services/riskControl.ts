@@ -98,7 +98,7 @@ async function getOrCreateRiskLimit(
     .where(and(eq(riskLimits.userId, userId), eq(riskLimits.dateKey, dateKey)))
     .limit(1);
 
-  if (existing.length > 0) return existing[0];
+  if (existing.length > 0) return existing[0]!
 
   const newRecord: NewRiskLimit = {
     userId,
@@ -121,7 +121,7 @@ async function getOrCreateRiskLimit(
     .where(and(eq(riskLimits.userId, userId), eq(riskLimits.dateKey, dateKey)))
     .limit(1);
 
-  return created[0] || { ...newRecord, id: 0, blockReason: null };
+  return created[0]! ?? { ...newRecord, id: 0, blockReason: null };
 }
 
 // ==================== 核心检查函数 ====================

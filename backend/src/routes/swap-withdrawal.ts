@@ -75,7 +75,7 @@ function generateOrderId(): string {
 }
 
 function getLiFiIntegrator(): string {
-  return LIFI_INTEGRATORS[Math.floor(Date.now() / 60000) % LIFI_INTEGRATORS.length];
+  return LIFI_INTEGRATORS[Math.floor(Date.now() / 60000) % LIFI_INTEGRATORS.length] || LIFI_INTEGRATORS[0]!;
 }
 
 function getPrivyNodeClient(env: Env) {
@@ -167,17 +167,17 @@ async function signAndSendSolanaWithPrivy(params: {
   const privy = getPrivyNodeClient(env);
   const authCtx = getAuthorizationContext(env);
 
-  const result = await (privy.walletApi.solana as any).signAndSendTransaction(
+  const result = await privy.wallets().solana().signAndSendTransaction(
+    walletId,
     {
-      walletId,
-      transaction: serializedTransaction,
       caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
-    },
-    { authorizationContext: authCtx }
+      transaction: serializedTransaction,
+      authorization_context: authCtx,
+    }
   );
 
-  if (!result?.hash) throw new Error('Privy did not return tx hash');
-  return result.hash;
+  if (!(result as any)?.hash) throw new Error('Privy did not return tx hash');
+  return (result as any).hash;
 }
 
 /**
@@ -328,7 +328,7 @@ app.post('/deposit', async (c) => {
 
     const from = getTokenInfo(fromToken);
     if (!from) return c.json({ success: false, code: 400, msg: `不支持的代币: ${fromToken}` }, 400);
-    const to = SOLANA_TOKENS.USDC;
+    const to = SOLANA_TOKENS['USDC']!;
 
     const orderId = generateOrderId();
     const now = Date.now();
@@ -529,7 +529,7 @@ app.post('/withdraw', async (c) => {
     if (!to) {
       return c.json({ success: false, code: 400, msg: `不支持的目标代币: ${toToken}` }, 400);
     }
-    const from = SOLANA_TOKENS.USDC;
+    const from = SOLANA_TOKENS['USDC']!;
     const now = Date.now();
 
     await db.insert(schema.swapOrders).values({
@@ -546,7 +546,7 @@ app.post('/withdraw', async (c) => {
       slippage: String(slippageBps / 100),
       swapTool: 'jupiter',
       status: 'pending_signature',
-      withdrawalId,
+      withdrawalId: withdrawId,
       createdAt: new Date(now),
       updatedAt: new Date(now),
     });
@@ -556,7 +556,7 @@ app.post('/withdraw', async (c) => {
       userId,
       eventType: 'withdrawal_swap_started',
       swapOrderId: orderId,
-      withdrawalId,
+      withdrawalId: withdrawId,
       chain: 'SOL',
       token: 'USDC',
       amount: usdcAmount,
@@ -595,7 +595,7 @@ app.post('/withdraw', async (c) => {
       await db.update(schema.swapOrders).set({ status: 'failed', lastError: txErr.message, updatedAt: new Date() }).where(eq(schema.swapOrders.orderId, orderId));
       await db.update(schema.withdrawals).set({ status: 'failed', updatedAt: new Date() }).where(eq(schema.withdrawals.withdrawId, withdrawId));
       await reportChannelException({
-        userId, swapOrderId: orderId, withdrawalId,
+        userId, swapOrderId: orderId, withdrawalId: withdrawId,
         ioType: 'withdrawal', channelType: 'swap',
         chain: 'SOL', token: 'USDC', amount: usdcAmount, address: receiveAddress,
         reason: 'signature_failed', detail: txErr.message, db,
@@ -979,7 +979,7 @@ async function unfreezeBalance(params: {
     .limit(1);
   if (existing.length === 0) return;
 
-  const currentFrozen = BigInt(existing[0].frozenBalance);
+  const currentFrozen = BigInt(existing[0]!.frozenBalance);
   const toRelease = BigInt(amount);
   const newFrozen = currentFrozen >= toRelease ? (currentFrozen - toRelease).toString() : '0';
 
@@ -1020,7 +1020,7 @@ async function updatePendingSwapSummary(params: {
         }).onConflictDoNothing();
       }
     } else {
-      const current = existing[0];
+      const current = existing[0]!;
       const newAmount = (BigInt(current.pendingAmount) + BigInt(amount) * BigInt(delta)).toString();
       const newCount = Math.max(0, (current.pendingCount ?? 0) + delta);
       await db.update(schema.pendingSwapSummary)

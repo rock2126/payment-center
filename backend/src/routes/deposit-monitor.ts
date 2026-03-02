@@ -522,7 +522,7 @@ async function checkWalletDeposits(
                     .where(eq(coboSch.deposits.toAddress, walletAddress))
                     .orderBy(coboSch.deposits.createdAt)
                     .limit(1);
-                  if (found.length > 0) linkedDepositId = found[0].depositId;
+                  if (found.length > 0) linkedDepositId = found[0]!.depositId;
                 } catch (_) {}
               }
 

@@ -145,7 +145,7 @@ export async function updateUserBalance(params: BalanceUpdateParams): Promise<{
     .where(and(eq(userBalances.userId, userId), eq(userBalances.tokenId, tokenId)))
     .limit(1);
 
-  const balanceBefore = existing.length > 0 ? existing[0].balance : '0';
+  const balanceBefore = existing.length > 0 ? existing[0]!.balance : '0';
   const newBalance = (BigInt(balanceBefore) + BigInt(delta)).toString();
 
   if (existing.length > 0) {
@@ -210,8 +210,8 @@ export async function freezeBalance(params: {
 
   if (existing.length === 0) return false;
 
-  const current = BigInt(existing[0].balance);
-  const frozen = BigInt(existing[0].frozenBalance);
+  const current = BigInt(existing[0]!.balance);
+  const frozen = BigInt(existing[0]!.frozenBalance);
   const toFreeze = BigInt(amount);
 
   // 可用余额 = balance - frozenBalance
@@ -264,8 +264,8 @@ export async function deductFrozenBalance(params: {
 
   if (existing.length === 0) throw new Error('Balance record not found');
 
-  const currentBalance = BigInt(existing[0].balance);
-  const currentFrozen = BigInt(existing[0].frozenBalance);
+  const currentBalance = BigInt(existing[0]!.balance);
+  const currentFrozen = BigInt(existing[0]!.frozenBalance);
   const amountBig = BigInt(amount);
 
   const newBalance = (currentBalance - amountBig).toString();
@@ -303,7 +303,7 @@ export async function deductFrozenBalance(params: {
  */
 export async function completeDeposit(params: {
   userId: string;
-  depositId: string;
+  depositId?: string;  // 可选：Bridge 完成可能没有独立 depositId
   tokenId: string;     // e.g. 'SOL_USDC'
   chainId: string;
   amount: string;      // 原始单位
@@ -314,11 +314,13 @@ export async function completeDeposit(params: {
 }): Promise<void> {
   const { userId, depositId, tokenId, chainId, amount, txHash, bridgeOrderId, swapOrderId, db } = params;
 
-  // 1. 更新 deposit 记录状态
-  await db
-    .update(deposits)
-    .set({ status: 'completed', completedAt: new Date(), updatedAt: new Date() })
-    .where(eq(deposits.depositId, depositId));
+  // 1. 更新 deposit 记录状态（有 depositId 时才更新）
+  if (depositId) {
+    await db
+      .update(deposits)
+      .set({ status: 'completed', completedAt: new Date(), updatedAt: new Date() })
+      .where(eq(deposits.depositId, depositId));
+  }
 
   // 2. 原子性更新用户余额
   const { balanceBefore, balanceAfter } = await updateUserBalance({
@@ -431,8 +433,8 @@ export async function getAvailableBalance(params: {
 
   if (existing.length === 0) return '0';
 
-  const balance = BigInt(existing[0].balance);
-  const frozen = BigInt(existing[0].frozenBalance);
+  const balance = BigInt(existing[0]!.balance);
+  const frozen = BigInt(existing[0]!.frozenBalance);
   const available = balance >= frozen ? balance - frozen : 0n;
 
   return available.toString();

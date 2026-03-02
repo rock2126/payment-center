@@ -1357,7 +1357,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
             chain: localOrder.sourceChain || 'unknown',
             token: localOrder.sourceToken || 'USDC',
             amount: localOrder.sourceAmount || '0',
-            reason: 'bridge_cancelled',
+            reason: 'other',
             db,
           }).catch((e: any) => console.warn('[DeBridge Monitor] reportChannelException failed:', e.message));
 
