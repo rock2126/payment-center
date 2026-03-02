@@ -1,1550 +1,0 @@
-Script started on Mon Mar  2 14:30:30 2026
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  q[?2004l
-zsh: command not found: q
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 127[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  python3 /tmp/test_apis.py 2>&1 || echo "Script not found, runnin[Kg dire [Kcctly"[?2004l
-/Library/Developer/CommandLineTools/usr/bin/python3: can't open file '/tmp/test_apis.py': [Errno 2] No such file or directory
-Script not found, running directly
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/fund-flow/deposit-mon[Kitor"[?2004l
-{"error":"Not Found","message":"Route GET /api/fund-flow/deposit-monitor not found","timestamp":"2026-03-02T06:30:56.803Z"}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/trade-payment/payment[KClient [K//common/fundsMethodPageList"[?2004l
-{"error":"Not Found","message":"Route GET /api/trade-payment/paymentClient/common/fundsMethodPageList not found","timestamp":"2026-03-02T06:31:07.805Z"}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/trade-payment/payment[KApi/co [Kmmmon/fundsMethodPageList"[?2004l
-{"error":"Not Found","message":"Route GET /api/trade-payment/paymentApi/common/fundsMethodPageList not found","timestamp":"2026-03-02T06:31:38.410Z"}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/trade-payment/payment[KApi/de [Kpposit/depositOrderListPage?pageNum=1&pageSize=10"[?2004l
-{"success":true,"data":{"records":[{"orderNo":"DEP-1767062988-BWeLyCoK","channelOrderNo":"0x89e48ff1ce493a5390e11aedde264424e010b2253a28a592b97fa69c1d058f4c","channelRevealName":"SOL","status":"SUCCESS","channelType":"direct","orderAmount":"9793579","tokenId":"SOL_USDC","chainId":"SOL","tradeAccountId":"","userId":"114316641","fromAddress":"BSC→SOL","toAddress":"BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH","txHash":"4fbV68hgZeiyCHEwprJZHWrbHqKE3KqwfGRqNuHmoSNcEHKKWXy19JGeR4aihUyzYY7nKqtYKJ2kb6zdZJHEsrrb","createTime":1767065966000,"completedTime":1767065966000},{"orderNo":"DEP-1768539629896-8LmDDraB","channelOrderNo":"vS7AB8DTCgGuK6BRFkwPXxGYva9LSfZumdaDSipVAYfw1TssZKD8YiL8EHPRuJMxNxy3GyCZygsi2jahPdtnZ6m","channelRevealName":"SOL","status":"SUCCESS","channelType":"direct","orderAmount":"10000","tokenId":"SOL_USDC","chainId":"SOL","tradeAccountId":"","userId":"unknown","fromAddress":"external","toAddress":"8LmDDraBRsFVkgPr4bTV3QRfgXvp1K3MqTwrwBH7Hosh","txHash":"vS7AB8DTCgGuK6BRFkwPXxGYva9LSfZumdaDSipVAYfw1TssZKD8YiL8EHPRuJMxNxy3GyCZygsi2jahPdtnZ6m","createTime":1768539629896,"completedTime":1768539629896},{"orderNo":"DEP-1768538379345-8LmDDraB","channelOrderNo":"3poGzbWziwC9cAnd7KL9powsi1RqB7As44j6MgpF1kgFvvMVaPiKredrnvz3GyktJfnkkTiWMV7kTKna1ySnegKy","channelRevealName":"SOL","status":"SUCCESS","channelType":"direct","orderAmount":"10000","tokenId":"SOL_USDC","chainId":"SOL","tradeAccountId":"","userId":"unknown","fromAddress":"external","toAddress":"8LmDDraBRsFVkgPr4bTV3QRfgXvp1K3MqTwrwBH7Hosh","txHash":"3poGzbWziwC9cAnd7KL9powsi1RqB7As44j6MgpF1kgFvvMVaPiKredrnvz3GyktJfnkkTiWMV7kTKna1ySnegKy","createTime":1768538379345,"completedTime":1768538379345},{"orderNo":"DEP-1768537498994-8LmDDraB","channelOrderNo":"4Gc4pMrzAJVshGdGmdhfzduhVHqYDaF6P9bczwszBjwMhcFK6jZjSRK75Je4GGUuA77dJwDiC487UWhB1HEeHAbU","channelRevealName":"SOL","status":"SUCCESS","channelType":"direct","orderAmount":"10000","tokenId":"SOL_USDC","chainId":"SOL","tradeAccountId":"","userId":"unknown","fromAddress":"external","toAddress":"8LmDDraBRsFVkgPr4bTV3QRfgXvp1K3MqTwrwBH7Hosh","txHash":"4Gc4pMrzAJVshGdGmdhfzduhVHqYDaF6P9bczwszBjwMhcFK6jZjSRK75Je4GGUuA77dJwDiC487UWhB1HEeHAbU","createTime":1768537498994,"completedTime":1768537498994},{"orderNo":"DEP-1768535658861-8LmDDraB","channelOrderNo":"4DVA8K6oQSsD2h3scoSCbenLS4qj7ZW8rak1aKwZn1FQnMXBjT8kJCNaipZjTFbqorQ3dquUSza9o4QDbsSEtJMw","channelRevealName":"SOL","status":"SUCCESS","channelType":"direct","orderAmount":"10000","tokenId":"SOL_USDC","chainId":"SOL","tradeAccountId":"","userId":"unknown","fromAddress":"external","toAddress":"8LmDDraBRsFVkgPr4bTV3QRfgXvp1K3MqTwrwBH7Hosh","txHash":"4DVA8K6oQSsD2h3scoSCbenLS4qj7ZW8rak1aKwZn1FQnMXBjT8kJCNaipZjTFbqorQ3dquUSza9o4QDbsSEtJMw","createTime":1768535658861,"completedTime":1768535658861},{"orderNo":"DEP-1768533622007-8LmDDraB","channelOrderNo":"5P6WBeUhaGtZjFicVwvLN9bs5KeWkHyYJEXQtLsMvtQppexgQNCzriBXuQVyAzT1cDu3ZqJcyi1F9uH13dEndKJR","channelRevealName":"SOL","status":"SUCCESS","channelType":"direct","orderAmount":"10000","tokenId":"SOL_USDC","chainId":"SOL","tradeAccountId":"","userId":"unknown","fromAddress":"external","toAddress":"8LmDDraBRsFVkgPr4bTV3QRfgXvp1K3MqTwrwBH7Hosh","txHash":"5P6WBeUhaGtZjFicVwvLN9bs5KeWkHyYJEXQtLsMvtQppexgQNCzriBXuQVyAzT1cDu3ZqJcyi1F9uH13dEndKJR","createTime":1768533622007,"completedTime":1768533622007},{"orderNo":"DEP-1768285273828-88a4eM8v","channelOrderNo":"rJUAbN6fXw7RzegSpw5YZNx8UXFCEe7SED62iyopFE6QxqbY1HD6GhdU88pUiWf6upzbZx2BRbkCaBcD7Qw6w2r","channelRevealName":"SOL","status":"SUCCESS","channelType":"direct","orderAmount":"10000","tokenId":"SOL_USDC","chainId":"SOL","tradeAccountId":"","userId":"unknown","fromAddress":"external","toAddress":"88a4eM8vbixDd2Sm4cUeucbc1Ja9qzuvQyrH5zix9mNA","txHash":"rJUAbN6fXw7RzegSpw5YZNx8UXFCEe7SED62iyopFE6QxqbY1HD6GhdU88pUiWf6upzbZx2BRbkCaBcD7Qw6w2r","createTime":1768285273828,"completedTime":1768285273828},{"orderNo":"DEP-1768197666465-Eyj3hfYt","channelOrderNo":"8WETNVT1DNhY3iEzgp4NzTLAawmbHEMBURdtA2qUs8z5kzwMF78iAurUwtG9pVqju9D2Qjtd3FV2DWWBebN1zAc","channelRevealName":"SOL","status":"SUCCESS","channelType":"direct","orderAmount":"10000","tokenId":"SOL_USDC","chainId":"SOL","tradeAccountId":"","userId":"unknown","fromAddress":"external","toAddress":"Eyj3hfYtkHbGmG7S8vHq5YJaQ5K7xwPPwmCs557Z3byR","txHash":"8WETNVT1DNhY3iEzgp4NzTLAawmbHEMBURdtA2qUs8z5kzwMF78iAurUwtG9pVqju9D2Qjtd3FV2DWWBebN1zAc","createTime":1768197666465,"completedTime":1768197666465},{"orderNo":"DEP-1768196546934-6TbYX4Ep","channelOrderNo":"55Zp7fmDuzz5Cf7W7xWAebfvy5iZ7sZMKFhBvtwDKz4i5qWivjeWUUzAuFSHtSiRGYz922ydVxtoAvuTJxA9nCTi","channelRevealName":"SOL","status":"SUCCESS","channelType":"direct","orderAmount":"10000","tokenId":"SOL_USDC","chainId":"SOL","tradeAccountId":"","userId":"unknown","fromAddress":"external","toAddress":"6TbYX4EpntgTS4jd7eAcdVz3ejKJdvkWVKRmcSKpq9ER","txHash":"55Zp7fmDuzz5Cf7W7xWAebfvy5iZ7sZMKFhBvtwDKz4i5qWivjeWUUzAuFSHtSiRGYz922ydVxtoAvuTJxA9nCTi","createTime":1768196546934,"completedTime":1768196546934},{"orderNo":"DEP-1768196229384-48bhNApz","channelOrderNo":"jZcE24XamVNC7NEwT5kSSmw8SioDTnPRziJ8jEPy15uzgUNSsWQ66bDGCjuFMgpYD7teSp5aAJmgxrXQtUj1PPn","channelRevealName":"SOL","status":"SUCCESS","channelType":"direct","orderAmount":"10000","tokenId":"SOL_USDC","chainId":"SOL","tradeAccountId":"","userId":"unknown","fromAddress":"external","toAddress":"48bhNApzKJJXMxbjp5AqLzdnyhNDhSrGyAToJ8EbyeHB","txHash":"jZcE24XamVNC7NEwT5kSSmw8SioDTnPRziJ8jEPy15uzgUNSsWQ66bDGCjuFMgpYD7teSp5aAJmgxrXQtUj1PPn","createTime":1768196229384,"completedTime":1768196229384}],"total":100,"current":1,"pageSize":10,"pages":10}}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/trade-payment/payment[KApi/wi [Ktthdrawl/withdrawalOrderApprovalList?pageNum=1&pageSize=5"[?2004l
-{"success":true,"data":{"records":[],"total":0,"current":1,"pageSize":5,"pages":0}}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/trade-payment/payment[KApi/ch [KaannelConfig/list" && echo "" && curl -s "https://api.mulletfinance.xyz/api/deposit-monitor/hist [Koory/BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH" | head -c 500[?2004l
-{"success":true,"data":[{"id":6,"channelId":"channel_1772430966047_ea49b0cd9532","channelType":"bridge","channelName":"BSC 跨链桥接（更新）","isActive":false,"feeRate":"0.08","minAmount":"10","maxAmount":"50000","configJson":null,"createdAt":"2026-03-02T05:56:06.047Z","updatedAt":"2026-03-02T05:56:20.223Z"},{"id":1,"channelId":"channel_direct_sol","channelType":"direct","channelName":"Solana 直接转账","isActive":true,"feeRate":"0","minAmount":"1","maxAmount":"0","configJson":null,"createdAt":"2026-03-02T05:41:37.000Z","updatedAt":"2026-03-02T05:41:37.000Z"},{"id":2,"channelId":"channel_bridge_eth","channelType":"bridge","channelName":"ETH 跨链桥接","isActive":true,"feeRate":"0.1","minAmount":"10","maxAmount":"0","configJson":null,"createdAt":"2026-03-02T05:41:37.000Z","updatedAt":"2026-03-02T05:41:37.000Z"},{"id":3,"channelId":"channel_bridge_tron","channelType":"bridge","channelName":"TRON 跨链桥接","isActive":true,"feeRate":"0.1","minAmount":"10","maxAmount":"0","configJson":null,"createdAt":"2026-03-02T05:41:37.000Z","updatedAt":"2026-03-02T05:41:37.000Z"},{"id":4,"channelId":"channel_bridge_arb","channelType":"bridge","channelName":"Arbitrum 跨链桥接","isActive":true,"feeRate":"0.05","minAmount":"5","maxAmount":"0","configJson":null,"createdAt":"2026-03-02T05:41:37.000Z","updatedAt":"2026-03-02T05:41:37.000Z"},{"id":5,"channelId":"channel_swap_jupiter","channelType":"swap","channelName":"Jupiter Swap","isActive":true,"feeRate":"0","minAmount":"0.1","maxAmount":"0","configJson":null,"createdAt":"2026-03-02T05:41:37.000Z","updatedAt":"2026-03-02T05:41:37.000Z"}]}
-{"success":true,"address":"BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH","deposits":[],"count":0}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/fund-flow/history?use[KrId=te [Ksst&page=1&limit=5"[?2004l
-{"success":true,"data":[],"pagination":{"total":0,"limit":5,"offset":0,"hasMore":false}}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/fund-flow/summary?use[KrId=te [Ksst"[?2004l
-{"success":true,"data":{"userId":"test","tradeAccountId":null,"balances":[],"summary":{}}}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/fund-flow/withdraw-es[Ktimate [K??amount=100&toChain=ethereum&token=USDC"[?2004l
-{"success":true,"data":{"inputAmount":"100","chainId":"SOL","networkFee":"0.000005","feeToken":"SOL","estimatedTime":"< 10s","requiresApproval":false,"approvalThreshold":"10000"}}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s -X POST "https://api.mulletfinance.xyz/api/verify/send-o[Ktp" -H [K  "Content-Type: application/json" -d '{"email":"test@test.com","type":"withdrawal"}'[?2004l
-{"error":"userId is required"}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/verify/check-token?to[Kken=te [Ksst123"[?2004l
-{"error":"verifyToken is required"}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s -X POST "https://api.mulletfinance.xyz/api/tron-wallet/c[Kreate" [K  -H "Content-Type: application/json" -d '{"tradeAccountId":"test123"}'[?2004l
-{"error":"Missing or invalid authorization header"}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/deposit-monitor/pendi[Kng-bri [Kddges" && echo ""[?2004l
-{"success":true,"pending":[],"count":0}
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/swap/order/test-order[K-999"[?2004l
-{"success":false,"code":404,"msg":"Swap 订单不存在"}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/debridge-bridge/chain[Ks"[?2004l
-{"success":true,"code":200,"data":[{"chainId":"ETH","chainName":"Ethereum","tokens":["USDT","USDC","ETH"]},{"chainId":"TRON","chainName":"TRON","tokens":["USDT","USDC"]},{"chainId":"BSC","chainName":"BNB Chain","tokens":["USDT","USDC"]},{"chainId":"ARB","chainName":"Arbitrum","tokens":["USDT","USDC"]},{"chainId":"BASE","chainName":"Base","tokens":["USDC"]},{"chainId":"SOL","chainName":"Solana","tokens":["USDT","USDC"]}]}[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/trade-payment/payment[KApi/wi [Ktthdrawl/withdrawalOrderPageList?pageNum=1&pageSize=5" | head -c 300[?2004l
-{"success":true,"data":{"records":[{"orderNo":"d142ce86-1d2f-46f1-9f33-36d46d4a2410","account":"180063641","address":"3NZAY8LGopr6PfWbkwk8biQztjfrhyN765d8Sa6gFvxs","amount":"2","fee":"0","tokenId":"SOL_USDC","chainId":"SOL","tradeAccountId":"","status":"WAIT","txHash":"","riskStatus":"","approvedBy"[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/solana-wallet-bridge/[Kquote? [KttargetChain=Ethereum&targetToken=USDC&amount=50000000&destinationAddress=0x742d35Cc6634C0532925 [Kaa3b8D4C9b1FDb5a5a4D4" | python3 -c "import sys,json; d=json.load(sys.stdin); e=d.get('estimatio [Knn',{}); print('fixFee:', d.get('fixFee')); out=e.get('dstChainTokenOut',{}); print('destAmount: [K'', out.get('recommendedAmount')); print('delay:', d.get('order',{}).get('approximateFulfillment [KDDelay'), 'sec')" 2>/dev/null[?2004l
-fixFee: None
-destAmount: None
-delay: None sec
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/solana-wallet-bridge/[Kquote? [KttargetChain=Ethereum&targetToken=USDC&amount=50000000&destinationAddress=0x742d35Cc6634C0532925 [Kaa3b8D4C9b1FDb5a5a4D4" | python3 -m json.tool 2>/dev/null | head -40[?2004l
-{
-    "success": true,
-    "quote": {
-        "estimation": {
-            "srcChainTokenIn": {
-                "chainId": 7565164,
-                "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-                "name": "USD Coin",
-                "symbol": "USDC",
-                "decimals": 6,
-                "amount": "50000000",
-                "approximateOperatingExpense": "931117",
-                "mutatedWithOperatingExpense": false,
-                "approximateUsdValue": 50,
-                "originApproximateUsdValue": 50
-            },
-            "dstChainTokenOut": {
-                "chainId": 1,
-                "address": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
-                "name": "USD Coin",
-                "symbol": "USDC",
-                "decimals": 6,
-                "amount": "49028891",
-                "recommendedAmount": "49028891",
-                "maxTheoreticalAmount": "49028891",
-                "approximateUsdValue": 49.028891,
-                "recommendedApproximateUsdValue": 49.028891,
-                "maxTheoreticalApproximateUsdValue": 49.028891
-            },
-            "costsDetails": [
-                {
-                    "chain": "7565164",
-                    "tokenIn": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-                    "tokenOut": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-                    "amountIn": "50000000",
-                    "amountOut": "49980000",
-                    "type": "DlnProtocolFee",
-                    "payload": {
-                        "feeAmount": "20000",
-                        "feeBps": "4",
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  wc -l /Users/jong-un/mullet-projects/backend/API_DOC_FRONTEND.md[K[?2004l
-    2008 /Users/jong-un/mullet-projects/backend/API_DOC_FRONTEND.md
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004hlls[?2004l
-API_DOC_FRONTEND.md		drizzle.config.ts
-CACHE_ARCHITECTURE.md		drizzle.postgres.config.ts
-DATABASE_SETUP.md		logs
-Dockerfile			node_modules
-GAS_SPONSORSHIP_SETUP.md	package-lock.json
-KMS_MULTI_SIGNER_SETUP.md	package.json
-PAYMENT_IMPLEMENTATION.md	query-via-hyperdrive.ts
-PRIVY_SOLANA_SOCIAL_LOGIN.md	scripts
-PRIVY_TRON_SETUP.md		setup-custom-domain.md
-README.md			setup-privy-wallets.sh
-check-all-tables.js		setup-secrets.sh
-check-db.js			src
-check-sink-status.js		test
-container_src			test-docker-build.sh
-describe-tables.js		tsconfig.json
-dev_openapi.yaml		typescript
-docs				verify-tron-wallet.js
-drizzle				vitest.config.ts
-drizzle.config.d1.ts		worker-configuration.d.ts
-drizzle.config.postgres.ts	wrangler-example.toml
-drizzle.config.privy.ts		wrangler.toml
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004hlls[?2004l
-API_DOC_FRONTEND.md		drizzle.config.ts
-CACHE_ARCHITECTURE.md		drizzle.postgres.config.ts
-DATABASE_SETUP.md		logs
-Dockerfile			node_modules
-GAS_SPONSORSHIP_SETUP.md	package-lock.json
-KMS_MULTI_SIGNER_SETUP.md	package.json
-PAYMENT_IMPLEMENTATION.md	query-via-hyperdrive.ts
-PRIVY_SOLANA_SOCIAL_LOGIN.md	scripts
-PRIVY_TRON_SETUP.md		setup-custom-domain.md
-README.md			setup-privy-wallets.sh
-check-all-tables.js		setup-secrets.sh
-check-db.js			src
-check-sink-status.js		test
-container_src			test-docker-build.sh
-describe-tables.js		tsconfig.json
-dev_openapi.yaml		typescript
-docs				verify-tron-wallet.js
-drizzle				vitest.config.ts
-drizzle.config.d1.ts		worker-configuration.d.ts
-drizzle.config.postgres.ts	wrangler-example.toml
-drizzle.config.privy.ts		wrangler.toml
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  python3 - << 'PYEOF'[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hccontent = r"""# Mullet Finance 后端 API 接口文档[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> **测试时间**: 2026-03-02  [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> **Backend**: Cloudflare Workers + Hono  [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> **Base URL**: `https://api.mulletfinance.xyz`  [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> **文档版本**: v3.0（完整测试版，路由全部实测）[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h----[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### ⚠⚠️ 架构说明：两套后端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两套完全独立** 的后端系统：[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| 系统 | Base URL | 用途 | 前端调用方式 |[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||------|----------|------|------------|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudflare Worker** | `https://api.mulletfinance.xyz` | Privy 钱包、充提币、订单管 [K理 | 直接 `fetch()` |[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Java 后端 (BladeX)** | 通过网关代理 | 传统出入金、用户账户管理 | umi `request()` [7m [27m工[K具 |[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 本文档只覆盖 **Cloudflare Worker** 接口。Java 后端接口（`/api/trade-payment/paymentC [Kllient/*` 等）通过 umi request 工具另行对接。[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h----[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系统状态](#一系统状态)[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h22. [资金流水 API](#二资金流水-api)[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h33. [出金安全验证 API](#三出金安全验证-api)[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h44. [管理后[7m<ffffffff>[27montent = r"""# Mull[7m<ffffffff>[27m> **测试时间**: 2026-03-02  [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> **Backend**: Clou[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m **Backend**: Cloudflare Worke. > **B [Kaase URL**: `https://api.mulletfinanca-> **文档版本**: v3.0（完整测试版，路-[7m<ffffffff>[27m---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### ⚠⚠️ 架构说明：两套后端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两套完全独立**api[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| 系统 | Base URL | 用途 | 前端调用方式 |[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h--ap|------|----------|------|------------|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudflare Worker** | `https://api[7m<ffffffff>[27m **Java 后端 (BladeX)** |  [K通过网关代理 | 传统出入金、用户账户管理 | umi `request()` 工具 |[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 术[7m<ffffffff>[27m> 本文档只覆盖 **Cloudflare Worker** 接口。Java 后端接口（`/api/trade-pa [Kyyment/paymentClient/*` 筼[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h----[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系统状态](#一系统状态)[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h22. [资金流水 API](#二资金流水-api)[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h33. [出金安全验证 API](#三出金安全验证-api)[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h44k":[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##hon[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系rch2. [资金流水 API](#二资金[7m<ffffffff>[27m-3. [出金安全验证 API](#三出金安[7m<ffffffff>[27m [K//4. [管理后[7m<ffffffff>[27montent = r"""# Mull[7m<ffffffff>[27m> **测试时间ow> **Backend**: Clou[7m<ffffffff>[27m[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m **Backend**: Cloudflare Worke. > **Base URL**| [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### ⚠⚠️ 架构说明：两套后端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两套完全独立**api[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| 系统 | Base URL | 用途 | 前端调用ID [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端/ `前端对接 **两套完全er| 系统 | Base URL | 用途 | 前端li-ap|------|----------|--- [K----|------------|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Clo[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudflare Worker** | `ht{[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 术[7m<ffffffff>[27m> 本文档只覆盖 **Cloudflare Worker** 接口。Java 后端接口（`/api/trade-pa [Kyyment/paymentClient/*` 筼[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h----[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系统状态](#一系ary[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h----[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系统状态](#一系统状态)[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h22. [资金流水 API](#二资金流水-api)[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h33. [出金安全验证Acc[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##ntI[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系选2. [资金流水 API](#二资金[7m<ffffffff>[27m[7m<ffffffff>[27m3. [出金安全验证 API](#三出金安[7m<f[27m[7mf[7mffffff>[27m[K[1C4k":[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##hon[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系rch2. [资金流水 API](#二资金[7m<ffffffff>[27ma#hoce1.  [## ⚠⚠️ 架构说明：两套后端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两套完全独立**api[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| 系统 | Base URL | 用途 | 前端调用ID [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端/ `前端对接 **两套完d[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端对接 **两套完全` | 系统 | Base URL | 用途 | 前端 [Kii/前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端/ `前端帎前端/ `前端对接 **两[7m<ffffffff>[27m[7m<ffffffff>[27m **Clo[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudflare Worker** | `ht{[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 术[7m<ffffffff>[27m> 本文档只覆盖 **Cloudflare Worker** 接口。Java [7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cain[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 术[7m<ffffffff>[27m> 本文档只覆盖 **Cloudflarebsc[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h----[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系统状态](#一系ary[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h----[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系统状态](#一系统状态)[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h22. [资金流水 API] {[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##  "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系unt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系统[7m<ffffffff>[27mL[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系rkF2. [资金流水 API](#二资金[7m<ffffffff>[27mO3. [出金安全验证Acc[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##ntI[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系选2ui#ntI[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系选2. [资[7m<ffffffff>[27m"1. ro#hon[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系rch2. [资金流水 API](#二资金[7m<ffffffff>[27ma#hoce1.  [## ⚠⚠️ 架构说明：两套[7m<ffffffff>[27m[7m<f[27m[7mf[7mffffff>[27m[K. [7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两套完全独立**api[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| 系统 | Base URL | 燑[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端对接 **两套完全[7m<ffffffff>[27m 系统 | [K  Base URL | 用途 | 前端Id前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端/ `前端[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端/ `前端对接 **两`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前erI前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端对接 **两er前端/ `前端帎前端/ `前端对接 **[7m [27m两[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27m **Clo[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudflare Worker** | `ht{[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudflare Worker** | `ht{[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 术[7m<ffffffff>[27m>641[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 术[7m<ffffffff>[27m> 本文档只覆盖 **Cloudflareal"[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cain[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 术[7m<ffffffff>[27m> 本文档只覆盖 **Cloudflarebsc[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h----[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目yTo> 术[7m<ffffffff>[27mvt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系统状态](#一系a90[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系统[7m<ffffffff>[27mi[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m1. [系包2. [资金流水 API] {[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##  "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [re[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##  "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系unt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m[7m<ffffffff>[27m. [7m<ffffffff>[27m## 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiion[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系 <P#[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系Toke1>`#ntI[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系选2ui#ntI[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系选2. [资[7m<ffffffff>[27m"1. ro#hon[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系rch2. [[7m<ffffffff>[27m:1. xa1. [系选2. [[7m<ffffffff>[27mu1. [系rch2. [资金流水 AP"1前端对接 [K  **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两套完全独立**api[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| 系统 | Base URL | 燑[7m<ffffffff>[27m 前端对接 **两套完全[7m<ffffffff>[27m[7m<ffffffff>[27m 系统 | Base U [KRRL | 燑[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端对[7m<ffffffff>[27m 前端/ `前端[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端/ `前端对接 **两`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前erI前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端对接 **两er前端/ `[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffff[27m[7mf[7mfff>[27m[K端/ `前端前[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#[7m<ffffffff>[27mym前erI前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffff[27m[7mf[7mf>[27m[K端对接[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudflare Worker** | `ht{[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudflare Worker** men[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudflare Workerent| **Cen[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 术[7m<ffffffff>[27m>641[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 术[7m<ffffffff>[27m> 本文档只覆盖 查> 术[7m<ffffffff>[27m> 殢| **Cain[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 术[7m<ffffffff>[27m> 本文档只覆盖 **Clo[7m<ffffffff>[27m 术[7m<ffffffff>[27mum---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目yTo> 术[7m<ffffffff>[27mvt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m`s[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系结#[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m据[7m<ffffffff>[27m#---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h条[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h###录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系``j#[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m1. [系cess"[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##  "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [re[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##  "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系unt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h## [[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.   #  "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   1.  "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m[7m<ffffffff>[27m. [7m<ffffffff>[27m#EP-[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiion[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系 <P#[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  K",1.    [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系ne1Re1. [系选2ui#ntI[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  1. [系选2. [[7m<ffffffff>[27m"1. [系rch2. [[7m<ffffffff>[27m:1. xa1. [[7m<ffffffff>[27m"前端对接 **两套完[7m [27m全[K独立**api[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| 系统 | Base URL | 燑[7m<ffffffff>[27m 前端对接 **两套完全[7m<ffffffff>[27m[7m<ffffffff>[27m [7m<ffffffff>[27m"|  [K系统 | Base URL | 燑[7m<ffffffff>[27m 前端对  前端/ `前端对接 **两`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前erI前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端对接 **两er前端/ `[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffff[27m[7mf[7mfff>[27m[K端/sh[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#[7m<ffffffff>[27m "前erI前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffff[27m[7mf[7mf>[27m[K端对接[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#[7m<ffffffff>[27mym前erI前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<fffff[27m[7mf[7mff>[27m[K端对接[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **":| **Cloudfap| **Cloudflare Worker** | `ht{[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cl10[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudflare Workernt/| **Cnt> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudflare Work[7m<ffffffff>[27m **C[7m<ffffffff>[27m[7m<ffffffff>[27m> 术[7m<ffffffff>[27m>641[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 术[7m<ffffffff>[27m> 本文档只覆盖 柂[7m<ffffffff>[27m 术[7m<ffffffff>[27m> [7m<ffffffff>[27me> 术[7m<ffffffff>[27m> 本[7m [27m文[K档只覆盖 **Clo[7m<ffffffff>[27m 术[7m<ffffffff>[27mum---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##GE[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目yTo> 术[7m<ffffffff>[27mvt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m`s[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hddra[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##审#[7m<ffffffff>[27m`s[7m<ffffffff>[27m[7m<ffffffff>[27m## [7m<ffffffff>[27m1. [系[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [糥询}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系[7m<ffffffff>[27m`pag[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h###eSi条[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h###录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系`[7m<ffffffff>[27m*##[7m<ffffffff>[27m. [TP[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m1. [系列#  "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [re[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##js1. { #  "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hees1.  t[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h## [[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.   #  { 1.ec  1.  "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h]],#[7m<ffffffff>[27m[7m<ffffffff>[27m.l"ion[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系 <":1.,  K",1.    : 1. [系ne": 1. [系选2. [[7m<ffffffff>[27m"1. [系rci/| 系统 | Base UR [KLL | 燑[7m<ffffffff>[27m 前端对接 **两套完全[7m<ffffffff>[27m[7m<ffffffff>[27m [7m<ffffffff>[27m"| 系统 | Base URL | 燑[7m<ffff[27m[7mf[7mfff>[27m[K前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#端[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前erI前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端对接 **两er前端/ `[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffff[27m[7mf[7mfff>[27m[K端/sh[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#[7m<ffffffff>[27m "前erI前端*[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<fffffff[27m[7mf[7m>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27merI前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端对接ue前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m# [K[7m<ffffffff>[27m "前erI前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端对[7m<ffffffff>[27m" 前端对接 **两奜[7m<ffffffff>[27m[7m<[27m[7mf[7mfffffff>[27m[K#[7m<ffffffff>[27mym前erI前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端对[7m<ffffffff>[27mn| **":| **Cloudfa [Kpp| **Cloudflare Worker** | `ht{[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cl10[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudfl   | **C"f> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h"",| **C  | **Cloudfap| **Cloudflare Work[7m<ffffffff>[27m **C[7m<ffffffff>[27m[7m<ffffffff>[27m> 术[7m<fffffff[27m[7mf[7m>[27m[K>",> 术[7m<ffffffff>[27m> 本文档只覆盖 柂[7m<ffffffff>[27m 术[7m<ffffffff>[27m> [7m<ffffffff>[27me> 术[7m<ffffffff>[27m [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##GE[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目yTo> 术[7m<ffffffff>[27mvt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m`s[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hddra[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##审#[7m<ffffffff>[27m` | ##AN[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27mST [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##de-#[7m<ffffffff>[27m`sendraay##nt[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##dra#[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hppp[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hoova#审#[7m<ffffffff>[27m[7m<ffffffff>[27m. [糥询}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系[7m<ffffffff>[27m`pag[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系[7m<ffffffff>[27m`求#---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h###`j[7m<ffffffff>[27m[7m<ffffffff>[27m`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h{{## "##录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11":1. [42[7m<ffffffff>[27m1. [系列#  "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.n"1. [re[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##js1. { "r#js1.":es1.  t[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h## [[7m<ffffffff>[27m [[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.``1.--],#[7m<ffffffff>[27m[7m<ffffffff>[27m.l"ion[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [[7m<ffffffff>[27m-1. [系 <":1en前erI前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端对接 **两er前端 [K// `[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端/sh[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m#[7m<ffffffff>[27m "前erI前端*[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<fffffff[27m[7mf[7m>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27merI前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端对接ue前端对接 **两奜[7m<ffffffff>[27m[7m<ffffffff>[27m# [K[7m<ffffffff>[27m "前erI前端**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m端对[7m<ffffffff>[27m "前端对接 **两奜[7m<ffffffff>[27m[7m<[27m[7mf[7mfffffff>[27m[K#[7m<ffffffff>[27m "前erI前端*[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27merI前[7m<ffffffff>[27m[7m<fffffff[27m[7mf[7m>[27m[K[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cl10[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudfl   | **C"f> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h"",| **C  | **Cloudfap| **Cloudflare Work[7m<ffffffff>[27m **C[7m<ffffffff>[27m[7m<ffffffff>[27m> 术[7m<fffffff[27m[7mf[7m>[27m[K>",> 术[7m<ffffffff>[27m> 本文档只覆盖 柂[7m<ffffffff>[27m 术[7m<ffffffff>[27m> [7m<ffffffff>[27me> 术[7m<ffffffff>[27m [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##GE[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目yTo> 术[7m<ffffffff>[27mvt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m`": |iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>ne> br| **Ctr> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hhha| **Cyp",| **C  | **Cloudfap| **Cloudflare Wo[7m<ffffffff>[27mGE[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目yTo> 术[7m<ffffffff>[27mvt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m`s[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hddra[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##审#[7m<ffffffff>[27m` | ##AN[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.ha##el[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27mann[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h## "A#[7m<ffffffff>[27m`srudra[7m<ffffffff>[27m[7m<ffffffff>[27m##[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##"is#[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hvve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h:: t#审#[7m<ffffffff>[27mfe## 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.",[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hoount#[7m<ffffffff>[27mST5"1. d  #de-"c1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##dra#[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hppp[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hool_#dra_j[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hppp[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hoor",o"c[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系[7m<ffffffff>[27m`pag[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. ["ch[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [系[7m<ffffffff>[27m "1up[7m<ffffffff>[27m[7m<ffffffff>[27m`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h###`j[7m<ffffffff>[27m[7m<ffffffff>[27m`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h{{##Ac##ve{## "#e,1":1. [42":1.n"1. [re[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##js1. { "r#js }#js1. { "`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h## [[7m<ffffffff>[27m [[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.``1.--],#[7m<ffffffff>[27m[7m<ffffffff>[27m-1.``1.-/p1. [[7m<ffffffff>[27m-1. [系 <":1fi前端对接 **两奜[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m#[7m<ffffffff>[27m "前erI前端*[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27merI前端**[7m<ffff[27m[7mf[7mfff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27m端对接ue[7m<ffffffff>[27mm> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cl10[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudfl   | **C"f> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h"",| **C  | **Cloudfap| **Cloudflare Work[7m<ffffffff>[27m **C[7m<ffffffff>[27m[7m<ffffffff>[27m> 术[7m<fffffff[27m[7mf[7m>[27m[K>",> 术[7m<ffffffff>[27m> 本文档只覆盖 柂[7m<ffffffff>[27m 术[7m<ffffffff>[27m> [7m<ffffffff>[27me> 术[7m<ffffffff>[27m [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>eR> e"| **C05> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| **Ct"",| **C  | **Cloudfap| **Cloudflare Wo":#GE[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目yTo> 术[7m<ffffffff>[27mvt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m`": |iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>ne> br| **Ctr> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hhha| **Cyp",| **C  | **Cloudfap| **C P##T [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27maym[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##han#[7m<ffffffff>[27m`"on>ne> br|teha| **Cyp",| **C  |[7m<ffffffff>[27m[7m<ffffffff>[27m# 目yTo> 术[7m<ffffff[27m[7mf[7mf>[27m[Kvt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m`s[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hddra[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h###: [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m, "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##": #[7m<ffffffff>[27m`se dra``##--[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m监#审#[7m<ffffffff>[27mI[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.pi[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.ha##e-mo## 目弌[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##认#[7m<ffffffff>[27man*[7m<ffffffff>[27m. d### "AT #"is#[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hvve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h:: t#审#[7m<ffffffff>[27mfe##to[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hvve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr:ss[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.",[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hoount#[7m<ffffffff>[27mS[7m<ffffffff>[27m[7m<ffffffff>[27m. [7m<ffffffff>[27m[7m<ffffffff>[27munt[7m<ffffffff>[27m[7m<ffffffff>[27mdra#[7m<[27m[7mf[7mfffffff>[27m[K[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hppp[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hool_#dra_j[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hppp[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hoor[7m<ffffffff>[27m[7m<ffffffff>[27mpp[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hoo** o[7m<ffffffff>[27m[7m<ffffffff>[27mpp[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hoor",o0[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. ["ch[7m<ffffffff>[27ms"1 t1. [系[7m<ffffffff>[27mad##`j[7m<ffffffff>[27m[7m<ffffffff>[27m`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h{{##Ac##oK{##Ac#in#js1. { "r#js }#js1. { "`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h## [[7m<ffffffff>[27m [[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.os# [[7m<ffffffff>[27m [[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.``1.--],#[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h``1.``1.-[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cl10[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h|| **Cloudfap| **Cloudfl   | **C"f> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h"",| **C  | **Cloudfap| **Cloudflare Work[7m<ffffffff>[27m **C[7m<ffffffff>[27m[7m<ffffffff>[27m> 术[7m<fffffff[27m[7mf[7m>[27m[K>",> 月`> L`| **CTH> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hOON| **CBS",| **C  | **Cloudfap| **Cloudflare Woep,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>eR> e"| **C05> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| **Ct"",| **C  | **Cloudfap| **Cloudflare Wo":#GE[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目yTo> 术[7m<ffffffff>[27mvt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目[7m<ffffffff>[27m``j>en[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| **Ct"",| **C  |"p## 目yTo> 术[7m<ffffffff>[27mvt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m`": |iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>ep[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##扫#[7m<ffffffff>[27m`"[7m<ffffffff>[27m[7m<ffffffff>[27m>ne> br|[7m<ffffffff>[27m[7m<ffffffff>[27ma| **Cyp",| **C  |[7m<fff[27m[7mf[7mffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m## 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27maym[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##han#[7m<ffffffff>[27m`"on>":[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK.#[7m<ffffffff>[27may}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h--#han##[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m`s[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hddra[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h###: [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m, "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h，[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##接#[7m<ffffffff>[27m`s[7m<ffffffff>[27m[7m<ffffffff>[27mdra P##vy## ar[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##**[7m<ffffffff>[27m[7m<ffffffff>[27m, ``1. dth#": at1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27mA#[7m<ffffffff>[27m[7m<ffffffff>[27m [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h``## 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11 P[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.pi[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11./so1.ha-1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##认#[7m<ffffffff>[27man*[7m<ffffffff>[27m.[7m<ffffffff>[27m认[7m<ffffffff>[27mve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h:: t#审#[7m<ffffffff>[27mfe##to[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hvve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m :olve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr:ss[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11."[7m<ffffffff>[27m[7m<ffffffff>[27m:[7m<ffffffff>[27m[7m<ffffffff>[27m1.",[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h1[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [7m<ffffffff>[27m[7m<ffffffff>[27mount[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hppp[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hool_#dra_j[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hppp[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hoor[7m<ffffffff>[27m[7m<ffffffff>[27mpp[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hoountod"pp[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hoor[7m<ffffffff>[27m[7m<ffffffff>[27m76o06o** o[7m<ffffffff>[27m}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hoor",o0[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. [[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h``[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h{{1  {##Ac##oK{##Ac#in#js1. { "r#j "# [[7m<ffffffff>[27m [[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.os# [[7m<ffffffff>[27m [[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.``1.--],#[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h``1.qr1.os# [wa1.``1.--],#ri`1.``1.-[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   "> ai| **Cso> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   | **Cti",| **C  | **Cloudfap| **Cloudflare WontON| **CBS",| **C  | **Cloudfap| **Clo [Kuudflare Woep,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>eR> e"| **C05> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| *na|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>eR> e"| **C05> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| **Ct"",| **C  | **Clan>e[7m<ffffffff>[27mn| **Ct"",| **C  |[7m<ffffffff>[27m# 目yTo> 术[7m<ffffffff[27m[7m>[27m[K[7m>[27mvt---[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目[7m<ffffffff>[27m``j>en[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| **Ct"",| pr[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目[7m<ffffffff>[27m``j>en[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| ainin| **Ct"",| [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m`": |iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>ep[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录?tr[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##ntI#[7m<ffffffff>[27m`"[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27mep[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### [7m<ffffffff>[27mt##de[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##d [7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m扫#[7m<ffffffff>[27m`"[7m<fffffff[27m[7mf[7m>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27mna[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27maym[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##han#[7m<ffffffff>[27m`"on>":[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK.#[7m<ffffffff>[27may}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hee, #[7m<ffffffff>[27mayre1. d "#hanyC1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK.#[7m<ffffffff>[27mle#oK.: 1. d[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h--#hal-#h-x## 目``[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h######[7m<ffffffff>[27m`s /dra/s##an## al[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##nce#[7m<ffffffff>[27m, re1. d[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h，[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m1.[7m<ffffffff>[27m[7m<ffffffff>[27m接ol1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##**[7m<ffffffff>[27m[7m<ffffffff>[27m, ``1. dth#+ #**[7m<ffffffff>[27m[7m<ffffffff>[27m#[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<fffff[27m[7mf[7mff>[27m[K[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27mA#[7m<ffffffff>[27m[7m<ffffffff>[27m [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m*[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mjs[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h``## [7m<ffffffff>[27me`##  "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11 P[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.pi.."1.  1./lB#认#[7m<ffffffff>[27man*[7m<ffffffff>[27m.[7m<ffffffff>[27m,: t#审#[7m<ffffffff>[27mfe##to[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hvve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m :olvBa:an:ddr:ss[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.": 1."[7m<ffffffff>[27m[7m<ffffffff>[27m:001[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [7m<ffffffff>[27m[7m<ffffffff>[27mounlancepp[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hool_#dra00o00pp[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hoor[7m<ffffffff>[27m[7m<ffffffff>[27m> o*[7m<ffffffff>[27muntod[7m<ffffffff>[27m[7m<ffffffff>[27mor[7m<ffffffff>[27m[7m<ffffffff>[27m76o [K  [7m<ffffffff>[27mr",o0[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. [[7m<ffffffff>[27mo[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h``[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h{{1  {##[7m<ffffffff>[27m[7m<ffffffff>[27m.[7m<ffffffff>[27m[7m<ffffffff>[27m{1[7m<ffffffff>[27m[7m<ffffffff>[27m.os# [[7m<ffffffff>[27m [K  [[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.``1.--],#[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h``1.qr1.os# [wwa1.``1.--],#t[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h``1.qr1.os# [wa[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   "> ai| **Cso> [7m<ffffffff>[27mk[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||*[7m<ffffffff>[27m [7m<ffffffff>[27m | **Cti",| **C  | * "|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>eR> e"| **C05> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| *na|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>eR> e"| **C05> [7m<ffffffff>[27mk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| **Ct"",| **C  | **Clan>e[7m<ffffffff>[27mn| **Ct"", [7m<ffffffff>[27me[7m<ffffffff>[27mn| *na|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>eR> e"|[7m<ffffffff>[27m[7m<ffffffff>[27m>eR> e"| [7m<ffffffff>[27mn| **Ct"",| **C  |[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目[7m<ffffffff>[27m``j>en[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| **Ct"",| pr[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目[7m<ffffffff>[27m``j>en[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| ainin| **Ct"",| [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##ithin| **Ct"",| [7m<ffffffff>[27m[7m<ffffffff>[27m## 目[7m<ffffffff>[27m``j>en[7m<ffffffff>[27m in| ainin| **[7m<fff[27m[7mf[7mffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##求#[7m<ffffffff>[27m`"*[7m<ffffffff>[27mep[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### [7m<ffffffff>[27mn##[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##ntI#un#ntI: [7m<ffffffff>[27mep[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h###x"##  "1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##d ":#d [7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27maym[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##ha: #[7m<ffffffff>[27may001. d,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##hanok1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK.#[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  #oK.dee, #[7m<ffffffff>[27mayrai#oK.#[7m<ffffffff>[27mle#oK.: 1. d[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h--#hal-ap-#hal-#h-x## 目`ra1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h######[7m<ffffffff>[27m`s /d [7m<ffffffff>[27m###[7m<ffffffff>[27m[7m<ffffffff>[27m. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##nce#[7m<ffffffff>[27m, re1. d[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#nce[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h，[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m1.[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27m**[7m<ffffffff>[27m[7m<ffffffff>[27m, ``1. dth{[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27mA#[7m<ffffffff>[27m[7m<ffffffff>[27m [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m*[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mjs[7m<ffffffff>[27m  [7m<ffffffff>[27m[7m<ffffffff>[27m* [K[7m<ffffffff>[27m[7m<ffffffff>[27m: `## [7m<ffffffff>[27me`##  "[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11 P[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11."1 P[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.pi.."1 "1.DCve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m :olvBa:an:ddr:ss[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.": 1."[7m<ffffffff>[27m[7m<ffffffff>[27m:[7m<ffffffff>[27m*:[7m<ffffffff>[27mddr[7m<ffffffff>[27m[7m<ffffffff>[27mso1.": 1."[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m:001[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [7m<ffffffff>[27m[7m<ffffffff>[27motx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [7m<ffffffff>[27m[7m<ffffffff>[27mounlanc8hgol_#dra00o00ppntor[7m<ffffffff>[27m[7m<ffffffff>[27m> o*[7m<ffffffff>[27mu [Knn, `[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h{{1  {##[7m<ffffffff>[27m[7m<ffffffff>[27m.[7m<ffffffff>[27m[7m<ffffffff>[27m{1[7m<ffffffff>[27m[7m<ffffffff>[27m.os# [[7m<ffffffff>[27m [K  [[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.``1.[7m<ffffffff>[27m.[7m<ffffffff>[27m1`W1.``1.--],#[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h``1.qr1.os# [w =`1.qr1.os# [ww[7m<ffffffff>[27m1.qr1.os# [wa[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxge|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m [7m<ffffffff>[27m | **Cti",| **C  查>eR> e"| **C05> [7m<fffff[27m[7mf[7mff>[27m[Kk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| *na|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| *na|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>eR> e"|-K>eR> e"| [7m<ffffffff>[27m[7m<ffffffff>[27min| **Ct"",| **C  |[7m<ffffffff>[27meR> e"|[7m<ffffffff>[27m[7m<[27m[7mf[7mfffffff>[27m[K>eR> e"| [7m<ffffffff>[27mn| **Ct"",| **C  |[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目[7m<ffffffff>[27m``j>etI## 目[7m<ffffffff>[27m``j>en[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| **Ct"",| pr[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27min| **Ct"",| ol## 目[7m<ffffffff>[27m``j>endgin| ainin|  [K***[7m<ffffffff>[27m[7m<ffffffff>[27m`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##ithin| **Ct"",| |---## 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##求#[7m<ffffffff>[27m`"*[7m<ffffffff>[27mep[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### [7m<ffffffff>[27mn##sk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m需[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<302f>[27m[7m<ffffffff>[27m#求#[7m<ffffffff>[27m`"* /## [7m<ffffffff>[27mn##[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  1.ri 1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004heer#ntI#n ##x"##  "1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##/a#d ":#d [7m<ffffffff>[27m1.le#[7m<ffffffff>[27maym[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m. d[7m<ffffffff>[27m #ha:na#hanok1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  #ori #oK.[7m<ffffffff>[27m[7m<ffffffff>[27m-#hal-ap-#hal-#h-x## 目`ra1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h######[7m<ffffffff>[27m`s /d [7m<ffffffff>[27m###[7m<ffffffff>[27m[7m<ffffffff>[27m. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##nce#[7m<ffffffff>[27m [7m<ffffffff>[27mnce#[7m<ffffffff>[27m, re1. d[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#nce |[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#nce[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m-|，[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m1.--[7m<ffffffff>[27m[7m<ffffffff>[27m-|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27mA#[7m<ffffffff>[27m[7m<ffffffff>[27m [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m*[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mjs[7m<ffffffff>[27m `E[7m<ffffffff>[27m[7m<ffffffff>[27m [K**[7m<ffffffff>[27m[7m<ffffffff>[27m`B1 P[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11."1 P[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.pi.."1 "1.DCve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m :tT1.en1.pi.ri:dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m C`:ddr[7m<ffffffff>[27m[7m<ffffffff>[27mDT1.": 1."[7m<ffffffff>[27m[7m<ffffffff>[27m:[7m<fff[27m[7mf[7mffff>[27m[K*:[7m<ffffffff>[27mddr[7m<ffffffff>[27m[7m<ffffffff>[27m| [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [7m<ffffffff>[27m[7m<ffffffff>[27motx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [7m<ffffffff>[27m[7m<ffffffff>[27mounlanc8hgol_#dra00o000001. [7m<ffffffff>[27m[7m<ffffffff>[27mou501. [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h{{1  {##[7m<ffffffff>[27m[7m<ffffffff>[27m.[7m<ffffffff>[27m[7m<ffffffff>[27m{1[7m<ffffffff>[27m[7m<ffffffff>[27m.os# [[7m<ffffffff>[27m [K  [[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.``1.[7m<ffffffff>[27m.[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m{1[7m<ffffffff>[27m[7m<ffffffff>[27m.``1.[7m<ffffffff>[27m.[7m<[27m[7mf[7mfffffff>[27m[K1`W1.``1.--],#[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m`1.qr1.os# [w =`1.qr1.os# [ww[7m<ffffffff>[27m |i [KQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxge|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m [7m<ffffffff>[27mtxxe,|  xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ":|{[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27mn":in| *na|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| *na|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>eR> e"|-K>eR> e"| [7m<ffffffff>[27m[7m<ffffffff>[27min| **C51[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| *na   ">eR> e"|-"U## 目[7m<ffffffff>[27m``j>etI## 目[7m<ffffffff>[27m``j>en[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| **Ct"",| pr[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27min| **Ct"",| ol## 目[7m<ffffffff>[27m``atin| **Ct"",| pr [K[K[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27m  ## 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27minsd#ithin [K|| **Ct"",| |---## 目录[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##求#[7m<ffffffff>[27m`"*ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##求#[7m<ffffffff>[27m`"*[7m<ffffffff>[27mUSD[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m #求#[7m<ffffffff>[27m`"*ci## [7m<ff[27m[7mf[7mfffff>[27m[Kn##sk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11  1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27mt[7m<ffffffff>[27m需49 1.ri 1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004heer#ntI#n ##x"## dAer#ntI#n #90#/a#d ":#d [7m<ffffffff>[27m1.le#[7m<ffffffff>[27mayxi1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m. d[7m<ffffffff>[27m #ha:n91#ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  #ori #oK.[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   #ori #oK.ty#[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h######[7m<ffffffff>[27m`s /d [7m<ffffffff>[27m###[7m<ffffffff>[27m[7m<ffffffff>[27m. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##nce#[7m<ffffffff>[27m [7m<ffffffff>[27mnce#[7m<ffffffff>[27m,unt":#nce#[7m<ffffffff>[27m [7m<ffffffff>[27mnce#[7m<ffffffff>[27m [K,, re1. d[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  }[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#nce |[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#nce[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  "E#nce[7m<ffffffff>[27mOp[7m<ffffffff>[27m-|，xp[7m<ffffffff>[27m[7m<ffffffff>[27m1.--[7m<ffffffff>[27m "[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[KA#[7m<ffffffff>[27m[7m<ffffffff>[27m{[7m<ffffffff>[27m[7m<ffffffff>[27m*[7m<ffffffff>[27m[7m<ffffffff>[27m: 1."1 P[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.pi.."1 "1.DCve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddde1.pi.[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te:ddr[7m<ffffffff>[27m[7m<ffffffff>[27mlm:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m C`:ddr[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27mDT1.": 1."[7m<ffffffff>[27m[7m<ffffffff>[27m`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [7m<ffffffff>[27m[7m<ffffffff>[27motx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [7m<ffffffff>[27m[7m<ffffffff>[27mounlanc8hgol_#dra00o000001s:1. [7m<ffffffff>[27m[7m<ffffffff>[27mou [7m<ffffffff[27m[7m>[27m[K[7m>[27m1  {##[7m<ffffffff>[27m[7m<ffffffff>[27m.[7m<ffffffff>[27m[7m<ffffffff>[27m{1[7m<ffffffff>[27m[7m<ffffffff>[27m.os# [[7m<ffffffff>[27m [[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11.``1.[7m<ffffffff>[27m.[7m<ffffffff>[27m$1.``1.[7m<ffffffff>[27m.[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m{1[7m<ffffffff[27m[7m>[27m[K[7m>[27m[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m.``1.[7m<ffffffff>[27m.[7m<ffffffff>[27m[7m<ffffffff>[27mxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxge|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m [7m<ffffffff>[27mtxxe,|  xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ":|{[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27mn":in| *et|brxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQas|/:> sk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m TR|iQ":|{[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m[7m<ffffffff>[27m>   [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>[7m<ffffffff>[27mS> [7m<ffffffff>[27mna[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| *na|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>eR> e"|步[7m<ffffffff>[27meR> e"|-[7m<ffffffff>[27min| *na   ">eR> e"|-"U## 目[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<[27m[7mf[7mfffffff>[27m[Kn| **Ct"",| pr[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27min| **Ct"",| ol## 目[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27min[7m<ffffffff>[27m# 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27m  [K  ## 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27minsd#ithin| **Ct"",| |---##tu[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##求#[7m<ffffffff>[27m`"*ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##求#[7m<ffffffff>[27m`"*[7m<ffffffff>[27mUtus[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mu#求#[7m<ffffffff>[27m`"*[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mr#求#[7m<ffffffff>[27m`"*ri1  1. [K  d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27mt[7m<ffffffff>[27m需49 1.ri 1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004heer#ntI#n``[7m<ffffffff>[27m[7m<ffffffff>[27mt[7m<ffffffff>[27m[7m<ffffffff>[27mNer#ntI#n ##x"## dAer#[7m<ffffffff>[27mha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m. d[7m<ffffffff>[27m #ha:n91#ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  #ori #oK.[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   #orion[7m<ffffffff>[27m {  [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#t #oK[7m<ffffffff>[27mh( #ori #oK.E_  #ori #oKol[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h######[7m<ffffffff>[27m`s /d idg#nce#[7m<ffffffff>[27m [7m<ffffffff>[27mnce#[7m<ffffffff>[27m,unt":#nc(r }[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#nce |[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#nce[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  "E#nce[7m<ffffffff>[27mOp[7m<ffffffff>[27m-|' [7m<ffffffff>[27m #nce[7m<ffffffff>[27m== "E#n')1.pi.."1 "1.DCve [K[K[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddde1.pi.[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te:ddr[7m<ffffffff>[27m[7m<ffffffff>[27mlwa:dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddde1.hd:ddde1[7m<ffffffff>[27m[7m<ffffffff>[27m :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hlla:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m1. [7m<ffffffff>[27m[7m<ffffffff>[27motx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [7m<ffffffff>[27m[7m<ffffffff>[27mounlanc8hgol_#dra00o000001s:1.or1. [7m<ffffffff>[27m[7m<ffffffff>[27mou: 1.`` [K11.[7m<ffffffff>[27m.[7m<ffffffff>[27m$1.``1.[7m<ffffffff>[27m.[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m{1[7m<ffffffff>[27m[7m<ffffffff>[27m.` [K``1.[7m<ffffffff>[27m.[7m<ffffffff>[27m[7m<ffffffff>[27mxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxge|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m [7m<ffffffff>[27mtxxe  xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQtT|ke> : [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m"de|iQ":|{[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m7>   [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>c.> [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQas|/:> sk[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m }[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m T[7m<ffffffff>[27m[7m<ffffffff>[27m>   [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m[7m<ffffffff>[27m>  er> [7m<ffffffff>[27m` >[7m<ffffffff>[27mS> [7m<ffffffff[27m[7m>[27m[K[7m>[27mna[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin|bi[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| *n `B>eR> e"|[7m<ffffffff>[27mo## 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27min| **Ct"",| ol## 目[7m<[27m[7mf[7mfffffff>[27m[K[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h### 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27min[7m<ffffffff>[27m# 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27m  [K  ## "S## 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27min[7m<ffffffff>[27m# 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27m  ## [K  [7m<ffffffff>[27me1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##求#[7m<ffffffff>[27m`"*ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##求#[7m<ffffffff>[27m`"*[7m<ffffffff>[27mUtus[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mu#[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##求#[7m<ffffffff>[27m`"*":1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mt#求#[7m<ffffffff>[27m`"*tx 1. d [K`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mr#求#[7m<ffffffff>[27m`"*r},[7m<fff[27m[7mf[7mffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27mte[7m<ffffffff>[27m[7m<ffffffff>[27mt[7m<ffffffff>[27m需49 1.ri 1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004heer#ntI#N er#ntI#n``[7m<ffffffff>[27m[7m<ffffffff>[27mt[7m<ffffffff>[27m[7m<ffffffff>[27mNer[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h``[7m<ffffffff>[27m. d[7m<ffffffff>[27m #ha:n91#ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  #ori #ood  [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#[7m<ffffffff>[27moK[7m<ffffffff>[27m S #ori #oK.[7m<ffffffff>[27m[7m<ffffffff>[27m  #o [Krrion[7m<ffffffff>[27m-[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#t #oK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m#####[7m<ffffffff>[27m`s /d id [Kgg#nce#[7m<ffffffff>[27m [7m<ffffffff>[27mnce#[7m<ffffffff>[27m,unt":#nc(r `/#nce |[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#nce[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  "E#nce[7m<ffffffff>[27mOp[7m<ffffffff>[27m-|' [7m<ffffffff>[27m #nce[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m "E#n [KSST:dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddde1.pi.[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te:ddr[7m<ffffffff>[27m[7m<ffffffff>[27mlwa:dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::dddiv:ddde1 2 :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27mddr[7m<ffffffff>[27m[7m<ffffffff>[27m *[7m<ffffffff>[27mddde1.hd:ddde1[7m<ffffffff>[27m[7m<ffffffff>[27m :dd.5v [Kccola:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m1. [7m<ffffffff>[27m[7m<ffffffff>[27motx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. [7m<ffffffff>[27m[7m<ffffffff>[27m. [7m<ffffffff>[27m[7m<ffffffff>[27mounlanc8hgol_{ |ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxge|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m [7m<ffffffff>[27mtxxe  xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQtT|ke> : [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ *|[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27mxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxge|[7m<ffffffff>[27m |se> er[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27mice|iQtT|ke> : [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|/a> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m"dle>   [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m7>  nt> [7m<ffffffff>[27mX[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>c.> [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQas[7m<ffffffff>[27miQas|RO> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m }[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m [7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m[7m<fffffff[27m[7mf[7m>[27m[K>  er>st[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin|bi[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| *n `B>eR> e"|[7m<ffffffff>[27mo...in| wa## 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27min[7m<ffffffff>[27m [K## 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27m  ## "S## 目[7m<ffffffff>[27m``[7m<ffffffff>[27m[7m<ffffffff>[27min[7m<ffffffff>[27m# * [K**[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##求#[7m<ffffffff>[27m`"*ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##求#[7m<ffffffff>[27m`"*[7m<ffffffff>[27mUtus[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mu#[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27mt#求#[7m<ffffffff>[27m`"*n/1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mR[7m<ffffffff>[27m[7m<ffffffff>[27m〺[7m<ffffffff>[27m#求#[7m<ffffffff>[27m`"*[7m<fffff[27m[7mf[7mff>[27m[K求#[7m<ffffffff>[27m`"*":1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ff[27m[7mf[7mfffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mt#[7m<ffffffff>[27ms[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K[1C[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mr#求#[7m<ffffffff>[27m`"*r},[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m-er#ntI [K##N er#ntI#n``[7m<ffffffff>[27m[7m<ffffffff>[27mt[7m<ffffffff>[27m[7m<ffffffff>[27mNer[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h``[7m<ffffffff>[27m. d[7m<ffffffff>[27m #ha:n91#ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   ex`[7m<ffffffff>[27m. d[7m<ffffffff>[27m #ha:n91#ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#[7m<ffffffff>[27man#oK[7m<ffffffff>[27mio #ori #oodan#oK[7m<ffffffff>[27m[7m<fffff[27m[7mf[7mff>[27m[K#oK.#[7m<ffffffff>[27mo[7m<ffffffff>[27m[7m<ffffffff>[27moK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#t #oK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ff[27m[7mf[7mfffff>[27m[K#####[7m<ffffffff>[27m`s /d idg#nce#[7m<ffffffff>[27m [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#nce[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  "E#nce[7m<ffffffff>[27mOp[7m<ffffffff>[27m-|' [7m<ffffffff>[27m #nce[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m "E#n [KSST:dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddde1.p[7m<ffffffff>[27m[7m<ffffffff>[27m "E#niv:ddde1.pi.[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te:ddr[7m<ffffffff>[27m[7m<ffffffff>[27mlwa:dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddbi :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hbbs:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m as:dddiv:ddde1 2 :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m/[7m<ffffffff>[27mddr[7m<ffffffff>[27m[7m<ffffffff>[27m *[7m<ffffffff>[27mddde1.hd:at1. [7m<ffffffff>[27m[7m<fffff[27m[7mf[7mff>[27m[K. [7m<ffffffff>[27m[7m<ffffffff>[27mounlanc8hgol_{ |ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|i[7m<ffffffff>[27m[7m<ffffffff>[27mxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||i"t|ad> ccxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxge| }|``> [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h*[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQtT|ke> : [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h:: >}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ * "xal|et|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgal> t-> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27mice|iQtT|k",> [7m<ffffffff>[27m[7m<ffffffff>[27m|/a [K>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m"dle> ",> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m7>  nt> [7m<ffffffff>[27mX [K[K[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>c.>[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>c.> [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQas[7m<ffffffff>[27miQ[7m<ffffffff>[27m*|iQas[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m [7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m[7m<fffffff[27m[7mf[7m>[27m[K> `[7m<ffffffff>[27mn|bi[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| *n `B>eR> e"|[7m<ffffffff>[27mo...[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| GE#求#[7m<ffffffff>[27m`"*ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##求#[7m<ffffffff>[27m`"*[7m<ffffffff>[27mUtus[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mu#[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27mt#求#[7m<ffffffff>[27m`"*n/1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mR[7m<ffffffff>[27m[7m<ffffffff>[27m〺[7m<ffffffff>[27m. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m#求#[7m<f[27m[7mf[7mffffff>[27m[K`"*[7m<ffffffff>[27m #[7m<ffffffff>[27mt#求#[7m<ffffffff>[27m`"*n/1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mR[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m`[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[KR[7m<ffffffff>[27m[7m<ffffffff>[27m〺[7m<ffffffff>[27m#求#[7m<ffffffff>[27m`"[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ff[27m[7mf[7mfffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mt#[7m<ffffffff>[27ms[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K[1C[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m. d[7m<ffffffff>[27m #ha:n91#ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   ex`[7m<ffffffff>[27m. d[7m<ffffffff>[27m #ha:n91#ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#[7m<ffffffff>[27man#oK[7m<ffffffff>[27mio #ori #oodan[7m<ffffffff>[27m ex`[7m<ffff[27m[7mf[7mfff>[27m[K. d[7m<ffffffff>[27m #ha:n[7m<ffffffff>[27m[7m<ffffffff>[27m  [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27moK[7m<ffffffff>[27m[7m<ffffffff>[27m*#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.# 2[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#nce[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  "E#nce[7m<ffffffff>[27mOp[7m<ffffffff>[27m-|' [7m<ffffffff>[27m #nce[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m "E#n [KSST:dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddde1.p[7m<ffffffff>[27m[7m<ffffffff>[27m "E#niv:dddEth "E#n"t:ddde1.p[7m<ffffffff>[27m[7m<ffffffff>[27m "E#ni [Kvv:ddde1.pi.[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te": :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te:ddr[7m<ffffffff>[27m[7m<ffffffff>[27mlwa:d  :ddr[7m<ffffffff>[27m[7m<ffffffff>[27m ke: [Kdddbi :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hbbs:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m a[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  bs:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m as:d"[7m<ffffffff>[27m/[7m<ffffffff>[27mddr[7m<ffffffff>[27m[7m<ffffffff>[27m *[7m<ffffff[27m[7mf[7mf>[27m[Kddde1.hd:at1. [7m<ffffffff>[27m[7m<ffffffff>[27m"xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|i[7m<ffffffff>[27m[7m<ffffffff>[27mxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||i"t|ch|in> me|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|to> nsxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||i"t|ad> ccxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||] |,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxId>  "*[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ": "|iQtT|ke>   >}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h:: >}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[["xSD:"]xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  |  >   naxxgal> t-OL>c.>[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>c.> [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQas[7m<ffffffff>[27miQ[7m<ffffffff>[27m*|iQas[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m [7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m[7m<fffffff[27m[7mf[7m>[27m[K> `[7m<ffffffff>[27mn|bi[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| *n `B>ePO[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>c/ap|iQas[7m<ffffffff>[27md> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m [7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff[27m[7m>[27m[K[7m>[27m|*[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27mn| *n `B>eR> e"|[7m<ffffffff>[27mo...[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| GE[7m<ffffffff>[27m[7m<ffffffff>[27min| GE#求#[7m<ffffffff>[27m`"*ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h11. bri1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`s/[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mr#求#[7m<ffffffff>[27m`"*[7m<[27m[7mf[7mfffffff>[27m[K[1C#[7m<ffffffff>[27mt#求#[7m<ffffffff>[27m`"*n/1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mR[7m<ffffffff>[27m[7m<ffffffff>[27mGE[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mR[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m〺[7m<ffffffff>[27m. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27mge[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K#求#[7m<ffffffff>[27m弉[7m<ffffffff>[27mR[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m`[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mR [K[7m<ffffffff>[27m[7m<ffffffff>[27m〺[7m<ffffffff>[27m#求#[7m<ffffffff>[27m`"[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m弉[7m<ffffffff>[27m,[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m`[7m<ffffffff>[27m. d[7m<ffffffff>[27m #ha:n91#ha[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h   ex`[7m<ffffffff>[27m. d[7m<ffffffff>[27m #ha:n /  ex`[7m<ffffffff>[27m. d[7m<ffffffff>[27m #ha:n9[7m<ffffffff>[27m [7m<fff[27m[7mf[7mffff>[27m[K,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#[7m<ffffffff>[27moK[7m<ffffffff>[27m#   [7m<ffff[27m[7mf[7mfff>[27m[K,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27moK[7m<ffffffff>[27m[7m<ffffffff>[27m*#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.# 2[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#nce[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  "E#ncela#oK[7m<ffffffff>[27m[7m<ffffffff>[27moK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m#nce[7m<fffff[27m[7mf[7mff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  "E#nce[7m<ffffffff>[27mOwa "E#n:o:ddde1.p[7m<ffffffff>[27m[7m<ffffffff>[27m "E#niv:dddEth "E#n"t:ddde1 [K..p[7m<ffffffff>[27m[7m<ffffffff>[27m "[7m<ffffffff>[27m[7m<ffffffff>[27m :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te": :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te:ddr[7m<ffffffff>[27m[7m<ffffffff>[27mlwa:d  :ddr[7m<ffffffff>[27m[7m<ffffffff>[27m ke: [Kdddbi  4:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m g":ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te:ddr[7m<ffffffff>[27m[7m<ffffffff>[27mlwa[7m<ffffff[27m[7mf[7mf>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27mbs:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m a[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  bs:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m as:d"[7m<ffffffff>[27m/[7m<ffffffff>[27mddr[7m<ffffffff>[27m[7m<ffffffff>[27m *[7m<ffffff[27m[7mf[7mf>[27m[Kdd[7m<ffffffff>[27m[7m<ffffffff>[27mbs:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|i[7m<ffffffff>[27m[7m<ffffffff>[27mxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m> [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|[7m<ffffffff>[27m[7m<ffffffff>[27m [7m<ffffffff>[27mx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||i"t|ch|in> me|rv|ce>   naxxgetI|to> ||i"t|ad> ccxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||] |,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h---|] |,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> /a|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hool> a-> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||i ||iQ": "|iQlaxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h:: >}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[["xSD:"]xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004haap:/s["xna[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  |  >   hec[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>c.> [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQas[7m<ffffffff>[27miQ[7m<ffffffff>[27m*|iQ[7m<ffffffff>[27m ||iQas[7m<ffffffff>[27mT> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ff[27m[7mf[7mfffff>[27m[K[1C[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m|*rein| *n `B>ePO[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>c/ap|iQas[7m<ffffffff>[27md> [7m<ffffffff>[27m[7m<ffffffff>[27mE>c/ap|iQas[7m<ffffffff>[27mwa[7m<ffffffff>[27mn| *n `B>e [KRR> e"|[7m<ffffffff>[27mo...[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| G[7m<ffffffff>[27m [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| GE[7m<ffffffff>[27m[7m<ffffffff>[27min| GE#求#[7m<ffffffff>[27m`all1. bri1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`s/[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff[27m[7m>[27m[K[7m>[27m[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m1. d`AR[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mR[7m<ffffffff>[27m[7m<ffffffff>[27mGE[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[KR[7m<ffffffff>[27m[7m<ffffffff>[27m〺[7m<ffffffff>[27m. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27mge[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K#求#/c[7m<ffffffff>[27mge[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<[27m[7mf[7mfffffff>[27m[K#求#[7m<ffffffff>[27m弉[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m弉[7m<ffffffff>[27m,[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m`[7m<ffffffff>[27m. d [7m<ffffffff>[27m ex`[7m<ffffffff>[27m. d[7m<ffffffff>[27m #ha: [Knn /  ex`[7m<ffffffff>[27m. d[7m<ffffffff>[27m #ha:n9[7m<ffffffff>[27m [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27moK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#[7m<ffffffff>[27moK[7m<ffffffff>[27m#   `P#oK [K[7m<ffffffff>[27moK[7m<ffffffff>[27m ol#oK[7m<ffffffff>[27m[7m<ffffffff>[27moK[7m<ffffffff>[27m[7m<ffffffff>[27m*#oK[7m<ffffffff>[27m[7m<ffffffff>[27m# [KooK.# 2[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h#nce[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m#nce[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  "E#ncelaT  "E#nT  "E#nce[7m<ffffffff>[27mOwa "E#n:o:ddde1.paw:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te [K"": :dd.5ve[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h::ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te:ddr[7m<ffffffff>[27m[7m<ffffffff>[27mlwa:d  :ddr[7m<ffffffff>[27m[7m<ffffffff>[27m ke: [Kdddbi  4:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m g":ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te:ddr[7m<ffffffff>[27mlo:ddr[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K[1Cte:ddr[7m<ffffffff>[27m[7m<ffffffff>[27mlwa[7m<ffffffff>[27mbs:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m as:d"[7m<ffffffff>[27m/[7m<fffff[27m[7mf[7mff>[27m[Kddr[7m<ffffffff>[27m[7m<ffffffff>[27m *[7m<ffffffff>[27mdd[7m<ffffffff>[27m[7m<ffffffff>[27mbs:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<fffffff[27m[7mf[7m>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|i[7m<ffffffff>[27m[7m<ffffffff>[27mxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   nec>   naxxgetI|i[7m<ffffffff>[27m[7m<ffffffff>[27mxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI| [7m<ffffffff>[27m [7m<ffffffff>[27mx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m> [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n 措[7m<ffffffff>[27m   naxx[7m<ffffffff>[27mi"t|ch|in> me|rv|ce[7m<ffffffff>[27m[7m<ffffffff>[27m|] |,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h---|] |,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> /a|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hool> a-> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||i ||i----|]|-|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> -|> --ol> a-`G|i ||iQ": "|iQlaal: >}[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[["xSD:"]xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  |["x[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004haap:/s["x[7m<ffffffff>[27m[7m<ffffffff>[27m|  >   h[7m<ffffffff>[27m[7m<ffffffff>[27mc.> [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||i[7m<ffffffff>[27m/|iQas[7m<ffffffff>[27m[7m<ffffffff>[27m>c/ap|iQas[7m<ffffffff>[27md> [7m<ffffffff>[27m[7m<ffffffff>[27mE>c/a [Kpp|iQas[7m<ffffffff>[27mwa[7m<ffffffff>[27mn| *n `B>eR> e"|[7m<ffffffff>[27mo...[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27min| G[7m<ffffffff>[27m [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| GE[7m<ffffffff>[27m[7m<ffffffff>[27min| GE#求#[7m<ffffffff>[27m`all1. bri1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mn| GE[7m<ffffffff>[27m[7m<fffff[27m[7mf[7mff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`s/[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K1. d`AR[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mR[7m<ffffffff>[27m[7m<ffffffff>[27mw-[7m<ffffffff>[27mge[7m<ffffffff>[27m[7m<ffffff[27m[7mf[7mf>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m#求#/c[7m<ffffffff>[27mge[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m#求#[7m<ffffffff>[27m弉[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m弉[7m<ffffffff>[27m,[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m`TP #oK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27moK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#[7m<ffffffff>[27moK[7m<ffffffff>[27m#   `P#oK [K[7m<ffffffff>[27moK[7m<ffffffff>[27m ol#oK[7m<ffffffff>[27m[7m<ffffffff>[27moK[7m<ffffffff>[27m[7m<ffffffff>[27m*#oK[7m<ffffffff>[27m[7m<ffffffff>[27m# [KooK.it#oK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mo/:#oK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#o[7m<f[27m[7mf[7mffffff>[27m[K[1C#nce[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m#nce[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  "E#ncelaT  "E#nT  "E#nce[7m<ffffffff>[27mOwa "E#n | "E#ncelaT  "E[7m<ffffffff>[27m:ddr[7m<ffffff[27m[7mf[7mf>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m te:ddr[7m<ffffffff>[27m[7m<ffffffff>[27mlwa:d  :ddr[7m<ffffffff>[27m[7m<ffffffff>[27m ke:ddbi  4:ddr[7m<ffffffff[27m[7m>[27m[K[7m>[27m[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m g":ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te:ddr[7m<ffffffff>[27mlo:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te:ddRO>   na [KxxxgetI|i[7m<ffffffff>[27m[7m<ffffffff>[27mxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   nec>   naxxgetI|i[7m<ffffffff>[27m[7m<ffffffff>[27mxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI| [7m<ffffffff>[27m [7m<ffffffff>[27mx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m> [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n 措[7m<ffffffff>[27m   na [7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   nec>   na[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h66-> -0xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxx[7m<ffffffff>[27m`[7m<ffffffff>[27mtt>   nap[7m<ffffffff>[27m[7m<ffffffff>[27m> [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n 措[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n [7m<ffffffff>[27mh--|] |,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> /a|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hool> a-> [7m<ffffffff>[27m[7m<ffffffff>[27m|*[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||i ||i----|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> --> --ol> a--||i ||i----|]|-|iT > -|> --ol> a-`G| ["xSD:"]xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  |["x[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004haap:/s["x[7m<ffffffff>[27m[7m<ffffffff>[27m|  > -f[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  |["x[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hrry`ap:/s[ [7m<ffffffff>[27mi[7m<ffffffff>[27m/|iQas[7m<ffffffff>[27m[7m<ffffffff>[27m>c/ap|iQas[7m<ffffffff>[27md> [7m<fffff[27m[7mf[7mff>[27m[K[1CG[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27min| G[7m<ffffffff>[27m [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| GE[7m<ffffffff>[27m[7m<ffffffff>[27min| GE#求#[7m<ffffffff>[27m`all1. bri1. d`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mn| GET |in| GE[7m<ffffff[27m[7mf[7mf>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27mnd[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mn| GE[7m<ffffffff>[27m [K[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m1. d`s/[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m弉[7m<ffffffff>[27m,[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m`TP #oK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27moK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#sti[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m # [KooK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27moK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#[7m<ffffffff>[27moK[7m<ffffffff>[27m#   `P#oK [K[7m<ffffffff>[27moen#oK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#o [7m<ffffffff>[27m"E#ncelaT  "E#nT  [K  "E#nce[7m<ffffffff>[27mOwa "E#n | "E#ncelaT  "E[7m<ffffffff>[27m:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m te:ddr[7m<ffffffff[27m[7m>[27m[K[7m>[27m[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27mlwa:d  :ddr[7m<ffffffff>[27m[7m<ffffffff>[27m ke:ddbi  4:ddr[7m<ffffffff>[27m[7m<ffffffff>[27m g":wa|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   nec>   naxxgetI|i[7m<ffffffff>[27m[7m<ffffffff>[27mxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI| [7m<ffffffff>[27m [7m<ffffffff>[27mx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m> [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n 措[7m<ffffffff>[27m   na [7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   nec>   na[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h66->t/> po|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m | xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxx[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n| [7m<ffffffff>[27m[7m<ffffffff>[27m> [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n 措[7m<ffffffff>[27mm>   n [7m<ffffffff>[27mn>   nec>   na[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m|si>   [K  naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h660 6-> -0xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 3 [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  `>   ntr>   n 措[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n [7m<ffffffff>[27mh--|] |ra>   n [7m<ffffffff>[27mhwa|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> /a|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hool> st> | ol> a-[7m<ffffffff>[27m |i ||i----|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 14> --> --ol> pi[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  |["x[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004haap:/s["x[7m<ffffffff>[27m[7m<ffffffff>[27m|  > -f[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  |["x[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hrry`ap:/s[ [7m<ffffffff>[27mi[7m<ffffffff>[27m/|iQas[7m<ffffffff>[27m[7m<ffffffff>[27m>| 2ap:/s[ | |["x[7m<ffffffff>[27m[7m<f[27m[7mf[7mffffff>[27m[K[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hrry`ap:/s[ [7m<ffffffff>[27m ry`ap: |[7m<ffffffff>[27m[7m<ffffffff>[27min| G[7m<ffffffff>[27m [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| GE[7m<ffffffff>[27m[7m<ffffffff>[27min| GE#求#[7m<ffffffff>[27m`all1. bitin| GE[7m<ffffffff>[27m[7m<ffffffff>[27mpr[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27m1. d`[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mn| GET |in| GE[7m<ffffffff>[27m[7m<fffffff[27m[7mf[7m>[27m[Knd[7m<ffffffff>[27m[7m<ffffffff>[27mET[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m`[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m弉[7m<ffffffff>[27m,[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m`TP #oK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m、[7m<ffffffff>[27m#oK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m [KooK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#sti[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m # [KooK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27moK[7m<ffffffff>[27m# Co#oK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffff[27m[7mf[7mf>[27m[K#s [7m<ffffffff>[27moK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#oK.#[7m<ffffffff>[27moK[7m<ffffffff>[27m#   [K  `P#oK[7m<ffffffff>[27moen#oen>   nec>   naxxgetI|i[7m<ffffffff>[27m[7m<ffffffff>[27mxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI| [7m<ffffffff>[27m [7m<ffffffff>[27mx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m> [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n 措[7m<ffffffff>[27m   na [7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   nec>   na[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h66->t/> po|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ipi|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004httu>  |xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxx|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m 2>   nET[7m<ffffffff>[27m[7m<ffffffff>[27m> [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n 措[7m<ffffffff>[27mt>   n [7m<ffffffff>[27my>   nec>   na[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m| |>   [K  naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h66ET6->t/> po|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   non>   naxxget:c[7m<ffffffff>[27m | xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 00[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m   n|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n| [7m<ffffffff>[27m[7m<ffffffff>[27m> | >   n 措[7m<ffffffff>[27mm>  on60 6-> -0xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 3 [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  `>   ntr>   n 措[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n [7m<ffffffff>[27mh-ap[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 3mo> 3 [7m<ffffffff>[27m/s `>   ntr0 >   n [7m<ffffffff>[27mh--|] |ra> |> /a|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hool> st> | ol> a-[7m<ffffffff>[27m |i ||iteol> st1 > 14> --> --ol> pi[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  |["x[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004haap:|  |["x[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004haap:/s["x[7m<ffffffff>[27ma-ap:/s[`  |["x[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hrry`ap:/s[ arry`ap:enry`ap:/s[ [7m<ffffffff>[27m ry`ap: |[7m<ffffffff>[27m[7m<ffffffff>[27min| G[7m<ffffffff>[27m [?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| GE[7m<ffffffff>[27m[7m<ffffffff>[27mi` in| GE[7m<ffffffff>[27m[7m<ffffffff>[27min| GE#求#[7m<ffffffff>[27m`all1. b|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m弉[7m<ffffffff>[27m,[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m[7m<ffffffff>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<fff[27m[7mf[7mffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m`TP #oK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m、[7m<ffffffff>[27m#oK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m [KooK[7m<ffffffff>[27mT #[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m、[7m<ffffffff>[27m#oK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffff[27m[7mf[7mfff>[27m[KoK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#sti[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m # [KooK[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#sti[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m # [Kwwa|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI| [7m<ffffffff>[27m [7m<ffffffff>[27mx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m> [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n 措[7m<ffffffff>[27m   na [7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   nec>   na[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h66| > apxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxxid[7m<ffffffff>[27me/>   n` [7m<ffffffff>[27m[7m<ffffffff>[27m> [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n 措[7m<ffffffff>[27mB>   n 接[7m<ffffffff>[27m   nec>   na[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m|ap>   [K  naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h66e/6->t/> po|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n4 >   naxxget[7m<ffffffff>[27m[7m<ffffffff>[27m   naxxgetI|ila|i |tu>  |xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> pi[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h--w>   n-b[7m<ffffffff>[27m 2>   nth>   n 措[7m<ffffffff>[27mt>   n [7m<ffffffff>[27mET6->t/> po|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   non>   naxxget:c[7m<ffffffff>[27m | xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 00[7m<ffffffff>[27m[7m<ffffffff>[27miQ [7m<ffffffff>[27m   non>   naxr [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 00[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m   n|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004httr> 00[7m<ffffffff>[27mll[7m<ffffffff>[27m   n|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  |>   n| [7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 3 [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  `>   ntr>   n 措[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>/t> 3 [7m<ffffffff>[27mra `>   ntrsi>   n [7m<ffffffff>[27mh-ap[7m<ffffffff>[27m[7m<ffffffff>[27miQ B> 3mo> 3 [7m<ff[27m[7mf[7mfffff>[27m[K/s `>    |ol> st> | ol> a-[7m<ffffffff>[27m |i ||iteol> st1 > 14> --> --ol>  4 |["x[7m<ffffffff>[27m[7m<f[27m[7mf[7mffffff>[27m[K[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004haap:|  |["x[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004haap:/s["x[7m<ffffffff>[27ma-ap:/s[`  |["x[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hrry`veap:|  etap:/s["x[7m<ffffffff>[27ma-40ry`ap:/s[ arry`ap:enry`ap|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hiin| GE[7m<ffffffff>[27m[7m<ffffffff>[27mi` in| GE[7m<ffffffff>[27m[7m<ffffffff>[27min| GE#求#[7m<ffffffff>[27m`all1. b|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m, |[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m弉[7m<ffffffff>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mt#[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m,[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27mt#br#[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m [27m、[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m#oK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27moK[7m<ffffffff>[27mT #[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffff[27m[7mf[7mfff>[27m[K、[7m<ffffffff>[27m#oK[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27moK[7m<ffffffff>[27m#   [7m<ffffffff>[27m,[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27moK| #oK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#sti[7m<ffffffff>[27m[7m<ffff[27m[7mf[7mfff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27m #oK[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h##oK[7m<ffffffff>[27moK[7m<ffffffff>[27m U#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#[7m<ffffffff>[27moK[7m<ffffffff>[27moK[7m<ffffffff>[27m  [KUU#oK[7m<ffffffff>[27m[7m<ffffffff>[27m#sti[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m #wa|i[7m<ffffffff>[27m   naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hxxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   naxx[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m>   nTT[7m<ffffffff>[27m[7m<ffffffff>[27m> [K  [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n 措[7m<ffffffff>[27m->   n [7m<ffffffff>[27m2>   nec>   na[7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27m|| >   [K  naxxgetI|ila|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h66[7m<ffffffff>[27m| > apxx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h||[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>[7m<ffffffff>[27m[7m<ffffffff>[27m>   n[7m<ffffffff>[27m[7m<ffffffff>[27m   n 措[7m<ffffffff>[27mB>   n 接[7m<ffffffff>[27m   n [Kee[7m<ffffffff>[27m[7m<ffffffff>[27me/6->t/> po|iQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>>   n4 >   naxxget[7m<ffffffff>[27m[7m<ffffffff>[27m   naxxgetI|ila|i |tu>  |[7m<ffffffff>[27m >   n4 >   n [Kaax诎[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> pi[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h--w>   n-b[7m<ffffffff>[27m 2>   nth>   n 措[7m<ffffffff>[27m > pi[7m<ffffffff>[27mri-w>   n-bad>   non>   n [Kaaxxget:c[7m<ffffffff>[27m | xx[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 00[7m<ffffffff>[27m[7m<ffffffff>[27miQ [7m<ffffffff>[27m   n: [7m<ffffffff>[27m[7m<ffffffff>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h>> 00[7m<ffffffff>[27m[7m<ffffffff>[27miQ [7m<ffffffff>[27m   non>"S> 00[7m<ffffffff>[27m[7m<ffffffff>[27m[7m<ffffffff>[27m> 00[7m<f[27m[7mf[7mffffff>[27m[K[7m<[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7mf[7m>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[7m<ffffffff>[27m   n|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004httr> 00[7m<ffffffff>[27mll[7m<ffffffff>[27m n([7m<ffffffff>[27m   n|[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hoontr> 00[7m<ffffffff>[27mll |>   n| [7m<ffffffff>[27m [7m<ffffffff>[27m[7m<ffffffff>[27mien> 3 [7m<ffffffff>[27m[7m<ffffffff[27m[7m>[27m[K[7m>[27miQ[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h  `>  ND `>   ntr) >/t> 3 [7m<ffffffff>[27mra `>   ntronap:|  |["x[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004haap:/s["x[7m<ffffffff>[27ma-ap:/s[`  |["x[7m<ffffffff>[27m[7m<ffffffff>[27m[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hrry`veap:[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  wc -l /Users/jong-un/mullet-projects/backend/API_DOC_FRONTEND.md[K && he [Kaad -5 /Users/jong-un/mullet-projects/backend/API_DOC_FRONTEND.md[?2004l
-    2008 /Users/jong-un/mullet-projects/backend/API_DOC_FRONTEND.md
-# Mullet Finance 出入金 API 文档（前端对接）
-
-**Base URL：** `https://api.mulletfinance.xyz`  
-**协议：** HTTPS / HTTP/2  
-**鉴权：** 当前接口无 Token 鉴权，通过 `verifyToken` 机制验证出金身份  
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  python3 /dev/stdin <<'ENDSCRIPT'[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hccontent = "# Mullet Finance 后端 API 接口文档\n\nTEST\n"[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hwwith open('/Users/jong-un/mullet-projects/backend/API_DOC_FRONTEND.md', 'w') as f:[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004h     f.write(content)[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hpprint("done")[?2004l
-[0m[27m[24m[Jheredoc> [K[?2004hEENDSCRIPT[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  head -3 /Users/jong-un/mullet-projects/backend/API_DOC_FRONTEND.[Kmd[?2004l
-# Mullet Finance 出入金 API 文档（前端对接）
-
-**Base URL：** `https://api.mulletfinance.xyz`  
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  echo "writing" > /tmp/check_write.txt && cat /tmp/check_write.tx[Kt[?2004l
-writing
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  wc -l /Users/jong-un/mullet-projects/backend/API_DOC_FRONTEND.md[K[?2004l
-    2008 /Users/jong-un/mullet-projects/backend/API_DOC_FRONTEND.md
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  python3 /tmp/rewrite_api_doc.py[?2004l
-File written: 26579 bytes
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  wc -l /Users/jong-un/mullet-projects/backend/API_DOC_FRONTEND.md[K && he [Kaad -5 /Users/jong-un/mullet-projects/backend/API_DOC_FRONTEND.md[?2004l
-     985 /Users/jong-un/mullet-projects/backend/API_DOC_FRONTEND.md
-# Mullet Finance 后端 API 接口文档
-
-> **测试时间**: 2026-03-02
-> **Backend**: Cloudflare Workers + Hono
-> **Base URL**: `https://api.mulletfinance.xyz`
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  curl -s "https://api.mulletfinance.xyz/api/fund-flow/deposit-mon[Kitor"  [K&&& echo "---HTTP OK---"[?2004l
-{"error":"Not Found","message":"Route GET /api/fund-flow/deposit-monitor not found","timestamp":"2026-03-02T06:49:11.376Z"}---HTTP OK---
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  find /Users/jong-un/mullet-projects/mullet-frontend/src -type f[K[1C-name  [K""*.tsx" | xargs grep -l "withdraw\|fund-flow\|bridge\|taskId\|quote\|history" 2>/dev/null | hea [Kdd -20[?2004l
-/Users/jong-un/mullet-projects/mullet-frontend/src/app.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/context/languageProvider.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/.umi-production/core/route.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/.umi-production/testBrowser.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/components/Web/DepositWithdrawModal/WithdrawModal.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/components/Web/TransferCryptoDialog/index.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/components/Web/SwapDialog/index.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/components/Web/Tradingview/wrapper.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/components/Admin/RightContent/index.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/components/Admin/RightContent/AccountDropdown.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/components/Admin/RightContent/AvatarDropdown.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/components/Admin/PageContainer/index.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/components/dialog/transaction-status-tracking-dialog.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/components/Base/SymbolIcon/index.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/.umi/core/route.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/.umi/testBrowser.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/mobx/ws.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/pages/404.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/pages/web/account-manage/_comps/withdraw-action.tsx
-/Users/jong-un/mullet-projects/mullet-frontend/src/pages/web/trade/_comps/records/index.tsx
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  cat /Users/jong-un/mullet-projects/mullet-frontend/src/pages/web[K/trade [K//_comps/records/FundRecordList.tsx 2>/dev/null || echo "NOT FOUND"[?2004l
-NOT FOUND
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  ls /Users/jong-un/mullet-projects/mullet-frontend/src/pages/web/[Ktrade/ [K__comps/records/ && echo "---" && cat /Users/jong-un/mullet-projects/mullet-frontend/src/constan [Ktts/api.ts[?2004l
-FundRecordList		PositionList		index.tsx
-HistoryCloseList	_config			pending-orders
-HistoryPendingList	funding-flow		positions
-HistoryPositionList	history-orders
-PendingList		history-trades
----
-/**
- * API 常量配置
- * 集中管理所有 API 端点的 base URL
- */
-
-/**
- * 后端 API Base URL
- * 用于 TRON 钱包创建、交易签名等服务端操作
- */
-export const API_BASE_URL = 'https://api.mulletfinance.xyz'
-
-/**
- * deBridge API Base URL
- * 用于跨链桥接服务
- */
-export const DEBRIDGE_API_BASE_URL = 'https://dln.debridge.finance/v1.0'
-
-/**
- * TRON 相关 API 端点
- */
-export const TRON_API_ENDPOINTS = {
-  // 创建 TRON 钱包（Privy Tier 2）
-  CREATE_WALLET: `${API_BASE_URL}/api/tron-wallet/create`,
-
-  // 检查 TRON 钱包是否存在
-  CHECK_WALLET: `${API_BASE_URL}/api/tron-wallet`,
-
-  // TRON 交易标准签名
-  SIGN_TRANSACTION: `${API_BASE_URL}/api/tron-transaction/sign`,
-
-  // TRON 交易 Gas 赞助签名
-  SPONSOR_AND_SIGN: `${API_BASE_URL}/api/tron-transaction/sponsor-and-sign`
-} as const
-
-/**
- * TRON RPC 端点
- * Ankr Premium RPC for TRON
- */
-export const TRON_RPC_URL = 'https://rpc.ankr.com/premium-http/tron'
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  ls /Users/jong-un/mullet-projects/mullet-frontend/src/pages/web/[Ktrade/ [K__comps/records/FundRecordList/[?2004l
-index.tsx	tableConfig.tsx
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h[?2004l
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[65C[31m✗ 130[39m[70D[?2004h  grep -n "bridgeQuote\|pendingTaskId\|taskStatus\|fetchBridgeQuot[Ke\|pol [KllTimerRef\|quoteTimerRef" /Users/jong-un/mullet-projects/mullet-frontend/src/components/Web/Dep [KoositWithdrawModal/WithdrawModal.tsx | head -40[?2004l
-57:    const [bridgeQuote, setBridgeQuote] = useState<any>(null)
-59:    const quoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-62:    const [pendingTaskId, setPendingTaskId] = useState<string | null>(null)
-63:    const [taskStatus, setTaskStatus] = useState<'polling' | 'completed' | 'failed' | null>(null)
-65:    const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
-87:      if (quoteTimerRef.current) clearTimeout(quoteTimerRef.current)
-88:      if (pollTimerRef.current) clearInterval(pollTimerRef.current)
-113:    const fetchBridgeQuote = (chain: string, token: string, amount: string, destAddr: string) => {
-118:      if (quoteTimerRef.current) clearTimeout(quoteTimerRef.current)
-119:      quoteTimerRef.current = setTimeout(async () => {
-315:              pollTimerRef.current = setInterval(async () => {
-320:                    clearInterval(pollTimerRef.current!)
-324:                    clearInterval(pollTimerRef.current!)
-433:                    fetchBridgeQuote(selectedChain, value, amt, addr)
-461:                    fetchBridgeQuote(selectedChain, selectedToken, amt, e.target.value)
-484:              {pendingTaskId && (
-487:                    taskStatus === 'completed'
-489:                      : taskStatus === 'failed'
-495:                    taskStatus === 'completed' ? 'text-green-600' :
-496:                    taskStatus === 'failed' ? 'text-red-600' : 'text-yellow-600'
-498:                    {taskStatus === 'completed' ? '✅ 跨链出金完成！' :
-499:                     taskStatus === 'failed' ? '❌ 跨链出金失败' : '⏳ 正在等待桥接完成...'}
-502:                    <div>Task ID: <span className="font-mono">{pendingTaskId.slice(0, 20)}...</span></div>
-504:                    {taskStatus === 'polling' && <div className="text-yellow-500">每 5 秒自动刷新状态</div>}
-505:                    {(taskStatus === 'completed' || taskStatus === 'failed') && (
-588:                    fetchBridgeQuote(selectedChain, selectedToken, String(value ?? ''), addr)
-618:                  ) : bridgeQuote ? (
-623:                          {(Number(bridgeQuote.estimation?.dstChainTokenOut?.recommendedAmount || 0) / 1_000_000).toFixed(4)}{' '}
-624:                          {bridgeQuote.estimation?.dstChainTokenOut?.symbol || selectedToken}
-625:                          {' '}(≈ ${bridgeQuote.estimation?.dstChainTokenOut?.approximateUsdValue?.toFixed(2)})
-630:                        <span>{(Number(bridgeQuote.estimation?.costsDetails?.find((c: any) => c.type === 'DlnProtocolFee')?.payload?.feeAmount || 0) / 1_000_000).toFixed(4)} USDC</span>
-634:                        <span>约 {bridgeQuote.order?.approximateFulfillmentDelay ?? 5} 秒</span>
-[1m[7m%[27m[1m[0m                                                                                               [0m[27m[24m[J[34mjong-un[39m[37m@[39m[32mbackend[39m [33m[main][39m% [K[70C[31m[39m[70D[?2004h
