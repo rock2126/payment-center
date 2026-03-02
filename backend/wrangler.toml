@@ -63,7 +63,7 @@ JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations
 # Solana - Ankr Premium RPC
-SOLANA_RPC_URL = "https://rpc.ankr.com/solana/61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865"
+SOLANA_RPC_URL = "https://rpc.ankr.com/solana/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 SOLANA_DEVNET_RPC_URL = "https://devnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3"
 SOLANA_CLUSTER = "mainnet-beta"
 
@@ -86,7 +86,7 @@ PRIVY_WEBHOOK_SIGNING_KEY = "whsec_cMm+DbbY4DiPZxPvORbbOUuVXnvMvogC"
 
 # TRON Network Configuration
 TRONGRID_API_KEY = "7bcda08c-dc0e-4aec-9645-d153d5ea258d"
-ANKR_API_KEY = "61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865"
+ANKR_API_KEY = "dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 
 # TRON Transaction Sponsorship Configuration
 # Secrets configured via: wrangler secret put TRON_SPONSOR_PRIVATE_KEY
@@ -202,8 +202,8 @@ JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations for Development
 # Solana - Ankr Premium RPC
-SOLANA_RPC_URL = "https://rpc.ankr.com/solana/61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865"
-SOLANA_DEVNET_RPC_URL = "https://rpc.ankr.com/solana_devnet/61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865"
+SOLANA_RPC_URL = "https://rpc.ankr.com/solana/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
+SOLANA_DEVNET_RPC_URL = "https://rpc.ankr.com/solana_devnet/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 SOLANA_CLUSTER = "mainnet-beta"
 
 # BSC - Infura
@@ -245,8 +245,8 @@ JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations for Production
 # Solana - Ankr Premium RPC
-SOLANA_RPC_URL = "https://rpc.ankr.com/solana/61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865"
-SOLANA_DEVNET_RPC_URL = "https://rpc.ankr.com/solana_devnet/61cbfb0ebb47bfe84ab5ffde9ca5029b216c24bf51cf29fe790fef7c7962c865"
+SOLANA_RPC_URL = "https://rpc.ankr.com/solana/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
+SOLANA_DEVNET_RPC_URL = "https://rpc.ankr.com/solana_devnet/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 SOLANA_CLUSTER = "mainnet-beta"
 
 # BSC - Infura
