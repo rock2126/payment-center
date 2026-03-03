@@ -1,7 +1,8 @@
 # Mullet Finance 后端 API 接口文档
 
 > **测试时间**: 2026-03-03（最新更新）
-> **Backend**: Cloudflare Workers + Hono
+> **运行时**: Cloudflare Workers · Hono · Drizzle ORM · TypeScript
+> **数据库**: Cloudflare D1 `d1-cobo-database`（id: `92a1d8b6-70d2-4a1b-a0fb-c130295c7498`）
 > **Base URL**: `https://api.mulletfinance.xyz`
 > **文档版本**: v5.1（新增 channelConfig 4-tab / channelTokenConfig / assets监控 / 对账批次 / 用户资产-交易明细）
 
@@ -22,6 +23,7 @@
 
 ## 目录
 
+0. [出入金数据流与业务逻辑](#零出入金数据流与业务逻辑)
 1. [系统状态](#一系统状态)
 2. [资金流水 API](#二资金流水-api)
 3. [出金安全验证 API](#三出金安全验证-api)
@@ -37,6 +39,89 @@
 13. [前端已实现接口总览](#十三前端已实现接口总览)
 14. [完整测试结果汇总](#完整测试结果汇总)
 15. [错误码列表](#错误码列表)
+
+---
+
+## 零、出入金数据流与业务逻辑
+
+> 数据库：Cloudflare D1 `d1-cobo-database`（id: `92a1d8b6-70d2-4a1b-a0fb-c130295c7498`）  
+> 运行时：Cloudflare Workers · Hono · Drizzle ORM · TypeScript
+
+### 入金流程
+
+```
+用户充值到专属地址
+  → deposit-monitor 监听到账
+  → 写 deposits（status=confirming）
+  → 写 ledger_events（deposit_detected）
+
+  ┌─ 非 Solana 链（ETH / TRON / BSC / ARB 等）────────────
+  │   → debridge-bridge /consolidate
+  │   → 写 bridge_orders + pending_bridge_summary
+  │   → auto-bridge cron 执行 deBridge
+  │   → 链上确认后写 ledger_events（deposit_bridge_started）
+  │   → 到达 Solana 后写 deposits（completed）+ user_balances
+  └───────────────────────────────────────────────────────
+
+  ┌─ Solana 非 USDC ──────────────────────────────────────
+  │   → swap-withdrawal /deposit
+  │   → 写 swap_orders + pending_swap_summary
+  │   → Jupiter Swap 执行
+  │   → 完成后写 deposits（completed）+ user_balances
+  └───────────────────────────────────────────────────────
+
+  ┌─ Solana USDC 直接入金 ────────────────────────────────
+  │   → deposit-monitor 监听
+  │   → 直接写 deposits（completed）+ user_balances
+  └───────────────────────────────────────────────────────
+```
+
+### 出金流程
+
+```
+用户发起出金请求（携带 verifyToken）
+  ↓
+verify-routes /check-token → 无效 → 401
+
+  ↓ 有效
+检查金额
+  ├─ ≥ 10,000 USDC → 创建 withdrawal_approvals（WAIT）→ 202
+  │                   管理员审批（两人）→ APPROVE → 恢复执行
+  └─ < 10,000 USDC → 继续
+
+  ↓ 风控检查 riskControl
+  ├─ 超限 → 429
+
+  ├─ 目标链 ≠ Solana → debridge-bridge /withdraw
+  │   → freezeBalance → 写 bridge_orders
+  │   → 执行 deBridge → 更新 withdrawals + ledger_events
+  │
+  └─ 目标为 Solana 其它资产 → swap-withdrawal /withdraw
+      → freezeBalance → 写 swap_orders
+      → Jupiter Swap → 更新 withdrawals + ledger_events
+```
+
+### 大额出金审批工作流
+
+门槛：出金金额 **≥ 10,000 USDC**
+
+```
+用户发起出金（≥10,000 USDC）
+  → 系统创建 withdrawal_approvals 记录（status=WAIT）
+  → 返回 { requiresApproval: true, approvalId }
+
+管理员1  POST /api/trade-payment/paymentApi/withdrawl/approval { action: 'approve' }
+  → approver_1 填写，status 仍为 WAIT
+
+管理员2  POST /api/trade-payment/paymentApi/withdrawl/approval { action: 'approve' }
+  → approver_2 填写，status 变为 APPROVE
+  → withdrawals.status 重置为 pending，允许执行
+
+任一管理员 POST ... { action: 'reject' }
+  → status 变为 REJECT，流程终止
+```
+
+**审批状态枚举**：`WAIT`（等待审批）→ `APPROVE`（双签通过）/ `REJECT`（拒绝）
 
 ---
 
@@ -378,11 +463,29 @@
 
 ### POST /api/trade-payment/paymentApi/withdrawl/approval
 
-审批通过 / 拒绝出金订单。
+审批通过 / 拒绝大额出金订单（≥ 10,000 USDC 需两名管理员双签）。
+
+> 完整工作流见 [零、大额出金审批工作流](#大额出金审批工作流)
 
 **请求体**：
 ```json
 { "orderNo": "d142ce86-...", "action": "approve", "remark": "审批通过" }
+```
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `orderNo` | string | 出金订单号 |
+| `action` | string | `approve`（通过）/ `reject`（拒绝）|
+| `remark` | string | 备注说明 |
+
+**响应**（双签完成后）：
+```json
+{ "success": true, "status": "APPROVE", "message": "审批完成，出金将继续执行" }
+```
+
+**响应**（第一签，等待第二签）：
+```json
+{ "success": true, "status": "WAIT", "message": "已记录审批，等待第二位管理员" }
 ```
 
 ---

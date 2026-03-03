@@ -1,42 +1,45 @@
-# Mars Liquid Backend - Serverless DeFi API
+# Mullet Finance Backend - Serverless API
 
-Mars Liquid 后端服务是一个基于 Cloudflare Workers 构建的高性能无服务器 API，为 Mars 跨链 DeFi 协议提供完整的后端支持。集成了 DEX 交易、Mars 协议服务、数据库管理、缓存系统和 Substreams 数据索引。
+Mullet Finance 后端服务是一个基于 Cloudflare Workers 构建的高性能无服务器 API，为 Mullet 跨链出入金协议提供完整的后端支持。集成了 Privy 社交登录与托管钱包、Cobo 机构托管、跨链桥接、KMS 多签、Gas 赞助和 D1 数据库管理。
 
 ## 核心功能
 
-### 🌊 Mars 协议服务
-- **收益聚合**: 通过 Kamino Earn 和 Jupiter Lend 集成实现自动化收益优化
-- **流动性管理**: 跨协议流动性池管理和再平衡
-- **跨链桥接**: LI.FI 协议集成，支持跨链资产转移
-- **实时数据**: Vault 状态追踪、用户持仓和历史收益数据
-- **GraphQL API**: 完整的 Subgraph 查询接口
+### 🔐 用户认证与钱包
+- **Privy 集成**: 社交登录（Google/Twitter/Email）+ Privy 托管钱包
+- **多链钱包**: Solana、EVM（Ethereum/BSC/Arbitrum）、Tron 钱包生成与管理
+- **Session Signer**: 无 Gas 交易签名代理
+- **Webhook 处理**: Privy 事件实时处理（钱包创建、交易回调）
 
-### � DEX 交易引擎
-- **多链支持**: Solana, BSC, Ethereum, Polygon, 等主流区块链
-- **实时价格数据**: WebSocket 和 REST API 价格源
-- **流动性池管理**: 集中式和去中心化流动性池
-- **交易历史分析**: 完整的用户交易记录和数据分析
-- **测试网水龙头**: 开发环境测试代币分发
+### 💸 出入金系统
+- **入金监控**: 实时监控 Solana/EVM/Tron 链上入金，自动写账
+- **出金流程**: 大额双签审批、风控检查、链上执行
+- **自动换汇**: Jupiter（Solana）、deBridge（跨链）自动兑换 USDC
+- **资金流管理**: 全链路资金流水追踪与对账
+
+### 🌉 跨链桥接
+- **deBridge 集成**: Solana ↔ EVM 跨链桥接报价与执行
+- **Auto-Bridge**: 服务端自动桥接（非 Solana USDC → Solana）
+- **Server Wallet Bridge**: 服务端钱包自动汇聚资金
+
+### 🏦 机构托管 (Cobo)
+- **出金托管**: Cobo MPC 钱包机构级出金
+- **余额管理**: Cobo Vault 余额查询与充值
+- **交易状态追踪**: Cobo 出金请求全生命周期管理
+
+### 🔑 KMS 多签
+- **AWS KMS 集成**: 多签密钥管理，支持硬件级安全
+- **双签审批**: 大额出金（≥10,000 USDC）需要运营 + KMS 双签
+- **Privy 服务端签名**: Privy Server Wallet MPC 签名
+
+### ⛽ Gas 赞助
+- **Solana Gas 赞助**: 用户 USDC 交易免 SOL 手续费
+- **Tron Energy 赞助**: TRX 质押 Energy 赞助 USDT 转账
+- **GasZip 集成（EVM）**: EVM 链 Gas 赞助
 
 ### 📊 数据基础设施
-- **Substreams 索引**: 实时区块链数据处理和索引
-- **The Graph 集成**: 去中心化数据查询
-- **Durable Objects**: 容器化数据处理器
-- **历史数据收集**: 自动化 Vault 历史数据采集
-- **增量同步**: 高效的数据更新机制
-
-### 🗄️ 数据库服务
-- **双数据库架构**: D1 (SQLite) + PostgreSQL (Neon) 支持
-- **用户认证**: API Key 认证系统
-- **订阅管理**: 分层权限和使用限额
-- **MCP 协议**: Model Context Protocol 数据库代理
-- **自动迁移**: Drizzle ORM 数据库迁移
-
-### ⚡ 缓存优化
-- **多层缓存**: KV 存储 + 内存缓存
-- **智能预热**: 定时任务缓存预加载
-- **缓存策略**: STATIC, POOLS, PRICE, USER, ANALYTICS, HEALTH, METADATA
-- **缓存管理**: 完整的缓存清除和状态监控 API
+- **Cloudflare D1**: 核心业务数据（用户钱包、交易记录、对账数据）
+- **MCP 协议**: Model Context Protocol D1 数据库代理
+- **定时任务**: 资金监控、自动桥接、Tron Gas 补充
 
 ## 📁 项目结构
 
@@ -44,171 +47,122 @@ Mars Liquid 后端服务是一个基于 Cloudflare Workers 构建的高性能无
 backend/
 ├── src/
 │   ├── index.ts                    # 主入口和路由配置
-│   ├── dex/                        # DEX 交易核心
-│   │   ├── routes.ts              # DEX API 路由
-│   │   ├── index.ts               # DEX 服务主逻辑
-│   │   ├── handlers/              # 交易处理器
-│   │   ├── graphql/               # GraphQL 查询
-│   │   ├── types/                 # 类型定义
-│   │   └── utils/                 # 工具函数
-│   ├── mars/                       # Mars 协议服务
-│   │   ├── routes.ts              # Mars API 路由
-│   │   ├── index.ts               # Mars 核心逻辑
-│   │   ├── cache.ts               # Mars 数据缓存
-│   │   └── types.ts               # Mars 类型定义
+│   ├── routes/                     # 业务路由
+│   │   ├── trade-payment.ts       # 出入金管理 API（32 个端点）
+│   │   ├── fund-flow.ts           # 资金流监控与入金处理
+│   │   ├── deposit-monitor.ts     # 链上入金主动监控
+│   │   ├── auto-bridge.ts         # 自动跨链兑换（Jupiter/deBridge）
+│   │   ├── debridge-bridge.ts     # deBridge 跨链桥接 API
+│   │   ├── debridge-monitor.ts    # deBridge 交易状态监控
+│   │   ├── swap-withdrawal.ts     # 出金执行
+│   │   ├── server-wallet.ts       # Privy 服务端钱包管理
+│   │   ├── server-wallet-bridge.ts# 服务端钱包自动桥接
+│   │   ├── solana-wallet.ts       # Solana 用户钱包 API
+│   │   ├── solana-wallet-bridge.ts# Solana 自动入金汇聚
+│   │   ├── tron-wallet.ts         # Tron 钱包管理
+│   │   ├── tron-transaction.ts    # Tron 交易签名与广播
+│   │   ├── wallet-sponsor.ts      # Gas/Energy 赞助
+│   │   ├── session-signer.ts      # Session 签名代理
+│   │   ├── kms-routes.ts          # AWS KMS 多签
+│   │   ├── privy-routes.ts        # Privy 用户/钱包管理
+│   │   ├── privy-webhooks.ts      # Privy Webhook 处理
+│   │   └── verify-routes.ts       # 地址/交易验证
 │   ├── database/                   # 数据库层
-│   │   ├── routes.ts              # 数据库 API 路由
+│   │   ├── routes.ts              # 数据库 API 路由 (MCP)
 │   │   ├── schema.ts              # D1 数据库模式
-│   │   ├── postgres-schema.ts     # PostgreSQL 模式
-│   │   └── postgres.ts            # PostgreSQL 连接
-│   ├── cache/                      # 缓存系统
-│   │   ├── routes.ts              # 缓存 API 路由
-│   │   ├── config.ts              # 缓存配置
-│   │   └── warmer.ts              # 缓存预热
-│   ├── containers/                 # Durable Objects 容器
-│   │   ├── index.ts               # 容器路由
-│   │   └── substreams-indexer.ts  # Substreams 索引器
-│   ├── services/                   # 核心服务
-│   │   ├── substreamsIndexer.ts   # 数据索引服务
-│   │   └── vaultHistoricalCollector.ts  # 历史数据收集
+│   │   ├── privy-schema.ts        # Cobo/支付 D1 模式
+│   │   └── postgres.ts            # Neon PostgreSQL 连接
+│   ├── middleware/                 # 中间件
+│   │   └── auth.ts                # API Key 认证
 │   ├── mcp/                        # MCP 协议支持
-│   │   └── routes.ts              # MCP D1 代理
-│   └── middleware/                 # 中间件
-│
-├── container_src/                  # Substreams 容器源码
-│   ├── Cargo.toml                 # Rust 项目配置
-│   ├── substreams.yaml            # Substreams 配置
-│   ├── proto/                     # Protocol Buffers
-│   │   └── vault_events.proto    # Vault 事件定义
-│   ├── src/                       # Rust 处理器
-│   │   ├── lib.rs                # 主处理逻辑
-│   │   └── pb/                   # 生成的 Protobuf 代码
-│   └── schema.sql                 # 数据库模式
-│
-├── scripts/                        # 脚本工具
-│   ├── init-database.ts           # D1 数据库初始化
-│   ├── init-postgres.ts           # PostgreSQL 初始化
-│   ├── migrate-postgres.ts        # PostgreSQL 迁移
-│   ├── health-check-postgres.ts   # 数据库健康检查
-│   ├── cache-manager.sh           # 缓存管理脚本
-│   └── clear-cache.ts             # 缓存清除
-│
-├── test/                           # 测试套件
-│   ├── index.spec.ts              # 主服务测试
-│   ├── dex.spec.ts                # DEX 功能测试
-│   ├── database.spec.ts           # 数据库测试
-│   ├── integration.spec.ts        # 集成测试
-│   ├── performance.spec.ts        # 性能测试
-│   └── security.spec.ts           # 安全测试
+│   │   └── routes.ts              # MCP D1 代理路由
+│   ├── containers/                 # Durable Objects
+│   │   └── index.ts               # 容器路由
+│   ├── services/                   # 核心服务
+│   ├── config/                     # 配置
+│   ├── api/                        # 外部 API 客户端
+│   └── cron/                       # 定时任务处理
 │
 ├── drizzle/                        # 数据库迁移
-│   ├── d1/                        # D1 迁移文件
-│   └── postgres/                  # PostgreSQL 迁移文件
+│   ├── d1/                        # 主 D1 迁移
+│   └── cobo/                      # Cobo/支付 D1 迁移（0001-0006）
 │
+├── scripts/                        # 工具脚本
+├── test/                           # 测试套件
 ├── docs/                           # 文档
-│   ├── mars-dex-api.md           # DEX API 文档
-│   ├── api-reference.md          # API 参考
-│   ├── implementation-guide.md   # 实现指南
-│   └── jupiter-kamino-integration.md  # 集成文档
-│
 ├── wrangler.toml                   # Cloudflare Workers 配置
-├── drizzle.config.d1.ts           # D1 ORM 配置
-├── drizzle.config.postgres.ts     # PostgreSQL ORM 配置
-├── vitest.config.ts               # 测试框架配置
-├── tsconfig.json                  # TypeScript 配置
-├── Dockerfile                     # Docker 容器配置
-├── DATABASE_SETUP.md              # 数据库设置指南
-├── SETUP_GUIDE.md                 # 安装指南
-└── CACHE_ARCHITECTURE.md          # 缓存架构文档
+├── drizzle.config.ts               # Drizzle ORM 配置（主 D1）
+├── drizzle.config.privy.ts         # Drizzle ORM 配置（Cobo D1）
+├── tsconfig.json                   # TypeScript 配置
+└── Dockerfile                      # Docker 配置
 ```
 
 ## 🛠️ 快速开始
 
 ### 环境要求
+
 - **Node.js 20+** 和 npm
 - **Cloudflare Workers 账户**
-- **Git** 版本控制
-- **Rust 1.70+** (用于 Substreams 容器开发)
+- **Wrangler CLI**: `npm install -g wrangler`
 
 ### 1. 项目初始化
 
 ```bash
-git clone https://github.com/jong-un-1/mars-liquid.git
-cd mars-liquid/backend
+git clone https://github.com/your-org/mullet-projects.git
+cd mullet-projects/backend
 npm install
 ```
 
 ### 2. 环境配置
 
 ```bash
-# 查看配置文件
-cat wrangler.toml
+# 复制配置模板
+cp wrangler-example.toml wrangler.toml
 
 # 主要配置项：
 # - Cloudflare Account ID
-# - D1 数据库连接
-# - PostgreSQL (Neon) 数据库 URL
-# - Substreams 端点和 JWT Token
-# - Solana RPC URL
-# - GraphQL Subgraph URL
+# - D1 数据库 ID（主库 + Cobo库）
+# - KV Namespace ID
+# - Privy App ID & Secret
+# - Cobo API Key
+# - AWS KMS 配置
 ```
 
 ### 3. 数据库设置
 
 ```bash
-# 生成 D1 数据库迁移
-npm run generate:d1
+# 应用迁移（本地）
+npm run migrate:d1:local
 
-# 生成 PostgreSQL 数据库迁移
-npm run generate:postgres
+# 应用迁移（生产）
+npm run migrate:d1:prod
 
-# 应用 D1 数据库迁移
-npm run migrate:d1:local        # 本地开发环境
-npm run migrate:d1:prod         # 生产环境
-
-# 应用 PostgreSQL 数据库迁移
-npm run migrate:postgres
-
-# 初始化数据库数据
-npm run db:init                 # D1 初始化
-npm run db:init:postgres        # PostgreSQL 初始化
-
-# 数据库健康检查
-npm run db:health:postgres
-
-# 打开数据库管理界面
-npm run studio:d1              # D1 Studio
-npm run studio:d1:local        # 本地 D1 Studio
-npm run studio:postgres        # PostgreSQL Studio
+# 打开 D1 管理界面
+npm run studio:d1
 ```
 
-### 4. 启动开发服务器
+### 4. 设置密钥
 
 ```bash
-# 启动本地开发服务器（带热重载）
+# Privy
+wrangler secret put PRIVY_APP_SECRET
+wrangler secret put PRIVY_WEBHOOK_SIGNING_KEY
+
+# Cobo
+wrangler secret put COBO_API_KEY
+wrangler secret put COBO_API_SECRET
+
+# AWS KMS
+wrangler secret put AWS_KMS_KEY_ID
+wrangler secret put AWS_ACCESS_KEY_ID
+wrangler secret put AWS_SECRET_ACCESS_KEY
+```
+
+### 5. 本地开发
+
+```bash
 npm run dev
 # 服务运行在 http://localhost:8787
-```
-
-### 5. 设置 Substreams 容器（可选）
-
-```bash
-cd container_src
-
-# 构建 Substreams 模块
-./build.sh
-
-# 部署到生产环境
-./deploy-production.sh
-
-# 查看容器文档
-cat CONTAINER_DEPLOYMENT.md
-```
-
-```bash
-# Start local development server
-npm run dev
-# Service runs at http://localhost:8787 by default
 ```
 
 ## 🚀 开发与部署
@@ -216,421 +170,264 @@ npm run dev
 ### 常用命令
 
 ```bash
-# 开发服务器
-npm run dev                  # 启动开发服务器（带热重载）
-npm start                    # 同上
+# 开发
+npm run dev              # 启动本地开发服务器（热重载）
 
-# 测试
-npm run test                 # 运行所有测试
-npm run test:unit           # 单元测试
-npm run test:integration    # 集成测试
-npm run test:performance    # 性能测试
-npm run test:security       # 安全测试
-npm run test:coverage       # 生成测试覆盖率报告
-npm run test:watch          # 监视模式运行测试
-
-# 数据库管理
-npm run studio:d1           # 打开 D1 数据库管理界面
-npm run studio:postgres     # 打开 PostgreSQL 管理界面
-npm run db:backup           # 备份数据库
-npm run db:health:postgres  # PostgreSQL 健康检查
-
-# 缓存管理
-npm run cache:status        # 查看缓存状态
-npm run cache:clear         # 清除所有缓存
-./scripts/cache-manager.sh  # 缓存管理脚本
+# 数据库
+npm run migrate:d1:local   # 本地 D1 迁移
+npm run migrate:d1:prod    # 生产 D1 迁移
+npm run studio:d1          # D1 Studio 管理界面
 
 # 部署
-npm run deploy              # 部署到 Cloudflare Workers
-npm run development         # 部署到开发环境
-npm run migrate:d1:prod    # 生产环境数据库迁移
-npm run migrate:postgres    # PostgreSQL 迁移
+npm run deploy           # 部署到 Cloudflare Workers 生产环境
+npm run development      # 部署到开发环境
 
 # 类型生成
-npm run cf-typegen          # 生成 Cloudflare Workers 类型定义
+npm run cf-typegen       # 生成 Cloudflare Workers 类型定义
 ```
 
 ### 定时任务 (Cron Jobs)
 
-项目配置了多个定时任务，在 `wrangler.toml` 中定义：
+在 `wrangler.toml` 中配置：
 
 ```toml
 [triggers]
 crons = [
-  "*/1 * * * *",    # 每 1 分钟 - 缓存预热 & 容器心跳检测
-  "0 */2 * * *",    # 每 2 小时 - Vault 历史数据收集
-  "0 2 * * 7"       # 每周日凌晨 2 点 - 每周清理
+  "*/1 * * * *",    # 每 1 分钟 - 入金监控 & 自动桥接
+  "*/10 * * * *",   # 每 10 分钟 - Tron Gas 补充
+  "0 */4 * * *",    # 每 4 小时 - 定期对账
+  "0 2 * * 7"       # 每周日凌晨 2 点 - 清理任务
 ]
 ```
 
-定时任务触发的处理逻辑在 `src/index.ts` 的 `scheduled()` 函数中。
-
 ## 📡 API 端点概览
 
-### 核心服务
-
-#### 健康检查
-- `GET /` — 根端点，服务信息
+### 健康检查
+- `GET /` — 服务信息（`Mullet Finance Backend API`）
 - `GET /health` — 服务健康状态
 
-### Mars 协议服务 (`/mars` 或 `/v1/api/mars`)
+### 出入金管理 (`/api/trade-payment/paymentApi/*`)
+> 所有端点需要 `X-API-Key: <ADMIN_API_KEY>` 请求头
 
-#### Vault 管理
-- `GET /api/mars/vaults` — 获取所有 Vault 列表
-- `GET /api/mars/vault/:address` — 获取特定 Vault 详情
-- `GET /api/mars/vault/:address/state` — 获取 Vault 状态
-- `GET /api/mars/vault/:address/historical` — 获取历史数据
+- `GET /tokenConfig/list` — 支持的代币配置
+- `POST /deposit/notify` — 入金通知
+- `GET /deposit/list` — 入金记录查询
+- `POST /withdrawl/apply` — 发起出金申请
+- `POST /withdrawl/approval` — 大额出金审批（运营/KMS 双签）
+- `GET /withdrawl/list` — 出金记录查询
+- `GET /reconciliation/summary` — 对账汇总
+- `POST /reconciliation/batch` — 批量对账
+- `GET /channel/list` — 渠道配置
+- ...（共 32 个端点，详见 [API_DOC_FRONTEND.md](./API_DOC_FRONTEND.md)）
 
-#### 用户持仓
-- `GET /api/mars/user/:address/positions` — 获取用户持仓
-- `GET /api/mars/user/:address/balance` — 获取用户余额
-- `GET /api/mars/user/:address/transactions` — 获取交易历史
+### 资金流 (`/api/fund-flow`)
+- `GET /deposit-monitor` — 入金监控状态
+- `POST /process-deposit` — 处理链上入金
 
-#### 跨链桥接 (LI.FI)
-- `POST /api/mars/lifi/quote` — 获取跨链桥接报价
-- `POST /api/mars/lifi/deposit` — 执行跨链存款
-- `POST /api/mars/lifi/withdraw` — 执行跨链提款
-- `GET /api/mars/lifi/chains` — 获取支持的链列表
+### 用户钱包 (`/api/privy`)
+- `GET /user/:userId/wallets` — 获取用户所有链钱包
+- `POST /user/create` — 创建用户
+- `GET /wallet/:address/balance` — 查询钱包余额
 
-### DEX 交易服务 (`/dex`)
+### Solana 钱包 (`/api/solana-wallet`)
+- `GET /balance/:address` — SOL/SPL Token 余额
+- `POST /transfer` — USDC 转账
+- `GET /transactions/:address` — 交易历史
 
-#### 基础信息
-- `GET /api/dex/health` — DEX 服务健康检查
-- `GET /api/dex/tokens` — 支持的代币列表
-- `GET /api/dex/pairs` — 交易对信息
-- `GET /api/dex/networks` — 支持的区块链网络
+### Tron 钱包 (`/api/tron`)
+- `GET /balance/:address` — TRX/TRC20 余额
+- `POST /transfer` — USDT 转账（含 Energy 赞助）
+- `POST /approve` — TRC20 授权
 
-#### 价格与市场数据
-- `GET /api/dex/price/:tokenA/:tokenB` — 获取代币价格
-- `GET /api/dex/stats` — DEX 统计数据
-- `GET /api/dex/volume` — 交易量数据
+### 跨链桥接 (`/api/debridge`)
+- `GET /quote` — 跨链报价（Solana ↔ EVM）
+- `POST /bridge` — 发起跨链转账
+- `GET /status/:txHash` — 跨链交易状态
 
-#### 交易功能
-- `POST /api/dex/swap` — 执行代币交换
-- `GET /api/dex/swaps/:user?` — 查询交换历史
-- `POST /api/dex/liquidity` — 添加流动性
-- `GET /api/dex/liquidity/:user?` — 查询流动性记录
+### Gas 赞助 (`/api/sponsor`)
+- `POST /solana` — Solana 交易 Gas 赞助
+- `POST /tron` — Tron Energy 赞助
 
-#### 测试网功能
-- `GET /api/dex/faucet/:wallet` — 测试网代币水龙头
+### KMS 签名 (`/api/kms`)
+- `POST /sign` — KMS 多签签名
+- `GET /status` — KMS 服务状态
 
-### 数据库服务 (`/mcp`)
+### 数据库 MCP (`/mcp`, `/v1/api/d1`)
+- `ALL /mcp/*` — Model Context Protocol D1 代理
 
-#### MCP D1 代理
-- `ALL /mcp/*` — Model Context Protocol 数据库代理
-- 支持 Durable Objects 持久化
-
-### 缓存服务 (`/cache`)
-
-#### 缓存管理
-- `GET /cache/status` — 缓存状态查询
-- `POST /cache/clear-all` — 清除所有缓存
-- `POST /cache/warm` — 手动触发缓存预热
-- `GET /cache/stats` — 缓存统计信息
-
-### Substreams 索引服务 (`/indexer`)
-
-#### 容器管理
-- `GET /indexer/health` — 索引器健康状态
-- `POST /indexer/sync` — 触发数据同步
-- `GET /indexer/stats` — 索引统计信息
-
-#### 同步状态
-- `GET /api/sync/status` — 获取同步状态
-- `POST /api/sync/trigger` — 触发增量同步
-
-> 📋 **完整 API 文档**: 查看 [docs/mars-dex-api.md](./docs/mars-dex-api.md) 获取详细的 API 使用说明
+### Webhook (`/api/privy/webhook`)
+- `POST /privy/webhook` — Privy 事件回调处理
 
 ## 🏗️ 技术架构
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │                  Cloudflare Worker                           │
-│                   (Hono Framework)                           │
+│               (Hono + TypeScript)                            │
 ├──────────────────────────────────────────────────────────────┤
-│  ├── Mars Protocol Routes (/mars)                           │
-│  │   ├── Vault Management                                   │
-│  │   ├── User Positions                                     │
-│  │   └── LI.FI Cross-chain Bridge                          │
-│  ├── DEX Routes (/dex)                                      │
-│  │   ├── Token Swap Engine                                 │
-│  │   ├── Liquidity Management                              │
-│  │   └── GraphQL Queries                                   │
-│  ├── Database Routes (/mcp)                                │
-│  │   └── MCP D1 Agent (Durable Object)                    │
-│  ├── Cache Routes (/cache)                                 │
-│  │   ├── Multi-layer Caching                              │
-│  │   └── Cache Warming                                     │
-│  └── Indexer Routes (/indexer)                            │
-│      └── Substreams Container (Durable Object)            │
+│  ├── Trade Payment Routes (/api/trade-payment/*)            │
+│  │   ├── 32 个管理端点（X-API-Key 认证）                    │
+│  │   ├── 出金审批工作流（双签）                             │
+│  │   └── 对账与报表                                         │
+│  ├── Fund Flow Routes (/api/fund-flow/*)                    │
+│  │   ├── 入金链上监控                                       │
+│  │   └── 自动桥接触发                                       │
+│  ├── Wallet Routes (/api/privy, /api/solana-wallet, etc.)   │
+│  │   ├── Privy 社交登录钱包                                 │
+│  │   ├── Solana 钱包操作                                    │
+│  │   └── Tron 钱包操作                                      │
+│  ├── Bridge Routes (/api/debridge, /api/auto-bridge)        │
+│  │   └── deBridge + Jupiter 跨链                           │
+│  ├── KMS Routes (/api/kms)                                  │
+│  │   └── AWS KMS 多签                                       │
+│  └── Database Routes (/mcp, /v1/api/d1)                     │
+│      └── MCP D1 Agent (Durable Object)                      │
 └──────────────────────────────────────────────────────────────┘
                           │
                           ▼
 ┌──────────────────────────────────────────────────────────────┐
-│              Cloudflare 服务生态系统                          │
+│              Cloudflare 服务                                 │
 ├──────────────────────────────────────────────────────────────┤
-│  ├── D1 Database (SQLite - 关系型数据库)                    │
-│  ├── PostgreSQL (Neon - 通过 Hyperdrive 连接)               │
-│  ├── KV Namespace (键值对存储 - 缓存层)                     │
-│  ├── R2 Bucket (对象存储 - 文件存储)                        │
-│  └── Durable Objects (状态容器 - MCP & Substreams)         │
+│  ├── D1 Database (主库 - 用户/订阅数据)                     │
+│  ├── D1 Database (Cobo库 - 出入金/对账数据)                 │
+│  ├── KV Namespace (会话/缓存)                               │
+│  └── Durable Objects (MCP D1 Agent)                         │
 └──────────────────────────────────────────────────────────────┘
                           │
                           ▼
 ┌──────────────────────────────────────────────────────────────┐
-│                 外部服务与区块链网络                          │
+│                 外部服务                                      │
 ├──────────────────────────────────────────────────────────────┤
-│  ├── The Graph Network (GraphQL Subgraph)                   │
-│  ├── Substreams Endpoint (StreamingFast)                    │
-│  ├── Solana RPC (Mainnet/Devnet)                           │
-│  ├── EVM Networks (BSC, Ethereum, Polygon, etc.)           │
-│  ├── LI.FI Protocol (跨链桥接)                              │
-│  ├── Jupiter Lend API (收益优化)                            │
-│  └── Kamino Earn API (流动性挖矿)                           │
+│  ├── Privy (社交登录 + MPC 托管钱包)                        │
+│  ├── Cobo (机构级 MPC 托管出金)                             │
+│  ├── AWS KMS (多签密钥管理)                                  │
+│  ├── deBridge (跨链桥接)                                    │
+│  ├── Jupiter (Solana DEX 聚合)                              │
+│  ├── TronGrid (Tron 节点)                                   │
+│  ├── Ankr (EVM RPC)                                         │
+│  └── GasZip (EVM Gas 赞助)                                  │
 └──────────────────────────────────────────────────────────────┘
 ```
 
 ### 技术栈
-- **运行时**: Cloudflare Workers (V8 引擎)
-- **Web 框架**: Hono.js (轻量级高性能)
-- **数据库**: 
-  - Drizzle ORM + Cloudflare D1 (SQLite)
-  - Drizzle ORM + Neon PostgreSQL (Hyperdrive)
-- **缓存**: Cloudflare KV Namespace
-- **存储**: Cloudflare R2
-- **状态管理**: Durable Objects
-- **数据索引**: Substreams + The Graph
-- **测试**: Vitest
-- **类型安全**: TypeScript + Zod
 
-### 架构特点
-- **边缘计算**: 全球 300+ 数据中心，低延迟响应
-- **无服务器**: 自动扩展，按需付费
-- **双数据库**: D1 (快速读取) + PostgreSQL (复杂查询)
-- **多层缓存**: KV + 内存缓存，智能失效策略
-- **实时同步**: Substreams 实时区块链数据处理
-- **容器化**: Durable Objects 提供有状态服务
+| 层次 | 技术 |
+|------|------|
+| **运行时** | Cloudflare Workers (V8) |
+| **框架** | Hono.js |
+| **ORM** | Drizzle ORM |
+| **数据库** | Cloudflare D1 (SQLite) × 2 |
+| **缓存/会话** | Cloudflare KV |
+| **状态容器** | Durable Objects |
+| **认证/钱包** | Privy |
+| **机构托管** | Cobo MPC |
+| **签名** | AWS KMS |
+| **类型验证** | Zod + TypeScript |
 
 ## 🛡️ 安全性
 
-- **API Key 认证**: 所有 API 请求需要 `x-api-key` 或 `Authorization` 头
-- **分层权限**: 支持不同订阅级别的权限控制
-- **速率限制**: 防止 API 滥用和 DDoS 攻击
-- **输入验证**: 严格的 Zod Schema 验证
+- **API Key 认证**: 管理接口需要 `X-API-Key` 请求头
+- **Privy 认证**: 用户接口通过 Privy JWT 验证
+- **Webhook 签名**: Privy Webhook HMAC 验签
+- **双签审批**: 大额出金（≥10,000 USDC）需要运营 + KMS 双签
+- **输入验证**: Zod Schema 严格验证所有入参
 - **SQL 注入防护**: Drizzle ORM 类型安全查询
-- **CORS 配置**: 跨域资源共享控制
 - **HTTPS 强制**: 所有连接强制使用 HTTPS
-- **环境隔离**: 开发/生产环境完全隔离
-- **Cloudflare 防护**: WAF、DDoS 防护、Bot 管理
+- **环境隔离**: 开发/生产完全隔离
 
-## 📊 数据流处理
+## 📊 出入金数据流
 
-### Substreams 实时数据索引
+### 入金三路径
 
-项目使用 Substreams 技术实时处理区块链数据：
-
-1. **Substreams 模块** (`container_src/`): Rust 编写的数据处理器
-2. **Durable Object 容器**: 运行 Substreams 客户端的持久化容器
-3. **增量同步**: 定时任务触发数据同步，避免重复处理
-4. **事件存储**: 处理后的数据存储到 PostgreSQL
-5. **GraphQL 查询**: 通过 The Graph 提供查询接口
-
-### 缓存架构
-
-多层缓存策略确保最佳性能：
-
-- **STATIC**: 静态配置数据 (24小时)
-- **POOLS**: 流动性池数据 (5分钟)
-- **PRICE**: 价格数据 (1分钟)
-- **USER**: 用户数据 (10分钟)
-- **ANALYTICS**: 分析数据 (30分钟)
-- **HEALTH**: 健康检查 (2分钟)
-- **METADATA**: 元数据 (1小时)
-
-详细缓存架构请参考 [CACHE_ARCHITECTURE.md](./CACHE_ARCHITECTURE.md)
-
-## 🔧 配置说明
-
-### 环境变量 (wrangler.toml)
-
-```toml
-[vars]
-# 基础配置
-NODE_ENV = "production"
-
-# GraphQL 配置
-SUBGRAPH_URL = "your-subgraph-url"
-
-# Substreams 配置
-SUBSTREAMS_ENDPOINT = "https://mainnet.sol.streamingfast.io:443"
-
-# Solana 配置
-SOLANA_RPC_URL = "https://api.mainnet-beta.solana.com"
-SOLANA_CLUSTER = "mainnet-beta"
-
-# PostgreSQL 配置
-NEON_DATABASE_URL = "postgres://..."
+```
+用户发起入金
+     │
+     ├── Solana USDC ──────────────→ 直接入账 D1
+     │
+     ├── Solana 非USDC ────────────→ Jupiter Swap → USDC → 入账
+     │
+     └── 非Solana (EVM/Tron) ──────→ deBridge 桥接 → Solana → 入账
 ```
 
-### Secrets (需要通过 wrangler secret 设置)
+### 出金审批流程
 
-```bash
-# 设置 API Key
-wrangler secret put KEY
-
-# 设置 Subgraph 认证 Token
-wrangler secret put SUBGRAPH_AUTH_TOKEN
-
-# 设置 Substreams JWT Token
-wrangler secret put SUBSTREAMS_JWT_TOKEN
 ```
+用户申请出金
+     │
+     ├── 金额 < 10,000 USDC ────→ 自动审批 → 链上执行
+     │
+     └── 金额 ≥ 10,000 USDC ────→ 运营审批 + KMS 双签 → 链上执行
+```
+
+详细业务逻辑请参考 [API_DOC_FRONTEND.md](./API_DOC_FRONTEND.md)
 
 ## 📚 相关文档
 
-### 核心文档
-- 📖 [设置指南](./SETUP_GUIDE.md) - 详细的安装和配置步骤
-- 📖 [数据库设置](./DATABASE_SETUP.md) - 数据库初始化和迁移
-- 📖 [缓存架构](./CACHE_ARCHITECTURE.md) - 缓存系统设计和使用
+| 文档 | 说明 |
+|------|------|
+| [API_DOC_FRONTEND.md](./API_DOC_FRONTEND.md) | 完整前端对接 API 文档（中文，v5.1） |
+| [SETUP_GUIDE.md](./SETUP_GUIDE.md) | 详细安装与配置步骤 |
+| [DATABASE_SETUP.md](./DATABASE_SETUP.md) | 数据库初始化与迁移 |
+| [GAS_SPONSORSHIP_SETUP.md](./GAS_SPONSORSHIP_SETUP.md) | Gas 赞助配置指南 |
+| [KMS_MULTI_SIGNER_SETUP.md](./KMS_MULTI_SIGNER_SETUP.md) | KMS 多签配置 |
+| [PRIVY_SOLANA_SOCIAL_LOGIN.md](./PRIVY_SOLANA_SOCIAL_LOGIN.md) | Privy 社交登录集成 |
+| [PRIVY_WEBHOOKS_SETUP.md](./PRIVY_WEBHOOKS_SETUP.md) | Privy Webhook 配置 |
+| [TRON_SPONSORSHIP_GUIDE.md](./TRON_SPONSORSHIP_GUIDE.md) | Tron Energy 赞助指南 |
 
-### API 文档
-- 📖 [Mars DEX API](./docs/mars-dex-api.md) - DEX 交易 API 完整文档
-- 📖 [API 参考](./docs/api-reference.md) - 所有 API 端点参考
-- 📖 [实现指南](./docs/implementation-guide.md) - 集成实现指南
-- 📖 [Jupiter & Kamino 集成](./docs/jupiter-kamino-integration.md) - 协议集成说明
+## 🔧 环境变量
 
-### 开发文档
-- 📖 [测试文档](./test/README.md) - 测试套件说明
-- 📖 [容器部署](./container_src/CONTAINER_DEPLOYMENT.md) - Substreams 容器部署
-- 📖 [容器 README](./container_src/README.md) - Substreams 开发指南
-
-### 数据库文档
-- 📖 [缓存 README](./src/cache/README.md) - 缓存系统详解
-- 📖 [数据库 README](./src/database/README.md) - 数据库架构说明
-- 📖 [Mars README](./src/mars/README.md) - Mars 协议服务
-- 📖 [容器 README](./src/containers/README.md) - Durable Objects 说明
-
-## 🧪 测试
-
-### 运行测试
-
-```bash
-# 运行所有测试
-npm run test
-
-# 运行特定测试套件
-npm run test:unit           # 单元测试
-npm run test:integration    # 集成测试
-npm run test:performance    # 性能测试
-npm run test:security       # 安全测试
-
-# 监视模式
-npm run test:watch          # 自动重新运行测试
-
-# 生成覆盖率报告
-npm run test:coverage       # 生成覆盖率报告
-npm run coverage:open       # 在浏览器中查看覆盖率
+```toml
+# wrangler.toml [vars]
+NODE_ENV = "production"
+ADMIN_API_KEY = "your-admin-key"          # 管理接口认证
+PRIVY_APP_ID = "your-privy-app-id"        # Privy 应用 ID
+COBO_ENV = "production"                    # Cobo 环境
+COBO_DEFAULT_VAULT_ID = "..."             # Cobo 默认 Vault
+AWS_KMS_REGION = "ap-east-1"             # AWS 区域
+MULTI_SIGNER_MODE = "single"             # 签名模式
+TRON_INITIAL_FUNDING = "50"              # Tron 初始 TRX（Energy赞助）
+MAX_SPONSORED_TX_PER_DAY = "999999"      # 每日最大赞助次数
 ```
 
-### 测试覆盖范围
-
-- ✅ **单元测试**: 核心功能和工具函数
-- ✅ **集成测试**: API 端点和数据流
-- ✅ **性能测试**: 响应时间和吞吐量
-- ✅ **安全测试**: 认证、授权和输入验证
-
-详细测试文档请查看 [test/README.md](./test/README.md)
+```bash
+# Secrets（通过 wrangler secret put 设置）
+PRIVY_APP_SECRET
+PRIVY_WEBHOOK_SIGNING_KEY
+COBO_API_KEY / COBO_API_SECRET
+AWS_KMS_KEY_ID / AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY
+TRONGRID_API_KEY
+ANKR_API_KEY
+```
 
 ## 🚀 部署
 
-### 部署到 Cloudflare Workers
-
 ```bash
-# 部署到生产环境
+# 完整部署流程
+cd backend
+
+# 1. 应用数据库迁移
+npm run migrate:d1:prod
+
+# 2. 部署 Worker
 npm run deploy
-
-# 部署到开发环境
-npm run development
-
-# 部署前迁移数据库
-npm run migrate:d1:prod      # D1 数据库
-npm run migrate:postgres     # PostgreSQL 数据库
+# → https://mullet-backend-serverless.jongun2038.workers.dev
+# → https://api.mulletfinance.xyz（自定义域名）
 ```
 
 ### 部署检查清单
 
 - [ ] 更新 `wrangler.toml` 配置
-- [ ] 设置所有必需的 Secrets
-- [ ] 运行数据库迁移
-- [ ] 验证环境变量
-- [ ] 运行测试套件
-- [ ] 检查 Subgraph 部署状态
-- [ ] 验证 Substreams 容器运行
-- [ ] 测试 API 端点
-- [ ] 监控日志和错误
-
-### 生产环境监控
-
-部署后，通过以下方式监控服务：
-
-1. **Cloudflare Dashboard**: 查看请求量、错误率、延迟
-2. **Workers Logs**: 实时日志流
-3. **API 健康检查**: `GET /health` 和 `GET /api/sync/status`
-4. **缓存状态**: `GET /cache/status`
-5. **数据库健康**: `npm run db:health:postgres`
-
-## 🤝 贡献指南
-
-我们欢迎所有形式的贡献！
-
-### 代码规范
-
-1. **TypeScript 标准**: 遵循 ESLint 和 TypeScript 严格模式
-2. **测试要求**: 新功能必须包含测试用例
-3. **文档更新**: 重要变更需要更新相关文档
-4. **代码审查**: 安全相关的变更需要额外审查
-
-### 提交流程
-
-```bash
-# 1. Fork 项目并克隆
-git clone https://github.com/your-username/mars-liquid.git
-cd mars-liquid/backend
-
-# 2. 创建功能分支
-git checkout -b feature/your-feature-name
-
-# 3. 进行修改并测试
-npm run test
-
-# 4. 提交更改
-git commit -m "feat: add your feature"
-
-# 5. 推送并创建 Pull Request
-git push origin feature/your-feature-name
-```
-
-## 🔗 相关链接
-
-- **主项目**: [Mars Liquid](https://github.com/jong-un-1/mars-liquid)
-- **前端项目**: [../frontend](../frontend)
-- **智能合约**: [../contracts-solana](../contracts-solana)
-- **管理后台**: [../mars-admin](../mars-admin)
-- **生产环境**: [https://api.marsliquidity.com](https://api.marsliquidity.com)
-
-## 📞 支持与反馈
-
-- 🐛 **Bug 报告**: [GitHub Issues](https://github.com/jong-un-1/mars-liquid/issues)
-- 💡 **功能建议**: [GitHub Discussions](https://github.com/jong-un-1/mars-liquid/discussions)
-- 📧 **邮件联系**: support@mars-liquid.finance
-
-## 📄 许可证
-
-本项目采用 [MIT License](../LICENSE) 开源协议。
+- [ ] 设置所有 Secrets
+- [ ] 运行 D1 迁移（主库 + Cobo库）
+- [ ] 验证 Privy 配置
+- [ ] 验证 Cobo API 连接
+- [ ] 测试 `GET /health`
+- [ ] 测试出入金核心端点
+- [ ] 检查 Cron 任务日志
 
 ---
 
-**开发团队**: Mars Liquid Protocol Team  
-**项目版本**: 2.0.0  
-**最后更新**: 2025年10月
-
-**Mars Liquid Backend** - 为 DeFi 提供强大的后端支持 🚀
+**项目**: Mullet Finance  
+**版本**: 2.0.0  
+**运行时**: Cloudflare Workers  
+**最后更新**: 2026年3月
