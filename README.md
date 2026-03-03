@@ -13,7 +13,7 @@ mullet-projects/
 
 ---
 
-## 🚀 Java 后端服务 (mullet-solana)
+## Java 后端服务 (mullet-solana)
 
 基于 **Spring Boot 3.2.4 + Java 17** 的微服务架构，提供 Solana 交易平台的后端 API 服务。
 
