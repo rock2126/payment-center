@@ -18,6 +18,7 @@ Mullet Finance 后端服务是一个基于 Cloudflare Workers 构建的高性能
 
 ### 🌉 跨链桥接
 - **deBridge 集成**: Solana ↔ EVM 跨链桥接报价与执行
+- **LI.FI 集成**: Solana 链内跨代币 Swap（非 USDC 入金自动兑换）
 - **Auto-Bridge**: 服务端自动桥接（非 Solana USDC → Solana）
 - **Server Wallet Bridge**: 服务端钱包自动汇聚资金
 
@@ -304,6 +305,7 @@ crons = [
 │  ├── deBridge (跨链桥接)                                    │
 │  ├── Jupiter (Solana DEX 聚合)                              │
 │  ├── TronGrid (Tron 节点)                                   │
+│  ├── LI.FI Protocol (Solana 链内跨代币 Swap)               │
 │  ├── Ankr (EVM RPC)                                         │
 │  └── GasZip (EVM Gas 赞助)                                  │
 └──────────────────────────────────────────────────────────────┘
@@ -344,7 +346,7 @@ crons = [
      │
      ├── Solana USDC ──────────────→ 直接入账 D1
      │
-     ├── Solana 非USDC ────────────→ Jupiter Swap → USDC → 入账
+     ├── Solana 非USDC ────────────→ LI.FI / Jupiter Swap → USDC → 入账
      │
      └── 非Solana (EVM/Tron) ──────→ deBridge 桥接 → Solana → 入账
 ```
