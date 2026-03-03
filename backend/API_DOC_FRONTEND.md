@@ -1928,7 +1928,7 @@ Authorization: Bearer <Privy Access Token>
         "decimals": 6,
         "amount": "49028891",
         "recommendedAmount": "49028891",
-        "approximateUsdValue": 49.028891
+        "approximateUsdValue": 49.009122
       },
       "costsDetails": [
         { "type": "DlnProtocolFee", "payload": { "feeAmount": "20000", "feeBps": "4" } },
@@ -1936,13 +1936,14 @@ Authorization: Bearer <Privy Access Token>
       ]
     },
     "order": {
-      "approximateFulfillmentDelay": 5
+      "approximateFulfillmentDelay": 21
     }
   }
 }
 ```
 
-> **费率说明**：协议费 0.04%（feeBps=4）+ 运营费约 ~$0.93 ≈ 总成本 ~$0.97（$50 出金）
+> **费率说明**：协议费 0.04%（feeBps=4）+ 运营费约 ~$0.95 ≈ 总成本 ~$0.97（$50 出金）  
+> **`approximateFulfillmentDelay`**：deBridge 实时计算值（秒），当前约 21s，会随网络状况变化，前端直接展示即可。
 
 **前端实现** ❌ 未对接（建议在出金确认弹窗展示）
 
@@ -2423,7 +2424,41 @@ const res = await fetch(`${API_BASE_URL}/api/solana-wallet/balance`, {
 })
 ```
 
-### 2. 获取出金报价（建议优先对接）
+### 2. 跨链出金费用估算（建议优先对接）
+
+**用途**：用户输入出金金额时，调用此接口展示到账金额、手续费、预计时间，无需认证。
+
+```typescript
+// 出金费用预估（SOL → ETH，用户输入 $10 USDC）
+const estimate = await fetch(`${API_BASE_URL}/api/debridge-bridge/estimate`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    sourceChain: 'SOL',          // 固定：用户的 Solana 钱包
+    sourceToken: 'USDC',
+    sourceAmount: '10000000',    // 最小单位，USDC 6 位小数
+    destinationChain: 'ETH',     // 用户选择的目标链
+    destinationToken: 'USDC',    // 用户选择的目标币种
+  })
+}).then(r => r.json())
+
+// estimate.data 示例：
+// {
+//   estimatedFee:           "7999",      // 手续费（最小单位）
+//   estimatedReceiveAmount: "9992001",   // 到账金额（最小单位）
+//   feePercentage:          0.07,        // 费率 %
+//   estimatedFeeUSD:        "0.01",      // 手续费 USD 展示
+//   estimatedReceiveUSD:    "9.99",      // 到账金额 USD 展示
+//   estimatedTimeMinutes:   1            // 预计时间（分钟）
+// }
+
+const { estimatedReceiveUSD, estimatedFeeUSD, estimatedTimeMinutes } = estimate.data
+// UI 展示：到账 $9.99，手续费 $0.01，约 1 分钟
+```
+
+---
+
+### 3. 获取出金报价 deBridge（详细 quote，建议次级对接）
 ```typescript
 const quote = await fetch(
   `${API_BASE_URL}/api/solana-wallet-bridge/quote?` +
@@ -2436,7 +2471,7 @@ const destAmount = quote.quote.estimation.dstChainTokenOut.recommendedAmount
 const delay = quote.quote.order.approximateFulfillmentDelay
 ```
 
-### 3. TRON 出金状态轮询（建议对接）
+### 4. TRON 出金状态轮询（建议对接）
 ```typescript
 const result = await fetch(`${API_BASE_URL}/api/solana-wallet-bridge/withdraw`, {
   method: 'POST',
