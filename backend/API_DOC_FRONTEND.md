@@ -49,12 +49,12 @@
 **测试结果** ✅ HTTP 200：
 ```json
 {
-  "message": "DEX Backend API - Powered by Hono",
+  "message": "Mullet Finance Backend API - Powered by Hono",
   "status": "ok",
   "timestamp": "2026-03-02T06:29:07.188Z",
   "version": "2.0.0",
   "framework": "hono",
-  "architecture": "pure-graphql"
+  "architecture": "cloudflare-workers"
 }
 ```
 

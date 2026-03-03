@@ -137,12 +137,12 @@ app.use('*', cors({
 // Root endpoint
 app.get('/', (c) => {
 	return c.json({
-		message: 'DEX Backend API - Powered by Hono',
+		message: 'Mullet Finance Backend API - Powered by Hono',
 		status: 'ok',
 		timestamp: new Date().toISOString(),
 		version: '2.0.0',
 		framework: 'hono',
-		architecture: 'pure-graphql'
+		architecture: 'cloudflare-workers'
 	});
 });
 
@@ -151,8 +151,8 @@ app.get('/health', (c) => {
 	return c.json({
 		status: 'ok',
 		timestamp: new Date().toISOString(),
-		services: ['d1', 'kv', 'dex-graphql', 'mars-lifi'],
-		architecture: 'pure-graphql',
+		services: ['d1', 'kv', 'cobo', 'privy'],
+		architecture: 'cloudflare-workers',
 		framework: 'hono',
 		cache: {
 			kvAvailable: !!c.env.KV,
