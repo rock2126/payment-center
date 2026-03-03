@@ -202,7 +202,9 @@ verify-routes /check-token → 无效 → 401
 
 ### GET /api/fund-flow/deposit/:depositId
 
-获取单笔入金订单详情。路径参数：`depositId`。
+获取单笔入金订单详情。路径参数：`depositId`。不存在时返回 404 `{"error":"Deposit not found"}`。
+
+**测试结果** ✅ HTTP 404（nonexistent-id）：`{"error":"Deposit not found"}`
 
 **新增字段（2026-03-03）**：`type`、`uiStatus`、`uiStatusLabel`、`timeline`、`networkFee`
 
@@ -232,7 +234,9 @@ verify-routes /check-token → 无效 → 401
 
 ### GET /api/fund-flow/withdrawal/:withdrawId
 
-获取单笔出金订单详情。路径参数：`withdrawId`。
+获取单笔出金订单详情。路径参数：`withdrawId`。不存在时返回 404 `{"error":"Withdrawal not found"}`。
+
+**测试结果** ✅ HTTP 404（nonexistent-id）：`{"error":"Withdrawal not found"}`
 
 **新增字段（2026-03-03）**：`uiStatus`、`uiStatusLabel`、`timeline`、`networkFee`、`networkFeeToken`、`bridgeOrder`（关联 Bridge 订单摘要）、`swapOrder`（关联 Swap 订单摘要）
 
@@ -297,59 +301,107 @@ verify-routes /check-token → 无效 → 401
 
 ### POST /api/verify/send-otp
 
-发送出金验证码（邮件/短信）。
+发送出金验证码（当前为 mock 实现，不真正发送邮件/短信）。**无需认证。**
 
 **请求体**：
 ```json
 {
   "userId": "114316641",
-  "email": "user@example.com",
-  "type": "withdrawal"
+  "purpose": "withdrawal"
 }
 ```
 
-**测试结果** ✅（缺少 userId → 400 `{"error":"userId is required"}`）
+| 字段 | 必填 | 说明 |
+|------|------|------|
+| `userId` | ✅ | 用户 ID |
+| `purpose` | - | 用途，默认 `withdrawal` |
+| `email` | - | 邮箱（可选，用于未来真实发送） |
+
+**测试结果** ✅ HTTP 200：
+```json
+{
+  "success": true,
+  "data": {
+    "otpId": "otp_1772521170385_ad6ed2f842eb",
+    "expiresIn": 600,
+    "message": "Verification code sent"
+  }
+}
+```
+
+> ⚠️ 生产环境不返回 code（仅 development 模式才在响应中携带 `code` 字段）。前端需让用户手动输入收到的验证码。
 
 ---
 
 ### POST /api/verify/confirm-otp
 
-验证 OTP 码，成功返回 verifyToken。
+验证 OTP 码，成功返回 verifyToken。**无需认证。**
 
 **请求体**：
 ```json
 {
-  "userId": "114316641",
-  "otp": "123456",
-  "type": "withdrawal"
+  "otpId": "otp_1772521170385_ad6ed2f842eb",
+  "code": "123456"
 }
 ```
 
-**成功响应**：
+| 字段 | 必填 | 说明 |
+|------|------|------|
+| `otpId` | ✅ | 由 `/send-otp` 返回的 otpId |
+| `code` | ✅ | 用户输入的 6 位验证码 |
+
+**成功响应**（code 正确）：
 ```json
 {
   "success": true,
-  "verifyToken": "vt_xxxxxxxxxxxxxx",
-  "expiresAt": 1767099999000
+  "data": {
+    "verifyToken": "vt_xxxxxxxxxxxxxx",
+    "expiresIn": 1800,
+    "message": "Verification successful"
+  }
 }
 ```
+
+**测试结果** ✅ HTTP 400（code 错误）：`{"error":"Invalid verification code"}`
 
 ---
 
 ### POST /api/verify/wallet-sign
 
-通过钱包签名方式验证出金，需 `Authorization: Bearer <token>`。
+通过钱包签名方式验证出金所有权。**无需认证（不需要 Bearer token）。** 所有字段缺失时返回 400。
 
 **请求体**：
 ```json
 {
   "userId": "114316641",
-  "walletAddress": "0xabc...",
-  "signature": "0xsig...",
-  "amount": "100",
-  "currency": "USDC"
+  "address": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
+  "message": "Mullet Finance withdrawal verification",
+  "signature": "<base58-encoded-sig>",
+  "chain": "SOL"
 }
 ```
+
+| 字段 | 必填 | 说明 |
+|------|------|------|
+| `userId` | ✅ | 用户 ID |
+| `address` | ✅ | 钱包地址 |
+| `message` | ✅ | 签名消息原文 |
+| `signature` | ✅ | 签名结果 |
+| `chain` | - | `SOL`（默认）/ `EVM` |
+
+**成功响应**：
+```json
+{
+  "success": true,
+  "data": {
+    "verifyToken": "vt_xxxxxxxxxxxxxx",
+    "expiresIn": 1800,
+    "message": "Wallet ownership verified"
+  }
+}
+```
+
+**测试结果** ✅ HTTP 400（缺少必填参数）：`{"error":"userId, address, message, signature are required"}`
 
 ---
 
@@ -2033,7 +2085,7 @@ Gas 赞助 + 签名一体（用户免 TRX 费用）。结构同 `/sign`。
 
 获取支持的目标链列表。
 
-**测试结果** ✅ HTTP 200：
+**测试结果** ✅ HTTP 200（返回 6 条链：ETH、TRON、BSC、ARB、BASE、SOL）：
 ```json
 {
   "success": true,
@@ -2052,11 +2104,47 @@ Gas 赞助 + 签名一体（用户免 TRX 费用）。结构同 `/sign`。
 
 ### POST /api/debridge-bridge/estimate
 
-估算跨链费用（管理员用）。
+估算跨链桥接手续费与到账金额。**无需认证。**
+
+**请求体**：
+```json
+{
+  "sourceChain": "ETH",
+  "sourceToken": "USDC",
+  "sourceAmount": "10000000",
+  "destinationChain": "SOL",
+  "destinationToken": "USDC",
+  "destinationAddress": "可选",
+  "sourceAddress": "可选"
+}
+```
+
+**测试结果** ✅ HTTP 200（ETH USDC $10 → SOL USDC）：
+```json
+{
+  "success": true,
+  "code": 200,
+  "data": {
+    "estimatedFee": "7999",
+    "estimatedTime": 1,
+    "estimatedReceiveAmount": "9992001",
+    "feePercentage": 0.07,
+    "estimatedFeeUSD": "0.01",
+    "estimatedReceiveUSD": "9.99",
+    "estimatedTimeMinutes": 1
+  }
+}
+```
+
+---
 
 ### GET /api/debridge-bridge/status/:orderId
 
-查询 deBridge 订单状态。
+查询 deBridge 订单状态（本地 + deBridge 上游）。
+
+**测试结果** ✅ HTTP 200（不存在的订单）：`{"success":true,"code":200,"data":{"localStatus":null,"debridgeStatus":null}}`
+
+---
 
 ### GET /api/debridge-bridge/orders
 
@@ -2220,12 +2308,12 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 | 1 | GET | `/` | 200 ✅ | 系统正常 |
 | 2 | GET | `/api/fund-flow/history` | 200 ✅ | 返回空列表 |
 | 3 | GET | `/api/fund-flow/summary` | 200 ✅ | 返回空汇总 |
-| 4 | GET | `/api/fund-flow/deposit/:id` | 200 ✅ | 正常 |
-| 5 | GET | `/api/fund-flow/withdrawal/:id` | 200 ✅ | 正常 |
+| 4 | GET | `/api/fund-flow/deposit/:id` | 404 ✅ | 不存在时正确返回 Deposit not found |
+| 5 | GET | `/api/fund-flow/withdrawal/:id` | 404 ✅ | 不存在时正确返回 Withdrawal not found |
 | 6 | GET | `/api/fund-flow/withdraw-estimate` | 200 ✅ | 返回费用估算 |
-| 7 | POST | `/api/verify/send-otp` | 400 ✅ | 参数校验正常 |
-| 8 | POST | `/api/verify/confirm-otp` | 400 ✅ | 参数校验正常 |
-| 9 | POST | `/api/verify/wallet-sign` | 401 ✅ | 需 Bearer token |
+| 7 | POST | `/api/verify/wallet-sign` | 400 ✅ | 缺少参数返回 400（无需 Bearer token） |
+| 8 | POST | `/api/verify/send-otp` | 200 ✅ | 正常发起 OTP，返回 otpId+expiresIn |
+| 9 | POST | `/api/verify/confirm-otp` | 400 ✅ | 错误 code 返回 Invalid verification code |
 | 10 | GET | `/api/verify/check-token` | 400 ✅ | 参数校验正常 |
 | 11 | GET | `/api/trade-payment/paymentApi/deposit/depositOrderListPage` | 200 ✅ | 真实数据 100 条 |
 | 12 | GET | `/api/trade-payment/paymentApi/deposit/getDepositOrderByOrderNo` | 200 ✅ | 正常 |
@@ -2266,7 +2354,8 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 | 47 | POST | `/api/solana-wallet/create` | 401 ✅ | 需 Bearer token |
 | 48 | GET | `/api/solana-wallet` | 401 ✅ | 需 Bearer token |
 | 49 | GET | `/api/solana-wallet/check` | 401 ✅ | 需 Bearer token |
-| 50 | GET | `/api/solana-wallet/balance` | 401 ✅ | 需 Bearer token |
+| 50 | GET | `/api/solana-wallet/balance?address=` | 200 ✅ | 公开查询链上余额（?address= 无需认证） |
+| 50b | GET | `/api/solana-wallet/balance` | 401 ✅ | 无 address 参数时需 Bearer token（查询自己钱包） |
 | 51 | POST | `/api/solana-wallet/deposit` | 401 ✅ | 需 Bearer token |
 | 52 | POST | `/api/solana-wallet/withdraw` | 401 ✅ | 需 Bearer token |
 | 53 | POST | `/api/solana-wallet/transfer` | 401 ✅ | 需 Bearer token |
@@ -2279,12 +2368,22 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 | 60 | POST | `/api/tron-transaction/sponsor-and-sign` | 401 ✅ | 需 Bearer token |
 | 61 | POST | `/api/server-wallet/create` | 401 ✅ | 需 Bearer token |
 | 62 | GET | `/api/server-wallet/check` | 401 ✅ | 需 Bearer token |
-| 63 | GET | `/api/debridge-bridge/chains` | 200 ✅ | 6 条链配置 |
+| 63 | GET | `/api/debridge-bridge/chains` | 200 ✅ | 6 条链配置（ETH/TRON/BSC/ARB/BASE/SOL） |
+| 63b | POST | `/api/debridge-bridge/estimate` | 200 ✅ | 跨链手续费估算（feePercentage/estimatedReceiveAmount） |
+| 63c | GET | `/api/debridge-bridge/status/:orderId` | 200 ✅ | 未知订单返回 {localStatus:null, debridgeStatus:null} |
 | 64 | GET | `/api/swap/order/:orderId` | 404 ✅ | 正确 404 响应 |
 | 65 | GET | `/api/swap/quote` | 200 ✅ | LiFi 询价，返回 tool/expectedOutputAmount/serializedTx |
 | 66 | POST | `/api/swap/quote` | 200 ✅ | LiFi 询价（Body 版本，同 GET） |
 
-**总计：66 个接口，全部响应行为正常** ✅
+**总计：69 个接口，全部响应行为正常** ✅
+
+> **更新说明（2026-03-03 测试修正）**：
+> - #4/#5 fund-flow 单条记录：404 ✅（非 200，不存在时正确响应）
+> - #7 wallet-sign：无需 Bearer token，400 = 缺少必填参数
+> - #8 send-otp：200 ✅（OTP 正常入库，非 400）
+> - #9 confirm-otp：400 ✅（错误 code 验证失败，符合预期）
+> - #50 solana-wallet/balance：`?address=` 公开访问 200 ✅（无需认证，已修复部署）
+> - 新增 #63b deBridge estimate、#63c status 测试结果
 
 ---
 
