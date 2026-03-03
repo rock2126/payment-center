@@ -2,7 +2,10 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { createAuthMiddleware } from '../middleware/auth';
-import { createKVCacheMiddleware } from '../middleware/cache';
+// import { createKVCacheMiddleware } from '../middleware/cache'; // removed: cache middleware deleted
+// Stub to prevent TS errors while DEX routes remain disabled
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const createKVCacheMiddleware = (_key: string) => async (_c: any, next: () => Promise<void>) => await next();
 import { createSubgraphClient } from './graphql/client';
 import type { Env } from '../index';
 

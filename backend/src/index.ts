@@ -7,9 +7,7 @@ import { timing } from 'hono/timing';
 // import { createDexRoutes } from './dex/routes';
 import { D1Agent } from './mcp/routes';
 import { createDBRoutes } from './database/routes';
-import { createCacheRoutes } from './cache/routes';
 // Lazy load heavy services to reduce Worker startup time
-// import { runCacheWarming } from './cache/warmer';
 // import { getUserPositionsCollector } from './services/userPositionsCollector';
 // import { neon } from '@neondatabase/serverless';
 
@@ -180,7 +178,6 @@ app.get('/api/my-ip', async (c) => {
 // DISABLED: DEX routes cause startup timeout due to GraphQL client initialization
 // app.route('/dex', createDexRoutes());
 app.route('/mcp', createDBRoutes());
-app.route('/cache', createCacheRoutes());
 // DISABLED: Mars routes may also cause startup timeout
 // app.route('/mars', createMarsRoutes());
 // app.route('/v1/api/mars', createMarsRoutes()); // V1 API compatibility
@@ -249,11 +246,8 @@ app.get("/debug", async (c) => {
   });
 });
 
-// Create routes for database and cache
-// These routes are designed to be used with the Model Context Protocol (MCP)
-// and provide a unified interface for database and cache operations.
+// Create routes for database interface (MCP)
 app.route('/v1/api/d1', createDBRoutes());
-app.route('/v1/api/cache', createCacheRoutes());
 
 // Substreams Indexer routes
 app.route('/v1/api/indexer', createIndexerRoutes());
