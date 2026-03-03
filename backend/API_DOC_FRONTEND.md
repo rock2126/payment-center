@@ -2076,29 +2076,31 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| fromToken | string | 是 | 来源 Token（如 `SOL_USDC`、`SOL_USDT`、`SOL`） |
-| toToken | string | 是 | 目标 Token |
+| fromToken | string | 是 | 来源 Token 符号（如 `USDC`、`USDT`、`SOL`、`JUP`） |
+| toToken | string | 是 | 目标 Token 符号（同上） |
 | amount | string | 是 | 发送数量（最小单位，USDC 为 6 位：`10000000` = $10） |
 | fromAddress | string | 否 | 发起地址（未提供时使用占位地址，`serializedTx` 为 null） |
 | slippageBps | number | 否 | 滑点 BPS（默认 50，即 0.5%） |
 
-**测试结果** ✅ HTTP 200：
+**支持的 Token**：`USDC`、`USDT`、`SOL`、`WSOL`、`JUP`（底层传 Solana Mint 地址给 LiFi）
+
+**测试结果** ✅ HTTP 200（USDC → USDT, amount=1000000）：
 ```json
 {
   "success": true,
   "code": 200,
   "data": {
-    "fromToken": "SOL_USDC",
-    "toToken": "SOL_USDT",
-    "inputAmount": "10000000",
-    "expectedOutputAmount": "9982000",
-    "minOutputAmount": "9932090",
-    "priceImpactPct": "-0.18",
+    "fromToken": "USDC",
+    "toToken": "USDT",
+    "inputAmount": "1000000",
+    "expectedOutputAmount": "997716",
+    "minOutputAmount": "992727",
+    "priceImpactPct": null,
     "slippageBps": 50,
     "slippagePercent": 0.5,
-    "tool": "Orca",
-    "estimatedGasUSD": "0.0003",
-    "estimatedFeeUSD": "0.0000",
+    "tool": "Jupiter",
+    "estimatedGasUSD": "0.1215",
+    "estimatedFeeUSD": "0.0025",
     "serializedTx": null,
     "lifiQuote": { "...完整 LiFi 原始响应..." }
   }
@@ -2116,9 +2118,9 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 **请求体**：
 ```json
 {
-  "fromToken": "SOL_USDC",
-  "toToken": "SOL_USDT",
-  "amount": "10000000",
+  "fromToken": "USDC",
+  "toToken": "USDT",
+  "amount": "1000000",
   "fromAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
   "slippageBps": 50
 }
