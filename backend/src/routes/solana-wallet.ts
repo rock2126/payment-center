@@ -736,21 +736,20 @@ app.post('/withdraw', async (c) => {
  */
 app.get('/balance', async (c) => {
   try {
-    const privy = getPrivyServerAuthClient(c.env);
-
-    // Verify user
-    const authHeader = c.req.header('Authorization');
-    if (!authHeader?.startsWith('Bearer ')) {
-      return c.json({ error: 'Missing or invalid authorization header' }, 401);
-    }
-
-    const accessToken = authHeader.substring(7);
-    const claims = await privy.verifyAuthToken(accessToken);
-
-    // 支持查询指定地址，或者用户自己的钱包
+    // 支持查询指定地址（公开链上数据，无需认证），或者用户自己的钱包（需要认证）
     let walletAddress = c.req.query('address');
-    
+
     if (!walletAddress) {
+      // No explicit address — require Bearer token to look up user's own wallet
+      const privy = getPrivyServerAuthClient(c.env);
+      const authHeader = c.req.header('Authorization');
+      if (!authHeader?.startsWith('Bearer ')) {
+        return c.json({ error: 'Missing or invalid authorization header' }, 401);
+      }
+
+      const accessToken = authHeader.substring(7);
+      const claims = await privy.verifyAuthToken(accessToken);
+
       // Get user's Solana wallet
       const user = await privy.getUser(claims.userId);
       const solanaWallet = user.linkedAccounts?.find(
