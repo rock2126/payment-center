@@ -190,7 +190,7 @@ async function getLiFiDepositQuote(params: {
   url.searchParams.set('fromAddress', fromAddress);
   url.searchParams.set('toAddress', fromAddress);   // same wallet for deposit swap
   url.searchParams.set('integrator', integrator.name);
-  url.searchParams.set('allowSlippage', String(slippageBps / 10000)); // LiFi uses decimal e.g. 0.005
+  url.searchParams.set('slippage', String(slippageBps / 10000)); // LiFi: decimal e.g. 0.005 = 0.5%
 
   const resp = await fetch(url.toString(), {
     headers: {
@@ -370,7 +370,7 @@ async function _lifiQuote(params: {
   url.searchParams.set('fromAddress', resolvedAddress);
   url.searchParams.set('toAddress', resolvedAddress);
   url.searchParams.set('integrator', integrator.name);
-  url.searchParams.set('allowSlippage', String(slippageBps / 10000));
+  url.searchParams.set('slippage', String(slippageBps / 10000)); // LiFi: decimal e.g. 0.005 = 0.5%
 
   const resp = await fetch(url.toString(), {
     headers: { 'x-lifi-api-key': integrator.apiKey },
