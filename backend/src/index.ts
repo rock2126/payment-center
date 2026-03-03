@@ -112,6 +112,8 @@ export interface Env {
 	MULTI_SIGNER_MODE?: 'single' | 'multi' | 'threshold'; // Signing mode
 	MULTI_SIGNER_THRESHOLD?: string; // Threshold for threshold mode
 	MULTI_SIGNER_ENABLED?: string; // Enabled signers: 'privy', 'kms', or 'privy,kms'
+	// Admin API Key (管理后台接口鉴权)
+	ADMIN_API_KEY?: string; // Set via: wrangler secret put ADMIN_API_KEY
 }
 
 // Export Durable Objects for wrangler

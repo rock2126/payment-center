@@ -280,7 +280,12 @@
 
 ## 四、管理后台 API（订单+渠道+通道配置）
 
-前缀：`/api/trade-payment/paymentApi`，**无需认证**（内部服务）。
+前缀：`/api/trade-payment/paymentApi`，**需要 API Key 认证**。
+
+> **认证方式**：所有接口请求头必须加 `X-API-Key: <key>`  
+> **测试 Key**：`test-key`（由 `ADMIN_API_KEY` 环境变量控制，可通过 `wrangler secret put ADMIN_API_KEY` 更换）
+
+**示例**：`curl -H "X-API-Key: test-key" https://api.mulletfinance.xyz/api/trade-payment/paymentApi/deposit/depositOrderListPage`
 
 > ⚠️ **重要**：路径固定为 `/paymentApi`，**不是** `/paymentClient`。
 

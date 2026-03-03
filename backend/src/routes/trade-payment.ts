@@ -90,6 +90,20 @@ import { withdrawalApprovals } from '../database/privy-schema';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
+// ================================================================
+// 鉴权中间件：所有管理后台接口均需要 X-API-Key
+// ================================================================
+tradePaymentRoutes.use('*', async (c, next) => {
+  const requiredKey = c.env.ADMIN_API_KEY;
+  if (requiredKey) {
+    const provided = c.req.header('X-API-Key');
+    if (provided !== requiredKey) {
+      return c.json({ success: false, code: 401, msg: 'Unauthorized: invalid API key' }, 401);
+    }
+  }
+  return next();
+});
+
 function genId(prefix: string): string {
   return `${prefix}_${Date.now()}_${randomBytes(6).toString('hex')}`;
 }
