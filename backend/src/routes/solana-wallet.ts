@@ -788,61 +788,91 @@ app.get('/balance', async (c) => {
     const ankrKey = c.env.ANKR_API_KEY;
     const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
 
-    // USDC Mint 地址 (Solana mainnet)
+    // Mint 地址 (Solana mainnet)
     const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
-    const USDC_DECIMALS = 6;
+    const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+    const TOKEN_DECIMALS = 6;
 
-    // 查询 SOL 余额
-    const solBalanceResponse = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'getBalance',
-        params: [walletAddress],
-      }),
-    });
-    const solBalanceResult = await solBalanceResponse.json() as any;
-    const solBalance = solBalanceResult.result?.value || 0;
-    const solFormatted = (solBalance / 1e9).toFixed(9);
+    // 并发查询：SOL余额 + USDC余额 + USDT余额 + SOL价格
+    const [solBalanceResult, usdcResult, usdtResult, solPriceResult] = await Promise.all([
+      // SOL 余额
+      fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getBalance', params: [walletAddress] }),
+      }).then(r => r.json() as Promise<any>),
 
-    // 查询 USDC 余额
-    const usdcResponse = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 2,
-        method: 'getTokenAccountsByOwner',
-        params: [
-          walletAddress,
-          { mint: USDC_MINT },
-          { encoding: 'jsonParsed' },
-        ],
-      }),
-    });
-    const usdcResult = await usdcResponse.json() as any;
-    
-    let usdcBalance = '0';
-    let usdcFormatted = '0.000000';
-    
+      // USDC 余额
+      fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 2, method: 'getTokenAccountsByOwner',
+          params: [walletAddress, { mint: USDC_MINT }, { encoding: 'jsonParsed' }],
+        }),
+      }).then(r => r.json() as Promise<any>),
+
+      // USDT 余额
+      fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 3, method: 'getTokenAccountsByOwner',
+          params: [walletAddress, { mint: USDT_MINT }, { encoding: 'jsonParsed' }],
+        }),
+      }).then(r => r.json() as Promise<any>),
+
+      // SOL 价格（Jupiter Price API，免费无需 auth）
+      fetch('https://price.jup.ag/v6/price?ids=SOL')
+        .then(r => r.json() as Promise<any>)
+        .catch(() => null),
+    ]);
+
+    // SOL
+    const solLamports: number = solBalanceResult.result?.value || 0;
+    const solAmount = solLamports / 1e9;
+    const solFormatted = solAmount.toFixed(9);
+    const solPrice: number = solPriceResult?.data?.SOL?.price ?? 0;
+    const solUsdValue = parseFloat((solAmount * solPrice).toFixed(2));
+
+    // USDC
+    let usdcRaw = '0';
     if (usdcResult.result?.value?.length > 0) {
-      const tokenAccount = usdcResult.result.value[0];
-      usdcBalance = tokenAccount.account.data.parsed.info.tokenAmount.amount;
-      usdcFormatted = (Number(usdcBalance) / Math.pow(10, USDC_DECIMALS)).toFixed(USDC_DECIMALS);
+      usdcRaw = usdcResult.result.value[0].account.data.parsed.info.tokenAmount.amount;
     }
+    const usdcAmount = Number(usdcRaw) / Math.pow(10, TOKEN_DECIMALS);
+    const usdcFormatted = usdcAmount.toFixed(TOKEN_DECIMALS);
 
-    console.log(`[Balance] Address: ${walletAddress}, SOL: ${solFormatted}, USDC: ${usdcFormatted}`);
+    // USDT
+    let usdtRaw = '0';
+    if (usdtResult.result?.value?.length > 0) {
+      usdtRaw = usdtResult.result.value[0].account.data.parsed.info.tokenAmount.amount;
+    }
+    const usdtAmount = Number(usdtRaw) / Math.pow(10, TOKEN_DECIMALS);
+    const usdtFormatted = usdtAmount.toFixed(TOKEN_DECIMALS);
 
+    // 总 USD 估值（USDC/USDT 按 1:1 计）
+    const totalUsdValue = parseFloat((solUsdValue + usdcAmount + usdtAmount).toFixed(2));
+
+    console.log(`[Balance] Address: ${walletAddress}, SOL: ${solFormatted} ($${solUsdValue}), USDC: ${usdcFormatted}, USDT: ${usdtFormatted}, total: $${totalUsdValue}`);
+
+    // balances: { TOKEN: [usdValue, amount] }
     return c.json({
       address: walletAddress,
-      balances: [
-        { token: 'SOL', amount: solFormatted, usdValue: 0, decimals: 9 },
-        { token: 'USDC', amount: usdcFormatted, usdValue: Number(usdcFormatted), decimals: 6 },
-      ],
+      solPrice,
+      totalUsdValue,
+      balances: {
+        SOL:  [solUsdValue,                              solFormatted],
+        USDC: [parseFloat(usdcAmount.toFixed(2)),        usdcFormatted],
+        USDT: [parseFloat(usdtAmount.toFixed(2)),        usdtFormatted],
+      },
       // 前端兼容字段
+      solBalance: solFormatted,
+      solBalanceLamports: solLamports,
       usdcBalance: usdcFormatted,
+      usdcBalanceRaw: Number(usdcRaw),
+      usdtBalance: usdtFormatted,
+      usdtBalanceRaw: Number(usdtRaw),
       balance: usdcFormatted,
     });
 
