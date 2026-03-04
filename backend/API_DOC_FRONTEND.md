@@ -1850,14 +1850,18 @@ verify-routes /check-token → 无效 → 401
       "symbol": "USDC",
       "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
       "decimals": 6,
+      "displayDecimals": 2,
       "displayName": "USD Coin",
+      "iconUrl": "https://assets.coingecko.com/coins/images/6319/small/usdc.png",
       "supportedChains": ["SOL", "ETH", "TRON"]
     },
     {
       "symbol": "USDT",
       "contractAddress": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
       "decimals": 6,
+      "displayDecimals": 2,
       "displayName": "Tether USD",
+      "iconUrl": "https://assets.coingecko.com/coins/images/325/small/Tether.png",
       "supportedChains": ["SOL", "ETH", "TRON"]
     }
   ]
@@ -1869,8 +1873,8 @@ verify-routes /check-token → 无效 → 401
 {
   "success": true,
   "data": [
-    { "symbol": "USDT", "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "decimals": 6, "displayName": "Tether USD" },
-    { "symbol": "USDC", "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "decimals": 6, "displayName": "USD Coin" }
+    { "symbol": "USDT", "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "decimals": 6, "displayDecimals": 2, "displayName": "Tether USD", "iconUrl": "https://assets.coingecko.com/coins/images/325/small/Tether.png", "minDeposit": "5" },
+    { "symbol": "USDC", "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "decimals": 6, "displayDecimals": 2, "displayName": "USD Coin", "iconUrl": "https://assets.coingecko.com/coins/images/6319/small/usdc.png", "minDeposit": "5" }
   ]
 }
 ```
@@ -1885,6 +1889,8 @@ verify-routes /check-token → 无效 → 401
 Authorization: Bearer <Privy Access Token>
 ```
 
+> **自动 check → create**：接口内部先查 KV 中是否已有钱包，顺山则直接返回地址；**不存在则自动创建并返回**，前端无需手动调用 create 接口。
+
 **查询参数**：
 
 | 参数 | 类型 | 必填 | 说明 |
@@ -1892,7 +1898,7 @@ Authorization: Bearer <Privy Access Token>
 | chain | string | ✅ | 链 chainId：`SOL` / `ETH` / `TRON` |
 | tradeAccountId | string | ✅ | 交易账户 ID |
 
-**响应（已有钱包）**：
+**响应（已有或新建钱包）**：
 ```json
 {
   "success": true,
@@ -1901,13 +1907,31 @@ Authorization: Bearer <Privy Access Token>
     "displayName": "TRON",
     "shortName": "TRON",
     "icon": "tron",
+    "iconUrl": "https://assets.coingecko.com/coins/images/1094/small/tron-logo.png",
     "address": "TYxxx...",
     "walletId": "privy-wallet-xxx",
     "walletCreated": true,
+    "justCreated": false,
     "nativeToken": "TRX",
     "supportedTokens": [
-      { "symbol": "USDT", "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "decimals": 6, "displayName": "Tether USD" },
-      { "symbol": "USDC", "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "decimals": 6, "displayName": "USD Coin" }
+      {
+        "symbol": "USDT",
+        "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
+        "decimals": 6,
+        "displayDecimals": 2,
+        "displayName": "Tether USD",
+        "iconUrl": "https://assets.coingecko.com/coins/images/325/small/Tether.png",
+        "minDeposit": "5"
+      },
+      {
+        "symbol": "USDC",
+        "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8",
+        "decimals": 6,
+        "displayDecimals": 2,
+        "displayName": "USD Coin",
+        "iconUrl": "https://assets.coingecko.com/coins/images/6319/small/usdc.png",
+        "minDeposit": "5"
+      }
     ],
     "requiresBridge": true,
     "minDeposit": "5",
@@ -1922,30 +1946,18 @@ Authorization: Bearer <Privy Access Token>
 }
 ```
 
-**响应（未创建钱包）**：
-```json
-{
-  "success": true,
-  "data": {
-    "chain": "TRON",
-    "displayName": "TRON",
-    "address": null,
-    "walletId": null,
-    "walletCreated": false,
-    "message": "请先调用 /api/tron-wallet/create 创建该链钱包"
-  }
-}
-```
+> `justCreated: true` 表示本次请求新建了钱包；`false` 表示使用已有钱包。  
+> SOL 新建时额外写入 D1 `userDepositAddresses` 表（供 Java 轮询使用）。
 
-**链与创建接口映射**：
+**不同链的 Privy chain_type 映射**：
 
-| chain | 存款地址来源 | 钱包创建接口 |
-|-------|------------|-------------|
-| `SOL` | `solana:wallet:trade-account:{tradeAccountId}` KV | `POST /api/solana-wallet/create` |
-| `TRON` | `tron:wallet:trade-account:{tradeAccountId}` KV | `POST /api/tron-wallet/create` |
-| `ETH` | `evm:wallet:trade-account:{tradeAccountId}` KV | `POST /api/server-wallet/create` |
+| chain | Privy chain_type | KV 前缀 |
+|-------|-----------------|----------|
+| `SOL` | `solana` | `solana:wallet:trade-account:{tradeAccountId}` |
+| `TRON` | `tron` | `tron:wallet:trade-account:{tradeAccountId}` |
+| `ETH` | `ethereum` | `evm:wallet:trade-account:{tradeAccountId}` |
 
-> ⚠️ ETH 使用 EVM 服务端钱包，同一地址可用于所有 EVM 兼容链。
+> ✅ ETH 使用 EVM 服务端钱包，同一地址可用于所有 EVM 兼容链。
 
 ---
 
