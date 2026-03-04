@@ -822,8 +822,8 @@ app.get('/balance', async (c) => {
         }),
       }).then(r => r.json() as Promise<any>),
 
-      // SOL 价格（Jupiter Price API，免费无需 auth）
-      fetch('https://price.jup.ag/v6/price?ids=SOL')
+      // SOL 价格（Binance）
+      fetch('https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDC')
         .then(r => r.json() as Promise<any>)
         .catch(() => null),
     ]);
@@ -832,7 +832,7 @@ app.get('/balance', async (c) => {
     const solLamports: number = solBalanceResult.result?.value || 0;
     const solAmount = solLamports / 1e9;
     const solFormatted = solAmount.toFixed(9);
-    const solPrice: number = solPriceResult?.data?.SOL?.price ?? 0;
+    const solPrice: number = parseFloat(solPriceResult?.price ?? '0');
     const solUsdValue = parseFloat((solAmount * solPrice).toFixed(2));
 
     // USDC
