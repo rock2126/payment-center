@@ -856,24 +856,20 @@ app.get('/balance', async (c) => {
 
     console.log(`[Balance] Address: ${walletAddress}, SOL: ${solFormatted} ($${solUsdValue}), USDC: ${usdcFormatted}, USDT: ${usdtFormatted}, total: $${totalUsdValue}`);
 
-    // balances: { TOKEN: [usdValue, amount] }
+    const insufficientBalance = totalUsdValue < 10;
+
+    // balances: { TOKEN: [usdValue, amount, insufficient] }  insufficient = 该token估值 < $10
     return c.json({
       address: walletAddress,
       solPrice,
       totalUsdValue,
+      insufficientBalance,
+      ...(insufficientBalance ? { insufficientBalanceMessage: `当前余额 $${totalUsdValue} 不足最低出金要求 $10` } : {}),
       balances: {
-        SOL:  [solUsdValue,                              solFormatted],
-        USDC: [parseFloat(usdcAmount.toFixed(2)),        usdcFormatted],
-        USDT: [parseFloat(usdtAmount.toFixed(2)),        usdtFormatted],
+        SOL:  [solUsdValue,                        solFormatted,  solUsdValue < 10],
+        USDC: [parseFloat(usdcAmount.toFixed(2)),  usdcFormatted, usdcAmount < 10],
+        USDT: [parseFloat(usdtAmount.toFixed(2)),  usdtFormatted, usdtAmount < 10],
       },
-      // 前端兼容字段
-      solBalance: solFormatted,
-      solBalanceLamports: solLamports,
-      usdcBalance: usdcFormatted,
-      usdcBalanceRaw: Number(usdcRaw),
-      usdtBalance: usdtFormatted,
-      usdtBalanceRaw: Number(usdtRaw),
-      balance: usdcFormatted,
     });
 
   } catch (error: any) {

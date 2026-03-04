@@ -2002,7 +2002,7 @@ Authorization: Bearer <Privy Access Token>
 
 ### GET /api/solana-wallet/balance?address=X
 
-实时查询 Solana 钱包余额（SOL + USDC，Ankr RPC）。
+实时查询 Solana 钱包余额（SOL + USDC + USDT，Ankr RPC，SOL 价格来自 Binance）。
 
 `address` 参数可选，不填则查当前 Bearer token 用户的钱包。
 
@@ -2010,10 +2010,33 @@ Authorization: Bearer <Privy Access Token>
 ```json
 {
   "address": "BWeLyCoK...",
-  "solBalance": "0.05",
+  "solPrice": 89.78,
+  "totalUsdValue": 215.30,
+  "insufficientBalance": false,
+  "balances": {
+    "SOL":  [17.96, "0.200000000", false],
+    "USDC": [125.50, "125.500000", false],
+    "USDT": [72.00, "72.000000", false]
+  },
+  "solBalance": "0.200000000",
+  "solBalanceLamports": 200000000,
   "usdcBalance": "125.500000",
-  "solBalanceLamports": 50000000,
-  "usdcBalanceRaw": 125500000
+  "usdcBalanceRaw": 125500000,
+  "usdtBalance": "72.000000",
+  "usdtBalanceRaw": 72000000
+}
+```
+
+> `balances` 每个 token 格式：`[usdValue, amount, insufficient]`，第三位 `true` 表示该 token 估值 < $10  
+> `insufficientBalance: true` 时额外返回 `insufficientBalanceMessage`（总估值 < $10）  
+> `solPrice` 来自 Binance `SOLUSDC` 实时报价；USDC/USDT 按 1:1 计
+
+**余额不足示例**（totalUsdValue < $10）：
+```json
+{
+  "totalUsdValue": 3.50,
+  "insufficientBalance": true,
+  "insufficientBalanceMessage": "当前余额 $3.5 不足最低出金要求 $10"
 }
 ```
 
