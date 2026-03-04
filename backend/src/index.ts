@@ -37,6 +37,7 @@ import swapWithdrawalRoutes, { processSwapOrders, processDepositAutoSwaps } from
 import fundFlowRoutes from './routes/fund-flow';
 import verifyRoutes from './routes/verify-routes';
 import tradePaymentRoutes from './routes/trade-payment';
+import depositAddressRoutes from './routes/deposit-address';
 import * as coboDatabaseSchema from './database/privy-schema';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import kmsRoutes from './routes/kms-routes';
@@ -206,6 +207,7 @@ app.route('/api/swap', swapWithdrawalRoutes); // Swap deposit/withdrawal (Solana
 app.route('/api/fund-flow', fundFlowRoutes); // 统一资金流水 API
 app.route('/api/verify', verifyRoutes); // 出金安全验证 (OTP / wallet-sign)
 app.route('/api/trade-payment/paymentApi', tradePaymentRoutes); // 管理后台出入金 API
+app.route('/api/deposit', depositAddressRoutes); // 存款地址 & 支持链/币种配置
 
 // WebSocket routes
 app.route('/ws', createWebSocketRoutes());

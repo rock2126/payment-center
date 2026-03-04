@@ -30,6 +30,7 @@
 4. [管理后台 API（订单+渠道+通道配置）](#四管理后台-api订单渠道通道配置)
 5. [资产管理 API](#五资产管理-api)
 6. [存款监控 API](#六存款监控-api)
+6.5. [存款地址 & 支持链/币种配置 API（扫码转入）](#六五存款地址--支持链币种配置-api扫码转入)
 7. [Privy Solana 钱包 API](#七privy-solana-钱包-api)
 8. [Solana 跨链桥 API](#八solana-跨链桥-api)
 9. [TRON 钱包 API](#九tron-钱包-api)
@@ -1757,9 +1758,204 @@ verify-routes /check-token → 无效 → 401
 
 ---
 
+## 六.五、存款地址 & 支持链/币种配置 API（扫码转入）
+
+前缀：`/api/deposit`，**无需认证（`/address` 接口需要 Privy Bearer token）**。
+
+> 为前端「扫码转入」页面提供链列表、币种列表、用户存款地址三个接口。  
+> 当前支持的链：**Solana · Ethereum · TRON**  
+> 当前支持的币种：**USDC · USDT**
+
+---
+
+### GET /api/deposit/supportedChains
+
+返回所有启用的充值链配置，用于「选择网络」下拉列表。**无需认证。**
+
+**查询参数（可选）**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| token | string | 按币种过滤（`USDC` / `USDT`），不传则返回全部链 |
+
+**响应示例**：
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "chainId": "SOL",
+      "displayName": "Solana",
+      "shortName": "Solana",
+      "icon": "solana",
+      "nativeToken": "SOL",
+      "minDeposit": "1",
+      "estimatedTime": "< 10s",
+      "requiresBridge": false,
+      "supportedTokens": [
+        { "symbol": "USDC", "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "decimals": 6, "displayName": "USD Coin" },
+        { "symbol": "USDT", "contractAddress": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", "decimals": 6, "displayName": "Tether USD" }
+      ]
+    },
+    {
+      "chainId": "ETH",
+      "displayName": "Ethereum",
+      "shortName": "ETH",
+      "icon": "ethereum",
+      "nativeToken": "ETH",
+      "minDeposit": "10",
+      "estimatedTime": "3-10 分钟",
+      "requiresBridge": true,
+      "supportedTokens": [
+        { "symbol": "USDT", "contractAddress": "0xdAC17F958D2ee523a2206206994597C13D831ec7", "decimals": 6, "displayName": "Tether USD" },
+        { "symbol": "USDC", "contractAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "decimals": 6, "displayName": "USD Coin" }
+      ]
+    },
+    {
+      "chainId": "TRON",
+      "displayName": "TRON",
+      "shortName": "TRON",
+      "icon": "tron",
+      "nativeToken": "TRX",
+      "minDeposit": "5",
+      "estimatedTime": "3-5 分钟",
+      "requiresBridge": true,
+      "supportedTokens": [
+        { "symbol": "USDT", "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "decimals": 6, "displayName": "Tether USD" },
+        { "symbol": "USDC", "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "decimals": 6, "displayName": "USD Coin" }
+      ]
+    }
+  ]
+}
+```
+
+---
+
+### GET /api/deposit/supportedTokens
+
+返回支持的币种列表（「选择币种」下拉）。**无需认证。**
+
+**查询参数（可选）**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| chain | string | 按链筛选（`SOL` / `ETH` / `TRON`），不传则返回全部币种并附上每个币种支持的链列表 |
+
+**不传 chain（全部币种 + 各自支持链）响应示例**：
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "symbol": "USDC",
+      "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "decimals": 6,
+      "displayName": "USD Coin",
+      "supportedChains": ["SOL", "ETH", "TRON"]
+    },
+    {
+      "symbol": "USDT",
+      "contractAddress": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+      "decimals": 6,
+      "displayName": "Tether USD",
+      "supportedChains": ["SOL", "ETH", "TRON"]
+    }
+  ]
+}
+```
+
+**传 chain=TRON（该链支持的币种）响应示例**：
+```json
+{
+  "success": true,
+  "data": [
+    { "symbol": "USDT", "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "decimals": 6, "displayName": "Tether USD" },
+    { "symbol": "USDC", "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "decimals": 6, "displayName": "USD Coin" }
+  ]
+}
+```
+
+---
+
+### GET /api/deposit/address
+
+获取用户在指定链上的充值地址，用于展示二维码和地址文本。**需要 Privy Bearer token。**
+
+```
+Authorization: Bearer <Privy Access Token>
+```
+
+**查询参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| chain | string | ✅ | 链 chainId：`SOL` / `ETH` / `TRON` |
+| tradeAccountId | string | ✅ | 交易账户 ID |
+
+**响应（已有钱包）**：
+```json
+{
+  "success": true,
+  "data": {
+    "chain": "TRON",
+    "displayName": "TRON",
+    "shortName": "TRON",
+    "icon": "tron",
+    "address": "TYxxx...",
+    "walletId": "privy-wallet-xxx",
+    "walletCreated": true,
+    "nativeToken": "TRX",
+    "supportedTokens": [
+      { "symbol": "USDT", "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "decimals": 6, "displayName": "Tether USD" },
+      { "symbol": "USDC", "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "decimals": 6, "displayName": "USD Coin" }
+    ],
+    "requiresBridge": true,
+    "minDeposit": "5",
+    "estimatedTime": "3-5 分钟",
+    "tips": [
+      "Mullet只支持Solana链的USDC，转入非Solana链USDC资产Mullet会进行跨链桥交易/Swap交易",
+      "最低充值5 USD，低于5 USD不上账",
+      "充值请勿转入不支持的币种，不支持的币种充值到该地址一律销毁处理",
+      "跨链桥服务由多个桥服务商提供，Mullet会采用最优报价交易"
+    ]
+  }
+}
+```
+
+**响应（未创建钱包）**：
+```json
+{
+  "success": true,
+  "data": {
+    "chain": "TRON",
+    "displayName": "TRON",
+    "address": null,
+    "walletId": null,
+    "walletCreated": false,
+    "message": "请先调用 /api/tron-wallet/create 创建该链钱包"
+  }
+}
+```
+
+**链与创建接口映射**：
+
+| chain | 存款地址来源 | 钱包创建接口 |
+|-------|------------|-------------|
+| `SOL` | `solana:wallet:trade-account:{tradeAccountId}` KV | `POST /api/solana-wallet/create` |
+| `TRON` | `tron:wallet:trade-account:{tradeAccountId}` KV | `POST /api/tron-wallet/create` |
+| `ETH` | `evm:wallet:trade-account:{tradeAccountId}` KV | `POST /api/server-wallet/create` |
+
+> ⚠️ ETH 使用 EVM 服务端钱包，同一地址可用于所有 EVM 兼容链。
+
+---
+
 ## 七、Privy Solana 钱包 API
 
 前缀：`/api/solana-wallet`，**所有接口需要 Privy Bearer token**。
+
+```
+Authorization: Bearer <Privy Access Token>
+```
 
 ```
 Authorization: Bearer <Privy Access Token>

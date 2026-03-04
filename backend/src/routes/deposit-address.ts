@@ -1,0 +1,405 @@
+/**
+ * 存款地址 & 支持链/币种配置 API
+ *
+ * 为前端「扫码转入」页面提供三个接口：
+ *   GET /api/deposit/supportedChains   — 支持的链列表（含展示配置）
+ *   GET /api/deposit/supportedTokens   — 指定链上支持的币种列表
+ *   GET /api/deposit/address           — 获取用户在指定链上的存款地址（需 Bearer token）
+ *
+ * 支持的链：Solana · Ethereum · TRON · Arbitrum · BSC · Base
+ * 支持的币种：USDC · USDT
+ */
+
+import { Hono } from 'hono';
+import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
+import type { Env } from '../index';
+
+const depositAddressRoutes = new Hono<{ Bindings: Env }>();
+
+// ================================================================
+// 静态链配置
+// ================================================================
+
+interface ChainConfig {
+  /** 前端展示用chainId（与 userDepositAddresses.chainId 一致） */
+  chainId: string;
+  /** KV存储前缀，用于查询钱包地址 */
+  kvPrefix: 'solana' | 'tron' | 'evm';
+  /** 前端展示名称 */
+  displayName: string;
+  /** 前端展示简称（下拉标签） */
+  shortName: string;
+  /** 图标 slug（前端自行匹配） */
+  icon: string;
+  /** 该链原生代币（用于显示 Gas 费） */
+  nativeToken: string;
+  /** 最低充值金额（USDC/USDT 以 USD 计）*/
+  minDeposit: string;
+  /** 预计到账时间描述 */
+  estimatedTime: string;
+  /** 是否需要 Bridge/Swap 才能到达 Solana 平台账户 */
+  requiresBridge: boolean;
+  /** 支持的币种 */
+  supportedTokens: TokenConfig[];
+  /** 是否启用 */
+  enabled: boolean;
+}
+
+interface TokenConfig {
+  symbol: string;
+  /** 合约地址（Solana 为 mint address） */
+  contractAddress: string;
+  decimals: number;
+  /** 展示名称 */
+  displayName: string;
+}
+
+const CHAIN_CONFIGS: ChainConfig[] = [
+  {
+    chainId: 'SOL',
+    kvPrefix: 'solana',
+    displayName: 'Solana',
+    shortName: 'Solana',
+    icon: 'solana',
+    nativeToken: 'SOL',
+    minDeposit: '1',
+    estimatedTime: '< 10s',
+    requiresBridge: false,
+    enabled: true,
+    supportedTokens: [
+      {
+        symbol: 'USDC',
+        contractAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        decimals: 6,
+        displayName: 'USD Coin',
+      },
+      {
+        symbol: 'USDT',
+        contractAddress: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+        decimals: 6,
+        displayName: 'Tether USD',
+      },
+    ],
+  },
+  {
+    chainId: 'ETH',
+    kvPrefix: 'evm',
+    displayName: 'Ethereum',
+    shortName: 'ETH',
+    icon: 'ethereum',
+    nativeToken: 'ETH',
+    minDeposit: '10',
+    estimatedTime: '3-10 分钟',
+    requiresBridge: true,
+    enabled: true,
+    supportedTokens: [
+      {
+        symbol: 'USDT',
+        contractAddress: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+        decimals: 6,
+        displayName: 'Tether USD',
+      },
+      {
+        symbol: 'USDC',
+        contractAddress: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+        decimals: 6,
+        displayName: 'USD Coin',
+      },
+    ],
+  },
+  {
+    chainId: 'TRON',
+    kvPrefix: 'tron',
+    displayName: 'TRON',
+    shortName: 'TRON',
+    icon: 'tron',
+    nativeToken: 'TRX',
+    minDeposit: '5',
+    estimatedTime: '3-5 分钟',
+    requiresBridge: true,
+    enabled: true,
+    supportedTokens: [
+      {
+        symbol: 'USDT',
+        contractAddress: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+        decimals: 6,
+        displayName: 'Tether USD',
+      },
+      {
+        symbol: 'USDC',
+        contractAddress: 'TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8',
+        decimals: 6,
+        displayName: 'USD Coin',
+      },
+    ],
+  },
+];
+
+// ================================================================
+// Privy helper
+// ================================================================
+function getPrivyAuth(env: Env) {
+  return new PrivyServerAuthClient(
+    env.PRIVY_APP_ID || '',
+    env.PRIVY_APP_SECRET || ''
+  );
+}
+
+// ================================================================
+// GET /api/deposit/supportedChains
+// ================================================================
+
+/**
+ * 返回所有启用的充值链配置（无需认证）。
+ *
+ * 查询参数（可选）：
+ *   token — 按币种过滤（USDC / USDT），不传则返回所有链
+ *
+ * 响应结构：
+ * {
+ *   "success": true,
+ *   "data": [
+ *     {
+ *       "chainId": "SOL",
+ *       "displayName": "Solana",
+ *       "shortName": "Solana",
+ *       "icon": "solana",
+ *       "nativeToken": "SOL",
+ *       "minDeposit": "1",
+ *       "estimatedTime": "< 10s",
+ *       "requiresBridge": false,
+ *       "supportedTokens": [
+ *         { "symbol": "USDC", "contractAddress": "EPjF...", "decimals": 6, "displayName": "USD Coin" }
+ *       ]
+ *     }
+ *   ]
+ * }
+ */
+depositAddressRoutes.get('/supportedChains', async (c) => {
+  try {
+    const tokenFilter = c.req.query('token')?.toUpperCase();
+
+    const result = CHAIN_CONFIGS
+      .filter(chain => chain.enabled)
+      .filter(chain => {
+        if (!tokenFilter) return true;
+        return chain.supportedTokens.some(t => t.symbol === tokenFilter);
+      })
+      .map(chain => ({
+        chainId: chain.chainId,
+        displayName: chain.displayName,
+        shortName: chain.shortName,
+        icon: chain.icon,
+        nativeToken: chain.nativeToken,
+        minDeposit: chain.minDeposit,
+        estimatedTime: chain.estimatedTime,
+        requiresBridge: chain.requiresBridge,
+        supportedTokens: tokenFilter
+          ? chain.supportedTokens.filter(t => t.symbol === tokenFilter)
+          : chain.supportedTokens,
+      }));
+
+    return c.json({ success: true, data: result });
+  } catch (error: any) {
+    console.error('[DepositAddress] supportedChains error:', error);
+    return c.json({ success: false, error: error.message }, 500);
+  }
+});
+
+// ================================================================
+// GET /api/deposit/supportedTokens
+// ================================================================
+
+/**
+ * 返回指定链上支持的币种列表（无需认证）。
+ *
+ * 查询参数：
+ *   chain — 链 chainId（SOL / ETH / TRON / ARB / BSC / BASE），不传则返回全部链的所有币种（去重）
+ *
+ * 响应结构：
+ * {
+ *   "success": true,
+ *   "data": [
+ *     { "symbol": "USDC", "contractAddress": "...", "decimals": 6, "displayName": "USD Coin",
+ *       "supportedChains": ["SOL", "ETH", "TRON", "ARB", "BSC", "BASE"] }
+ *   ]
+ * }
+ */
+depositAddressRoutes.get('/supportedTokens', async (c) => {
+  try {
+    const chainFilter = c.req.query('chain')?.toUpperCase();
+
+    if (chainFilter) {
+      // 返回该链上所有支持的币种
+      const chain = CHAIN_CONFIGS.find(c => c.chainId === chainFilter && c.enabled);
+      if (!chain) {
+        return c.json({ success: false, error: `Unsupported or disabled chain: ${chainFilter}` }, 400);
+      }
+      return c.json({ success: true, data: chain.supportedTokens });
+    }
+
+    // 全部链、去重、附上每个 token 支持的链列表
+    const tokenMap = new Map<string, { symbol: string; contractAddress: string; decimals: number; displayName: string; supportedChains: string[] }>();
+
+    for (const chain of CHAIN_CONFIGS.filter(c => c.enabled)) {
+      for (const token of chain.supportedTokens) {
+        if (!tokenMap.has(token.symbol)) {
+          tokenMap.set(token.symbol, {
+            symbol: token.symbol,
+            // contractAddress / decimals 取 Solana 链（首选）或首次出现的链
+            contractAddress: token.contractAddress,
+            decimals: token.decimals,
+            displayName: token.displayName,
+            supportedChains: [],
+          });
+        }
+        tokenMap.get(token.symbol)!.supportedChains.push(chain.chainId);
+      }
+    }
+
+    return c.json({ success: true, data: Array.from(tokenMap.values()) });
+  } catch (error: any) {
+    console.error('[DepositAddress] supportedTokens error:', error);
+    return c.json({ success: false, error: error.message }, 500);
+  }
+});
+
+// ================================================================
+// GET /api/deposit/address
+// ================================================================
+
+/**
+ * 获取用户在指定链上的存款地址（需要 Bearer token 认证）。
+ *
+ * 查询参数：
+ *   chain          — 链 chainId（SOL / ETH / TRON / ARB / BSC / BASE）  必填
+ *   tradeAccountId — 交易账户 ID  必填
+ *
+ * 响应（已有钱包）：
+ * {
+ *   "success": true,
+ *   "data": {
+ *     "chain": "TRON",
+ *     "displayName": "TRON",
+ *     "address": "TYxxx...",
+ *     "walletId": "privy-wallet-xxx",
+ *     "supportedTokens": [ { "symbol": "USDT", ... }, { "symbol": "USDC", ... } ],
+ *     "requiresBridge": true,
+ *     "minDeposit": "5",
+ *     "estimatedTime": "3-5 分钟",
+ *     "tips": [
+ *       "Mullet只支持Solana链的USDC，转入非Solana链USDC资产Mullet会进行跨链桥交易/Swap交易",
+ *       "最低充值5 USD，低于5 USD不上账"
+ *     ]
+ *   }
+ * }
+ *
+ * 响应（未创建钱包）：
+ * {
+ *   "success": true,
+ *   "data": {
+ *     "chain": "TRON",
+ *     "address": null,
+ *     "walletCreated": false,
+ *     "message": "请先调用 /api/tron-wallet/create 创建该链钱包"
+ *   }
+ * }
+ */
+depositAddressRoutes.get('/address', async (c) => {
+  try {
+    // ── 认证 ──
+    const authHeader = c.req.header('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Missing or invalid authorization header' }, 401);
+    }
+    const accessToken = authHeader.substring(7);
+    const privy = getPrivyAuth(c.env);
+    await privy.verifyAuthToken(accessToken); // 校验 token 合法性
+
+    // ── 参数 ──
+    const chainId = c.req.query('chain')?.toUpperCase();
+    const tradeAccountId = c.req.query('tradeAccountId');
+
+    if (!chainId) {
+      return c.json({ error: 'Missing required query param: chain' }, 400);
+    }
+    if (!tradeAccountId) {
+      return c.json({ error: 'Missing required query param: tradeAccountId' }, 400);
+    }
+
+    // ── 查链配置 ──
+    const chainCfg = CHAIN_CONFIGS.find(c => c.chainId === chainId && c.enabled);
+    if (!chainCfg) {
+      return c.json({ error: `Unsupported or disabled chain: ${chainId}` }, 400);
+    }
+
+    // ── 从 KV 查询钱包地址 ──
+    const kvPrefix = chainCfg.kvPrefix;
+    const walletId = await c.env.KV?.get(`${kvPrefix}:wallet:trade-account:${tradeAccountId}`);
+
+    if (!walletId) {
+      const createEndpoint =
+        chainCfg.kvPrefix === 'solana'
+          ? '/api/solana-wallet/create'
+          : chainCfg.kvPrefix === 'tron'
+            ? '/api/tron-wallet/create'
+            : '/api/server-wallet/create';
+
+      return c.json({
+        success: true,
+        data: {
+          chain: chainCfg.chainId,
+          displayName: chainCfg.displayName,
+          address: null,
+          walletId: null,
+          walletCreated: false,
+          message: `请先调用 ${createEndpoint} 创建该链钱包`,
+        },
+      });
+    }
+
+    const address = await c.env.KV?.get(`${kvPrefix}:wallet:address:${walletId}`);
+
+    // ── 组装 tips ──
+    const tips: string[] = [];
+    if (chainCfg.requiresBridge) {
+      tips.push(
+        'Mullet只支持Solana链的USDC，转入非Solana链USDC资产Mullet会进行跨链桥交易/Swap交易'
+      );
+    }
+    tips.push(
+      `最低充值${chainCfg.minDeposit} USD，低于${chainCfg.minDeposit} USD不上账`
+    );
+    tips.push('充值请勿转入不支持的币种，不支持的币种充值到该地址一律销毁处理');
+    if (chainCfg.requiresBridge) {
+      tips.push('跨链桥服务由多个桥服务商提供，Mullet会采用最优报价交易');
+    }
+
+    return c.json({
+      success: true,
+      data: {
+        chain: chainCfg.chainId,
+        displayName: chainCfg.displayName,
+        shortName: chainCfg.shortName,
+        icon: chainCfg.icon,
+        address,
+        walletId,
+        walletCreated: true,
+        nativeToken: chainCfg.nativeToken,
+        supportedTokens: chainCfg.supportedTokens,
+        requiresBridge: chainCfg.requiresBridge,
+        minDeposit: chainCfg.minDeposit,
+        estimatedTime: chainCfg.estimatedTime,
+        tips,
+      },
+    });
+  } catch (error: any) {
+    console.error('[DepositAddress] address error:', error);
+    if (error.message?.includes('Invalid token') || error.message?.includes('jwt')) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
+    return c.json({ success: false, error: error.message }, 500);
+  }
+});
+
+export default depositAddressRoutes;
