@@ -32,6 +32,8 @@ interface ChainConfig {
   shortName: string;
   /** 图标 slug（前端自行匹配） */
   icon: string;
+  /** 链图标 URL */
+  iconUrl: string;
   /** 该链原生代币（用于显示 Gas 费） */
   nativeToken: string;
   /** 最低充值金额（USDC/USDT 以 USD 计）*/
@@ -50,9 +52,16 @@ interface TokenConfig {
   symbol: string;
   /** 合约地址（Solana 为 mint address） */
   contractAddress: string;
+  /** 链上原始精度（如 6 表示 1 USDC = 1_000_000） */
   decimals: number;
+  /** 前端展示保留小数位数（如 2 表示显示 $125.50） */
+  displayDecimals: number;
   /** 展示名称 */
   displayName: string;
+  /** 代币图标 URL */
+  iconUrl: string;
+  /** 该链上该代币的最低充值（USD，继承自链配置） */
+  minDeposit: string;
 }
 
 const CHAIN_CONFIGS: ChainConfig[] = [
@@ -62,6 +71,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
     displayName: 'Solana',
     shortName: 'Solana',
     icon: 'solana',
+    iconUrl: 'https://assets.coingecko.com/coins/images/4128/small/solana.png',
     nativeToken: 'SOL',
     minDeposit: '1',
     estimatedTime: '< 10s',
@@ -72,13 +82,19 @@ const CHAIN_CONFIGS: ChainConfig[] = [
         symbol: 'USDC',
         contractAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
         decimals: 6,
+        displayDecimals: 2,
         displayName: 'USD Coin',
+        iconUrl: 'https://assets.coingecko.com/coins/images/6319/small/usdc.png',
+        minDeposit: '1',
       },
       {
         symbol: 'USDT',
         contractAddress: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
         decimals: 6,
+        displayDecimals: 2,
         displayName: 'Tether USD',
+        iconUrl: 'https://assets.coingecko.com/coins/images/325/small/Tether.png',
+        minDeposit: '1',
       },
     ],
   },
@@ -88,6 +104,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
     displayName: 'Ethereum',
     shortName: 'ETH',
     icon: 'ethereum',
+    iconUrl: 'https://assets.coingecko.com/coins/images/279/small/ethereum.png',
     nativeToken: 'ETH',
     minDeposit: '10',
     estimatedTime: '3-10 分钟',
@@ -98,13 +115,19 @@ const CHAIN_CONFIGS: ChainConfig[] = [
         symbol: 'USDT',
         contractAddress: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
         decimals: 6,
+        displayDecimals: 2,
         displayName: 'Tether USD',
+        iconUrl: 'https://assets.coingecko.com/coins/images/325/small/Tether.png',
+        minDeposit: '10',
       },
       {
         symbol: 'USDC',
         contractAddress: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
         decimals: 6,
+        displayDecimals: 2,
         displayName: 'USD Coin',
+        iconUrl: 'https://assets.coingecko.com/coins/images/6319/small/usdc.png',
+        minDeposit: '10',
       },
     ],
   },
@@ -114,6 +137,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
     displayName: 'TRON',
     shortName: 'TRON',
     icon: 'tron',
+    iconUrl: 'https://assets.coingecko.com/coins/images/1094/small/tron-logo.png',
     nativeToken: 'TRX',
     minDeposit: '5',
     estimatedTime: '3-5 分钟',
@@ -124,13 +148,19 @@ const CHAIN_CONFIGS: ChainConfig[] = [
         symbol: 'USDT',
         contractAddress: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
         decimals: 6,
+        displayDecimals: 2,
         displayName: 'Tether USD',
+        iconUrl: 'https://assets.coingecko.com/coins/images/325/small/Tether.png',
+        minDeposit: '5',
       },
       {
         symbol: 'USDC',
         contractAddress: 'TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8',
         decimals: 6,
+        displayDecimals: 2,
         displayName: 'USD Coin',
+        iconUrl: 'https://assets.coingecko.com/coins/images/6319/small/usdc.png',
+        minDeposit: '5',
       },
     ],
   },
@@ -191,6 +221,7 @@ depositAddressRoutes.get('/supportedChains', async (c) => {
         displayName: chain.displayName,
         shortName: chain.shortName,
         icon: chain.icon,
+        iconUrl: chain.iconUrl,
         nativeToken: chain.nativeToken,
         minDeposit: chain.minDeposit,
         estimatedTime: chain.estimatedTime,
@@ -240,7 +271,15 @@ depositAddressRoutes.get('/supportedTokens', async (c) => {
     }
 
     // 全部链、去重、附上每个 token 支持的链列表
-    const tokenMap = new Map<string, { symbol: string; contractAddress: string; decimals: number; displayName: string; supportedChains: string[] }>();
+    const tokenMap = new Map<string, {
+      symbol: string;
+      contractAddress: string;
+      decimals: number;
+      displayDecimals: number;
+      displayName: string;
+      iconUrl: string;
+      supportedChains: string[];
+    }>();
 
     for (const chain of CHAIN_CONFIGS.filter(c => c.enabled)) {
       for (const token of chain.supportedTokens) {
@@ -250,7 +289,9 @@ depositAddressRoutes.get('/supportedTokens', async (c) => {
             // contractAddress / decimals 取 Solana 链（首选）或首次出现的链
             contractAddress: token.contractAddress,
             decimals: token.decimals,
+            displayDecimals: token.displayDecimals,
             displayName: token.displayName,
+            iconUrl: token.iconUrl,
             supportedChains: [],
           });
         }
