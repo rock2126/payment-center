@@ -395,10 +395,21 @@ depositAddressRoutes.get('/address', async (c) => {
     });
   } catch (error: any) {
     console.error('[DepositAddress] address error:', error);
-    if (error.message?.includes('Invalid token') || error.message?.includes('jwt')) {
+    // Privy token verification failures should always be 401
+    const msg: string = error.message || '';
+    if (
+      msg.includes('Invalid token') ||
+      msg.includes('invalid token') ||
+      msg.includes('jwt') ||
+      msg.includes('JWT') ||
+      msg.includes('expired') ||
+      msg.includes('Unauthorized') ||
+      msg.includes('token') ||
+      error.status === 401
+    ) {
       return c.json({ error: 'Invalid or expired token' }, 401);
     }
-    return c.json({ success: false, error: error.message }, 500);
+    return c.json({ success: false, error: msg }, 500);
   }
 });
 
