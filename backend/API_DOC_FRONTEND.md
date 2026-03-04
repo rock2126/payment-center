@@ -1952,7 +1952,7 @@ Authorization: Bearer <Privy Access Token>
         "displayDecimals": 2,
         "displayName": "Tether USD",
         "iconUrl": "https://assets.coingecko.com/coins/images/325/small/Tether.png",
-        "minDeposit": "5"
+        "minDeposit": "20"
       },
       {
         "symbol": "USDC",
@@ -1961,15 +1961,15 @@ Authorization: Bearer <Privy Access Token>
         "displayDecimals": 2,
         "displayName": "USD Coin",
         "iconUrl": "https://assets.coingecko.com/coins/images/6319/small/usdc.png",
-        "minDeposit": "5"
+        "minDeposit": "20"
       }
     ],
     "requiresBridge": true,
-    "minDeposit": "5",
+    "minDeposit": "20",
     "estimatedTime": "3-5 分钟",
     "tips": [
       "Mullet只支持Solana链的USDC，转入非Solana链USDC资产Mullet会进行跨链桥交易/Swap交易",
-      "最低充值5 USD，低于5 USD不上账",
+      "最低充值20 USD，低于20 USD不上账",
       "充值请勿转入不支持的币种，不支持的币种充值到该地址一律销毁处理",
       "跨链桥服务由多个桥服务商提供，Mullet会采用最优报价交易"
     ]
