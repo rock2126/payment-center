@@ -19,6 +19,7 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
+import { isPrivyAuthError } from '../utils/privy-error';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -164,15 +165,15 @@ app.post('/create', async (c) => {
 
   } catch (error: any) {
     console.error('[TRON Wallet] Failed to create wallet:', error);
-    
-    // Handle specific errors
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     if (error.message?.includes('already has') || error.message?.includes('already exists')) {
       return c.json({
         error: 'User already has a TRON wallet',
         message: 'Each user can only have one embedded wallet per chain type.',
       }, 400);
     }
-
     return c.json({
       error: 'Failed to create TRON wallet',
       message: error.message || 'Unknown error',
@@ -236,6 +237,9 @@ app.get('/', async (c) => {
 
   } catch (error: any) {
     console.error('[TRON Wallet] Failed to get wallet:', error);
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     return c.json({
       error: 'Failed to get TRON wallet',
       message: error.message || 'Unknown error',
@@ -285,6 +289,9 @@ app.get('/check', async (c) => {
 
   } catch (error: any) {
     console.error('[TRON Wallet] Failed to check wallet:', error);
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     return c.json({
       error: 'Failed to check TRON wallet',
       message: error.message || 'Unknown error',

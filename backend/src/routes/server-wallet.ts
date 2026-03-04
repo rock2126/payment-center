@@ -17,6 +17,7 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
+import { isPrivyAuthError } from '../utils/privy-error';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -182,11 +183,9 @@ app.post('/create', async (c) => {
 
   } catch (error: any) {
     console.error('[Server Wallet] Error creating wallet:', error);
-    
-    if (error.message?.includes('Invalid token') || error.message?.includes('jwt')) {
+    if (isPrivyAuthError(error)) {
       return c.json({ error: 'Invalid or expired token' }, 401);
     }
-    
     return c.json({ 
       error: 'Failed to create wallet', 
       details: error.message 
@@ -258,11 +257,9 @@ app.get('/check', async (c) => {
 
   } catch (error: any) {
     console.error('[Server Wallet] Error checking wallet:', error);
-    
-    if (error.message?.includes('Invalid token') || error.message?.includes('jwt')) {
+    if (isPrivyAuthError(error)) {
       return c.json({ error: 'Invalid or expired token' }, 401);
     }
-    
     return c.json({ 
       error: 'Failed to check wallet', 
       details: error.message 
@@ -332,11 +329,9 @@ app.get('/all', async (c) => {
 
   } catch (error: any) {
     console.error('[Server Wallet] Error fetching wallets:', error);
-    
-    if (error.message?.includes('Invalid token') || error.message?.includes('jwt')) {
+    if (isPrivyAuthError(error)) {
       return c.json({ error: 'Invalid or expired token' }, 401);
     }
-    
     return c.json({ 
       error: 'Failed to fetch wallets', 
       details: error.message 

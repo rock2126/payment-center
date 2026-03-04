@@ -19,6 +19,7 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
+import { isPrivyAuthError } from '../utils/privy-error';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -189,15 +190,15 @@ app.post('/create', async (c) => {
 
   } catch (error: any) {
     console.error('[Solana Wallet] Failed to create wallet:', error);
-    
-    // Handle specific errors
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     if (error.message?.includes('already has') || error.message?.includes('already exists')) {
       return c.json({
         error: 'User already has a Solana wallet',
         message: 'Each user can only have one embedded wallet per chain type.',
       }, 400);
     }
-
     return c.json({
       error: 'Failed to create Solana wallet',
       message: error.message || 'Unknown error',
@@ -255,6 +256,9 @@ app.get('/', async (c) => {
 
   } catch (error: any) {
     console.error('[Solana Wallet] Failed to get wallet:', error);
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     return c.json({
       error: 'Failed to get Solana wallet',
       message: error.message || 'Unknown error',
@@ -305,6 +309,9 @@ app.get('/check', async (c) => {
 
   } catch (error: any) {
     console.error('[Solana Wallet] Failed to check wallet:', error);
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     return c.json({
       error: 'Failed to check Solana wallet',
       message: error.message || 'Unknown error',
@@ -381,6 +388,9 @@ app.post('/add-session-signer', async (c) => {
 
   } catch (error: any) {
     console.error('[Solana Wallet] Failed to add session signer:', error);
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     return c.json({
       error: 'Failed to add session signer',
       message: error.message || 'Unknown error',
@@ -447,6 +457,9 @@ app.post('/send-transaction', async (c) => {
 
   } catch (error: any) {
     console.error('[Solana Wallet] Failed to send transaction:', error);
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     return c.json({
       error: 'Failed to send transaction',
       message: error.message || 'Unknown error',
@@ -572,6 +585,9 @@ app.post('/deposit', async (c) => {
 
   } catch (error: any) {
     console.error('[Deposit] Failed:', error);
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     return c.json({
       error: 'Failed to process deposit',
       message: error.message || 'Unknown error',
@@ -711,6 +727,9 @@ app.post('/withdraw', async (c) => {
 
   } catch (error: any) {
     console.error('[Withdraw] Failed:', error);
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     return c.json({
       error: 'Failed to process withdrawal',
       message: error.message || 'Unknown error',
@@ -829,6 +848,9 @@ app.get('/balance', async (c) => {
 
   } catch (error: any) {
     console.error('[Balance] Failed:', error);
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     return c.json({
       error: 'Failed to get balance',
       message: error.message || 'Unknown error',
@@ -1085,6 +1107,9 @@ app.post('/transfer', async (c) => {
 
   } catch (error: any) {
     console.error('[Solana Transfer] ❌ Error:', error);
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     return c.json({
       success: false,
       error: 'Transfer failed',
@@ -1240,6 +1265,9 @@ app.post('/memo', async (c) => {
 
   } catch (error: any) {
     console.error('[Solana Memo] ❌ Error:', error);
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     return c.json({
       success: false,
       error: 'Memo transaction failed',
