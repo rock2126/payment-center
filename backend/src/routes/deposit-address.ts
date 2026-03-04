@@ -13,6 +13,7 @@
 import { Hono } from 'hono';
 import { isPrivyAuthError } from '../utils/privy-error';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
+import { PrivyClient as PrivyNodeClient } from '@privy-io/node';
 import type { Env } from '../index';
 
 const depositAddressRoutes = new Hono<{ Bindings: Env }>();
@@ -167,13 +168,20 @@ const CHAIN_CONFIGS: ChainConfig[] = [
 ];
 
 // ================================================================
-// Privy helper
+// Privy helpers
 // ================================================================
 function getPrivyAuth(env: Env) {
   return new PrivyServerAuthClient(
     env.PRIVY_APP_ID || '',
     env.PRIVY_APP_SECRET || ''
   );
+}
+
+function getPrivyNode(env: Env) {
+  return new PrivyNodeClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
 }
 
 // ================================================================
@@ -356,7 +364,7 @@ depositAddressRoutes.get('/address', async (c) => {
     }
     const accessToken = authHeader.substring(7);
     const privy = getPrivyAuth(c.env);
-    await privy.verifyAuthToken(accessToken); // 校验 token 合法性
+    await privy.verifyAuthToken(accessToken);
 
     // ── 参数 ──
     const chainId = c.req.query('chain')?.toUpperCase();
@@ -375,43 +383,86 @@ depositAddressRoutes.get('/address', async (c) => {
       return c.json({ error: `Unsupported or disabled chain: ${chainId}` }, 400);
     }
 
-    // ── 从 KV 查询钱包地址 ──
     const kvPrefix = chainCfg.kvPrefix;
-    const walletId = await c.env.KV?.get(`${kvPrefix}:wallet:trade-account:${tradeAccountId}`);
 
+    // ── Step 1: 从 KV 查现有钱包 ──
+    let walletId = await c.env.KV?.get(`${kvPrefix}:wallet:trade-account:${tradeAccountId}`);
+    let justCreated = false;
+
+    // ── Step 2: 不存在则自动创建 ──
     if (!walletId) {
-      const createEndpoint =
-        chainCfg.kvPrefix === 'solana'
-          ? '/api/solana-wallet/create'
-          : chainCfg.kvPrefix === 'tron'
-            ? '/api/tron-wallet/create'
-            : '/api/server-wallet/create';
+      console.log(`[DepositAddress] No wallet found for chain=${chainId} tradeAccountId=${tradeAccountId}, creating...`);
 
-      return c.json({
-        success: true,
-        data: {
-          chain: chainCfg.chainId,
-          displayName: chainCfg.displayName,
-          address: null,
-          walletId: null,
-          walletCreated: false,
-          message: `请先调用 ${createEndpoint} 创建该链钱包`,
-        },
+      const authKeyId = c.env.SESSION_SIGNER_ID;
+      if (!authKeyId) {
+        throw new Error('SESSION_SIGNER_ID not configured - cannot create server-owned wallet');
+      }
+
+      const privyNode = getPrivyNode(c.env);
+
+      // 根据链类型选择 Privy chain_type
+      let privyChainType: string;
+      if (kvPrefix === 'solana') {
+        privyChainType = 'solana';
+      } else if (kvPrefix === 'tron') {
+        privyChainType = 'tron';
+      } else {
+        // evm
+        privyChainType = 'ethereum';
+      }
+
+      const wallet = await privyNode.wallets().create({
+        chain_type: privyChainType as any,
+        owner_id: authKeyId,
       });
+
+      console.log(`[DepositAddress] Created ${chainId} wallet: ${wallet.address} (id=${wallet.id})`);
+
+      // 写 KV（与各独立 create 端点一致）
+      await c.env.KV?.put(`${kvPrefix}:wallet:trade-account:${tradeAccountId}`, wallet.id);
+      await c.env.KV?.put(`${kvPrefix}:wallet:address:${wallet.id}`, wallet.address);
+      await c.env.KV?.put(`${kvPrefix}:wallet:owner:${wallet.id}`, tradeAccountId);
+      await c.env.KV?.put(`${kvPrefix}:wallet:by-address:${wallet.address}`, tradeAccountId);
+
+      // SOL 额外写 D1 userDepositAddresses（供 Java 轮询使用）
+      if (kvPrefix === 'solana') {
+        const d1 = c.env.D1_COBO_DATABASE;
+        if (d1) {
+          try {
+            const { drizzle } = await import('drizzle-orm/d1');
+            const coboSchema = await import('../database/privy-schema');
+            const db = drizzle(d1, { schema: coboSchema });
+            const now = new Date();
+            await db.insert(coboSchema.userDepositAddresses).values({
+              userId: String(tradeAccountId),
+              chainId: 'SOL',
+              address: wallet.address,
+              walletId: wallet.id,
+              addressIndex: 0,
+              status: 'active',
+              createdAt: now,
+              updatedAt: now,
+            });
+            console.log('[DepositAddress] ✅ SOL address saved to D1 userDepositAddresses');
+          } catch (dbError: any) {
+            console.error('[DepositAddress] ⚠️ Failed to save SOL to D1:', dbError.message);
+          }
+        }
+      }
+
+      walletId = wallet.id;
+      justCreated = true;
     }
 
+    // ── Step 3: 读地址 ──
     const address = await c.env.KV?.get(`${kvPrefix}:wallet:address:${walletId}`);
 
     // ── 组装 tips ──
     const tips: string[] = [];
     if (chainCfg.requiresBridge) {
-      tips.push(
-        'Mullet只支持Solana链的USDC，转入非Solana链USDC资产Mullet会进行跨链桥交易/Swap交易'
-      );
+      tips.push('Mullet只支持Solana链的USDC，转入非Solana链USDC资产Mullet会进行跨链桥交易/Swap交易');
     }
-    tips.push(
-      `最低充值${chainCfg.minDeposit} USD，低于${chainCfg.minDeposit} USD不上账`
-    );
+    tips.push(`最低充值${chainCfg.minDeposit} USD，低于${chainCfg.minDeposit} USD不上账`);
     tips.push('充值请勿转入不支持的币种，不支持的币种充值到该地址一律销毁处理');
     if (chainCfg.requiresBridge) {
       tips.push('跨链桥服务由多个桥服务商提供，Mullet会采用最优报价交易');
@@ -424,9 +475,11 @@ depositAddressRoutes.get('/address', async (c) => {
         displayName: chainCfg.displayName,
         shortName: chainCfg.shortName,
         icon: chainCfg.icon,
+        iconUrl: chainCfg.iconUrl,
         address,
         walletId,
         walletCreated: true,
+        justCreated,
         nativeToken: chainCfg.nativeToken,
         supportedTokens: chainCfg.supportedTokens,
         requiresBridge: chainCfg.requiresBridge,
