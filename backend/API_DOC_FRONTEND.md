@@ -1957,10 +1957,6 @@ Authorization: Bearer <Privy Access Token>
 Authorization: Bearer <Privy Access Token>
 ```
 
-```
-Authorization: Bearer <Privy Access Token>
-```
-
 ---
 
 ### POST /api/solana-wallet/create
