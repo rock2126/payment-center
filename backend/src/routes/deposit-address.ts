@@ -6,7 +6,7 @@
  *   GET /api/deposit/supportedTokens   — 指定链上支持的币种列表
  *   GET /api/deposit/address           — 获取用户在指定链上的存款地址（需 Bearer token）
  *
- * 支持的链：Solana · Ethereum · TRON · Arbitrum · BSC · Base
+ * 支持的链：Solana · Ethereum · TRON
  * 支持的币种：USDC · USDT
  */
 
@@ -214,14 +214,14 @@ depositAddressRoutes.get('/supportedChains', async (c) => {
  * 返回指定链上支持的币种列表（无需认证）。
  *
  * 查询参数：
- *   chain — 链 chainId（SOL / ETH / TRON / ARB / BSC / BASE），不传则返回全部链的所有币种（去重）
+ *   chain — 链 chainId（SOL / ETH / TRON），不传则返回全部链的所有币种（去重）
  *
  * 响应结构：
  * {
  *   "success": true,
  *   "data": [
  *     { "symbol": "USDC", "contractAddress": "...", "decimals": 6, "displayName": "USD Coin",
- *       "supportedChains": ["SOL", "ETH", "TRON", "ARB", "BSC", "BASE"] }
+ *       "supportedChains": ["SOL", "ETH", "TRON"] }
  *   ]
  * }
  */
@@ -272,7 +272,7 @@ depositAddressRoutes.get('/supportedTokens', async (c) => {
  * 获取用户在指定链上的存款地址（需要 Bearer token 认证）。
  *
  * 查询参数：
- *   chain          — 链 chainId（SOL / ETH / TRON / ARB / BSC / BASE）  必填
+ *   chain          — 链 chainId（SOL / ETH / TRON）  必填
  *   tradeAccountId — 交易账户 ID  必填
  *
  * 响应（已有钱包）：
