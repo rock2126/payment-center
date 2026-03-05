@@ -1,0 +1,211 @@
+/**
+ * 出金链 & 币种配置 API
+ *
+ * 与入金配置（deposit-address.ts）完全独立，允许出入金分别控制支持的链和币种
+ *
+ *   GET /api/withdraw/supportedChains   — 支持的出金链列表（含展示配置）
+ *   GET /api/withdraw/supportedTokens   — 支持的出金币种列表
+ *
+ * 支持出金链：Solana
+ * 支持出金币种：USDC · USDT
+ */
+
+import { Hono } from 'hono';
+import type { Env } from '../index';
+
+const withdrawConfigRoutes = new Hono<{ Bindings: Env }>();
+
+// ================================================================
+// 出金链配置（独立于入金配置）
+// ================================================================
+
+interface WithdrawalTokenConfig {
+  symbol: string;
+  contractAddress: string;
+  decimals: number;
+  displayDecimals: number;
+  displayName: string;
+  iconUrl: string;
+  /** 最低出金金额（USD） */
+  minWithdraw: string;
+  /** 是否启用 */
+  enabled: boolean;
+}
+
+interface WithdrawalChainConfig {
+  /** 链 ID（与出金接口参数一致） */
+  chainId: string;
+  /** 前端展示名称 */
+  displayName: string;
+  /** 前端展示简称 */
+  shortName: string;
+  /** 图标 slug */
+  icon: string;
+  /** 链图标 URL */
+  iconUrl: string;
+  /** 地址校验正则（字符串形式，前端可用 new RegExp() 构造） */
+  addressRegex: string;
+  /** 地址输入提示 */
+  addressPlaceholder: string;
+  /** 是否需要跨链桥（否则直接 Solana 链上转账） */
+  requiresBridge: boolean;
+  /** 预计到账时间描述 */
+  estimatedTime: string;
+  /** 支持的出金币种 */
+  supportedTokens: WithdrawalTokenConfig[];
+  /** 是否启用 */
+  enabled: boolean;
+}
+
+const WITHDRAWAL_CHAIN_CONFIGS: WithdrawalChainConfig[] = [
+  {
+    chainId: 'Solana',
+    displayName: 'Solana',
+    shortName: 'SOL',
+    icon: 'solana',
+    iconUrl: 'https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png',
+    addressRegex: '^[1-9A-HJ-NP-Za-km-z]{32,44}$',
+    addressPlaceholder: '请输入 Solana 地址',
+    requiresBridge: false,
+    estimatedTime: '< 10s',
+    enabled: true,
+    supportedTokens: [
+      {
+        symbol: 'USDC',
+        contractAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        decimals: 6,
+        displayDecimals: 2,
+        displayName: 'USD Coin',
+        iconUrl: 'https://assets.coingecko.com/coins/images/6319/standard/usdc.png',
+        minWithdraw: '200',
+        enabled: true,
+      },
+      {
+        symbol: 'USDT',
+        contractAddress: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+        decimals: 6,
+        displayDecimals: 2,
+        displayName: 'Tether USD',
+        iconUrl: 'https://assets.coingecko.com/coins/images/325/standard/Tether.png',
+        minWithdraw: '200',
+        enabled: true,
+      },
+    ],
+  },
+];
+
+// ================================================================
+// GET /api/withdraw/supportedChains
+// ================================================================
+/**
+ * 返回所有启用的出金链配置（无需认证）
+ *
+ * 查询参数（可选）：
+ *   token — 按币种过滤（USDC / USDT），不传则返回所有链
+ *
+ * 响应结构：
+ * {
+ *   "success": true,
+ *   "data": [
+ *     {
+ *       "chainId": "Solana",
+ *       "displayName": "Solana",
+ *       "iconUrl": "...",
+ *       "minWithdraw": "200",      // 该链最低出金（取第一个 token 的 minWithdraw）
+ *       "requiresBridge": false,
+ *       "estimatedTime": "< 10s",
+ *       "supportedTokens": [ { symbol, iconUrl, minWithdraw, ... } ]
+ *     },
+ *     ...
+ *   ]
+ * }
+ */
+withdrawConfigRoutes.get('/supportedChains', (c) => {
+  const tokenFilter = c.req.query('token')?.toUpperCase();
+
+  let chains = WITHDRAWAL_CHAIN_CONFIGS.filter((ch) => ch.enabled);
+
+  if (tokenFilter) {
+    chains = chains
+      .map((ch) => ({
+        ...ch,
+        supportedTokens: ch.supportedTokens.filter(
+          (t) => t.enabled && t.symbol === tokenFilter
+        ),
+      }))
+      .filter((ch) => ch.supportedTokens.length > 0);
+  } else {
+    chains = chains.map((ch) => ({
+      ...ch,
+      supportedTokens: ch.supportedTokens.filter((t) => t.enabled),
+    }));
+  }
+
+  const data = chains.map((ch) => ({
+    chainId: ch.chainId,
+    displayName: ch.displayName,
+    shortName: ch.shortName,
+    icon: ch.icon,
+    iconUrl: ch.iconUrl,
+    addressRegex: ch.addressRegex,
+    addressPlaceholder: ch.addressPlaceholder,
+    requiresBridge: ch.requiresBridge,
+    estimatedTime: ch.estimatedTime,
+    minWithdraw: ch.supportedTokens[0]?.minWithdraw ?? '200',
+    supportedTokens: ch.supportedTokens.map(({ enabled: _e, ...t }) => t),
+  }));
+
+  return c.json({ success: true, data });
+});
+
+// ================================================================
+// GET /api/withdraw/supportedTokens
+// ================================================================
+/**
+ * 返回出金支持的币种（无需认证）
+ *
+ * 查询参数（可选）：
+ *   chain — 按链过滤（Solana / Arbitrum / Ethereum / Tron / Base / Polygon）
+ *
+ * - 不传 chain：返回全局去重 token 列表，含 supportedChains[]
+ * - 传 chain：返回该链支持的 token 列表，含 minWithdraw
+ */
+withdrawConfigRoutes.get('/supportedTokens', (c) => {
+  const chainFilter = c.req.query('chain');
+
+  if (chainFilter) {
+    const chain = WITHDRAWAL_CHAIN_CONFIGS.find(
+      (ch) => ch.enabled && ch.chainId.toLowerCase() === chainFilter.toLowerCase()
+    );
+    if (!chain) {
+      return c.json({ success: true, data: [] });
+    }
+    const data = chain.supportedTokens
+      .filter((t) => t.enabled)
+      .map(({ enabled: _e, ...t }) => t);
+    return c.json({ success: true, data });
+  }
+
+  // 全局去重：同一个 symbol 合并 supportedChains
+  const tokenMap = new Map<string, { symbol: string; displayName: string; iconUrl: string; supportedChains: string[]; minWithdraw: string }>();
+
+  for (const chain of WITHDRAWAL_CHAIN_CONFIGS.filter((c) => c.enabled)) {
+    for (const token of chain.supportedTokens.filter((t) => t.enabled)) {
+      if (!tokenMap.has(token.symbol)) {
+        tokenMap.set(token.symbol, {
+          symbol: token.symbol,
+          displayName: token.displayName,
+          iconUrl: token.iconUrl,
+          supportedChains: [chain.chainId],
+          minWithdraw: token.minWithdraw,
+        });
+      } else {
+        tokenMap.get(token.symbol)!.supportedChains.push(chain.chainId);
+      }
+    }
+  }
+
+  return c.json({ success: true, data: Array.from(tokenMap.values()) });
+});
+
+export default withdrawConfigRoutes;
