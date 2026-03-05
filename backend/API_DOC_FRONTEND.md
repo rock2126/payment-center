@@ -1,10 +1,10 @@
 # Mullet Finance 后端 API 接口文档
 
-> **测试时间**: 2026-03-03（最新更新）
+> **测试时间**: 2026-03-05（最新更新）
 > **运行时**: Cloudflare Workers · Hono · Drizzle ORM · TypeScript
 > **数据库**: Cloudflare D1 `d1-cobo-database`（id: `92a1d8b6-70d2-4a1b-a0fb-c130295c7498`）
 > **Base URL**: `https://api.mulletfinance.xyz`
-> **文档版本**: v5.1（新增 channelConfig 4-tab / channelTokenConfig / assets监控 / 对账批次 / 用户资产-交易明细）
+> **文档版本**: v5.2（新增出金链/币种配置 API；入金 iconUrl 升级为 CoinGecko `/standard/`）
 
 ---
 
@@ -31,6 +31,7 @@
 5. [资产管理 API](#五资产管理-api)
 6. [存款监控 API](#六存款监控-api)
 6.5. [存款地址 & 支持链/币种配置 API（扫码转入）](#六五存款地址--支持链币种配置-api扫码转入)
+6.7. [出金链/币种配置 API](#六七出金链币种配置-api)
 7. [Privy Solana 钱包 API](#七privy-solana-钱包-api)
 8. [Solana 跨链桥 API](#八solana-跨链桥-api)
 9. [TRON 钱包 API](#九tron-钱包-api)
@@ -1800,7 +1801,7 @@ verify-routes /check-token → 无效 → 401
       "displayName": "Solana",
       "shortName": "Solana",
       "icon": "solana",
-      "iconUrl": "https://assets.coingecko.com/coins/images/4128/small/solana.png",
+      "iconUrl": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png",
       "nativeToken": "SOL",
       "minDeposit": "10",
       "estimatedTime": "< 10s",
@@ -1812,7 +1813,7 @@ verify-routes /check-token → 无效 → 401
           "decimals": 6,
           "displayDecimals": 2,
           "displayName": "USD Coin",
-          "iconUrl": "https://assets.coingecko.com/coins/images/6319/small/usdc.png",
+          "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
           "minDeposit": "10"
         },
         {
@@ -1821,7 +1822,7 @@ verify-routes /check-token → 无效 → 401
           "decimals": 6,
           "displayDecimals": 2,
           "displayName": "Tether USD",
-          "iconUrl": "https://assets.coingecko.com/coins/images/325/small/Tether.png",
+          "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png",
           "minDeposit": "10"
         }
       ]
@@ -1831,14 +1832,14 @@ verify-routes /check-token → 无效 → 401
       "displayName": "Ethereum",
       "shortName": "ETH",
       "icon": "ethereum",
-      "iconUrl": "https://assets.coingecko.com/coins/images/279/small/ethereum.png",
+      "iconUrl": "https://assets.coingecko.com/coins/images/279/standard/ethereum.png",
       "nativeToken": "ETH",
       "minDeposit": "10",
       "estimatedTime": "3-10 分钟",
       "requiresBridge": true,
       "supportedTokens": [
-        { "symbol": "USDT", "iconUrl": "https://assets.coingecko.com/coins/images/325/small/Tether.png", "decimals": 6, "displayDecimals": 2, "minDeposit": "10", "contractAddress": "0xdAC17F958D2ee523a2206206994597C13D831ec7", "displayName": "Tether USD" },
-        { "symbol": "USDC", "iconUrl": "https://assets.coingecko.com/coins/images/6319/small/usdc.png", "decimals": 6, "displayDecimals": 2, "minDeposit": "10", "contractAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "displayName": "USD Coin" }
+        { "symbol": "USDT", "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png", "decimals": 6, "displayDecimals": 2, "minDeposit": "10", "contractAddress": "0xdAC17F958D2ee523a2206206994597C13D831ec7", "displayName": "Tether USD" },
+        { "symbol": "USDC", "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", "decimals": 6, "displayDecimals": 2, "minDeposit": "10", "contractAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "displayName": "USD Coin" }
       ]
     },
     {
@@ -1846,14 +1847,14 @@ verify-routes /check-token → 无效 → 401
       "displayName": "TRON",
       "shortName": "TRON",
       "icon": "tron",
-      "iconUrl": "https://assets.coingecko.com/coins/images/1094/small/tron-logo.png",
+      "iconUrl": "https://assets.coingecko.com/coins/images/1094/standard/tron-logo.png",
       "nativeToken": "TRX",
       "minDeposit": "20",
       "estimatedTime": "3-5 分钟",
       "requiresBridge": true,
       "supportedTokens": [
-        { "symbol": "USDT", "iconUrl": "https://assets.coingecko.com/coins/images/325/small/Tether.png", "decimals": 6, "displayDecimals": 2, "minDeposit": "20", "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "displayName": "Tether USD" },
-        { "symbol": "USDC", "iconUrl": "https://assets.coingecko.com/coins/images/6319/small/usdc.png", "decimals": 6, "displayDecimals": 2, "minDeposit": "20", "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "displayName": "USD Coin" }
+        { "symbol": "USDT", "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png", "decimals": 6, "displayDecimals": 2, "minDeposit": "20", "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "displayName": "Tether USD" },
+        { "symbol": "USDC", "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", "decimals": 6, "displayDecimals": 2, "minDeposit": "20", "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "displayName": "USD Coin" }
       ]
     }
   ]
@@ -1883,7 +1884,7 @@ verify-routes /check-token → 无效 → 401
       "decimals": 6,
       "displayDecimals": 2,
       "displayName": "USD Coin",
-      "iconUrl": "https://assets.coingecko.com/coins/images/6319/small/usdc.png",
+      "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
       "supportedChains": ["SOL", "ETH", "TRON"]
     },
     {
@@ -1892,7 +1893,7 @@ verify-routes /check-token → 无效 → 401
       "decimals": 6,
       "displayDecimals": 2,
       "displayName": "Tether USD",
-      "iconUrl": "https://assets.coingecko.com/coins/images/325/small/Tether.png",
+      "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png",
       "supportedChains": ["SOL", "ETH", "TRON"]
     }
   ]
@@ -1904,8 +1905,8 @@ verify-routes /check-token → 无效 → 401
 {
   "success": true,
   "data": [
-    { "symbol": "USDT", "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "decimals": 6, "displayDecimals": 2, "displayName": "Tether USD", "iconUrl": "https://assets.coingecko.com/coins/images/325/small/Tether.png", "minDeposit": "20" },
-    { "symbol": "USDC", "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "decimals": 6, "displayDecimals": 2, "displayName": "USD Coin", "iconUrl": "https://assets.coingecko.com/coins/images/6319/small/usdc.png", "minDeposit": "20" }
+    { "symbol": "USDT", "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "decimals": 6, "displayDecimals": 2, "displayName": "Tether USD", "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png", "minDeposit": "20" },
+    { "symbol": "USDC", "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "decimals": 6, "displayDecimals": 2, "displayName": "USD Coin", "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", "minDeposit": "20" }
   ]
 }
 ```
@@ -1938,7 +1939,7 @@ Authorization: Bearer <Privy Access Token>
     "displayName": "TRON",
     "shortName": "TRON",
     "icon": "tron",
-    "iconUrl": "https://assets.coingecko.com/coins/images/1094/small/tron-logo.png",
+    "iconUrl": "https://assets.coingecko.com/coins/images/1094/standard/tron-logo.png",
     "address": "TYxxx...",
     "walletId": "privy-wallet-xxx",
     "walletCreated": true,
@@ -1951,7 +1952,7 @@ Authorization: Bearer <Privy Access Token>
         "decimals": 6,
         "displayDecimals": 2,
         "displayName": "Tether USD",
-        "iconUrl": "https://assets.coingecko.com/coins/images/325/small/Tether.png",
+        "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png",
         "minDeposit": "20"
       },
       {
@@ -1960,7 +1961,7 @@ Authorization: Bearer <Privy Access Token>
         "decimals": 6,
         "displayDecimals": 2,
         "displayName": "USD Coin",
-        "iconUrl": "https://assets.coingecko.com/coins/images/6319/small/usdc.png",
+        "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
         "minDeposit": "20"
       }
     ],
@@ -1989,6 +1990,146 @@ Authorization: Bearer <Privy Access Token>
 | `ETH` | `ethereum` | `evm:wallet:trade-account:{tradeAccountId}` |
 
 > ✅ ETH 使用 EVM 服务端钱包，同一地址可用于所有 EVM 兼容链。
+
+---
+
+## 六.七、出金链/币种配置 API
+
+前缀：`/api/withdraw`，**无需认证**。
+
+> 与入金配置完全独立，允许分别控制哪些链、哪些币种可以出金。  
+> 当前支持的出金链：**Solana**  
+> 当前支持的出金币种：**USDC · USDT**（最低出金：200 USD）
+
+---
+
+### GET /api/withdraw/supportedChains
+
+返回所有启用的出金链配置，用于「选择出金网络」下拉列表。**无需认证。**
+
+**查询参数（可选）**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| token | string | 按币种过滤（`USDC` / `USDT`），不传则返回所有链 |
+
+**响应字段说明**：
+
+| 字段 | 说明 |
+|------|------|
+| `chainId` | 链 ID（`Solana`） |
+| `iconUrl` | 链图标 URL |
+| `addressRegex` | 地址格式校验正则（字符串，前端用 `new RegExp(value)` 构造） |
+| `addressPlaceholder` | 地址输入框 placeholder |
+| `requiresBridge` | 是否需要跨链桥（Solana 直转为 `false`） |
+| `estimatedTime` | 预计到账时间描述 |
+| `minWithdraw` | 该链最低出金（取第一个币种的 minWithdraw） |
+| `supportedTokens[].minWithdraw` | 该币种在该链的最低出金 |
+
+**响应示例**：
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "chainId": "Solana",
+      "displayName": "Solana",
+      "shortName": "SOL",
+      "icon": "solana",
+      "iconUrl": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png",
+      "addressRegex": "^[1-9A-HJ-NP-Za-km-z]{32,44}$",
+      "addressPlaceholder": "请输入 Solana 地址",
+      "requiresBridge": false,
+      "estimatedTime": "< 10s",
+      "minWithdraw": "200",
+      "supportedTokens": [
+        {
+          "symbol": "USDC",
+          "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "decimals": 6,
+          "displayDecimals": 2,
+          "displayName": "USD Coin",
+          "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
+          "minWithdraw": "200"
+        },
+        {
+          "symbol": "USDT",
+          "contractAddress": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+          "decimals": 6,
+          "displayDecimals": 2,
+          "displayName": "Tether USD",
+          "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png",
+          "minWithdraw": "200"
+        }
+      ]
+    }
+  ]
+}
+```
+
+---
+
+### GET /api/withdraw/supportedTokens
+
+返回出金支持的币种列表。**无需认证。**
+
+**查询参数（可选）**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| chain | string | 按链筛选（`Solana`），不传则返回全局去重 token 列表并附上各币种支持的链 |
+
+**不传 chain（全部币种 + 各自支持链）响应示例**：
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "symbol": "USDC",
+      "displayName": "USD Coin",
+      "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
+      "supportedChains": ["Solana"],
+      "minWithdraw": "200"
+    },
+    {
+      "symbol": "USDT",
+      "displayName": "Tether USD",
+      "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png",
+      "supportedChains": ["Solana"],
+      "minWithdraw": "200"
+    }
+  ]
+}
+```
+
+**传 chain=Solana（该链支持的币种）响应示例**：
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "symbol": "USDC",
+      "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      "decimals": 6,
+      "displayDecimals": 2,
+      "displayName": "USD Coin",
+      "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
+      "minWithdraw": "200"
+    },
+    {
+      "symbol": "USDT",
+      "contractAddress": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+      "decimals": 6,
+      "displayDecimals": 2,
+      "displayName": "Tether USD",
+      "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png",
+      "minWithdraw": "200"
+    }
+  ]
+}
+```
+
+> **前端调用时机**：在出金弹窗初始化时调用 `GET /api/withdraw/supportedChains` 获取链列表及各链支持的出金币种和最低出金限额。当前前端使用本地静态配置（`WITHDRAWAL_CHAINS`），`depositService.getWithdrawalChains()` 函数已备用。
 
 ---
 
