@@ -42,6 +42,7 @@ import withdrawConfigRoutes from './routes/withdraw-config';
 import * as coboDatabaseSchema from './database/privy-schema';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import kmsRoutes from './routes/kms-routes';
+import { responseWrapper } from './utils/response';
 
 export interface Env {
 	D1_DATABASE?: D1Database;
@@ -133,6 +134,8 @@ app.use('*', cors({
 	allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
 	allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
 }));
+// 统一响应格式包装：所有 JSON 响应自动转为 { success, code, msg, data }
+app.use('*', responseWrapper);
 
 // Root endpoint
 app.get('/', (c) => {
@@ -259,9 +262,9 @@ app.route('/v1/api/indexer', createIndexerRoutes());
 // 404 handler
 app.notFound((c) => {
 	return c.json({ 
-		error: 'Not Found',
-		message: `Route ${c.req.method} ${c.req.path} not found`,
-		timestamp: new Date().toISOString()
+		success: false,
+		code: 404,
+		msg: `Route ${c.req.method} ${c.req.path} not found`,
 	}, 404);
 });
 
@@ -269,9 +272,9 @@ app.notFound((c) => {
 app.onError((err, c) => {
 	console.error('Unhandled error:', err);
 	return c.json({
-		error: 'Internal Server Error',
-		message: err.message,
-		timestamp: new Date().toISOString()
+		success: false,
+		code: 500,
+		msg: err.message || 'Internal Server Error',
 	}, 500);
 });
 
