@@ -2261,12 +2261,49 @@ Authorization: Bearer <Privy Access Token>
 
 在 Solana 链上直接转账 USDC/USDT 到外部地址。
 
+> ⚠️ **安全要求**：`verifyToken` 和 `walletSignature` 必须提供**其中之一**，两者均缺失时返回 401。
+
 **请求体**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| tradeAccountId | string | ✅ | 交易账户 ID |
+| toAddress | string | ✅ | 目标 Solana 地址 |
+| token | string | ✅ | Token 符号：`USDC` / `USDT` |
+| amount | string | ✅ | 转账数量（最小单位，USDC 6 位精度：`10000000` = $10） |
+| verifyToken | string | ⚠️ 二选一 | OTP 安全令牌（由 `POST /api/verify/confirm-otp` 返回） |
+| walletSignature | string | ⚠️ 二选一 | 钱包签名（前端用 `wallet-sign` 流程生成，由 `POST /api/verify/wallet-sign` 返回 verifyToken，或直接传链上签名字符串） |
+
 ```json
-{ "tradeAccountId": "ACC-xxx", "toAddress": "3NZAY8L...", "token": "USDC", "amount": "10000000" }
+{
+  "tradeAccountId": "ACC-xxx",
+  "toAddress": "3NZAY8L...",
+  "token": "USDC",
+  "amount": "10000000",
+  "verifyToken": "a3f9bc...（OTP 令牌，二选一）"
+}
+```
+
+```json
+{
+  "tradeAccountId": "ACC-xxx",
+  "toAddress": "3NZAY8L...",
+  "token": "USDC",
+  "amount": "10000000",
+  "walletSignature": "5J3mBg...（钱包签名，二选一）"
+}
 ```
 
 **成功响应**：`{ "success": true, "txHash": "4fbV68hg...", "amount": "10000000", "token": "USDC" }`
+
+**错误响应**：
+
+| HTTP | 说明 |
+|------|------|
+| 400 | 缺少必要参数（tradeAccountId / toAddress / token / amount） |
+| 401 | `verifyToken` 和 `walletSignature` 均未提供 / `verifyToken` 无效或已过期 / `walletSignature` 格式无效 |
+| 404 | 该账户的 Server Wallet 不存在 |
+| 500 | Privy 签名或链上广播失败 |
 
 **前端实现** ✅ `WithdrawModal.tsx`（目标链 = Solana 时调用）
 
@@ -2620,11 +2657,141 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 
 ### POST /api/swap/deposit
 
-将其他 Solana Token 换成 USDC 入金。
+将其他 Solana Token（SOL / USDT / JUP 等）通过 Jupiter Swap 换成 USDC 入金。**需要在请求体中传 `walletId`（Privy 服务端钱包 ID）**，后端自动签名并广播交易，前端无需持有私钥。
+
+**请求体**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| userId | string | ✅ | 用户 ID |
+| walletId | string | ✅ | Privy 钱包 ID（从 `POST /api/solana-wallet/create` 获得） |
+| walletAddress | string | ✅ | Solana 钱包地址（公钥） |
+| fromToken | string | ✅ | 来源 Token 符号（不能是 `USDC`，如 `SOL`、`USDT`、`JUP`） |
+| fromAmount | string | ✅ | 来源数量（最小单位，SOL 9 位精度：`1000000000` = 1 SOL） |
+| depositId | string | 否 | 关联的入金订单 ID（自动 Swap 时由系统传入） |
+| slippageBps | number | 否 | 滑点 BPS（默认 `50`，即 0.5%；最大 `500`，即 5%） |
+
+```json
+{
+  "userId": "user-xxx",
+  "walletId": "privy-wallet-xxx",
+  "walletAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
+  "fromToken": "SOL",
+  "fromAmount": "1000000000",
+  "slippageBps": 50
+}
+```
+
+**成功响应**（HTTP 200）：
+```json
+{
+  "success": true,
+  "code": 200,
+  "msg": "Swap 入金已提交",
+  "data": {
+    "orderId": "swap_abc123",
+    "fromToken": "SOL",
+    "toToken": "USDC",
+    "inputAmount": "1000000000",
+    "expectedOutputAmount": "89450000",
+    "minOutputAmount": "89003000",
+    "txHash": "4fbV68hg...",
+    "status": "submitted"
+  }
+}
+```
+
+**错误响应**：
+
+| HTTP | 说明 |
+|------|------|
+| 400 | 缺少必要参数 / `fromToken` 已是 USDC / 不支持的代币 / 滑点超限 |
+| 429 | 风控触发（频率/额度超限） |
+| 502 | Jupiter 询价失败 |
+| 500 | Privy 签名失败 |
+
+> **注意**：交易提交后异步确认（约 5~30 秒），可通过 `GET /api/swap/order/:orderId` 轮询最终状态。
+
+---
 
 ### POST /api/swap/withdraw
 
-将 USDC 换成其他 Solana Token 出金。
+将平台账户 Solana USDC 通过 Jupiter Swap 换成其他 Solana Token 出金（如 SOL、USDT）。**需要在请求体中传 `walletId`（Privy 服务端钱包 ID）**。
+
+> ⚠️ **安全要求**：`verifyToken` 和 `walletSignature` 必须提供**其中之一**，两者均缺失时返回 401。
+
+**请求体**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| userId | string | ✅ | 用户 ID |
+| walletId | string | ✅ | Privy 钱包 ID |
+| walletAddress | string | ✅ | Solana 钱包地址（USDC 来源地址） |
+| toToken | string | ✅ | 目标 Token 符号（不能是 `USDC`，如 `SOL`、`USDT`、`JUP`） |
+| usdcAmount | string | ✅ | 扣减的 USDC 数量（最小单位，USDC 6 位精度：`10000000` = $10） |
+| destinationAddress | string | 否 | 出金接收地址（不填时默认为 `walletAddress`） |
+| verifyToken | string | ⚠️ 二选一 | OTP 安全令牌（由 `POST /api/verify/confirm-otp` 返回） |
+| walletSignature | string | ⚠️ 二选一 | 钱包签名（链上签名字符串，由 `POST /api/verify/wallet-sign` 生成） |
+| slippageBps | number | 否 | 滑点 BPS（默认 `50`，即 0.5%） |
+
+> ⚠️ **安全要求**：`verifyToken` 和 `walletSignature` 必须提供**其中之一**，两者均缺失时返回 401。
+
+```json
+{
+  "userId": "user-xxx",
+  "walletId": "privy-wallet-xxx",
+  "walletAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
+  "toToken": "SOL",
+  "usdcAmount": "10000000",
+  "destinationAddress": "3NZAY8LWEgnDSZwGn5kRuEmFXBCHV6yoPr...",
+  "verifyToken": "a3f9bc...（OTP 令牌，二选一）",
+  "slippageBps": 50
+}
+```
+
+**成功响应**（HTTP 200）：
+```json
+{
+  "success": true,
+  "code": 200,
+  "msg": "Swap 出金已提交",
+  "data": {
+    "orderId": "swap_def456",
+    "withdrawId": "wd_1k9z3m_abc123",
+    "fromToken": "USDC",
+    "toToken": "SOL",
+    "inputAmount": "10000000",
+    "expectedOutputAmount": "111500000000",
+    "minOutputAmount": "110942500000",
+    "txHash": "5gcW79ih...",
+    "status": "submitted",
+    "estimatedTimeSeconds": 30
+  }
+}
+```
+
+**大额出金响应**（≥ 10,000 USDC，HTTP 202）：
+```json
+{
+  "success": true,
+  "requiresApproval": true,
+  "approvalId": "approval_xxx",
+  "code": 202,
+  "msg": "出金金额 10000000000 USDC 超过 10,000 USDC 限额，已提交人工审批"
+}
+```
+
+**错误响应**：
+
+| HTTP | 说明 |
+|------|------|
+| 400 | 缺少参数 / `toToken` 已是 USDC / 余额不足 / 不支持的代币 / 滑点超限 |
+| 401 | `verifyToken` 与 `walletSignature` 均未提供 / `verifyToken` 无效或已过期 / `walletSignature` 格式无效 |
+| 429 | 风控触发（出金/Swap 频率超限） |
+| 502 | Jupiter 询价失败 |
+| 500 | Privy 签名失败 |
+
+> **注意**：交易提交后异步确认（约 5~30 秒），可通过 `GET /api/swap/order/:orderId` 轮询最终状态。
 
 ### GET /api/swap/order/:orderId
 

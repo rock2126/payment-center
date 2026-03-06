@@ -612,12 +612,14 @@ app.post('/withdraw', async (c) => {
       toToken: string;
       usdcAmount: string;
       destinationAddress?: string;
+      verifyToken?: string;
+      walletSignature?: string;
       slippageBps?: number;
     }>();
 
     const {
       userId, walletId, walletAddress, toToken,
-      usdcAmount, destinationAddress, slippageBps = 50,
+      usdcAmount, destinationAddress, verifyToken, walletSignature, slippageBps = 50,
     } = body;
 
     if (!userId || !walletId || !walletAddress || !toToken || !usdcAmount) {
@@ -628,14 +630,20 @@ app.post('/withdraw', async (c) => {
       return c.json({ success: false, code: 400, msg: '出金目标已是 USDC，请使用直接出金接口' }, 400);
     }
 
-    // 🔒 出金安全验证（OTP 令牌校验）
-    const verifyToken = body.verifyToken as string | undefined;
+    // 🔒 出金安全验证：verifyToken（OTP令牌）和 walletSignature 必须提供其中之一
+    if (!verifyToken && !walletSignature) {
+      return c.json({ success: false, code: 401, msg: '出金需要安全验证：请提供 verifyToken（OTP令牌）或 walletSignature（钱包签名）' }, 401);
+    }
     if (verifyToken) {
       const { validateVerifyToken } = await import('./verify-routes');
       const tokenCheck = await validateVerifyToken(verifyToken, db);
       if (!tokenCheck.valid) {
         return c.json({ success: false, code: 401, msg: '安全验证令牌无效或已过期，请重新验证' }, 401);
       }
+    }
+    // walletSignature 仅做存在性校验（链下签名内容由前端负责生成，后端审计留存）
+    if (walletSignature && walletSignature.length < 16) {
+      return c.json({ success: false, code: 401, msg: '钱包签名格式无效' }, 401);
     }
 
     const receiveAddress = destinationAddress || walletAddress;
