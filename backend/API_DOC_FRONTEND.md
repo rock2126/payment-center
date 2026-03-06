@@ -81,7 +81,7 @@
 ### 出金流程
 
 ```
-用户发起出金请求（携带 verifyToken）
+用户发起出金请求（携带 verifyCode）
   ↓
 verify-routes /check-token → 无效 → 401
 
@@ -337,7 +337,7 @@ verify-routes /check-token → 无效 → 401
 
 ### POST /api/verify/confirm-otp
 
-验证 OTP 码，成功返回 verifyToken。**无需认证。**
+验证 OTP 码，成功返回 verifyCode。**无需认证。**
 
 **请求体**：
 ```json
@@ -357,7 +357,7 @@ verify-routes /check-token → 无效 → 401
 {
   "success": true,
   "data": {
-    "verifyToken": "vt_xxxxxxxxxxxxxx",
+    "verifyCode": "vt_xxxxxxxxxxxxxx",
     "expiresIn": 1800,
     "message": "Verification successful"
   }
@@ -370,40 +370,121 @@ verify-routes /check-token → 无效 → 401
 
 ### POST /api/verify/wallet-sign
 
-通过钱包签名方式验证出金所有权。**无需认证（不需要 Bearer token）。** 所有字段缺失时返回 400。
+通过钱包签名方式验证出金所有权。**无需认证（不需要 Bearer token）。**
+
+成功后返回 `verifyCode`，可直接用于 `POST /api/swap/withdraw` 或 `POST /api/solana-wallet/transfer` 的 `verifyCode` 字段（有效期 30 分钟）。
+
+---
+
+#### ⚠️ 消息模板（前端必须严格按此格式构造）
+
+```
+Mullet Finance
+Action: withdrawal
+Address: {钱包地址}
+Timestamp: {Unix秒级时间戳}
+```
+
+**规则**：
+- 4 行，`\n` 分隔，无多余空格
+- `Address` 必须与请求 body 中的 `address` 字段完全一致（大小写敏感，Solana 地址区分大小写）
+- `Timestamp` 为 Unix 秒级整数，后端校验 **±5 分钟内有效**（防重放攻击）
+- 消息用 UTF-8 编码后再签名（不要额外 hash）
+
+**示例消息**：
+```
+Mullet Finance
+Action: withdrawal
+Address: BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH
+Timestamp: 1738000000
+```
+
+---
+
+#### 前端代码示例
+
+**Solana（Privy embedded wallet / Phantom）**：
+```typescript
+import bs58 from 'bs58'
+
+function buildWithdrawMessage(address: string): string {
+  const timestamp = Math.floor(Date.now() / 1000)
+  return [
+    'Mullet Finance',
+    'Action: withdrawal',
+    `Address: ${address}`,
+    `Timestamp: ${timestamp}`,
+  ].join('\n')
+}
+
+// Privy
+const message = buildWithdrawMessage(solanaAddress)
+const msgBytes = new TextEncoder().encode(message)
+const sigUint8 = await signMessage(msgBytes)           // Privy signMessage 返回 Uint8Array
+const signature = bs58.encode(sigUint8)               // base58 编码后传给后端
+
+// Phantom
+const sigUint8 = (await window.solana.signMessage(msgBytes, 'utf8')).signature
+const signature = bs58.encode(sigUint8)
+```
+
+**EVM（MetaMask / Privy EVM）**：
+```typescript
+function buildWithdrawMessage(address: string): string {
+  const timestamp = Math.floor(Date.now() / 1000)
+  return [
+    'Mullet Finance',
+    'Action: withdrawal',
+    `Address: ${address}`,
+    `Timestamp: ${timestamp}`,
+  ].join('\n')
+}
+
+// Privy EVM 或 wagmi
+const message = buildWithdrawMessage(evmAddress)
+const signature = await signMessage({ message })       // 返回 0x... hex 字符串
+```
+
+---
 
 **请求体**：
-```json
-{
-  "userId": "114316641",
-  "address": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
-  "message": "Mullet Finance withdrawal verification",
-  "signature": "<base58-encoded-sig>",
-  "chain": "SOL"
-}
-```
 
 | 字段 | 必填 | 说明 |
 |------|------|------|
 | `userId` | ✅ | 用户 ID |
-| `address` | ✅ | 钱包地址 |
-| `message` | ✅ | 签名消息原文 |
-| `signature` | ✅ | 签名结果 |
-| `chain` | - | `SOL`（默认）/ `EVM` |
+| `address` | ✅ | 钱包地址（Solana base58 / EVM 0x...） |
+| `message` | ✅ | 严格按上方模板构造的签名原文字符串 |
+| `signature` | ✅ | Solana：base58 编码的签名 Uint8Array；EVM：`0x...` hex 字符串 |
+| `chain` | - | `SOL`（默认）/ `ETH` / `BSC` / `ARB` / `BASE` |
+
+```json
+{
+  "userId": "114316641",
+  "address": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
+  "message": "Mullet Finance\nAction: withdrawal\nAddress: BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH\nTimestamp: 1738000000",
+  "signature": "<base58-encoded-sig>",
+  "chain": "SOL"
+}
+```
 
 **成功响应**：
 ```json
 {
   "success": true,
   "data": {
-    "verifyToken": "vt_xxxxxxxxxxxxxx",
+    "verifyCode": "vt_xxxxxxxxxxxxxx",
     "expiresIn": 1800,
     "message": "Wallet ownership verified"
   }
 }
 ```
 
-**测试结果** ✅ HTTP 400（缺少必填参数）：`{"error":"userId, address, message, signature are required"}`
+**错误响应说明**：
+
+| HTTP | 说明 |
+|------|------|
+| 400 | 缺少必填字段 / 消息格式不符合模板 / 地址不一致 / 时间戳超出±5分钟 / 不支持的 chain |
+| 401 | 签名验证失败（签名与地址不匹配） |
 
 ---
 
@@ -411,9 +492,9 @@ verify-routes /check-token → 无效 → 401
 
 检查出金验证 token 是否有效。
 
-**查询参数**：`verifyToken`
+**查询参数**：`verifyCode`
 
-**测试结果** ✅（缺少参数 → 400 `{"error":"verifyToken is required"}`）
+**测试结果** ✅（缺少参数 → 400 `{"error":"verifyCode is required"}`）
 
 ---
 
@@ -2261,7 +2342,7 @@ Authorization: Bearer <Privy Access Token>
 
 在 Solana 链上直接转账 USDC/USDT 到外部地址。
 
-> ⚠️ **安全要求**：`verifyToken` 和 `walletSignature` 必须提供**其中之一**，两者均缺失时返回 401。
+> ⚠️ **安全要求**：`verifyCode` 和 `walletSignature` 必须提供**其中之一**，两者均缺失时返回 401。
 
 **请求体**：
 
@@ -2271,8 +2352,8 @@ Authorization: Bearer <Privy Access Token>
 | toAddress | string | ✅ | 目标 Solana 地址 |
 | token | string | ✅ | Token 符号：`USDC` / `USDT` |
 | amount | string | ✅ | 转账数量（最小单位，USDC 6 位精度：`10000000` = $10） |
-| verifyToken | string | ⚠️ 二选一 | OTP 安全令牌（由 `POST /api/verify/confirm-otp` 返回） |
-| walletSignature | string | ⚠️ 二选一 | 钱包签名（前端用 `wallet-sign` 流程生成，由 `POST /api/verify/wallet-sign` 返回 verifyToken，或直接传链上签名字符串） |
+| verifyCode | string | ⚠️ 二选一 | OTP 安全令牌（由 `POST /api/verify/confirm-otp` 返回） |
+| walletSignature | string | ⚠️ 二选一 | 钱包签名（前端用 `wallet-sign` 流程生成，由 `POST /api/verify/wallet-sign` 返回 verifyCode，或直接传链上签名字符串） |
 
 ```json
 {
@@ -2280,7 +2361,7 @@ Authorization: Bearer <Privy Access Token>
   "toAddress": "3NZAY8L...",
   "token": "USDC",
   "amount": "10000000",
-  "verifyToken": "a3f9bc...（OTP 令牌，二选一）"
+  "verifyCode": "a3f9bc...（OTP 令牌，二选一）"
 }
 ```
 
@@ -2301,7 +2382,7 @@ Authorization: Bearer <Privy Access Token>
 | HTTP | 说明 |
 |------|------|
 | 400 | 缺少必要参数（tradeAccountId / toAddress / token / amount） |
-| 401 | `verifyToken` 和 `walletSignature` 均未提供 / `verifyToken` 无效或已过期 / `walletSignature` 格式无效 |
+| 401 | `verifyCode` 和 `walletSignature` 均未提供 / `verifyCode` 无效或已过期 / `walletSignature` 格式无效 |
 | 404 | 该账户的 Server Wallet 不存在 |
 | 500 | Privy 签名或链上广播失败 |
 
@@ -2718,7 +2799,7 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 
 将平台账户 Solana USDC 通过 Jupiter Swap 换成其他 Solana Token 出金（如 SOL、USDT）。**需要在请求体中传 `walletId`（Privy 服务端钱包 ID）**。
 
-> ⚠️ **安全要求**：`verifyToken` 和 `walletSignature` 必须提供**其中之一**，两者均缺失时返回 401。
+> ⚠️ **安全要求**：`verifyCode` 和 `walletSignature` 必须提供**其中之一**，两者均缺失时返回 401。
 
 **请求体**：
 
@@ -2730,11 +2811,11 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 | toToken | string | ✅ | 目标 Token 符号（不能是 `USDC`，如 `SOL`、`USDT`、`JUP`） |
 | usdcAmount | string | ✅ | 扣减的 USDC 数量（最小单位，USDC 6 位精度：`10000000` = $10） |
 | destinationAddress | string | 否 | 出金接收地址（不填时默认为 `walletAddress`） |
-| verifyToken | string | ⚠️ 二选一 | OTP 安全令牌（由 `POST /api/verify/confirm-otp` 返回） |
+| verifyCode | string | ⚠️ 二选一 | OTP 安全令牌（由 `POST /api/verify/confirm-otp` 返回） |
 | walletSignature | string | ⚠️ 二选一 | 钱包签名（链上签名字符串，由 `POST /api/verify/wallet-sign` 生成） |
 | slippageBps | number | 否 | 滑点 BPS（默认 `50`，即 0.5%） |
 
-> ⚠️ **安全要求**：`verifyToken` 和 `walletSignature` 必须提供**其中之一**，两者均缺失时返回 401。
+> ⚠️ **安全要求**：`verifyCode` 和 `walletSignature` 必须提供**其中之一**，两者均缺失时返回 401。
 
 ```json
 {
@@ -2744,7 +2825,7 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
   "toToken": "SOL",
   "usdcAmount": "10000000",
   "destinationAddress": "3NZAY8LWEgnDSZwGn5kRuEmFXBCHV6yoPr...",
-  "verifyToken": "a3f9bc...（OTP 令牌，二选一）",
+  "verifyCode": "a3f9bc...（OTP 令牌，二选一）",
   "slippageBps": 50
 }
 ```
@@ -2786,7 +2867,7 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 | HTTP | 说明 |
 |------|------|
 | 400 | 缺少参数 / `toToken` 已是 USDC / 余额不足 / 不支持的代币 / 滑点超限 |
-| 401 | `verifyToken` 与 `walletSignature` 均未提供 / `verifyToken` 无效或已过期 / `walletSignature` 格式无效 |
+| 401 | `verifyCode` 与 `walletSignature` 均未提供 / `verifyCode` 无效或已过期 / `walletSignature` 格式无效 |
 | 429 | 风控触发（出金/Swap 频率超限） |
 | 502 | Jupiter 询价失败 |
 | 500 | Privy 签名失败 |

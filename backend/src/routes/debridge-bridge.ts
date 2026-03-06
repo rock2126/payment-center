@@ -404,11 +404,11 @@ app.post('/withdraw', async (c: Context) => {
     }
 
     // 🔒 出金安全验证（OTP 令牌校验）
-    const verifyToken = body.verifyToken as string | undefined;
-    if (verifyToken) {
+    const verifyCode = body.verifyCode as string | undefined;
+    if (verifyCode) {
       const debridgeVerifyDb = drizzle(c.env.D1_COBO_DATABASE!, { schema });
-      const { validateVerifyToken } = await import('./verify-routes');
-      const tokenCheck = await validateVerifyToken(verifyToken, debridgeVerifyDb);
+      const { validateVerifyCode } = await import('./verify-routes');
+      const tokenCheck = await validateVerifyCode(verifyCode, debridgeVerifyDb);
       if (!tokenCheck.valid) {
         return c.json({ success: false, code: 401, msg: '安全验证令牌无效或已过期，请重新验证' }, 401);
       }

@@ -980,21 +980,21 @@ app.post('/transfer', async (c) => {
 
     // Parse request body
     const body = await c.req.json();
-    const { tradeAccountId, toAddress, token, amount, verifyToken, walletSignature } = body;
+    const { tradeAccountId, toAddress, token, amount, verifyCode, walletSignature } = body;
 
     if (!tradeAccountId || !toAddress || !token || !amount) {
       return c.json({ error: 'Missing required fields: tradeAccountId, toAddress, token, amount' }, 400);
     }
 
-    // 🔒 出金安全验证：verifyToken（OTP令牌）和 walletSignature 必须提供其中之一
-    if (!verifyToken && !walletSignature) {
-      return c.json({ success: false, error: '出金需要安全验证：请提供 verifyToken（OTP令牌）或 walletSignature（钱包签名）' }, 401);
+    // 🔒 出金安全验证：verifyCode（OTP令牌）和 walletSignature 必须提供其中之一
+    if (!verifyCode && !walletSignature) {
+      return c.json({ success: false, error: '出金需要安全验证：请提供 verifyCode（OTP令牌）或 walletSignature（钱包签名）' }, 401);
     }
-    if (verifyToken) {
+    if (verifyCode) {
       const { drizzle } = await import('drizzle-orm/d1');
-      const { validateVerifyToken } = await import('./verify-routes');
+      const { validateVerifyCode } = await import('./verify-routes');
       const db = drizzle(c.env.D1_COBO_DATABASE!);
-      const tokenCheck = await validateVerifyToken(verifyToken, db);
+      const tokenCheck = await validateVerifyCode(verifyCode, db);
       if (!tokenCheck.valid) {
         return c.json({ success: false, error: '安全验证令牌无效或已过期，请重新验证' }, 401);
       }

@@ -392,12 +392,12 @@ export const otpVerifications = sqliteTable("otp_verifications", {
   code: text("code").notNull(),                          // 6 位数字
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
   verifiedAt: integer("verified_at", { mode: "timestamp_ms" }),
-  verifyToken: text("verify_token"),                     // 核验成功后颁发的一次性令牌
+  verifyCode: text("verify_token"),                      // 核验成功后颁发的一次性令牌
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
 }, (table) => [
   index("idx_otp_id").on(table.otpId),
   index("idx_otp_user").on(table.userId),
-  index("idx_otp_token").on(table.verifyToken),
+  index("idx_otp_token").on(table.verifyCode),
 ]);
 
 // 表17: 渠道配置表（管理后台维护）

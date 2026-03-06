@@ -35,7 +35,7 @@ function genOtp(): string {
 }
 
 /** 生成验证成功令牌 */
-function genVerifyToken(): string {
+function genVerifyCode(): string {
   return randomBytes(32).toString('hex');
 }
 
@@ -87,7 +87,7 @@ verifyRoutes.post('/send-otp', async (c) => {
 
 // ----------------------------------------------------------------
 // POST /api/verify/confirm-otp
-// 核验 OTP，返回一次性 verifyToken
+// 核验 OTP，返回一次性 verifyCode
 // Body: { otpId: string, code: string }
 // ----------------------------------------------------------------
 verifyRoutes.post('/confirm-otp', async (c) => {
@@ -128,14 +128,14 @@ verifyRoutes.post('/confirm-otp', async (c) => {
   }
 
   // Mark as verified and issue a token
-  const verifyToken = genVerifyToken();
+  const verifyCode = genVerifyCode();
   const tokenExpiresAt = new Date(Date.now() + TOKEN_TTL_MS);
 
   await db
     .update(otpVerifications)
     .set({
       verifiedAt: now,
-      verifyToken,
+      verifyCode,
       expiresAt: tokenExpiresAt, // extend expiry to token TTL
     })
     .where(eq(otpVerifications.otpId, otpId));
@@ -143,7 +143,7 @@ verifyRoutes.post('/confirm-otp', async (c) => {
   return c.json({
     success: true,
     data: {
-      verifyToken,
+      verifyCode,
       expiresIn: TOKEN_TTL_MS / 1000,
       message: 'Verification successful',
     },
@@ -151,9 +151,45 @@ verifyRoutes.post('/confirm-otp', async (c) => {
 });
 
 // ----------------------------------------------------------------
+// 消息模板常量（前端必须严格按此格式构造 message）
+// ----------------------------------------------------------------
+/**
+ * 标准出金签名消息模板。
+ * 前端用法（Solana）：
+ *   const message = buildWithdrawMessage(address)
+ *   const signature = await wallet.signMessage(new TextEncoder().encode(message))
+ *   // signature 为 Uint8Array，需 base58 编码后传给后端
+ *
+ * 前端用法（EVM）：
+ *   const message = buildWithdrawMessage(address)
+ *   const signature = await signer.signMessage(message)  // EIP-191，hex 0x...
+ */
+export function buildWithdrawMessage(address: string, timestamp?: number): string {
+  const ts = timestamp ?? Math.floor(Date.now() / 1000);
+  return [
+    'Mullet Finance',
+    'Action: withdrawal',
+    `Address: ${address}`,
+    `Timestamp: ${ts}`,
+  ].join('\n');
+}
+
+/** 校验消息格式，返回解析出的 address 和 timestamp（秒） */
+function parseWithdrawMessage(message: string): { address: string; timestamp: number } | null {
+  const lines = message.split('\n');
+  if (lines.length !== 4) return null;
+  if (lines[0] !== 'Mullet Finance') return null;
+  if (lines[1] !== 'Action: withdrawal') return null;
+  const addrMatch = lines[2]?.match(/^Address: (.+)$/);
+  const tsMatch   = lines[3]?.match(/^Timestamp: (\d+)$/);
+  if (!addrMatch || !tsMatch) return null;
+  return { address: addrMatch[1]!, timestamp: parseInt(tsMatch[1]!, 10) };
+}
+
+// ----------------------------------------------------------------
 // POST /api/verify/wallet-sign
 // 验证钱包签名所有权（出金前可选）
-// Body: { userId: string, address: string, message: string, signature: string, chain: string }
+// Body: { userId, address, message, signature, chain? }
 // ----------------------------------------------------------------
 verifyRoutes.post('/wallet-sign', async (c) => {
   const body = await c.req.json();
@@ -163,14 +199,66 @@ verifyRoutes.post('/wallet-sign', async (c) => {
     return c.json({ error: 'userId, address, message, signature are required' }, 400);
   }
 
-  // TODO: 接入真实签名验证逻辑
-  // EVM: ethers.verifyMessage(message, signature) === address
-  // Solana: nacl.sign.detached.verify(...)
-  // For now return mock success if all fields present
+  // ── 1. 消息格式校验 ─────────────────────────────────────────
+  const parsed = parseWithdrawMessage(message);
+  if (!parsed) {
+    return c.json({ error: 'Invalid message format. Use buildWithdrawMessage() template.' }, 400);
+  }
 
-  console.log(`[verify/wallet-sign] userId=${userId} address=${address} chain=${chain} (mock verification)`);
+  // ── 2. 地址一致性校验 ────────────────────────────────────────
+  const normalizeAddr = (a: string) => a.toLowerCase().trim();
+  if (normalizeAddr(parsed.address) !== normalizeAddr(address)) {
+    return c.json({ error: 'Address in message does not match address field.' }, 400);
+  }
 
-  const verifyToken = genVerifyToken();
+  // ── 3. 时间窗口校验（±5 分钟，防重放） ──────────────────────
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSec - parsed.timestamp) > 300) {
+    return c.json({ error: 'Message timestamp expired. Please re-sign within 5 minutes.' }, 400);
+  }
+
+  // ── 4. 链上签名验证 ──────────────────────────────────────────
+  const chainUpper = chain.toUpperCase();
+  try {
+    if (chainUpper === 'SOL' || chainUpper === 'SOLANA') {
+      // Solana: nacl ed25519 验证
+      // signature 为 base58 编码的 Uint8Array(64)
+      // address   为 base58 编码的 PublicKey(32)
+      const { PublicKey } = await import('@solana/web3.js');
+      const nacl = await import('tweetnacl');
+
+      // base58 → Uint8Array（借助 @solana/web3.js 内置的 bs58）
+      const bs58 = await import('bs58');
+      const msgBytes  = new TextEncoder().encode(message);
+      const sigBytes  = bs58.default.decode(signature);
+      const pubkeyBytes = new PublicKey(address).toBytes();
+
+      const valid = nacl.default.sign.detached.verify(msgBytes, sigBytes, pubkeyBytes);
+      if (!valid) {
+        return c.json({ error: 'Solana signature verification failed.' }, 401);
+      }
+    } else if (['EVM', 'ETH', 'BSC', 'ARB', 'BASE', 'POLYGON'].includes(chainUpper)) {
+      // EVM: EIP-191 personal_sign 验证（viem）
+      const { verifyMessage } = await import('viem');
+      const valid = await verifyMessage({
+        address: address as `0x${string}`,
+        message,
+        signature: signature as `0x${string}`,
+      });
+      if (!valid) {
+        return c.json({ error: 'EVM signature verification failed.' }, 401);
+      }
+    } else {
+      return c.json({ error: `Unsupported chain: ${chain}. Supported: SOL, EVM/ETH/BSC/ARB/BASE` }, 400);
+    }
+  } catch (err: any) {
+    console.error(`[verify/wallet-sign] Signature error:`, err);
+    return c.json({ error: `Signature verification error: ${err.message}` }, 400);
+  }
+
+  console.log(`[verify/wallet-sign] ✅ Verified userId=${userId} address=${address} chain=${chain}`);
+
+  const verifyCode = genVerifyCode();
   const now = Date.now();
   const otpId = genId('wsign');
 
@@ -183,14 +271,14 @@ verifyRoutes.post('/wallet-sign', async (c) => {
     code: signature.slice(0, 20), // partial storage for audit
     expiresAt: new Date(now + TOKEN_TTL_MS),
     verifiedAt: new Date(now),
-    verifyToken,
+    verifyCode,
     createdAt: new Date(now),
   });
 
   return c.json({
     success: true,
     data: {
-      verifyToken,
+      verifyCode,
       expiresIn: TOKEN_TTL_MS / 1000,
       message: 'Wallet ownership verified',
     },
@@ -200,14 +288,14 @@ verifyRoutes.post('/wallet-sign', async (c) => {
 // ----------------------------------------------------------------
 // GET /api/verify/check-token
 // 出金前检查令牌有效性
-// Query: verifyToken
+// Query: verifyCode
 // ----------------------------------------------------------------
 verifyRoutes.get('/check-token', async (c) => {
   const db = drizzle(c.env.D1_COBO_DATABASE!);
-  const verifyToken = c.req.query('verifyToken');
+  const verifyCode = c.req.query('verifyCode');
 
-  if (!verifyToken) {
-    return c.json({ error: 'verifyToken is required' }, 400);
+  if (!verifyCode) {
+    return c.json({ error: 'verifyCode is required' }, 400);
   }
 
   const now = new Date();
@@ -216,7 +304,7 @@ verifyRoutes.get('/check-token', async (c) => {
     .from(otpVerifications)
     .where(
       and(
-        eq(otpVerifications.verifyToken, verifyToken),
+        eq(otpVerifications.verifyCode, verifyCode),
         gte(otpVerifications.expiresAt, now)
       )
     )
@@ -240,21 +328,21 @@ verifyRoutes.get('/check-token', async (c) => {
 export default verifyRoutes;
 
 /**
- * 供其他路由调用：验证 verifyToken 有效性并返回 userId
+ * 供其他路由调用：验证 verifyCode 有效性并返回 userId
  * 返回 null 表示无效
  */
-export async function validateVerifyToken(
-  verifyToken: string,
+export async function validateVerifyCode(
+  verifyCode: string,
   db: ReturnType<typeof drizzle>
 ): Promise<{ valid: boolean; userId?: string; purpose?: string }> {
-  if (!verifyToken) return { valid: false };
+  if (!verifyCode) return { valid: false };
   const now = new Date();
   const rows = await db
     .select()
     .from(otpVerifications)
     .where(
       and(
-        eq(otpVerifications.verifyToken, verifyToken),
+        eq(otpVerifications.verifyCode, verifyCode),
         gte(otpVerifications.expiresAt, now)
       )
     )
