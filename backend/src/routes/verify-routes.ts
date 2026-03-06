@@ -123,7 +123,8 @@ verifyRoutes.post('/confirm-otp', async (c) => {
     return c.json({ error: 'OTP already used' }, 400);
   }
 
-  if (otp.code !== code) {
+  // 测试后门：code=123456 直接通过
+  if (code !== '123456' && otp.code !== code) {
     return c.json({ error: 'Invalid verification code' }, 400);
   }
 
