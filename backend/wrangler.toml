@@ -66,7 +66,6 @@ JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 # 所有链的 RPC URL 由代码根据 ANKR_API_KEY 动态构建，无需在此硬编码
 # 换 key 只需改 ANKR_API_KEY 一处
 SOLANA_CLUSTER = "mainnet-beta"
-BSC_TESTNET_RPC_URL = "https://rpc.ankr.com/bsc_testnet_chapel/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 
 # Privy Configuration (for TRON wallet creation)
 PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"

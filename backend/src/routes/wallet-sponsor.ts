@@ -85,7 +85,7 @@ async function checkFaucetBalance(chain: 'ethereum' | 'tron' | 'solana', env: En
   try {
     if (chain === 'ethereum') {
       const { ethers } = await import('ethers');
-      const rpcUrl = env.ETHEREUM_RPC_URL || 'https://rpc.ankr.com/eth';
+      const rpcUrl = env.ETHEREUM_RPC_URL || (env.ANKR_API_KEY ? `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/eth');
       const provider = new ethers.JsonRpcProvider(rpcUrl);
       const faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY;
       
@@ -229,7 +229,7 @@ async function sponsorWallet(
 
     if (chain === 'ethereum') {
       const { ethers } = await import('ethers');
-      const rpcUrl = env.ETHEREUM_RPC_URL || 'https://rpc.ankr.com/eth';
+      const rpcUrl = env.ETHEREUM_RPC_URL || (env.ANKR_API_KEY ? `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/eth');
       const provider = new ethers.JsonRpcProvider(rpcUrl);
       const faucetPrivateKey = env.ETHEREUM_FAUCET_PRIVATE_KEY;
       
