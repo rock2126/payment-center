@@ -1894,7 +1894,7 @@ export async function processPendingBridges(env: Env): Promise<{
             const rpcUrl = getRpcUrl(chain, env);
             if (!rpcUrl) continue;
             
-            // 🛡️ 零余额冷却：上次查为空则 5 分钟内跳过，节省 Ankr RPC 消耗
+            // 🛡️ 零余额冷却：上次查为空则 30 分钟内跳过，节省 Ankr RPC 消耗
             const zeroKey = `scan:zero:${chain}:${evmAddress}:${token}`;
             if (await env.KV?.get(zeroKey)) {
               skipped++;
@@ -1907,8 +1907,8 @@ export async function processPendingBridges(env: Env): Promise<{
             const minAmount = tokenConfig.decimals === 18 ? MIN_BRIDGE_AMOUNT_18 : MIN_BRIDGE_AMOUNT;
             
             if (balance < minAmount) {
-              // 余额不足：写入冷却 key，5 分钟内不再查（节省 Ankr RPC）
-              await env.KV?.put(zeroKey, '1', { expirationTtl: 300 });
+              // 余额不足：写入冷却 key，30 分钟内不再查（节省 Ankr RPC）
+              await env.KV?.put(zeroKey, '1', { expirationTtl: 1800 });
               skipped++;
               continue;
             }
@@ -1995,7 +1995,7 @@ export async function processPendingBridges(env: Env): Promise<{
           const tokenConfig = TOKEN_CONFIG.tron?.[token];
           if (!tokenConfig) continue;
           
-          // 🛡️ 零余额冷却：5 分钟内跳过
+          // 🛡️ 零余额冷却：30 分钟内跳过
           const tronZeroKey = `scan:zero:tron:${tronAddress}:${token}`;
           if (await env.KV?.get(tronZeroKey)) {
             skipped++;
@@ -2005,7 +2005,7 @@ export async function processPendingBridges(env: Env): Promise<{
           const balance = await checkTronBalance(tronAddress, tokenConfig.address, env);
           
           if (balance < MIN_BRIDGE_AMOUNT) {
-            await env.KV?.put(tronZeroKey, '1', { expirationTtl: 300 });
+            await env.KV?.put(tronZeroKey, '1', { expirationTtl: 1800 });
             skipped++;
             continue;
           }
