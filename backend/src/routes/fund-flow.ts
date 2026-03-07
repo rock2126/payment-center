@@ -139,8 +139,8 @@ fundFlowRoutes.get('/history', async (c) => {
   const offset = parseInt(c.req.query('offset') ?? '0');
   const eventTypeRaw = c.req.query('eventType');
   const eventTypes = eventTypeRaw ? eventTypeRaw.split(',').map(s => s.trim()).filter(Boolean) : undefined;
-  const token = c.req.query('token') || undefined;
-  const chain = c.req.query('chain') || undefined;
+  const token = (c.req.query('token') || undefined)?.toUpperCase();
+  const chain = (c.req.query('chain') || undefined)?.toUpperCase();
 
   // startTime / endTime 支持两种格式：
   //   1. "YYYY-MM-DD HH:MM:SS" 或 "YYYY-MM-DD"（推荐）
@@ -370,7 +370,8 @@ fundFlowRoutes.get('/withdrawal/:withdrawId', async (c) => {
 // ----------------------------------------------------------------
 fundFlowRoutes.get('/withdraw-estimate', async (c) => {
   const amount = c.req.query('amount');
-  const chainId = c.req.query('chainId') ?? 'SOL';
+  // 入参大小写不敏感，统一转大写（SOL / ETH / ARB / BASE / TRON / BSC）
+  const chainId = (c.req.query('chainId') ?? 'SOL').toUpperCase();
 
   if (!amount) {
     return c.json({ error: 'amount is required' }, 400);

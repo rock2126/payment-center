@@ -171,7 +171,7 @@ app.post('/consolidate', async (c: Context) => {
     const body = await c.req.json();
     const {
       userId,
-      sourceChain,
+      sourceChain: _rawSourceChain,
       sourceToken,
       sourceAmount,
       sourceAddress,
@@ -179,6 +179,8 @@ app.post('/consolidate', async (c: Context) => {
       coboDepositId,
       coboTransactionId,
     } = body;
+    // 链名归一化为大写，兼容 SOL / Solana / sol 等
+    const sourceChain = ((_rawSourceChain as string) ?? '').toUpperCase();
 
     console.log('[DeBridge Route] Consolidation request:', {
       userId,
@@ -197,8 +199,8 @@ app.post('/consolidate', async (c: Context) => {
       }, 400);
     }
 
-    // 如果源链是 Solana，无需桥接
-    if (sourceChain === 'SOL' || sourceChain === 'Solana') {
+    // 如果源链是 Solana，无需桥接（sourceChain 已归一化为大写）
+    if (sourceChain === 'SOL') {
       return c.json({
         success: false,
         code: 400,
@@ -394,8 +396,9 @@ app.post('/withdraw', async (c: Context) => {
       }, 400);
     }
 
-    // 如果目标链是 Solana，无需桥接（直接 Cobo 转账）
-    if (destinationChain === 'SOL' || destinationChain === 'Solana') {
+    // 目标链归一化为大写，兼容 SOL / Solana / sol 等
+    const normalizedDstChain = (destinationChain as string)?.toUpperCase();
+    if (normalizedDstChain === 'SOL') {
       return c.json({
         success: false,
         code: 400,
@@ -458,10 +461,10 @@ app.post('/withdraw', async (c: Context) => {
       return c.json({ success: false, code: 429, msg: bridgeRisk.reason }, 429);
     }
 
-    // 创建出金桥接订单
+    // 创建出金桥接订单（使用归一化的大写链名）
     const { quote, order, requiresTwoHop } = await createWithdrawalBridgeOrder({
       userId,
-      destinationChain,
+      destinationChain: normalizedDstChain,
       destinationToken,
       destinationAddress,
       amount,

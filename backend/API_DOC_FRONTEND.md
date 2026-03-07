@@ -163,8 +163,8 @@ verify-routes /check-token → 无效 → 401
 | limit | number | 否 | 每页条数（默认 50，最大 200） |
 | offset | number | 否 | 分页偏移（默认 0） |
 | eventType | string | 否 | 逗号分隔的事件类型，见下方枚举 |
-| token | string | 否 | 按 token 过滤，如 `USDC` |
-| chain | string | 否 | 按链过滤，如 `SOL` / `ETH` |
+| token | string | 否 | 按 token 过滤，如 `USDC`（大小写不敏感） |
+| chain | string | 否 | 按链过滤，如 `SOL` / `ETH`（大小写不敏感） |
 | startTime | string | 否 | 开始时间，格式 `YYYY-MM-DD HH:MM:SS`（如 `2026-03-01 00:00:00`） |
 | endTime | string | 否 | 结束时间，格式 `YYYY-MM-DD HH:MM:SS`（如 `2026-03-07 23:59:59`） |
 
@@ -336,7 +336,7 @@ verify-routes /check-token → 无效 → 401
 | 参数 | 类型 | 必填 | 示例 |
 |------|------|------|------|
 | amount | number | 是 | `100`（USDC） |
-| chainId | string | 是 | `SOL` / `ETH` / `ARB` / `BASE` / `TRON` / `BSC` |
+| chainId | string | 是 | `SOL` / `ETH` / `ARB` / `BASE` / `TRON` / `BSC`（大小写不敏感） |
 
 **响应字段说明**：
 

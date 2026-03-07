@@ -33,21 +33,17 @@ export const DEBRIDGE_CHAIN_IDS = {
   BASE: 8453,
 } as const;
 
-// 链名称到 Chain ID 的映射
+// 链名称到 Chain ID 的映射（统一大写，BNB 为 BSC 别名）
+// getChainId() 内部会 .toUpperCase()，无需重复录入大小写变体
 export const CHAIN_NAME_TO_ID: Record<string, number> = {
   'TRON': DEBRIDGE_CHAIN_IDS.TRON,
   'ETH': DEBRIDGE_CHAIN_IDS.ETHEREUM,
-  'Ethereum': DEBRIDGE_CHAIN_IDS.ETHEREUM,
   'SOL': DEBRIDGE_CHAIN_IDS.SOLANA,
-  'Solana': DEBRIDGE_CHAIN_IDS.SOLANA,
   'BSC': DEBRIDGE_CHAIN_IDS.BSC,
-  'BNB': DEBRIDGE_CHAIN_IDS.BSC,
+  'BNB': DEBRIDGE_CHAIN_IDS.BSC,   // BNB 是 BSC 链的原生代币别名
   'ARB': DEBRIDGE_CHAIN_IDS.ARBITRUM,
-  'Arbitrum': DEBRIDGE_CHAIN_IDS.ARBITRUM,
   'MATIC': DEBRIDGE_CHAIN_IDS.POLYGON,
-  'Polygon': DEBRIDGE_CHAIN_IDS.POLYGON,
   'BASE': DEBRIDGE_CHAIN_IDS.BASE,
-  'Base': DEBRIDGE_CHAIN_IDS.BASE,
 };
 
 // Token 地址映射
@@ -431,7 +427,7 @@ export function parseTokenId(tokenId: string): { chain: string; token: string } 
  * 获取 Token 地址
  */
 export function getTokenAddress(chain: string, token: string): string | null {
-  const chainTokens = TOKEN_ADDRESSES[chain];
+  const chainTokens = TOKEN_ADDRESSES[chain.toUpperCase()];
   if (!chainTokens) return null;
   return chainTokens[token] || null;
 }
@@ -440,7 +436,7 @@ export function getTokenAddress(chain: string, token: string): string | null {
  * 获取链 ID
  */
 export function getChainId(chainName: string): number | null {
-  return CHAIN_NAME_TO_ID[chainName] || null;
+  return CHAIN_NAME_TO_ID[chainName.toUpperCase()] || null;
 }
 
 /**
