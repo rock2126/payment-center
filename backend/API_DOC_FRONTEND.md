@@ -275,11 +275,24 @@ verify-routes /check-token → 无效 → 401
 
 | 参数 | 类型 | 必填 | 示例 |
 |------|------|------|------|
-| amount | number | 是 | `100`（USD） |
-| toChain | string | 是 | `ethereum` / `tron` / `bsc` |
-| token | string | 是 | `USDC` / `USDT` |
+| amount | number | 是 | `100`（USDC） |
+| chainId | string | 是 | `SOL` / `ETH` / `ARB` / `BASE` / `TRON` / `BSC` |
 
-**测试结果** ✅ HTTP 200：
+**响应字段说明**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `inputAmount` | string | 输入的出金金额（USDC） |
+| `chainId` | string | 目标链 |
+| `networkFee` | string | 链上 Gas 费用（原生代币计价，如 SOL / ETH） |
+| `feeToken` | string | Gas 费用代币符号 |
+| `networkFeeUsdc` | string | Gas 费用折合 USDC 的近似值（仅供展示用，实际从原生代币钱包扣除） |
+| `estimatedReceiveAmount` | string | 预计到账 USDC 数量（Gas 由原生代币支付，不从 USDC 中扣除，等于输入金额） |
+| `estimatedTime` | string | 预计到账时间 |
+| `requiresApproval` | boolean | 是否需要人工审批（≥ 10000 USDC 触发） |
+| `approvalThreshold` | string | 人工审批阈值（USDC） |
+
+**响应示例** ✅ HTTP 200：
 ```json
 {
   "success": true,
@@ -288,6 +301,8 @@ verify-routes /check-token → 无效 → 401
     "chainId": "SOL",
     "networkFee": "0.000005",
     "feeToken": "SOL",
+    "networkFeeUsdc": "0.001",
+    "estimatedReceiveAmount": "100.00",
     "estimatedTime": "< 10s",
     "requiresApproval": false,
     "approvalThreshold": "10000"

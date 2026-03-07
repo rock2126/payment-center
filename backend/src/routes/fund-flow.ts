@@ -362,19 +362,23 @@ fundFlowRoutes.get('/withdraw-estimate', async (c) => {
   }
 
   // Static fee estimates by chain (can be made dynamic later)
-  const feeTable: Record<string, { networkFee: string; feeToken: string; estimatedTime: string }> = {
-    SOL:  { networkFee: '0.000005', feeToken: 'SOL',  estimatedTime: '< 10s' },
-    ETH:  { networkFee: '0.002',    feeToken: 'ETH',  estimatedTime: '~ 30s' },
-    ARB:  { networkFee: '0.0001',   feeToken: 'ETH',  estimatedTime: '< 5s'  },
-    BASE: { networkFee: '0.0001',   feeToken: 'ETH',  estimatedTime: '< 5s'  },
-    TRON: { networkFee: '1',        feeToken: 'TRX',  estimatedTime: '~ 60s' },
-    BSC:  { networkFee: '0.0005',   feeToken: 'BNB',  estimatedTime: '~ 15s' },
+  // networkFeeUsdc: approximate USD value of the native gas fee
+  const feeTable: Record<string, { networkFee: string; feeToken: string; estimatedTime: string; networkFeeUsdc: string }> = {
+    SOL:  { networkFee: '0.000005', feeToken: 'SOL', estimatedTime: '< 10s', networkFeeUsdc: '0.001'  },
+    ETH:  { networkFee: '0.002',    feeToken: 'ETH', estimatedTime: '~ 30s', networkFeeUsdc: '5.00'   },
+    ARB:  { networkFee: '0.0001',   feeToken: 'ETH', estimatedTime: '< 5s',  networkFeeUsdc: '0.25'   },
+    BASE: { networkFee: '0.0001',   feeToken: 'ETH', estimatedTime: '< 5s',  networkFeeUsdc: '0.25'   },
+    TRON: { networkFee: '1',        feeToken: 'TRX', estimatedTime: '~ 60s', networkFeeUsdc: '0.10'   },
+    BSC:  { networkFee: '0.0005',   feeToken: 'BNB', estimatedTime: '~ 15s', networkFeeUsdc: '0.15'   },
   };
 
-  const fee = feeTable[chainId.toUpperCase()] ?? { networkFee: '0', feeToken: 'UNKNOWN', estimatedTime: 'unknown' };
+  const fee = feeTable[chainId.toUpperCase()] ?? { networkFee: '0', feeToken: 'UNKNOWN', estimatedTime: 'unknown', networkFeeUsdc: '0' };
 
   const amountNum = parseFloat(amount);
   const LARGE_WITHDRAWAL_THRESHOLD = 10000; // USDC
+
+  // estimatedReceiveAmount: gas 由原生代币支付，不从 USDC 中扣除，到账即为输入金额
+  const estimatedReceiveAmount = amountNum.toFixed(2);
 
   return c.json({
     success: true,
@@ -382,6 +386,7 @@ fundFlowRoutes.get('/withdraw-estimate', async (c) => {
       inputAmount: amount,
       chainId,
       ...fee,
+      estimatedReceiveAmount,
       requiresApproval: amountNum >= LARGE_WITHDRAWAL_THRESHOLD,
       approvalThreshold: LARGE_WITHDRAWAL_THRESHOLD.toString(),
     },
