@@ -63,16 +63,9 @@ JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations
-# Solana - Ankr Premium RPC
-SOLANA_RPC_URL = "https://rpc.ankr.com/solana/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
-SOLANA_DEVNET_RPC_URL = "https://devnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3"
+# 所有链的 RPC URL 由代码根据 ANKR_API_KEY 动态构建，无需在此硬编码
+# 换 key 只需改 ANKR_API_KEY 一处
 SOLANA_CLUSTER = "mainnet-beta"
-
-# Ethereum - Ankr Premium RPC
-ETHEREUM_RPC_URL = "https://rpc.ankr.com/eth/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
-
-# BSC - Ankr Premium RPC
-BSC_MAINNET_RPC_URL = "https://rpc.ankr.com/bsc/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 BSC_TESTNET_RPC_URL = "https://rpc.ankr.com/bsc_testnet_chapel/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 
 # Privy Configuration (for TRON wallet creation)
@@ -211,14 +204,8 @@ JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations for Development
-# Solana - Ankr Premium RPC
-SOLANA_RPC_URL = "https://rpc.ankr.com/solana/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
-SOLANA_DEVNET_RPC_URL = "https://rpc.ankr.com/solana_devnet/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
+# 所有链 RPC URL 由代码根据 ANKR_API_KEY 动态构建
 SOLANA_CLUSTER = "mainnet-beta"
-
-# BSC - Ankr Premium RPC
-BSC_MAINNET_RPC_URL = "https://rpc.ankr.com/bsc/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
-BSC_TESTNET_RPC_URL = "https://rpc.ankr.com/bsc_testnet_chapel/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 
 [env.development.ai]
 binding = "AI"
@@ -254,14 +241,8 @@ JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations for Production
-# Solana - Ankr Premium RPC
-SOLANA_RPC_URL = "https://rpc.ankr.com/solana/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
-SOLANA_DEVNET_RPC_URL = "https://rpc.ankr.com/solana_devnet/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
+# 所有链 RPC URL 由代码根据 ANKR_API_KEY 动态构建
 SOLANA_CLUSTER = "mainnet-beta"
-
-# BSC - Ankr Premium RPC
-BSC_MAINNET_RPC_URL = "https://rpc.ankr.com/bsc/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
-BSC_TESTNET_RPC_URL = "https://rpc.ankr.com/bsc_testnet_chapel/dbc061fd3f64df6eebb0bd7c521656aedf3f58d2a8c10213713137614ca34106"
 
 [env.production.ai]
 binding = "AI"
