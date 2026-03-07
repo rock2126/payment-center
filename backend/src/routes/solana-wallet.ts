@@ -851,24 +851,31 @@ app.get('/balance', async (c) => {
     const usdtAmount = Number(usdtRaw) / Math.pow(10, TOKEN_DECIMALS);
     const usdtFormatted = usdtAmount.toFixed(TOKEN_DECIMALS);
 
-    // 总 USD 估值（USDC/USDT 按 1:1 计）
-    const totalUsdValue = parseFloat((solUsdValue + usdcAmount + usdtAmount).toFixed(2));
+    // 总 USD 估值：只计 supportedTokens（USDC + USDT），SOL 为 gas 代币不计入
+    const totalUsdValue = parseFloat((usdcAmount + usdtAmount).toFixed(2));
 
     console.log(`[Balance] Address: ${walletAddress}, SOL: ${solFormatted} ($${solUsdValue}), USDC: ${usdcFormatted}, USDT: ${usdtFormatted}, total: $${totalUsdValue}`);
 
     const insufficientBalance = totalUsdValue < 10;
 
-    // balances: { TOKEN: [usdValue, amount, insufficient] }  insufficient = 该token估值 < $10
+    // balances 只返回 supportedTokens（与 GET /api/deposit/supportedTokens SOL 链一致）
+    // SOL 为原生 gas 代币，不在入金支持列表内，单独以 gasBalance 字段返回
+    const MIN_AMOUNTS: Record<string, string> = {
+      USDC: '10',
+      USDT: '10',
+    };
+
     return c.json({
       address: walletAddress,
       solPrice,
       totalUsdValue,
       insufficientBalance,
       ...(insufficientBalance ? { insufficientBalanceMessage: `当前余额 $${totalUsdValue} 不足最低出金要求 $10` } : {}),
+      // gas 代币余额（独立字段，仅供 Gas 不足提示使用）
+      gasBalance: { token: 'SOL', amount: solFormatted, usdValue: solUsdValue },
       balances: {
-        SOL:  [solUsdValue,                        solFormatted,  solUsdValue < 10],
-        USDC: [parseFloat(usdcAmount.toFixed(2)),  usdcFormatted, usdcAmount < 10],
-        USDT: [parseFloat(usdtAmount.toFixed(2)),  usdtFormatted, usdtAmount < 10],
+        USDC: { usdValue: parseFloat(usdcAmount.toFixed(2)), amount: usdcFormatted, minAmount: MIN_AMOUNTS.USDC },
+        USDT: { usdValue: parseFloat(usdtAmount.toFixed(2)), amount: usdtFormatted, minAmount: MIN_AMOUNTS.USDT },
       },
     });
 
@@ -1025,6 +1032,11 @@ app.post('/transfer', async (c) => {
       'USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
       'USDT': 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
     };
+    // SPL token decimal places (USDC and USDT both use 6)
+    const TOKEN_DECIMALS_MAP: Record<string, number> = {
+      'USDC': 6,
+      'USDT': 6,
+    };
 
     const mintAddress = TOKEN_MINTS[token];
     if (!mintAddress) {
@@ -1097,12 +1109,17 @@ app.post('/transfer', async (c) => {
     }
 
     // Add transfer instruction
+    // amount is a human-readable decimal (e.g. "0.5"), must be converted to
+    // the token's smallest unit before passing to createTransferInstruction.
+    const tokenDecimals = TOKEN_DECIMALS_MAP[token] ?? 6;
+    const amountInSmallestUnit = BigInt(Math.round(parseFloat(amount) * 10 ** tokenDecimals));
+
     instructions.push(
       createTransferInstruction(
-        sourceATA, // source
-        destinationATA, // destination
-        walletPubkey, // owner
-        BigInt(amount) // amount in smallest units
+        sourceATA,       // source
+        destinationATA,  // destination
+        walletPubkey,    // owner
+        amountInSmallestUnit
       )
     );
 

@@ -160,19 +160,79 @@ verify-routes /check-token → 无效 → 401
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | userId | string | 是 | 用户 ID |
-| tradeAccountId | string | 否 | 交易账户 ID |
-| type | string | 否 | `deposit` / `withdrawal` |
-| page | number | 否 | 当前页（默认 1） |
-| limit | number | 否 | 每页条数（默认 20） |
+| limit | number | 否 | 每页条数（默认 50，最大 200） |
+| offset | number | 否 | 分页偏移（默认 0） |
+| eventType | string | 否 | 逗号分隔的事件类型，见下方枚举 |
+| token | string | 否 | 按 token 过滤，如 `USDC` |
+| chain | string | 否 | 按链过滤，如 `SOL` / `ETH` |
+| startTime | string | 否 | 开始时间，格式 `YYYY-MM-DD HH:MM:SS`（如 `2026-03-01 00:00:00`） |
+| endTime | string | 否 | 结束时间，格式 `YYYY-MM-DD HH:MM:SS`（如 `2026-03-07 23:59:59`） |
 
-**测试结果** ✅ HTTP 200：
+**eventType 枚举值**：
+
+| 值 | 说明 |
+|----|------|
+| `deposit_detected` | 检测到入金 |
+| `deposit_bridge_started` | 入金跨链开始 |
+| `deposit_swap_started` | 入金 Swap 开始 |
+| `deposit_completed` | 入金到账完成 |
+| `withdrawal_initiated` | 出金发起 |
+| `withdrawal_bridge_started` | 出金跨链开始 |
+| `withdrawal_swap_started` | 出金 Swap 开始 |
+| `withdrawal_completed` | 出金完成 |
+| `balance_updated` | 余额更新 |
+| `trading_enabled` | 交易功能开启 |
+| `trading_disabled` | 交易功能关闭 |
+| `anomaly_detected` | 异常事件 |
+
+**data 数组对象字段**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | number | 自增主键 |
+| `eventId` | string | 唯一事件 ID（UUID） |
+| `userId` | string | 用户 ID |
+| `eventType` | string | 事件类型（见上方枚举） |
+| `depositId` | string \| null | 关联入金订单 ID |
+| `withdrawalId` | string \| null | 关联出金订单 ID |
+| `bridgeOrderId` | string \| null | 关联跨链订单 ID |
+| `swapOrderId` | string \| null | 关联 Swap 订单 ID |
+| `chain` | string \| null | 链标识，如 `SOL` / `ETH` |
+| `token` | string \| null | 代币符号，如 `USDC` |
+| `amount` | string \| null | 本次事件涉及金额（USDC，人类可读小数） |
+| `balanceBefore` | string \| null | 操作前余额快照 |
+| `balanceAfter` | string \| null | 操作后余额快照 |
+| `txHash` | string \| null | 链上交易哈希 |
+| `metadata` | string \| null | JSON 字符串，附加信息（如错误原因、跨链详情） |
+| `createdAt` | string (ISO 8601) | 事件创建时间 |
+
+**响应示例** ✅ HTTP 200：
 ```json
 {
   "success": true,
-  "data": [],
+  "data": [
+    {
+      "id": 1,
+      "eventId": "evt_01J9XXXXXXXXXXXXXX",
+      "userId": "114316641",
+      "eventType": "deposit_completed",
+      "depositId": "dep_01J9XXXXXXXXXXXXXX",
+      "withdrawalId": null,
+      "bridgeOrderId": null,
+      "swapOrderId": null,
+      "chain": "SOL",
+      "token": "USDC",
+      "amount": "100.00",
+      "balanceBefore": "0.00",
+      "balanceAfter": "100.00",
+      "txHash": "5xNy...abc",
+      "metadata": null,
+      "createdAt": "2026-03-07T08:00:00.000Z"
+    }
+  ],
   "pagination": {
-    "total": 0,
-    "limit": 5,
+    "total": 1,
+    "limit": 50,
     "offset": 0,
     "hasMore": false
   }
@@ -287,7 +347,9 @@ verify-routes /check-token → 无效 → 401
 | `networkFee` | string | 链上 Gas 费用（原生代币计价，如 SOL / ETH） |
 | `feeToken` | string | Gas 费用代币符号 |
 | `networkFeeUsdc` | string | Gas 费用折合 USDC 的近似值（仅供展示用，实际从原生代币钱包扣除） |
-| `estimatedReceiveAmount` | string | 预计到账 USDC 数量（Gas 由原生代币支付，不从 USDC 中扣除，等于输入金额） |
+| `serviceFeeRate` | string | 平台服务费率（固定 `0.01%`） |
+| `serviceFee` | string | 本次出金的服务费金额（USDC，从出金金额中扣除） |
+| `estimatedReceiveAmount` | string | 预计到账 USDC 数量（= 出金金额 − 服务费，Gas 另由原生代币支付） |
 | `estimatedTime` | string | 预计到账时间 |
 | `requiresApproval` | boolean | 是否需要人工审批（≥ 10000 USDC 触发） |
 | `approvalThreshold` | string | 人工审批阈值（USDC） |
@@ -302,7 +364,9 @@ verify-routes /check-token → 无效 → 401
     "networkFee": "0.000005",
     "feeToken": "SOL",
     "networkFeeUsdc": "0.001",
-    "estimatedReceiveAmount": "100.00",
+    "serviceFeeRate": "0.01%",
+    "serviceFee": "0.010000",
+    "estimatedReceiveAmount": "99.99",
     "estimatedTime": "< 10s",
     "requiresApproval": false,
     "approvalThreshold": "10000"
@@ -2291,23 +2355,28 @@ Authorization: Bearer <Privy Access Token>
 {
   "address": "BWeLyCoK...",
   "solPrice": 89.78,
-  "totalUsdValue": 215.30,
+  "totalUsdValue": 197.50,
   "insufficientBalance": false,
+  "gasBalance": { "token": "SOL", "amount": "0.200000000", "usdValue": 17.96 },
   "balances": {
-    "SOL":  [17.96, "0.200000000", false],
-    "USDC": [125.50, "125.500000", false],
-    "USDT": [72.00, "72.000000", false]
-  },
-  "solBalance": "0.200000000",
-  "solBalanceLamports": 200000000,
-  "usdcBalance": "125.500000",
-  "usdcBalanceRaw": 125500000,
-  "usdtBalance": "72.000000",
-  "usdtBalanceRaw": 72000000
+    "USDC": { "usdValue": 125.50, "amount": "125.500000", "minAmount": "10" },
+    "USDT": { "usdValue": 72.00,  "amount": "72.000000",  "minAmount": "10" }
+  }
 }
 ```
 
-> `balances` 每个 token 格式：`[usdValue, amount, insufficient]`，第三位 `true` 表示该 token 估值 < $10  
+**字段说明**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `totalUsdValue` | number | 可提现 token 总估值（USDC + USDT，不含 SOL） |
+| `gasBalance` | object | SOL gas 代币余额（独立字段，仅供 Gas 不足提示使用，不在 `balances` 中） |
+| `balances` | object | 仅包含 `GET /api/deposit/supportedTokens` SOL 链支持的入金 token（当前为 USDC、USDT） |
+| `balances[token].usdValue` | number | 该 token 当前折合 USD 估值 |
+| `balances[token].amount` | string | 链上实际余额（人类可读小数） |
+| `balances[token].minAmount` | string | 最低要求数量；前端用 `amount < minAmount` 判断余额不足 |
+
+> `minAmount` 固定值：USDC `"10"`、USDT `"10"`  
 > `insufficientBalance: true` 时额外返回 `insufficientBalanceMessage`（总估值 < $10）  
 > `solPrice` 来自 Binance `SOLUSDC` 实时报价；USDC/USDT 按 1:1 计
 

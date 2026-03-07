@@ -141,8 +141,23 @@ fundFlowRoutes.get('/history', async (c) => {
   const eventTypes = eventTypeRaw ? eventTypeRaw.split(',').map(s => s.trim()).filter(Boolean) : undefined;
   const token = c.req.query('token') || undefined;
   const chain = c.req.query('chain') || undefined;
-  const startTime = c.req.query('startTime') ? parseInt(c.req.query('startTime')!) : undefined;
-  const endTime = c.req.query('endTime') ? parseInt(c.req.query('endTime')!) : undefined;
+
+  // startTime / endTime 支持两种格式：
+  //   1. "YYYY-MM-DD HH:MM:SS" 或 "YYYY-MM-DD"（推荐）
+  //   2. 毫秒时间戳（向后兼容）
+  function parseTimeParam(raw: string | undefined): number | undefined {
+    if (!raw) return undefined;
+    // 毫秒时间戳：纯数字且长度 >= 10
+    if (/^\d{10,}$/.test(raw)) return parseInt(raw);
+    // YYYY-MM-DD HH:MM:SS 或 YYYY-MM-DD → 转为 ISO 格式再解析（避免跨平台问题）
+    const iso = raw.replace(' ', 'T');
+    const ms = new Date(iso).getTime();
+    if (isNaN(ms)) return undefined;
+    return ms;
+  }
+
+  const startTime = parseTimeParam(c.req.query('startTime') ?? undefined);
+  const endTime   = parseTimeParam(c.req.query('endTime')   ?? undefined);
 
   try {
     const { records, total } = await getLedgerHistory({
@@ -377,8 +392,13 @@ fundFlowRoutes.get('/withdraw-estimate', async (c) => {
   const amountNum = parseFloat(amount);
   const LARGE_WITHDRAWAL_THRESHOLD = 10000; // USDC
 
-  // estimatedReceiveAmount: gas 由原生代币支付，不从 USDC 中扣除，到账即为输入金额
-  const estimatedReceiveAmount = amountNum.toFixed(2);
+  // 平台服务费：0.01%，从出金 USDC 金额中扣除
+  const SERVICE_FEE_RATE = 0.0001;
+  const serviceFee = (amountNum * SERVICE_FEE_RATE).toFixed(6);
+  const serviceFeeRate = '0.01%';
+
+  // estimatedReceiveAmount: 扣除服务费后的到账金额（Gas 由原生代币支付，不从 USDC 中扣除）
+  const estimatedReceiveAmount = (amountNum - parseFloat(serviceFee)).toFixed(2);
 
   return c.json({
     success: true,
@@ -386,6 +406,8 @@ fundFlowRoutes.get('/withdraw-estimate', async (c) => {
       inputAmount: amount,
       chainId,
       ...fee,
+      serviceFeeRate,
+      serviceFee,
       estimatedReceiveAmount,
       requiresApproval: amountNum >= LARGE_WITHDRAWAL_THRESHOLD,
       approvalThreshold: LARGE_WITHDRAWAL_THRESHOLD.toString(),
