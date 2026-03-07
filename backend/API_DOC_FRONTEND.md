@@ -2353,14 +2353,19 @@ Authorization: Bearer <Privy Access Token>
 **响应**：
 ```json
 {
-  "address": "BWeLyCoK...",
-  "solPrice": 89.78,
-  "totalUsdValue": 197.50,
-  "insufficientBalance": false,
-  "gasBalance": { "token": "SOL", "amount": "0.200000000", "usdValue": 17.96 },
-  "balances": {
-    "USDC": { "usdValue": 125.50, "amount": "125.500000", "minAmount": "10" },
-    "USDT": { "usdValue": 72.00,  "amount": "72.000000",  "minAmount": "10" }
+  "success": true,
+  "code": 200,
+  "msg": "ok",
+  "data": {
+    "address": "BWeLyCoK...",
+    "solPrice": 89.78,
+    "totalUsdValue": 197.50,
+    "insufficientBalance": false,
+    "gasBalance": { "token": "SOL", "amount": "0.200000000", "usdValue": 17.96 },
+    "balances": [
+      { "symbol": "USDC", "usdValue": 125.50, "amount": "125.500000", "minAmount": "10" },
+      { "symbol": "USDT", "usdValue": 72.00,  "amount": "72.000000",  "minAmount": "10" }
+    ]
   }
 }
 ```
@@ -2371,10 +2376,11 @@ Authorization: Bearer <Privy Access Token>
 |------|------|------|
 | `totalUsdValue` | number | 可提现 token 总估值（USDC + USDT，不含 SOL） |
 | `gasBalance` | object | SOL gas 代币余额（独立字段，仅供 Gas 不足提示使用，不在 `balances` 中） |
-| `balances` | object | 仅包含 `GET /api/deposit/supportedTokens` SOL 链支持的入金 token（当前为 USDC、USDT） |
-| `balances[token].usdValue` | number | 该 token 当前折合 USD 估值 |
-| `balances[token].amount` | string | 链上实际余额（人类可读小数） |
-| `balances[token].minAmount` | string | 最低要求数量；前端用 `amount < minAmount` 判断余额不足 |
+| `balances` | array | 仅包含 `GET /api/deposit/supportedTokens` SOL 链支持的入金 token（当前为 USDC、USDT） |
+| `balances[].symbol` | string | Token 符号，如 `USDC` / `USDT` |
+| `balances[].usdValue` | number | 该 token 当前折合 USD 估值 |
+| `balances[].amount` | string | 链上实际余额（人类可读小数） |
+| `balances[].minAmount` | string | 最低要求数量；前端用 `amount < minAmount` 判断余额不足 |
 
 > `minAmount` 固定值：USDC `"10"`、USDT `"10"`  
 > `insufficientBalance: true` 时额外返回 `insufficientBalanceMessage`（总估值 < $10）  

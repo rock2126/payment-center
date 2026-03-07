@@ -866,16 +866,19 @@ app.get('/balance', async (c) => {
     };
 
     return c.json({
-      address: walletAddress,
-      solPrice,
-      totalUsdValue,
-      insufficientBalance,
-      ...(insufficientBalance ? { insufficientBalanceMessage: `当前余额 $${totalUsdValue} 不足最低出金要求 $10` } : {}),
-      // gas 代币余额（独立字段，仅供 Gas 不足提示使用）
-      gasBalance: { token: 'SOL', amount: solFormatted, usdValue: solUsdValue },
-      balances: {
-        USDC: { usdValue: parseFloat(usdcAmount.toFixed(2)), amount: usdcFormatted, minAmount: MIN_AMOUNTS.USDC },
-        USDT: { usdValue: parseFloat(usdtAmount.toFixed(2)), amount: usdtFormatted, minAmount: MIN_AMOUNTS.USDT },
+      success: true,
+      data: {
+        address: walletAddress,
+        solPrice,
+        totalUsdValue,
+        insufficientBalance,
+        ...(insufficientBalance ? { insufficientBalanceMessage: `当前余额 $${totalUsdValue} 不足最低出金要求 $10` } : {}),
+        // gas 代币余额（独立字段，仅供 Gas 不足提示使用）
+        gasBalance: { token: 'SOL', amount: solFormatted, usdValue: solUsdValue },
+        balances: [
+          { symbol: 'USDC', usdValue: parseFloat(usdcAmount.toFixed(2)), amount: usdcFormatted, minAmount: MIN_AMOUNTS.USDC },
+          { symbol: 'USDT', usdValue: parseFloat(usdtAmount.toFixed(2)), amount: usdtFormatted, minAmount: MIN_AMOUNTS.USDT },
+        ],
       },
     });
 
