@@ -721,10 +721,11 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     };
     const chainId = chainIdMap[deposit.chain] || deposit.chain.toUpperCase();
 
+    // 🔥 用 onConflictDoUpdate 防止 transactionId UNIQUE 冲突（同一笔 txHash 重复检测时更新 userId）
     await db.insert(coboSchema.deposits).values({
       depositId,
       transactionId: deposit.txHash || null,
-      userId: tradeAccountId,  // 🔥 现在一定有值了
+      userId: tradeAccountId,
       walletId,
       chainId,
       tokenId: `${chainId}_${deposit.token}`, // 如 SOL_USDC
@@ -738,9 +739,18 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       createdAt: now,
       updatedAt: now,
       completedAt: now,
+    }).onConflictDoUpdate({
+      target: coboSchema.deposits.transactionId,
+      set: {
+        userId: tradeAccountId,
+        walletId,
+        status: 'completed',
+        updatedAt: now,
+        completedAt: now,
+      },
     });
 
-    console.log(`[DepositMonitor] ✅ Saved deposit to D1: ${depositId}, amount=${deposit.amount} ${deposit.token}`);
+    console.log(`[DepositMonitor] ✅ Saved deposit to D1: ${depositId}, userId=${tradeAccountId}, amount=${deposit.amount} ${deposit.token}`);
 
     // ==================== Ledger 集成 ====================
     const isSolanaUsdc = chainId === 'SOL' && deposit.token === 'USDC';
