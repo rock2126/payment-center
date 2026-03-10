@@ -63,8 +63,7 @@ JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations
-# 所有链的 RPC URL 由代码根据 ANKR_API_KEY 动态构建，无需在此硬编码
-# 换 key 只需改 ANKR_API_KEY 一处
+SOLANA_RPC_URL = "https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3"
 SOLANA_CLUSTER = "mainnet-beta"
 
 # Privy Configuration (for TRON wallet creation)
@@ -203,7 +202,7 @@ JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations for Development
-# 所有链 RPC URL 由代码根据 ANKR_API_KEY 动态构建
+SOLANA_RPC_URL = "https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3"
 SOLANA_CLUSTER = "mainnet-beta"
 
 [env.development.ai]
@@ -240,7 +239,7 @@ JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations for Production
-# 所有链 RPC URL 由代码根据 ANKR_API_KEY 动态构建
+SOLANA_RPC_URL = "https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3"
 SOLANA_CLUSTER = "mainnet-beta"
 
 [env.production.ai]
