@@ -631,7 +631,8 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     const now = new Date();
 
     // 🔥 查询 tradeAccountId 和 walletId（从 userDepositAddresses 表）
-    let tradeAccountId = deposit.privyUserId || '';
+    // 注意：'unknown' 视为空值，优先从 DB/KV 反查真实 userId
+    let tradeAccountId = (deposit.privyUserId && deposit.privyUserId !== 'unknown') ? deposit.privyUserId : '';
     let walletId = 'unknown';
     
     try {
