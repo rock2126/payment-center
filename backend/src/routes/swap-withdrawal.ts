@@ -251,7 +251,7 @@ async function confirmSolanaTransaction(
   txHash: string,
   maxAttempts = 30
 ): Promise<boolean> {
-  const rpcUrl = env.SOLANA_RPC_URL || (env.ANKR_API_KEY ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}` : 'https://api.mainnet-beta.solana.com');
+  const rpcUrl = env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`;
   for (let i = 0; i < maxAttempts; i++) {
     const resp = await fetch(rpcUrl, {
       method: 'POST',

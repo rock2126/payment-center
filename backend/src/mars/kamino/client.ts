@@ -302,8 +302,9 @@ export function createKaminoSDKClient(
   cache: MarsDataCache,
   env?: {
     SOLANA_RPC_URL?: string;
+    HELIUS_API_KEY?: string;
   }
 ): KaminoSDKClient {
-  const rpcEndpoint = env?.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${env?.ANKR_API_KEY}`;
+  const rpcEndpoint = env?.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${env?.HELIUS_API_KEY}`;
   return new KaminoSDKClient(rpcEndpoint, cache);
 }

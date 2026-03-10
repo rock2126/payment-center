@@ -9,6 +9,7 @@ import { neon } from '@neondatabase/serverless';
 type Bindings = {
   NEON_DATABASE_URL: string;
   SOLANA_RPC_URL?: string;
+  HELIUS_API_KEY?: string;
 };
 
 const app = new Hono<{ Bindings: Bindings }>();

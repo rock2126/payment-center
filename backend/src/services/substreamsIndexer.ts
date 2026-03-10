@@ -158,11 +158,12 @@ export async function runIncrementalSync(env: Env): Promise<IndexerStats> {
  */
 async function getLatestSolanaBlock(env: Env): Promise<number> {
 	try {
-		if (!env.SOLANA_RPC_URL) {
-			throw new Error('SOLANA_RPC_URL not configured');
+		const rpcUrl = env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`;
+		if (!rpcUrl || rpcUrl.includes('undefined')) {
+			throw new Error('HELIUS_API_KEY not configured');
 		}
 		
-		const response = await fetch(env.SOLANA_RPC_URL, {
+		const response = await fetch(rpcUrl, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({

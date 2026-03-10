@@ -80,6 +80,7 @@ export function createMarsModule(env: {
   JUPITER_LEND_API_BASE_URL?: string;
   JUPITER_API_BASE_URL?: string;
   SOLANA_RPC_URL?: string;
+  HELIUS_API_KEY?: string;
 }) {
   // 创建缓存实例
   const cache = new MarsDataCache(env.KV);

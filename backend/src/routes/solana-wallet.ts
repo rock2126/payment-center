@@ -784,74 +784,57 @@ app.get('/balance', async (c) => {
       walletAddress = solanaWallet.address;
     }
 
-    // 获取 RPC URL
-    const ankrKey = c.env.ANKR_API_KEY;
-    const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
+    // 获取 RPC URL（Helius）
+    const rpcUrl = c.env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
 
     // Mint 地址 (Solana mainnet)
     const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
     const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
     const TOKEN_DECIMALS = 6;
 
-    // Promise.race 超时工具（兼容 Cloudflare Workers，不依赖 AbortSignal.timeout）
-    function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
-      return Promise.race([
-        promise,
-        new Promise<T>(resolve => setTimeout(() => resolve(fallback), ms)),
-      ]);
-    }
-
-    // 并发查询：3 个 RPC 合并为 1 次 batch + SOL 价格（独立并发）
-    const rpcBatch = [
+    const rpcRequests = [
       { jsonrpc: '2.0', id: 1, method: 'getBalance', params: [walletAddress] },
       { jsonrpc: '2.0', id: 2, method: 'getTokenAccountsByOwner', params: [walletAddress, { mint: USDC_MINT }, { encoding: 'jsonParsed' }] },
       { jsonrpc: '2.0', id: 3, method: 'getTokenAccountsByOwner', params: [walletAddress, { mint: USDT_MINT }, { encoding: 'jsonParsed' }] },
     ];
 
-    // SOL 价格：先从 KV 缓存读，并发刷新 Binance（2s 超时），失败用缓存兜底
+    // SOL 价格：先读 KV 缓存，并发刷新 Binance（3s 超时），失败用缓存兜底
     const cachedPriceStr = await c.env.KV?.get('sol:price:usd').catch(() => null);
     const cachedPrice = cachedPriceStr ? parseFloat(cachedPriceStr) : 0;
 
     const [batchResults, solPriceResult] = await Promise.all([
-      // 单次 batch RPC，8s 超时降级为空数组
-      withTimeout(
-        fetch(rpcUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(rpcBatch),
-        }).then(r => r.json() as Promise<any[]>).catch(() => []),
-        8000,
-        []
-      ),
+      // Helius batch RPC（3 个请求合并为 1 次）
+      fetch(rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rpcRequests) })
+        .then(r => r.json() as Promise<any[]>)
+        .catch(() => [] as any[]),
 
-      // SOL 价格（Binance），2s 超时 → 用 KV 缓存值 → 用 0
-      withTimeout(
-        fetch('https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDC')
-          .then(r => r.json() as Promise<any>)
-          .catch(() => null),
-        2000,
-        null
-      ),
+      // Binance SOL 价格，3s 超时降级到 null
+      Promise.race([
+        fetch('https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDC').then(r => r.json() as Promise<any>),
+        new Promise<null>(resolve => setTimeout(() => resolve(null), 3000)),
+      ]).catch(() => null),
     ]);
 
-    // 异步写回 KV 价格缓存（不阻断响应，TTL 2分钟）
-    const freshPrice = solPriceResult?.price ? parseFloat(solPriceResult.price) : 0;
+    const batchMap = new Map<number, any>();
+    if (Array.isArray(batchResults)) batchResults.forEach((r: any) => batchMap.set(r.id, r));
+
+    // 异步写回 KV 价格缓存（TTL 2分钟，不阻断响应）
+    const freshPrice = (solPriceResult as any)?.price ? parseFloat((solPriceResult as any).price) : 0;
     if (freshPrice > 0) {
       c.executionCtx?.waitUntil?.(
         c.env.KV?.put('sol:price:usd', String(freshPrice), { expirationTtl: 120 }).catch(() => {})
       );
     }
 
-    // 按 id 解包 batch 结果
-    const solBalanceResult = (batchResults as any[])?.find((r: any) => r.id === 1) ?? {};
-    const usdcResult       = (batchResults as any[])?.find((r: any) => r.id === 2) ?? {};
-    const usdtResult       = (batchResults as any[])?.find((r: any) => r.id === 3) ?? {};
+    const solBalanceResult = batchMap.get(1) ?? {};
+    const usdcResult       = batchMap.get(2) ?? {};
+    const usdtResult       = batchMap.get(3) ?? {};
 
     // SOL
     const solLamports: number = solBalanceResult.result?.value || 0;
     const solAmount = solLamports / 1e9;
     const solFormatted = solAmount.toFixed(9);
-    // 优先用 Binance 实时价，超时则用 KV 缓存价，均失败则为 0
+    // 优先 Binance 实时价，超时则用 KV 缓存价
     const solPrice: number = freshPrice > 0 ? freshPrice : cachedPrice;
     const solUsdValue = parseFloat((solAmount * solPrice).toFixed(2));
 
@@ -1095,8 +1078,7 @@ app.post('/transfer', async (c) => {
     });
 
     // Check if destination ATA exists
-    const ankrKey = c.env.ANKR_API_KEY;
-    const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
+    const rpcUrl = c.env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
 
     const destAtaResponse = await fetch(rpcUrl, {
       method: 'POST',

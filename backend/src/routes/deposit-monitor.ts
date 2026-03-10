@@ -54,7 +54,7 @@ const getRpcUrl = (chain: string, env: Env) => {
     tron: withAnkr('https://rpc.ankr.com/premium-http/tron'),
     ethereum: env.ETHEREUM_RPC_URL || withAnkr('https://rpc.ankr.com/eth'),
     bsc: env.BSC_MAINNET_RPC_URL || withAnkr('https://rpc.ankr.com/bsc'),
-    solana: env.SOLANA_RPC_URL || withAnkr('https://rpc.ankr.com/solana'),
+    solana: env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`,
   };
   return rpcs[chain] || '';
 };

@@ -607,8 +607,7 @@ async function handlePrivyTransfer(
   });
 
   // Check if destination ATA exists
-  const ankrKey = env.ANKR_API_KEY;
-  const rpcUrl = env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
+  const rpcUrl = env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`;
 
   const destAtaResponse = await fetch(rpcUrl, {
     method: 'POST',
@@ -781,8 +780,7 @@ async function handleUserPrivyTransfer(
   });
 
   // Check if destination ATA exists
-  const ankrKey = env.ANKR_API_KEY;
-  const rpcUrl = env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${ankrKey}`;
+  const rpcUrl = env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`;
 
   const destAtaResponse = await fetch(rpcUrl, {
     method: 'POST',
