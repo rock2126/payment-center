@@ -2826,6 +2826,71 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 
 ---
 
+### POST /api/swap/build-tx（2026-03-10 新增）
+
+构建未签名 Swap 交易，返回 base64 编码的 `VersionedTransaction` 给前端，**前端自行签名并广播**，后端不持有私钥、不签名、不广播。
+
+**适用场景**：前端用户连接自己的钱包（Phantom / Backpack 等），发起 SOL 链上任意 Token 互换。
+
+**请求体**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| fromToken | string | ✅ | 来源 Token（`USDC`、`USDT`、`SOL`、`JUP` 等） |
+| toToken | string | ✅ | 目标 Token |
+| amount | string | ✅ | 数量（最小单位） |
+| fromAddress | string | ✅ | 用户钱包地址（公钥），必须是真实地址 |
+| slippageBps | number | 否 | 滑点 BPS（默认 `50` = 0.5%） |
+| provider | string | 否 | `"lifi"`（默认）或 `"jupiter"` |
+
+```json
+{
+  "fromToken": "USDT",
+  "toToken": "USDC",
+  "amount": "10000000",
+  "fromAddress": "CRfHD522oYZeLfYEzFs3QHiUH3NH9tbea9izcBqzLxko",
+  "slippageBps": 50,
+  "provider": "jupiter"
+}
+```
+
+**成功响应**（HTTP 200）：
+```json
+{
+  "success": true,
+  "code": 200,
+  "data": {
+    "swapTransaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQAHCw...",
+    "fromToken": "USDT",
+    "toToken": "USDC",
+    "inputAmount": "10000000",
+    "expectedOutputAmount": "9977000",
+    "minOutputAmount": "9927000",
+    "slippageBps": 50,
+    "provider": "jupiter",
+    "quoteData": { "...原始 quote 信息..." }
+  }
+}
+```
+
+**前端使用方式**：
+```typescript
+// 1. 调用接口获取未签名交易
+const { data } = await POST('/api/swap/build-tx', body);
+
+// 2. 反序列化
+import { VersionedTransaction } from '@solana/web3.js';
+const txBytes = Buffer.from(data.swapTransaction, 'base64');
+const tx = VersionedTransaction.deserialize(txBytes);
+
+// 3. 前端钱包签名 + 广播（provider = Phantom / wallet-adapter 等）
+const signature = await provider.sendTransaction(tx, connection);
+```
+
+> `swapTransaction` 是 base64 编码的 Solana `VersionedTransaction`，包含完整的 instructions、account metas、address lookup tables 和 recent blockhash，前端反序列化后直接用钱包签名发送即可。
+
+---
+
 ### POST /api/swap/deposit
 
 将其他 Solana Token（SOL / USDT / JUP 等）通过 Jupiter Swap 换成 USDC 入金。**需要在请求体中传 `walletId`（Privy 服务端钱包 ID）**，后端自动签名并广播交易，前端无需持有私钥。

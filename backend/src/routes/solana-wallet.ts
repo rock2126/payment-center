@@ -793,46 +793,66 @@ app.get('/balance', async (c) => {
     const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
     const TOKEN_DECIMALS = 6;
 
-    // 并发查询：SOL余额 + USDC余额 + USDT余额 + SOL价格
-    const [solBalanceResult, usdcResult, usdtResult, solPriceResult] = await Promise.all([
-      // SOL 余额
-      fetch(rpcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getBalance', params: [walletAddress] }),
-      }).then(r => r.json() as Promise<any>),
+    // Promise.race 超时工具（兼容 Cloudflare Workers，不依赖 AbortSignal.timeout）
+    function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+      return Promise.race([
+        promise,
+        new Promise<T>(resolve => setTimeout(() => resolve(fallback), ms)),
+      ]);
+    }
 
-      // USDC 余额
-      fetch(rpcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0', id: 2, method: 'getTokenAccountsByOwner',
-          params: [walletAddress, { mint: USDC_MINT }, { encoding: 'jsonParsed' }],
-        }),
-      }).then(r => r.json() as Promise<any>),
+    // 并发查询：3 个 RPC 合并为 1 次 batch + SOL 价格（独立并发）
+    const rpcBatch = [
+      { jsonrpc: '2.0', id: 1, method: 'getBalance', params: [walletAddress] },
+      { jsonrpc: '2.0', id: 2, method: 'getTokenAccountsByOwner', params: [walletAddress, { mint: USDC_MINT }, { encoding: 'jsonParsed' }] },
+      { jsonrpc: '2.0', id: 3, method: 'getTokenAccountsByOwner', params: [walletAddress, { mint: USDT_MINT }, { encoding: 'jsonParsed' }] },
+    ];
 
-      // USDT 余额
-      fetch(rpcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0', id: 3, method: 'getTokenAccountsByOwner',
-          params: [walletAddress, { mint: USDT_MINT }, { encoding: 'jsonParsed' }],
-        }),
-      }).then(r => r.json() as Promise<any>),
+    // SOL 价格：先从 KV 缓存读，并发刷新 Binance（2s 超时），失败用缓存兜底
+    const cachedPriceStr = await c.env.KV?.get('sol:price:usd').catch(() => null);
+    const cachedPrice = cachedPriceStr ? parseFloat(cachedPriceStr) : 0;
 
-      // SOL 价格（Binance）
-      fetch('https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDC')
-        .then(r => r.json() as Promise<any>)
-        .catch(() => null),
+    const [batchResults, solPriceResult] = await Promise.all([
+      // 单次 batch RPC，8s 超时降级为空数组
+      withTimeout(
+        fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(rpcBatch),
+        }).then(r => r.json() as Promise<any[]>).catch(() => []),
+        8000,
+        []
+      ),
+
+      // SOL 价格（Binance），2s 超时 → 用 KV 缓存值 → 用 0
+      withTimeout(
+        fetch('https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDC')
+          .then(r => r.json() as Promise<any>)
+          .catch(() => null),
+        2000,
+        null
+      ),
     ]);
+
+    // 异步写回 KV 价格缓存（不阻断响应，TTL 2分钟）
+    const freshPrice = solPriceResult?.price ? parseFloat(solPriceResult.price) : 0;
+    if (freshPrice > 0) {
+      c.executionCtx?.waitUntil?.(
+        c.env.KV?.put('sol:price:usd', String(freshPrice), { expirationTtl: 120 }).catch(() => {})
+      );
+    }
+
+    // 按 id 解包 batch 结果
+    const solBalanceResult = (batchResults as any[])?.find((r: any) => r.id === 1) ?? {};
+    const usdcResult       = (batchResults as any[])?.find((r: any) => r.id === 2) ?? {};
+    const usdtResult       = (batchResults as any[])?.find((r: any) => r.id === 3) ?? {};
 
     // SOL
     const solLamports: number = solBalanceResult.result?.value || 0;
     const solAmount = solLamports / 1e9;
     const solFormatted = solAmount.toFixed(9);
-    const solPrice: number = parseFloat(solPriceResult?.price ?? '0');
+    // 优先用 Binance 实时价，超时则用 KV 缓存价，均失败则为 0
+    const solPrice: number = freshPrice > 0 ? freshPrice : cachedPrice;
     const solUsdValue = parseFloat((solAmount * solPrice).toFixed(2));
 
     // USDC

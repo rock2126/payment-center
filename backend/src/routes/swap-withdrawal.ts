@@ -418,6 +418,103 @@ async function _lifiQuote(params: {
 }
 
 /**
+ * POST /build-tx
+ * 构建未签名 Swap 交易，返回给前端由用户钱包签名发送
+ *
+ * 流程：
+ *   后端 → LiFi/Jupiter 获取 base64 encoded VersionedTransaction
+ *   → 直接返回给前端（不签名，不广播）
+ *   → 前端 provider.sendTransaction(deserialize(swapTransaction))
+ *
+ * body: { fromToken, toToken, amount, fromAddress, slippageBps?, provider? }
+ * provider: 'lifi'（默认）| 'jupiter'
+ */
+app.post('/build-tx', async (c) => {
+  try {
+    const body = await c.req.json<{
+      fromToken: string;
+      toToken: string;
+      amount: string;
+      fromAddress: string;
+      slippageBps?: number;
+      provider?: 'lifi' | 'jupiter';
+    }>();
+
+    const { fromToken, toToken, amount, fromAddress, slippageBps = 50, provider = 'lifi' } = body;
+
+    if (!fromToken || !toToken || !amount || !fromAddress) {
+      return c.json({ success: false, code: 400, msg: '缺少必需参数: fromToken, toToken, amount, fromAddress' }, 400);
+    }
+
+    const from = getTokenInfo(fromToken);
+    const to   = getTokenInfo(toToken);
+    if (!from) return c.json({ success: false, code: 400, msg: `不支持的 fromToken: ${fromToken}` }, 400);
+    if (!to)   return c.json({ success: false, code: 400, msg: `不支持的 toToken: ${toToken}` }, 400);
+
+    const slippageCheck = checkSlippage(slippageBps / 100);
+    if (!slippageCheck.allowed) {
+      return c.json({ success: false, code: 400, msg: slippageCheck.reason }, 400);
+    }
+
+    let swapTransaction: string;  // base64 encoded VersionedTransaction
+    let expectedOutputAmount: string;
+    let minOutputAmount: string;
+    let usedProvider: string;
+    let quoteData: any;
+
+    if (provider === 'jupiter') {
+      // --- Jupiter ---
+      const quote = await getJupiterQuote({ inputMint: from.mint, outputMint: to.mint, amount, slippageBps });
+      const swapTxData = await getJupiterSwapTx({ quoteResponse: quote, userPublicKey: fromAddress });
+      swapTransaction = swapTxData.swapTransaction;
+      expectedOutputAmount = quote.outAmount;
+      minOutputAmount = quote.otherAmountThreshold ?? quote.outAmount;
+      usedProvider = 'jupiter';
+      quoteData = quote;
+    } else {
+      // --- LiFi（默认）---
+      const integrator = getLiFiIntegrator();
+      const lifiResult = await getLiFiDepositQuote({
+        fromMint: from.mint,
+        toMint: to.mint,
+        fromAmount: amount,
+        fromAddress,
+        slippageBps,
+        integrator,
+      });
+      swapTransaction = lifiResult.serializedTx;
+      expectedOutputAmount = lifiResult.toAmount;
+      minOutputAmount = lifiResult.toAmountMin;
+      usedProvider = `lifi:${lifiResult.tool}`;
+      quoteData = lifiResult;
+    }
+
+    return c.json({
+      success: true,
+      code: 200,
+      data: {
+        // base64 encoded VersionedTransaction — 前端直接反序列化后发送
+        // import { VersionedTransaction } from '@solana/web3.js'
+        // const tx = VersionedTransaction.deserialize(Buffer.from(swapTransaction, 'base64'))
+        // await provider.sendTransaction(tx, connection)
+        swapTransaction,
+        fromToken: fromToken.toUpperCase(),
+        toToken: toToken.toUpperCase(),
+        inputAmount: amount,
+        expectedOutputAmount,
+        minOutputAmount,
+        slippageBps,
+        provider: usedProvider,
+        quoteData,
+      },
+    });
+  } catch (error: any) {
+    console.error('[SwapRoute] POST /build-tx error:', error);
+    return c.json({ success: false, code: 500, msg: error.message || '构建交易失败' }, 500);
+  }
+});
+
+/**
  * POST /deposit
  * 入金 Swap：Solana 非 USDC → USDC
  * 由服务端自动执行（检测到非 USDC 入金后触发）
