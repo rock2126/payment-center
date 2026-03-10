@@ -1185,8 +1185,47 @@ app.get('/check/:chain/:address', async (c) => {
   }
 
   try {
-    // 从请求头获取用户 ID（可选）
-    const userId = c.req.header('X-Privy-User-Id') || 'unknown';
+    // 🔥 解析真实 userId：优先级 KV反向映射 > DB > Privy token > Header > 'unknown'
+    let userId = c.req.header('X-Privy-User-Id') || '';
+
+    // 1. 从 KV 反向映射查找（solana 链）
+    if ((!userId || userId === 'unknown') && chain === 'solana') {
+      const kvUserId = await env.KV?.get(`solana:wallet:by-address:${address}`);
+      if (kvUserId) userId = kvUserId;
+    }
+
+    // 2. 从 D1 userDepositAddresses 表查找（所有链）
+    if (!userId || userId === 'unknown') {
+      if (env.D1_COBO_DATABASE) {
+        try {
+          const { drizzle: drizzleD1 } = await import('drizzle-orm/d1');
+          const coboSch = await import('../database/privy-schema');
+          const dbLookup = drizzleD1(env.D1_COBO_DATABASE, { schema: coboSch });
+          const found = await dbLookup
+            .select({ userId: coboSch.userDepositAddresses.userId })
+            .from(coboSch.userDepositAddresses)
+            .where(eq(coboSch.userDepositAddresses.address, address))
+            .limit(1);
+          if (found[0]?.userId) userId = found[0].userId;
+        } catch (_) {}
+      }
+    }
+
+    // 3. 从 Authorization Bearer 解析 Privy token
+    if (!userId || userId === 'unknown') {
+      const authHeader = c.req.header('Authorization');
+      if (authHeader?.startsWith('Bearer ')) {
+        const accessToken = authHeader.substring(7);
+        try {
+          const { PrivyClient } = await import('@privy-io/server-auth');
+          const privy = new PrivyClient(env.PRIVY_APP_ID || '', env.PRIVY_APP_SECRET || '');
+          const claims = await privy.verifyAuthToken(accessToken);
+          if (claims.userId) userId = claims.userId;
+        } catch (_) {}
+      }
+    }
+
+    if (!userId) userId = 'unknown';
 
     // 🔥 优先查询最近 5 分钟内 cron 已检测到的 KV 事件
     // 解决竞态：cron 先消费余额变化，前端余额比较看不到变化，但 KV 事件还存着
@@ -1210,6 +1249,37 @@ app.get('/check/:chain/:address', async (c) => {
 
     if (recentDeposits.length > 0) {
       recentDeposits.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+      // 🔥 如果 KV 事件里 privyUserId 是 'unknown'，用已解析的 userId 补全，且补写 D1
+      if (userId && userId !== 'unknown') {
+        for (const dep of recentDeposits) {
+          if (!dep.privyUserId || dep.privyUserId === 'unknown') {
+            dep.privyUserId = userId;
+            // 更新 KV 事件
+            const eventPrefix = `deposit:event:${chain}:${address}:`;
+            const keys = await env.KV?.list({ prefix: eventPrefix, limit: 20 });
+            if (keys?.keys) {
+              for (const k of keys.keys) {
+                const raw = await env.KV?.get(k.name);
+                if (raw) {
+                  const stored = JSON.parse(raw) as DepositDetection;
+                  if (stored.txHash === dep.txHash) {
+                    stored.privyUserId = userId;
+                    await env.KV?.put(k.name, JSON.stringify(stored), { expirationTtl: 86400 * 30 });
+                    // 补写 D1
+                    try {
+                      await saveDepositToD1(env, stored);
+                    } catch (e: any) {
+                      console.warn(`[DepositMonitor] D1 补写失败（可能已存在）:`, e.message);
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
       console.log(`[DepositMonitor] ✅ Found ${recentDeposits.length} recent KV events for ${chain}/${address} (cron already processed)`);
       return c.json({
         success: true,
