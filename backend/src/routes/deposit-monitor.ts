@@ -1472,6 +1472,11 @@ app.delete('/reset/:chain/:address', async (c) => {
       deletedKeys.push(balanceKey);
     }
 
+    // 同时清除 60s check-cache，避免重置后立即 check 返回缓存的旧结果
+    const cacheKey = `deposit:check-cache:${chain}:${address}`;
+    await env.KV?.delete(cacheKey);
+    deletedKeys.push(cacheKey);
+
     return c.json({
       success: true,
       message: `Reset balance records for ${chain}/${address}`,
