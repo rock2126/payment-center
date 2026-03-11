@@ -939,7 +939,7 @@ app.get('/orders', async (c) => {
     .limit(limit)
     .offset(offset);
 
-  return c.json({ success: true, code: 200, data: orders, pagination: { limit, offset } });
+  return c.json({ success: true, code: 200, msg: 'ok', data: { data: orders, pagination: { limit, offset } } });
 });
 
 /**

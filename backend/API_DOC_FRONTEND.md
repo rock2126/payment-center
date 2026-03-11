@@ -218,39 +218,43 @@ verify-routes /check-token → 无效 → 401
 ```json
 {
   "success": true,
-  "data": [
-    {
-      "id": 1,
-      "eventId": "evt_01J9XXXXXXXXXXXXXX",
-      "userId": "114316641",
-      "eventType": "deposit_completed",
-      "depositId": "dep_01J9XXXXXXXXXXXXXX",
-      "withdrawalId": null,
-      "bridgeOrderId": null,
-      "swapOrderId": null,
-      "chain": "SOL",
-      "token": "USDC",
-      "amount": "100.00",
-      "balanceBefore": "0.00",
-      "balanceAfter": "100.00",
-      "txHash": "5xNy...abc",
-      "metadata": null,
-      "createdAt": "2026-03-07T08:00:00.000Z",
-      "depositFromAddress": "0x862D...B22A",
-      "depositToAddress": "4Hf3vi...DkAc",
-      "depositTransactionId": "84456412614549845",
-      "depositStatus": "completed",
-      "withdrawalFromAddress": null,
-      "withdrawalToAddress": null,
-      "withdrawalTransactionId": null,
-      "withdrawalStatus": null
+  "code": 200,
+  "msg": "ok",
+  "data": {
+    "data": [
+      {
+        "id": 1,
+        "eventId": "evt_01J9XXXXXXXXXXXXXX",
+        "userId": "544459612",
+        "eventType": "deposit_completed",
+        "depositId": "DEP-1773167951073-4Hf3viT1",
+        "withdrawalId": null,
+        "bridgeOrderId": null,
+        "swapOrderId": null,
+        "chain": "SOL",
+        "token": "USDC",
+        "amount": "100.00",
+        "balanceBefore": "0.00",
+        "balanceAfter": "100.00",
+        "txHash": "5xNy...abc",
+        "metadata": null,
+        "createdAt": "2026-03-07T08:00:00.000Z",
+        "depositFromAddress": "0x862D...B22A",
+        "depositToAddress": "4Hf3vi...DkAc",
+        "depositTransactionId": "84456412614549845",
+        "depositStatus": "completed",
+        "withdrawalFromAddress": null,
+        "withdrawalToAddress": null,
+        "withdrawalTransactionId": null,
+        "withdrawalStatus": null
+      }
+    ],
+    "pagination": {
+      "total": 1,
+      "limit": 50,
+      "offset": 0,
+      "hasMore": false
     }
-  ],
-  "pagination": {
-    "total": 1,
-    "limit": 50,
-    "offset": 0,
-    "hasMore": false
   }
 }
 ```

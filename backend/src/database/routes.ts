@@ -109,12 +109,16 @@ export function createDBRoutes() {
       const total = Number(totalResult[0]?.count || 0);
       return c.json({
         success: true,
-        data: usersList,
-        pagination: {
-          page,
-          limit,
-          total,
-          pages: Math.ceil(total / limit)
+        code: 200,
+        msg: 'ok',
+        data: {
+          data: usersList,
+          pagination: {
+            page,
+            limit,
+            total,
+            pages: Math.ceil(total / limit)
+          }
         }
       });
     } catch (error) {
@@ -267,15 +271,19 @@ export function createDBRoutes() {
       const total = Number(totalResult[0]?.count || 0);
       return c.json({
         success: true,
-        data: keys.map(key => ({
-          ...key,
-          permissions: JSON.parse(key.permissions || "[]")
-        })),
-        pagination: {
-          page,
-          limit,
-          total,
-          pages: Math.ceil(total / limit)
+        code: 200,
+        msg: 'ok',
+        data: {
+          data: keys.map(key => ({
+            ...key,
+            permissions: JSON.parse(key.permissions || "[]")
+          })),
+          pagination: {
+            page,
+            limit,
+            total,
+            pages: Math.ceil(total / limit)
+          }
         }
       });
     } catch (error) {

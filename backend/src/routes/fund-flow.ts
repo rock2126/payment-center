@@ -212,12 +212,16 @@ fundFlowRoutes.get('/history', async (c) => {
 
     return c.json({
       success: true,
-      data: enriched,
-      pagination: {
-        total,
-        limit,
-        offset,
-        hasMore: offset + limit < total,
+      code: 200,
+      msg: 'ok',
+      data: {
+        data: enriched,
+        pagination: {
+          total,
+          limit,
+          offset,
+          hasMore: offset + limit < total,
+        },
       },
     });
   } catch (err: any) {
