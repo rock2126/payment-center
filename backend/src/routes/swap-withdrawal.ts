@@ -419,15 +419,17 @@ async function _lifiQuote(params: {
 
 /**
  * POST /build-tx
- * 构建未签名 Swap 交易，返回给前端由用户钱包签名发送
+ * 一步完成询价 + 构建未签名 Swap 交易
  *
- * 流程：
- *   后端 → LiFi/Jupiter 获取 base64 encoded VersionedTransaction
- *   → 直接返回给前端（不签名，不广播）
- *   → 前端 provider.sendTransaction(deserialize(swapTransaction))
+ * 相当于 POST /quote 的超集：返回所有询价字段，同时附带 swapTransaction。
+ * 前端无需提前调用 /quote，一次请求即可拿到价格信息 + 可直接签名的交易。
  *
  * body: { fromToken, toToken, amount, fromAddress, slippageBps?, provider? }
  * provider: 'lifi'（默认）| 'jupiter'
+ *
+ * 前端使用：
+ *   const tx = VersionedTransaction.deserialize(Buffer.from(data.swapTransaction, 'base64'))
+ *   await provider.sendTransaction(tx, connection)
  */
 app.post('/build-tx', async (c) => {
   try {
@@ -456,56 +458,64 @@ app.post('/build-tx', async (c) => {
       return c.json({ success: false, code: 400, msg: slippageCheck.reason }, 400);
     }
 
-    let swapTransaction: string;  // base64 encoded VersionedTransaction
-    let expectedOutputAmount: string;
-    let minOutputAmount: string;
-    let usedProvider: string;
-    let quoteData: any;
-
     if (provider === 'jupiter') {
       // --- Jupiter ---
       const quote = await getJupiterQuote({ inputMint: from.mint, outputMint: to.mint, amount, slippageBps });
       const swapTxData = await getJupiterSwapTx({ quoteResponse: quote, userPublicKey: fromAddress });
-      swapTransaction = swapTxData.swapTransaction;
-      expectedOutputAmount = quote.outAmount;
-      minOutputAmount = quote.otherAmountThreshold ?? quote.outAmount;
-      usedProvider = 'jupiter';
-      quoteData = quote;
-    } else {
-      // --- LiFi（默认）---
-      const integrator = getLiFiIntegrator();
-      const lifiResult = await getLiFiDepositQuote({
-        fromMint: from.mint,
-        toMint: to.mint,
-        fromAmount: amount,
-        fromAddress,
-        slippageBps,
-        integrator,
+
+      return c.json({
+        success: true,
+        code: 200,
+        data: {
+          swapTransaction: swapTxData.swapTransaction,
+          fromToken: fromToken.toUpperCase(),
+          toToken: toToken.toUpperCase(),
+          inputAmount: amount,
+          expectedOutputAmount: quote.outAmount,
+          minOutputAmount: quote.otherAmountThreshold ?? quote.outAmount,
+          priceImpactPct: quote.priceImpactPct ?? null,
+          slippageBps,
+          slippagePercent: slippageBps / 100,
+          tool: 'jupiter',
+          estimatedGasUSD: null,
+          estimatedFeeUSD: null,
+          provider: 'jupiter',
+          quoteData: quote,
+        },
       });
-      swapTransaction = lifiResult.serializedTx;
-      expectedOutputAmount = lifiResult.toAmount;
-      minOutputAmount = lifiResult.toAmountMin;
-      usedProvider = `lifi:${lifiResult.tool}`;
-      quoteData = lifiResult;
+    }
+
+    // --- LiFi（默认）：复用 _lifiQuote，serializedTx 即 swapTransaction ---
+    const quoteResult = await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps });
+    if (!quoteResult.success) return c.json(quoteResult, 400);
+
+    const { data: quoteData } = quoteResult as any;
+    const swapTransaction: string = quoteData.serializedTx;
+    if (!swapTransaction) {
+      return c.json({ success: false, code: 500, msg: 'LiFi 未返回交易数据，请确认 fromAddress 是真实地址' }, 500);
     }
 
     return c.json({
       success: true,
       code: 200,
       data: {
-        // base64 encoded VersionedTransaction — 前端直接反序列化后发送
-        // import { VersionedTransaction } from '@solana/web3.js'
-        // const tx = VersionedTransaction.deserialize(Buffer.from(swapTransaction, 'base64'))
-        // await provider.sendTransaction(tx, connection)
+        // swapTransaction 放在最前，前端直接取用
         swapTransaction,
-        fromToken: fromToken.toUpperCase(),
-        toToken: toToken.toUpperCase(),
-        inputAmount: amount,
-        expectedOutputAmount,
-        minOutputAmount,
-        slippageBps,
-        provider: usedProvider,
-        quoteData,
+        // 以下与 POST /quote 返回字段完全一致
+        fromToken: quoteData.fromToken,
+        toToken: quoteData.toToken,
+        inputAmount: quoteData.inputAmount,
+        expectedOutputAmount: quoteData.expectedOutputAmount,
+        minOutputAmount: quoteData.minOutputAmount,
+        priceImpactPct: quoteData.priceImpactPct,
+        slippageBps: quoteData.slippageBps,
+        slippagePercent: quoteData.slippagePercent,
+        tool: quoteData.tool,
+        estimatedGasUSD: quoteData.estimatedGasUSD,
+        estimatedFeeUSD: quoteData.estimatedFeeUSD,
+        provider: `lifi:${quoteData.tool}`,
+        // 原始 LiFi quote 供高级用途
+        lifiQuote: quoteData.lifiQuote,
       },
     });
   } catch (error: any) {
