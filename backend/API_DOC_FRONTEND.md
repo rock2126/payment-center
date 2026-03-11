@@ -2782,77 +2782,85 @@ Gas 赞助 + 签名一体（用户免 TRX 费用）。结构同 `/sign`。
 
 ## 十二、Swap 出入金 API
 
-前缀：`/api/swap`（LiFi 封装，2026-03-03 由 Jupiter 迁移至 LiFi）。
+前缀：`/api/swap`
 
-### GET /api/swap/quote（2026-03-03 新增）
+> **2026-03-11 更新**：新增 `provider` 参数，默认切换为 **Jupiter**（直接调用 `lite-api.jup.ag`）；保留 `lifi` 可选。`/build-tx` 支持 `toAddress` 参数（Jupiter `destinationWallet`）。
 
-LiFi 询价接口（前端无水印价格查询，**无需认证**）。
+---
+
+### GET /api/swap/quote
+
+Jupiter / LiFi 询价（**无需认证**）。
 
 **查询参数**：
 
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| fromToken | string | 是 | 来源 Token 符号（如 `USDC`、`USDT`、`SOL`、`JUP`） |
-| toToken | string | 是 | 目标 Token 符号（同上） |
-| amount | string | 是 | 发送数量（最小单位，USDC 为 6 位：`10000000` = $10） |
-| fromAddress | string | 否 | 发起地址（未提供时使用占位地址，`serializedTx` 为 null） |
-| slippageBps | number | 否 | 滑点 BPS（默认 50，即 0.5%） |
+| fromToken | string | 是 | 来源 Token 符号（`USDC`、`USDT`、`SOL`、`JUP` 等） |
+| toToken | string | 是 | 目标 Token 符号 |
+| amount | string | 是 | 发送数量（最小单位，USDC 6 位：`1000000` = $1） |
+| fromAddress | string | 否 | 发起地址（LiFi 模式下未提供时 `serializedTx` 为 null） |
+| slippageBps | number | 否 | 滑点 BPS（默认 50 = 0.5%） |
+| provider | string | 否 | `"jupiter"`（默认）\| `"lifi"` |
 
-**支持的 Token**：`USDC`、`USDT`、`SOL`、`WSOL`、`JUP`（底层传 Solana Mint 地址给 LiFi）
+---
 
-**测试结果** ✅ HTTP 200（USDC → USDT, amount=1000000）：
+### POST /api/swap/quote
+
+与 GET 版功能完全相同，参数通过 JSON Body 传入，额外支持 `toAddress`（Jupiter 模式）。
+
+**请求体**：
+```json
+{
+  "fromToken": "USDT",
+  "toToken": "USDC",
+  "amount": "1000000",
+  "fromAddress": "4Hf3viT19yqZydUBf9RBC1498N5nmZdxwDnnwRHcDkAc",
+  "slippageBps": 50,
+  "provider": "jupiter"
+}
+```
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| fromToken | string | ✅ | 来源 Token |
+| toToken | string | ✅ | 目标 Token |
+| amount | string | ✅ | 数量（最小单位） |
+| fromAddress | string | 否（Jupiter 必填） | 发起地址 |
+| toAddress | string | 否 | 接收地址（仅 Jupiter 模式生效，默认等于 `fromAddress`） |
+| slippageBps | number | 否 | 滑点 BPS（默认 50） |
+| provider | string | 否 | `"jupiter"`（默认）\| `"lifi"` |
+
+**成功响应（Jupiter）**：
 ```json
 {
   "success": true,
   "code": 200,
   "data": {
-    "fromToken": "USDC",
-    "toToken": "USDT",
+    "fromToken": "USDT",
+    "toToken": "USDC",
     "inputAmount": "1000000",
-    "expectedOutputAmount": "997716",
-    "minOutputAmount": "992727",
-    "priceImpactPct": null,
+    "expectedOutputAmount": "998012",
+    "minOutputAmount": "993022",
+    "priceImpactPct": "0.01",
     "slippageBps": 50,
     "slippagePercent": 0.5,
-    "tool": "Jupiter",
-    "estimatedGasUSD": "0.1215",
-    "estimatedFeeUSD": "0.0025",
+    "tool": "jupiter",
+    "estimatedGasUSD": null,
+    "estimatedFeeUSD": null,
     "serializedTx": null,
-    "lifiQuote": { "...完整 LiFi 原始响应..." }
+    "jupiterQuote": { "...完整 Jupiter 原始响应..." }
   }
 }
 ```
 
-> **前端用法**：提供 `fromAddress` 时返回 `serializedTx`（base64 编码的 Solana 交易），可直接缓存并透传给 `/deposit` 接口跳过二次 quote，减少延迟。
-
 ---
 
-### POST /api/swap/quote（2026-03-03 升级为 LiFi）
+### POST /api/swap/build-tx（2026-03-11 更新）
 
-与 `GET /quote` 功能完全相同，参数通过 JSON Body 传入。
+一步完成询价 + 构建未签名 Swap 交易，返回所有询价字段 + `swapTransaction`（base64 `VersionedTransaction`）。
 
-**请求体**：
-```json
-{
-  "fromToken": "USDC",
-  "toToken": "USDT",
-  "amount": "1000000",
-  "fromAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
-  "slippageBps": 50
-}
-```
-
-返回结构与 `GET /quote` 完全一致。提供 `fromAddress` 时 `data.serializedTx` 有值。
-
----
-
-### POST /api/swap/build-tx（2026-03-10 新增，2026-03-11 更新）
-
-一步完成询价 + 构建未签名 Swap 交易（使用 **LiFi**），相当于 `POST /api/swap/quote` 的超集。
-
-返回所有询价字段，同时附带 `swapTransaction`（base64 编码的 `VersionedTransaction`），**前端自行签名并广播**，后端不持有私钥、不签名、不广播。
-
-**适用场景**：前端用户连接自己的钱包（Phantom / Backpack 等），无需先调 `/quote`，一次请求拿到报价信息 + 可直接签名的交易。
+**前端自行签名并广播，后端不持有私钥。**
 
 **请求体**：
 
@@ -2861,17 +2869,20 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 | fromToken | string | ✅ | 来源 Token（`USDC`、`USDT`、`SOL` 等） |
 | toToken | string | ✅ | 目标 Token |
 | amount | string | ✅ | 数量（最小单位） |
-| fromAddress | string | ✅ | 用户钱包地址（公钥），必须是真实地址 |
-| toAddress | string | 否 | 输出 Token 接收地址，不传则默认等于 `fromAddress`（自换自）|
+| fromAddress | string | ✅ | 用户钱包地址（必须是真实地址） |
+| toAddress | string | 否 | 输出 Token 接收地址。不传则默认等于 `fromAddress`。**Jupiter 模式下透传为 `destinationWallet`；LiFi 同链 Solana 不支持此参数** |
 | slippageBps | number | 否 | 滑点 BPS（默认 `50` = 0.5%） |
+| provider | string | 否 | `"jupiter"`（默认）\| `"lifi"` |
 
 ```json
 {
   "fromToken": "USDT",
   "toToken": "USDC",
-  "amount": "10000000",
-  "fromAddress": "CRfHD522oYZeLfYEzFs3QHiUH3NH9tbea9izcBqzLxko",
-  "slippageBps": 50
+  "amount": "1000000",
+  "fromAddress": "4Hf3viT19yqZydUBf9RBC1498N5nmZdxwDnnwRHcDkAc",
+  "toAddress": "目标接收地址（可选）",
+  "slippageBps": 50,
+  "provider": "jupiter"
 }
 ```
 
@@ -2881,43 +2892,45 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
   "success": true,
   "code": 200,
   "data": {
-    "swapTransaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA...",
+    "swapTransaction": "AQAAAAAAAAAAAAAAA...",
     "fromToken": "USDT",
     "toToken": "USDC",
-    "inputAmount": "10000000",
-    "expectedOutputAmount": "9976197",
-    "minOutputAmount": "9926316",
-    "priceImpactPct": null,
+    "inputAmount": "1000000",
+    "expectedOutputAmount": "998012",
+    "minOutputAmount": "993022",
+    "priceImpactPct": "0.01",
     "slippageBps": 50,
     "slippagePercent": 0.5,
-    "tool": "Jupiter",
-    "estimatedGasUSD": "0.0034",
-    "estimatedFeeUSD": "0.2003",
-    "provider": "lifi:Jupiter",
-    "lifiQuote": { "...原始 LiFi quote，供高级用途..." }
+    "tool": "jupiter",
+    "estimatedGasUSD": null,
+    "estimatedFeeUSD": null,
+    "provider": "jupiter",
+    "jupiterQuote": { "...原始 Jupiter quote..." }
   }
 }
 ```
 
 **前端使用方式**：
 ```typescript
-// 1. 调用接口获取未签名交易（同时拿到报价信息）
-const { data } = await POST('/api/swap/build-tx', body);
-
-// data.expectedOutputAmount — 预期到账
-// data.minOutputAmount     — 滑点后最低到账
-// data.estimatedFeeUSD     — 预估手续费（美元）
+// 1. 调用接口获取未签名交易
+const { data } = await POST('/api/swap/build-tx', {
+  fromToken: 'USDT',
+  toToken: 'USDC',
+  amount: '1000000',
+  fromAddress: walletPublicKey,
+  provider: 'jupiter',
+});
 
 // 2. 反序列化
 import { VersionedTransaction } from '@solana/web3.js';
 const txBytes = Buffer.from(data.swapTransaction, 'base64');
 const tx = VersionedTransaction.deserialize(txBytes);
 
-// 3. 前端钱包签名 + 广播（provider = Phantom / wallet-adapter 等）
+// 3. 签名 + 广播（Phantom / wallet-adapter 等）
 const signature = await provider.sendTransaction(tx, connection);
 ```
 
-> `swapTransaction` 是 base64 编码的 Solana `VersionedTransaction`，包含完整的 instructions、account metas、address lookup tables 和 recent blockhash，前端反序列化后直接用钱包签名发送即可。
+
 
 ---
 
@@ -3110,7 +3123,8 @@ const signature = await provider.sendTransaction(tx, connection);
 | `GET /api/solana-wallet-bridge/task/:taskId` | 🔴 高 | TRON 出金后轮询状态 |
 | `GET /api/fund-flow/history` | 🔴 高 | 流水记录页面 |
 | `GET /api/fund-flow/summary` | 🔴 高 | 账户余额汇总 |
-| `GET /api/swap/quote` | 🔴 高 | 出金/入金前 LiFi 询价（展示预期到账 + 费用），`serializedTx` 可缓存跳过二次 quote |
+| `POST /api/swap/build-tx` | 🔴 高 | 一次请求拿报价 + 未签名交易，前端签名广播，支持 `provider=jupiter`（默认）/`lifi`，支持 `toAddress` |
+| `GET/POST /api/swap/quote` | 🟡 中 | 出金/入金前询价（展示预期到账 + 费用），支持 `provider` 参数 |
 | `GET /api/fund-flow/withdraw-estimate` | 🟡 中 | 出金手续费预估 |
 | `POST /api/verify/send-otp` | 🟡 中 | 出金 OTP 安全验证 |
 | `POST /api/verify/confirm-otp` | 🟡 中 | OTP 确认 |
@@ -3205,10 +3219,11 @@ const signature = await provider.sendTransaction(tx, connection);
 | 63b | POST | `/api/debridge-bridge/estimate` | 200 ✅ | 跨链手续费估算（feePercentage/estimatedReceiveAmount） |
 | 63c | GET | `/api/debridge-bridge/status/:orderId` | 200 ✅ | 未知订单返回 {localStatus:null, debridgeStatus:null} |
 | 64 | GET | `/api/swap/order/:orderId` | 404 ✅ | 正确 404 响应 |
-| 65 | GET | `/api/swap/quote` | 200 ✅ | LiFi 询价，返回 tool/expectedOutputAmount/serializedTx |
-| 66 | POST | `/api/swap/quote` | 200 ✅ | LiFi 询价（Body 版本，同 GET） |
+| 65 | GET | `/api/swap/quote` | 200 ✅ | Swap 询价（支持 `provider=jupiter`/`lifi`） |
+| 66 | POST | `/api/swap/quote` | 200 ✅ | Swap 询价 Body 版，额外支持 `toAddress`（Jupiter） |
+| 67 | POST | `/api/swap/build-tx` | 200 ✅ | 询价 + 构建未签名交易，默认 Jupiter，支持 `toAddress` |
 
-**总计：69 个接口，全部响应行为正常** ✅
+**总计：70 个接口，全部响应行为正常** ✅
 
 > **更新说明（2026-03-03 测试修正）**：
 > - #4/#5 fund-flow 单条记录：404 ✅（非 200，不存在时正确响应）
