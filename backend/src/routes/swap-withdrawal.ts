@@ -315,11 +315,12 @@ app.get('/quote', async (c) => {
  */
 app.post('/quote', async (c) => {
   try {
-    const { fromToken, toToken, amount, fromAddress, slippageBps, provider = 'jupiter' } = await c.req.json<{
+    const { fromToken, toToken, amount, fromAddress, toAddress, slippageBps, provider = 'jupiter' } = await c.req.json<{
       fromToken: string;
       toToken: string;
       amount: string;
       fromAddress?: string;
+      toAddress?: string;
       slippageBps?: number;
       provider?: 'jupiter' | 'lifi';
     }>();
@@ -332,7 +333,7 @@ app.post('/quote', async (c) => {
       return c.json(await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps }));
     } else {
       if (!fromAddress) return c.json({ success: false, code: 400, msg: 'Jupiter /quote 需要 fromAddress' }, 400);
-      return c.json(await _jupiterQuote({ fromToken, toToken, amount, fromAddress: fromAddress!, slippageBps }));
+      return c.json(await _jupiterQuote({ fromToken, toToken, amount, fromAddress: fromAddress!, toAddress, toAddress, slippageBps }));
     }
   } catch (error: any) {
     console.error('[SwapRoute] POST /quote error:', error);
@@ -435,9 +436,10 @@ async function _jupiterQuote(params: {
   toToken: string;
   amount: string;
   fromAddress: string;
+  toAddress?: string;
   slippageBps?: number;
 }) {
-  const { fromToken, toToken, amount, fromAddress, slippageBps = 50 } = params;
+  const { fromToken, toToken, amount, fromAddress, toAddress, slippageBps = 50 } = params;
 
   const from = getTokenInfo(fromToken);
   const to   = getTokenInfo(toToken);
@@ -471,6 +473,7 @@ async function _jupiterQuote(params: {
     body: JSON.stringify({
       quoteResponse: jupQuote,
       userPublicKey: fromAddress,
+      ...(toAddress && toAddress !== fromAddress ? { destinationWallet: toAddress } : {}),
       wrapAndUnwrapSol: true,
       dynamicComputeUnitLimit: true,
       prioritizationFeeLamports: 'auto',
@@ -528,11 +531,12 @@ app.post('/build-tx', async (c) => {
       toToken: string;
       amount: string;
       fromAddress: string;
+      toAddress?: string;
       slippageBps?: number;
       provider?: 'jupiter' | 'lifi';
     }>();
 
-    const { fromToken, toToken, amount, fromAddress, slippageBps = 50, provider = 'jupiter' } = body;
+    const { fromToken, toToken, amount, fromAddress, toAddress, slippageBps = 50, provider = 'jupiter' } = body;
 
     if (!fromToken || !toToken || !amount || !fromAddress) {
       return c.json({ success: false, code: 400, msg: '缺少必需参数: fromToken, toToken, amount, fromAddress' }, 400);
@@ -547,7 +551,7 @@ app.post('/build-tx', async (c) => {
     if (provider === 'lifi') {
       quoteResult = await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps });
     } else {
-      quoteResult = await _jupiterQuote({ fromToken, toToken, amount, fromAddress, slippageBps });
+      quoteResult = await _jupiterQuote({ fromToken, toToken, amount, fromAddress, toAddress, slippageBps });
     }
     if (!quoteResult.success) return c.json(quoteResult, quoteResult.code ?? 400);
 
