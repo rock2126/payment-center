@@ -47,7 +47,7 @@ const app = new Hono<{ Bindings: Env }>();
 // ==================== 常量 ====================
 
 const LIFI_API_URL = 'https://li.quest/v1';
-const JUPITER_API_URL = 'https://quote-api.jup.ag/v6';
+const JUPITER_API_URL = 'https://lite-api.jup.ag/swap/v1';
 
 // Solana Token Mints
 const SOLANA_TOKENS: Record<string, { mint: string; decimals: number; symbol: string }> = {
