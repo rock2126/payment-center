@@ -627,7 +627,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     const coboSchema = await import('../database/privy-schema');
     const db = drizzle(d1, { schema: coboSchema });
 
-    const depositId = `DEP-${Date.now()}-${deposit.address.slice(0, 8)}`;
+    let depositId = `DEP-${Date.now()}-${deposit.address.slice(0, 8)}`;
     const now = new Date();
 
     // 🔥 查询 tradeAccountId 和 walletId（从 userDepositAddresses 表）
@@ -751,6 +751,20 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     });
 
     console.log(`[DepositMonitor] ✅ Saved deposit to D1: ${depositId}, userId=${tradeAccountId}, amount=${deposit.amount} ${deposit.token}`);
+
+    // upsert 可能因 transactionId UNIQUE 冲突而保留了旧 depositId，
+    // 查一次实际入库的 depositId，确保 ledger 事件与 deposits 表一致
+    if (deposit.txHash) {
+      const actualDeposit = await db
+        .select({ depositId: coboSchema.deposits.depositId })
+        .from(coboSchema.deposits)
+        .where(eq(coboSchema.deposits.transactionId, deposit.txHash))
+        .limit(1);
+      if (actualDeposit[0]?.depositId && actualDeposit[0].depositId !== depositId) {
+        console.log(`[DepositMonitor] depositId corrected: ${depositId} → ${actualDeposit[0].depositId}`);
+        depositId = actualDeposit[0].depositId;
+      }
+    }
 
     // ==================== Ledger 集成 ====================
     const isSolanaUsdc = chainId === 'SOL' && deposit.token === 'USDC';

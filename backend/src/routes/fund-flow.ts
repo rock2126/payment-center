@@ -11,7 +11,7 @@
 
 import { Hono } from 'hono';
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and, sql } from 'drizzle-orm';
+import { eq, and, sql, inArray } from 'drizzle-orm';
 import type { Env } from '../index';
 import { getLedgerHistory, getAvailableBalance } from '../services/ledger';
 import {
@@ -118,7 +118,7 @@ function buildWithdrawTimeline(uiStatus: string, hasBridgeStep: boolean) {
 // GET /api/fund-flow/history
 // 查询资金流水（统一出入金记录）
 // Query params:
-//   userId    required
+//   accountId required（交易账户 ID，如 "544459612"）
 //   limit     default 50
 //   offset    default 0
 //   eventType comma-separated, e.g. deposit_completed,withdrawal_completed
@@ -130,9 +130,9 @@ function buildWithdrawTimeline(uiStatus: string, hasBridgeStep: boolean) {
 fundFlowRoutes.get('/history', async (c) => {
   const db = drizzle(c.env.D1_COBO_DATABASE!);
 
-  const userId = c.req.query('userId');
+  const userId = c.req.query('accountId');
   if (!userId) {
-    return c.json({ error: 'userId is required' }, 400);
+    return c.json({ error: 'accountId is required' }, 400);
   }
 
   const limit = Math.min(parseInt(c.req.query('limit') ?? '50'), 200);
@@ -164,9 +164,55 @@ fundFlowRoutes.get('/history', async (c) => {
       userId, limit, offset, eventTypes, token, chain, startTime, endTime, db,
     });
 
+    // ── 补充关联订单字段（转入/转出地址、外部单号、状态）──
+    const depositIds = [...new Set(records.map(r => r.depositId).filter(Boolean) as string[])];
+    const withdrawalIds = [...new Set(records.map(r => r.withdrawalId).filter(Boolean) as string[])];
+
+    const [depositRows, withdrawalRows] = await Promise.all([
+      depositIds.length > 0
+        ? db.select({
+            depositId: deposits.depositId,
+            fromAddress: deposits.fromAddress,
+            toAddress: deposits.toAddress,
+            transactionId: deposits.transactionId,
+            status: deposits.status,
+          }).from(deposits).where(inArray(deposits.depositId, depositIds))
+        : Promise.resolve([]),
+      withdrawalIds.length > 0
+        ? db.select({
+            withdrawId: withdrawals.withdrawId,
+            fromAddress: withdrawals.fromAddress,
+            toAddress: withdrawals.toAddress,
+            transactionId: withdrawals.transactionId,
+            status: withdrawals.status,
+          }).from(withdrawals).where(inArray(withdrawals.withdrawId, withdrawalIds))
+        : Promise.resolve([]),
+    ]);
+
+    const depositMap = new Map(depositRows.map(d => [d.depositId, d]));
+    const withdrawalMap = new Map(withdrawalRows.map(w => [w.withdrawId, w]));
+
+    const enriched = records.map(r => {
+      const dep = r.depositId ? depositMap.get(r.depositId) : undefined;
+      const wit = r.withdrawalId ? withdrawalMap.get(r.withdrawalId) : undefined;
+      return {
+        ...r,
+        // 入金补充字段
+        depositFromAddress:    dep?.fromAddress    ?? null,
+        depositToAddress:      dep?.toAddress      ?? null,
+        depositTransactionId:  dep?.transactionId  ?? null,
+        depositStatus:         dep?.status         ?? null,
+        // 出金补充字段
+        withdrawalFromAddress:   wit?.fromAddress   ?? null,
+        withdrawalToAddress:     wit?.toAddress     ?? null,
+        withdrawalTransactionId: wit?.transactionId ?? null,
+        withdrawalStatus:        wit?.status        ?? null,
+      };
+    });
+
     return c.json({
       success: true,
-      data: records,
+      data: enriched,
       pagination: {
         total,
         limit,

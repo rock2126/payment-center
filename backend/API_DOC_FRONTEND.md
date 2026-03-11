@@ -159,7 +159,7 @@ verify-routes /check-token → 无效 → 401
 
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| userId | string | 是 | 用户 ID |
+| accountId | string | 是 | 交易账户 ID（即 5 开头的账户 ID，非用户 ID） |
 | limit | number | 否 | 每页条数（默认 50，最大 200） |
 | offset | number | 否 | 分页偏移（默认 0） |
 | eventType | string | 否 | 逗号分隔的事件类型，见下方枚举 |
@@ -205,6 +205,14 @@ verify-routes /check-token → 无效 → 401
 | `txHash` | string \| null | 链上交易哈希 |
 | `metadata` | string \| null | JSON 字符串，附加信息（如错误原因、跨链详情） |
 | `createdAt` | string (ISO 8601) | 事件创建时间 |
+| `depositFromAddress` | string \| null | 入金来源地址（转入地址，含 depositId 的事件才有） |
+| `depositToAddress` | string \| null | 入金收款地址（用户专属地址） |
+| `depositTransactionId` | string \| null | 入金外部单号（Cobo 数字 ID，如 `84456412...`） |
+| `depositStatus` | string \| null | 入金状态：`pending` / `confirming` / `completed` / `failed` |
+| `withdrawalFromAddress` | string \| null | 出金发出地址（含 withdrawalId 的事件才有） |
+| `withdrawalToAddress` | string \| null | 出金目标地址 |
+| `withdrawalTransactionId` | string \| null | 出金外部单号 |
+| `withdrawalStatus` | string \| null | 出金状态：`pending` / `submitted` / `processing` / `completed` / `failed` |
 
 **响应示例** ✅ HTTP 200：
 ```json
@@ -227,7 +235,15 @@ verify-routes /check-token → 无效 → 401
       "balanceAfter": "100.00",
       "txHash": "5xNy...abc",
       "metadata": null,
-      "createdAt": "2026-03-07T08:00:00.000Z"
+      "createdAt": "2026-03-07T08:00:00.000Z",
+      "depositFromAddress": "0x862D...B22A",
+      "depositToAddress": "4Hf3vi...DkAc",
+      "depositTransactionId": "84456412614549845",
+      "depositStatus": "completed",
+      "withdrawalFromAddress": null,
+      "withdrawalToAddress": null,
+      "withdrawalTransactionId": null,
+      "withdrawalStatus": null
     }
   ],
   "pagination": {
