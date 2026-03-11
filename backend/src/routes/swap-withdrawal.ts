@@ -342,9 +342,10 @@ async function _lifiQuote(params: {
   toToken: string;
   amount: string;
   fromAddress?: string;
+  toAddress?: string;
   slippageBps?: number;
 }) {
-  const { fromToken, toToken, amount, fromAddress, slippageBps = 50 } = params;
+  const { fromToken, toToken, amount, fromAddress, toAddress, slippageBps = 50 } = params;
 
   const from = getTokenInfo(fromToken);
   const to   = getTokenInfo(toToken);
@@ -358,7 +359,8 @@ async function _lifiQuote(params: {
 
   // LiFi requires a fromAddress to compute routing; use a placeholder when caller
   // only wants a price estimate (no wallet connected yet).
-  const resolvedAddress = fromAddress ?? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const resolvedFromAddress = fromAddress ?? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const resolvedToAddress = toAddress ?? resolvedFromAddress;
   const integrator = getLiFiIntegrator();
 
   const url = new URL(`${LIFI_API_URL}/quote`);
@@ -367,8 +369,8 @@ async function _lifiQuote(params: {
   url.searchParams.set('fromToken', from.mint);
   url.searchParams.set('toToken', to.mint);
   url.searchParams.set('fromAmount', amount);
-  url.searchParams.set('fromAddress', resolvedAddress);
-  url.searchParams.set('toAddress', resolvedAddress);
+  url.searchParams.set('fromAddress', resolvedFromAddress);
+  url.searchParams.set('toAddress', resolvedToAddress);
   url.searchParams.set('integrator', integrator.name);
   url.searchParams.set('slippage', String(slippageBps / 10000)); // LiFi: decimal e.g. 0.005 = 0.5%
 
@@ -424,7 +426,8 @@ async function _lifiQuote(params: {
  * 相当于 POST /quote 的超集：返回所有询价字段，同时附带 swapTransaction。
  * 前端无需提前调用 /quote，一次请求即可拿到价格信息 + 可直接签名的交易。
  *
- * body: { fromToken, toToken, amount, fromAddress, slippageBps? }
+ * body: { fromToken, toToken, amount, fromAddress, toAddress?, slippageBps? }
+ *   toAddress 不传时默认等于 fromAddress（自兑换），需要将输出打给其他地址时传入
  *
  * 前端使用：
  *   const tx = VersionedTransaction.deserialize(Buffer.from(data.swapTransaction, 'base64'))
@@ -437,10 +440,11 @@ app.post('/build-tx', async (c) => {
       toToken: string;
       amount: string;
       fromAddress: string;
+      toAddress?: string;
       slippageBps?: number;
     }>();
 
-    const { fromToken, toToken, amount, fromAddress, slippageBps = 50 } = body;
+    const { fromToken, toToken, amount, fromAddress, toAddress, slippageBps = 50 } = body;
 
     if (!fromToken || !toToken || !amount || !fromAddress) {
       return c.json({ success: false, code: 400, msg: '缺少必需参数: fromToken, toToken, amount, fromAddress' }, 400);
@@ -452,7 +456,7 @@ app.post('/build-tx', async (c) => {
     }
 
     // 复用 _lifiQuote：一次调用同时返回 quote 字段 + serializedTx
-    const quoteResult = await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps });
+    const quoteResult = await _lifiQuote({ fromToken, toToken, amount, fromAddress, toAddress, slippageBps });
     if (!quoteResult.success) return c.json(quoteResult, 400);
 
     const { data: quoteData } = quoteResult as any;
