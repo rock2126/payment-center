@@ -333,7 +333,7 @@ app.post('/quote', async (c) => {
       return c.json(await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps }));
     } else {
       if (!fromAddress) return c.json({ success: false, code: 400, msg: 'Jupiter /quote 需要 fromAddress' }, 400);
-      return c.json(await _jupiterQuote({ fromToken, toToken, amount, fromAddress: fromAddress!, toAddress, toAddress, slippageBps }));
+      return c.json(await _jupiterQuote({ fromToken, toToken, amount, fromAddress: fromAddress!, toAddress, slippageBps }));
     }
   } catch (error: any) {
     console.error('[SwapRoute] POST /quote error:', error);
