@@ -315,19 +315,25 @@ app.get('/quote', async (c) => {
  */
 app.post('/quote', async (c) => {
   try {
-    const { fromToken, toToken, amount, fromAddress, slippageBps } = await c.req.json<{
+    const { fromToken, toToken, amount, fromAddress, slippageBps, provider = 'jupiter' } = await c.req.json<{
       fromToken: string;
       toToken: string;
       amount: string;
       fromAddress?: string;
       slippageBps?: number;
+      provider?: 'jupiter' | 'lifi';
     }>();
 
     if (!fromToken || !toToken || !amount) {
       return c.json({ success: false, code: 400, msg: '缺少必需参数: fromToken, toToken, amount' }, 400);
     }
 
-    return c.json(await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps }));
+    if (provider === 'lifi') {
+      return c.json(await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps }));
+    } else {
+      if (!fromAddress) return c.json({ success: false, code: 400, msg: 'Jupiter /quote 需要 fromAddress' }, 400);
+      return c.json(await _jupiterQuote({ fromToken, toToken, amount, fromAddress: fromAddress!, slippageBps }));
+    }
   } catch (error: any) {
     console.error('[SwapRoute] POST /quote error:', error);
     return c.json({ success: false, code: 500, msg: error.message || '询价失败' }, 500);
@@ -421,14 +427,95 @@ async function _lifiQuote(params: {
 }
 
 /**
+ * 共享 Jupiter 询价 + 构建交易逻辑
+ * 返回与 _lifiQuote 相同的归一化字段结构，额外附带 serializedTx（base64）
+ */
+async function _jupiterQuote(params: {
+  fromToken: string;
+  toToken: string;
+  amount: string;
+  fromAddress: string;
+  slippageBps?: number;
+}) {
+  const { fromToken, toToken, amount, fromAddress, slippageBps = 50 } = params;
+
+  const from = getTokenInfo(fromToken);
+  const to   = getTokenInfo(toToken);
+  if (!from) return { success: false, code: 400, msg: `不支持的 fromToken: ${fromToken}` };
+  if (!to)   return { success: false, code: 400, msg: `不支持的 toToken: ${toToken}` };
+
+  const slippageCheck = checkSlippage(slippageBps / 100);
+  if (!slippageCheck.allowed) {
+    return { success: false, code: 400, msg: slippageCheck.reason };
+  }
+
+  // Step 1: Get Jupiter quote
+  const quoteUrl = new URL(`${JUPITER_API_URL}/quote`);
+  quoteUrl.searchParams.set('inputMint', from.mint);
+  quoteUrl.searchParams.set('outputMint', to.mint);
+  quoteUrl.searchParams.set('amount', amount);
+  quoteUrl.searchParams.set('slippageBps', String(slippageBps));
+  quoteUrl.searchParams.set('onlyDirectRoutes', 'false');
+
+  const quoteResp = await fetch(quoteUrl.toString());
+  if (!quoteResp.ok) {
+    const errText = await quoteResp.text();
+    throw new Error(`Jupiter quote failed (${quoteResp.status}): ${errText.slice(0, 300)}`);
+  }
+  const jupQuote: any = await quoteResp.json();
+
+  // Step 2: Build swap transaction
+  const swapResp = await fetch(`${JUPITER_API_URL}/swap`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      quoteResponse: jupQuote,
+      userPublicKey: fromAddress,
+      wrapAndUnwrapSol: true,
+      dynamicComputeUnitLimit: true,
+      prioritizationFeeLamports: 'auto',
+    }),
+  });
+  if (!swapResp.ok) {
+    const errText = await swapResp.text();
+    throw new Error(`Jupiter swap-tx failed (${swapResp.status}): ${errText.slice(0, 300)}`);
+  }
+  const swapData: any = await swapResp.json();
+
+  const toAmount    = jupQuote.outAmount ?? '0';
+  const toAmountMin = jupQuote.otherAmountThreshold ?? '0';
+  const priceImpact = jupQuote.priceImpactPct ?? null;
+
+  return {
+    success: true,
+    code: 200,
+    data: {
+      fromToken: fromToken.toUpperCase(),
+      toToken: toToken.toUpperCase(),
+      inputAmount: amount,
+      expectedOutputAmount: toAmount,
+      minOutputAmount: toAmountMin,
+      priceImpactPct: priceImpact,
+      slippageBps,
+      slippagePercent: slippageBps / 100,
+      tool: 'jupiter',
+      estimatedGasUSD: null, // Jupiter uses prioritization fees, not USD gas
+      estimatedFeeUSD: null,
+      serializedTx: swapData.swapTransaction ?? null,
+      jupiterQuote: jupQuote,
+    },
+  };
+}
+
+/**
  * POST /build-tx
- * 一步完成询价 + 构建未签名 Swap 交易（LiFi）
+ * 一步完成询价 + 构建未签名 Swap 交易
  *
  * 相当于 POST /quote 的超集：返回所有询价字段，同时附带 swapTransaction。
  * 前端无需提前调用 /quote，一次请求即可拿到价格信息 + 可直接签名的交易。
  *
- * body: { fromToken, toToken, amount, fromAddress, toAddress?, slippageBps? }
- *   toAddress 不传时默认等于 fromAddress（自兑换），需要将输出打给其他地址时传入
+ * body: { fromToken, toToken, amount, fromAddress, slippageBps?, provider? }
+ *   provider: 'jupiter'（默认）| 'lifi'
  *
  * 前端使用：
  *   const tx = VersionedTransaction.deserialize(Buffer.from(data.swapTransaction, 'base64'))
@@ -441,11 +528,11 @@ app.post('/build-tx', async (c) => {
       toToken: string;
       amount: string;
       fromAddress: string;
-      toAddress?: string;
       slippageBps?: number;
+      provider?: 'jupiter' | 'lifi';
     }>();
 
-    const { fromToken, toToken, amount, fromAddress, toAddress, slippageBps = 50 } = body;
+    const { fromToken, toToken, amount, fromAddress, slippageBps = 50, provider = 'jupiter' } = body;
 
     if (!fromToken || !toToken || !amount || !fromAddress) {
       return c.json({ success: false, code: 400, msg: '缺少必需参数: fromToken, toToken, amount, fromAddress' }, 400);
@@ -456,14 +543,18 @@ app.post('/build-tx', async (c) => {
       return c.json({ success: false, code: 400, msg: slippageCheck.reason }, 400);
     }
 
-    // 复用 _lifiQuote：一次调用同时返回 quote 字段 + serializedTx
-    const quoteResult = await _lifiQuote({ fromToken, toToken, amount, fromAddress, toAddress, slippageBps });
-    if (!quoteResult.success) return c.json(quoteResult, 400);
+    let quoteResult: any;
+    if (provider === 'lifi') {
+      quoteResult = await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps });
+    } else {
+      quoteResult = await _jupiterQuote({ fromToken, toToken, amount, fromAddress, slippageBps });
+    }
+    if (!quoteResult.success) return c.json(quoteResult, quoteResult.code ?? 400);
 
-    const { data: quoteData } = quoteResult as any;
+    const { data: quoteData } = quoteResult;
     const swapTransaction: string = quoteData.serializedTx;
     if (!swapTransaction) {
-      return c.json({ success: false, code: 500, msg: 'LiFi 未返回交易数据，请确认 fromAddress 是真实地址' }, 500);
+      return c.json({ success: false, code: 500, msg: `${provider} 未返回交易数据，请确认 fromAddress 是真实地址` }, 500);
     }
 
     return c.json({
@@ -482,8 +573,8 @@ app.post('/build-tx', async (c) => {
         tool: quoteData.tool,
         estimatedGasUSD: quoteData.estimatedGasUSD,
         estimatedFeeUSD: quoteData.estimatedFeeUSD,
-        provider: `lifi:${quoteData.tool}`,
-        lifiQuote: quoteData.lifiQuote,
+        provider,
+        ...(provider === 'lifi' ? { lifiQuote: quoteData.lifiQuote } : { jupiterQuote: quoteData.jupiterQuote }),
       },
     });
   } catch (error: any) {
