@@ -360,7 +360,8 @@ async function _lifiQuote(params: {
   // LiFi requires a fromAddress to compute routing; use a placeholder when caller
   // only wants a price estimate (no wallet connected yet).
   const resolvedFromAddress = fromAddress ?? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
-  const resolvedToAddress = toAddress ?? resolvedFromAddress;
+  // LiFi does not support a different toAddress for same-chain swaps on Solana
+  const resolvedToAddress = resolvedFromAddress;
   const integrator = getLiFiIntegrator();
 
   const url = new URL(`${LIFI_API_URL}/quote`);
