@@ -2826,22 +2826,23 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 
 ---
 
-### POST /api/swap/build-tx（2026-03-10 新增）
+### POST /api/swap/build-tx（2026-03-10 新增，2026-03-11 更新）
 
-构建未签名 Swap 交易，返回 base64 编码的 `VersionedTransaction` 给前端，**前端自行签名并广播**，后端不持有私钥、不签名、不广播。
+一步完成询价 + 构建未签名 Swap 交易（使用 **LiFi**），相当于 `POST /api/swap/quote` 的超集。
 
-**适用场景**：前端用户连接自己的钱包（Phantom / Backpack 等），发起 SOL 链上任意 Token 互换。
+返回所有询价字段，同时附带 `swapTransaction`（base64 编码的 `VersionedTransaction`），**前端自行签名并广播**，后端不持有私钥、不签名、不广播。
+
+**适用场景**：前端用户连接自己的钱包（Phantom / Backpack 等），无需先调 `/quote`，一次请求拿到报价信息 + 可直接签名的交易。
 
 **请求体**：
 
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| fromToken | string | ✅ | 来源 Token（`USDC`、`USDT`、`SOL`、`JUP` 等） |
+| fromToken | string | ✅ | 来源 Token（`USDC`、`USDT`、`SOL` 等） |
 | toToken | string | ✅ | 目标 Token |
 | amount | string | ✅ | 数量（最小单位） |
 | fromAddress | string | ✅ | 用户钱包地址（公钥），必须是真实地址 |
 | slippageBps | number | 否 | 滑点 BPS（默认 `50` = 0.5%） |
-| provider | string | 否 | `"lifi"`（默认）或 `"jupiter"` |
 
 ```json
 {
@@ -2849,8 +2850,7 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
   "toToken": "USDC",
   "amount": "10000000",
   "fromAddress": "CRfHD522oYZeLfYEzFs3QHiUH3NH9tbea9izcBqzLxko",
-  "slippageBps": 50,
-  "provider": "jupiter"
+  "slippageBps": 50
 }
 ```
 
@@ -2860,23 +2860,32 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
   "success": true,
   "code": 200,
   "data": {
-    "swapTransaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQAHCw...",
+    "swapTransaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA...",
     "fromToken": "USDT",
     "toToken": "USDC",
     "inputAmount": "10000000",
-    "expectedOutputAmount": "9977000",
-    "minOutputAmount": "9927000",
+    "expectedOutputAmount": "9976197",
+    "minOutputAmount": "9926316",
+    "priceImpactPct": null,
     "slippageBps": 50,
-    "provider": "jupiter",
-    "quoteData": { "...原始 quote 信息..." }
+    "slippagePercent": 0.5,
+    "tool": "Jupiter",
+    "estimatedGasUSD": "0.0034",
+    "estimatedFeeUSD": "0.2003",
+    "provider": "lifi:Jupiter",
+    "lifiQuote": { "...原始 LiFi quote，供高级用途..." }
   }
 }
 ```
 
 **前端使用方式**：
 ```typescript
-// 1. 调用接口获取未签名交易
+// 1. 调用接口获取未签名交易（同时拿到报价信息）
 const { data } = await POST('/api/swap/build-tx', body);
+
+// data.expectedOutputAmount — 预期到账
+// data.minOutputAmount     — 滑点后最低到账
+// data.estimatedFeeUSD     — 预估手续费（美元）
 
 // 2. 反序列化
 import { VersionedTransaction } from '@solana/web3.js';
