@@ -195,8 +195,17 @@ fundFlowRoutes.get('/history', async (c) => {
     const enriched = records.map(r => {
       const dep = r.depositId ? depositMap.get(r.depositId) : undefined;
       const wit = r.withdrawalId ? withdrawalMap.get(r.withdrawalId) : undefined;
+      // Parse metadata for balance fallback (existing rows pre-fix won't have dedicated columns)
+      let meta: Record<string, unknown> = {};
+      if (r.metadata && typeof r.metadata === 'string') {
+        try { meta = JSON.parse(r.metadata); } catch { /* ignore */ }
+      }
+      const balanceBefore = (r as any).balanceBefore ?? meta.balanceBefore ?? null;
+      const balanceAfter  = (r as any).balanceAfter  ?? meta.balanceAfter  ?? null;
       return {
         ...r,
+        balanceBefore,
+        balanceAfter,
         // 入金补充字段
         depositFromAddress:    dep?.fromAddress    ?? null,
         depositToAddress:      dep?.toAddress      ?? null,

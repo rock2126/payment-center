@@ -101,6 +101,10 @@ export async function recordLedgerEvent(params: LedgerEventParams): Promise<stri
   const eventId = generateId('evt');
   const now = Date.now();
 
+  // Extract balanceBefore/balanceAfter from metadata if present
+  const metaBalanceBefore = params.metadata?.balanceBefore as string | undefined;
+  const metaBalanceAfter  = params.metadata?.balanceAfter  as string | undefined;
+
   const event: NewLedgerEvent = {
     eventId,
     userId: params.userId,
@@ -112,6 +116,8 @@ export async function recordLedgerEvent(params: LedgerEventParams): Promise<stri
     chain: params.chain ?? null,
     token: params.token ?? null,
     amount: params.amount ?? null,
+    balanceBefore: metaBalanceBefore ?? null,
+    balanceAfter:  metaBalanceAfter  ?? null,
     txHash: params.txHash ?? null,
     metadata: params.metadata ? JSON.stringify(params.metadata) : null,
     createdAt: new Date(now),

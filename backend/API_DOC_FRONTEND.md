@@ -2862,6 +2862,7 @@ LiFi 询价接口（前端无水印价格查询，**无需认证**）。
 | toToken | string | ✅ | 目标 Token |
 | amount | string | ✅ | 数量（最小单位） |
 | fromAddress | string | ✅ | 用户钱包地址（公钥），必须是真实地址 |
+| toAddress | string | 否 | 输出 Token 接收地址，不传则默认等于 `fromAddress`（自换自）|
 | slippageBps | number | 否 | 滑点 BPS（默认 `50` = 0.5%） |
 
 ```json
