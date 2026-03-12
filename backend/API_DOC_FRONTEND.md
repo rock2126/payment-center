@@ -1,10 +1,10 @@
 # Mullet Finance 后端 API 接口文档
 
-> **测试时间**: 2026-03-05（最新更新）
+> **测试时间**: 2026-03-12（最新更新）
 > **运行时**: Cloudflare Workers · Hono · Drizzle ORM · TypeScript
 > **数据库**: Cloudflare D1 `d1-cobo-database`（id: `92a1d8b6-70d2-4a1b-a0fb-c130295c7498`）
 > **Base URL**: `https://api.mulletfinance.xyz`
-> **文档版本**: v5.2（新增出金链/币种配置 API；入金 iconUrl 升级为 CoinGecko `/standard/`）
+> **文档版本**: v5.3（新增 MLP 金库 API：金库信息、申购/赎回、取消赎回、积分系统）
 
 ---
 
@@ -38,9 +38,10 @@
 10. [EVM 服务端钱包 API](#十evm-服务端钱包-api)
 11. [deBridge 跨链桥 API](#十一debridge-跨链桥-api)
 12. [Swap 出入金 API](#十二swap-出入金-api)
-13. [前端已实现接口总览](#十三前端已实现接口总览)
-14. [完整测试结果汇总](#完整测试结果汇总)
-15. [错误码列表](#错误码列表)
+13. [MLP 金库 API](#十三mlp-金库-api)
+14. [前端已实现接口总览](#十四前端已实现接口总览)
+15. [完整测试结果汇总](#完整测试结果汇总)
+16. [错误码列表](#错误码列表)
 
 ---
 
@@ -3087,7 +3088,511 @@ const signature = await provider.sendTransaction(tx, connection);
 
 ---
 
-## 十三、前端已实现接口总览
+## 十三、MLP 金库 API
+
+> **路由前缀**：`/api/vault-mlp`  
+> **合约**：Program `8KYGPUeMKA8vPfzfzu3qCZYHAqhbY3n31iHPCdHDPgpN`（devnet）  
+> **USDC**：`Gh9ZwEmdLJ8DscKNTkTqPbNwLNNBjuSzaG9Vp2KGtKJr`（devnet）  
+> **MXLP decimals**：6 &nbsp; **USDC decimals**：6  
+> **认证**：全部接口无需 JWT，携带 `walletAddress` 参数即可
+
+---
+
+### GET /api/vault-mlp/info
+
+**金库公开信息**（TVL、APY、MXLP 流通量、当前 MLP 价格）。  
+从链上 `mxlp-manage` PDA 实时读取，KV 缓存 5 分钟。
+
+**响应示例**
+```json
+{
+  "success": true,
+  "data": {
+    "tvl": 125000.5,           // 总锁仓价值（USDC，human-readable）
+    "apy": 0.12,               // 净年化收益率（0.12 = 12%）
+    "circulation": 100000,     // MXLP 总流通量（human-readable，6 decimals）
+    "mlpPrice": 1.25,          // 当前 MLP 价格（USDC/MXLP）
+    "lpVaultUsdc": 95000,      // LP 金库 USDC 余额
+    "redeemPoolUsdc": 30000.5  // USDC 赎回池余额
+  }
+}
+```
+
+---
+
+### GET /api/vault-mlp/historical
+
+**历史 TVL / APY 图表数据**。
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `days` | number | 否 | 查询天数，默认 30，可选 30/60/90 |
+
+**响应示例**
+```json
+{
+  "success": true,
+  "data": {
+    "tvl": [
+      { "timestamp": 1741651200000, "value": 120000 },
+      { "timestamp": 1741737600000, "value": 122500 }
+    ],
+    "apy": [
+      { "timestamp": 1741651200000, "value": 0.11 }
+    ],
+    "days": 30
+  }
+}
+```
+
+---
+
+### GET /api/vault-mlp/position
+
+**用户持仓信息**（MXLP 余额、成本价、收益、待赎回）。
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `walletAddress` | string | 是 | 用户 Solana 钱包地址 |
+
+**响应示例**
+```json
+{
+  "success": true,
+  "data": {
+    "walletAddress": "ABC...xyz",
+    "mlpBalance": 500.5,              // MXLP 余额（human-readable）
+    "mlpBalanceLamports": "500500000",
+    "positionValueUsdc": 625.625,     // 当前持仓价值（USDC）
+    "costPrice": 1.1,                 // 成本均价（USDC/MXLP）
+    "currentPrice": 1.25,
+    "earnings": 75.625,               // 总收益（USDC）
+    "totalInvested": 550,             // 总投入（USDC）
+    "pendingRedeemMlp": 0,            // 待审核赎回数量
+    "hasPendingRedeem": false
+  }
+}
+```
+
+---
+
+### POST /api/vault-mlp/subscribe/quote
+
+**申购预估**（USDC → MXLP）。
+
+**请求体**
+```json
+{
+  "walletAddress": "ABC...xyz",  // 可选，用于查询积分余额
+  "usdcAmount": 100,             // USDC 金额（human-readable）
+  "slippageBps": 50              // 滑点（基点，默认 50 = 0.5%）
+}
+```
+
+**响应示例**
+```json
+{
+  "success": true,
+  "data": {
+    "usdcAmount": 100,
+    "mlpPrice": 1.25,
+    "expectedMlp": 80,         // 预期获得的 MXLP
+    "minMlp": 79.6,            // 考虑滑点后最少获得的 MXLP
+    "slippageBps": 50,
+    "pointsBalance": 150,      // 用户当前积分余额
+    "estimatedGasUsdc": 0.002
+  }
+}
+```
+
+---
+
+### POST /api/vault-mlp/subscribe/build-tx
+
+**构建申购未签名交易**。  
+返回 base64 编码的 Solana 交易，前端使用钱包签名后直接广播上链。
+
+**请求体**
+```json
+{
+  "walletAddress": "ABC...xyz",
+  "usdcAmount": 100,
+  "slippageBps": 50
+}
+```
+
+**响应示例**
+```json
+{
+  "success": true,
+  "data": {
+    "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQAHDg==...",
+    "expectedMlp": 80,
+    "minMlp": 79.6,
+    "mlpPrice": 1.25,
+    "usdcAmount": 100,
+    "slippageBps": 50
+  }
+}
+```
+
+> **前端流程**：拿到 `transaction` → 钱包签名并广播 → 获取 `signature` → 调用 `/subscribe/confirm`
+
+---
+
+### POST /api/vault-mlp/subscribe/confirm
+
+**申购成功后回调**，写入 D1 记录 & 扣除积分。
+
+**请求体**
+```json
+{
+  "walletAddress": "ABC...xyz",
+  "signature": "5J7k...",      // Solana 交易签名
+  "usdcAmount": 100,           // 实际支付 USDC（human-readable）
+  "mlpAmount": 80,             // 实际获得 MXLP（human-readable）
+  "mlpPrice": 1.25,
+  "settlementType": "wallet",  // trading_account | wallet
+  "pointsConsumed": 0          // 消耗的积分数量
+}
+```
+
+**响应示例**
+```json
+{ "success": true, "data": { "success": true, "txId": "nano_id_..." } }
+```
+
+---
+
+### POST /api/vault-mlp/redeem/quote
+
+**赎回预估**（MXLP → USDC），含 0.3% 手续费 & 价格影响。
+
+**请求体**
+```json
+{
+  "walletAddress": "ABC...xyz",  // 可选
+  "mlpAmount": 50                // 赎回 MXLP 数量（human-readable）
+}
+```
+
+**响应示例**
+```json
+{
+  "success": true,
+  "data": {
+    "mlpAmount": 50,
+    "mlpPrice": 1.25,
+    "grossUsdc": 62.5,       // 赎回前总额
+    "feeUsdc": 0.1875,       // 手续费（0.3%）
+    "feeRate": 0.003,
+    "netUsdc": 62.3125,      // 实际到账 USDC
+    "priceImpact": 0.05,     // 价格影响（%）
+    "estimatedGasUsdc": 0.002
+  }
+}
+```
+
+---
+
+### POST /api/vault-mlp/redeem/build-tx
+
+**构建赎回未签名交易**。  
+用户签名广播后需调用 `/redeem/confirm`，等待服务器审核执行。
+
+**请求体**
+```json
+{
+  "walletAddress": "ABC...xyz",
+  "mlpAmount": 50
+}
+```
+
+**响应示例**
+```json
+{
+  "success": true,
+  "data": {
+    "transaction": "AQAAAAA...",
+    "mlpAmount": 50,
+    "mlpPrice": 1.25,
+    "estimatedUsdc": 62.3125,
+    "feeUsdc": 0.1875
+  }
+}
+```
+
+---
+
+### POST /api/vault-mlp/redeem/confirm
+
+**赎回申请提交后回调**。  
+链上 `redeem_mxlp` 交易广播成功后调用，记录状态为 `pending`（等待服务器审核）。
+
+**请求体**
+```json
+{
+  "walletAddress": "ABC...xyz",
+  "signature": "3Xk9...",
+  "mlpAmount": 50,
+  "mlpPrice": 1.25
+}
+```
+
+**响应示例**
+```json
+{ "success": true, "data": { "success": true, "txId": "nano_id_...", "status": "pending" } }
+```
+
+---
+
+### POST /api/vault-mlp/redeem/cancel
+
+**取消赎回**。  
+服务器使用 Privy 服务端钱包调用合约 `redeem_audit(false)`，将冻结的 MXLP 退回用户账户。
+
+**请求体**
+```json
+{
+  "walletAddress": "ABC...xyz"
+}
+```
+
+**响应示例**
+```json
+{
+  "success": true,
+  "data": {
+    "success": true,
+    "signature": "7Ab3...",
+    "returnedMlp": 50  // 退回 MXLP 数量
+  }
+}
+```
+
+**错误响应（无待赎回记录）**
+```json
+{ "success": false, "code": 404, "msg": "No pending redeem record found" }
+```
+
+---
+
+### GET /api/vault-mlp/transactions
+
+**用户交易历史**（申购 / 赎回 / 取消赎回）。
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `walletAddress` | string | 是 | 用户钱包地址 |
+| `type` | string | 否 | `subscribe` / `redeem` / `cancel_redeem` |
+| `page` | number | 否 | 页码，默认 1 |
+| `limit` | number | 否 | 每页条数，默认 20，最大 100 |
+
+**响应示例**
+```json
+{
+  "success": true,
+  "data": {
+    "list": [
+      {
+        "id": "abc123",
+        "txType": "subscribe",
+        "status": "confirmed",
+        "usdcAmount": 100,
+        "mlpAmount": 80,
+        "mlpPrice": 1.25,
+        "fee": null,
+        "signature": "5J7k...",
+        "settlementType": "wallet",
+        "createdAt": 1741737600000
+      }
+    ],
+    "pagination": { "page": 1, "limit": 20, "total": 5, "totalPages": 1 }
+  }
+}
+```
+
+---
+
+### GET /api/vault-mlp/points
+
+**积分余额 & 待领取积分**。
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `walletAddress` | string | 是 | 用户钱包地址 |
+
+**响应示例**
+```json
+{
+  "success": true,
+  "data": {
+    "walletAddress": "ABC...xyz",
+    "balance": 150,              // 当前可用积分
+    "pendingPoints": 12,         // 可领取的持仓积分
+    "totalEarned": 200,
+    "totalSpent": 50,
+    "expireAt": 1749513600000,   // 积分过期时间（ms），null 表示永不过期
+    "lastCollectedAt": 1741737600000
+  }
+}
+```
+
+> **积分规则**：每持有 1 MXLP 每天积 1 分，积分 90 天后过期，申购时可消耗积分抵扣手续费。
+
+---
+
+### POST /api/vault-mlp/points/collect
+
+**领取持仓积分奖励**。按持仓时间与数量计算待领取积分并写入余额。
+
+**请求体**
+```json
+{ "walletAddress": "ABC...xyz" }
+```
+
+**响应示例**
+```json
+{
+  "success": true,
+  "data": { "success": true, "collected": 12, "balance": 162 }
+}
+```
+
+**无积分可领时**
+```json
+{ "success": true, "data": { "success": true, "collected": 0, "balance": 150, "message": "No points to collect" } }
+```
+
+---
+
+### GET /api/vault-mlp/points/records
+
+**积分明细**（收入 / 支出记录）。
+
+**Query 参数**
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `walletAddress` | string | 是 | 用户钱包地址 |
+| `type` | string | 否 | `earn`（收入）/ `spend`（支出） |
+| `page` | number | 否 | 页码，默认 1 |
+| `limit` | number | 否 | 每页条数，默认 20，最大 100 |
+
+**响应示例**
+```json
+{
+  "success": true,
+  "data": {
+    "list": [
+      {
+        "id": "xyz...",
+        "walletAddress": "ABC...xyz",
+        "type": "earn",
+        "amount": 12,
+        "source": "holding_reward",
+        "relatedTxId": null,
+        "description": "持仓 500.50 MXLP 领取积分",
+        "expireAt": 1749513600000,
+        "createdAt": 1741737600000
+      }
+    ],
+    "pagination": { "page": 1, "limit": 20, "total": 8, "totalPages": 1 }
+  }
+}
+```
+
+---
+
+### 前端对接典型流程（申购）
+
+```typescript
+const API = 'https://api.mulletfinance.xyz'
+
+// Step 1: 获取金库信息
+const info = await fetch(`${API}/api/vault-mlp/info`).then(r => r.json())
+// info.data.mlpPrice, info.data.tvl, info.data.apy
+
+// Step 2: 申购预估
+const quote = await fetch(`${API}/api/vault-mlp/subscribe/quote`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ walletAddress, usdcAmount: 100, slippageBps: 50 }),
+}).then(r => r.json())
+
+// Step 3: 构建交易
+const buildRes = await fetch(`${API}/api/vault-mlp/subscribe/build-tx`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ walletAddress, usdcAmount: 100 }),
+}).then(r => r.json())
+
+// Step 4: 前端钱包签名并广播
+const { signature } = await wallet.signAndSendTransaction(
+  Transaction.from(Buffer.from(buildRes.data.transaction, 'base64'))
+)
+
+// Step 5: 回调确认
+await fetch(`${API}/api/vault-mlp/subscribe/confirm`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    walletAddress, signature,
+    usdcAmount: 100, mlpAmount: buildRes.data.expectedMlp,
+    mlpPrice: buildRes.data.mlpPrice, settlementType: 'wallet',
+  }),
+})
+```
+
+### 前端对接典型流程（赎回）
+
+```typescript
+// Step 1: 赎回预估
+const quote = await fetch(`${API}/api/vault-mlp/redeem/quote`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ walletAddress, mlpAmount: 50 }),
+}).then(r => r.json())
+// quote.data.netUsdc, quote.data.feeUsdc
+
+// Step 2: 构建交易
+const buildRes = await fetch(`${API}/api/vault-mlp/redeem/build-tx`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ walletAddress, mlpAmount: 50 }),
+}).then(r => r.json())
+
+// Step 3: 前端签名并广播
+const { signature } = await wallet.signAndSendTransaction(
+  Transaction.from(Buffer.from(buildRes.data.transaction, 'base64'))
+)
+
+// Step 4: 回调确认（状态 pending，等服务器审核）
+await fetch(`${API}/api/vault-mlp/redeem/confirm`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ walletAddress, signature, mlpAmount: 50, mlpPrice: buildRes.data.mlpPrice }),
+})
+
+// 取消赎回（audit=false，退回冻结 MXLP）
+await fetch(`${API}/api/vault-mlp/redeem/cancel`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ walletAddress }),
+})
+```
+
+---
+
+## 十四、前端已实现接口总览
 
 ### ✅ 已对接（serverWalletService.ts）
 

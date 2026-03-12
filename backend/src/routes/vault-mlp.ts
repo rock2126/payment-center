@@ -540,7 +540,8 @@ app.get('/info', async (c) => {
         .where(eq(marsApyData.protocol, 'mxlp'))
         .orderBy(desc(marsApyData.timestamp))
         .limit(1);
-      if (apyRow.length > 0) apy = apyRow[0].netApy;
+      const [apyRowFirst] = apyRow;
+      if (apyRowFirst) apy = apyRowFirst.netApy;
     }
 
     return c.json({
@@ -695,7 +696,8 @@ app.post('/subscribe/quote', async (c) => {
       const db = drizzle(c.env.D1_DATABASE);
       const pts = await db.select().from(mlpPoints)
         .where(eq(mlpPoints.walletAddress, walletAddress)).limit(1);
-      if (pts.length > 0) pointsBalance = pts[0].balance;
+      const [firstPts] = pts;
+      if (firstPts) pointsBalance = firstPts.balance;
     }
 
     return c.json({
@@ -787,11 +789,12 @@ app.post('/subscribe/confirm', async (c) => {
   if ((body.pointsConsumed ?? 0) > 0) {
     const pts = await db.select().from(mlpPoints)
       .where(eq(mlpPoints.walletAddress, walletAddress)).limit(1);
-    if (pts.length > 0 && pts[0].balance >= (body.pointsConsumed ?? 0)) {
+    const [currentPts] = pts;
+    if (currentPts && currentPts.balance >= (body.pointsConsumed ?? 0)) {
       await db.update(mlpPoints)
         .set({
-          balance: pts[0].balance - (body.pointsConsumed ?? 0),
-          totalSpent: pts[0].totalSpent + (body.pointsConsumed ?? 0),
+          balance: currentPts.balance - (body.pointsConsumed ?? 0),
+          totalSpent: currentPts.totalSpent + (body.pointsConsumed ?? 0),
           updatedAt: new Date(),
         })
         .where(eq(mlpPoints.walletAddress, walletAddress));
