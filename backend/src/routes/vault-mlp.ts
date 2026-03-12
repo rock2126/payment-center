@@ -47,16 +47,32 @@ import {
 // 常量 - 合约配置
 // ================================================================
 
-const MXLP_PROGRAM_ID = new PublicKey('8KYGPUeMKA8vPfzfzu3qCZYHAqhbY3n31iHPCdHDPgpN');
+// Address strings — plain strings are safe at module level in CF Workers
+const MXLP_PROGRAM_ID_ADDR   = '8KYGPUeMKA8vPfzfzu3qCZYHAqhbY3n31iHPCdHDPgpN';
+const USDC_MINT_ADDR          = 'Gh9ZwEmdLJ8DscKNTkTqPbNwLNNBjuSzaG9Vp2KGtKJr'; // devnet USDC
+const LP_VAULT_OWNER_ADDR     = '9DpsVGhz6kbfbJTjt44nzEAvkmoTeo8ZW9XkSuhc3LLD';
+const TOKEN_PROGRAM_ID_ADDR   = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+const ASSOC_TOKEN_PROG_ADDR   = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJe1bY7j';
 
-// devnet USDC (合约使用 devnet)
-const USDC_MINT = new PublicKey('Gh9ZwEmdLJ8DscKNTkTqPbNwLNNBjuSzaG9Vp2KGtKJr');
+// Lazy PublicKey init — new PublicKey() at module level causes CF Workers
+// deployment validation error 10021 when the runtime env is not yet ready.
+let _keys: {
+  MXLP_PROGRAM_ID: PublicKey;
+  USDC_MINT: PublicKey;
+  LP_VAULT_OWNER: PublicKey;
+  TOKEN_PROGRAM_ID: PublicKey;
+  ASSOCIATED_TOKEN_PROGRAM_ID: PublicKey;
+} | null = null;
 
-// LP金库USDC账户所有者
-const LP_VAULT_OWNER = new PublicKey('9DpsVGhz6kbfbJTjt44nzEAvkmoTeo8ZW9XkSuhc3LLD');
-
-const TOKEN_PROGRAM_ID = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
-const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJe1bY7j');
+function getKeys() {
+  return (_keys ??= {
+    MXLP_PROGRAM_ID: new PublicKey(MXLP_PROGRAM_ID_ADDR),
+    USDC_MINT: new PublicKey(USDC_MINT_ADDR),
+    LP_VAULT_OWNER: new PublicKey(LP_VAULT_OWNER_ADDR),
+    TOKEN_PROGRAM_ID: new PublicKey(TOKEN_PROGRAM_ID_ADDR),
+    ASSOCIATED_TOKEN_PROGRAM_ID: new PublicKey(ASSOC_TOKEN_PROG_ADDR),
+  });
+}
 
 const USDC_DECIMALS = 6;
 const MXLP_DECIMALS = 6;
@@ -78,6 +94,7 @@ let _pdaCache: {
 function getPdas() {
   if (_pdaCache) return _pdaCache;
 
+  const { MXLP_PROGRAM_ID, LP_VAULT_OWNER, USDC_MINT } = getKeys();
   const [mxlpMint] = PublicKey.findProgramAddressSync([Buffer.from('mxlp-mint')], MXLP_PROGRAM_ID);
   const [mxlpManage] = PublicKey.findProgramAddressSync([Buffer.from('mxlp-manage')], MXLP_PROGRAM_ID);
   const [usdcPool] = PublicKey.findProgramAddressSync([Buffer.from('usdc-pool')], MXLP_PROGRAM_ID);
@@ -92,6 +109,7 @@ function getPdas() {
 
 /** 计算关联代币账户（ATA）地址 */
 function deriveATA(owner: PublicKey, mint: PublicKey): PublicKey {
+  const { TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } = getKeys();
   const [ata] = PublicKey.findProgramAddressSync(
     [owner.toBytes(), TOKEN_PROGRAM_ID.toBytes(), mint.toBytes()],
     ASSOCIATED_TOKEN_PROGRAM_ID,
@@ -101,6 +119,7 @@ function deriveATA(owner: PublicKey, mint: PublicKey): PublicKey {
 
 /** 计算用户赎回记录 PDA */
 function deriveRedeemRecord(userPubkey: PublicKey): PublicKey {
+  const { MXLP_PROGRAM_ID } = getKeys();
   const [pda] = PublicKey.findProgramAddressSync(
     [Buffer.from('redeem-record'), userPubkey.toBytes()],
     MXLP_PROGRAM_ID,
@@ -351,6 +370,7 @@ async function buildPurchaseMxlpTx(
   usdcAmountLamports: bigint,
 ): Promise<string> {
   const pdas = getPdas();
+  const { MXLP_PROGRAM_ID, USDC_MINT, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } = getKeys();
   const discriminator = await anchorDiscriminator('purchase_mxlp');
   const amountBytes = writeU64LE(usdcAmountLamports);
 
@@ -398,6 +418,7 @@ async function buildRedeemMxlpTx(
   mxlpAmountLamports: bigint,
 ): Promise<string> {
   const pdas = getPdas();
+  const { MXLP_PROGRAM_ID, TOKEN_PROGRAM_ID } = getKeys();
   const discriminator = await anchorDiscriminator('redeem_mxlp');
   const amountBytes = writeU64LE(mxlpAmountLamports);
 
@@ -443,6 +464,7 @@ async function executeRedeemAudit(
 ): Promise<string> {
   const rpcUrl = getSolanaRpcUrl(env);
   const pdas = getPdas();
+  const { MXLP_PROGRAM_ID, USDC_MINT, TOKEN_PROGRAM_ID } = getKeys();
 
   let userPubkey: PublicKey;
   try {
