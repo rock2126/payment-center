@@ -11,7 +11,6 @@ export class MarsDataCache {
   // Mars 专用缓存键
   static readonly CACHE_KEYS: MarsCacheKeys = {
     JUPITER_RATES: 'mars:jupiter:rates',
-    KAMINO_MARKETS: 'mars:kamino:markets',
     STRATEGIES: 'mars:strategies',
     USER_POSITIONS: 'mars:positions:user',
     OPTIMIZATION: 'mars:optimization:result',
@@ -22,7 +21,6 @@ export class MarsDataCache {
   // TTL 配置 (秒)
   static readonly TTL = {
     JUPITER_RATES: 300,      // 5分钟
-    KAMINO_MARKETS: 600,     // 10分钟  
     STRATEGIES: 1800,        // 30分钟
     USER_POSITIONS: 60,      // 1分钟
     OPTIMIZATION: 120,       // 2分钟

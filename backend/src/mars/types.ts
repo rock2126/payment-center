@@ -141,33 +141,6 @@ export interface JupiterLendConfig {
   maxRetries: number;
 }
 
-// ==================== Kamino 特定类型 ====================
-
-export interface KaminoStrategy {
-  id: string;
-  name: string;
-  asset: SupportedAsset;
-  apy: number;
-  tvl: number;
-  riskScore: number; // 1-10
-  protocols: string[]; // 底层协议组合
-  minDeposit: number;
-  maxDeposit: number;
-  shareMint: PublicKey;
-  reserve: PublicKey;
-}
-
-export interface KaminoMarketInfo {
-  address: PublicKey;
-  asset: SupportedAsset;
-  supplyAPY: number;
-  borrowAPY: number;
-  totalSupply: number;
-  totalBorrow: number;
-  utilizationRate: number;
-  liquidityMining: boolean;
-}
-
 // ==================== 缓存类型 ====================
 
 export interface CacheEntry<T> {
@@ -178,7 +151,6 @@ export interface CacheEntry<T> {
 
 export interface MarsCacheKeys {
   JUPITER_RATES: string;
-  KAMINO_MARKETS: string;
   STRATEGIES: string;
   USER_POSITIONS: string;
   OPTIMIZATION: string;
@@ -203,7 +175,6 @@ export interface MarsHealthStatus {
   status: 'healthy' | 'degraded' | 'down';
   services: {
     jupiter: boolean;
-    kamino: boolean;
     cache: boolean;
     database: boolean;
   };
@@ -233,13 +204,6 @@ export class JupiterError extends MarsError {
   constructor(message: string, details?: any) {
     super('JUPITER_ERROR', message, details);
     this.name = 'JupiterError';
-  }
-}
-
-export class KaminoError extends MarsError {
-  constructor(message: string, details?: any) {
-    super('KAMINO_ERROR', message, details);
-    this.name = 'KaminoError';
   }
 }
 

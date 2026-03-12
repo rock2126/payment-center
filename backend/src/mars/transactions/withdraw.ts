@@ -11,13 +11,11 @@ import type {
 } from '../types';
 import { TransactionError } from '../types';
 import { JupiterLendClient } from '../jupiter/client';
-import { KaminoSDKClient } from '../kamino/client';
 import { MarsDataCache } from '../cache';
 
 export class MarsWithdrawManager {
   constructor(
     private jupiterClient: JupiterLendClient,
-    private kaminoClient: KaminoSDKClient,
     private cache: MarsDataCache
   ) {}
 
@@ -141,17 +139,12 @@ export class MarsWithdrawManager {
     fees: number;
     liquidity: number;
   }> {
-    if (protocol === 'jupiter') {
-      // Jupiter 通常更快但费用可能更高
-      return {
-        estimatedTime: 30,           // 30秒
-        fees: amount * 0.002,        // 0.2% 费用
-        liquidity: amount * 20       // 20x 流动性
-      };
-    } else {
-      // Kamino 策略取款估算
-      return this.kaminoClient.estimateWithdraw('strategy-id', amount);
-    }
+    // Always use Jupiter estimates
+    return {
+      estimatedTime: 30,
+      fees: amount * 0.002,
+      liquidity: amount * 20
+    };
   }
 
   /**
@@ -190,14 +183,10 @@ export class MarsWithdrawManager {
     userAddress: string,
     asset: SupportedAsset
   ): Promise<UserPosition[]> {
-    // 获取 Jupiter 仓位
     const jupiterPositions = await this.jupiterClient.getUserPositions(userAddress);
-    const kaminoPositions = await this.kaminoClient.getUserPositions(userAddress);
 
-    // 合并并转换为 UserPosition 格式
     const allPositions: UserPosition[] = [
-      ...jupiterPositions.map(p => this.convertToUserPosition(p, 'jupiter')),
-      ...kaminoPositions
+      ...jupiterPositions.map(p => this.convertToUserPosition(p, 'jupiter'))
     ];
 
     return allPositions.filter(p => p.asset === asset);
@@ -249,13 +238,6 @@ export class MarsWithdrawManager {
           userAddress
         );
         transactions.push(tx);
-      } else if (path.protocol === 'kamino') {
-        const ix = await this.kaminoClient.createWithdrawInstruction(
-          'strategy-id', // TODO: 从 path 获取正确策略ID
-          path.amount,
-          userAddress
-        );
-        transactions.push(ix);
       }
     }
 
@@ -320,8 +302,7 @@ export class MarsWithdrawManager {
  */
 export function createMarsWithdrawManager(
   jupiterClient: JupiterLendClient,
-  kaminoClient: KaminoSDKClient,
   cache: MarsDataCache
 ): MarsWithdrawManager {
-  return new MarsWithdrawManager(jupiterClient, kaminoClient, cache);
+  return new MarsWithdrawManager(jupiterClient, cache);
 }

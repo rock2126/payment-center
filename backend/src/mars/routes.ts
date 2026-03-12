@@ -10,11 +10,9 @@ import type { Env } from '../index';
 
 import { MarsDataCache } from './cache';
 import { createJupiterLendClient } from './jupiter/client';
-import { createKaminoSDKClient } from './kamino/client';
 import { createMarsTransactionManager } from './transactions/manager';
 import { createMarsWithdrawManager } from './transactions/withdraw';
 import { createWalletConnectionManager } from './wallet/manager';
-import { marsVaultRoutes } from './vault/routes';
 import { handleLiFiRoutes } from './lifi/routes';
 import positionsRoutes from './positions/routes';
 
@@ -84,7 +82,6 @@ export function createMarsRoutes() {
         const cache = new MarsDataCache(c.env.KV);
         
         const jupiterClient = createJupiterLendClient(cache);
-        const kaminoClient = createKaminoSDKClient(cache);
 
         // 获取所有收益机会
         const opportunities: MarsOpportunity[] = [];
@@ -100,8 +97,8 @@ export function createMarsRoutes() {
             tvl: p.tvl,
             available: p.available,
             riskLevel: 'low' as const,
-            liquidityDepth: p.tvl * 0.1, // 假设 10% 可立即取出
-            withdrawalTime: 0.5, // 30分钟
+            liquidityDepth: p.tvl * 0.1,
+            withdrawalTime: 0.5,
             fees: {
               deposit: p.depositFee,
               withdraw: p.withdrawFee,
@@ -109,28 +106,6 @@ export function createMarsRoutes() {
             }
           })));
         }
-
-        // Kamino 策略数据
-        const kaminoStrategies = await kaminoClient.getAvailableStrategies();
-        opportunities.push(...kaminoStrategies
-          .filter(s => !asset || s.asset === asset)
-          .map(s => ({
-            id: `kamino-${s.id}`,
-            protocol: 'kamino' as const,
-            asset: s.asset,
-            apy: s.apy,
-            tvl: s.tvl,
-            available: true,
-            riskLevel: s.riskScore <= 3 ? 'low' : s.riskScore <= 7 ? 'medium' : 'high',
-            liquidityDepth: s.tvl * 0.05, // 假设 5% 可立即取出
-            withdrawalTime: 1, // 1小时
-            fees: {
-              deposit: 0.001, // 0.1%
-              withdraw: 0.002, // 0.2%
-              management: 0.005 // 0.5%
-            }
-          } as MarsOpportunity))
-        );
 
         const response: ApiResponse<MarsOpportunity[]> = {
           success: true,
@@ -170,10 +145,8 @@ export function createMarsRoutes() {
         const cache = new MarsDataCache(c.env.KV);
         
         const jupiterClient = createJupiterLendClient(cache);
-        const kaminoClient = createKaminoSDKClient(cache);
-        const transactionManager = createMarsTransactionManager(jupiterClient, kaminoClient, cache, c.env);
+        const transactionManager = createMarsTransactionManager(jupiterClient, cache, c.env);
 
-        // 这里我们重用 transaction manager 的逻辑来获取最优分配
         const mockTransaction = await transactionManager.createDepositTransaction({
           userAddress: 'mock-address', // 用于优化计算
           asset,
@@ -219,8 +192,7 @@ export function createMarsRoutes() {
         const cache = new MarsDataCache(c.env.KV);
         
         const jupiterClient = createJupiterLendClient(cache);
-        const kaminoClient = createKaminoSDKClient(cache);
-        const transactionManager = createMarsTransactionManager(jupiterClient, kaminoClient, cache, c.env);
+        const transactionManager = createMarsTransactionManager(jupiterClient, cache, c.env);
 
         const result = await transactionManager.createDepositTransaction(params);
 
@@ -258,8 +230,7 @@ export function createMarsRoutes() {
         const cache = new MarsDataCache(c.env.KV);
         
         const jupiterClient = createJupiterLendClient(cache);
-        const kaminoClient = createKaminoSDKClient(cache);
-        const transactionManager = createMarsTransactionManager(jupiterClient, kaminoClient, cache, c.env);
+        const transactionManager = createMarsTransactionManager(jupiterClient, cache, c.env);
 
         const result = await transactionManager.createWithdrawTransaction(params);
 
@@ -297,8 +268,7 @@ export function createMarsRoutes() {
         const cache = new MarsDataCache(c.env.KV);
         
         const jupiterClient = createJupiterLendClient(cache);
-        const kaminoClient = createKaminoSDKClient(cache);
-        const withdrawManager = createMarsWithdrawManager(jupiterClient, kaminoClient, cache);
+        const withdrawManager = createMarsWithdrawManager(jupiterClient, cache);
 
         const preview = await withdrawManager.getWithdrawPreview(userAddress, asset, amount);
 
@@ -335,34 +305,26 @@ export function createMarsRoutes() {
       const cache = new MarsDataCache(c.env.KV);
       
       const jupiterClient = createJupiterLendClient(cache);
-      const kaminoClient = createKaminoSDKClient(cache);
 
-      // 并行检查各服务状态
-      const [jupiterHealth, kaminoHealth] = await Promise.allSettled([
-        jupiterClient.healthCheck(),
-        kaminoClient.healthCheck()
-      ]);
+      const jupiterHealth = await jupiterClient.healthCheck().catch((): { status: string } => ({ status: 'down' }));
 
       const healthStatus: MarsHealthStatus = {
         status: 'healthy',
         services: {
-          jupiter: jupiterHealth.status === 'fulfilled' && jupiterHealth.value.status === 'healthy',
-          kamino: kaminoHealth.status === 'fulfilled' && kaminoHealth.value.status === 'healthy',
+          jupiter: jupiterHealth.status === 'healthy',
           cache: !!c.env.KV,
           database: !!c.env.D1_DATABASE
         },
         metrics: {
-          totalTVL: 0, // TODO: 计算实际 TVL
-          activeUsers: 0, // TODO: 从数据库获取
-          avgAPY: 8.5, // TODO: 计算加权平均 APY
-          systemLoad: 0.3 // TODO: 系统负载监控
+          totalTVL: 0,
+          activeUsers: 0,
+          avgAPY: 8.5,
+          systemLoad: 0.3
         },
         timestamp: new Date().toISOString()
       };
 
-      // 如果任何核心服务不健康，设置为降级状态
-      const coreServicesHealthy = healthStatus.services.jupiter || healthStatus.services.kamino;
-      if (!coreServicesHealthy) {
+      if (!healthStatus.services.jupiter) {
         healthStatus.status = 'degraded';
       }
 
@@ -374,7 +336,6 @@ export function createMarsRoutes() {
         status: 'down',
         services: {
           jupiter: false,
-          kamino: false,
           cache: false,
           database: false
         },
@@ -501,168 +462,7 @@ export function createMarsRoutes() {
     }
   });
 
-  // ==================== Kamino 流动性池交易端点 ====================
-  
-  /**
-   * POST /liquidity/transaction - 记录流动性池交易
-   */
-  app.post('/liquidity/transaction',
-    zValidator('json', z.object({
-      userAddress: z.string().min(1),
-      strategyAddress: z.string().min(1),
-      type: z.enum(['deposit', 'withdraw']),
-      tokenA: z.object({
-        mint: z.string(),
-        symbol: z.string(),
-        amount: z.string(),
-        amountUsd: z.number(),
-      }),
-      tokenB: z.object({
-        mint: z.string(),
-        symbol: z.string(),
-        amount: z.string(),
-        amountUsd: z.number(),
-      }),
-      shares: z.string(),
-      txHash: z.string(),
-      timestamp: z.number(),
-      apy: z.number().optional(),
-      poolName: z.string().optional(),
-    })),
-    async (c) => {
-      try {
-        const request = c.req.valid('json');
-        
-        // 动态导入 liquidity manager
-        const { createKaminoLiquidityManager } = await import('./kamino/liquidity');
-        const liquidityManager = createKaminoLiquidityManager(c.env.D1_DATABASE!);
-        
-        const result = await liquidityManager.recordTransaction(request);
-        
-        const response: ApiResponse<typeof result> = {
-          success: true,
-          data: result,
-          timestamp: new Date().toISOString(),
-        };
-        
-        return c.json(response);
-      } catch (error: any) {
-        console.error('[Kamino Liquidity] Record transaction failed:', error);
-        
-        const response: ApiResponse<never> = {
-          success: false,
-          error: {
-            code: 'LIQUIDITY_TRANSACTION_ERROR',
-            message: error.message || 'Failed to record transaction',
-          },
-          timestamp: new Date().toISOString(),
-        };
-        
-        return c.json(response, 500);
-      }
-    }
-  );
-
-  /**
-   * GET /liquidity/transactions/:userAddress - 获取用户交易历史
-   */
-  app.get('/liquidity/transactions/:userAddress',
-    zValidator('param', z.object({
-      userAddress: z.string().min(1),
-    })),
-    zValidator('query', z.object({
-      strategyAddress: z.string().optional(),
-      limit: z.string().optional(),
-    })),
-    async (c) => {
-      try {
-        const { userAddress } = c.req.valid('param');
-        const { strategyAddress, limit } = c.req.valid('query');
-        
-        const { createKaminoLiquidityManager } = await import('./kamino/liquidity');
-        const liquidityManager = createKaminoLiquidityManager(c.env.D1_DATABASE!);
-        
-        const transactions = await liquidityManager.getTransactionHistory(
-          userAddress,
-          strategyAddress,
-          limit ? parseInt(limit) : 50
-        );
-        
-        const response: ApiResponse<typeof transactions> = {
-          success: true,
-          data: transactions,
-          timestamp: new Date().toISOString(),
-        };
-        
-        return c.json(response);
-      } catch (error: any) {
-        console.error('[Kamino Liquidity] Get transactions failed:', error);
-        
-        const response: ApiResponse<never> = {
-          success: false,
-          error: {
-            code: 'GET_TRANSACTIONS_ERROR',
-            message: error.message || 'Failed to get transactions',
-          },
-          timestamp: new Date().toISOString(),
-        };
-        
-        return c.json(response, 500);
-      }
-    }
-  );
-
-  /**
-   * GET /liquidity/position/:userAddress - 获取用户仓位汇总
-   */
-  app.get('/liquidity/position/:userAddress',
-    zValidator('param', z.object({
-      userAddress: z.string().min(1),
-    })),
-    zValidator('query', z.object({
-      strategyAddress: z.string().optional(),
-    })),
-    async (c) => {
-      try {
-        const { userAddress } = c.req.valid('param');
-        const { strategyAddress } = c.req.valid('query');
-        
-        const { createKaminoLiquidityManager } = await import('./kamino/liquidity');
-        const liquidityManager = createKaminoLiquidityManager(c.env.D1_DATABASE!);
-        
-        const summaries = await liquidityManager.getPositionSummary(
-          userAddress,
-          strategyAddress
-        );
-        
-        const response: ApiResponse<typeof summaries> = {
-          success: true,
-          data: summaries,
-          timestamp: new Date().toISOString(),
-        };
-        
-        return c.json(response);
-      } catch (error: any) {
-        console.error('[Kamino Liquidity] Get position failed:', error);
-        
-        const response: ApiResponse<never> = {
-          success: false,
-          error: {
-            code: 'GET_POSITION_ERROR',
-            message: error.message || 'Failed to get position',
-          },
-          timestamp: new Date().toISOString(),
-        };
-        
-        return c.json(response, 500);
-      }
-    }
-  );
-
   // ==================== 数据API端点 ====================
-  // 挂载Mars Vault API routes (real data from Neon PostgreSQL)
-  app.route('/vault', marsVaultRoutes);
-  
   // User Positions API routes (cached position data)
   app.route('/positions', positionsRoutes);
 

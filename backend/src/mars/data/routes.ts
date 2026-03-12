@@ -44,13 +44,6 @@ marsDataRoutes.get('/tvl', async (c) => {
           tvlUsd: 45000000,
           apy: 8.5,
           timestamp: Date.now()
-        },
-        {
-          protocol: 'kamino',
-          asset: 'USDC',
-          tvlUsd: 30000000,
-          apy: 7.2,
-          timestamp: Date.now()
         }
       ]
     };
@@ -88,14 +81,6 @@ marsDataRoutes.get('/apy', async (c) => {
           rawApy: 9.0,
           platformFee: 0.5,
           netApy: 8.5,
-          timestamp: Date.now()
-        },
-        {
-          protocol: 'kamino',
-          asset: 'USDC',
-          rawApy: 7.5,
-          platformFee: 0.3,
-          netApy: 7.2,
           timestamp: Date.now()
         }
       ].filter(p => !asset || p.asset === asset)

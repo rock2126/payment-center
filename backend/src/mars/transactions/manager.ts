@@ -13,7 +13,6 @@ import type {
 } from '../types';
 import { TransactionError } from '../types';
 import { JupiterLendClient } from '../jupiter/client';
-import { KaminoSDKClient } from '../kamino/client';
 import { MarsDataCache } from '../cache';
 import { Transaction, PublicKey, SystemProgram, Connection } from '@solana/web3.js';
 import { drizzle } from 'drizzle-orm/d1';
@@ -27,21 +26,12 @@ const JUPITER_LEND_PROGRAMS = {
   LENDING_PROGRAM: 'jup3YeL8QhtSx1e253b2FDvsMNC87fDrgQZivbrndc9'
 };
 
-const KAMINO_PROGRAMS = {
-  LEND_PROGRAM: 'GzFgdRJXmawPhGeBsyRCDLx4jAKPsvbUqoqitzppkzkW',
-  MULTISIG: '6hhBGCtmg7tPWUSgp3LG6X2rsmYWAc4tNsA6G4CnfQbM',
-  LIQUIDITY_PROGRAM: 'E35i5qn7872eEmBt15e5VGhziUBzCTm43XCSWvDoQNNv',
-  LIQUIDITY_MULTISIG: 'BccSdKrSsjw4XKKjTPKak2wur1C9dMX3tmXoFwFAU7oh',
-  VAULTS_PROGRAM: 'Cyjb5r4P1j1YPEyUemWxMZKbTpBiyNQML1S1YpPvi9xE',
-  VAULTS_MULTISIG: '8ksXVE6SMSjQ9sPbj2XQ4Uxx6b7aXh9kHeq4nXMD2tDn'
-};
 
 export class MarsTransactionManager {
   private db: any;
 
   constructor(
     private jupiterClient: JupiterLendClient,
-    private kaminoClient: KaminoSDKClient,
     private cache: MarsDataCache,
     private env?: any
   ) {
@@ -412,11 +402,10 @@ export class MarsTransactionManager {
     return this.cache.getOrFetch(
       cacheKey,
       async () => {
-        // 获取 Jupiter 和 Kamino 的收益数据
+        // 获取 Jupiter 收益数据
         const jupiterData = await this.jupiterClient.getAssetEarnData(asset);
-        const kaminoStrategy = await this.kaminoClient.getBestStrategyForAsset(asset);
 
-        if (!jupiterData && !kaminoStrategy) {
+        if (!jupiterData) {
           throw new TransactionError(`No earning opportunities available for ${asset}`);
         }
 
@@ -425,8 +414,7 @@ export class MarsTransactionManager {
           amount,
           asset,
           riskProfile,
-          jupiterData,
-          kaminoStrategy
+          jupiterData
         );
 
         return allocation;
@@ -442,75 +430,28 @@ export class MarsTransactionManager {
     amount: number,
     asset: SupportedAsset,
     riskProfile: RiskProfile,
-    jupiterData: any,
-    kaminoStrategy: any
+    jupiterData: any
   ): AllocationStrategy {
-    const allocations = [];
-    
-    // 获取可用协议的 APY
     const jupiterAPY = jupiterData?.apy || 0;
-    const kaminoAPY = kaminoStrategy?.apy || 0;
 
-    // 根据 APY 和风险偏好决定最优分配
-    let optimalProtocol: 'jupiter' | 'kamino';
-    let primaryPercentage = 100;
-
-    if (jupiterAPY === 0 && kaminoAPY === 0) {
+    if (jupiterAPY === 0) {
       throw new Error(`No earning opportunities available for ${asset}`);
     }
 
-    // 选择最优协议
-    if (jupiterAPY === 0) {
-      optimalProtocol = 'kamino';
-    } else if (kaminoAPY === 0) {
-      optimalProtocol = 'jupiter';
-    } else {
-      // 两个都有收益时，根据风险偏好和收益差异选择
-      const apyDiff = Math.abs(jupiterAPY - kaminoAPY);
-      
-      if (riskProfile === 'conservative') {
-        // 保守型：选择风险较低的 Jupiter，除非 Kamino 收益显著更高 (>2%)
-        optimalProtocol = (kaminoAPY - jupiterAPY > 2) ? 'kamino' : 'jupiter';
-      } else if (riskProfile === 'aggressive') {
-        // 激进型：选择收益更高的协议
-        optimalProtocol = kaminoAPY > jupiterAPY ? 'kamino' : 'jupiter';
-      } else {
-        // 平衡型：收益差异小于1%时选择 Jupiter (稳定)，否则选择收益更高的
-        if (apyDiff < 1) {
-          optimalProtocol = 'jupiter';
-        } else {
-          optimalProtocol = kaminoAPY > jupiterAPY ? 'kamino' : 'jupiter';
-        }
-      }
-    }
-
-    // 构建分配
-    if (optimalProtocol === 'jupiter' && jupiterData) {
-      allocations.push({
-        protocol: 'jupiter' as const,
-        percentage: primaryPercentage,
-        amount: amount,
-        expectedAPY: jupiterAPY
-      });
-    } else if (optimalProtocol === 'kamino' && kaminoStrategy) {
-      allocations.push({
-        protocol: 'kamino' as const,
-        percentage: primaryPercentage,
-        amount: amount,
-        expectedAPY: kaminoAPY
-      });
-    }
-
-    const expectedAPY = allocations[0]?.expectedAPY || 0;
-    const riskScore = this.calculateRiskScore(riskProfile, allocations);
+    const allocations = [{
+      protocol: 'jupiter' as const,
+      percentage: 100,
+      amount,
+      expectedAPY: jupiterAPY
+    }];
 
     return {
       totalAmount: amount,
       asset,
       riskProfile,
       allocations,
-      expectedAPY,
-      riskScore
+      expectedAPY: jupiterAPY,
+      riskScore: this.calculateRiskScore(riskProfile, allocations)
     };
   }
 
@@ -546,12 +487,7 @@ export class MarsTransactionManager {
         );
         instructions.push(tx);
       } else if (alloc.protocol === 'kamino') {
-        const ix = await this.kaminoClient.createDepositInstruction(
-          'strategy-id', // TODO: 从分配中获取正确的策略ID
-          alloc.amount,
-          userAddress
-        );
-        instructions.push(ix);
+        // kamino removed
       }
     }
 
@@ -622,10 +558,7 @@ export class MarsTransactionManager {
         type: 'jupiter_lend'
       });
     } else if (primaryAllocation.protocol === 'kamino') {
-      Object.assign(transactionData, {
-        programs: KAMINO_PROGRAMS,
-        type: 'kamino_lend'
-      });
+      // kamino removed
     }
 
     // 序列化为 base64 供前端使用
@@ -638,11 +571,8 @@ export class MarsTransactionManager {
    * 获取用户仓位
    */
   private async getUserPositions(userAddress: string) {
-    // 组合 Jupiter 和 Kamino 的仓位数据
     const jupiterPositions = await this.jupiterClient.getUserPositions(userAddress);
-    const kaminoPositions = await this.kaminoClient.getUserPositions(userAddress);
-
-    return [...jupiterPositions, ...kaminoPositions];
+    return [...jupiterPositions];
   }
 
   /**
@@ -775,7 +705,6 @@ export class MarsTransactionManager {
   getStats() {
     return {
       jupiterStats: this.jupiterClient.getStats(),
-      kaminoStats: this.kaminoClient.getStats(),
       cacheStats: this.cache.getStats(),
       timestamp: new Date().toISOString()
     };
@@ -787,9 +716,8 @@ export class MarsTransactionManager {
  */
 export function createMarsTransactionManager(
   jupiterClient: JupiterLendClient,
-  kaminoClient: KaminoSDKClient,
   cache: MarsDataCache,
   env?: any
 ): MarsTransactionManager {
-  return new MarsTransactionManager(jupiterClient, kaminoClient, cache, env);
+  return new MarsTransactionManager(jupiterClient, cache, env);
 }

@@ -17,8 +17,6 @@ export type {
   WithdrawPath,
   JupiterEarnPosition,
   JupiterLendConfig,
-  KaminoStrategy,
-  KaminoMarketInfo,
   ApiResponse,
   MarsHealthStatus,
   CacheEntry,
@@ -29,7 +27,6 @@ export type {
 export {
   MarsError,
   JupiterError,
-  KaminoError,
   TransactionError
 } from './types';
 
@@ -41,11 +38,6 @@ export {
   JupiterLendClient,
   createJupiterLendClient 
 } from './jupiter/client';
-
-export { 
-  KaminoSDKClient,
-  createKaminoSDKClient 
-} from './kamino/client';
 
 // 交易管理导出
 export { 
@@ -64,7 +56,6 @@ export { createMarsRoutes } from './routes';
 // 导入用于内部使用
 import { MarsDataCache } from './cache';
 import { createJupiterLendClient } from './jupiter/client';
-import { createKaminoSDKClient } from './kamino/client';
 import { createMarsTransactionManager } from './transactions/manager';
 import { createMarsWithdrawManager } from './transactions/withdraw';
 import type { SupportedAsset, RiskProfile } from './types';
@@ -87,17 +78,15 @@ export function createMarsModule(env: {
 
   // 创建客户端实例
   const jupiterClient = createJupiterLendClient(cache, env);
-  const kaminoClient = createKaminoSDKClient(cache, env);
 
   // 创建管理器实例
-  const transactionManager = createMarsTransactionManager(jupiterClient, kaminoClient, cache);
-  const withdrawManager = createMarsWithdrawManager(jupiterClient, kaminoClient, cache);
+  const transactionManager = createMarsTransactionManager(jupiterClient, cache, env);
+  const withdrawManager = createMarsWithdrawManager(jupiterClient, cache);
 
   return {
     cache,
     clients: {
-      jupiter: jupiterClient,
-      kamino: kaminoClient
+      jupiter: jupiterClient
     },
     managers: {
       transaction: transactionManager,
@@ -118,23 +107,11 @@ export function createMarsModule(env: {
         }))
       );
 
-      // Kamino 机会
-      const kaminoStrategies = await kaminoClient.getAvailableStrategies();
-      opportunities.push(...kaminoStrategies
-        .filter(s => !asset || s.asset === asset)
-        .map(s => ({
-          ...s,
-          id: `kamino-${s.id}`,
-          protocol: 'kamino' as const
-        }))
-      );
-
       return opportunities;
     },
 
     async getUserPositions(userAddress: string) {
       const jupiterPositions = await jupiterClient.getUserPositions(userAddress);
-      const kaminoPositions = await kaminoClient.getUserPositions(userAddress);
 
       return [
         ...jupiterPositions.map(p => ({
@@ -149,22 +126,17 @@ export function createMarsModule(env: {
           unrealizedGain: 0,
           depositTime: new Date(),
           lastUpdate: new Date()
-        })),
-        ...kaminoPositions
+        }))
       ];
     },
 
     async healthCheck() {
-      const [jupiterHealth, kaminoHealth] = await Promise.allSettled([
-        jupiterClient.healthCheck(),
-        kaminoClient.healthCheck()
-      ]);
+      const jupiterHealth = await jupiterClient.healthCheck().catch((): { status: string } => ({ status: 'down' }));
 
       return {
         status: 'healthy' as const,
         services: {
-          jupiter: jupiterHealth.status === 'fulfilled' && jupiterHealth.value.status === 'healthy',
-          kamino: kaminoHealth.status === 'fulfilled' && kaminoHealth.value.status === 'healthy',
+          jupiter: jupiterHealth.status === 'healthy',
           cache: !!env.KV,
           database: !!env.D1_DATABASE
         },
