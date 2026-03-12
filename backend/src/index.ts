@@ -42,6 +42,7 @@ import withdrawConfigRoutes from './routes/withdraw-config';
 import * as coboDatabaseSchema from './database/privy-schema';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import kmsRoutes from './routes/kms-routes';
+import vaultMlpRoutes from './routes/vault-mlp';
 import { responseWrapper } from './utils/response';
 
 export interface Env {
@@ -210,6 +211,7 @@ app.route('/api/v1', createCoboRoutes()); // Cobo WaaS 2.0 charging/withdrawal s
 app.route('/api/kms', kmsRoutes); // AWS KMS signing (multi-signer support)
 app.route('/api/swap', swapWithdrawalRoutes); // Swap deposit/withdrawal (Solana non-USDC ↔ USDC)
 app.route('/api/fund-flow', fundFlowRoutes); // 统一资金流水 API
+app.route('/api/vault-mlp', vaultMlpRoutes); // MLP 金库 API（TVL、价格、申购、赎回、积分）
 app.route('/api/verify', verifyRoutes); // 出金安全验证 (OTP / wallet-sign)
 app.route('/api/trade-payment/paymentApi', tradePaymentRoutes); // 管理后台出入金 API
 app.route('/api/deposit', depositAddressRoutes); // 存款地址 & 支持链/币种配置

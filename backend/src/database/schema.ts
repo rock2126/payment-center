@@ -853,3 +853,87 @@ export const kaminoUserPositionSummaryRelations = relations(kaminoUserPositionSu
 // Types
 export type KaminoLiquidityTransaction = typeof kaminoLiquidityTransactions.$inferSelect;
 export type KaminoUserPositionSummary = typeof kaminoUserPositionSummary.$inferSelect;
+
+// ==================== MLP 金库交易 & 积分表 ====================
+
+/**
+ * MLP金库交易记录表
+ * 记录用户申购 / 赎回 / 取消赎回 MXLP 的历史
+ */
+export const mlpVaultTransactions = sqliteTable("mlp_vault_transactions", {
+  id: text("id").$defaultFn(() => nanoid()).primaryKey(),
+  walletAddress: text("wallet_address").notNull(),
+  txType: text("tx_type", { enum: ["subscribe", "redeem", "cancel_redeem"] }).notNull(),
+  status: text("status", {
+    enum: ["pending", "confirmed", "failed", "cancelled"],
+  }).default("pending"),
+
+  // 金额（存储原始 lamport 字符串以避免精度损失）
+  usdcAmount: text("usdc_amount"),       // USDC 金额（lamports）
+  mlpAmount: text("mlp_amount"),         // MXLP 金额（lamports）
+  mlpPrice: real("mlp_price"),           // 交易时 MLP 价格（human-readable）
+
+  // 详情
+  settlementType: text("settlement_type"), // trading_account | wallet
+  pointsConsumed: integer("points_consumed").default(0),
+  fee: real("fee"),                        // 手续费（USD）
+  slippageBps: integer("slippage_bps"),
+
+  // 链上信息
+  signature: text("signature"),           // Solana 交易签名
+
+  // 错误信息
+  errorMessage: text("error_message"),
+
+  // 时间戳
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("mlp_vault_tx_wallet_idx").on(table.walletAddress),
+  index("mlp_vault_tx_type_idx").on(table.txType),
+  index("mlp_vault_tx_status_idx").on(table.status),
+  index("mlp_vault_tx_created_idx").on(table.createdAt),
+  index("mlp_vault_tx_sig_idx").on(table.signature),
+]);
+
+/**
+ * MLP积分余额表
+ * 每个钱包地址一条记录
+ */
+export const mlpPoints = sqliteTable("mlp_points", {
+  id: text("id").$defaultFn(() => nanoid()).primaryKey(),
+  walletAddress: text("wallet_address").notNull().unique(),
+  balance: integer("balance").notNull().default(0),       // 当前可用积分
+  totalEarned: integer("total_earned").notNull().default(0),
+  totalSpent: integer("total_spent").notNull().default(0),
+  expireAt: integer("expire_at", { mode: "timestamp_ms" }), // 积分过期时间（null 表示永不过期）
+  lastCollectedAt: integer("last_collected_at", { mode: "timestamp_ms" }),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("mlp_points_wallet_idx").on(table.walletAddress),
+]);
+
+/**
+ * MLP积分明细表
+ */
+export const mlpPointsRecords = sqliteTable("mlp_points_records", {
+  id: text("id").$defaultFn(() => nanoid()).primaryKey(),
+  walletAddress: text("wallet_address").notNull(),
+  type: text("type", { enum: ["earn", "spend"] }).notNull(),
+  amount: integer("amount").notNull(),
+  source: text("source"),           // holding_reward | subscribe_use | daily_reward …
+  relatedTxId: text("related_tx_id"),
+  description: text("description"),
+  expireAt: integer("expire_at", { mode: "timestamp_ms" }),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
+}, (table) => [
+  index("mlp_pts_rec_wallet_idx").on(table.walletAddress),
+  index("mlp_pts_rec_type_idx").on(table.type),
+  index("mlp_pts_rec_created_idx").on(table.createdAt),
+]);
+
+// Types
+export type MlpVaultTransaction = typeof mlpVaultTransactions.$inferSelect;
+export type MlpPoints = typeof mlpPoints.$inferSelect;
+export type MlpPointsRecord = typeof mlpPointsRecords.$inferSelect;
