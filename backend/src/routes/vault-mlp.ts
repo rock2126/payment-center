@@ -446,6 +446,7 @@ async function buildPurchaseMxlpTx(
       { pubkey: pdas.mxlpManage,    isSigner: false, isWritable: true  }, // mxlp_manage
       { pubkey: pdas.usdcPool,      isSigner: false, isWritable: true  }, // usdc_pool
       { pubkey: pdas.lpVault,       isSigner: false, isWritable: true  }, // lp_vault
+      { pubkey: LP_VAULT_OWNER,     isSigner: false, isWritable: false }, // lp_vault_owner
       { pubkey: userUsdcAta,        isSigner: false, isWritable: true  }, // purchase_usdc_account
       { pubkey: userMxlpAta,        isSigner: false, isWritable: true  }, // purchase_mxlp_account (init_if_needed)
       { pubkey: userPubkey,         isSigner: true,  isWritable: true  }, // signer
