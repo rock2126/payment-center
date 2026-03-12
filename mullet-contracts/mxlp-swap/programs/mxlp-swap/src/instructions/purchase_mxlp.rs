@@ -4,7 +4,11 @@ use anchor_spl::{
     token_interface::{self, Mint, MintTo, TokenAccount, TokenInterface, TransferChecked},
 };
 
-use crate::MxlpManage;
+use crate::{errors::ErrorCode, MxlpManage};
+
+/// LP金库所有者廻道 — 已知常量，防止攻击者传入任意账户
+const LP_VAULT_OWNER: Pubkey =
+    anchor_lang::solana_program::pubkey!("9DpsVGhz6kbfbJTjt44nzEAvkmoTeo8ZW9XkSuhc3LLD");
 
 // 使用USDC申购MXLP代币
 pub fn purchase_mxlp(
@@ -78,10 +82,18 @@ pub struct PurchaseMxlp<'info> {
     #[account(mut, seeds = [b"usdc-pool"], bump)]
     pub usdc_pool: InterfaceAccount<'info, TokenAccount>,
 
-    // LP池金库
-    #[account(mut)]
+    // LP池金库（必须为USDC账户，且所有权归已知LP金库所有者）
+    #[account(
+        mut,
+        token::mint = usdc_mint,
+        constraint = lp_vault.owner == lp_vault_owner.key() @ ErrorCode::InvalidLpVault,
+    )]
     pub lp_vault: InterfaceAccount<'info, TokenAccount>,
-    
+
+    /// CHECK: LP金库所有者，地址硬编码为已知常量，防止攻击者替换为自己的账户
+    #[account(address = LP_VAULT_OWNER @ ErrorCode::InvalidLpVault)]
+    pub lp_vault_owner: AccountInfo<'info>,
+
     // 申购USDC代币账户
     #[account(mut)]
     pub purchase_usdc_account: InterfaceAccount<'info, TokenAccount>,
