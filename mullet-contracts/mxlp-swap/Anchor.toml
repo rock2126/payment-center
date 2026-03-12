@@ -6,7 +6,7 @@ resolution = true
 skip-lint = false
 
 [programs.devnet]
-mxlp_swap = "DjcM6k5sfcJu5VAGBQEdZBzErxqsy6cm45AsYFzJcQhf"
+mxlp_swap = "3K1FyDbY62pbBPTt9uj6t57PaGKRDNztMCbZtJvg7SsB"
 
 [registry]
 url = "https://api.apr.dev"

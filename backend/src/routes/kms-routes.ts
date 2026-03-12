@@ -107,12 +107,29 @@ app.get('/public-key', async (c) => {
  * }
  */
 app.post('/sign', async (c) => {
+  // 验证用户身份（Privy Bearer token）
+  const authHeader = c.req.header('Authorization');
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return c.json({ error: 'Missing or invalid Authorization header' }, 401);
+  }
+  const userAccessToken = authHeader.substring(7);
+  try {
+    const privyServer = new PrivyServerClient(
+      c.env.PRIVY_APP_ID || '',
+      c.env.PRIVY_APP_SECRET || ''
+    );
+    const claims = await privyServer.verifyAuthToken(userAccessToken);
+    console.log('[KMS Sign] User verified:', claims.userId);
+  } catch {
+    return c.json({ error: 'Unauthorized' }, 401);
+  }
+
   const kmsSigner = getKMSSigner(c.env);
-  
+
   if (!kmsSigner) {
     return c.json({ error: 'KMS not configured' }, 503);
   }
-  
+
   try {
     const { hash } = await c.req.json() as { hash: string };
     

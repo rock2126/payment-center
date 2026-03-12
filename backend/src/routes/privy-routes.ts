@@ -200,38 +200,6 @@ export function createCoboRoutes() {
     return handler.getAllAddresses(c.req.raw);
   });
 
-  // GET /api/v1/addresses/debug - 调试：查询地址对应的 userId
-  app.get("/addresses/debug", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
-    if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
-    }
-
-    const address = c.req.query("address");
-    if (!address) {
-      return c.json({ error: "Missing address parameter" }, 400);
-    }
-
-    const db = drizzle(d1, { schema: coboSchema });
-    const result = await db
-      .select({
-        address: coboSchema.userDepositAddresses.address,
-        userId: coboSchema.userDepositAddresses.userId,
-        chainId: coboSchema.userDepositAddresses.chainId,
-        walletId: coboSchema.userDepositAddresses.walletId,
-        status: coboSchema.userDepositAddresses.status,
-      })
-      .from(coboSchema.userDepositAddresses)
-      .where(eq(coboSchema.userDepositAddresses.address, address));
-
-    return c.json({
-      success: true,
-      address,
-      mapping: result[0] || null,
-      found: result.length > 0,
-    });
-  });
-
   // GET /api/v1/deposit/history
   app.get("/deposit/history", async (c) => {
     const d1 = c.env.D1_COBO_DATABASE;

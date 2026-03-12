@@ -8,7 +8,7 @@ pub use instructions::*;
 pub use states::*;
 
 // 8KYGPUeMKA8vPfzfzu3qCZYHAqhbY3n31iHPCdHDPgpN
-declare_id!("DjcM6k5sfcJu5VAGBQEdZBzErxqsy6cm45AsYFzJcQhf");
+declare_id!("3K1FyDbY62pbBPTt9uj6t57PaGKRDNztMCbZtJvg7SsB");
 
 #[program]
 pub mod mxlp_swap {

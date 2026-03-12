@@ -357,6 +357,62 @@ function calcPendingPoints(mlpBalanceLamports: bigint, lastCollectedAt: Date | n
 }
 
 // ================================================================
+// 钱包所有权验证
+// ================================================================
+
+/**
+ * 验证 Solana 钱包所有权（Ed25519 签名校验）
+ *
+ * 前端在每次调用写入接口前，用钱包私钥对以下格式的消息进行签名：
+ *   "Mullet Auth: {walletAddress} {unixTimestampSeconds}"
+ * 并将 64 字节签名以 base64 编码传入。
+ *
+ * 服务端校验：
+ *  1. 时间戳必须在 ±5 分钟内（防重放）
+ *  2. 消息中的地址必须与请求体 walletAddress 一致
+ *  3. Ed25519 签名必须与公钥（即钱包地址）匹配
+ */
+async function verifyWalletOwnership(
+  walletAddress: string,
+  message: string,
+  signatureBase64: string,
+): Promise<boolean> {
+  try {
+    // 1. 提取并验证时间戳（5分钟有效期，防重放攻击）
+    const parts = message.split(' ');
+    const ts = parseInt(parts[parts.length - 1] ?? '0', 10);
+    if (!ts || Math.abs(Date.now() / 1000 - ts) > 300) return false;
+
+    // 2. 消息中的地址必须与请求 walletAddress 一致
+    if (!message.includes(walletAddress)) return false;
+
+    // 3. 获取 Ed25519 公钥字节（32 bytes from Solana address）
+    const pubkeyBytes = new PublicKey(walletAddress).toBytes();
+
+    // 4. 解码 base64 签名（必须为 64 字节 Ed25519 签名）
+    const sigBytes = Uint8Array.from(atob(signatureBase64), (ch) => ch.charCodeAt(0));
+    if (sigBytes.length !== 64) return false;
+
+    // 5. 使用 Web Crypto API 验证 Ed25519 签名
+    const key = await crypto.subtle.importKey(
+      'raw',
+      pubkeyBytes,
+      { name: 'Ed25519' },
+      false,
+      ['verify'],
+    );
+    return await crypto.subtle.verify(
+      'Ed25519',
+      key,
+      sigBytes,
+      new TextEncoder().encode(message),
+    );
+  } catch {
+    return false;
+  }
+}
+
+// ================================================================
 // 交易构建工具
 // ================================================================
 
@@ -785,11 +841,20 @@ app.post('/subscribe/confirm', async (c) => {
     mlpPrice?: number;
     settlementType?: string;
     pointsConsumed?: number;
+    authMessage?: string;
+    authSignature?: string;
   };
 
   const { walletAddress, signature } = body;
   if (!walletAddress || !signature) {
     return c.json({ error: 'walletAddress and signature required' }, 400);
+  }
+
+  if (!body.authMessage || !body.authSignature) {
+    return c.json({ error: 'Wallet ownership proof required (authMessage, authSignature)' }, 401);
+  }
+  if (!(await verifyWalletOwnership(walletAddress, body.authMessage, body.authSignature))) {
+    return c.json({ error: 'Wallet ownership verification failed' }, 403);
   }
 
   if (!c.env.D1_DATABASE) return c.json({ error: 'Database not available' }, 503);
@@ -918,11 +983,20 @@ app.post('/redeem/confirm', async (c) => {
     signature: string;
     mlpAmount?: number;
     mlpPrice?: number;
+    authMessage?: string;
+    authSignature?: string;
   };
 
   const { walletAddress, signature } = body;
   if (!walletAddress || !signature) {
     return c.json({ error: 'walletAddress and signature required' }, 400);
+  }
+
+  if (!body.authMessage || !body.authSignature) {
+    return c.json({ error: 'Wallet ownership proof required (authMessage, authSignature)' }, 401);
+  }
+  if (!(await verifyWalletOwnership(walletAddress, body.authMessage, body.authSignature))) {
+    return c.json({ error: 'Wallet ownership verification failed' }, 403);
   }
 
   if (!c.env.D1_DATABASE) return c.json({ error: 'Database not available' }, 503);
@@ -944,9 +1018,20 @@ app.post('/redeem/confirm', async (c) => {
 // POST /redeem/cancel — 取消赎回（服务器执行 redeem_audit(false)）
 // ----------------------------------------------------------------
 app.post('/redeem/cancel', async (c) => {
-  const body = await c.req.json() as { walletAddress: string };
+  const body = await c.req.json() as {
+    walletAddress: string;
+    authMessage?: string;
+    authSignature?: string;
+  };
   const { walletAddress } = body;
   if (!walletAddress) return c.json({ error: 'walletAddress required' }, 400);
+
+  if (!body.authMessage || !body.authSignature) {
+    return c.json({ error: 'Wallet ownership proof required (authMessage, authSignature)' }, 401);
+  }
+  if (!(await verifyWalletOwnership(walletAddress, body.authMessage, body.authSignature))) {
+    return c.json({ error: 'Wallet ownership verification failed' }, 403);
+  }
 
   try {
     // 检查是否有待赎回记录
@@ -1076,9 +1161,21 @@ app.get('/points', async (c) => {
 // POST /points/collect — 领取持仓积分
 // ----------------------------------------------------------------
 app.post('/points/collect', async (c) => {
-  const body = await c.req.json() as { walletAddress: string };
+  const body = await c.req.json() as {
+    walletAddress: string;
+    authMessage?: string;
+    authSignature?: string;
+  };
   const { walletAddress } = body;
   if (!walletAddress) return c.json({ error: 'walletAddress required' }, 400);
+
+  if (!body.authMessage || !body.authSignature) {
+    return c.json({ error: 'Wallet ownership proof required (authMessage, authSignature)' }, 401);
+  }
+  if (!(await verifyWalletOwnership(walletAddress, body.authMessage, body.authSignature))) {
+    return c.json({ error: 'Wallet ownership verification failed' }, 403);
+  }
+
   if (!c.env.D1_DATABASE) return c.json({ error: 'Database not available' }, 503);
 
   const db = drizzle(c.env.D1_DATABASE);
