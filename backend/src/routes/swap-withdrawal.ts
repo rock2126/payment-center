@@ -489,6 +489,33 @@ async function _jupiterQuote(params: {
   const toAmountMin = jupQuote.otherAmountThreshold ?? '0';
   const priceImpact = jupQuote.priceImpactPct ?? null;
 
+  // Fetch SOL price to convert lamport fees → USD
+  let solPriceUSD = 0;
+  try {
+    const priceResp = await fetch(
+      'https://lite-api.jup.ag/price/v2?ids=So11111111111111111111111111111111111111112'
+    );
+    if (priceResp.ok) {
+      const priceData: any = await priceResp.json();
+      solPriceUSD = parseFloat(
+        priceData?.data?.['So11111111111111111111111111111111111111112']?.price ?? '0'
+      );
+    }
+  } catch { /* ignore, fees will be null */ }
+
+  // Jupiter fees: totalFeeAndDeposits covers sig fee + ATA deposits (lamports)
+  const totalFeeLamports: number = jupQuote.fees?.totalFeeAndDeposits ?? jupQuote.fees?.signatureFee ?? 5000;
+  const estimatedGasUSD = solPriceUSD > 0
+    ? ((totalFeeLamports / 1e9) * solPriceUSD).toFixed(6)
+    : null;
+
+  // Platform fee (if any) from routePlan
+  let platformFeeUSD: string | null = null;
+  if (solPriceUSD > 0 && jupQuote.platformFee?.amount && jupQuote.platformFee?.feeBps) {
+    const platLamports = parseFloat(jupQuote.platformFee.amount);
+    platformFeeUSD = ((platLamports / 1e9) * solPriceUSD).toFixed(6);
+  }
+
   return {
     success: true,
     code: 200,
@@ -502,8 +529,10 @@ async function _jupiterQuote(params: {
       slippageBps,
       slippagePercent: slippageBps / 100,
       tool: 'jupiter',
-      estimatedGasUSD: null, // Jupiter uses prioritization fees, not USD gas
-      estimatedFeeUSD: null,
+      estimatedGasUSD,          // SOL tx fee in USD (sig fee + ATA deposits)
+      estimatedFeeUSD: platformFeeUSD,  // platform fee in USD (通常为 null)
+      estimatedGasSOL: (totalFeeLamports / 1e9).toFixed(9),  // 原始 SOL 数值
+      solPriceUSD: solPriceUSD > 0 ? solPriceUSD : null,
       serializedTx: swapData.swapTransaction ?? null,
       jupiterQuote: jupQuote,
     },
