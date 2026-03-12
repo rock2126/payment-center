@@ -333,7 +333,7 @@ app.post('/quote', async (c) => {
       return c.json(await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps }));
     } else {
       if (!fromAddress) return c.json({ success: false, code: 400, msg: 'Jupiter /quote 需要 fromAddress' }, 400);
-      return c.json(await _jupiterQuote({ fromToken, toToken, amount, fromAddress: fromAddress!, toAddress, slippageBps }));
+      return c.json(await _jupiterQuote({ fromToken, toToken, amount, fromAddress: fromAddress!, toAddress, slippageBps, env: c.env }));
     }
   } catch (error: any) {
     console.error('[SwapRoute] POST /quote error:', error);
@@ -438,8 +438,9 @@ async function _jupiterQuote(params: {
   fromAddress: string;
   toAddress?: string;
   slippageBps?: number;
+  env?: any;
 }) {
-  const { fromToken, toToken, amount, fromAddress, toAddress, slippageBps = 50 } = params;
+  const { fromToken, toToken, amount, fromAddress, toAddress, slippageBps = 50, env } = params;
 
   const from = getTokenInfo(fromToken);
   const to   = getTokenInfo(toToken);
@@ -467,40 +468,51 @@ async function _jupiterQuote(params: {
   const jupQuote: any = await quoteResp.json();
 
   // Step 2: Build swap transaction
+  const swapBody = {
+    quoteResponse: jupQuote,
+    userPublicKey: fromAddress,
+    ...(toAddress && toAddress !== fromAddress ? { destinationWallet: toAddress } : {}),
+    wrapAndUnwrapSol: true,
+    dynamicComputeUnitLimit: true,
+    prioritizationFeeLamports: 'auto',
+  };
+  console.log('[Jupiter /swap] request:', JSON.stringify({
+    userPublicKey: swapBody.userPublicKey,
+    destinationWallet: (swapBody as any).destinationWallet ?? '(not set)',
+  }));
+
   const swapResp = await fetch(`${JUPITER_API_URL}/swap`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      quoteResponse: jupQuote,
-      userPublicKey: fromAddress,
-      ...(toAddress && toAddress !== fromAddress ? { destinationWallet: toAddress } : {}),
-      wrapAndUnwrapSol: true,
-      dynamicComputeUnitLimit: true,
-      prioritizationFeeLamports: 'auto',
-    }),
+    body: JSON.stringify(swapBody),
   });
   if (!swapResp.ok) {
     const errText = await swapResp.text();
     throw new Error(`Jupiter swap-tx failed (${swapResp.status}): ${errText.slice(0, 300)}`);
   }
   const swapData: any = await swapResp.json();
+  console.log('[Jupiter /swap] response keys:', Object.keys(swapData).join(', '));
 
   const toAmount    = jupQuote.outAmount ?? '0';
   const toAmountMin = jupQuote.otherAmountThreshold ?? '0';
   const priceImpact = jupQuote.priceImpactPct ?? null;
 
-  // Fetch SOL price to convert lamport fees → USD
+  // Fetch SOL price via Binance（same as solana-wallet.ts）, fall back to KV cache
   let solPriceUSD = 0;
   try {
-    const priceResp = await fetch(
-      'https://lite-api.jup.ag/price/v2?ids=So11111111111111111111111111111111111111112'
-    );
-    if (priceResp.ok) {
-      const priceData: any = await priceResp.json();
-      solPriceUSD = parseFloat(
-        priceData?.data?.['So11111111111111111111111111111111111111112']?.price ?? '0'
-      );
+    const cachedPriceStr = await (env?.KV?.get('sol:price:usd').catch(() => null) ?? null);
+    const cachedPrice = cachedPriceStr ? parseFloat(cachedPriceStr) : 0;
+
+    const solPriceResult = await Promise.race([
+      fetch('https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDC').then(r => r.json() as Promise<any>),
+      new Promise<null>(resolve => setTimeout(() => resolve(null), 3000)),
+    ]).catch(() => null);
+
+    const freshPrice = (solPriceResult as any)?.price ? parseFloat((solPriceResult as any).price) : 0;
+    if (freshPrice > 0 && env?.KV) {
+      env.KV.put('sol:price:usd', String(freshPrice), { expirationTtl: 10 }).catch(() => {});
     }
+    solPriceUSD = freshPrice > 0 ? freshPrice : cachedPrice;
   } catch { /* ignore, fees will be null */ }
 
   // Jupiter fees: totalFeeAndDeposits covers sig fee + ATA deposits (lamports)
@@ -580,7 +592,7 @@ app.post('/build-tx', async (c) => {
     if (provider === 'lifi') {
       quoteResult = await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps });
     } else {
-      quoteResult = await _jupiterQuote({ fromToken, toToken, amount, fromAddress, toAddress, slippageBps });
+      quoteResult = await _jupiterQuote({ fromToken, toToken, amount, fromAddress, toAddress, slippageBps, env: c.env });
     }
     if (!quoteResult.success) return c.json(quoteResult, quoteResult.code ?? 400);
 
