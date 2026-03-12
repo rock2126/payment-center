@@ -22,6 +22,8 @@
  */
 
 import { Hono } from 'hono';
+import { PublicKey } from '@solana/web3.js';
+import { getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { drizzle } from 'drizzle-orm/d1';
 import { eq, and, desc, sql, not, inArray } from 'drizzle-orm';
 import { PrivyClient } from '@privy-io/node';
@@ -468,30 +470,27 @@ async function _jupiterQuote(params: {
   const jupQuote: any = await quoteResp.json();
 
   // Step 2: Build swap transaction
-  const swapBody = {
+  // 如果 toAddress 与 fromAddress 不同，推导目标 ATA（destinationTokenAccount）
+  let destinationTokenAccount: string | undefined;
+  if (toAddress && toAddress !== fromAddress) {
+    try {
+      const ata = getAssociatedTokenAddressSync(
+        new PublicKey(to.mint),
+        new PublicKey(toAddress),
+        true, // allowOwnerOffCurve
+      );
+      destinationTokenAccount = ata.toBase58();
+      console.log('[Jupiter /swap] destinationTokenAccount:', destinationTokenAccount, '(toAddress:', toAddress, ')');
+    } catch (e) {
+      console.warn('[Jupiter] Failed to derive ATA for toAddress, ignoring:', e);
+    }
+  }
+
+  const swapData = await getJupiterSwapTx({
     quoteResponse: jupQuote,
     userPublicKey: fromAddress,
-    ...(toAddress && toAddress !== fromAddress ? { destinationWallet: toAddress } : {}),
-    wrapAndUnwrapSol: true,
-    dynamicComputeUnitLimit: true,
-    prioritizationFeeLamports: 'auto',
-  };
-  console.log('[Jupiter /swap] request:', JSON.stringify({
-    userPublicKey: swapBody.userPublicKey,
-    destinationWallet: (swapBody as any).destinationWallet ?? '(not set)',
-  }));
-
-  const swapResp = await fetch(`${JUPITER_API_URL}/swap`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(swapBody),
+    ...(destinationTokenAccount ? { destinationTokenAccount } : {}),
   });
-  if (!swapResp.ok) {
-    const errText = await swapResp.text();
-    throw new Error(`Jupiter swap-tx failed (${swapResp.status}): ${errText.slice(0, 300)}`);
-  }
-  const swapData: any = await swapResp.json();
-  console.log('[Jupiter /swap] response keys:', Object.keys(swapData).join(', '));
 
   const toAmount    = jupQuote.outAmount ?? '0';
   const toAmountMin = jupQuote.otherAmountThreshold ?? '0';
