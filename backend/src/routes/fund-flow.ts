@@ -140,7 +140,9 @@ fundFlowRoutes.get('/history', async (c) => {
   const eventTypeRaw = c.req.query('eventType');
   const eventTypes = eventTypeRaw ? eventTypeRaw.split(',').map(s => s.trim()).filter(Boolean) : undefined;
   const token = (c.req.query('token') || undefined)?.toUpperCase();
-  const chain = (c.req.query('chain') || undefined)?.toUpperCase();
+  const chainRaw = c.req.query('chain') || undefined;
+  const CHAIN_NORM: Record<string, string> = { SOLANA: 'SOL', SOL: 'SOL', ETHEREUM: 'ETH', ETH: 'ETH', TRON: 'TRON', TRX: 'TRON' };
+  const chain = chainRaw ? (CHAIN_NORM[chainRaw.toUpperCase()] ?? chainRaw.toUpperCase()) : undefined;
 
   // startTime / endTime 支持两种格式：
   //   1. "YYYY-MM-DD HH:MM:SS" 或 "YYYY-MM-DD"（推荐）
@@ -430,7 +432,9 @@ fundFlowRoutes.get('/withdrawal/:withdrawId', async (c) => {
 fundFlowRoutes.get('/withdraw-estimate', async (c) => {
   const amount = c.req.query('amount');
   // 入参大小写不敏感，统一转大写（SOL / ETH / ARB / BASE / TRON / BSC）
-  const chainId = (c.req.query('chainId') ?? 'SOL').toUpperCase();
+  const chainRaw2 = c.req.query('chainId') ?? 'SOL';
+  const CHAIN_NORM2: Record<string, string> = { SOLANA: 'SOL', SOL: 'SOL', ETHEREUM: 'ETH', ETH: 'ETH', TRON: 'TRON', TRX: 'TRON' };
+  const chainId = CHAIN_NORM2[chainRaw2.toUpperCase()] ?? chainRaw2.toUpperCase();
 
   if (!amount) {
     return c.json({ error: 'amount is required' }, 400);

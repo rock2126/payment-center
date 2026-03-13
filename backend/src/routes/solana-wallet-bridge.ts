@@ -190,7 +190,10 @@ app.post('/withdraw', async (c) => {
 
     // Parse request body
     const body = await c.req.json();
-    const { tradeAccountId, targetChain, targetToken, destinationAddress, amount } = body;
+    const { tradeAccountId, targetToken, destinationAddress, amount } = body;
+    // 归一化链名：Tron/tron/TRON → Tron，其余大写
+    const rawTargetChain: string = body.targetChain ?? '';
+    const targetChain = rawTargetChain.toUpperCase() === 'TRON' ? 'Tron' : rawTargetChain.toUpperCase();
 
     if (!tradeAccountId || !targetChain || !targetToken || !destinationAddress || !amount) {
       return c.json({ 

@@ -25,6 +25,8 @@ const depositAddressRoutes = new Hono<{ Bindings: Env }>();
 interface ChainConfig {
   /** 前端展示用chainId（与 userDepositAddresses.chainId 一致） */
   chainId: string;
+  /** 对外统一 chainId（Solana / Ethereum / Tron） */
+  publicId: string;
   /** KV存储前缀，用于查询钱包地址 */
   kvPrefix: 'solana' | 'tron' | 'evm';
   /** 前端展示名称 */
@@ -65,9 +67,20 @@ interface TokenConfig {
   minDeposit: string;
 }
 
+/** 将前端传入的链名统一映射到内部 chainId（SOL/ETH/TRON） */
+function normalizeChainId(raw: string): string {
+  const map: Record<string, string> = {
+    SOLANA: 'SOL', SOL: 'SOL',
+    ETHEREUM: 'ETH', ETH: 'ETH',
+    TRON: 'TRON', TRX: 'TRON',
+  };
+  return map[raw.toUpperCase()] ?? raw.toUpperCase();
+}
+
 const CHAIN_CONFIGS: ChainConfig[] = [
   {
     chainId: 'SOL',
+    publicId: 'solana',
     kvPrefix: 'solana',
     displayName: 'Solana',
     shortName: 'Solana',
@@ -101,6 +114,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
   },
   {
     chainId: 'ETH',
+    publicId: 'ethereum',
     kvPrefix: 'evm',
     displayName: 'Ethereum',
     shortName: 'ETH',
@@ -134,6 +148,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
   },
   {
     chainId: 'TRON',
+    publicId: 'tron',
     kvPrefix: 'tron',
     displayName: 'TRON',
     shortName: 'TRON',
@@ -225,7 +240,7 @@ depositAddressRoutes.get('/supportedChains', async (c) => {
         return chain.supportedTokens.some(t => t.symbol === tokenFilter);
       })
       .map(chain => ({
-        chainId: chain.chainId,
+        chainId: chain.publicId,
         displayName: chain.displayName,
         shortName: chain.shortName,
         icon: chain.icon,
@@ -267,7 +282,7 @@ depositAddressRoutes.get('/supportedChains', async (c) => {
  */
 depositAddressRoutes.get('/supportedTokens', async (c) => {
   try {
-    const chainFilter = c.req.query('chain')?.toUpperCase();
+    const chainFilter = c.req.query('chain') ? normalizeChainId(c.req.query('chain')!) : undefined;
 
     if (chainFilter) {
       // 返回该链上所有支持的币种
@@ -303,7 +318,7 @@ depositAddressRoutes.get('/supportedTokens', async (c) => {
             supportedChains: [],
           });
         }
-        tokenMap.get(token.symbol)!.supportedChains.push(chain.chainId);
+        tokenMap.get(token.symbol)!.supportedChains.push(chain.publicId);
       }
     }
 
@@ -367,11 +382,7 @@ depositAddressRoutes.get('/address', async (c) => {
     await privy.verifyAuthToken(accessToken);
 
     // ── 参数 ──
-    const CHAIN_ALIAS: Record<string, string> = {
-      SOLANA: 'SOL', ETHEREUM: 'ETH', TRON: 'TRON', TRX: 'TRON',
-    };
-    const rawChain = c.req.query('chain')?.toUpperCase() ?? '';
-    const chainId = CHAIN_ALIAS[rawChain] ?? rawChain;
+    const chainId = c.req.query('chain') ? normalizeChainId(c.req.query('chain')!) : '';
     const tradeAccountId = c.req.query('tradeAccountId');
 
     if (!chainId) {
@@ -475,7 +486,7 @@ depositAddressRoutes.get('/address', async (c) => {
     return c.json({
       success: true,
       data: {
-        chain: chainCfg.chainId,
+        chain: chainCfg.publicId,
         displayName: chainCfg.displayName,
         shortName: chainCfg.shortName,
         icon: chainCfg.icon,

@@ -165,7 +165,7 @@ verify-routes /check-token → 无效 → 401
 | offset | number | 否 | 分页偏移（默认 0） |
 | eventType | string | 否 | 逗号分隔的事件类型，见下方枚举 |
 | token | string | 否 | 按 token 过滤，如 `USDC`（大小写不敏感） |
-| chain | string | 否 | 按链过滤，如 `SOL` / `ETH`（大小写不敏感） |
+| chain | string | 否 | 按链过滤，支持全名或缩写（大小写不敏感）：`solana`/`SOL`、`ethereum`/`ETH`、`tron`/`TRON` |
 | startTime | string | 否 | 开始时间，格式 `YYYY-MM-DD HH:MM:SS`（如 `2026-03-01 00:00:00`） |
 | endTime | string | 否 | 结束时间，格式 `YYYY-MM-DD HH:MM:SS`（如 `2026-03-07 23:59:59`） |
 
@@ -357,7 +357,7 @@ verify-routes /check-token → 无效 → 401
 | 参数 | 类型 | 必填 | 示例 |
 |------|------|------|------|
 | amount | number | 是 | `100`（USDC） |
-| chainId | string | 是 | `SOL` / `ETH` / `ARB` / `BASE` / `TRON` / `BSC`（大小写不敏感） |
+| chainId | string | 是 | 支持全名或缩写（大小写不敏感）：`solana`/`SOL`、`ethereum`/`ETH`、`tron`/`TRON`、`BSC`、`ARB`、`BASE` |
 
 **响应字段说明**：
 
@@ -555,7 +555,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `address` | ✅ | 钱包地址（Solana base58 / EVM 0x...） |
 | `message` | ✅ | 严格按上方模板构造的签名原文字符串 |
 | `signature` | ✅ | Solana：base58 编码的签名 Uint8Array；EVM：`0x...` hex 字符串 |
-| `chain` | - | `SOL`（默认）/ `ETH` / `BSC` / `ARB` / `BASE` |
+| `chain` | - | `solana`/`SOL`（默认）/ `ethereum`/`ETH` / `BSC` / `ARB` / `BASE`（大小写不敏感） |
 
 ```json
 {
@@ -913,7 +913,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | 参数 | 类型 | 说明 |
 |------|------|------|
 | channelId | string | 通道商 ID（**必填**） |
-| chainId | string | 链网络过滤（`ETH` / `SOL` / `TRON` / `BSC` / `ARB` / `OPT`，不传则返回全部链） |
+| chainId | string | 链网络过滤，支持全名或缩写（大小写不敏感）：`solana`/`SOL`、`ethereum`/`ETH`、`tron`/`TRON`、`BSC`、`ARB`、`OPT`（不传则返回全部链） |
 
 **返回字段**（每条记录）：
 
@@ -963,7 +963,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | 字段 | 必填 | 说明 |
 |------|------|------|
 | `channelId` | ✅ | 通道商 ID |
-| `chainId` | ✅ | 链网络（`ETH` / `SOL` / `TRON` / `BSC` / `ARB` / `OPT`） |
+| `chainId` | ✅ | 链网络，支持全名或缩写（大小写不敏感）：`solana`/`SOL`、`ethereum`/`ETH`、`tron`/`TRON`、`BSC`、`ARB`、`OPT` |
 | `tokenSymbol` | ✅ | 币种名（如 USDT） |
 | `contractAddress` | - | 合约地址 |
 | `contractDecimals` | - | 合约小数位（默认 18） |
@@ -1037,7 +1037,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | type | string | `deposit`（入金）/ `withdrawal`（出金） |
 | fromAddress | string | 发起地址 |
 | toAddress | string | 接收地址 |
-| fromChain | string | 发起链：`SOL` / `ETH` / `TRON` |
+| fromChain | string | 发起链，支持全名或缩写（大小写不敏感）：`solana`/`SOL`、`ethereum`/`ETH`、`tron`/`TRON` |
 | fromToken | string | 发起币种：`USDT` / `USDC` |
 | toChain | string | 接收链 |
 | toToken | string | 接收币种 |
@@ -2108,7 +2108,7 @@ Authorization: Bearer <Privy Access Token>
 
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| chain | string | ✅ | 链 chainId：`SOL` / `ETH` / `TRON` |
+| chain | string | ✅ | 链 chainId，支持全名或缩写（大小写不敏感）：`solana`/`SOL`、`ethereum`/`ETH`、`tron`/`TRON` |
 | tradeAccountId | string | ✅ | 交易账户 ID |
 
 **响应（已有或新建钱包）**：
@@ -2116,7 +2116,7 @@ Authorization: Bearer <Privy Access Token>
 {
   "success": true,
   "data": {
-    "chain": "TRON",
+    "chain": "tron",
     "displayName": "TRON",
     "shortName": "TRON",
     "icon": "tron",
