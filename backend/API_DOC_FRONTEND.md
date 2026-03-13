@@ -468,6 +468,38 @@ verify-routes /check-token → 无效 → 401
 
 ---
 
+### GET /api/verify/withdraw-message
+
+获取标准出金签名消息。前端**直接拿来签名**，无需自行拼装消息格式。**无需认证。**
+
+**查询参数**：
+
+| 参数 | 必填 | 说明 |
+|------|------|------|
+| `address` | ✅ | 提现目标地址（Solana base58 / EVM 0x...） |
+
+**请求示例**：
+```
+GET /api/verify/withdraw-message?address=BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH
+```
+
+**成功响应**：
+```json
+{
+  "success": true,
+  "data": {
+    "message": "Mullet Finance\nAction: withdrawal\nAddress: BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH\nTimestamp: 1773399739",
+    "address": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
+    "timestamp": 1773399739,
+    "expiresIn": 300
+  }
+}
+```
+
+> ⏱ 消息有效期 **5 分钟**，超时后用此消息生成的签名将被后端拒绝，需重新获取。
+
+---
+
 ### POST /api/verify/wallet-sign
 
 通过钱包签名方式验证出金所有权。**无需认证（不需要 Bearer token）。**
@@ -476,7 +508,7 @@ verify-routes /check-token → 无效 → 401
 
 ---
 
-#### ⚠️ 消息模板（前端必须严格按此格式构造）
+#### ⚠️ 消息模板（推荐从 GET /api/verify/withdraw-message 获取）
 
 ```
 Mullet Finance
@@ -491,41 +523,27 @@ Timestamp: {Unix秒级时间戳}
 - `Timestamp` 为 Unix 秒级整数，后端校验 **±5 分钟内有效**（防重放攻击）
 - 消息用 UTF-8 编码后再签名（不要额外 hash）
 
-**示例消息**：
-```
-Mullet Finance
-Action: withdrawal
-Address: BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH
-Timestamp: 1738000000
-```
-
 ---
 
 #### 前端代码示例
 
-**Solana（Privy embedded wallet / Phantom）**：
+**Solana（推荐流程：先调消息接口再签名）**：
 ```typescript
 import bs58 from 'bs58'
 
-function buildWithdrawMessage(address: string): string {
-  const timestamp = Math.floor(Date.now() / 1000)
-  return [
-    'Mullet Finance',
-    'Action: withdrawal',
-    `Address: ${address}`,
-    `Timestamp: ${timestamp}`,
-  ].join('\n')
-}
+// Step 1: 从后端获取消息（推荐，避免手动拼装）
+const { data } = await fetch(`/api/verify/withdraw-message?address=${toAddress}`).then(r => r.json())
 
-// Privy
-const message = buildWithdrawMessage(solanaAddress)
-const msgBytes = new TextEncoder().encode(message)
-const sigUint8 = await signMessage(msgBytes)           // Privy signMessage 返回 Uint8Array
-const signature = bs58.encode(sigUint8)               // base58 编码后传给后端
+// Step 2: 签名
+const msgBytes = new TextEncoder().encode(data.message)
+const sigUint8 = await signMessage(msgBytes)   // Privy signMessage 返回 Uint8Array
+const signature = bs58.encode(sigUint8)         // base58 编码后传给后端
+```
 
-// Phantom
-const sigUint8 = (await window.solana.signMessage(msgBytes, 'utf8')).signature
-const signature = bs58.encode(sigUint8)
+**EVM**：
+```typescript
+const { data } = await fetch(`/api/verify/withdraw-message?address=${evmAddress}`).then(r => r.json())
+const signature = await signMessage({ message: data.message })   // 返回 0x... hex 字符串
 ```
 
 **EVM（MetaMask / Privy EVM）**：
@@ -2463,26 +2481,32 @@ Authorization: Bearer <Privy Access Token>
 | toAddress | string | ✅ | 目标 Solana 地址 |
 | token | string | ✅ | Token 符号：`USDC` / `USDT` |
 | amount | string | ✅ | 转账数量（最小单位，USDC 6 位精度：`10000000` = $10） |
-| verifyCode | string | ⚠️ 二选一 | OTP 安全令牌（由 `POST /api/verify/confirm-otp` 返回） |
-| walletSignature | string | ⚠️ 二选一 | 钱包签名（前端用 `wallet-sign` 流程生成，由 `POST /api/verify/wallet-sign` 返回 verifyCode，或直接传链上签名字符串） |
+| verifyCode | string | ⚠️ 二选一 | OTP 安全令牌（由 `POST /api/verify/confirm-otp` 或 `POST /api/verify/wallet-sign` 返回） |
+| walletSignature | string | ⚠️ 二选一 | 钱包对 `withdrawMessage` 内容的签名（Solana：base58 编码） |
+| withdrawMessage | string | 使用 walletSignature 时 ✅ | 从 `GET /api/verify/withdraw-message` 获取的原始消息字符串 |
 
+> ⚠️ 使用 `walletSignature` 时，**必须同时传 `withdrawMessage`**，后端会验证：消息格式 → `Address` 字段与 `toAddress` 一致 → Timestamp ±5 分钟 → nacl ed25519 签名有效。
+
+**方式一：verifyCode（OTP 令牌）**：
 ```json
 {
   "tradeAccountId": "ACC-xxx",
   "toAddress": "3NZAY8L...",
   "token": "USDC",
   "amount": "10000000",
-  "verifyCode": "a3f9bc...（OTP 令牌，二选一）"
+  "verifyCode": "a3f9bc..."
 }
 ```
 
+**方式二：walletSignature（钱包签名）**：
 ```json
 {
   "tradeAccountId": "ACC-xxx",
   "toAddress": "3NZAY8L...",
   "token": "USDC",
   "amount": "10000000",
-  "walletSignature": "5J3mBg...（钱包签名，二选一）"
+  "withdrawMessage": "Mullet Finance\nAction: withdrawal\nAddress: 3NZAY8L...\nTimestamp: 1773399739",
+  "walletSignature": "5J3mBg..."
 }
 ```
 
@@ -2499,8 +2523,8 @@ Authorization: Bearer <Privy Access Token>
 
 | HTTP | 说明 |
 |------|------|
-| 400 | 缺少必要参数（tradeAccountId / toAddress / token / amount） |
-| 401 | `verifyCode` 和 `walletSignature` 均未提供 / `verifyCode` 无效或已过期 / `walletSignature` 格式无效 |
+| 400 | 缺少必要参数 / 使用 `walletSignature` 但未传 `withdrawMessage` |
+| 401 | `verifyCode` 和 `walletSignature` 均未提供 / `verifyCode` 无效或已过期 / 签名验证失败（地址不匹配 / 时间戳过期 / 签名无效） |
 | 404 | 该账户的 Server Wallet 不存在 |
 | 500 | Privy 签名或链上广播失败 |
 
@@ -3670,10 +3694,11 @@ await fetch(`${API}/api/vault-mlp/redeem/cancel`, {
 | 4 | GET | `/api/fund-flow/deposit/:id` | 404 ✅ | 不存在时正确返回 Deposit not found |
 | 5 | GET | `/api/fund-flow/withdrawal/:id` | 404 ✅ | 不存在时正确返回 Withdrawal not found |
 | 6 | GET | `/api/fund-flow/withdraw-estimate` | 200 ✅ | 返回费用估算 |
-| 7 | POST | `/api/verify/wallet-sign` | 400 ✅ | 缺少参数返回 400（无需 Bearer token） |
-| 8 | POST | `/api/verify/send-otp` | 200 ✅ | 正常发起 OTP，返回 otpId+expiresIn |
-| 9 | POST | `/api/verify/confirm-otp` | 400 ✅ | 错误 code 返回 Invalid verification code |
-| 10 | GET | `/api/verify/check-token` | 400 ✅ | 参数校验正常 |
+| 7 | GET | `/api/verify/withdraw-message` | 200 ✅ | 返回出金签名消息模板（含 timestamp，5分钟有效） |
+| 8 | POST | `/api/verify/wallet-sign` | 400 ✅ | 缺少参数返回 400（无需 Bearer token） |
+| 9 | POST | `/api/verify/send-otp` | 200 ✅ | 正常发起 OTP，返回 otpId+expiresIn |
+| 10 | POST | `/api/verify/confirm-otp` | 400 ✅ | 错误 code 返回 Invalid verification code |
+| 11 | GET | `/api/verify/check-token` | 400 ✅ | 参数校验正常 |
 | 11 | GET | `/api/trade-payment/paymentApi/deposit/depositOrderListPage` | 200 ✅ | 真实数据 100 条 |
 | 12 | GET | `/api/trade-payment/paymentApi/deposit/getDepositOrderByOrderNo` | 200 ✅ | 正常 |
 | 13 | GET | `/api/trade-payment/paymentApi/deposit/depositDetailList` | 200 ✅ | 入金明细（路由+通道+Gas） |
