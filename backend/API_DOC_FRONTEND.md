@@ -381,7 +381,7 @@ verify-routes /check-token → 无效 → 401
   "success": true,
   "data": {
     "inputAmount": "100",
-    "chainId": "SOL",
+    "chainId": "solana",
     "networkFee": "0.000005",
     "feeToken": "SOL",
     "networkFeeUsdc": "0.001",
@@ -2486,7 +2486,14 @@ Authorization: Bearer <Privy Access Token>
 }
 ```
 
-**成功响应**：`{ "success": true, "txHash": "4fbV68hg...", "amount": "10000000", "token": "USDC" }`
+**成功响应**：
+```json
+{
+  "success": true,
+  "txHash": "4fbV68hgZei...",
+  "explorerUrl": "https://solscan.io/tx/4fbV68hgZei..."
+}
+```
 
 **错误响应**：
 

@@ -435,6 +435,9 @@ fundFlowRoutes.get('/withdraw-estimate', async (c) => {
   const chainRaw2 = c.req.query('chainId') ?? 'SOL';
   const CHAIN_NORM2: Record<string, string> = { SOLANA: 'SOL', SOL: 'SOL', ETHEREUM: 'ETH', ETH: 'ETH', TRON: 'TRON', TRX: 'TRON' };
   const chainId = CHAIN_NORM2[chainRaw2.toUpperCase()] ?? chainRaw2.toUpperCase();
+  // 响应返回给前端的公开链名（小写全称）
+  const CHAIN_PUBLIC_ID: Record<string, string> = { SOL: 'solana', ETH: 'ethereum', TRON: 'tron', ARB: 'arbitrum', BASE: 'base', BSC: 'bsc' };
+  const chainPublicId = CHAIN_PUBLIC_ID[chainId] ?? chainId.toLowerCase();
 
   if (!amount) {
     return c.json({ error: 'amount is required' }, 400);
@@ -468,7 +471,7 @@ fundFlowRoutes.get('/withdraw-estimate', async (c) => {
     success: true,
     data: {
       inputAmount: amount,
-      chainId,
+      chainId: chainPublicId,
       ...fee,
       serviceFeeRate,
       serviceFee,
