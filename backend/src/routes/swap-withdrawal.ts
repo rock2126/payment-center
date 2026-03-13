@@ -804,10 +804,12 @@ app.post('/deposit', async (c) => {
  * 出金 Swap：平台账户 Solana USDC → 其他 Solana 资产
  *
  * body: {
- *   userId, walletId, walletAddress,
+ *   accountId,             // 交易账户 ID（tradeAccountId）
+ *   walletId, walletAddress,
  *   toToken,               // 目标代币（SOL / USDT 等）
  *   usdcAmount,            // 扣减的 USDC 数量（原始单位）
- *   destinationAddress?,   // 出金接收地址（默认同 walletAddress）
+ *   destinationAddress,    // 出金接收地址（必填，目标地址）
+ *   verifyCode / walletSignature  // 安全验证二选一
  *   slippageBps?
  * }
  */
@@ -816,23 +818,25 @@ app.post('/withdraw', async (c) => {
 
   try {
     const body = await c.req.json<{
-      userId: string;
+      accountId: string;
       walletId: string;
       walletAddress: string;
       toToken: string;
       usdcAmount: string;
-      destinationAddress?: string;
+      destinationAddress: string;
       verifyCode?: string;
       walletSignature?: string;
       slippageBps?: number;
     }>();
 
     const {
-      userId, walletId, walletAddress, toToken,
+      accountId, walletId, walletAddress, toToken,
       usdcAmount, destinationAddress, verifyCode, walletSignature, slippageBps = 50,
     } = body;
+    // 内部统一用 userId 对接下游服务
+    const userId = accountId;
 
-    if (!userId || !walletId || !walletAddress || !toToken || !usdcAmount) {
+    if (!userId || !walletId || !walletAddress || !toToken || !usdcAmount || !destinationAddress) {
       return c.json({ success: false, code: 400, msg: '缺少必需参数' }, 400);
     }
 
@@ -856,7 +860,7 @@ app.post('/withdraw', async (c) => {
       return c.json({ success: false, code: 401, msg: '钱包签名格式无效' }, 401);
     }
 
-    const receiveAddress = destinationAddress || walletAddress;
+    const receiveAddress = destinationAddress;
 
     // 🔒 大额出金审批
     const { checkApprovalRequired, createApprovalRequest } = await import('../services/withdrawalApproval');
