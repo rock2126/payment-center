@@ -46,11 +46,11 @@ export const DEFAULT_RISK_CONFIG: RiskConfig = {
 
   maxSwapCountPerDay: 50,
   maxSwapAmountPerDay: '100000000000',
-  minSwapAmount: '1000000',               // 1 USDC
+  minSwapAmount: '0',                     // 暂不限制最小 Swap 金额
 
   maxWithdrawCountPerDay: 10,
   maxWithdrawAmountPerDay: '50000000000', // 50,000 USDC
-  minWithdrawAmount: '5000000',           // 5 USDC
+  minWithdrawAmount: '0',                 // 暂不限制最小提现金额
 
   maxSlippagePercent: 5.0,
 
