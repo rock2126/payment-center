@@ -922,7 +922,9 @@ app.post('/withdraw', async (c) => {
     // 检查可用余额
     const available = await getAvailableBalance({ userId, tokenId: 'SOL_USDC', db });
     if (BigInt(usdcAmount) > BigInt(available)) {
-      return c.json({ success: false, code: 400, msg: `可用余额不足: 可用 ${available}，需要 ${usdcAmount}` }, 400);
+      const availableUsdc = (Number(available) / 1_000_000).toFixed(2);
+      const neededUsdc = (Number(usdcAmount) / 1_000_000).toFixed(2);
+      return c.json({ success: false, code: 400, msg: `可用余额不足: 可用 ${availableUsdc} USDC，需要 ${neededUsdc} USDC` }, 400);
     }
 
     // 创建出金记录
