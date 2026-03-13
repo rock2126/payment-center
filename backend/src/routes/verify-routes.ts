@@ -1,10 +1,11 @@
 /**
  * 出金安全验证 API
  *
- * POST /api/verify/send-otp      — 发送邮件/短信验证码
- * POST /api/verify/confirm-otp   — 核验验证码，返回一次性令牌
- * POST /api/verify/wallet-sign   — 验证钱包签名所有权（EVM/Solana）
- * GET  /api/verify/check-token   — 检查令牌是否有效（出金前调用）
+ * GET  /api/verify/withdraw-message — 获取标准出金签名消息（前端直接签名）
+ * POST /api/verify/send-otp         — 发送邮件/短信验证码
+ * POST /api/verify/confirm-otp      — 核验验证码，返回一次性令牌
+ * POST /api/verify/wallet-sign      — 验证钱包签名所有权（EVM/Solana）
+ * GET  /api/verify/check-token      — 检查令牌是否有效（出金前调用）
  */
 
 import { Hono } from 'hono';
@@ -148,6 +149,29 @@ verifyRoutes.post('/confirm-otp', async (c) => {
       verifyCode,
       expiresIn: TOKEN_TTL_MS / 1000,
       message: 'Verification successful',
+    },
+  });
+});
+
+// ----------------------------------------------------------------
+// GET /api/verify/withdraw-message
+// 返回标准出金签名消息（前端拿到后直接签名，无需自行拼装）
+// Query: address (required) — 提现目标地址
+// ----------------------------------------------------------------
+verifyRoutes.get('/withdraw-message', (c) => {
+  const address = c.req.query('address');
+  if (!address || address.trim() === '') {
+    return c.json({ error: 'address is required' }, 400);
+  }
+  const timestamp = Math.floor(Date.now() / 1000);
+  const message = buildWithdrawMessage(address.trim(), timestamp);
+  return c.json({
+    success: true,
+    data: {
+      message,
+      address: address.trim(),
+      timestamp,
+      expiresIn: 300, // 签名有效期 5 分钟
     },
   });
 });
@@ -328,6 +352,59 @@ verifyRoutes.get('/check-token', async (c) => {
 });
 
 export default verifyRoutes;
+
+/**
+ * 供其他路由调用：Solana 出金签名内联验证
+ * - 解析消息格式，检查 address === toAddress，验证 timestamp 在 5 分钟内
+ * - 用 nacl ed25519 验证 walletSignature 确实来自 toAddress 对应的私钥
+ * 返回 null 表示验证通过，返回错误字符串表示失败原因
+ */
+export async function verifySolanaWithdrawSignature(
+  toAddress: string,
+  message: string,
+  walletSignature: string,
+): Promise<string | null> {
+  // 1. 解析消息格式
+  const lines = message.split('\n');
+  if (
+    lines.length !== 4 ||
+    lines[0] !== 'Mullet Finance' ||
+    lines[1] !== 'Action: withdrawal'
+  ) {
+    return 'Invalid message format';
+  }
+  const addrMatch = lines[2]?.match(/^Address: (.+)$/);
+  const tsMatch   = lines[3]?.match(/^Timestamp: (\d+)$/);
+  if (!addrMatch || !tsMatch) return 'Invalid message format';
+
+  // 2. 消息里的地址必须与 toAddress 一致
+  if (addrMatch[1]!.trim().toLowerCase() !== toAddress.trim().toLowerCase()) {
+    return 'Address in message does not match toAddress';
+  }
+
+  // 3. 时间窗口校验（±5 分钟防重放）
+  const ts = parseInt(tsMatch[1]!, 10);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSec - ts) > 300) {
+    return 'Message timestamp expired, please re-sign';
+  }
+
+  // 4. nacl ed25519 签名验证
+  try {
+    const { PublicKey } = await import('@solana/web3.js');
+    const nacl = await import('tweetnacl');
+    const bs58 = await import('bs58');
+    const msgBytes    = new TextEncoder().encode(message);
+    const sigBytes    = bs58.default.decode(walletSignature);
+    const pubkeyBytes = new PublicKey(toAddress).toBytes();
+    const valid = nacl.default.sign.detached.verify(msgBytes, sigBytes, pubkeyBytes);
+    if (!valid) return 'Solana signature verification failed';
+  } catch (err: any) {
+    return `Signature error: ${err.message}`;
+  }
+
+  return null; // 验证通过
+}
 
 /**
  * 供其他路由调用：验证 verifyCode 有效性并返回 userId

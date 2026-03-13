@@ -993,7 +993,7 @@ app.post('/transfer', async (c) => {
 
     // Parse request body
     const body = await c.req.json();
-    const { tradeAccountId, toAddress, token, amount, verifyCode, walletSignature } = body;
+    const { tradeAccountId, toAddress, token, amount, verifyCode, walletSignature, withdrawMessage } = body;
 
     if (!tradeAccountId || !toAddress || !token || !amount) {
       return c.json({ error: 'Missing required fields: tradeAccountId, toAddress, token, amount' }, 400);
@@ -1012,8 +1012,16 @@ app.post('/transfer', async (c) => {
         return c.json({ success: false, error: '安全验证令牌无效或已过期，请重新验证' }, 401);
       }
     }
-    if (walletSignature && walletSignature.length < 16) {
-      return c.json({ success: false, error: '钱包签名格式无效' }, 401);
+    if (walletSignature) {
+      // 🔒 walletSignature 路径：必须同时传 withdrawMessage，做完整 nacl 签名验证
+      if (!withdrawMessage) {
+        return c.json({ success: false, error: '使用 walletSignature 时必须同时传入 withdrawMessage（从 /api/verify/withdraw-message 获取）' }, 400);
+      }
+      const { verifySolanaWithdrawSignature } = await import('./verify-routes');
+      const sigError = await verifySolanaWithdrawSignature(toAddress, withdrawMessage, walletSignature);
+      if (sigError) {
+        return c.json({ success: false, error: `钱包签名验证失败：${sigError}` }, 401);
+      }
     }
 
     console.log('[Solana Transfer] Starting transfer:', {
