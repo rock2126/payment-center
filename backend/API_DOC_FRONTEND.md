@@ -1964,7 +1964,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 | 字段 | 说明 |
 |------|------|
-| `chainId` | 链 ID（`SOL` / `ETH` / `TRON`） |
+| `chainId` | 链 ID（`solana` / `ethereum` / `tron`） |
 | `icon` | 图标 slug |
 | `iconUrl` | 链图标 URL（CoinGecko CDN） |
 | `minDeposit` | 该链最低充值（USD） |
@@ -1978,7 +1978,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "success": true,
   "data": [
     {
-      "chainId": "SOL",
+      "chainId": "solana",
       "displayName": "Solana",
       "shortName": "Solana",
       "icon": "solana",
@@ -2009,7 +2009,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
       ]
     },
     {
-      "chainId": "ETH",
+      "chainId": "ethereum",
       "displayName": "Ethereum",
       "shortName": "ETH",
       "icon": "ethereum",
@@ -2024,7 +2024,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
       ]
     },
     {
-      "chainId": "TRON",
+      "chainId": "tron",
       "displayName": "TRON",
       "shortName": "TRON",
       "icon": "tron",
@@ -2066,7 +2066,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
       "displayDecimals": 2,
       "displayName": "USD Coin",
       "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
-      "supportedChains": ["SOL", "ETH", "TRON"]
+      "supportedChains": ["solana", "ethereum", "tron"]
     },
     {
       "symbol": "USDT",
@@ -2075,7 +2075,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
       "displayDecimals": 2,
       "displayName": "Tether USD",
       "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png",
-      "supportedChains": ["SOL", "ETH", "TRON"]
+      "supportedChains": ["solana", "ethereum", "tron"]
     }
   ]
 }
