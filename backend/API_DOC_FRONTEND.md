@@ -3003,7 +3003,11 @@ const signature = await provider.sendTransaction(tx, connection);
 
 ### POST /api/swap/withdraw
 
-将平台账户 Solana USDC 通过 Jupiter Swap 换成其他 Solana Token 出金（如 SOL、USDT）。**需要在请求体中传 `walletId`（Privy 服务端钱包 ID）**。
+将平台账户 Solana USDC 通过 Jupiter Swap 换成其他 Solana Token 出金（如 SOL、USDT）。**需要 Privy Bearer token 认证**，后端自动从 KV 查钱包信息。
+
+```
+Authorization: Bearer <Privy Access Token>
+```
 
 > ⚠️ **安全要求**：`verifyCode` 和 `walletSignature` 必须提供**其中之一**，两者均缺失时返回 401。
 
@@ -3012,20 +3016,18 @@ const signature = await provider.sendTransaction(tx, connection);
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | accountId | string | ✅ | 交易账户 ID（tradeAccountId） |
-| walletId | string | ✅ | Privy 钱包 ID |
-| walletAddress | string | ✅ | Solana 钱包地址（USDC 来源地址） |
 | toToken | string | ✅ | 目标 Token 符号（不能是 `USDC`，如 `SOL`、`USDT`、`JUP`） |
 | usdcAmount | string | ✅ | 扣减的 USDC 数量（最小单位，USDC 6 位精度：`10000000` = $10） |
-| destinationAddress | string | ✅ | 出金接收地址（目标地址，接收换出的 Token） |
+| destinationAddress | string | ✅ | 出金接收地址（接收换出的 Token） |
 | verifyCode | string | ⚠️ 二选一 | OTP 安全令牌（由 `POST /api/verify/confirm-otp` 返回） |
-| walletSignature | string | ⚠️ 二选一 | 钱包签名（链上签名字符串，由 `POST /api/verify/wallet-sign` 生成） |
+| walletSignature | string | ⚠️ 二选一 | 钱包签名（由 `POST /api/verify/wallet-sign` 生成） |
 | slippageBps | number | 否 | 滑点 BPS（默认 `50`，即 0.5%） |
+
+> `walletId` / `walletAddress` **无需传入**，后端通过 `accountId` 从 KV 自动查取，防止前端伪造钱包归属。
 
 ```json
 {
   "accountId": "114316641",
-  "walletId": "privy-wallet-xxx",
-  "walletAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
   "toToken": "SOL",
   "usdcAmount": "10000000",
   "destinationAddress": "3NZAY8LWEgnDSZwGn5kRuEmFXBCHV6yoPr...",

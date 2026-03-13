@@ -817,10 +817,23 @@ app.post('/withdraw', async (c) => {
   const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
 
   try {
+    // 🔒 Privy Bearer token 验证（与 /api/solana-wallet/transfer 一致）
+    const authHeader = c.req.header('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ success: false, code: 401, msg: 'Missing or invalid authorization header' }, 401);
+    }
+    const accessToken = authHeader.substring(7);
+    const { PrivyClient: PrivyServerAuthClient } = await import('@privy-io/server-auth');
+    const privyAuth = new PrivyServerAuthClient(c.env.PRIVY_APP_ID || '', c.env.PRIVY_APP_SECRET || '');
+    let privyClaims: any;
+    try {
+      privyClaims = await privyAuth.verifyAuthToken(accessToken);
+    } catch {
+      return c.json({ success: false, code: 401, msg: 'Invalid or expired token' }, 401);
+    }
+
     const body = await c.req.json<{
       accountId: string;
-      walletId: string;
-      walletAddress: string;
       toToken: string;
       usdcAmount: string;
       destinationAddress: string;
@@ -830,15 +843,27 @@ app.post('/withdraw', async (c) => {
     }>();
 
     const {
-      accountId, walletId, walletAddress, toToken,
+      accountId, toToken,
       usdcAmount, destinationAddress, verifyCode, walletSignature, slippageBps = 50,
     } = body;
     // 内部统一用 userId 对接下游服务
     const userId = accountId;
 
-    if (!userId || !walletId || !walletAddress || !toToken || !usdcAmount || !destinationAddress) {
+    if (!userId || !toToken || !usdcAmount || !destinationAddress) {
       return c.json({ success: false, code: 400, msg: '缺少必需参数' }, 400);
     }
+
+    // 从 KV 查 walletId / walletAddress（与 /transfer 一致，不信任前端传入）
+    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${accountId}`);
+    if (!walletId) {
+      return c.json({ success: false, code: 404, msg: 'Solana 钱包未找到，请先创建钱包' }, 404);
+    }
+    const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+    if (!walletAddress) {
+      return c.json({ success: false, code: 404, msg: 'Solana 钱包地址未找到' }, 404);
+    }
+
+    console.log('[SwapWithdraw] Starting:', { accountId, toToken, usdcAmount, destinationAddress, privyUserId: privyClaims.userId });
 
     if (toToken.toUpperCase() === 'USDC') {
       return c.json({ success: false, code: 400, msg: '出金目标已是 USDC，请使用直接出金接口' }, 400);
