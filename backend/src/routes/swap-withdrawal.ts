@@ -987,7 +987,26 @@ app.post('/withdraw', async (c) => {
     // 签名并发送
     let txHash: string;
     try {
-      const swapTxData = await getJupiterSwapTx({ quoteResponse: quote, userPublicKey: walletAddress });
+      // 派生 destinationAddress 的 ATA（与 build-tx/_jupiterQuote 逻辑一致）
+      let destinationTokenAccount: string | undefined;
+      if (receiveAddress !== walletAddress) {
+        try {
+          const ata = getAssociatedTokenAddressSync(
+            new PublicKey(to.mint),
+            new PublicKey(receiveAddress),
+            true,
+          );
+          destinationTokenAccount = ata.toBase58();
+          console.log('[SwapWithdraw] destinationTokenAccount:', destinationTokenAccount, '(receiveAddress:', receiveAddress, ')');
+        } catch (e) {
+          console.warn('[SwapWithdraw] Failed to derive ATA for destinationAddress, output stays in walletAddress:', e);
+        }
+      }
+      const swapTxData = await getJupiterSwapTx({
+        quoteResponse: quote,
+        userPublicKey: walletAddress,
+        ...(destinationTokenAccount ? { destinationTokenAccount } : {}),
+      });
       txHash = await signAndSendSolanaWithPrivy({ serializedTransaction: swapTxData.swapTransaction, walletId, env: c.env });
     } catch (txErr: any) {
       await unfreezeBalance({ userId, tokenId: 'SOL_USDC', amount: usdcAmount, db });
