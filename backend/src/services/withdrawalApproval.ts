@@ -46,10 +46,11 @@ export interface ApprovalResult {
 
 /**
  * 判断是否需要审批
+ * amount 为最小单位（USDC 6位精度，1 USDC = 1_000_000）
  */
 export function checkApprovalRequired(amount: string): boolean {
-  const num = parseFloat(amount);
-  return !isNaN(num) && num >= LARGE_WITHDRAWAL_THRESHOLD_USDC;
+  const numUsdc = parseFloat(amount) / 1_000_000;
+  return !isNaN(numUsdc) && numUsdc >= LARGE_WITHDRAWAL_THRESHOLD_USDC;
 }
 
 /**
