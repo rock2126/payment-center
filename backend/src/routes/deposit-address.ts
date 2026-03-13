@@ -367,7 +367,11 @@ depositAddressRoutes.get('/address', async (c) => {
     await privy.verifyAuthToken(accessToken);
 
     // ── 参数 ──
-    const chainId = c.req.query('chain')?.toUpperCase();
+    const CHAIN_ALIAS: Record<string, string> = {
+      SOLANA: 'SOL', ETHEREUM: 'ETH', TRON: 'TRON', TRX: 'TRON',
+    };
+    const rawChain = c.req.query('chain')?.toUpperCase() ?? '';
+    const chainId = CHAIN_ALIAS[rawChain] ?? rawChain;
     const tradeAccountId = c.req.query('tradeAccountId');
 
     if (!chainId) {
