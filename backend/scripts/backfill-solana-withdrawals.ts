@@ -76,7 +76,7 @@ export async function backfillSolanaWithdrawal(
  *   {
  *     userId: "544459612",
  *     token: "USDC", 
- *     amount: "400029", // 0.400029 USDC in micro units
+ *     amount: "100000", // 0.1 USDC in micro units
  *     txHash: "62FMR5Kyh68ck5J2t8hTdp91NxYuZJ4nAD1iBwbUqz3uvXtkVKCX76VY2CX2vc41QfUYUFAXvhByNPjs23J16ndj",
  *     timestamp: 1673550000000 // 可选，用于时间戳校验
  *   }
@@ -115,7 +115,7 @@ export async function backfillSpecificTransaction(env: any): Promise<void> {
   const problemTransaction = {
     userId: "544459612",
     token: "USDC",
-    amount: "400029", // 需要确认具体金额
+    amount: "100000", // 0.1 USDC = 100,000 microUSDC (6位小数)
     txHash: "62FMR5Kyh68ck5J2t8hTdp91NxYuZJ4nAD1iBwbUqz3uvXtkVKCX76VY2CX2vc41QfUYUFAXvhByNPjs23J16ndj",
     timestamp: new Date().getTime()
   };

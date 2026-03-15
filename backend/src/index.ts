@@ -181,6 +181,26 @@ app.get('/api/my-ip', async (c) => {
 	}
 });
 
+// 🔥 临时补录端点：修复 Solana 提现记录查询问题
+app.get('/api/admin/backfill-solana-withdrawal', async (c) => {
+	try {
+		const { backfillSpecificTransaction } = await import('../scripts/backfill-solana-withdrawals');
+		await backfillSpecificTransaction(c.env);
+		return c.json({ 
+			success: true, 
+			message: 'Solana 提现记录补录成功',
+			txHash: '62FMR5Kyh68ck5J2t8hTdp91NxYuZJ4nAD1iBwbUqz3uvXtkVKCX76VY2CX2vc41QfUYUFAXvhByNPjs23J16ndj'
+		});
+	} catch (error: any) {
+		console.error('[Backfill API] Error:', error);
+		return c.json({ 
+			success: false, 
+			error: '补录失败', 
+			message: error.message 
+		}, 500);
+	}
+});
+
 // Mount sub-routes
 // DISABLED: DEX routes cause startup timeout due to GraphQL client initialization
 // app.route('/dex', createDexRoutes());
