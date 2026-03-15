@@ -476,7 +476,7 @@ verify-routes /check-token → 无效 → 401
 
 | 参数 | 必填 | 说明 |
 |------|------|------|
-| `address` | ✅ | 提现目标地址（Solana base58 / EVM 0x...） |
+| `address` | ✅ | 签名钱包地址（Solana base58 / EVM 0x...） |
 
 **请求示例**：
 ```

@@ -1172,6 +1172,31 @@ app.post('/transfer', async (c) => {
 
     console.log('[Solana Transfer] ✅ Transaction sent:', result.hash);
 
+    // 🔥 补充：记录 withdrawal_completed 事件到 ledger（修复查询不到记录的问题）
+    try {
+      const { drizzle } = await import('drizzle-orm/d1');
+      const { deductFrozenBalance } = await import('../services/ledger');
+      const db = drizzle(c.env.D1_COBO_DATABASE!);
+
+      // 生成 withdrawalId（与前端记录保持一致）
+      const withdrawalId = `sol_direct_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+      
+      await deductFrozenBalance({
+        userId: tradeAccountId,
+        tokenId: `SOL_${token}`, // e.g. 'SOL_USDC', 'SOL_USDT'
+        amount: amount, // amount 已经是最小单位
+        chainId: 'SOL',
+        withdrawalId,
+        txHash: result.hash,
+        db,
+      });
+
+      console.log('[Solana Transfer] ✅ Ledger event recorded:', withdrawalId);
+    } catch (ledgerError: any) {
+      // 不阻断主流程，仅记录错误
+      console.error('[Solana Transfer] ❌ Failed to record ledger event:', ledgerError.message);
+    }
+
     return c.json({
       success: true,
       txHash: result.hash,
