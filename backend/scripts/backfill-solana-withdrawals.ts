@@ -10,7 +10,9 @@
  */
 
 import { drizzle } from 'drizzle-orm/d1';
+import { eq } from 'drizzle-orm';
 import { recordLedgerEvent } from '../src/services/ledger';
+import { ledgerEvents } from '../src/database/privy-schema';
 
 interface SolanaWithdrawalRecord {
   userId: string;
@@ -127,4 +129,96 @@ export async function backfillSpecificTransaction(env: any): Promise<void> {
     problemTransaction.amount,
     env
   );
+}
+
+/**
+ * 获取 Solana 交易的真实时间戳
+ */
+async function getSolanaTransactionTimestamp(txHash: string, env: any): Promise<Date | null> {
+  try {
+    const rpcUrl = env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`;
+    
+    const response = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'getTransaction',
+        params: [
+          txHash,
+          {
+            encoding: 'json',
+            maxSupportedTransactionVersion: 0,
+            commitment: 'finalized'
+          }
+        ]
+      })
+    });
+    
+    const result = await response.json() as any;
+    
+    if (result.result?.blockTime) {
+      // blockTime 是 Unix 秒级时间戳
+      return new Date(result.result.blockTime * 1000);
+    }
+    
+    console.warn(`[Timestamp] No blockTime found for transaction ${txHash}`);
+    return null;
+  } catch (error: any) {
+    console.error(`[Timestamp] Failed to fetch transaction ${txHash}:`, error.message);
+    return null;
+  }
+}
+
+/**
+ * 修复已补录记录的时间戳为交易真实时间
+ */
+export async function fixBackfillTimestamp(env: any): Promise<{
+  txHash: string;
+  oldTimestamp: string;
+  newTimestamp: string;
+  success: boolean;
+}> {
+  const txHash = "62FMR5Kyh68ck5J2t8hTdp91NxYuZJ4nAD1iBwbUqz3uvXtkVKCX76VY2CX2vc41QfUYUFAXvhByNPjs23J16ndj";
+  console.log(`[Fix Timestamp] Getting real timestamp for ${txHash}`);
+  
+  const db = drizzle(env.D1_COBO_DATABASE);
+  
+  // 获取交易真实时间戳
+  const realTimestamp = await getSolanaTransactionTimestamp(txHash, env);
+  
+  if (!realTimestamp) {
+    throw new Error('无法获取交易真实时间戳');
+  }
+  
+  // 查找现有的补录记录
+  const existingRecords = await db
+    .select()
+    .from(ledgerEvents)
+    .where(eq(ledgerEvents.txHash, txHash))
+    .limit(1);
+  
+  if (existingRecords.length === 0) {
+    throw new Error('未找到需要修复的补录记录');
+  }
+  
+  const record = existingRecords[0];
+  const oldTimestamp = record!.createdAt;
+  
+  // 更新记录时间戳
+  await db
+    .update(ledgerEvents)
+    .set({ createdAt: realTimestamp })
+    .where(eq(ledgerEvents.id, record!.id));
+  
+  console.log(`[Fix Timestamp] ✅ Updated timestamp for record ${record!.id}`);
+  console.log(`[Fix Timestamp] Old: ${oldTimestamp}, New: ${realTimestamp.toISOString()}`);
+  
+  return {
+    txHash,
+    oldTimestamp: oldTimestamp.toISOString(),
+    newTimestamp: realTimestamp.toISOString(),
+    success: true
+  };
 }

@@ -201,6 +201,26 @@ app.get('/api/admin/backfill-solana-withdrawal', async (c) => {
 	}
 });
 
+// 🔥 修复时间戳：使用交易真实时间更新补录记录
+app.get('/api/admin/fix-backfill-timestamp', async (c) => {
+	try {
+		const { fixBackfillTimestamp } = await import('../scripts/backfill-solana-withdrawals');
+		const result = await fixBackfillTimestamp(c.env);
+		return c.json({ 
+			success: true, 
+			message: '时间戳修复成功',
+			...result
+		});
+	} catch (error: any) {
+		console.error('[Fix Timestamp API] Error:', error);
+		return c.json({ 
+			success: false, 
+			error: '时间戳修复失败', 
+			message: error.message 
+		}, 500);
+	}
+});
+
 // Mount sub-routes
 // DISABLED: DEX routes cause startup timeout due to GraphQL client initialization
 // app.route('/dex', createDexRoutes());
