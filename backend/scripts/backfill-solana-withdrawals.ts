@@ -31,13 +31,17 @@ interface SolanaWithdrawalRecord {
  * @param token - 代币类型 (USDC/USDT)
  * @param amount - 转账金额（最小单位）
  * @param env - Worker 环境变量
+ * @param toAddress - 提现目标地址（可选，存入 metadata 和 withdrawals 表）
+ * @param fromAddress - 发出地址（可选，钱包地址）
  */
 export async function backfillSolanaWithdrawal(
   txHash: string,
   userId: string,
   token: string,
   amount: string,
-  env: any
+  env: any,
+  toAddress?: string,
+  fromAddress?: string,
 ): Promise<void> {
   console.log(`[Backfill] Processing Solana withdrawal: ${txHash}`);
   
@@ -59,9 +63,37 @@ export async function backfillSolanaWithdrawal(
         source: 'backfill',
         backfillDate: new Date().toISOString(),
         note: 'Retroactively added for Solana direct withdrawal',
+        ...(toAddress ? { toAddress } : {}),
+        ...(fromAddress ? { fromAddress } : {}),
       },
       db,
     });
+
+    // 插入 withdrawals 表，保证 fund-flow history join 能查到出金地址和状态
+    if (toAddress && fromAddress) {
+      try {
+        await db.insert(withdrawals).values({
+          withdrawId: withdrawalId,
+          userId,
+          walletId: fromAddress, // backfill 场景用 fromAddress 作为 walletId 占位
+          chainId: 'SOL',
+          tokenId: `SOL_${token}`,
+          fromAddress,
+          toAddress,
+          amount,
+          txHash,
+          status: 'completed',
+          tradeAccountId: userId,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+          completedAt: new Date(),
+        });
+        console.log(`[Backfill] ✅ Withdrawals row inserted: ${withdrawalId}`);
+      } catch (wErr: any) {
+        // 重复键等情况不阻断，仅警告
+        console.warn(`[Backfill] ⚠️ Could not insert withdrawals row: ${wErr.message}`);
+      }
+    }
     
     console.log(`[Backfill] ✅ Successfully recorded: ${withdrawalId}`);
   } catch (error: any) {
@@ -98,7 +130,8 @@ export async function batchBackfillSolanaWithdrawals(
         record.userId,
         record.token,
         record.amount,
-        env
+        env,
+        record.toAddress,
       );
       success++;
     } catch (error) {
