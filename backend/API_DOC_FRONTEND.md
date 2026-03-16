@@ -1,6 +1,6 @@
 # Mullet Finance 后端 API 接口文档
 
-> **测试时间**: 2026-03-12（最新更新）
+> **测试时间**: 2026-03-16（最新更新）
 > **运行时**: Cloudflare Workers · Hono · Drizzle ORM · TypeScript
 > **数据库**: Cloudflare D1 `d1-cobo-database`（id: `92a1d8b6-70d2-4a1b-a0fb-c130295c7498`）
 > **Base URL**: `https://api.mulletfinance.xyz`
@@ -198,11 +198,12 @@ verify-routes /check-token → 无效 → 401
 | `withdrawalId` | string \| null | 关联出金订单 ID |
 | `bridgeOrderId` | string \| null | 关联跨链订单 ID |
 | `swapOrderId` | string \| null | 关联 Swap 订单 ID |
-| `chain` | string \| null | 链标识，如 `SOL` / `ETH` |
-| `token` | string \| null | 代币符号，如 `USDC` |
-| `amount` | string \| null | 本次事件涉及金额（USDC，人类可读小数） |
-| `balanceBefore` | string \| null | 操作前余额快照 |
-| `balanceAfter` | string \| null | 操作后余额快照 |
+| `chain` | string \| null | 链全称小写，如 `solana` / `ethereum` / `tron` |
+| `token` | string \| null | 代币符号，如 `USDC` / `USDT` |
+| `amount` | string \| null | 本次事件涉及金额（最小单位，6位小数）|
+| `amountDisplay` | string \| null | 人类可读金额，如 `"0.100000"`（USDC/USDT 自动÷10^6）|
+| `balanceBefore` | string \| null | 操作前余额快照（最小单位；历史补录记录可能为 null）|
+| `balanceAfter` | string \| null | 操作后余额快照（最小单位；历史补录记录可能为 null）|
 | `txHash` | string \| null | 链上交易哈希 |
 | `metadata` | string \| null | JSON 字符串，附加信息（如错误原因、跨链详情） |
 | `createdAt` | string (ISO 8601) | 事件创建时间 |
@@ -232,11 +233,12 @@ verify-routes /check-token → 无效 → 401
         "withdrawalId": null,
         "bridgeOrderId": null,
         "swapOrderId": null,
-        "chain": "SOL",
+        "chain": "solana",
         "token": "USDC",
-        "amount": "100.00",
-        "balanceBefore": "0.00",
-        "balanceAfter": "100.00",
+        "amount": "100000000",
+        "amountDisplay": "100.000000",
+        "balanceBefore": "0",
+        "balanceAfter": "100000000",
         "txHash": "5xNy...abc",
         "metadata": null,
         "createdAt": "2026-03-07T08:00:00.000Z",
@@ -2250,15 +2252,6 @@ Authorization: Bearer <Privy Access Token>
           "displayName": "USD Coin",
           "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
           "minWithdraw": "200"
-        },
-        {
-          "symbol": "USDT",
-          "contractAddress": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
-          "decimals": 6,
-          "displayDecimals": 2,
-          "displayName": "Tether USD",
-          "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png",
-          "minWithdraw": "200"
         }
       ]
     }
@@ -2289,13 +2282,6 @@ Authorization: Bearer <Privy Access Token>
       "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
       "supportedChains": ["Solana"],
       "minWithdraw": "200"
-    },
-    {
-      "symbol": "USDT",
-      "displayName": "Tether USD",
-      "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png",
-      "supportedChains": ["Solana"],
-      "minWithdraw": "200"
     }
   ]
 }
@@ -2313,15 +2299,6 @@ Authorization: Bearer <Privy Access Token>
       "displayDecimals": 2,
       "displayName": "USD Coin",
       "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
-      "minWithdraw": "200"
-    },
-    {
-      "symbol": "USDT",
-      "contractAddress": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
-      "decimals": 6,
-      "displayDecimals": 2,
-      "displayName": "Tether USD",
-      "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png",
       "minWithdraw": "200"
     }
   ]
