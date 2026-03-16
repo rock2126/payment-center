@@ -80,16 +80,6 @@ const WITHDRAWAL_CHAIN_CONFIGS: WithdrawalChainConfig[] = [
         minWithdraw: '200',
         enabled: true,
       },
-      {
-        symbol: 'USDT',
-        contractAddress: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
-        decimals: 6,
-        displayDecimals: 2,
-        displayName: 'Tether USD',
-        iconUrl: 'https://assets.coingecko.com/coins/images/325/standard/Tether.png',
-        minWithdraw: '200',
-        enabled: true,
-      },
     ],
   },
 ];

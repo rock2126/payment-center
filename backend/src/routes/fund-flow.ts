@@ -204,10 +204,10 @@ fundFlowRoutes.get('/history', async (c) => {
       }
       const balanceBefore = (r as any).balanceBefore ?? meta.balanceBefore ?? null;
       const balanceAfter  = (r as any).balanceAfter  ?? meta.balanceAfter  ?? null;
-      // Compute human-readable USDC display amount (assume 6 decimals for USDC/USDT)
+      // Compute human-readable display amount (assume 6 decimals for USDC/USDT)
       let amountDisplay: string | null = null;
-      if (r.amount && r.tokenId) {
-        const decimals = (r.tokenId === 'SOL_USDC' || r.tokenId === 'SOL_USDT' || r.tokenId === 'ETH_USDC' || r.tokenId === 'ETH_USDT' || r.tokenId === 'TRON_USDT') ? 6 : null;
+      if (r.amount && r.token) {
+        const decimals = (r.token === 'SOL_USDC' || r.token === 'SOL_USDT' || r.token === 'ETH_USDC' || r.token === 'ETH_USDT' || r.token === 'TRON_USDT') ? 6 : null;
         if (decimals !== null) {
           amountDisplay = (Number(r.amount) / Math.pow(10, decimals)).toFixed(decimals);
         }
