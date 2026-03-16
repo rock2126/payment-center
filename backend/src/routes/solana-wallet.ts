@@ -1172,29 +1172,50 @@ app.post('/transfer', async (c) => {
 
     console.log('[Solana Transfer] ✅ Transaction sent:', result.hash);
 
-    // 🔥 补充：记录 withdrawal_completed 事件到 ledger（修复查询不到记录的问题）
+    // 🔥 补充：记录 withdrawal_completed 事件到 ledger，并插入 withdrawals 表
     try {
       const { drizzle } = await import('drizzle-orm/d1');
       const { deductFrozenBalance } = await import('../services/ledger');
+      const { withdrawals: withdrawalsTable } = await import('../database/privy-schema');
       const db = drizzle(c.env.D1_COBO_DATABASE!);
 
       // 生成 withdrawalId（与前端记录保持一致）
       const withdrawalId = `sol_direct_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-      
+      // amountInSmallestUnit is already calculated above (BigInt)
+      const amountMinUnits = amountInSmallestUnit.toString();
+
       await deductFrozenBalance({
-        userId: tradeAccountId,
+        userId: String(tradeAccountId),
         tokenId: `SOL_${token}`, // e.g. 'SOL_USDC', 'SOL_USDT'
-        amount: amount, // amount 已经是最小单位
+        amount: amountMinUnits,
         chainId: 'SOL',
         withdrawalId,
         txHash: result.hash,
         db,
       });
 
-      console.log('[Solana Transfer] ✅ Ledger event recorded:', withdrawalId);
+      // 插入 withdrawals 表，保证 fund-flow history join 能查到出金地址和状态
+      await db.insert(withdrawalsTable).values({
+        withdrawId: withdrawalId,
+        userId: String(tradeAccountId),
+        walletId: walletId!,
+        chainId: 'SOL',
+        tokenId: `SOL_${token}`,
+        fromAddress: walletAddress!,
+        toAddress,
+        amount: amountMinUnits,
+        txHash: result.hash,
+        status: 'completed',
+        tradeAccountId: String(tradeAccountId),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        completedAt: new Date(),
+      });
+
+      console.log('[Solana Transfer] ✅ Ledger + withdrawals recorded:', withdrawalId);
     } catch (ledgerError: any) {
       // 不阻断主流程，仅记录错误
-      console.error('[Solana Transfer] ❌ Failed to record ledger event:', ledgerError.message);
+      console.error('[Solana Transfer] ❌ Failed to record ledger/withdrawals:', ledgerError.message);
     }
 
     return c.json({

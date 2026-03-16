@@ -204,20 +204,29 @@ fundFlowRoutes.get('/history', async (c) => {
       }
       const balanceBefore = (r as any).balanceBefore ?? meta.balanceBefore ?? null;
       const balanceAfter  = (r as any).balanceAfter  ?? meta.balanceAfter  ?? null;
+      // Compute human-readable USDC display amount (assume 6 decimals for USDC/USDT)
+      let amountDisplay: string | null = null;
+      if (r.amount && r.tokenId) {
+        const decimals = (r.tokenId === 'SOL_USDC' || r.tokenId === 'SOL_USDT' || r.tokenId === 'ETH_USDC' || r.tokenId === 'ETH_USDT' || r.tokenId === 'TRON_USDT') ? 6 : null;
+        if (decimals !== null) {
+          amountDisplay = (Number(r.amount) / Math.pow(10, decimals)).toFixed(decimals);
+        }
+      }
       return {
         ...r,
         balanceBefore,
         balanceAfter,
+        amountDisplay,
         // 入金补充字段
         depositFromAddress:    dep?.fromAddress    ?? null,
         depositToAddress:      dep?.toAddress      ?? null,
         depositTransactionId:  dep?.transactionId  ?? null,
         depositStatus:         dep?.status         ?? null,
-        // 出金补充字段
+        // 出金补充字段 — fallback to metadata / txHash for backfill records without a withdrawals row
         withdrawalFromAddress:   wit?.fromAddress   ?? null,
-        withdrawalToAddress:     wit?.toAddress     ?? null,
-        withdrawalTransactionId: wit?.transactionId ?? null,
-        withdrawalStatus:        wit?.status        ?? null,
+        withdrawalToAddress:     wit?.toAddress     ?? (meta.toAddress as string | undefined) ?? null,
+        withdrawalTransactionId: wit?.transactionId ?? (r as any).txHash ?? null,
+        withdrawalStatus:        wit?.status        ?? (r.eventType === 'withdrawal_completed' ? 'completed' : null),
       };
     });
 

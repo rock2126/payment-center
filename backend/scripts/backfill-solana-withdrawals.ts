@@ -12,7 +12,7 @@
 import { drizzle } from 'drizzle-orm/d1';
 import { eq } from 'drizzle-orm';
 import { recordLedgerEvent } from '../src/services/ledger';
-import { ledgerEvents } from '../src/database/privy-schema';
+import { ledgerEvents, withdrawals } from '../src/database/privy-schema';
 
 interface SolanaWithdrawalRecord {
   userId: string;
