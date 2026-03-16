@@ -201,6 +201,18 @@ app.get('/api/admin/backfill-solana-withdrawal', async (c) => {
 	}
 });
 
+// 修复孤儿补录记录（已有 ledger event 但缺 withdrawals 行）
+app.get('/api/admin/repair-orphan-backfills', async (c) => {
+	try {
+		const { repairOrphanBackfills } = await import('../scripts/backfill-solana-withdrawals');
+		const result = await repairOrphanBackfills(c.env);
+		return c.json({ success: true, message: '孤儿补录记录修复完成', ...result });
+	} catch (error: any) {
+		console.error('[RepairBackfill API] Error:', error);
+		return c.json({ success: false, error: '修复失败', message: error.message }, 500);
+	}
+});
+
 // 🔥 修复时间戳：使用交易真实时间更新补录记录
 app.get('/api/admin/fix-backfill-timestamp', async (c) => {
 	try {

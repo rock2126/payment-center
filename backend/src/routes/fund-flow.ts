@@ -204,6 +204,10 @@ fundFlowRoutes.get('/history', async (c) => {
       }
       const balanceBefore = (r as any).balanceBefore ?? meta.balanceBefore ?? null;
       const balanceAfter  = (r as any).balanceAfter  ?? meta.balanceAfter  ?? null;
+      // Normalize chain to lowercase full name, token to strip chain prefix
+      const CHAIN_DISPLAY: Record<string, string> = { SOL: 'solana', ETH: 'ethereum', TRON: 'tron' };
+      const chain = r.chain ? (CHAIN_DISPLAY[r.chain.toUpperCase()] ?? r.chain.toLowerCase()) : r.chain;
+      const token = r.token ? r.token.replace(/^[A-Z]+_/, '') : r.token;
       // Compute human-readable display amount (assume 6 decimals for USDC/USDT)
       let amountDisplay: string | null = null;
       if (r.amount && r.token) {
@@ -214,6 +218,8 @@ fundFlowRoutes.get('/history', async (c) => {
       }
       return {
         ...r,
+        chain,
+        token,
         balanceBefore,
         balanceAfter,
         amountDisplay,
