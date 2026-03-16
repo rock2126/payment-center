@@ -31,3 +31,5 @@ logs/
 *.temp
 
 kora*
+Server-Access.md
+mullet-solana.pem

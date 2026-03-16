@@ -1,0 +1,27 @@
+version: '3.8'
+services:
+
+  ####################################################################################################
+  ###=================================  以下为交易Solana服务模块  =======================================###
+  ####################################################################################################
+
+  trade-solana:
+    build: trade-solana
+    hostname: "trade-solana"
+    container_name: "trade-solana"
+    environment:
+      - TZ=Asia/Shanghai
+    command:
+      --spring.cloud.nacos.config.server-addr=${NACOS_ADDR}
+      --spring.cloud.nacos.discovery.server-addr=${NACOS_ADDR}
+      --spring.cloud.nacos.discovery.namespace=${NACOS_NAMESPACE}
+      --spring.cloud.nacos.config.namespace=${NACOS_NAMESPACE}
+      --spring.profiles.active=${SPRING_PROFILES_ACTIVE}
+    volumes:
+      - /etc/localtime:/etc/localtime
+      - ./trade-solana:/data
+      - ./trade-solana/logs:/logs
+      - ./trade-solana/files:/files
+    privileged: true
+    restart: always
+    network_mode: "host"
