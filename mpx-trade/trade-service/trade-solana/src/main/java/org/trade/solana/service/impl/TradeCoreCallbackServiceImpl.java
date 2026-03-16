@@ -1,0 +1,93 @@
+package org.trade.solana.service.impl;
+
+import lombok.extern.slf4j.Slf4j;
+import org.springblade.core.tool.api.R;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.trade.solana.feign.ITradeCoreClient;
+import org.trade.solana.service.ITradeCoreCallbackService;
+import org.trade.solana.vo.callback.RecordStatusReturnDTO;
+import org.trade.solana.vo.callback.WalletRechargeDTO;
+
+import java.math.BigDecimal;
+
+/**
+ * 交易系统回调服务实现
+ */
+@Slf4j
+@Service
+public class TradeCoreCallbackServiceImpl implements ITradeCoreCallbackService {
+
+    @Autowired
+    private ITradeCoreClient tradeCoreClient;
+
+    @Override
+    public boolean callbackRecordStatusSuccess(Long solanaSyncId, String signature, BigDecimal fee, Long slot) {
+        try {
+            log.info("回调交易系统 - 上链成功: solanaSyncId={}, signature={}, fee={}, slot={}", 
+                solanaSyncId, signature, fee, slot);
+            
+            RecordStatusReturnDTO dto = RecordStatusReturnDTO.success(solanaSyncId, signature, fee, slot);
+            R result = tradeCoreClient.recordStatusReturn(dto);
+            
+            if (result != null && result.isSuccess()) {
+                log.info("回调交易系统成功: solanaSyncId={}", solanaSyncId);
+                return true;
+            } else {
+                String msg = result != null ? result.getMsg() : "未知错误";
+                log.error("回调交易系统失败: solanaSyncId={}, msg={}", solanaSyncId, msg);
+                return false;
+            }
+        } catch (Exception e) {
+            log.error("回调交易系统异常: solanaSyncId={}", solanaSyncId, e);
+            return false;
+        }
+    }
+
+    @Override
+    public boolean callbackRecordStatusFailed(Long solanaSyncId, String signature, String error) {
+        try {
+            log.info("回调交易系统 - 上链失败: solanaSyncId={}, signature={}, error={}", 
+                solanaSyncId, signature, error);
+            
+            RecordStatusReturnDTO dto = RecordStatusReturnDTO.fail(solanaSyncId, signature, error);
+            R result = tradeCoreClient.recordStatusReturn(dto);
+            
+            if (result != null && result.isSuccess()) {
+                log.info("回调交易系统成功（失败状态）: solanaSyncId={}", solanaSyncId);
+                return true;
+            } else {
+                String msg = result != null ? result.getMsg() : "未知错误";
+                log.error("回调交易系统失败（失败状态）: solanaSyncId={}, msg={}", solanaSyncId, msg);
+                return false;
+            }
+        } catch (Exception e) {
+            log.error("回调交易系统异常（失败状态）: solanaSyncId={}", solanaSyncId, e);
+            return false;
+        }
+    }
+
+    @Override
+    public boolean callbackWalletRecharge(Long tradeAccountId, String address, BigDecimal amount,
+                                          String signature, BigDecimal fee, Long slot) {
+        try {
+            log.info("回调交易系统 - 钱包充值: tradeAccountId={}, address={}, amount={}, signature={}", 
+                tradeAccountId, address, amount, signature);
+            
+            WalletRechargeDTO dto = WalletRechargeDTO.of(tradeAccountId, address, amount, signature, fee, slot);
+            R result = tradeCoreClient.walletRecharge(dto);
+            
+            if (result != null && result.isSuccess()) {
+                log.info("回调交易系统成功 - 钱包充值: tradeAccountId={}", tradeAccountId);
+                return true;
+            } else {
+                String msg = result != null ? result.getMsg() : "未知错误";
+                log.error("回调交易系统失败 - 钱包充值: tradeAccountId={}, msg={}", tradeAccountId, msg);
+                return false;
+            }
+        } catch (Exception e) {
+            log.error("回调交易系统异常 - 钱包充值: tradeAccountId={}", tradeAccountId, e);
+            return false;
+        }
+    }
+}

@@ -109,6 +109,7 @@
 ```
 
 **说明**：
+
 - `INIT_CREATE` → `SOLANA_WAIT`：由 `processPendingRecords()` 定时任务（每10秒）处理
 - `SOLANA_FAIL` → `INIT_CREATE`：由 `resetFailedRecords()` 定时任务（每10分钟）自动重置，重新进入上链队列
 

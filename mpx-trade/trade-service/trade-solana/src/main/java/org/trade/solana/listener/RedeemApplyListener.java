@@ -41,8 +41,9 @@ public class RedeemApplyListener {
 
 	/**
 	 * MXLP定时监听赎回申请
+	 * 🔥 已废弃：这是老的 Devnet MXLP 赎回逻辑，现在不再使用
 	 */
-	@Scheduled(cron = "0/20 * * * * ?")	// 从0秒开始，每隔30秒运行一次
+	// @Scheduled(cron = "0/20 * * * * ?")	// 从0秒开始，每隔30秒运行一次
 	public void redeemApply(){
 		try {
 			// 使用配置的 Devnet RPC
@@ -111,7 +112,8 @@ public class RedeemApplyListener {
 				}
 			}
 		} catch (RpcException e) {
-			throw new RuntimeException(e);
+			// RPC 临时错误（如限流、网络问题），记录日志但不抛出异常，等待下次重试
+			log.warn("RedeemApply RPC 请求失败，等待下次重试: {}", e.getMessage());
 		}
 	}
 

@@ -1,0 +1,69 @@
+package org.trade.solana.vo.callback;
+
+import com.fasterxml.jackson.databind.annotation.JsonSerialize;
+import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import lombok.Data;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import java.io.Serializable;
+import java.math.BigDecimal;
+
+/**
+ * 钱包充值通知 DTO
+ * 用于 mpx-trade 检测到充值后回调交易系统
+ */
+@Data
+public class WalletRechargeDTO implements Serializable {
+    private static final long serialVersionUID = 1L;
+
+    /**
+     * 充值交易账户ID
+     */
+    @NotNull(message = "tradeAccountId 不能为空")
+    @JsonSerialize(using = ToStringSerializer.class)
+    private Long tradeAccountId;
+
+    /**
+     * 充值钱包地址
+     */
+    @NotBlank(message = "address 不能为空")
+    private String address;
+
+    /**
+     * 充值金额
+     */
+    @NotNull(message = "amount 不能为空")
+    private BigDecimal amount;
+
+    /**
+     * Gas 费（可选）
+     */
+    private BigDecimal fee;
+
+    /**
+     * 区块高度（可选）
+     */
+    private Long slot;
+
+    /**
+     * Solana 交易签名
+     */
+    @NotBlank(message = "signature 不能为空")
+    private String signature;
+
+    /**
+     * 创建充值通知 DTO
+     */
+    public static WalletRechargeDTO of(Long tradeAccountId, String address, BigDecimal amount, 
+                                       String signature, BigDecimal fee, Long slot) {
+        WalletRechargeDTO dto = new WalletRechargeDTO();
+        dto.setTradeAccountId(tradeAccountId);
+        dto.setAddress(address);
+        dto.setAmount(amount);
+        dto.setSignature(signature);
+        dto.setFee(fee);
+        dto.setSlot(slot);
+        return dto;
+    }
+}

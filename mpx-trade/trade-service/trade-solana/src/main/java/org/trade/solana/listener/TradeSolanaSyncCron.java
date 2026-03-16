@@ -1,0 +1,446 @@
+package org.trade.solana.listener;
+
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONArray;
+import com.alibaba.fastjson.JSONObject;
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import lombok.extern.slf4j.Slf4j;
+import org.p2p.solanaj.rpc.RpcClient;
+import org.p2p.solanaj.rpc.RpcException;
+import org.p2p.solanaj.rpc.types.ConfirmedTransaction;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+import org.trade.solana.entity.TradeSolanaSyncEntity;
+import org.trade.solana.enums.TradeSyncStatus;
+import org.trade.solana.enums.TradeSyncType;
+import org.trade.solana.service.ICfWorkersApiService;
+import org.trade.solana.service.ITradeCoreCallbackService;
+import org.trade.solana.service.ITradeSolanaSyncService;
+import org.trade.solana.utils.SolanajConnectUtil;
+import org.trade.solana.vo.privy.SolanaMemoRequest;
+import org.trade.solana.vo.privy.SolanaMemoResponse;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * trade_solana_sync 表上链定时任务
+ * 
+ * 职责：
+ * 1. 扫描 status=10（初始化创建）的记录，执行上链
+ * 2. 扫描 status=20（等待确认）的记录，确认链上状态
+ * 3. 上链成功/失败后回调交易系统
+ */
+@Slf4j
+@Component
+public class TradeSolanaSyncCron {
+
+    @Autowired
+    private ITradeSolanaSyncService tradeSolanaSyncService;
+
+    @Autowired
+    private ICfWorkersApiService cfWorkersApiService;
+
+    @Autowired
+    private ITradeCoreCallbackService tradeCoreCallbackService;
+
+    /** Solana memo 最大字节数限制 */
+    private static final int SOLANA_MEMO_MAX_BYTES = 566;
+
+    /**
+     * 待上链记录处理（每 10 秒执行一次）
+     * 
+     * 扫描 trade_solana_sync 表中 status=10 的记录，
+     * 调用 backend API 发送 Memo 上链
+     */
+    @Scheduled(cron = "0/10 * * * * ?")
+    public void processPendingRecords() {
+        try {
+            // 1. 查询待上链的记录
+            List<TradeSolanaSyncEntity> pendingList = tradeSolanaSyncService.getPendingRecords(100);
+            if (pendingList.isEmpty()) {
+                return;
+            }
+
+            Set<Long> processedAccounts = new HashSet<>();  // 本批次已处理的账户
+            Set<Long> blockedAccounts = new HashSet<>();    // 被阻塞的账户
+            int processSize = pendingList.size();
+            int successSize = 0, skipSize = 0, failSize = 0;
+
+            for (TradeSolanaSyncEntity syncEntity : pendingList) {
+                Long accountId = syncEntity.getTradeAccountId();
+
+                // 跳过已被阻塞的账户
+                if (blockedAccounts.contains(accountId)) {
+                    skipSize++;
+                    continue;
+                }
+
+                // 同一账户在本批次只处理一条（串行保证）
+                if (processedAccounts.contains(accountId)) {
+                    skipSize++;
+                    continue;
+                }
+
+                // 检查是否有未完成的先序记录
+                if (tradeSolanaSyncService.hasPendingPriorRecords(accountId, syncEntity.getId())) {
+                    skipSize++;
+                    blockedAccounts.add(accountId);
+                    continue;
+                }
+
+                // 执行上链
+                try {
+                    boolean result = syncToSolana(syncEntity);
+                    if (result) {
+                        successSize++;
+                        processedAccounts.add(accountId);
+                    } else {
+                        failSize++;
+                        blockedAccounts.add(accountId);
+                    }
+                } catch (Exception e) {
+                    failSize++;
+                    blockedAccounts.add(accountId);
+                    log.error("上链处理失败: id={}", syncEntity.getId(), e);
+                }
+            }
+
+            if (processSize > 0) {
+                log.info("trade_solana_sync 待上链处理: 总数={}, 成功={}, 跳过={}, 失败={}",
+                    processSize, successSize, skipSize, failSize);
+            }
+        } catch (Exception e) {
+            log.error("待上链记录处理异常: ", e);
+        }
+    }
+
+    /**
+     * 执行上链
+     * 调用 backend API 发送 Memo 交易
+     */
+    private boolean syncToSolana(TradeSolanaSyncEntity entity) {
+        String signature = null;
+        try {
+            // 1. 构建 Memo 请求
+            String memo = entity.getMemoParam();
+            String compressedMemo = compressMemoIfNeeded(memo);
+            
+            SolanaMemoRequest request = new SolanaMemoRequest();
+            request.setTradeAccountId(entity.getTradeAccountId());
+            request.setMemo(compressedMemo);
+            request.setType(entity.getType() != null ? entity.getType().name() : null);
+            request.setCorrelation(entity.getCorrelation());
+
+            // 2. 调用 backend API
+            SolanaMemoResponse response = cfWorkersApiService.sendMemoTransaction(request);
+
+            // 3. 处理响应
+            if (response != null && response.getSuccess()) {
+                signature = response.getSignature();
+                // 更新状态为等待确认
+                tradeSolanaSyncService.updateStatus(entity.getId(), signature, TradeSyncStatus.SOLANA_WAIT);
+                log.info("上链请求发送成功: id={}, tradeAccountId={}, signature={}", 
+                    entity.getId(), entity.getTradeAccountId(), signature);
+                return true;
+            } else {
+                String error = response != null ? response.getError() : "未知错误";
+                log.error("上链请求发送失败: id={}, error={}", entity.getId(), error);
+                // 保持原状态，等待重试
+                return false;
+            }
+        } catch (Exception e) {
+            log.error("上链异常: id={}", entity.getId(), e);
+            return false;
+        }
+    }
+
+    /**
+     * 链上交易确认（每 5 秒执行一次）
+     * 
+     * 扫描 status=20（等待确认）的记录，
+     * 查询 Solana 链确认交易状态，
+     * 成功后回调交易系统
+     */
+    @Scheduled(cron = "0/5 * * * * ?")
+    public void confirmedTransaction() {
+        try {
+            List<Long> confirmedIds = new ArrayList<>();
+            
+            // 1. 查询等待确认的记录
+            List<TradeSolanaSyncEntity> waitingList = tradeSolanaSyncService.getWaitingConfirmRecords();
+            if (waitingList.isEmpty()) {
+                return;
+            }
+
+            // 2. 获取 RPC 客户端
+            RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
+
+            // 3. 遍历确认交易
+            for (TradeSolanaSyncEntity entity : waitingList) {
+                try {
+                    String signature = entity.getSignature();
+                    if (signature == null || signature.isEmpty()) {
+                        continue;
+                    }
+
+                    // 查询链上交易
+                    ConfirmedTransaction transaction = rpcClient.getApi().getTransaction(signature);
+                    if (transaction == null || transaction.getMeta() == null) {
+                        // 交易还未确认，继续等待
+                        continue;
+                    }
+
+                    BigDecimal fee = new BigDecimal(transaction.getMeta().getFee());
+                    Long slot = transaction.getSlot();
+
+                    if (transaction.getMeta().getErr() == null) {
+                        // ✅ 交易成功
+                        tradeSolanaSyncService.updateSuccess(entity.getId(), signature, fee, slot);
+                        confirmedIds.add(entity.getId());
+                        
+                        // 🔥 回调交易系统
+                        tradeCoreCallbackService.callbackRecordStatusSuccess(
+                            entity.getId(), signature, fee, slot);
+                        
+                        // 📝 更新关联业务表的 signature（暂时禁用，由 trade-core 处理）
+                        // updateSignature(entity.getCorrelation(), signature);
+                        
+                        log.info("链上交易确认成功: id={}, signature={}", entity.getId(), signature);
+                    } else {
+                        // ❌ 交易失败
+                        String errorMsg = transaction.getMeta().getErr().toString();
+                        boolean isWithdraw = TradeSyncType.WITHDRAW.equals(entity.getType());
+                        tradeSolanaSyncService.updateFailed(entity.getId(), errorMsg, isWithdraw);
+                        
+                        // 🔥 如果是出金失败，回调交易系统退款
+                        if (isWithdraw) {
+                            tradeCoreCallbackService.callbackRecordStatusFailed(
+                                entity.getId(), signature, errorMsg);
+                        }
+                        
+                        log.error("链上交易确认失败: id={}, error={}", entity.getId(), errorMsg);
+                    }
+                } catch (RpcException e) {
+                    log.error("确认交易 RPC 异常: id={}", entity.getId(), e);
+                }
+            }
+
+            if (!confirmedIds.isEmpty()) {
+                log.info("链上交易确认完成: 数量={}, IDs={}", confirmedIds.size(), JSON.toJSONString(confirmedIds));
+            }
+        } catch (Exception e) {
+            log.error("链上交易确认异常: ", e);
+        }
+    }
+
+    /**
+     * 压缩 memo（如果超过 Solana 限制）
+     */
+    private String compressMemoIfNeeded(String originalMemo) {
+        if (originalMemo == null || originalMemo.isEmpty()) {
+            return originalMemo;
+        }
+
+        int originalBytes = originalMemo.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        if (originalBytes <= SOLANA_MEMO_MAX_BYTES) {
+            return originalMemo;
+        }
+
+        log.info("Memo 超过限制: {} 字节，开始压缩...", originalBytes);
+
+        try {
+            com.alibaba.fastjson.JSONObject json = com.alibaba.fastjson.JSONObject.parseObject(originalMemo);
+
+            // 移除大字段
+            String[] fieldsToRemove = {"trade_record", "inventory_fee", "transaction_fee", 
+                "base_margin", "margin_type", "order_mode", "order_margin"};
+            for (String field : fieldsToRemove) {
+                if (json.containsKey(field)) {
+                    json.remove(field);
+                }
+                String compressed = json.toJSONString();
+                int compressedBytes = compressed.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+                if (compressedBytes <= SOLANA_MEMO_MAX_BYTES) {
+                    log.info("Memo 压缩成功: {} 字节", compressedBytes);
+                    return compressed;
+                }
+            }
+
+            // 最后手段：截断
+            String compressed = json.toJSONString();
+            if (compressed.length() > 500) {
+                compressed = compressed.substring(0, 500);
+            }
+            return compressed;
+        } catch (Exception e) {
+            log.error("压缩 memo 失败: ", e);
+            return originalMemo.substring(0, Math.min(originalMemo.length(), 500));
+        }
+    }
+
+    /**
+     * 异常重试定时任务（每 20 秒执行一次）
+     * 处理 ABNORMAL_RETRY 状态的记录（如果有的话）
+     * 注意：新表状态枚举没有 ABNORMAL_RETRY，此方法处理失败后需要重试的记录
+     */
+    @Scheduled(cron = "0/20 * * * * ?")
+    public void syncSolanaAbnormalRetry() {
+        try {
+            // 查询失败状态但需要重试的记录（有 error 且 status 不是成功/退款）
+            QueryWrapper<TradeSolanaSyncEntity> queryWrapper = new QueryWrapper<>();
+            queryWrapper.isNotNull("error");
+            queryWrapper.ne("error", "");
+            queryWrapper.ne("status", TradeSyncStatus.SOLANA_SUCCESS.getCode());
+            queryWrapper.ne("status", TradeSyncStatus.WITHDRAW_FAIL_REFUND.getCode());
+            // 只重试更新时间超过 1 分钟的记录
+            queryWrapper.apply("update_time < DATE_SUB(NOW(), INTERVAL 1 MINUTE)");
+            queryWrapper.orderByAsc("id");
+            queryWrapper.last("LIMIT 50");
+            
+            List<TradeSolanaSyncEntity> retryList = tradeSolanaSyncService.list(queryWrapper);
+            if (retryList.isEmpty()) {
+                return;
+            }
+
+            Set<Long> abnormalSet = new HashSet<>();
+            int retrySize = retryList.size();
+            int successSize = 0, failSize = 0;
+
+            for (TradeSolanaSyncEntity syncEntity : retryList) {
+                Long accountId = syncEntity.getTradeAccountId();
+                if (abnormalSet.contains(accountId)) {
+                    failSize++;
+                    continue;
+                }
+
+                try {
+                    // 重置状态为初始化，清空错误信息，重新上链
+                    TradeSolanaSyncEntity updateEntity = new TradeSolanaSyncEntity();
+                    updateEntity.setId(syncEntity.getId());
+                    updateEntity.setStatus(TradeSyncStatus.INIT_CREATE);
+                    updateEntity.setSignature(null);
+                    updateEntity.setError(null);
+                    boolean updated = tradeSolanaSyncService.updateById(updateEntity);
+                    if (updated) {
+                        successSize++;
+                        log.info("异常重试记录已重置: id={}, tradeAccountId={}", 
+                            syncEntity.getId(), accountId);
+                    } else {
+                        failSize++;
+                        abnormalSet.add(accountId);
+                    }
+                } catch (Exception e) {
+                    failSize++;
+                    abnormalSet.add(accountId);
+                    log.error("异常重试失败: id={}", syncEntity.getId(), e);
+                }
+            }
+
+            if (retrySize > 0) {
+                log.info("异常重试处理: 总数={}, 成功={}, 失败={}", retrySize, successSize, failSize);
+            }
+        } catch (Exception e) {
+            log.error("异常重试任务异常: ", e);
+        }
+    }
+
+    /**
+     * 失败记录自动重置定时任务（每 10 分钟执行一次）
+     * 将失败状态的记录在一定时间后重置为 INIT_CREATE，重新进入待上链队列
+     */
+    @Scheduled(cron = "0 */10 * * * ?")
+    public void resetFailedRecords() {
+        try {
+            // 查询等待确认超时的记录（status=20 且超过 30 分钟）
+            QueryWrapper<TradeSolanaSyncEntity> queryWrapper = new QueryWrapper<>();
+            queryWrapper.eq("status", TradeSyncStatus.SOLANA_WAIT.getCode());
+            queryWrapper.apply("create_time < DATE_SUB(NOW(), INTERVAL 30 MINUTE)");
+            queryWrapper.orderByAsc("id");
+            List<TradeSolanaSyncEntity> failedList = tradeSolanaSyncService.list(queryWrapper);
+
+            int resetCount = 0;
+            for (TradeSolanaSyncEntity syncEntity : failedList) {
+                try {
+                    // 重置为初始状态，重新进入待上链队列
+                    TradeSolanaSyncEntity updateEntity = new TradeSolanaSyncEntity();
+                    updateEntity.setId(syncEntity.getId());
+                    updateEntity.setStatus(TradeSyncStatus.INIT_CREATE);
+                    updateEntity.setSignature(null);
+                    updateEntity.setError("超时重置");
+                    boolean updated = tradeSolanaSyncService.updateById(updateEntity);
+                    if (updated) {
+                        resetCount++;
+                        log.warn("自动重置超时记录: id={}, tradeAccountId={}", 
+                            syncEntity.getId(), syncEntity.getTradeAccountId());
+                    }
+                } catch (Exception e) {
+                    log.error("重置失败记录异常: id={}", syncEntity.getId(), e);
+                }
+            }
+
+            if (resetCount > 0) {
+                log.info("本次重置超时记录数量: {}", resetCount);
+            }
+        } catch (Exception e) {
+            log.error("重置失败记录任务异常: ", e);
+        }
+    }
+
+    /**
+     * 更新关联业务表的 signature
+     * 根据 correlation 字段解析关联的业务ID，更新对应表的 signature
+     * 
+     * @param correlation 关联信息 JSON
+     * @param signature   交易签名
+     */
+    private void updateSignature(String correlation, String signature) {
+        if (correlation == null || correlation.isEmpty() || !JSON.isValidObject(correlation)) {
+            return;
+        }
+
+        try {
+            JSONObject correlationJson = JSONObject.parseObject(correlation);
+
+            // 更新成交记录表 signature
+            if (correlationJson.containsKey("tradeRecords")) {
+                JSONArray tradeRecords = correlationJson.getJSONArray("tradeRecords");
+                for (int i = 0; i < tradeRecords.size(); i++) {
+                    Long tradeRecordId = tradeRecords.getLong(i);
+                    tradeSolanaSyncService.updateTradeRecordSignatureById(tradeRecordId, signature);
+                }
+            }
+
+            // 更新持仓单表 signature（如果有 bagOrderId）
+            if (correlationJson.containsKey("bagOrderId")) {
+                Long bagOrderId = correlationJson.getLong("bagOrderId");
+                tradeSolanaSyncService.updateBagOrderSignatureById(bagOrderId, signature);
+            }
+
+            // 更新资金变更记录表 signature
+            if (correlationJson.containsKey("moneyRecords")) {
+                JSONArray moneyRecords = correlationJson.getJSONArray("moneyRecords");
+                for (int i = 0; i < moneyRecords.size(); i++) {
+                    Long moneyRecordId = moneyRecords.getLong(i);
+                    tradeSolanaSyncService.updateMoneyRecordSignatureById(moneyRecordId, signature);
+                }
+            }
+
+            // 更新份额变更记录表 signature
+            if (correlationJson.containsKey("followSharesRecords")) {
+                JSONArray followSharesRecords = correlationJson.getJSONArray("followSharesRecords");
+                for (int i = 0; i < followSharesRecords.size(); i++) {
+                    Long followSharesRecordId = followSharesRecords.getLong(i);
+                    tradeSolanaSyncService.updateSharesRecordSignatureById(followSharesRecordId, signature);
+                }
+            }
+
+        } catch (Exception e) {
+            log.error("更新关联业务表 signature 失败: correlation={}, signature={}", correlation, signature, e);
+        }
+    }
+}

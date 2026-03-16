@@ -10,4 +10,9 @@ public interface AppNameConstant {
 	 */
 	String TRADE_SOLANA = "trade-solana";
 
+	/**
+	 * 交易核心模块（上游交易系统）
+	 */
+	String TRADE_CORE = "trade-core";
+
 }

@@ -1,0 +1,58 @@
+package org.trade.solana.enums;
+
+import com.baomidou.mybatisplus.annotation.EnumValue;
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+
+/**
+ * trade_solana_sync 表的业务类型枚举
+ * 
+ * 对应文档定义：
+ * - 10: 成交记录
+ * - 20: 修改保证金
+ * - 30: 账户资金划转
+ * - 40: 出金
+ */
+@Getter
+@AllArgsConstructor
+public enum TradeSyncType {
+    
+    /** 成交记录 */
+    TRADE_RECORD("10", "成交记录"),
+    
+    /** 修改保证金 */
+    MODIFY_MARGIN("20", "修改保证金"),
+    
+    /** 账户资金划转 */
+    ACCOUNT_TRANSFER("30", "账户资金划转"),
+    
+    /** 出金 */
+    WITHDRAW("40", "出金");
+
+    /** 编码 */
+    @EnumValue
+    private final String code;
+
+    /** 名称 */
+    private final String name;
+
+    /**
+     * 根据 code 获取枚举
+     */
+    public static TradeSyncType getByCode(String code) {
+        for (TradeSyncType type : TradeSyncType.values()) {
+            if (type.getCode().equals(code)) {
+                return type;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 根据 code 获取名称
+     */
+    public static String getNameByCode(String code) {
+        TradeSyncType type = getByCode(code);
+        return type != null ? type.getName() : null;
+    }
+}

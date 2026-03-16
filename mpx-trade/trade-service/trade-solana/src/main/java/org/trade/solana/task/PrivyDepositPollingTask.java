@@ -9,6 +9,7 @@ import org.trade.solana.enums.PrivyTransactionStatus;
 import org.trade.solana.enums.PrivyTransactionType;
 import org.trade.solana.service.ICfWorkersApiService;
 import org.trade.solana.service.IPrivyTransactionService;
+import org.trade.solana.service.ITradeCoreCallbackService;
 import org.trade.solana.vo.privy.PrivyDepositsResponse;
 import org.trade.solana.vo.privy.PrivyTransactionStatusResponse;
 
@@ -30,6 +31,9 @@ public class PrivyDepositPollingTask {
 
     @Autowired
     private ICfWorkersApiService cfWorkersApiService;
+
+    @Autowired
+    private ITradeCoreCallbackService tradeCoreCallbackService;
 
     /**
      * 轮询充值（每 30 秒执行一次）
@@ -140,6 +144,28 @@ public class PrivyDepositPollingTask {
                 // 发送充值成功通知（包含 tradeAccountId）
                 String tradeAccountId = deposit.getTradeAccountId();
                 privyTransactionService.notifyDepositSuccess(entity, tradeAccountId);
+                
+                // 🔥 回调交易系统 - 钱包充值通知
+                try {
+                    if (tradeAccountId != null && !tradeAccountId.isEmpty()) {
+                        Long accountId = Long.parseLong(tradeAccountId);
+                        // 将最小单位金额转换回人类可读格式（除以 10^decimals）
+                        BigDecimal humanReadableAmount = deposit.getAmount();
+                        tradeCoreCallbackService.callbackWalletRecharge(
+                            accountId,
+                            deposit.getAddress(),
+                            humanReadableAmount,
+                            deposit.getTxHash(),
+                            deposit.getFee(),
+                            deposit.getSlot()
+                        );
+                    }
+                } catch (Exception callbackEx) {
+                    log.error("回调交易系统充值通知失败: tradeAccountId={}, error={}", 
+                        tradeAccountId, callbackEx.getMessage());
+                    // 回调失败不影响主流程
+                }
+                
                 log.info("充值处理成功: depositId={}, amount={} (smallest unit), tradeAccountId={}", 
                     uniqueId, amountInSmallestUnit, tradeAccountId);
                 return true;  // 🔥 成功处理，返回 true
