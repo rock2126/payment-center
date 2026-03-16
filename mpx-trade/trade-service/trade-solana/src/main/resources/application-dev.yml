@@ -1,9 +1,9 @@
 #数据源配置
 spring:
   datasource:
-    url: ${blade.datasource.dev.url}
-    username: ${blade.datasource.dev.username}
-    password: ${blade.datasource.dev.password}
+    url: jdbc:mysql://172.31.34.192:3307/mullet?useUnicode=true&characterEncoding=UTF-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: solana001
+    password: 8YpzeqfsHZbIdVy1
 
   # RabbitMQ 配置
   rabbitmq:

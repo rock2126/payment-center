@@ -14,3 +14,5 @@ blade:
       - /recharge/swap
       # 创建钱包接口（Feign内部调用）
       - /solanajFeign/**
+      # trade-core 回调接口（Feign内部调用）
+      - /feign/client/solana/**
