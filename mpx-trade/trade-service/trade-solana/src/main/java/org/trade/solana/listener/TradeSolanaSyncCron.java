@@ -24,8 +24,11 @@ import org.trade.solana.vo.privy.SolanaMemoResponse;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * trade_solana_sync 表上链定时任务
@@ -51,6 +54,12 @@ public class TradeSolanaSyncCron {
     /** Solana memo 最大字节数限制 */
     private static final int SOLANA_MEMO_MAX_BYTES = 566;
 
+    /** 上链发送冷却时间（毫秒）：60秒内同一条记录不重复发送，防止无法更新状态时重复上链 */
+    private static final long COOLDOWN_MILLIS = 60_000L;
+
+    /** 已发送记录的冷却表：recordId -> 最后发送时间戳 */
+    private final Map<Long, Long> sentCooldown = new ConcurrentHashMap<>();
+
     /**
      * 待上链记录处理（每 10 秒执行一次）
      * 
@@ -71,8 +80,19 @@ public class TradeSolanaSyncCron {
             int processSize = pendingList.size();
             int successSize = 0, skipSize = 0, failSize = 0;
 
+            // 清理过期冷却条目，防止内存泄漏
+            long now = System.currentTimeMillis();
+            sentCooldown.entrySet().removeIf(e -> now - e.getValue() > COOLDOWN_MILLIS);
+
             for (TradeSolanaSyncEntity syncEntity : pendingList) {
                 Long accountId = syncEntity.getTradeAccountId();
+
+                // 冷却期内跳过（状态无法更新时防止重复上链）
+                Long lastSent = sentCooldown.get(syncEntity.getId());
+                if (lastSent != null && System.currentTimeMillis() - lastSent < COOLDOWN_MILLIS) {
+                    skipSize++;
+                    continue;
+                }
 
                 // 跳过已被阻塞的账户
                 if (blockedAccounts.contains(accountId)) {
@@ -142,8 +162,9 @@ public class TradeSolanaSyncCron {
             // 3. 处理响应
             if (response != null && response.getSuccess()) {
                 signature = response.getSignature();
-                // 更新状态为等待确认
-                tradeSolanaSyncService.updateStatus(entity.getId(), signature, TradeSyncStatus.SOLANA_WAIT);
+                // 状态更新由业务侧（trade-core）处理，此处不更新，改用冷却防重发
+                // tradeSolanaSyncService.updateStatus(entity.getId(), signature, TradeSyncStatus.SOLANA_WAIT);
+                sentCooldown.put(entity.getId(), System.currentTimeMillis());
                 log.info("上链请求发送成功: id={}, tradeAccountId={}, signature={}", 
                     entity.getId(), entity.getTradeAccountId(), signature);
                 return true;
