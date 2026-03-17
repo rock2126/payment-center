@@ -16,6 +16,6 @@ public interface PrivyTransactionMapper extends BaseMapper<PrivyTransactionEntit
     /**
      * 查询所有不重复的目标地址（用于充值轮询）
      */
-    @Select("SELECT DISTINCT to_address FROM trade_privy_transaction WHERE to_address IS NOT NULL AND to_address != ''")
+    @Select("SELECT DISTINCT to_address FROM privy_transaction WHERE to_address IS NOT NULL AND to_address != ''")
     List<String> selectDistinctToAddresses();
 }

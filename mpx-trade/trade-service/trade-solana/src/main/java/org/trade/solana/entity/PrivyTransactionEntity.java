@@ -17,7 +17,7 @@ import java.math.BigDecimal;
  * Privy 交易记录实体类
  */
 @Data
-@TableName("trade_privy_transaction")
+@TableName("privy_transaction")
 public class PrivyTransactionEntity implements Serializable {
 
     private static final long serialVersionUID = 1L;
