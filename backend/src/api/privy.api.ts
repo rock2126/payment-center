@@ -288,6 +288,7 @@ export class CoboApiHandler {
           msg: "操作成功",
           data: {
             requestId: result.requestId,
+            privyTransactionId: result.coboTransactionId,
             coboTransactionId: result.coboTransactionId,
             message: "Withdrawal request submitted",
           },
@@ -369,6 +370,7 @@ export class CoboApiHandler {
           success: true,
           data: {
             requestId: result.requestId,
+            privyTransactionId: result.coboTransactionId,
             coboTransactionId: result.coboTransactionId,
             status: result.status,
             message: changeType === 3 ? "Consume transfer submitted" : "Refund transfer submitted",
