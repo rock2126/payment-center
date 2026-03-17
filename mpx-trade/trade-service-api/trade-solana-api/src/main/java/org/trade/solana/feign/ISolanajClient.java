@@ -12,6 +12,9 @@ import org.trade.solana.vo.InitTradeAddressVO;
 import org.trade.solana.vo.LpRedeemExecuteVO;
 import org.trade.solana.vo.funds.CreateWalletResultVO;
 import org.trade.solana.vo.funds.CreateWalletVO;
+import org.trade.solana.vo.funds.FundsChangeResultVO;
+import org.trade.solana.vo.funds.FundsTransferVO;
+import org.trade.solana.vo.funds.WithdrawVO;
 
 import java.math.BigDecimal;
 
@@ -75,5 +78,28 @@ public interface ISolanajClient {
 	 */
 	@PostMapping(API_PREFIX + "/createWallet")
 	R<CreateWalletResultVO> createWallet(@RequestHeader("Blade-Requested-With") String bladeRequestedWith, @RequestBody CreateWalletVO createWalletVO);
+
+	/**
+	 * 提现（changeType=2）
+	 * 将用户 Privy 钱包的资金转出到外部地址，同时记录上链信息
+	 *
+	 * @param bladeRequestedWith 请求头
+	 * @param withdrawVO 提现参数
+	 * @return 操作结果（含 privyTransactionId，等待链上确认后通过 recordStatusReturn 回调）
+	 */
+	@PostMapping(API_PREFIX + "/withdraw")
+	R<FundsChangeResultVO> withdraw(@RequestHeader("Blade-Requested-With") String bladeRequestedWith, @RequestBody WithdrawVO withdrawVO);
+
+	/**
+	 * 消费/退款（changeType=3/4）
+	 * changeType=3 消费：用户钱包 → 协议金库
+	 * changeType=4 退款：协议金库 → 用户钱包
+	 *
+	 * @param bladeRequestedWith 请求头
+	 * @param transferVO 转账参数
+	 * @return 操作结果（含 privyTransactionId，等待链上确认后通过 recordStatusReturn 回调）
+	 */
+	@PostMapping(API_PREFIX + "/transfer")
+	R<FundsChangeResultVO> transfer(@RequestHeader("Blade-Requested-With") String bladeRequestedWith, @RequestBody FundsTransferVO transferVO);
 
 }

@@ -29,10 +29,20 @@ import org.trade.solana.vo.AccountGroupSolanaVO;
 import org.trade.solana.vo.InitLbPoolVO;
 import org.trade.solana.vo.InitTradeAddressVO;
 import org.trade.solana.vo.LpRedeemExecuteVO;
+import org.trade.solana.config.CfWorkersApiConfig;
+import org.trade.solana.entity.PrivyTransactionEntity;
+import org.trade.solana.enums.PrivyTransactionStatus;
 import org.trade.solana.vo.privy.PrivyWalletCreateRequest;
 import org.trade.solana.vo.privy.PrivyWalletCreateResponse;
+import org.trade.solana.vo.privy.PrivyWithdrawRequest;
+import org.trade.solana.vo.privy.PrivyWithdrawResponse;
+import org.trade.solana.vo.privy.PrivyTransferRequest;
+import org.trade.solana.vo.privy.PrivyTransferResponse;
 import org.trade.solana.vo.funds.CreateWalletResultVO;
 import org.trade.solana.vo.funds.CreateWalletVO;
+import org.trade.solana.vo.funds.FundsChangeResultVO;
+import org.trade.solana.vo.funds.FundsTransferVO;
+import org.trade.solana.vo.funds.WithdrawVO;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -58,6 +68,8 @@ public class SolanajClientImpl implements ISolanajClient {
 	private ICfWorkersApiService cfWorkersApiService;
 	@Autowired
 	private org.trade.solana.service.IPrivyTransactionService privyTransactionService;
+	@Autowired
+	private CfWorkersApiConfig cfWorkersApiConfig;
 
 	/**
 	 * 初始化用户资金账户
@@ -195,6 +207,139 @@ public class SolanajClientImpl implements ISolanajClient {
 		} catch (Exception e) {
 			log.error("创建钱包异常: ", e);
 			return R.data(CreateWalletResultVO.fail("创建钱包异常: " + e.getMessage()));
+		}
+	}
+
+	/**
+	 * 提现（changeType=2）
+	 * 将用户 Privy 钱包资金转出到外部地址，同时写入上链记录
+	 */
+	@Override
+	@PreAuth("permitAll()")
+	@PostMapping(API_PREFIX + "/withdraw")
+	public R<FundsChangeResultVO> withdraw(@RequestHeader("Blade-Requested-With") String bladeRequestedWith,
+			@RequestBody WithdrawVO withdrawVO) {
+		try {
+			log.info("Feign提现: solanaSyncId={}, tradeAccountId={}, amount={}",
+					withdrawVO.getSolanaSyncId(), withdrawVO.getTradeAccountId(), withdrawVO.getAmount());
+
+			// 创建本地交易记录
+			PrivyTransactionEntity entity = privyTransactionService.createWithdrawTransaction(
+					withdrawVO.getSolanaSyncId(), withdrawVO.getTradeAccountId(),
+					withdrawVO.getWalletAddress(), withdrawVO.getToAddress(),
+					withdrawVO.getAmount(), withdrawVO.getBusinessId(), withdrawVO.getRemark());
+
+			// 调用 backend API 执行提现
+			PrivyWithdrawRequest request = new PrivyWithdrawRequest();
+			request.setTradeAccountId(withdrawVO.getTradeAccountId());
+			request.setFromAddress(withdrawVO.getWalletAddress());
+			request.setToAddress(withdrawVO.getToAddress());
+			request.setAmount(withdrawVO.getAmount());
+			request.setRequestId(entity.getRequestId());
+			request.setMemo(withdrawVO.getRemark());
+
+			PrivyWithdrawResponse response = cfWorkersApiService.withdraw(request);
+
+			if (response != null && response.getSuccess()) {
+				String privyTxId = response.getPrivyTransactionId();
+				entity.setPrivyTransactionId(privyTxId);
+				entity.setStatus(PrivyTransactionStatus.SUBMITTED);
+				privyTransactionService.updateById(entity);
+				log.info("提现提交成功: solanaSyncId={}, privyTxId={}",
+						withdrawVO.getSolanaSyncId(), privyTxId);
+				return R.data(FundsChangeResultVO.success(privyTxId));
+			} else {
+				String errorMsg = response != null ? response.getError() : "Unknown error";
+				entity.setStatus(PrivyTransactionStatus.RETRY);
+				entity.setFailReason(errorMsg);
+				privyTransactionService.updateById(entity);
+				log.error("提现提交失败: solanaSyncId={}, error={}",
+						withdrawVO.getSolanaSyncId(), errorMsg);
+				return R.data(FundsChangeResultVO.fail(errorMsg));
+			}
+		} catch (Exception e) {
+			log.error("提现异常: solanaSyncId={}", withdrawVO.getSolanaSyncId(), e);
+			return R.data(FundsChangeResultVO.fail("提现异常: " + e.getMessage()));
+		}
+	}
+
+	/**
+	 * 消费/退款（changeType=3/4）
+	 * changeType=3 消费：用户钱包 → 协议金库
+	 * changeType=4 退款：协议金库 → 用户钱包
+	 */
+	@Override
+	@PreAuth("permitAll()")
+	@PostMapping(API_PREFIX + "/transfer")
+	public R<FundsChangeResultVO> transfer(@RequestHeader("Blade-Requested-With") String bladeRequestedWith,
+			@RequestBody FundsTransferVO transferVO) {
+		try {
+			Integer changeType = transferVO.getChangeType();
+			log.info("Feign转账: solanaSyncId={}, tradeAccountId={}, changeType={}, amount={}",
+					transferVO.getSolanaSyncId(), transferVO.getTradeAccountId(), changeType, transferVO.getAmount());
+
+			String fromAddress;
+			String toAddress;
+
+			if (changeType == 3) {
+				// 消费：用户钱包 → 协议金库（toAddress 空则使用服务端配置）
+				fromAddress = transferVO.getWalletAddress();
+				toAddress = (transferVO.getToAddress() != null && !transferVO.getToAddress().isEmpty())
+						? transferVO.getToAddress()
+						: cfWorkersApiConfig.getProtocolVaultAddress();
+				if (toAddress == null || toAddress.isEmpty()) {
+					return R.data(FundsChangeResultVO.fail("消费转账失败：协议金库地址未配置"));
+				}
+			} else if (changeType == 4) {
+				// 退款：协议金库 → 用户钱包
+				fromAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+				toAddress = transferVO.getWalletAddress();
+				if (fromAddress == null || fromAddress.isEmpty()) {
+					return R.data(FundsChangeResultVO.fail("退款转账失败：协议金库地址未配置"));
+				}
+			} else {
+				return R.data(FundsChangeResultVO.fail("不支持的 changeType: " + changeType));
+			}
+
+			// 创建本地交易记录
+			PrivyTransactionEntity entity = privyTransactionService.createTransferTransaction(
+					transferVO.getSolanaSyncId(), transferVO.getTradeAccountId(),
+					fromAddress, toAddress,
+					transferVO.getAmount(), changeType,
+					transferVO.getBusinessId(), transferVO.getRemark());
+
+			// 调用 backend API 执行转账
+			PrivyTransferRequest request = new PrivyTransferRequest();
+			request.setTradeAccountId(transferVO.getTradeAccountId());
+			request.setFromAddress(fromAddress);
+			request.setToAddress(toAddress);
+			request.setAmount(transferVO.getAmount());
+			request.setChangeType(changeType);
+			request.setRequestId(entity.getRequestId());
+			request.setMemo(transferVO.getRemark());
+
+			PrivyTransferResponse response = cfWorkersApiService.transfer(request);
+
+			if (response != null && response.getSuccess()) {
+				String privyTxId = response.getPrivyTransactionId();
+				entity.setPrivyTransactionId(privyTxId);
+				entity.setStatus(PrivyTransactionStatus.SUBMITTED);
+				privyTransactionService.updateById(entity);
+				log.info("转账提交成功: solanaSyncId={}, changeType={}, privyTxId={}",
+						transferVO.getSolanaSyncId(), changeType, privyTxId);
+				return R.data(FundsChangeResultVO.success(privyTxId));
+			} else {
+				String errorMsg = response != null ? response.getError() : "Unknown error";
+				entity.setStatus(PrivyTransactionStatus.RETRY);
+				entity.setFailReason(errorMsg);
+				privyTransactionService.updateById(entity);
+				log.error("转账提交失败: solanaSyncId={}, changeType={}, error={}",
+						transferVO.getSolanaSyncId(), changeType, errorMsg);
+				return R.data(FundsChangeResultVO.fail(errorMsg));
+			}
+		} catch (Exception e) {
+			log.error("转账异常: solanaSyncId={}", transferVO.getSolanaSyncId(), e);
+			return R.data(FundsChangeResultVO.fail("转账异常: " + e.getMessage()));
 		}
 	}
 }

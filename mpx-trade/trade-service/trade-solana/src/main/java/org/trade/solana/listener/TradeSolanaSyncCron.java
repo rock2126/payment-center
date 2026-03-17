@@ -14,10 +14,18 @@ import org.springframework.stereotype.Component;
 import org.trade.solana.entity.TradeSolanaSyncEntity;
 import org.trade.solana.enums.TradeSyncStatus;
 import org.trade.solana.enums.TradeSyncType;
+import org.trade.solana.config.CfWorkersApiConfig;
+import org.trade.solana.entity.PrivyTransactionEntity;
+import org.trade.solana.enums.PrivyTransactionStatus;
 import org.trade.solana.service.ICfWorkersApiService;
+import org.trade.solana.service.IPrivyTransactionService;
 import org.trade.solana.service.ITradeCoreCallbackService;
 import org.trade.solana.service.ITradeSolanaSyncService;
 import org.trade.solana.utils.SolanajConnectUtil;
+import org.trade.solana.vo.privy.PrivyWithdrawRequest;
+import org.trade.solana.vo.privy.PrivyWithdrawResponse;
+import org.trade.solana.vo.privy.PrivyTransferRequest;
+import org.trade.solana.vo.privy.PrivyTransferResponse;
 import org.trade.solana.vo.privy.SolanaMemoRequest;
 import org.trade.solana.vo.privy.SolanaMemoResponse;
 
@@ -50,6 +58,12 @@ public class TradeSolanaSyncCron {
 
     @Autowired
     private ITradeCoreCallbackService tradeCoreCallbackService;
+
+    @Autowired
+    private IPrivyTransactionService privyTransactionService;
+
+    @Autowired
+    private CfWorkersApiConfig cfWorkersApiConfig;
 
     /** Solana memo 最大字节数限制 */
     private static final int SOLANA_MEMO_MAX_BYTES = 566;
@@ -140,42 +154,183 @@ public class TradeSolanaSyncCron {
     }
 
     /**
-     * 执行上链
-     * 调用 backend API 发送 Memo 交易
+     * 执行上链（含资金变更）
+     *
+     * 对于需要实际资金转移的记录（提现/消费/退款），先通过 Privy 执行资金变更，再发 Memo 上链记录
+     * 对于纯记录类型（无 fromAddress），直接发 Memo
      */
     private boolean syncToSolana(TradeSolanaSyncEntity entity) {
-        String signature = null;
         try {
-            // 1. 构建 Memo 请求
+            // 1. 如果记录需要资金变更，先执行 Privy 资金操作
+            if (needsFundTransfer(entity)) {
+                boolean fundResult = executeFundTransfer(entity);
+                if (!fundResult) {
+                    log.error("资金变更失败，跳过 Memo 上链: id={}, type={}", entity.getId(), entity.getType());
+                    return false;
+                }
+            }
+
+            // 2. 构建 Memo 请求
             String memo = entity.getMemoParam();
             String compressedMemo = compressMemoIfNeeded(memo);
-            
+
             SolanaMemoRequest request = new SolanaMemoRequest();
             request.setTradeAccountId(entity.getTradeAccountId());
             request.setMemo(compressedMemo);
             request.setType(entity.getType() != null ? entity.getType().name() : null);
             request.setCorrelation(entity.getCorrelation());
 
-            // 2. 调用 backend API
+            // 3. 调用 backend API 发送 Memo
             SolanaMemoResponse response = cfWorkersApiService.sendMemoTransaction(request);
 
-            // 3. 处理响应
+            // 4. 处理响应
             if (response != null && response.getSuccess()) {
-                signature = response.getSignature();
+                String signature = response.getSignature();
                 // 状态更新由业务侧（trade-core）处理，此处不更新，改用冷却防重发
                 // tradeSolanaSyncService.updateStatus(entity.getId(), signature, TradeSyncStatus.SOLANA_WAIT);
                 sentCooldown.put(entity.getId(), System.currentTimeMillis());
-                log.info("上链请求发送成功: id={}, tradeAccountId={}, signature={}", 
+                log.info("上链请求发送成功: id={}, tradeAccountId={}, signature={}",
                     entity.getId(), entity.getTradeAccountId(), signature);
                 return true;
             } else {
                 String error = response != null ? response.getError() : "未知错误";
                 log.error("上链请求发送失败: id={}, error={}", entity.getId(), error);
-                // 保持原状态，等待重试
                 return false;
             }
         } catch (Exception e) {
             log.error("上链异常: id={}", entity.getId(), e);
+            return false;
+        }
+    }
+
+    /**
+     * 判断该记录是否需要 Privy 资金变更
+     * 条件：fromAddress 非空（说明是实际资金转移，而非纯记录）
+     */
+    private boolean needsFundTransfer(TradeSolanaSyncEntity entity) {
+        return entity.getFromAddress() != null && !entity.getFromAddress().isEmpty()
+            && entity.getAmount() != null
+            && entity.getAmount().compareTo(java.math.BigDecimal.ZERO) != 0;
+    }
+
+    /**
+     * 执行 Privy 资金变更（提现/消费/退款）
+     *
+     * 幂等：若该 syncSolanaId 已有 SUBMITTED/SUCCESS 状态的记录则跳过 Privy 调用
+     */
+    private boolean executeFundTransfer(TradeSolanaSyncEntity entity) {
+        Long syncId = entity.getId();
+
+        // 幂等检查：已提交/成功则跳过
+        PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(syncId);
+        if (existing != null
+                && (PrivyTransactionStatus.SUBMITTED.equals(existing.getStatus())
+                    || PrivyTransactionStatus.SUCCESS.equals(existing.getStatus()))) {
+            log.info("资金变更已提交，跳过重复调用: syncId={}, privyTxId={}", syncId, existing.getPrivyTransactionId());
+            return true;
+        }
+
+        TradeSyncType type = entity.getType();
+
+        if (TradeSyncType.WITHDRAW.equals(type)) {
+            // 提现：fromAddress → toAddress
+            return executeWithdraw(entity, existing);
+        } else {
+            // 消费/退款：根据 fromAddress 是否为协议金库地址判断方向
+            String protocolVault = cfWorkersApiConfig.getProtocolVaultAddress();
+            int changeType;
+            if (protocolVault != null && protocolVault.equals(entity.getFromAddress())) {
+                changeType = 4; // 退款：协议金库 → 用户钱包
+            } else {
+                changeType = 3; // 消费：用户钱包 → 协议金库
+            }
+            return executeTransfer(entity, changeType, existing);
+        }
+    }
+
+    /** 执行提现 Privy 调用 */
+    private boolean executeWithdraw(TradeSolanaSyncEntity entity, PrivyTransactionEntity existing) {
+        try {
+            PrivyTransactionEntity txEntity = (existing != null) ? existing
+                : privyTransactionService.createWithdrawTransaction(
+                    entity.getId(), entity.getTradeAccountId(),
+                    entity.getFromAddress(), entity.getToAddress(),
+                    entity.getAmount(), entity.getCorrelation(), null);
+
+            PrivyWithdrawRequest request = new PrivyWithdrawRequest();
+            request.setTradeAccountId(entity.getTradeAccountId());
+            request.setFromAddress(entity.getFromAddress());
+            request.setToAddress(entity.getToAddress());
+            request.setAmount(entity.getAmount());
+            request.setRequestId(txEntity.getRequestId());
+
+            PrivyWithdrawResponse response = cfWorkersApiService.withdraw(request);
+
+            if (response != null && response.getSuccess()) {
+                txEntity.setPrivyTransactionId(response.getPrivyTransactionId());
+                txEntity.setStatus(PrivyTransactionStatus.SUBMITTED);
+                privyTransactionService.updateById(txEntity);
+                log.info("提现提交成功: syncId={}, privyTxId={}", entity.getId(), response.getPrivyTransactionId());
+                return true;
+            } else {
+                String err = response != null ? response.getError() : "Unknown error";
+                txEntity.setStatus(PrivyTransactionStatus.RETRY);
+                txEntity.setFailReason(err);
+                privyTransactionService.updateById(txEntity);
+                log.error("提现提交失败: syncId={}, error={}", entity.getId(), err);
+                return false;
+            }
+        } catch (Exception e) {
+            log.error("提现执行异常: syncId={}", entity.getId(), e);
+            return false;
+        }
+    }
+
+    /** 执行转账（消费/退款）Privy 调用 */
+    private boolean executeTransfer(TradeSolanaSyncEntity entity, int changeType, PrivyTransactionEntity existing) {
+        try {
+            String toAddress = entity.getToAddress();
+            if (changeType == 3 && (toAddress == null || toAddress.isEmpty())) {
+                toAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+            }
+            if (toAddress == null || toAddress.isEmpty()) {
+                log.error("转账目标地址为空: syncId={}, changeType={}", entity.getId(), changeType);
+                return false;
+            }
+
+            final String finalToAddress = toAddress;
+            PrivyTransactionEntity txEntity = (existing != null) ? existing
+                : privyTransactionService.createTransferTransaction(
+                    entity.getId(), entity.getTradeAccountId(),
+                    entity.getFromAddress(), finalToAddress,
+                    entity.getAmount(), changeType, entity.getCorrelation(), null);
+
+            PrivyTransferRequest request = new PrivyTransferRequest();
+            request.setTradeAccountId(entity.getTradeAccountId());
+            request.setFromAddress(entity.getFromAddress());
+            request.setToAddress(finalToAddress);
+            request.setAmount(entity.getAmount());
+            request.setChangeType(changeType);
+            request.setRequestId(txEntity.getRequestId());
+
+            PrivyTransferResponse response = cfWorkersApiService.transfer(request);
+
+            if (response != null && response.getSuccess()) {
+                txEntity.setPrivyTransactionId(response.getPrivyTransactionId());
+                txEntity.setStatus(PrivyTransactionStatus.SUBMITTED);
+                privyTransactionService.updateById(txEntity);
+                log.info("转账提交成功: syncId={}, changeType={}, privyTxId={}", entity.getId(), changeType, response.getPrivyTransactionId());
+                return true;
+            } else {
+                String err = response != null ? response.getError() : "Unknown error";
+                txEntity.setStatus(PrivyTransactionStatus.RETRY);
+                txEntity.setFailReason(err);
+                privyTransactionService.updateById(txEntity);
+                log.error("转账提交失败: syncId={}, changeType={}, error={}", entity.getId(), changeType, err);
+                return false;
+            }
+        } catch (Exception e) {
+            log.error("转账执行异常: syncId={}, changeType={}", entity.getId(), changeType, e);
             return false;
         }
     }
