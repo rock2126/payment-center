@@ -22,8 +22,8 @@ import java.io.IOException;
  * @author yangkai.shen
  */
 @Slf4j
-@Component
-@RabbitListener(queues = TradeMqConstant.TRADE_RECORD_SOLANA_QUEUE)
+// @Component  // MQ 已废弃，禁用
+// @RabbitListener(queues = TradeMqConstant.TRADE_RECORD_SOLANA_QUEUE)
 public class TradeRecordSolanaQueueHandler {
 
 	@Autowired

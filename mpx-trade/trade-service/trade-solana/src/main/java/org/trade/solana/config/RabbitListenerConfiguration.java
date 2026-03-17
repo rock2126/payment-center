@@ -31,11 +31,11 @@ import org.springframework.context.annotation.Configuration;
 import org.trade.solana.constant.TradeMqConstant;
 
 /**
- * Rabbit 消费者配置
+ * Rabbit 消费者配置（MQ 已废弃，禁用）
  *
  * @author Chill
  */
-@Configuration
+// @Configuration
 public class RabbitListenerConfiguration {
 
 	/*********************************** Trade Solana 链信息 ***********************************/

@@ -42,7 +42,7 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
     @Autowired
     private BladeRedis bladeRedis;
 
-    @Autowired
+    @Autowired(required = false)
     private RabbitTemplate rabbitTemplate;
 
     @Autowired

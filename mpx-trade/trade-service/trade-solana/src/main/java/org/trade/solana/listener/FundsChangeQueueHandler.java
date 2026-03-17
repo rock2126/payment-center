@@ -35,8 +35,8 @@ import java.util.Map;
  *   4 - 退款（调用 Privy 转账）
  */
 @Slf4j
-@Component
-@RabbitListener(queues = TradeMqConstant.FUNDS_CHANGE_QUEUE)
+// @Component  // MQ 已废弃，禁用
+// @RabbitListener(queues = TradeMqConstant.FUNDS_CHANGE_QUEUE)
 public class FundsChangeQueueHandler {
 
     @Autowired
