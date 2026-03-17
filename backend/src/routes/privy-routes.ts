@@ -44,15 +44,122 @@ export function createCoboRoutes() {
     return handler.getBalance(c.req.raw);
   });
 
-  // POST /api/v1/withdraw
+  // POST /api/v1/withdraw - 提现（用户钱包 → 外部地址）
+  // 支持 LB/LD Privy 钱包和用户 Privy 钱包
   app.post("/withdraw", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
-    if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
-    }
+    try {
+      const body = await c.req.json() as {
+        tradeAccountId?: string | number;
+        fromAddress?: string;
+        toAddress?: string;
+        amount?: string;
+        requestId?: string;
+        memo?: string;
+        token?: string;
+        chainId?: string;
+      };
 
-    const handler = new CoboApiHandler(d1, c.env);
-    return handler.withdraw(c.req.raw);
+      const {
+        tradeAccountId,
+        fromAddress,
+        toAddress,
+        amount,
+        requestId: providedRequestId,
+        memo,
+        token = "USDC",
+        chainId = "SOL",
+      } = body;
+
+      if (!fromAddress || !toAddress || !amount) {
+        return c.json({
+          success: false,
+          error: "Missing required parameters: fromAddress, toAddress, amount"
+        }, 400);
+      }
+
+      // token 可能是 "SOL_USDC" 格式，提取纯 token 名
+      const tokenSymbol = token.includes("_") ? token.split("_").pop()! : token;
+
+      console.log('[Withdraw] Request:', {
+        tradeAccountId,
+        fromAddress,
+        toAddress,
+        amount,
+        token: tokenSymbol,
+      });
+
+      const requestId = providedRequestId || `WD-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+
+      // 检查是否是 LB/LD 钱包地址（协议金库）
+      const lbLdWalletAddress = c.env.LB_LD_WALLET_ADDRESS;
+      const isLbLdWallet = lbLdWalletAddress && fromAddress.toLowerCase() === lbLdWalletAddress.toLowerCase();
+
+      if (isLbLdWallet) {
+        console.log('[Withdraw] Using LB/LD Privy wallet');
+        const result = await handlePrivyTransfer(c.env, {
+          fromAddress,
+          toAddress,
+          amount,
+          token: tokenSymbol,
+          requestId,
+          memo,
+        });
+
+        return c.json({
+          success: true,
+          data: {
+            requestId,
+            privyTransactionId: result.txHash,
+            coboTransactionId: result.txHash,
+            status: "confirmed",
+            message: "Withdraw submitted",
+            explorerUrl: result.explorerUrl,
+          },
+        });
+      }
+
+      // 用户 Privy 钱包 - 通过 tradeAccountId 查找 walletId
+      if (tradeAccountId) {
+        const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+        const walletAddress = walletId ? await c.env.KV?.get(`solana:wallet:address:${walletId}`) : null;
+
+        if (walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase()) {
+          console.log('[Withdraw] Using user Privy wallet');
+          const result = await handleUserPrivyTransfer(c.env, walletId!, {
+            fromAddress,
+            toAddress,
+            amount,
+            token: tokenSymbol,
+            requestId,
+            memo,
+          });
+
+          return c.json({
+            success: true,
+            data: {
+              requestId,
+              privyTransactionId: result.txHash,
+              coboTransactionId: result.txHash,
+              status: "confirmed",
+              message: "Withdraw submitted",
+              explorerUrl: result.explorerUrl,
+            },
+          });
+        }
+      }
+
+      return c.json({
+        success: false,
+        error: `Unknown source address: ${fromAddress}. Not LB/LD wallet or user wallet.`
+      }, 400);
+
+    } catch (error: any) {
+      console.error('[Withdraw] Error:', error);
+      return c.json({
+        success: false,
+        error: error.message || 'Withdraw failed'
+      }, 500);
+    }
   });
 
   // POST /api/v1/transfer - 内部转账（消费/退款）
