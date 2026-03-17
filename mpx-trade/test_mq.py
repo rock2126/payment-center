@@ -4,7 +4,7 @@
 Mullet E2E 测试脚本
 
 协议规范:
-- 创建钱包: Feign 接口 POST /solanajFeign/solana/createWallet
+- 创建钱包: Feign 接口 POST /feign/client/sync-solana/createWallet
 - 交易记录: MQ fundsChangeExchange -> queue.funds.change.record
 - 状态回执: MQ fundsStatusExchange -> queue.funds.status.receipt
 """
@@ -156,7 +156,7 @@ def test_create_wallet():
     print("📋 TC-001: 创建钱包 (Feign 接口)")
     print("="*60)
     
-    url = f"{API_BASE_URL}/solanajFeign/solana/createWallet"
+    url = f"{API_BASE_URL}/feign/client/sync-solana/createWallet"
     headers = {
         "Content-Type": "application/json",
         "Blade-Requested-With": "XMLHttpRequest",

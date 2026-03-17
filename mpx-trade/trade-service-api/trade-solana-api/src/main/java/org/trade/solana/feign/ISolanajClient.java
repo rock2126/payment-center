@@ -26,7 +26,7 @@ public interface ISolanajClient {
 	/**
 	 * 接口前缀
 	 */
-	String API_PREFIX = "/solanajFeign/solana";
+	String API_PREFIX = "/feign/client/sync-solana";
 
 	/**
 	 * 初始化用户资金账户
