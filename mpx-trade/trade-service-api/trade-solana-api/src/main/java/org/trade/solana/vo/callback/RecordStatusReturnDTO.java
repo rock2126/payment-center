@@ -11,50 +11,63 @@ import java.math.BigDecimal;
 
 /**
  * 上链记录状态返回 DTO
- * 用于 mpx-trade 上链完成后回调交易系统
+ *
+ * mpx-trade 通过 POST /feign/client/solana/record-status-return 回调 trade-core。
+ * 同一接口承载三种语义，trade-core 按以下规则区分：
+ *
+ * ┌──────────────────────────┬────────┬──────────┬──────────┬──────────┬──────────────────────────────────────────┐
+ * │ 场景                     │ status │ fee      │ slot     │ error    │ trade-core 动作                          │
+ * ├──────────────────────────┼────────┼──────────┼──────────┼──────────┼──────────────────────────────────────────┤
+ * │ Memo 已发送（中间态）    │ true   │ null     │ null     │ null     │ status→20，写入 signature，等待链上确认   │
+ * │ 链上确认成功             │ true   │ 有值     │ 有值     │ null     │ status→30，写入 fee/slot                  │
+ * │ 链上确认失败（出金）     │ false  │ null     │ null     │ 错误信息 │ status→40，退回出金金额                   │
+ * │ 链上确认失败（资金划转） │ false  │ null     │ null     │ 错误信息 │ 通知 trade-core 账目对齐（Privy 已转账）  │
+ * └──────────────────────────┴────────┴──────────┴──────────┴──────────┴──────────────────────────────────────────┘
+ *
+ * 注：成交记录(10)、修改保证金(20) 链上失败不回调（无 Privy 资金转移，由 trade-core 决策是否重试）。
  */
 @Data
 public class RecordStatusReturnDTO implements Serializable {
     private static final long serialVersionUID = 1L;
 
     /**
-     * 交易同步ID（与 trade_solana_sync 表中的 ID 一致）
+     * trade_solana_sync 表主键
      */
     @NotNull(message = "solanaSyncId 不能为空")
     @JsonSerialize(using = ToStringSerializer.class)
     private Long solanaSyncId;
 
     /**
-     * 同步状态
-     * type 类型 10:成交记录, 20:修改保证金, 30:账户资金划转 状态只能为 true
-     * type 类型 40:出金 可以为 true 或 false, false 会退回出金金额
+     * 操作结果：true=成功或中间态，false=失败（仅出金场景）
      */
     @NotNull(message = "status 不能为空")
     private Boolean status;
 
     /**
-     * Gas 费（可选）
+     * Gas 费；链上确认成功时有值，其余场景为 null
      */
     private BigDecimal fee;
 
     /**
-     * 区块高度（可选）
+     * 区块高度；链上确认成功时有值，其余场景为 null
      */
     private Long slot;
 
     /**
-     * 错误信息（可选）
+     * 链上错误信息；链上确认失败时有值，其余场景为 null
      */
     private String error;
 
     /**
-     * Solana 交易签名
+     * Solana 交易签名；三种场景均有值
      */
     @NotBlank(message = "signature 不能为空")
     private String signature;
 
     /**
-     * 创建成功状态的 DTO
+     * 场景1、2：status=true 时使用。
+     * - fee/slot 均为 null → Memo 已发送中间态
+     * - fee/slot 均有值   → 链上确认成功
      */
     public static RecordStatusReturnDTO success(Long solanaSyncId, String signature, BigDecimal fee, Long slot) {
         RecordStatusReturnDTO dto = new RecordStatusReturnDTO();
@@ -67,7 +80,7 @@ public class RecordStatusReturnDTO implements Serializable {
     }
 
     /**
-     * 创建失败状态的 DTO（用于出金失败）
+     * 场景3：status=false，链上确认失败（仅出金），trade-core 退款。
      */
     public static RecordStatusReturnDTO fail(Long solanaSyncId, String signature, String error) {
         RecordStatusReturnDTO dto = new RecordStatusReturnDTO();

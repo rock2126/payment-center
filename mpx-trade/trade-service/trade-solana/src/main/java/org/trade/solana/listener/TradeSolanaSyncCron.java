@@ -394,23 +394,23 @@ public class TradeSolanaSyncCron {
                         tradeCoreCallbackService.callbackRecordStatusSuccess(
                             entity.getId(), signature, fee, slot);
                         
-                        // 📝 更新关联业务表的 signature（暂时禁用，由 trade-core 处理）
-                        // updateSignature(entity.getCorrelation(), signature);
-                        
                         log.info("链上交易确认成功: id={}, signature={}", entity.getId(), signature);
                     } else {
                         // ❌ 交易失败
                         String errorMsg = transaction.getMeta().getErr().toString();
                         boolean isWithdraw = TradeSyncType.WITHDRAW.equals(entity.getType());
+                        boolean isTransfer = TradeSyncType.ACCOUNT_TRANSFER.equals(entity.getType());
                         tradeSolanaSyncService.updateFailed(entity.getId(), errorMsg, isWithdraw);
                         
-                        // 🔥 如果是出金失败，回调交易系统退款
-                        if (isWithdraw) {
+                        // 出金失败 → 回调 trade-core 退款
+                        // 账户资金划转失败 → 回调 trade-core（Privy 资金已动，链上 Memo 未记录，账目需对齐）
+                        // 成交记录/修改保证金 → 无资金转移，不回调，由 trade-core 决策是否重试上链
+                        if (isWithdraw || isTransfer) {
                             tradeCoreCallbackService.callbackRecordStatusFailed(
                                 entity.getId(), signature, errorMsg);
                         }
                         
-                        log.error("链上交易确认失败: id={}, error={}", entity.getId(), errorMsg);
+                        log.error("链上交易确认失败: id={}, type={}, error={}", entity.getId(), entity.getType(), errorMsg);
                     }
                 } catch (RpcException e) {
                     log.error("确认交易 RPC 异常: id={}", entity.getId(), e);
