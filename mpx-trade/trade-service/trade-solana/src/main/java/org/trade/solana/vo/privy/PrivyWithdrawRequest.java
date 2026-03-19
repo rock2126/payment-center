@@ -65,14 +65,14 @@ public class PrivyWithdrawRequest implements Serializable {
     private String swapChainToken;
 
     /**
-     * 设置金额（从 BigDecimal 转换为最小单位字符串）
+     * 设置金额（BigDecimal → 小数字符串，backend 自动转最小单位）
      */
     public void setAmount(BigDecimal amountDecimal) {
         if (amountDecimal == null) {
             this.amount = "0";
         } else {
-            // 已经是最小单位，直接转为整数字符串
-            this.amount = amountDecimal.toBigInteger().toString();
+            // 直接用小数字符串，如 "0.1"，backend 会转换为最小单位
+            this.amount = amountDecimal.stripTrailingZeros().toPlainString();
         }
     }
 }

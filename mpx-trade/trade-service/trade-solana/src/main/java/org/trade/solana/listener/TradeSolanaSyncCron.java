@@ -251,17 +251,23 @@ public class TradeSolanaSyncCron {
     /** 执行提现 Privy 调用 */
     private boolean executeWithdraw(TradeSolanaSyncEntity entity, PrivyTransactionEntity existing) {
         try {
+            // amount 在表里存的是负数（出金扣减），取绝对值传给 backend
+            // backend 会自动处理小数（"0.1" → 最小单位）
+            java.math.BigDecimal withdrawAmount = entity.getAmount() != null
+                ? entity.getAmount().abs()
+                : java.math.BigDecimal.ZERO;
+
             PrivyTransactionEntity txEntity = (existing != null) ? existing
                 : privyTransactionService.createWithdrawTransaction(
                     entity.getId(), entity.getTradeAccountId(),
                     entity.getFromAddress(), entity.getToAddress(),
-                    entity.getAmount(), entity.getCorrelation(), null);
+                    withdrawAmount, entity.getCorrelation(), null);
 
             PrivyWithdrawRequest request = new PrivyWithdrawRequest();
             request.setTradeAccountId(entity.getTradeAccountId());
             request.setFromAddress(entity.getFromAddress());
             request.setToAddress(entity.getToAddress());
-            request.setAmount(entity.getAmount());
+            request.setAmount(withdrawAmount);
             request.setRequestId(txEntity.getRequestId());
             request.setIsSwap(entity.getIsSwap());
             request.setSwapChain(entity.getSwapChain());
