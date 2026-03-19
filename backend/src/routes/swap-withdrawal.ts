@@ -52,7 +52,7 @@ const LIFI_API_URL = 'https://li.quest/v1';
 const JUPITER_API_URL = 'https://lite-api.jup.ag/swap/v1';
 
 // Solana Token Mints
-const SOLANA_TOKENS: Record<string, { mint: string; decimals: number; symbol: string }> = {
+export const SOLANA_TOKENS: Record<string, { mint: string; decimals: number; symbol: string }> = {
   USDC: { mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6, symbol: 'USDC' },
   USDT: { mint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', decimals: 6, symbol: 'USDT' },
   SOL: { mint: 'So11111111111111111111111111111111111111112', decimals: 9, symbol: 'SOL' },
@@ -100,7 +100,7 @@ function getAuthorizationContext(env: Env): AuthorizationContext {
   return { authorization_private_keys: [privateKey] };
 }
 
-function getTokenInfo(symbol: string): { mint: string; decimals: number } | null {
+export function getTokenInfo(symbol: string): { mint: string; decimals: number } | null {
   const upper = symbol.toUpperCase();
   return SOLANA_TOKENS[upper] ?? null;
 }
@@ -108,7 +108,7 @@ function getTokenInfo(symbol: string): { mint: string; decimals: number } | null
 /**
  * 通过 Jupiter 获取 Swap 报价
  */
-async function getJupiterQuote(params: {
+export async function getJupiterQuote(params: {
   inputMint: string;
   outputMint: string;
   amount: string;
@@ -132,7 +132,7 @@ async function getJupiterQuote(params: {
 /**
  * 通过 Jupiter 获取 Swap 交易
  */
-async function getJupiterSwapTx(params: {
+export async function getJupiterSwapTx(params: {
   quoteResponse: any;
   userPublicKey: string;
   destinationTokenAccount?: string;
@@ -223,7 +223,7 @@ async function getLiFiDepositQuote(params: {
 /**
  * 使用 Privy Server Wallet 签名并发送 Solana 交易
  */
-async function signAndSendSolanaWithPrivy(params: {
+export async function signAndSendSolanaWithPrivy(params: {
   serializedTransaction: string;
   walletId: string;
   env: Env;

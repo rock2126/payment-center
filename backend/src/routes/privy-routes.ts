@@ -5,6 +5,19 @@ import { PrivyClient } from "@privy-io/node";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
 import * as coboSchema from "../database/privy-schema";
+import {
+  SOLANA_TOKENS,
+  getTokenInfo,
+  getJupiterQuote,
+  getJupiterSwapTx,
+  signAndSendSolanaWithPrivy,
+} from './swap-withdrawal';
+import {
+  getDeBridgeCreateTx,
+  getChainId,
+  getTokenAddress,
+  DEBRIDGE_CHAIN_IDS,
+} from '../services/debridgeService';
 
 // Initialize Privy Node client (for wallets)
 function getPrivyNodeClient(env: Env) {
@@ -57,6 +70,9 @@ export function createCoboRoutes() {
         memo?: string;
         token?: string;
         chainId?: string;
+        isSwap?: number | boolean;
+        swapChain?: string;
+        swapChainToken?: string;
       };
 
       const {
@@ -68,6 +84,9 @@ export function createCoboRoutes() {
         memo,
         token = "USDC",
         chainId = "SOL",
+        isSwap,
+        swapChain,
+        swapChainToken,
       } = body;
 
       if (!fromAddress || !toAddress || !amount) {
@@ -90,6 +109,138 @@ export function createCoboRoutes() {
 
       const requestId = providedRequestId || `WD-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 
+      // ── SWAP / Bridge 出金 ──────────────────────────────────────────
+      // isSwap=1 时：swapChain=SOL → Jupiter Swap（Solana 同链换币）
+      //             swapChain=ETH/TRON/BSC/ARB → DeBridge 跨链桥接
+      if (isSwap === 1 || isSwap === true) {
+        if (!tradeAccountId || !swapChainToken) {
+          return c.json({
+            success: false,
+            error: "SWAP出金缺少必需参数: tradeAccountId, swapChainToken"
+          }, 400);
+        }
+
+        // 通过 tradeAccountId 查找 walletId / walletAddress
+        const swapWalletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+        const swapWalletAddress = swapWalletId ? await c.env.KV?.get(`solana:wallet:address:${swapWalletId}`) : null;
+
+        if (!swapWalletId || !swapWalletAddress) {
+          return c.json({ success: false, error: 'Solana 钱包未找到，请先创建钱包' }, 404);
+        }
+
+        const normalizedSwapChain = (swapChain || 'SOL').toUpperCase();
+        const isCrossChain = normalizedSwapChain !== 'SOL';
+
+        try {
+          let txHash: string;
+          let extraInfo: Record<string, any> = {};
+
+          if (!isCrossChain) {
+            // ── Solana 同链 Swap（USDC → swapChainToken via Jupiter）──
+            const toTokenInfo = getTokenInfo(swapChainToken);
+            if (!toTokenInfo) {
+              return c.json({ success: false, error: `不支持的 Solana 目标 Token: ${swapChainToken}` }, 400);
+            }
+            const fromTokenInfo = SOLANA_TOKENS['USDC']!;
+
+            const quote = await getJupiterQuote({
+              inputMint: fromTokenInfo.mint,
+              outputMint: toTokenInfo.mint,
+              amount: amount!,
+              slippageBps: 50,
+            });
+
+            const swapTxData = await getJupiterSwapTx({
+              quoteResponse: quote,
+              userPublicKey: swapWalletAddress,
+              // 若出金地址不是本人钱包，派生 ATA
+              ...(toAddress && toAddress !== swapWalletAddress ? (() => {
+                try {
+                  const { PublicKey } = require('@solana/web3.js');
+                  const { getAssociatedTokenAddressSync } = require('@solana/spl-token');
+                  const ata = getAssociatedTokenAddressSync(
+                    new PublicKey(toTokenInfo.mint),
+                    new PublicKey(toAddress),
+                    true,
+                  );
+                  return { destinationTokenAccount: ata.toBase58() };
+                } catch { return {}; }
+              })() : {}),
+            });
+
+            txHash = await signAndSendSolanaWithPrivy({
+              serializedTransaction: swapTxData.swapTransaction,
+              walletId: swapWalletId,
+              env: c.env,
+            });
+
+            extraInfo = {
+              swapType: 'solana_swap',
+              toToken: swapChainToken.toUpperCase(),
+              expectedOutputAmount: quote.outAmount,
+            };
+
+          } else {
+            // ── 跨链 Bridge（Solana USDC → swapChain 上的 swapChainToken via DeBridge）──
+            const dstChainId = getChainId(normalizedSwapChain);
+            if (!dstChainId) {
+              return c.json({ success: false, error: `不支持的目标链: ${swapChain}` }, 400);
+            }
+
+            const dstTokenAddress = getTokenAddress(normalizedSwapChain, swapChainToken.toUpperCase());
+            if (!dstTokenAddress) {
+              return c.json({ success: false, error: `目标链 ${swapChain} 不支持 Token: ${swapChainToken}` }, 400);
+            }
+
+            const srcTokenAddress = SOLANA_TOKENS['USDC']!.mint;
+
+            const debridgeTx = await getDeBridgeCreateTx({
+              srcChainId: DEBRIDGE_CHAIN_IDS.SOLANA,
+              srcChainTokenIn: srcTokenAddress,
+              srcChainTokenInAmount: amount!,
+              dstChainId,
+              dstChainTokenOut: dstTokenAddress,
+              dstChainTokenOutRecipient: toAddress!,
+              srcChainOrderAuthorityAddress: swapWalletAddress,
+              dstChainOrderAuthorityAddress: toAddress!,
+            });
+
+            // DeBridge 对 Solana 源链返回 base64 序列化的 Solana 交易
+            txHash = await signAndSendSolanaWithPrivy({
+              serializedTransaction: debridgeTx.tx.data,
+              walletId: swapWalletId,
+              env: c.env,
+            });
+
+            extraInfo = {
+              swapType: 'cross_chain_bridge',
+              bridgeOrderId: debridgeTx.orderId,
+              destinationChain: normalizedSwapChain,
+              toToken: swapChainToken.toUpperCase(),
+              expectedOutputAmount: debridgeTx.estimation.dstChainTokenOut.recommendedAmount,
+            };
+          }
+
+          console.log('[Withdraw:SWAP] Success:', { txHash, ...extraInfo });
+          return c.json({
+            success: true,
+            data: {
+              requestId,
+              privyTransactionId: txHash,
+              coboTransactionId: txHash,
+              status: 'submitted',
+              message: 'SWAP出金已提交',
+              ...extraInfo,
+            },
+          });
+
+        } catch (swapError: any) {
+          console.error('[Withdraw:SWAP] Error:', swapError);
+          return c.json({ success: false, error: `SWAP出金失败: ${swapError.message}` }, 500);
+        }
+      }
+
+      // ── 直接出金（原有逻辑）─────────────────────────────────────────
       // 检查是否是 LB/LD 钱包地址（协议金库）
       const lbLdWalletAddress = c.env.LB_LD_WALLET_ADDRESS;
       const isLbLdWallet = lbLdWalletAddress && fromAddress.toLowerCase() === lbLdWalletAddress.toLowerCase();
