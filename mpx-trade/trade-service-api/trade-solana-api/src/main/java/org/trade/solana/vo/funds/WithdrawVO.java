@@ -41,4 +41,13 @@ public class WithdrawVO implements Serializable {
 
     /** 备注 */
     private String remark;
+
+    /** 是否SWAP（0-否, 1-是） */
+    private Integer isSwap;
+
+    /** SWAP到某链（如 ETH、BSC、TRON） */
+    private String swapChain;
+
+    /** SWAP到某链的Token（如 USDT、USDC） */
+    private String swapChainToken;
 }

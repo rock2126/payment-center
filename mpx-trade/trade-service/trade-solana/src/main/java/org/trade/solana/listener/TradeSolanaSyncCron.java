@@ -263,6 +263,9 @@ public class TradeSolanaSyncCron {
             request.setToAddress(entity.getToAddress());
             request.setAmount(entity.getAmount());
             request.setRequestId(txEntity.getRequestId());
+            request.setIsSwap(entity.getIsSwap());
+            request.setSwapChain(entity.getSwapChain());
+            request.setSwapChainToken(entity.getSwapChainToken());
 
             PrivyWithdrawResponse response = cfWorkersApiService.withdraw(request);
 

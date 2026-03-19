@@ -237,6 +237,9 @@ public class SolanajClientImpl implements ISolanajClient {
 			request.setAmount(withdrawVO.getAmount());
 			request.setRequestId(entity.getRequestId());
 			request.setMemo(withdrawVO.getRemark());
+			request.setIsSwap(withdrawVO.getIsSwap());
+			request.setSwapChain(withdrawVO.getSwapChain());
+			request.setSwapChainToken(withdrawVO.getSwapChainToken());
 
 			PrivyWithdrawResponse response = cfWorkersApiService.withdraw(request);
 

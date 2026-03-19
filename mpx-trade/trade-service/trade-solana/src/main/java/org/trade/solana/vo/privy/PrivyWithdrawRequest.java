@@ -50,6 +50,21 @@ public class PrivyWithdrawRequest implements Serializable {
     private String memo;
 
     /**
+     * 是否SWAP（0-否, 1-是）
+     */
+    private Integer isSwap;
+
+    /**
+     * SWAP到某链（如 ETH、BSC、TRON）
+     */
+    private String swapChain;
+
+    /**
+     * SWAP到某链的Token（如 USDT、USDC）
+     */
+    private String swapChainToken;
+
+    /**
      * 设置金额（从 BigDecimal 转换为最小单位字符串）
      */
     public void setAmount(BigDecimal amountDecimal) {
