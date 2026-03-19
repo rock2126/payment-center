@@ -69,7 +69,7 @@ SOLANA_CLUSTER = "mainnet-beta"
 # Privy Configuration (for TRON wallet creation)
 PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
 PRIVY_CLIENT_ID = "client-WY6ME6viJ5LPg8qjzwjdh7MzPpZWJfPv1yBeGEmz9o1Qk"
-SESSION_SIGNER_ID = "d433gadsprgdpfkfm8x6m88z"
+SESSION_SIGNER_ID = "gs9ozd6yembocb9av1h4d3kt"
 # Privy Webhook Configuration
 PRIVY_WEBHOOK_SIGNING_KEY = "whsec_cMm+DbbY4DiPZxPvORbbOUuVXnvMvogC"
 # Note: PRIVY_APP_SECRET should be set as a secret, not in vars
