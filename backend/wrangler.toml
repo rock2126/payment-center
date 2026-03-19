@@ -67,9 +67,9 @@ HELIUS_API_KEY = "3e4462af-f2b9-4a36-9387-a649c63273d3"
 SOLANA_CLUSTER = "mainnet-beta"
 
 # Privy Configuration (for TRON wallet creation)
-PRIVY_APP_ID = "cmi9npyqo012tjp0c4451zwko"
-PRIVY_CLIENT_ID = "client-WY6TC95ptDJN4Dvq9QEt7YzERbPc4npKEii39GejupLz7"
-SESSION_SIGNER_ID = "t4yqyzv60m4iw9f070ay3hyp"
+PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
+PRIVY_CLIENT_ID = "client-WY6ME6viJ5LPg8qjzwjdh7MzPpZWJfPv1yBeGEmz9o1Qk"
+SESSION_SIGNER_ID = "gs9ozd6yembocb9av1h4d3kt"
 # Privy Webhook Configuration
 PRIVY_WEBHOOK_SIGNING_KEY = "whsec_cMm+DbbY4DiPZxPvORbbOUuVXnvMvogC"
 # Note: PRIVY_APP_SECRET should be set as a secret, not in vars
