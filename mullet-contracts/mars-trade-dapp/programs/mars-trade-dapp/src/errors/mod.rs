@@ -31,4 +31,8 @@ pub enum ErrorCode {
     Unauthorized,
     #[msg("页面已满")]
     PageFull,
+    #[msg("MUSD 铸币失败")]
+    MusdMintFailed,
+    #[msg("MUSD 销毁失败")]
+    MusdBurnFailed,
 }
