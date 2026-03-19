@@ -186,11 +186,13 @@ public class TradeSolanaSyncCron {
             // 4. 处理响应
             if (response != null && response.getSuccess()) {
                 String signature = response.getSignature();
-                // 状态更新由业务侧（trade-core）处理，此处不更新，改用冷却防重发
-                // tradeSolanaSyncService.updateStatus(entity.getId(), signature, TradeSyncStatus.SOLANA_WAIT);
                 sentCooldown.put(entity.getId(), System.currentTimeMillis());
                 log.info("上链请求发送成功: id={}, tradeAccountId={}, signature={}",
                     entity.getId(), entity.getTradeAccountId(), signature);
+                // 通知 trade-core：Memo 已上链，请更新 status=20 并存储 signature
+                // trade-core 更新后，confirmedTransaction 定时器可以捞到该记录进行链上确认
+                tradeCoreCallbackService.callbackMemoSent(
+                    entity.getId(), signature, entity.getTradeAccountId());
                 return true;
             } else {
                 String error = response != null ? response.getError() : "未知错误";

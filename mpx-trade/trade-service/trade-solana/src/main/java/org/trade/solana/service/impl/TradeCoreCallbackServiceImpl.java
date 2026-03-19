@@ -68,6 +68,29 @@ public class TradeCoreCallbackServiceImpl implements ITradeCoreCallbackService {
     }
 
     @Override
+    public boolean callbackMemoSent(Long solanaSyncId, String signature, Long tradeAccountId) {
+        try {
+            log.info("回调交易系统 - Memo 已发送(待链上确认): solanaSyncId={}, signature={}, tradeAccountId={}",
+                solanaSyncId, signature, tradeAccountId);
+            // 复用 recordStatusReturn 接口；fee/slot 为 null 表示交易已提交但尚未链上确认
+            // trade-core 收到后将 status 更新为 20（等待链上确认）并存储 signature
+            RecordStatusReturnDTO dto = RecordStatusReturnDTO.success(solanaSyncId, signature, null, null);
+            R result = tradeCoreClient.recordStatusReturn(dto);
+            if (result != null && result.isSuccess()) {
+                log.info("回调交易系统 Memo 已发送成功: solanaSyncId={}", solanaSyncId);
+                return true;
+            } else {
+                String msg = result != null ? result.getMsg() : "未知错误";
+                log.error("回调交易系统 Memo 已发送失败: solanaSyncId={}, msg={}", solanaSyncId, msg);
+                return false;
+            }
+        } catch (Exception e) {
+            log.error("回调交易系统 Memo 已发送异常: solanaSyncId={}", solanaSyncId, e);
+            return false;
+        }
+    }
+
+    @Override
     public boolean callbackWalletRecharge(Long tradeAccountId, String address, BigDecimal amount,
                                           String signature, BigDecimal fee, Long slot) {
         try {

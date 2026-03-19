@@ -34,8 +34,21 @@ public interface ITradeCoreCallbackService {
     boolean callbackRecordStatusFailed(Long solanaSyncId, String signature, String error);
 
     /**
+     * 回调 Memo 已发送（中间态）
+     *
+     * mpx-trade 发送 Memo 上链成功后立即调用，通知 trade-core 更新
+     * trade_solana_sync.status = 20（等待链上确认）并存储 signature。
+     *
+     * @param solanaSyncId trade_solana_sync 主键
+     * @param signature    Solana 交易签名
+     * @param tradeAccountId 交易账户ID（用于日志）
+     * @return 是否回调成功
+     */
+    boolean callbackMemoSent(Long solanaSyncId, String signature, Long tradeAccountId);
+
+    /**
      * 回调钱包充值
-     * 
+     *
      * @param tradeAccountId 交易账户ID
      * @param address 钱包地址
      * @param amount 充值金额

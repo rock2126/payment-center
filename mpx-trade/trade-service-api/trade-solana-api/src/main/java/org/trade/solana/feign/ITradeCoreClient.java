@@ -50,4 +50,16 @@ public interface ITradeCoreClient {
      */
     @PostMapping(TRADE_RECORD_STATUS_RETURN)
     R recordStatusReturn(@Valid @RequestBody RecordStatusReturnDTO recordStatusReturn);
-}
+
+    /**
+     * Memo 已发送通知
+     *
+     * mpx-trade 发送 Memo 交易成功、拿到 signature 后立即调用此接口，
+     * trade-core 收到后将 trade_solana_sync.status 更新为 20（等待链上确认）并存储 signature，
+     * 之后由 mpx-trade confirmedTransaction 定时器在链上确认完成后再回调最终状态。
+     *
+     * @param memoSent Memo 发送信息
+     * @return R 操作结果
+     */
+    @PostMapping(TRADE_MEMO_SENT)
+    R memoSent(@Valid @RequestBody SolanaMemoSentDTO memoSent);
