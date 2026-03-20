@@ -240,7 +240,7 @@ programs/mullet-trade-dapp/src/
 pub const MUSD_MINT: &str = "MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR";
 ```
 
-Mainnet SPL Token 已于 2026-03-20 创建，常量已更新，合约已重编译（282KB，0 errors）。待 SOL 充值后完成 mainnet 合约部署。
+Mainnet SPL Token 已于 2026-03-20 创建，常量已更新，合约已重编译（282KB，0 errors）。合约已于 2026-03-20 部署到 mainnet，Program ID：`MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH`。
 
 ### 7.2 🟡 多签机制（链上层面）
 
@@ -348,7 +348,7 @@ Solana 合约内无法获取当前 tx signature，属链上固有限制。链下
 ## 十一、上线前 Checklist
 
 - [x] 部署独立的 MUSD SPL Token mint，获取真实 mint 地址（`MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR`）
-- [ ] 将 `MUSD_MINT` 常量替换为真实地址，重新编译部署合约（常量已替换 + 已重编译；**合约部署待 SOL 充值后执行**）
+- [x] 将 `MUSD_MINT` 常量替换为真实地址，重新编译并部署合约（Program ID：`MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH`，已于 2026-03-20 部署到 mainnet）
 - [ ] 配置 Squads 多签钱包，将 MUSD mint_authority 移交 Squads PDA
 - [ ] 更新 `MINT_AUTHORITY` 常量为 Squads 多签 PDA 地址
 - [ ] （建议）实现 `MusdConfig` PDA 及紧急暂停机制
@@ -459,8 +459,8 @@ spl-token create-metadata \
 
 | 资产 | CID | URL |
 |------|-----|-----|
-| Logo | `QmNfVZw3kLhkE3cRjrWsZvaSigdfZL2qc3aR9rYLMSK7s8` | `ipfs://QmNfVZw3kLhkE3cRjrWsZvaSigdfZL2qc3aR9rYLMSK7s8` |
-| Metadata JSON | `Qma6adQLdvGKDxCYtTNCJgdoUF5unDphSp5pCvGvpdY8R8` | `https://gateway.pinata.cloud/ipfs/Qma6adQLdvGKDxCYtTNCJgdoUF5unDphSp5pCvGvpdY8R8` |
+| Logo（512×512 项目图标） | `QmbGepxGb9QmECpURWuhAdr9zcFXHRpK6g55FqiSDBD7Zb` | `https://gateway.pinata.cloud/ipfs/QmbGepxGb9QmECpURWuhAdr9zcFXHRpK6g55FqiSDBD7Zb` |
+| Metadata JSON（当前链上） | `QmfJopNN99hhJbu33AebZaYvXTrpoGmLTGkYarkh11ELmC` | `https://gateway.pinata.cloud/ipfs/QmfJopNN99hhJbu33AebZaYvXTrpoGmLTGkYarkh11ELmC` |
 
 ---
 
