@@ -6,7 +6,7 @@ resolution = true
 skip-lint = false
 
 [programs.mainnet]
-mullet_trade_dapp = "MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH"
+mullet_trade_dapp = "MULLQnwfpXkBq7vvscZadb7T2M5ToMyEpJMzaBWLq8o"
 
 [registry]
 url = "https://api.apr.dev"

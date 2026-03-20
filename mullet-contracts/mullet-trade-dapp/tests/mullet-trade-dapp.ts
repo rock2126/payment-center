@@ -26,7 +26,7 @@ import { MulletTradeDapp } from "../target/types/mullet_trade_dapp";
 const HELIUS_URL = "https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3";
 
 // ─── 合约常量 ────────────────────────────────────────────────────
-const PROGRAM_ID        = new PublicKey("MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH");
+const PROGRAM_ID        = new PublicKey("MULLQnwfpXkBq7vvscZadb7T2M5ToMyEpJMzaBWLq8o");
 const MUSD_MINT         = new PublicKey("MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR");
 const MUSD_ACCOUNT_SEED = Buffer.from("musd-tradeAccount");
 const MUSD_CONFIG_SEED  = Buffer.from("musd-config");

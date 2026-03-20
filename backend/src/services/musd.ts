@@ -35,7 +35,7 @@ import type { Env } from '../index';
 // ─────────────────────────────────────────────────────────────────────────────
 // 合约常量
 // ─────────────────────────────────────────────────────────────────────────────
-const PROGRAM_ID  = new PublicKey('MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH');
+const PROGRAM_ID  = new PublicKey('MULLQnwfpXkBq7vvscZadb7T2M5ToMyEpJMzaBWLq8o');
 const MUSD_MINT   = new PublicKey('MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR');
 const TOKEN_PROG  = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
 
