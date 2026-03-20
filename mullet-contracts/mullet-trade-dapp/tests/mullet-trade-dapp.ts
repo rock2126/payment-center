@@ -15,10 +15,15 @@
  */
 import * as anchor from "@coral-xyz/anchor";
 import { BN, Program } from "@coral-xyz/anchor";
-import { PublicKey } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import { getAccount, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { assert } from "chai";
+import { readFileSync } from "fs";
+import { homedir } from "os";
 import { MulletTradeDapp } from "../target/types/mullet_trade_dapp";
+
+// Helius RPC（直连，不走系统代理）
+const HELIUS_URL = "https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3";
 
 // ─── 合约常量 ────────────────────────────────────────────────────
 const PROGRAM_ID        = new PublicKey("MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH");
@@ -34,10 +39,18 @@ const BURN_AMOUNT = new BN(500_000);   // 0.5 MUSD
 
 // ─────────────────────────────────────────────────────────────────
 describe("MUSD 合约 — 端到端测试 (mainnet)", () => {
-  anchor.setProvider(anchor.AnchorProvider.env());
+  // 手动构建 provider，绕过系统代理，直连 Helius
+  const connection = new Connection(HELIUS_URL, "confirmed");
+  const keypairFile = process.env.ANCHOR_WALLET ?? `${homedir()}/.config/solana/id.json`;
+  const keypairBytes = JSON.parse(readFileSync(keypairFile, "utf-8")) as number[];
+  const keypair  = Keypair.fromSecretKey(Uint8Array.from(keypairBytes));
+  const wallet   = new anchor.Wallet(keypair);
+  const provider = new anchor.AnchorProvider(connection, wallet, {
+    commitment: "confirmed",
+    skipPreflight: false,
+  });
+  anchor.setProvider(provider);
 
-  const provider = anchor.getProvider() as anchor.AnchorProvider;
-  const wallet   = provider.wallet as anchor.Wallet;
   const program  = anchor.workspace.MulletTradeDapp as Program<MulletTradeDapp>;
 
   console.log("\n  钱包地址:", wallet.publicKey.toBase58());
