@@ -391,3 +391,136 @@ Signature: 5Rtzx5EEW5AgWP8jgu96j2ie2krciPbyVqrb35briN64Skz5N4khNaKAP6rgXV3h9zV1C
 | Token Program | `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA` |
 | 创建网络 | mainnet-beta |
 | Keypair 文件 | `MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR.json`（**妥善保管，勿提交 git**） |
+
+---
+
+### 12.2 MUSD Token Metadata 上传（Pinata IPFS）
+
+Token 创建后默认无名称/符号/Logo，需通过 Pinata 上传 metadata 并注册到链上。
+
+#### 第一步：注册 Pinata 获取 JWT
+
+1. 访问 [https://www.pinata.cloud](https://www.pinata.cloud) 注册免费账号
+2. 进入 Dashboard → API Keys → New Key
+3. 勾选权限：`pinFileToIPFS`、`pinJSONToIPFS`
+4. 复制生成的 **JWT Token**
+
+#### 第二步：执行上传脚本
+
+```bash
+cd /Users/jong-un/mullet-projects/mullet-contracts/mullet-trade-dapp
+
+PINATA_JWT=your_jwt_token node upload-musd-metadata.mjs
+```
+
+脚本 `upload-musd-metadata.mjs` 会：
+1. 上传 `mullet-logo.png` → 得到 Logo IPFS CID
+2. 上传 metadata JSON（含 name/symbol/description/image）→ 得到 metadata URI
+3. 输出链上注册命令，结果保存到 `musd-metadata-result.json`
+
+**metadata JSON 内容：**
+```json
+{
+  "name": "Mullet USD",
+  "symbol": "MUSD",
+  "description": "Mullet platform stablecoin, 1:1 pegged to USDC on Solana mainnet.",
+  "image": "https://gateway.pinata.cloud/ipfs/<logo_cid>",
+  "external_url": "https://mulletfinance.xyz",
+  "attributes": [
+    { "trait_type": "Type", "value": "Stablecoin" },
+    { "trait_type": "Peg", "value": "USDC 1:1" },
+    { "trait_type": "Decimals", "value": "6" },
+    { "trait_type": "Chain", "value": "Solana" }
+  ]
+}
+```
+
+#### 第三步：注册 Token Metadata 到链上
+
+脚本执行完后会输出如下命令（uri 替换为实际值）：
+
+```bash
+spl-token create-metadata \
+  MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR \
+  --name "Mullet USD" \
+  --symbol "MUSD" \
+  --uri "https://gateway.pinata.cloud/ipfs/<metadata_cid>"
+```
+
+执行后钱包和浏览器（Solscan/Explorer）会显示完整的 Token 名称、符号和 Logo。
+
+| 步骤 | 状态 |
+|------|------|
+| 注册 Pinata 账号，获取 JWT | ✅ 已完成 |
+| 运行 `upload-musd-metadata.mjs` 上传 Logo + metadata | ✅ 已完成 |
+| 执行链上 metadata 注册（Metaplex `createV1`） | ✅ 已完成 |
+
+**上传结果：**
+
+| 资产 | CID | URL |
+|------|-----|-----|
+| Logo | `QmNfVZw3kLhkE3cRjrWsZvaSigdfZL2qc3aR9rYLMSK7s8` | `ipfs://QmNfVZw3kLhkE3cRjrWsZvaSigdfZL2qc3aR9rYLMSK7s8` |
+| Metadata JSON | `Qma6adQLdvGKDxCYtTNCJgdoUF5unDphSp5pCvGvpdY8R8` | `https://gateway.pinata.cloud/ipfs/Qma6adQLdvGKDxCYtTNCJgdoUF5unDphSp5pCvGvpdY8R8` |
+
+---
+
+### 12.3 合约部署（2026-03-20，mainnet）
+
+```bash
+solana program deploy \
+  target/deploy/mullet_trade_dapp.so \
+  --program-id target/deploy/mullet_trade_dapp-keypair.json \
+  --use-rpc
+```
+
+```
+Program Id: MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH
+Signature: 2YZCnvkUXw7ztzD4VdM1RytMKBvx7MCxn7tdPAwmjCB7eccCPp2avA3GJkKE2WN8a3ufVtpHVWP9pFMvksEhRrHV
+```
+
+> 注：`--use-rpc` 避免了默认端点的 TPU 连接超时问题，推荐在 Helius RPC 下使用。
+
+---
+
+### 12.4 MUSD 铸币操作（2026-03-20，mainnet）
+
+铸币前需先为目标钱包创建 MUSD 关联 Token 账户（ATA），再执行铸币。
+
+**第一步：创建 Token 账户**
+
+```bash
+spl-token create-account MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR
+```
+
+```
+Creating account 3YcNxe8BTeCzEsoAAHWQ3tVw4ioS7d1hRFyb7Hrz9tZE
+Signature: trXm2GJdZHjnihx6wfi93GbnMLfvDED1qQQSr4AUexMUk4W9FurZ2LhUCyEeLqYa7okQXUYpWQf9HJY5XgdYidi
+```
+
+**第二步：铸币**
+
+```bash
+spl-token mint MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR <数量>
+```
+
+示例（铸造 100 MUSD）：
+
+```bash
+spl-token mint MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR 100
+```
+
+```
+Minting 100 tokens
+  Token: MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR
+  Recipient: 3YcNxe8BTeCzEsoAAHWQ3tVw4ioS7d1hRFyb7Hrz9tZE
+Signature: 4skJBYTB13xY1oT2Edhj2E5bEEsRnB15fKSAtb24CrF87KuXp2a1pfCgpuziQYncaeMWRSyMpreGYprG94k9TTvr
+```
+
+| 属性 | 值 |
+|------|-----|
+| Token 账户 | `3YcNxe8BTeCzEsoAAHWQ3tVw4ioS7d1hRFyb7Hrz9tZE` |
+| 持有钱包 | `4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w` |
+| 铸造数量 | 100 MUSD |
+| 当前总供应量 | 100 MUSD |
+
+> 注：只有 `mint_authority`（`4AiFD35M6...`）可以铸币。如需向其他地址铸币，在 `spl-token mint` 后追加目标 Token 账户地址作为第三个参数。
