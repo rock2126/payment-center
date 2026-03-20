@@ -8,6 +8,9 @@ resolver = "2"
 overflow-checks = true
 lto = "fat"
 codegen-units = 1
+opt-level = "z"     # optimize for size
+strip = "symbols"   # strip debug symbols from final .so
+
 [profile.release.build-override]
 opt-level = 3
 incremental = false
