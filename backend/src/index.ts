@@ -39,6 +39,7 @@ import verifyRoutes from './routes/verify-routes';
 import tradePaymentRoutes from './routes/trade-payment';
 import depositAddressRoutes from './routes/deposit-address';
 import withdrawConfigRoutes from './routes/withdraw-config';
+import musdRoutes from './routes/musd-routes';
 import * as coboDatabaseSchema from './database/privy-schema';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import kmsRoutes from './routes/kms-routes';
@@ -117,6 +118,8 @@ export interface Env {
 	MULTI_SIGNER_ENABLED?: string; // Enabled signers: 'privy', 'kms', or 'privy,kms'
 	// Admin API Key (管理后台接口鉴权)
 	ADMIN_API_KEY?: string; // Set via: wrangler secret put ADMIN_API_KEY
+    // MUSD 铸币权限私钥（MINT_AUTHORITY = 4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w）
+    MUSD_AUTHORITY_SECRET_KEY?: string; // JSON byte数组格式，运行: wrangler secret put MUSD_AUTHORITY_SECRET_KEY
 }
 
 // Export Durable Objects for wrangler
@@ -268,6 +271,7 @@ app.route('/api/verify', verifyRoutes); // 出金安全验证 (OTP / wallet-sign
 app.route('/api/trade-payment/paymentApi', tradePaymentRoutes); // 管理后台出入金 API
 app.route('/api/deposit', depositAddressRoutes); // 存款地址 & 支持链/币种配置
 app.route('/api/withdraw', withdrawConfigRoutes); // 出金链 & 币种配置（独立于入金）
+app.route('/api/musd', musdRoutes); // MUSD 铸造/销毁 & 紧急暂停管理
 
 // WebSocket routes
 app.route('/ws', createWebSocketRoutes());

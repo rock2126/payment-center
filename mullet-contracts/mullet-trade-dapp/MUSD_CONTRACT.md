@@ -362,7 +362,7 @@ Solana 合约内无法获取当前 tx signature，属链上固有限制。链下
 - [ ] 配置 Squads 多签钱包，将 MUSD mint_authority 移交 Squads PDA
 - [ ] 更新 `MINT_AUTHORITY` 常量为 Squads 多签 PDA 地址
 - [x] （建议）实现 `MusdConfig` PDA 及紧急暂停机制（`init_musd_config` + `set_paused` 指令，mint/burn 入口均已接入暂停检查）
-- [ ] 在 devnet 完成铸币/销毁端到端测试（含异常场景）
+- [ ] 在 mainet 完成铸币/销毁端到端测试（含异常场景）
 - [ ] 通过 ≥ 2 家安全公司审计，修复所有高危/中危漏洞
 - [ ] 配置归集监控、余额预警
 - [ ] 配置链上事件监听（MintEvent / BurnEvent）与平台数据核对逻辑

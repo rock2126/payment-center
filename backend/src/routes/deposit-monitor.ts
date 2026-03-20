@@ -23,6 +23,7 @@ import type { Env } from '../index';
 import { LiFiSwapService } from '../services/lifiSwapService';
 import { recordLedgerEvent, completeDeposit, reportChannelException } from '../services/ledger';
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
+import { mintMusdAfterDeposit } from '../services/musd';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -797,6 +798,24 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           db,
         });
         // 同步更新 deposit 状态为 completed（已在 insert 时设置）
+
+        // ── MUSD 铸造：充值完成后在链上铸出等额 MUSD 至用户 PDA 账户 ──
+        mintMusdAfterDeposit(c.env, tradeAccountId, deposit.rawAmount).then(
+          ({ initSig, mintSig }) => {
+            console.log(
+              `[MUSD Mint] deposit=${depositId} tradeAccountId=${tradeAccountId}`,
+              `amount=${deposit.rawAmount}`,
+              initSig ? `initSig=${initSig}` : '',
+              `mintSig=${mintSig}`,
+            );
+          },
+        ).catch((mintErr: any) => {
+          // 铸造失败不阻断入金流程，记录错误，人工补偿
+          console.error(
+            `[MUSD Mint] FAILED for deposit=${depositId} tradeAccountId=${tradeAccountId}:`,
+            mintErr.message,
+          );
+        });
       } catch (ledgerErr: any) {
         console.error(`[DepositMonitor] Ledger completeDeposit failed for ${depositId}:`, ledgerErr.message);
       }

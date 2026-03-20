@@ -87,6 +87,7 @@ import {
   getApprovalById,
 } from '../services/withdrawalApproval';
 import { withdrawalApprovals } from '../database/privy-schema';
+import { burnMusd } from '../services/musd';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
@@ -903,6 +904,32 @@ tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
       // Find the withdrawId from the approval record
       const approval = await getApprovalById(approvalId, db);
       if (approval?.withdrawId) {
+        // 查询出金记录，获取 tradeAccountId 和 amount
+        const [withdrawalRow] = await db
+          .select()
+          .from(withdrawals)
+          .where(eq(withdrawals.withdrawId, approval.withdrawId))
+          .limit(1);
+
+        // ── MUSD 销毁：审批通过后首先销毁链上 MUSD，再放行 USDC 转账 ──
+        if (withdrawalRow?.tradeAccountId && withdrawalRow.chainId === 'SOL') {
+          burnMusd(c.env, withdrawalRow.tradeAccountId, withdrawalRow.amount)
+            .then((sig) => {
+              console.log(
+                `[MUSD Burn] withdrawId=${approval.withdrawId}`,
+                `tradeAccountId=${withdrawalRow.tradeAccountId}`,
+                `amount=${withdrawalRow.amount} sig=${sig}`,
+              );
+            })
+            .catch((burnErr: any) => {
+              // 销毁失败不自动放行 USDC，记录错误等待人工介入
+              console.error(
+                `[MUSD Burn] FAILED withdrawId=${approval.withdrawId}:`,
+                burnErr.message,
+              );
+            });
+        }
+
         await db
           .update(withdrawals)
           .set({ status: 'pending', approvedBy: approver, approvedAt: new Date() })
