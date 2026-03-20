@@ -1,4 +1,4 @@
-# MUSD 铸币/销毁技术规范与合约评审
+# MUSD 铸币/销毁合约技术规范与部署文档
 
 > 合约路径：`programs/mullet-trade-dapp/src/musd/`  
 > 最后更新：2026-03-20
