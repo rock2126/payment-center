@@ -1,7 +1,7 @@
 import * as anchor from "@coral-xyz/anchor";
 import { Program } from "@coral-xyz/anchor";
 import { Keypair, PublicKey } from '@solana/web3.js'
-import { MarsBettaTradeDapp } from "../target/types/mars_betta_trade_dapp";
+import { MulletTradeDapp } from "../target/types/mullet_trade_dapp";
 import { BN } from "@coral-xyz/anchor";
 import {
   TOKEN_PROGRAM_ID,
@@ -10,11 +10,11 @@ import {
   getAccount,
 } from "@solana/spl-token";
 
-describe("mars-betta-trade-dapp", () => {
+describe("mullet-trade-dapp", () => {
   // Configure the client to use the local cluster.
   anchor.setProvider(anchor.AnchorProvider.env());
 
-  const program = anchor.workspace.marsBettaTradeDapp as Program<MarsBettaTradeDapp>;
+  const program = anchor.workspace.mulletTradeDapp as Program<MulletTradeDapp>;
 
   const mint = new PublicKey("Gh9ZwEmdLJ8DscKNTkTqPbNwLNNBjuSzaG9Vp2KGtKJr");
   const lbPoolId = "2";
