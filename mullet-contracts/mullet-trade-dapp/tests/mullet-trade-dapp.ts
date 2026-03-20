@@ -1,310 +1,282 @@
+/**
+ * MUSD 合约端到端测试（Mainnet）
+ *
+ * 覆盖场景：
+ *  1. init_musd_config  — 初始化全局配置 PDA（幂等，已存在则跳过）
+ *  2. init_musd_account — 初始化用户 MUSD PDA 账户（init_if_needed，幂等）
+ *  3. mint_to           — 铸造 1 MUSD，验证余额增加
+ *  4. burn_musd         — 销毁 0.5 MUSD，验证余额减少
+ *  5. set_paused(true)  — 暂停后 mint 应被拒绝（ContractPaused）
+ *  6. set_paused(false) — 恢复后 mint 应正常成功
+ *  7. burn 余额不足     — 应返回 InsufficientAmount 错误
+ *
+ * 运行方式：
+ *   anchor test --skip-local-validator
+ */
 import * as anchor from "@coral-xyz/anchor";
-import { Program } from "@coral-xyz/anchor";
-import { Keypair, PublicKey } from '@solana/web3.js'
+import { BN, Program } from "@coral-xyz/anchor";
+import { PublicKey } from "@solana/web3.js";
+import { getAccount, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { assert } from "chai";
 import { MulletTradeDapp } from "../target/types/mullet_trade_dapp";
-import { BN } from "@coral-xyz/anchor";
-import {
-  TOKEN_PROGRAM_ID,
-  TOKEN_2022_PROGRAM_ID,
-  getAssociatedTokenAddress,
-  getAccount,
-} from "@solana/spl-token";
 
-describe("mullet-trade-dapp", () => {
-  // Configure the client to use the local cluster.
+// ─── 合约常量 ────────────────────────────────────────────────────
+const PROGRAM_ID        = new PublicKey("MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH");
+const MUSD_MINT         = new PublicKey("MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR");
+const MUSD_ACCOUNT_SEED = Buffer.from("musd-tradeAccount");
+const MUSD_CONFIG_SEED  = Buffer.from("musd-config");
+
+// 测试用 tradeAccountId（后端系统唯一 ID）
+const TRADE_ACCOUNT_ID = "test-musd-001";
+// 铸造 / 销毁数量（MUSD 精度 6 位，同 USDC）
+const MINT_AMOUNT = new BN(1_000_000); // 1 MUSD
+const BURN_AMOUNT = new BN(500_000);   // 0.5 MUSD
+
+// ─────────────────────────────────────────────────────────────────
+describe("MUSD 合约 — 端到端测试 (mainnet)", () => {
   anchor.setProvider(anchor.AnchorProvider.env());
 
-  const program = anchor.workspace.mulletTradeDapp as Program<MulletTradeDapp>;
+  const provider = anchor.getProvider() as anchor.AnchorProvider;
+  const wallet   = provider.wallet as anchor.Wallet;
+  const program  = anchor.workspace.MulletTradeDapp as Program<MulletTradeDapp>;
 
-  const mint = new PublicKey("Gh9ZwEmdLJ8DscKNTkTqPbNwLNNBjuSzaG9Vp2KGtKJr");
-  const lbPoolId = "2";
-  const tradeAccountId = "159635576";
-  const bagOrderId = "1952267247548211202";
+  console.log("\n  钱包地址:", wallet.publicKey.toBase58());
+  console.log("  程序 ID :", program.programId.toBase58());
 
-  // // ------ 初始化保证金池 6bEyr5UpvTHyeUPMcDWK3yBXMSfr42VwBx4pH4EZiou4
-  // it('InitLB Counter', async () => {
+  // 派生 PDA
+  const [musdConfigPda] = PublicKey.findProgramAddressSync(
+    [MUSD_CONFIG_SEED],
+    PROGRAM_ID,
+  );
+  const [musdTokenAccountPda] = PublicKey.findProgramAddressSync(
+    [MUSD_ACCOUNT_SEED, Buffer.from(TRADE_ACCOUNT_ID)],
+    PROGRAM_ID,
+  );
 
-  //   const seeds = [Buffer.from("token-margin")];
-  //   const [marginTokenPool, _bump] = anchor.web3.PublicKey.findProgramAddressSync(seeds, program.programId);
+  console.log("  MusdConfig PDA      :", musdConfigPda.toBase58());
+  console.log("  MUSD Token Acct PDA :", musdTokenAccountPda.toBase58());
 
-  //   const tx = await program.methods
-  //     .initMarginPool()
-  //     .accounts({
-  //       mint: mint,
-  //       tokenProgram: TOKEN_PROGRAM_ID,
-  //       marginTokenPool: marginTokenPool
-  //     })
-  //     .rpc();
-  //   console.log("InitMarginPoolTX", tx);
-  // })
- 
-  // // ------ 初始化LB池 6bEyr5UpvTHyeUPMcDWK3yBXMSfr42VwBx4pH4EZiou4
-  // it('InitLB Counter', async () => {
+  // ── 1. init_musd_config ───────────────────────────────────────
+  it("1. init_musd_config — 初始化全局配置 PDA", async () => {
+    try {
+      const tx = await program.methods
+        .initMusdConfig()
+        .accounts({
+          authority: wallet.publicKey,
+          musdConfig: musdConfigPda,
+          systemProgram: anchor.web3.SystemProgram.programId,
+        })
+        .rpc();
+      console.log("    ✅ initMusdConfig tx:", tx);
+    } catch (e: any) {
+      // init 约束保证只能初始化一次，已存在则跳过
+      if (
+        e.message?.includes("already in use") ||
+        e.logs?.some((l: string) => l.includes("already in use"))
+      ) {
+        console.log("    ℹ️  MusdConfig 已存在，跳过初始化");
+      } else {
+        throw e;
+      }
+    }
 
-  //   const seeds = [Buffer.from("token-LB"), Buffer.from(lbPoolId)];
-  //   const [lbTokenAccount, _bump] = anchor.web3.PublicKey.findProgramAddressSync(seeds, program.programId);
-
-  //   const tx = await program.methods
-  //     .initLb(lbPoolId)
-  //     .accounts({
-  //       mint: mint,
-  //       tokenProgram: TOKEN_PROGRAM_ID,
-  //       lbTokenAccount: lbTokenAccount
-  //     })
-  //     .rpc();
-  //   console.log("InitLBTX", tx);
-  // })
-  
-  // // ------ 初始化用户资金账户 9Cw2mNWyPXrq9HbvSBiaypVSMkekjcEv1uEW5u9HgZ8h
-  // it('InitTradeAccount Counter', async () => {
-  //   const seeds = [Buffer.from("token-tradeAccount"), Buffer.from(tradeAccountId)];
-  //   const [tradeTokenAccount, _bump] = anchor.web3.PublicKey.findProgramAddressSync(seeds, program.programId);
-
-  //   const tx = await program.methods
-  //     .initAccount(tradeAccountId)
-  //     .accounts({
-  //       mint: mint,
-  //       tokenProgram: TOKEN_PROGRAM_ID,
-  //       tradeTokenAccount: tradeTokenAccount
-  //     })
-  //     .rpc();
-  //   console.log("InitTradeAccountTX", tx);
-  // })
-
-  // // ------ 初始化持仓订单
-  // it('InitBagOrder Counter', async () => {
-  //   const seeds = [Buffer.from("bagOrder"), Buffer.from(tradeAccountId), Buffer.from(bagOrderId)];
-  //   const [bagOrder, _bump] = anchor.web3.PublicKey.findProgramAddressSync(seeds, program.programId);
-
-  //   const initBagOrderTx = await program.methods
-  //     .initBagOrder(tradeAccountId, bagOrderId)
-  //     .accounts({bagOrder: bagOrder})
-  //     .rpc();
-
-  //   console.log("InitBagOrderTX: ", initBagOrderTx);
-  // })
-
-  // ------ 关闭持仓订单
-  // it('CloseBagOrder Counter', async () => {
-  //   const seeds = [Buffer.from("bagOrder"), Buffer.from(tradeAccountId), Buffer.from(bagOrderId)];
-  //   const [bagOrder, _bump] = anchor.web3.PublicKey.findProgramAddressSync(seeds, program.programId);
-
-  //   const closeAccountTx = await program.methods
-  //     .closeBagOrder(tradeAccountId, bagOrderId)
-  //     .accounts({bagOrder: bagOrder})
-  //     .rpc();
-  //   console.log("CloseBagOrderTx: ", closeAccountTx);
-  // })
-
-  // ------ 充值
-  // it('Recharge Counter', async () => {
-  //   const fromTokenAccount = await getAssociatedTokenAddress(
-  //     mint,
-  //     program.provider.publicKey,
-  //     false,
-  //     TOKEN_PROGRAM_ID, 
-  //   );
-  //   const toProgramAddress = "3MRXecR94SRnELopiHmf1jrTdDACSwdAFgBhUbuqaBeo";
-  //   const toProgramId = new anchor.web3.PublicKey(toProgramAddress);
-    
-  //   const rechargeTx = await program.methods
-  //     .recharge(new BN(100))
-  //     .accounts({mint: mint, from: fromTokenAccount, to: toProgramId, tokenProgram: TOKEN_PROGRAM_ID})
-  //     .rpc();
-  //   console.log("RechargeTx: ", rechargeTx);
-  // })
-
-  // // ------ 出金到签名地址
-  // it('Withdraw Counter', async () => {
-  //   const withdrawTx = await program.methods
-  //     .withdraw(tradeAccountId, new BN(1000000))
-  //     .accounts({
-  //       mint: mint, 
-  //       tokenProgram: TOKEN_PROGRAM_ID,
-  //     })
-  //     .rpc();
-  //   console.log("WithdrawTx: ", withdrawTx);
-  // })
-
-  // ------ 成交记录成交
-  // it('Tradeing Counter', async () => {
-  //   // 持仓单
-  //   const bagOrderSeeds = [Buffer.from("bagOrder"), Buffer.from(tradeAccountId), Buffer.from(bagOrderId)];
-  //   const [bagOrder, _bump] = anchor.web3.PublicKey.findProgramAddressSync(bagOrderSeeds, program.programId);
-  //   // 成交记录
-  //   const tradeRecord = [
-  //     '【Open】symbol: EURUSD, startPrice：10000，volume: 1, margin: 100000000, leverageMultiple: 1, transactionFee: 20000, inventoryFee: 60000', 
-  //     '【Close】symbol: EURUSD, startPrice：10000，volume: 1, margin: 100000000, leverageMultiple: 1, transactionFee: 20000, inventoryFee: 60000'
-  //   ];
-
-  //   try {
-  //     const tradeingTx = await program.methods
-  //       .tradeing(tradeAccountId, bagOrderId,
-
-  //         // 创建订单
-  //         // tradeRecord,            // 成交记录
-  //         // "20",                   // 订单模式
-  //         // "EURUSD",               // 交易品种
-  //         // "10",                   // Buy/Sell
-  //         // new BN(2),              // 订单手数
-  //         // "10",                   // 保证金类型
-  //         // new BN(2 * 100000),  // 基础保证金WWW
-  //         // new BN(2 * 100000),  // 订单保证金
-  //         // new BN(1.05085000),     // 开仓均价
-  //         // new BN(1),              // 杠杆倍数
-  //         // new BN(100),              // 手续费
-  //         // new BN(300),            // 库存费
-  //         // null,                   // 止盈
-  //         // null,                   // 止损
-  //         // new BN(0 * 100000),             // 盈亏
-  //         // new BN(0 * 100000),             // 保证金（旧）
-  //         // new BN(2 * 100000),             // 保证金（新）
-
-  //         // 平仓订单
-  //         tradeRecord,            // 成交记录
-  //         "20",                   // 订单模式
-  //         "EURUSD",               // 交易品种
-  //         "10",                   // Buy/Sell
-  //         new BN(1),              // 订单手数
-  //         "10",                   // 保证金类型
-  //         new BN(1 * 100000),  // 基础保证金WWW
-  //         new BN(1 * 100000),  // 订单保证金
-  //         new BN(1.05085000),     // 开仓均价
-  //         new BN(1),              // 杠杆倍数
-  //         new BN(100),              // 手续费
-  //         new BN(300),            // 库存费
-  //         null,                   // 止盈
-  //         null,                   // 止损
-  //         new BN(2 * 100000),             // 盈亏
-  //         new BN(2 * 100000),             // 保证金（旧）
-  //         new BN(1 * 100000),             // 保证金（新）
-  //       )       
-  //       .accounts({
-  //         mint: mint, 
-  //         bagOrder: bagOrder,
-  //         tokenProgram: TOKEN_PROGRAM_ID,
-  //       })
-  //       .rpc();
-    
-  //     console.log("TradeingTx: ", tradeingTx);
-  //   } catch (_err) {
-  //       console.log("Error:", _err);
-  //   }
-  // })
-
-  // // ------ 添加/减少保证金
-  // it("AddSubMargin!", async () => {
-  //   // 用户持仓单PDA
-  //   const seeds = [Buffer.from("bagOrder"), Buffer.from(tradeAccountId), Buffer.from(bagOrderId)];
-  //   const [bagOrder, _bump] = anchor.web3.PublicKey.findProgramAddressSync(seeds, program.programId);
-
-  //   // 添加/减少保证金
-  //   const addSubMarginTx = await program.methods
-  //     .addSubMargin(tradeAccountId, bagOrderId, new BN(1 * 100000))
-  //     .accounts({
-  //       mint: mint, 
-  //       bagOrder: bagOrder,
-  //       tokenProgram: TOKEN_PROGRAM_ID,
-  //     })
-  //     .rpc();
-  //   console.log("AddSubMarginTx: ", addSubMarginTx);
-  // });
-
-  // ------ 读取程序数据
-  it("query AccountInfo!", async () => {
-    // 本地钱包主地址查询
-    const mainAddress = new PublicKey("4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w");
-    const mainToken = await getAssociatedTokenAddress(
-      mint,
-      mainAddress
+    const config = await program.account.musdConfig.fetch(musdConfigPda);
+    assert.equal(config.paused, false, "初始 paused 应为 false");
+    assert.ok(
+      config.authority.equals(wallet.publicKey),
+      `authority 应为当前钱包`,
     );
-    const mainInfo = await getAccount(
-      program.provider.connection,
-      mainToken
-    );
-    console.log("main Token Account", mainInfo);
-
-    // // 保证金池池查询
-    // const [marginTokenPool, marginBump] = anchor.web3.PublicKey.findProgramAddressSync(
-    //   [Buffer.from("token-margin")],
-    //   program.programId,
-    // );
-    // const lbInfo = await getAccount(
-    //   program.provider.connection,
-    //   marginTokenPool
-    // );
-    // console.log("LB Token Account", lbInfo);
-
-    // // LB池查询
-    // const [lbToken, lbBump] = anchor.web3.PublicKey.findProgramAddressSync(
-    //   [Buffer.from("token-LB"), Buffer.from(lbPoolId)],
-    //   program.programId,
-    // );
-    // const lbInfo = await getAccount(
-    //   program.provider.connection,
-    //   lbToken
-    // );
-    // console.log("LB Token Account", lbInfo);
-
-    // TradeAccount交易账号查询
-    const [tradeToken, tradeBump] = anchor.web3.PublicKey.findProgramAddressSync(
-      [Buffer.from("token-tradeAccount"), Buffer.from(tradeAccountId)],
-      program.programId,
-    );
-    const tradeInfo = await getAccount(
-      program.provider.connection,
-      tradeToken
-    );
-    console.log("Trade Token Account", tradeInfo);
-
-    // // PDA持仓信息查询
-    // const seeds = [Buffer.from("bagOrder"), Buffer.from(tradeAccountId), Buffer.from(bagOrderId)];
-    // const [bagOrder, _bump] = anchor.web3.PublicKey.findProgramAddressSync(seeds, program.programId);
-    // const infoStruct = await program.account.bagOrder.fetch(bagOrder);
-    // console.log(bagOrder);
-    // console.log("PDA BagOrder", infoStruct);
+    console.log("    config.authority:", config.authority.toBase58());
+    console.log("    config.paused   :", config.paused);
   });
 
-  // ------------------------------ 添加/减少保证金 ------------------------------
-  // it("InitFollowPool!", async () => {
-  //   const fromTokenAccount = await getAssociatedTokenAddress(
-  //     mint,
-  //     program.provider.publicKey,
-  //     false,
-  //     TOKEN_PROGRAM_ID,
-  //   );
+  // ── 2. init_musd_account ──────────────────────────────────────
+  it("2. init_musd_account — 初始化用户 MUSD PDA 账户（幂等）", async () => {
+    const tx = await program.methods
+      .initMusdAccount(TRADE_ACCOUNT_ID)
+      .accounts({
+        signer: wallet.publicKey,
+        musdMint: MUSD_MINT,
+        musdTokenAccount: musdTokenAccountPda,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        systemProgram: anchor.web3.SystemProgram.programId,
+      })
+      .rpc();
+    console.log("    ✅ initMusdAccount tx:", tx);
 
-  //   const protocolVaultAddress = "5u3KCquGLaqRfUtvNh6x6oS87dwVCUVd6RNsowQCWB45";
-  //   const protocolVault = new anchor.web3.PublicKey(protocolVaultAddress);
-  //   const protocolVaultToken = await getAssociatedTokenAddress(
-  //     mint,
-  //     protocolVault,
-  //     false,
-  //     TOKEN_PROGRAM_ID,
-  //   );
+    const acct = await getAccount(
+      provider.connection,
+      musdTokenAccountPda,
+      "confirmed",
+      TOKEN_PROGRAM_ID,
+    );
+    console.log("    MUSD 账户地址:", musdTokenAccountPda.toBase58());
+    console.log("    当前余额     :", acct.amount.toString());
+  });
 
+  // ── 3. mint_to ───────────────────────────────────────────────
+  it("3. mint_to — 铸造 1 MUSD，验证余额增加", async () => {
+    const before = (await getAccount(
+      provider.connection, musdTokenAccountPda, "confirmed", TOKEN_PROGRAM_ID,
+    )).amount;
 
-  //   const mainAccountId = "115695212";
-  //   const followAccountId = "199028473";
-  //   // 用户持仓单PDA
-  //   const seeds1 = [Buffer.from("token-tradeAccount"), Buffer.from(mainAccountId)];
-  //   const [mainAccount, _bump1] = anchor.web3.PublicKey.findProgramAddressSync(seeds1, program.programId);
-    
-  //   const seeds2 = [Buffer.from("token-tradeAccount"), Buffer.from(followAccountId)];
-  //   const [followAccount, _bump2] = anchor.web3.PublicKey.findProgramAddressSync(seeds2, program.programId);
+    const tx = await program.methods
+      .mintTo(TRADE_ACCOUNT_ID, MINT_AMOUNT)
+      .accounts({
+        mintAuthority: wallet.publicKey,
+        musdMint: MUSD_MINT,
+        musdTokenAccount: musdTokenAccountPda,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        musdConfig: musdConfigPda,
+      })
+      .rpc();
+    console.log("    ✅ mintTo tx:", tx);
 
-  //   // 添加/减少保证金
-  //   const initFollowPoolTx = await program.methods
-  //     .initFollowPool(followAccountId, mainAccountId, "wynn", new BN(100 * 1000000), new BN(100 * 1000000))
-  //     .accounts({
-  //       mint: mint, 
-  //       protocolVault: protocolVaultToken,
-  //       mainAccount: mainAccount,
-  //       followAccount: followAccount,
-  //       tokenProgram: TOKEN_PROGRAM_ID,
-  //     })
-  //     .rpc();
-  //   console.log("initFollowPoolTx: ", initFollowPoolTx);
-  // });
+    const after = (await getAccount(
+      provider.connection, musdTokenAccountPda, "confirmed", TOKEN_PROGRAM_ID,
+    )).amount;
 
+    assert.equal(
+      (after - before).toString(),
+      MINT_AMOUNT.toString(),
+      "余额应增加 1_000_000",
+    );
+    console.log(`    余额变化: ${before} → ${after}  (+${after - before})`);
+  });
+
+  // ── 4. burn_musd ─────────────────────────────────────────────
+  it("4. burn_musd — 销毁 0.5 MUSD，验证余额减少", async () => {
+    const before = (await getAccount(
+      provider.connection, musdTokenAccountPda, "confirmed", TOKEN_PROGRAM_ID,
+    )).amount;
+
+    const tx = await program.methods
+      .burnMusd(TRADE_ACCOUNT_ID, BURN_AMOUNT)
+      .accounts({
+        signer: wallet.publicKey,
+        musdMint: MUSD_MINT,
+        musdTokenAccount: musdTokenAccountPda,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        musdConfig: musdConfigPda,
+      })
+      .rpc();
+    console.log("    ✅ burnMusd tx:", tx);
+
+    const after = (await getAccount(
+      provider.connection, musdTokenAccountPda, "confirmed", TOKEN_PROGRAM_ID,
+    )).amount;
+
+    assert.equal(
+      (before - after).toString(),
+      BURN_AMOUNT.toString(),
+      "余额应减少 500_000",
+    );
+    console.log(`    余额变化: ${before} → ${after}  (-${before - after})`);
+  });
+
+  // ── 5. set_paused(true) + mint 应被拒 ────────────────────────
+  it("5. set_paused(true) — 暂停后 mint 应返回 ContractPaused", async () => {
+    const pauseTx = await program.methods
+      .setPaused(true)
+      .accounts({
+        authority: wallet.publicKey,
+        musdConfig: musdConfigPda,
+      })
+      .rpc();
+    console.log("    ✅ setPaused(true) tx:", pauseTx);
+
+    const config = await program.account.musdConfig.fetch(musdConfigPda);
+    assert.equal(config.paused, true, "paused 应为 true");
+
+    try {
+      await program.methods
+        .mintTo(TRADE_ACCOUNT_ID, new BN(1))
+        .accounts({
+          mintAuthority: wallet.publicKey,
+          musdMint: MUSD_MINT,
+          musdTokenAccount: musdTokenAccountPda,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          musdConfig: musdConfigPda,
+        })
+        .rpc();
+      assert.fail("暂停状态下 mint 应该失败");
+    } catch (e: any) {
+      const isContractPaused =
+        e?.error?.errorCode?.code === "ContractPaused" ||
+        e?.message?.includes("ContractPaused") ||
+        e?.logs?.some((l: string) => l.includes("ContractPaused"));
+      assert.ok(isContractPaused, `应为 ContractPaused 错误，实际: ${e?.message}`);
+      console.log("    ✅ 暂停状态下 mint 正确被拒绝（ContractPaused）");
+    }
+  });
+
+  // ── 6. set_paused(false) + mint 恢复 ─────────────────────────
+  it("6. set_paused(false) — 恢复后 mint 正常成功", async () => {
+    const resumeTx = await program.methods
+      .setPaused(false)
+      .accounts({
+        authority: wallet.publicKey,
+        musdConfig: musdConfigPda,
+      })
+      .rpc();
+    console.log("    ✅ setPaused(false) tx:", resumeTx);
+
+    const config = await program.account.musdConfig.fetch(musdConfigPda);
+    assert.equal(config.paused, false, "paused 应恢复为 false");
+
+    const before = (await getAccount(
+      provider.connection, musdTokenAccountPda, "confirmed", TOKEN_PROGRAM_ID,
+    )).amount;
+
+    const tx = await program.methods
+      .mintTo(TRADE_ACCOUNT_ID, MINT_AMOUNT)
+      .accounts({
+        mintAuthority: wallet.publicKey,
+        musdMint: MUSD_MINT,
+        musdTokenAccount: musdTokenAccountPda,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        musdConfig: musdConfigPda,
+      })
+      .rpc();
+
+    const after = (await getAccount(
+      provider.connection, musdTokenAccountPda, "confirmed", TOKEN_PROGRAM_ID,
+    )).amount;
+
+    assert.ok(after > before, "恢复后余额应增加");
+    console.log("    ✅ 恢复后 mint 成功, tx:", tx);
+    console.log(`    余额变化: ${before} → ${after}`);
+  });
+
+  // ── 7. burn 余额不足 ──────────────────────────────────────────
+  it("7. burn_musd — 余额不足时返回 InsufficientAmount", async () => {
+    const current = (await getAccount(
+      provider.connection, musdTokenAccountPda, "confirmed", TOKEN_PROGRAM_ID,
+    )).amount;
+
+    // 超出当前余额 1 个最小单位
+    const overAmount = new BN(current.toString()).addn(1);
+
+    try {
+      await program.methods
+        .burnMusd(TRADE_ACCOUNT_ID, overAmount)
+        .accounts({
+          signer: wallet.publicKey,
+          musdMint: MUSD_MINT,
+          musdTokenAccount: musdTokenAccountPda,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          musdConfig: musdConfigPda,
+        })
+        .rpc();
+      assert.fail("余额不足时 burn 应该失败");
+    } catch (e: any) {
+      const isInsufficient =
+        e?.error?.errorCode?.code === "InsufficientAmount" ||
+        e?.message?.includes("InsufficientAmount") ||
+        e?.logs?.some((l: string) => l.includes("InsufficientAmount"));
+      assert.ok(isInsufficient, `应为 InsufficientAmount 错误，实际: ${e?.message}`);
+      console.log("    ✅ 余额不足时 burn 正确被拒绝（InsufficientAmount）");
+      console.log(`    当前余额: ${current}, 尝试销毁: ${overAmount.toString()}`);
+    }
+  });
 });
