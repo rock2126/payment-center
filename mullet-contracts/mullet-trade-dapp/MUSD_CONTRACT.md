@@ -21,7 +21,7 @@
 |------|-----|
 | 代币类型 | Solana 链 SPL 标准稳定币 |
 | 锚定比例 | 1:1 锚定 USDC |
-| 铸币地址 | 待部署后确定（当前合约为占位符，**上线前必须替换**） |
+| 铸币地址 | `MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR` |
 | mint_authority | 平台多签钱包（当前为单签 `MINT_AUTHORITY`，上线前切换 Squads 多签） |
 | 精度 | 6 位小数（与 USDC 一致） |
 | 程序 ID | `Bjy722TWt5mkJ6pk9wkHUvW4GuwserAhSBH9J39x2Lu` |
@@ -198,12 +198,12 @@ pub fn init_musd_account(
 ## 五、合约文件结构
 
 ```
-programs/mars-trade-dapp/src/
+programs/mullet-trade-dapp/src/
 ├── lib.rs                    # 程序入口，注册所有指令
 ├── constants/mod.rs          # 全局常量
 │   ├── OWNER                 # 合约所有者地址
 │   ├── MINT_AUTHORITY        # 铸币/销毁权限地址（当前单签，上线切换为多签 PDA）
-│   ├── MUSD_MINT             # MUSD mint 地址（⚠️ 当前为占位符）
+│   ├── MUSD_MINT             # MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR
 │   └── MUSD_ACCOUNT_SEED     # "musd-tradeAccount"
 ├── errors/mod.rs             # 错误码定义
 └── musd/
@@ -225,7 +225,7 @@ programs/mars-trade-dapp/src/
 | MintEvent / BurnEvent 事件 | ✅ 实现（无 txHash） | txHash 由链下监听补全 |
 | 权限控制（仅 MINT_AUTHORITY） | ✅ 完整实现 | |
 | 余额检查（burn 前） | ✅ 完整实现 | |
-| MUSD_MINT 填写真实地址 | ❌ 占位符，**阻断上线** | 部署 token 后必须替换 |
+| MUSD_MINT 填写真实地址 | ✅ `MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR` | mainnet token 已创建，合约已重编译 |
 | 多签机制（铸币 3/5、销毁 2/3） | ❌ 链上未实现 | 推荐 Squads 协议链下实现 |
 | 紧急暂停机制 | ❌ 未实现 | 建议新增 MusdConfig PDA |
 | 用户自主 burn（签名授权） | ❌ 仅平台可调 | 视业务需求决定 |
@@ -234,15 +234,13 @@ programs/mars-trade-dapp/src/
 
 ## 七、缺口详细说明
 
-### 7.1 🔴 阻断上线：`MUSD_MINT` 是占位符
+### 7.1 ✅ 已修复：`MUSD_MINT` 已填入真实地址
 
 ```rust
-pub const MUSD_MINT: &str = "MUSDxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx";
+pub const MUSD_MINT: &str = "MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR";
 ```
 
-所有 `mint_to`、`burn_musd`、`init_musd_account` 运行时会调用 `.parse::<Pubkey>().unwrap()` panic，交易必定失败。
-
-**修复**：部署 MUSD SPL Token → 获取真实 mint 地址 → 填入常量 → 重新编译部署。
+Mainnet SPL Token 已于 2026-03-20 创建，常量已更新，合约已重编译（282KB，0 errors）。待 SOL 充值后完成 mainnet 合约部署。
 
 ### 7.2 🟡 多签机制（链上层面）
 
@@ -349,8 +347,8 @@ Solana 合约内无法获取当前 tx signature，属链上固有限制。链下
 
 ## 十一、上线前 Checklist
 
-- [ ] 部署独立的 MUSD SPL Token mint，获取真实 mint 地址
-- [ ] 将 `MUSD_MINT` 常量替换为真实地址，重新编译部署合约
+- [x] 部署独立的 MUSD SPL Token mint，获取真实 mint 地址（`MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR`）
+- [ ] 将 `MUSD_MINT` 常量替换为真实地址，重新编译部署合约（常量已替换 + 已重编译；**合约部署待 SOL 充值后执行**）
 - [ ] 配置 Squads 多签钱包，将 MUSD mint_authority 移交 Squads PDA
 - [ ] 更新 `MINT_AUTHORITY` 常量为 Squads 多签 PDA 地址
 - [ ] （建议）实现 `MusdConfig` PDA 及紧急暂停机制
@@ -358,3 +356,38 @@ Solana 合约内无法获取当前 tx signature，属链上固有限制。链下
 - [ ] 通过 ≥ 2 家安全公司审计，修复所有高危/中危漏洞
 - [ ] 配置归集监控、余额预警
 - [ ] 配置链上事件监听（MintEvent / BurnEvent）与平台数据核对逻辑
+
+---
+
+## 十二、部署记录
+
+### 12.1 MUSD SPL Token 创建（2026-03-20，mainnet）
+
+**第一步：生成 MUSD 靓号 keypair**
+
+```bash
+solana-keygen grind --starts-with MUSD:1
+# 输出文件：MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR.json
+```
+
+**第二步：用靓号 keypair 创建 SPL Token**
+
+```bash
+spl-token create-token --decimals 6 MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR.json
+```
+
+```
+Creating token MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR under program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA
+Address:  MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR
+Decimals:  6
+Signature: 5Rtzx5EEW5AgWP8jgu96j2ie2krciPbyVqrb35briN64Skz5N4khNaKAP6rgXV3h9zV1CG9My4FAT32qQx4VcqNq
+```
+
+| 属性 | 值 |
+|------|-----|
+| Mint 地址 | `MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR` |
+| 精度 | 6 |
+| 当前 mint_authority | `4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w` |
+| Token Program | `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA` |
+| 创建网络 | mainnet-beta |
+| Keypair 文件 | `MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR.json`（**妥善保管，勿提交 git**） |

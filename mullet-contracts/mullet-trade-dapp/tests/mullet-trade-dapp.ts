@@ -213,7 +213,7 @@ describe("mullet-trade-dapp", () => {
   // ------ 读取程序数据
   it("query AccountInfo!", async () => {
     // 本地钱包主地址查询
-    const mainAddress = new PublicKey("36LtzERPXcPR7JvNX49JcxGaCVWBGvVw4YQsZxiwrysd");
+    const mainAddress = new PublicKey("4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w");
     const mainToken = await getAssociatedTokenAddress(
       mint,
       mainAddress
