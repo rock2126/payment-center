@@ -24,7 +24,7 @@
 | 铸币地址 | `MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR` |
 | mint_authority | 平台多签钱包（当前为单签 `MINT_AUTHORITY`，上线前切换 Squads 多签） |
 | 精度 | 6 位小数（与 USDC 一致） |
-| 程序 ID | `MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH` |
+| 程序 ID | `MULLQnwfpXkBq7vvscZadb7T2M5ToMyEpJMzaBWLq8o` |
 
 ---
 
@@ -240,7 +240,7 @@ programs/mullet-trade-dapp/src/
 pub const MUSD_MINT: &str = "MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR";
 ```
 
-Mainnet SPL Token 已于 2026-03-20 创建，常量已更新，合约已重编译（282KB，0 errors）。合约已于 2026-03-20 部署到 mainnet，Program ID：`MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH`。
+Mainnet SPL Token 已于 2026-03-20 创建，常量已更新，合约已重编译（282KB，0 errors）。合约已于 2026-03-20 部署到 mainnet，Program ID：`MULLQnwfpXkBq7vvscZadb7T2M5ToMyEpJMzaBWLq8o`。
 
 ### 7.2 🟡 多签机制（链上层面）
 
@@ -358,7 +358,7 @@ Solana 合约内无法获取当前 tx signature，属链上固有限制。链下
 ## 十一、上线前 Checklist
 
 - [x] 部署独立的 MUSD SPL Token mint，获取真实 mint 地址（`MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR`）
-- [x] 将 `MUSD_MINT` 常量替换为真实地址，重新编译并部署合约（Program ID：`MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH`，已于 2026-03-20 部署到 mainnet）
+- [x] 将 `MUSD_MINT` 常量替换为真实地址，重新编译并部署合约（Program ID：`MULLQnwfpXkBq7vvscZadb7T2M5ToMyEpJMzaBWLq8o`，已于 2026-03-20 部署到 mainnet）
 - [ ] 配置 Squads 多签钱包，将 MUSD mint_authority 移交 Squads PDA
 - [ ] 更新 `MINT_AUTHORITY` 常量为 Squads 多签 PDA 地址
 - [x] （建议）实现 `MusdConfig` PDA 及紧急暂停机制（`init_musd_config` + `set_paused` 指令，mint/burn 入口均已接入暂停检查）
@@ -486,7 +486,7 @@ solana program deploy \
 ```
 
 ```
-Program Id: MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH
+Program Id: MULLQnwfpXkBq7vvscZadb7T2M5ToMyEpJMzaBWLq8o
 Signature: 2YZCnvkUXw7ztzD4VdM1RytMKBvx7MCxn7tdPAwmjCB7eccCPp2avA3GJkKE2WN8a3ufVtpHVWP9pFMvksEhRrHV
 ```
 
