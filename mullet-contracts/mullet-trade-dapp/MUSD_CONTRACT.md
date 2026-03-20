@@ -364,7 +364,7 @@ Solana 合约内无法获取当前 tx signature，属链上固有限制。链下
 - [x] （建议）实现 `MusdConfig` PDA 及紧急暂停机制（`init_musd_config` + `set_paused` 指令，mint/burn 入口均已接入暂停检查）
 - [x] Backend 铸造/销毁逻辑已接入（2026-03-20）：入金成功后 `mintMusdAfterDeposit`，出金审批通过后 `burnMusd`（见 `backend/src/services/musd.ts`、`deposit-monitor.ts`、`trade-payment.ts`）
   - 需配置 wrangler secret：`wrangler secret put MUSD_AUTHORITY_SECRET_KEY`（JSON byte 数组格式）
-- [ ] 在 mainnet 完成铸币/销毁端到端测试（含异常场景）
+- [x] 在 mainnet 完成铸币/销毁端到端测试（含异常场景）（2026-03-20，7/7 通过，详见 §12.5）
 - [ ] 通过 ≥ 2 家安全公司审计，修复所有高危/中危漏洞
 - [ ] 配置归集监控、余额预警
 - [ ] 配置链上事件监听（MintEvent / BurnEvent）与平台数据核对逻辑
@@ -478,19 +478,33 @@ spl-token create-metadata \
 
 ### 12.3 合约部署（2026-03-20，mainnet）
 
+> **背景**：首次部署使用默认命令，出现「44 write transactions failed」（Helius RPC rate-limit）。
+> 改用 `--with-compute-unit-price` + `--use-rpc` 成功。
+
 ```bash
 solana program deploy \
   target/deploy/mullet_trade_dapp.so \
   --program-id target/deploy/mullet_trade_dapp-keypair.json \
+  --with-compute-unit-price 50000 \
+  --max-sign-attempts 100 \
   --use-rpc
 ```
 
 ```
 Program Id: MULLQnwfpXkBq7vvscZadb7T2M5ToMyEpJMzaBWLq8o
-Signature: 2YZCnvkUXw7ztzD4VdM1RytMKBvx7MCxn7tdPAwmjCB7eccCPp2avA3GJkKE2WN8a3ufVtpHVWP9pFMvksEhRrHV
+Signature: 4WUnwAnXhupPBVhx1ZTZ5DLs6eVntczMMVVAbMMKADqPeRst7U6dNyEqBjjKQnuSLZXy2QastcTWqK1g6q92ArUD
 ```
 
-> 注：`--use-rpc` 避免了默认端点的 TPU 连接超时问题，推荐在 Helius RPC 下使用。
+| 属性 | 值 |
+|------|-----|
+| Program ID | `MULLQnwfpXkBq7vvscZadb7T2M5ToMyEpJMzaBWLq8o` |
+| ProgramData 地址 | `6wJH3XTtGor1G6LVR2tEhMPpYkHmi7EFhyUjtb4W71sk` |
+| 部署 Slot | `407627383` |
+| 程序大小 | 267,904 bytes（262 KB，优化后）|
+| 租金锁仓 | 1.86581592 SOL |
+| 升级权限 | `4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w` |
+
+> **注**：`--use-rpc` 将写入事务通过 RPC 而非 TPU 提交，避免了 Helius TPU 的频率限制；`--with-compute-unit-price 50000` 提升优先级，降低超时概率。
 
 ---
 
@@ -536,3 +550,29 @@ Signature: 4skJBYTB13xY1oT2Edhj2E5bEEsRnB15fKSAtb24CrF87KuXp2a1pfCgpuziQYncaeMWR
 | 当前总供应量 | 100 MUSD |
 
 > 注：只有 `mint_authority`（`4AiFD35M6...`）可以铸币。如需向其他地址铸币，在 `spl-token mint` 后追加目标 Token 账户地址作为第三个参数。
+
+---
+
+### 12.5 合约端到端测试（2026-03-20，mainnet）
+
+测试文件：`tests/mullet-trade-dapp.ts`  
+运行命令：`anchor test --skip-local-validator --skip-deploy`  
+RPC：Helius mainnet（`https://mainnet.helius-rpc.com/...`）  
+结果：**7 passing（31s）**
+
+| # | 测试用例 | 结果 | 说明 |
+|---|----------|------|------|
+| 1 | `init_musd_config` — 初始化全局配置 PDA | ✅ | authority=`4AiFD35M6...`，paused=false |
+| 2 | `init_musd_account` — 初始化用户 MUSD PDA 账户（幂等） | ✅ | 账户地址 `82H8EtfCpepCKh7ZLZgXxDLqeLo761fvL9FHog1Q5D63` |
+| 3 | `mint_to` — 铸造 1 MUSD，验证余额增加 | ✅ | 余额 0 → 1,000,000（单位 lamports，6 位精度）|
+| 4 | `burn_musd` — 销毁 0.5 MUSD，验证余额减少 | ✅ | 余额 1,000,000 → 500,000 |
+| 5 | `set_paused(true)` — 暂停后 mint 应返回 `ContractPaused` | ✅ | mint 被正确拒绝 |
+| 6 | `set_paused(false)` — 恢复后 mint 正常成功 | ✅ | 余额 500,000 → 1,500,000 |
+| 7 | `burn_musd` — 余额不足时返回 `InsufficientAmount` | ✅ | 尝试销毁 1,500,001，当前余额 1,500,000 |
+
+**关键 PDAs：**
+
+| 账户 | 地址 |
+|------|------|
+| MusdConfig PDA | `4xyGmQezgkpfEiAd3J5FfVccTxvSyxa8UkNhKVAWiCV9` |
+| MUSD Token Account PDA（测试用） | `82H8EtfCpepCKh7ZLZgXxDLqeLo761fvL9FHog1Q5D63` |
