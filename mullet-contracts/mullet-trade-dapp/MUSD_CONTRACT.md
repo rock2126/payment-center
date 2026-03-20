@@ -227,7 +227,7 @@ programs/mullet-trade-dapp/src/
 | 余额检查（burn 前） | ✅ 完整实现 | |
 | MUSD_MINT 填写真实地址 | ✅ `MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR` | mainnet token 已创建，合约已重编译 |
 | 多签机制（铸币 3/5、销毁 2/3） | ❌ 链上未实现 | 推荐 Squads 协议链下实现 |
-| 紧急暂停机制 | ❌ 未实现 | 建议新增 MusdConfig PDA |
+| 紧急暂停机制 | ✅ 已实现 | `MusdConfig` PDA，`init_musd_config` + `set_paused` 指令 |
 | 用户自主 burn（签名授权） | ❌ 仅平台可调 | 视业务需求决定 |
 
 ---
@@ -248,19 +248,29 @@ MRD 要求铸币 3/5 多签、销毁 2/3 多签。当前仅校验单一 `MINT_AU
 
 **推荐方案**：使用 Squads Multisig，将 Squads 多签 PDA 设为 MUSD mint 的 `mint_authority`，通过 Squads 提案达到签名阈值后执行 CPI 调用，合约本身无需大改。
 
-### 7.3 🟡 紧急暂停机制
+### 7.3 ✅ 紧急暂停机制（已实现）
 
-建议新增 `MusdConfig` PDA，含 `paused: bool`，各指令入口校验：
+已新增 `MusdConfig` PDA（seed: `["musd-config"]`），含 `paused: bool` 字段。`mint_to` 和 `burn_musd` 入口均先校验：
 
 ```rust
 #[account]
 pub struct MusdConfig {
-    pub authority: Pubkey,
-    pub paused: bool,
+    pub authority: Pubkey,  // 管理员（OWNER）
+    pub paused: bool,       // true = 暂停所有铸币/销毁
+    pub bump: u8,
 }
-// 各指令入口增加
+// mint_to / burn_musd 入口均已添加
 require!(!ctx.accounts.musd_config.paused, ErrorCode::ContractPaused);
 ```
+
+**新增指令**：
+- `init_musd_config` — OWNER 初始化全局配置 PDA（只需调用一次）
+- `set_paused(paused: bool)` — OWNER 切换暂停状态
+
+**使用流程**：
+1. 部署后调用 `init_musd_config` 完成一次性初始化
+2. 发现安全风险时调用 `set_paused(true)` 立即阻断铸币/销毁
+3. 修复完成后调用 `set_paused(false)` 恢复正常
 
 ### 7.4 🟢 事件缺 txHash（链上限制，无需修复）
 
@@ -351,7 +361,7 @@ Solana 合约内无法获取当前 tx signature，属链上固有限制。链下
 - [x] 将 `MUSD_MINT` 常量替换为真实地址，重新编译并部署合约（Program ID：`MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH`，已于 2026-03-20 部署到 mainnet）
 - [ ] 配置 Squads 多签钱包，将 MUSD mint_authority 移交 Squads PDA
 - [ ] 更新 `MINT_AUTHORITY` 常量为 Squads 多签 PDA 地址
-- [ ] （建议）实现 `MusdConfig` PDA 及紧急暂停机制
+- [x] （建议）实现 `MusdConfig` PDA 及紧急暂停机制（`init_musd_config` + `set_paused` 指令，mint/burn 入口均已接入暂停检查）
 - [ ] 在 devnet 完成铸币/销毁端到端测试（含异常场景）
 - [ ] 通过 ≥ 2 家安全公司审计，修复所有高危/中危漏洞
 - [ ] 配置归集监控、余额预警

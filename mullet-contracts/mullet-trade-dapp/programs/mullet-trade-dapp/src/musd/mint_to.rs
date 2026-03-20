@@ -2,6 +2,7 @@ use anchor_lang::prelude::*;
 use crate::constants::*;
 use crate::errors;
 use anchor_spl::token_interface::{self, Mint, MintTo, TokenAccount, TokenInterface};
+use super::MusdConfig;
 
 // ────────────────────────────────────────────────────────────────
 // 事件：MUSD 铸币完成
@@ -31,6 +32,7 @@ pub struct MintEvent {
 //   与 USDC 账户 seed "token-tradeAccount" 完全独立，不可混用。
 // ────────────────────────────────────────────────────────────────
 pub fn mint_to(ctx: Context<MintToMusd>, trade_account_id: String, amount: u64) -> Result<()> {
+    require!(!ctx.accounts.musd_config.paused, errors::ErrorCode::ContractPaused);
     require!(amount > 0, errors::ErrorCode::InvalidAmount);
 
     let cpi_accounts = MintTo {
@@ -89,6 +91,13 @@ pub struct MintToMusd<'info> {
     pub musd_token_account: InterfaceAccount<'info, TokenAccount>,
 
     pub token_program: Interface<'info, TokenInterface>,
+
+    /// 全局配置 PDA（校验合约未被暂停）
+    #[account(
+        seeds = [MUSD_CONFIG_SEED],
+        bump = musd_config.bump,
+    )]
+    pub musd_config: Account<'info, MusdConfig>,
 }
 
 // ────────────────────────────────────────────────────────────────

@@ -35,4 +35,6 @@ pub enum ErrorCode {
     MusdMintFailed,
     #[msg("MUSD 销毁失败")]
     MusdBurnFailed,
+    #[msg("合约已暂停，操作被拒绝")]
+    ContractPaused,
 }

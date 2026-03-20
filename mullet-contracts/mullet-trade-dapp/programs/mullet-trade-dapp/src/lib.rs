@@ -29,5 +29,17 @@ pub mod mullet_trade_dapp {
     pub fn burn_musd(ctx: Context<BurnMusd>, trade_account_id: String, amount: u64) -> Result<()> {
         musd::burn_musd(ctx, trade_account_id, amount)
     }
+
+    // 初始化全局 MusdConfig PDA（仅 OWNER，只需调用一次）
+    #[access_control(musd::init_musd_config_check(&ctx))]
+    pub fn init_musd_config(ctx: Context<InitMusdConfig>) -> Result<()> {
+        musd::init_musd_config(ctx)
+    }
+
+    // 设置紧急暂停状态（true = 暂停 mint/burn，false = 恢复）
+    #[access_control(musd::set_paused_check(&ctx))]
+    pub fn set_paused(ctx: Context<SetPaused>, paused: bool) -> Result<()> {
+        musd::set_paused(ctx, paused)
+    }
 }
 

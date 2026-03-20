@@ -2,6 +2,7 @@ use anchor_lang::prelude::*;
 use crate::constants::*;
 use crate::errors;
 use anchor_spl::token_interface::{self, Burn, Mint, TokenAccount, TokenInterface};
+use super::MusdConfig;
 
 // ────────────────────────────────────────────────────────────────
 // 事件：MUSD 销毁完成
@@ -32,6 +33,7 @@ pub struct BurnEvent {
 //   因为 init_musd_account 设置了 token::authority = musd_token_account（PDA 自授权）。
 // ────────────────────────────────────────────────────────────────
 pub fn burn_musd(ctx: Context<BurnMusd>, trade_account_id: String, amount: u64) -> Result<()> {
+    require!(!ctx.accounts.musd_config.paused, errors::ErrorCode::ContractPaused);
     require!(amount > 0, errors::ErrorCode::InvalidAmount);
     require!(
         ctx.accounts.musd_token_account.amount >= amount,
@@ -102,6 +104,13 @@ pub struct BurnMusd<'info> {
     pub musd_token_account: InterfaceAccount<'info, TokenAccount>,
 
     pub token_program: Interface<'info, TokenInterface>,
+
+    /// 全局配置 PDA（校验合约未被暂停）
+    #[account(
+        seeds = [MUSD_CONFIG_SEED],
+        bump = musd_config.bump,
+    )]
+    pub musd_config: Account<'info, MusdConfig>,
 }
 
 // ────────────────────────────────────────────────────────────────
