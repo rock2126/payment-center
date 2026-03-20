@@ -6,7 +6,7 @@ pub mod musd;
 
 use musd::*;
 
-declare_id!("Bjy722TWt5mkJ6pk9wkHUvW4GuwserAhSBH9J39x2Lu");
+declare_id!("MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH");
 
 #[program]
 pub mod mullet_trade_dapp {

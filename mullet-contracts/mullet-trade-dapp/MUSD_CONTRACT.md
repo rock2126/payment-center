@@ -24,7 +24,7 @@
 | 铸币地址 | `MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR` |
 | mint_authority | 平台多签钱包（当前为单签 `MINT_AUTHORITY`，上线前切换 Squads 多签） |
 | 精度 | 6 位小数（与 USDC 一致） |
-| 程序 ID | `Bjy722TWt5mkJ6pk9wkHUvW4GuwserAhSBH9J39x2Lu` |
+| 程序 ID | `MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH` |
 
 ---
 
