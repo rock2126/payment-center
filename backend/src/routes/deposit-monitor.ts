@@ -800,7 +800,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
         // 同步更新 deposit 状态为 completed（已在 insert 时设置）
 
         // ── MUSD 铸造：充值完成后在链上铸出等额 MUSD 至用户 PDA 账户 ──
-        mintMusdAfterDeposit(c.env, tradeAccountId, deposit.rawAmount).then(
+        mintMusdAfterDeposit(env, tradeAccountId, deposit.rawAmount).then(
           ({ initSig, mintSig }) => {
             console.log(
               `[MUSD Mint] deposit=${depositId} tradeAccountId=${tradeAccountId}`,

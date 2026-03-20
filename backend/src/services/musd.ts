@@ -113,7 +113,7 @@ async function sendAndWait(
     await connection.getLatestBlockhash('confirmed');
   tx.recentBlockhash = blockhash;
   tx.lastValidBlockHeight = lastValidBlockHeight;
-  tx.feePayer = signers[0].publicKey;
+  tx.feePayer = signers[0]!.publicKey;
   tx.sign(...signers);
 
   const rawTx = tx.serialize();
