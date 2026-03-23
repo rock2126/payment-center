@@ -20,6 +20,8 @@ import {
   initMusdAccount,
   mintMusd,
   burnMusd,
+  mintMusdDirect,
+  burnMusdDirect,
   setMusdPaused,
   getMusdBalance,
   getMusdConfigState,
@@ -118,7 +120,7 @@ musdRoutes.post('/init-account', async (c) => {
 /**
  * POST /api/musd/mint
  * 手动触发铸造 MUSD（集成测试 / 补偿漏单使用）
- * 正常充值流程由 deposit-monitor.ts 自动调用 mintMusdAfterDeposit()
+ * 使用 mintMusdDirect（直接 SPL Token mintTo 到用户 Privy 钱包 ATA）
  *
  * Body: { tradeAccountId: string, amount: string } // amount 为 raw unit（6位小数整数）
  */
@@ -133,7 +135,7 @@ musdRoutes.post('/mint', async (c) => {
     return c.json({ success: false, error: 'tradeAccountId and amount are required' }, 400);
   }
   try {
-    const sig = await mintMusd(c.env, tradeAccountId, String(amount));
+    const sig = await mintMusdDirect(c.env, String(amount), tradeAccountId);
     return c.json({ success: true, data: { tradeAccountId, amount, txHash: sig } });
   } catch (err: any) {
     console.error('[MUSD Route] mint error:', err);
@@ -142,9 +144,40 @@ musdRoutes.post('/mint', async (c) => {
 });
 
 /**
+ * POST /api/musd/mint-by-address
+ * 通过 Solana 钱包地址直接补偿铸造 MUSD（无需 tradeAccountId）
+ * 从 KV 反向查找 tradeAccountId 后调用 mintMusdDirect
+ *
+ * Body: { address: string, amount: string } // amount 为 raw unit（6位小数整数）
+ */
+musdRoutes.post('/mint-by-address', async (c) => {
+  if (!requireAdminKey(c.env, c.req.header('X-Admin-Key'))) {
+    return c.json({ success: false, error: 'Unauthorized' }, 401);
+  }
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ success: false, error: 'Invalid JSON body' }, 400); }
+  const { address, amount } = body;
+  if (!address || !amount) {
+    return c.json({ success: false, error: 'address and amount are required' }, 400);
+  }
+  // 从 KV 反向映射找 tradeAccountId
+  const tradeAccountId = await c.env.KV?.get(`solana:wallet:by-address:${address}`);
+  if (!tradeAccountId) {
+    return c.json({ success: false, error: `No tradeAccountId found for address ${address}` }, 404);
+  }
+  try {
+    const sig = await mintMusdDirect(c.env, String(amount), tradeAccountId);
+    return c.json({ success: true, data: { address, tradeAccountId, amount, txHash: sig } });
+  } catch (err: any) {
+    console.error('[MUSD Route] mint-by-address error:', err);
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+/**
  * POST /api/musd/burn
  * 手动触发销毁 MUSD（集成测试 / 补偿漏单使用）
- * 正常提现流程由 trade-payment.ts 在审批通过后自动调用
+ * 使用 burnMusdDirect（直接 SPL Token burn，Privy 钱包代签）
  *
  * Body: { tradeAccountId: string, amount: string }
  */
@@ -159,7 +192,7 @@ musdRoutes.post('/burn', async (c) => {
     return c.json({ success: false, error: 'tradeAccountId and amount are required' }, 400);
   }
   try {
-    const sig = await burnMusd(c.env, tradeAccountId, String(amount));
+    const sig = await burnMusdDirect(c.env, String(amount), tradeAccountId);
     return c.json({ success: true, data: { tradeAccountId, amount, txHash: sig } });
   } catch (err: any) {
     console.error('[MUSD Route] burn error:', err);
