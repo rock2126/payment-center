@@ -18,6 +18,7 @@ import {
   getTokenAddress,
   DEBRIDGE_CHAIN_IDS,
 } from '../services/debridgeService';
+import { burnMusdDirect } from '../services/musd';
 
 // Initialize Privy Node client (for wallets)
 function getPrivyNodeClient(env: Env) {
@@ -283,6 +284,13 @@ export function createCoboRoutes() {
             token: tokenSymbol,
             requestId,
             memo,
+          });
+
+          // MUSD 销毁：USDC 转出成功后销毁等额 MUSD
+          burnMusdDirect(c.env, amount, String(tradeAccountId)).then((sig) => {
+            console.log(`[MUSD Burn] withdraw requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amount} sig=${sig}`);
+          }).catch((burnErr: any) => {
+            console.error(`[MUSD Burn] FAILED for requestId=${requestId} tradeAccountId=${tradeAccountId}:`, burnErr.message);
           });
 
           return c.json({
