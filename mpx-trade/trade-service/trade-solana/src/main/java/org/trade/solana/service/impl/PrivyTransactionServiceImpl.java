@@ -37,7 +37,7 @@ import java.util.UUID;
 public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMapper, PrivyTransactionEntity>
     implements IPrivyTransactionService {
 
-    private static final int MAX_RETRY_COUNT = 3;
+    // 无限重试，不设上限
 
     @Autowired
     private BladeRedis bladeRedis;
@@ -252,7 +252,6 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
     public List<PrivyTransactionEntity> getRetryTransactions() {
         QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq("status", PrivyTransactionStatus.RETRY.getCode());
-        queryWrapper.lt("retry_count", MAX_RETRY_COUNT);
         queryWrapper.orderByAsc("created_at");
         return this.list(queryWrapper);
     }
@@ -275,11 +274,6 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
                 if (response != null && response.getSuccess()) {
                     entity.setStatus(PrivyTransactionStatus.PENDING);
                     entity.setPrivyTransactionId(response.getPrivyTransactionId());
-                } else {
-                    if (entity.getRetryCount() >= MAX_RETRY_COUNT) {
-                        entity.setStatus(PrivyTransactionStatus.FAILED);
-                        entity.setFailReason("Max retry count exceeded");
-                    }
                 }
             } else if (entity.getType() == PrivyTransactionType.TRANSFER_CONSUME 
                     || entity.getType() == PrivyTransactionType.TRANSFER_REFUND) {
@@ -296,11 +290,6 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
                 if (response != null && response.getSuccess()) {
                     entity.setStatus(PrivyTransactionStatus.PENDING);
                     entity.setPrivyTransactionId(response.getPrivyTransactionId());
-                } else {
-                    if (entity.getRetryCount() >= MAX_RETRY_COUNT) {
-                        entity.setStatus(PrivyTransactionStatus.FAILED);
-                        entity.setFailReason("Max retry count exceeded");
-                    }
                 }
             }
 
