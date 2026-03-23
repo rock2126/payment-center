@@ -77,7 +77,7 @@ const WITHDRAWAL_CHAIN_CONFIGS: WithdrawalChainConfig[] = [
         displayDecimals: 2,
         displayName: 'USD Coin',
         iconUrl: 'https://assets.coingecko.com/coins/images/6319/standard/usdc.png',
-        minWithdraw: '200',
+        minWithdraw: '10',
         enabled: true,
       },
     ],
@@ -141,7 +141,7 @@ withdrawConfigRoutes.get('/supportedChains', (c) => {
     addressPlaceholder: ch.addressPlaceholder,
     requiresBridge: ch.requiresBridge,
     estimatedTime: ch.estimatedTime,
-    minWithdraw: ch.supportedTokens[0]?.minWithdraw ?? '200',
+    minWithdraw: ch.supportedTokens[0]?.minWithdraw ?? '10',
     supportedTokens: ch.supportedTokens.map(({ enabled: _e, ...t }) => t),
   }));
 
