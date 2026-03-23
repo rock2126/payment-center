@@ -49,6 +49,21 @@ const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xW
 // 工具函数
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * 将 amount 字符串转为 bigint（6位小数精度）
+ * 支持小数格式如 "0.2"（= 200000）和整数格式如 "200000"
+ */
+function parseAmountToBigInt(amount: bigint | string): bigint {
+  if (typeof amount === 'bigint') return amount;
+  const s = String(amount).trim();
+  if (s.includes('.')) {
+    const [intPart, decPart = ''] = s.split('.');
+    const paddedDec = decPart.padEnd(6, '0').slice(0, 6);
+    return BigInt(intPart === '' ? '0' : intPart) * 1_000_000n + BigInt(paddedDec);
+  }
+  return BigInt(s);
+}
+
 /** 构建 Solana RPC 连接 */
 function getConnection(env: Env): Connection {
   const rpc = env.SOLANA_RPC_URL
@@ -500,7 +515,7 @@ export async function mintMusdDirect(
   amount: bigint | string,
   tradeAccountId: string,
 ): Promise<string> {
-  const amountBn = BigInt(amount);
+  const amountBn = parseAmountToBigInt(amount);
   if (amountBn <= 0n) throw new Error('mint amount must be > 0');
 
   // 从 KV 查询用户 Privy Solana 钱包地址
@@ -537,7 +552,7 @@ export async function burnMusdDirect(
   amount: bigint | string,
   tradeAccountId: string,
 ): Promise<string> {
-  const amountBn = BigInt(amount);
+  const amountBn = parseAmountToBigInt(amount);
   if (amountBn <= 0n) throw new Error('burn amount must be > 0');
 
   // 从 KV 查询用户 Privy Solana 钱包信息
