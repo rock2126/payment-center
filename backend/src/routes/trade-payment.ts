@@ -87,7 +87,7 @@ import {
   getApprovalById,
 } from '../services/withdrawalApproval';
 import { withdrawalApprovals } from '../database/privy-schema';
-import { burnMusd } from '../services/musd';
+import { burnMusdDirect } from '../services/musd';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
@@ -911,9 +911,9 @@ tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
           .where(eq(withdrawals.withdrawId, approval.withdrawId))
           .limit(1);
 
-        // ── MUSD 销毁：审批通过后首先销毁链上 MUSD，再放行 USDC 转账 ──
-        if (withdrawalRow?.tradeAccountId && withdrawalRow.chainId === 'SOL') {
-          burnMusd(c.env, withdrawalRow.tradeAccountId, withdrawalRow.amount)
+        // ── MUSD 销毁：审批通过后直接通过 SPL Token burn 销毁平台 ATA 中等额 MUSD ──
+        if (withdrawalRow?.chainId === 'SOL') {
+          burnMusdDirect(c.env, withdrawalRow.amount, withdrawalRow.tradeAccountId ?? '')
             .then((sig) => {
               console.log(
                 `[MUSD Burn] withdrawId=${approval.withdrawId}`,

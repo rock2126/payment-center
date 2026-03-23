@@ -30,6 +30,8 @@ import {
   TransactionInstruction,
   SystemProgram,
 } from '@solana/web3.js';
+import { PrivyClient } from '@privy-io/node';
+import type { AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -41,6 +43,7 @@ const TOKEN_PROG  = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
 
 const MUSD_ACCOUNT_SEED = Buffer.from('musd-tradeAccount');
 const MUSD_CONFIG_SEED  = Buffer.from('musd-config');
+const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJe8bbo');
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 工具函数
@@ -97,6 +100,105 @@ function encodeBool(value: boolean): Buffer {
 /** 推导 PDA 地址 */
 function derivePda(seeds: Buffer[], programId: PublicKey): [PublicKey, number] {
   return PublicKey.findProgramAddressSync(seeds, programId);
+}
+
+/** 计算任意 owner 的 MUSD ATA 地址 */
+function getMusdAta(owner: PublicKey): PublicKey {
+  const [ata] = PublicKey.findProgramAddressSync(
+    [owner.toBuffer(), TOKEN_PROG.toBuffer(), MUSD_MINT.toBuffer()],
+    ASSOCIATED_TOKEN_PROGRAM_ID,
+  );
+  return ata;
+}
+
+/** 创建 ATA 指令（idempotent，data=[1] 代表幂等变体） */
+function buildCreateAtaIdempotentIx(
+  payer: PublicKey,
+  ata: PublicKey,
+  owner: PublicKey,
+): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: ASSOCIATED_TOKEN_PROGRAM_ID,
+    keys: [
+      { pubkey: payer,                    isSigner: true,  isWritable: true  },
+      { pubkey: ata,                      isSigner: false, isWritable: true  },
+      { pubkey: owner,                    isSigner: false, isWritable: false },
+      { pubkey: MUSD_MINT,               isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: TOKEN_PROG,              isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from([1]),
+  });
+}
+
+/** 从 KV 查询用户的 Privy Solana 钱包地址和 walletId */
+async function getUserSolanaWallet(
+  env: Env,
+  tradeAccountId: string,
+): Promise<{ address: string; walletId: string } | null> {
+  if (!env.KV || !tradeAccountId) return null;
+  const walletId = await env.KV.get(`solana:wallet:trade-account:${tradeAccountId}`);
+  if (!walletId) return null;
+  const address = await env.KV.get(`solana:wallet:address:${walletId}`);
+  if (!address) return null;
+  return { address, walletId };
+}
+
+/** 创建 Privy 客户端 */
+function getPrivyClient(env: Env): PrivyClient {
+  return new PrivyClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
+}
+
+/** 构建 Privy Session Signer 授权上下文 */
+function getPrivyAuthContext(env: Env): AuthorizationContext {
+  if (!env.SESSION_SIGNER_PRIVATE_KEY) throw new Error('SESSION_SIGNER_PRIVATE_KEY not configured');
+  const privateKey = env.SESSION_SIGNER_PRIVATE_KEY.startsWith('wallet-auth:')
+    ? env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
+    : env.SESSION_SIGNER_PRIVATE_KEY;
+  return { authorization_private_keys: [privateKey] };
+}
+
+/** SPL Token MintTo 指令（tag=7，9 bytes） */
+function buildSplMintToIx(
+  destination: PublicKey,
+  authority: PublicKey,
+  amount: bigint,
+): TransactionInstruction {
+  const data = Buffer.allocUnsafe(9);
+  data.writeUInt8(7, 0);
+  data.writeBigUInt64LE(amount, 1);
+  return new TransactionInstruction({
+    programId: TOKEN_PROG,
+    keys: [
+      { pubkey: MUSD_MINT,   isSigner: false, isWritable: true },
+      { pubkey: destination, isSigner: false, isWritable: true },
+      { pubkey: authority,   isSigner: true,  isWritable: false },
+    ],
+    data,
+  });
+}
+
+/** SPL Token Burn 指令（tag=8，9 bytes） */
+function buildSplBurnIx(
+  source: PublicKey,
+  authority: PublicKey,
+  amount: bigint,
+): TransactionInstruction {
+  const data = Buffer.allocUnsafe(9);
+  data.writeUInt8(8, 0);
+  data.writeBigUInt64LE(amount, 1);
+  return new TransactionInstruction({
+    programId: TOKEN_PROG,
+    keys: [
+      { pubkey: source,    isSigner: false, isWritable: true },
+      { pubkey: MUSD_MINT, isSigner: false, isWritable: true },
+      { pubkey: authority, isSigner: true,  isWritable: false },
+    ],
+    data,
+  });
 }
 
 /**
@@ -389,7 +491,96 @@ export async function getMusdConfigState(env: Env): Promise<{
 }
 
 /**
- * 充值入金后铸造 MUSD 的完整流程：
+ * 【直连方案】直接通过 SPL Token mintTo 铸造 MUSD 到用户 Privy 钱包的 ATA，不经过合约。
+ * 入金完成后调用，余额在 DB 中维护。
+ * 若用户尚未创建 ATA，平台自动代付租金新建（幂等）。
+ */
+export async function mintMusdDirect(
+  env: Env,
+  amount: bigint | string,
+  tradeAccountId: string,
+): Promise<string> {
+  const amountBn = BigInt(amount);
+  if (amountBn <= 0n) throw new Error('mint amount must be > 0');
+
+  // 从 KV 查询用户 Privy Solana 钱包地址
+  const userWallet = await getUserSolanaWallet(env, tradeAccountId);
+  if (!userWallet) {
+    throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
+  }
+
+  const connection = getConnection(env);
+  const authority  = getMintAuthority(env);
+  const userPk     = new PublicKey(userWallet.address);
+  const userAta    = getMusdAta(userPk);
+
+  const tx = new Transaction();
+
+  // 如果用户 ATA 不存在，先创建（平台出租金，idempotent）
+  const ataInfo = await connection.getAccountInfo(userAta);
+  if (!ataInfo) {
+    tx.add(buildCreateAtaIdempotentIx(authority.publicKey, userAta, userPk));
+  }
+
+  tx.add(buildSplMintToIx(userAta, authority.publicKey, amountBn));
+  const sig = await sendAndWait(connection, tx, [authority]);
+  console.log(`[MUSD Direct] mintTo userAta=${userAta.toBase58()} user=${userWallet.address} amount=${amountBn} sig=${sig}`);
+  return sig;
+}
+
+/**
+ * 【直连方案】直接通过 SPL Token burn 销毁用户 Privy 钱包 ATA 中的 MUSD，不经过合约。
+ * 出金审批通过后调用，通过 Privy 服务端钱包代签。
+ */
+export async function burnMusdDirect(
+  env: Env,
+  amount: bigint | string,
+  tradeAccountId: string,
+): Promise<string> {
+  const amountBn = BigInt(amount);
+  if (amountBn <= 0n) throw new Error('burn amount must be > 0');
+
+  // 从 KV 查询用户 Privy Solana 钱包信息
+  const userWallet = await getUserSolanaWallet(env, tradeAccountId);
+  if (!userWallet) {
+    throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
+  }
+
+  const connection = getConnection(env);
+  const userPk     = new PublicKey(userWallet.address);
+  const userAta    = getMusdAta(userPk);
+
+  // 构建 burn 交易（用户 ATA 为 source，用户 pubkey 为 authority）
+  const tx = new Transaction();
+  tx.add(buildSplBurnIx(userAta, userPk, amountBn));
+
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+  tx.recentBlockhash = blockhash;
+  tx.lastValidBlockHeight = lastValidBlockHeight;
+  tx.feePayer = userPk;
+
+  // 序列化为 base64，通过 Privy 服务端钱包代签并广播
+  const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
+
+  const privy   = getPrivyClient(env);
+  const authCtx = getPrivyAuthContext(env);
+  const result  = await privy.wallets().solana().signAndSendTransaction(
+    userWallet.walletId,
+    {
+      caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+      transaction: serialized,
+      authorization_context: authCtx,
+    },
+  );
+
+  const txHash = (result as any).hash;
+  if (!txHash) throw new Error('Privy did not return txHash for MUSD burn');
+  console.log(`[MUSD Direct] burn userAta=${userAta.toBase58()} user=${userWallet.address} amount=${amountBn} txHash=${txHash}`);
+  return txHash;
+}
+
+/**
+ * 充值入金后铸造 MUSD 的完整流程（合约方案，保留备用）：
  * 1. 确保用户 MUSD PDA 账户已初始化（idempotent）
  * 2. 铸造等额 MUSD
  *
