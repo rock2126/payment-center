@@ -680,16 +680,53 @@ export function createCoboRoutes() {
     return handler.getTransactions(c.req.raw);
   });
 
-  // GET /api/v1/transactions/:transactionId - 查询单个交易详情
+  // GET /api/v1/transactions/:transactionId - 查询单个交易详情（通过 Solana 签名查链上状态）
   app.get("/transactions/:transactionId", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
-    if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+    const signature = c.req.param("transactionId");
+    if (!signature) {
+      return c.json({ success: false, error: "Missing transactionId" }, 400);
     }
 
-    const transactionId = c.req.param("transactionId");
-    const handler = new CoboApiHandler(d1, c.env);
-    return handler.getTransactionById(c.req.raw, transactionId);
+    try {
+      const rpcUrl = c.env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+      const rpcResp = await fetch(rpcUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "getSignatureStatuses",
+          params: [[signature], { searchTransactionHistory: true }],
+        }),
+      });
+      const rpcData = await rpcResp.json() as any;
+      const sigStatus = rpcData?.result?.value?.[0];
+
+      let status: string;
+      if (!sigStatus) {
+        // 尚未找到（还未落链或很老的交易）
+        status = "PENDING";
+      } else if (sigStatus.err) {
+        status = "FAILED";
+      } else if (sigStatus.confirmationStatus === "finalized" || sigStatus.confirmationStatus === "confirmed") {
+        status = "CONFIRMED";
+      } else {
+        status = "CONFIRMING";
+      }
+
+      return c.json({
+        success: true,
+        data: {
+          transaction_id: signature,
+          transaction_hash: signature,
+          status,
+          updated_timestamp: Date.now(),
+        },
+      });
+    } catch (error: any) {
+      console.error("getTransactionStatus error:", error);
+      return c.json({ success: false, error: String(error) }, 500);
+    }
   });
 
   // ==================== Webhooks & Callbacks 回调 ====================
