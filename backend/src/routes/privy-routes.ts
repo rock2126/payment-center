@@ -912,20 +912,15 @@ async function handlePrivyTransfer(
   }
 
   // Add transfer instruction
-  // amount 是字符串，可能是小数（如 "10.5"）或整数（如 "1000000"）
-  // 需要转换为最小单位（USDC 6位小数）
-  let amountInSmallestUnits: bigint;
-  if (amount.includes('.')) {
-    // 小数格式，转换为最小单位
-    const [intPart, decPart = ''] = amount.split('.');
-    const paddedDec = decPart.padEnd(6, '0').slice(0, 6);
-    amountInSmallestUnits = BigInt(intPart + paddedDec);
-  } else {
-    // 假设已经是最小单位
-    amountInSmallestUnits = BigInt(amount);
+  // amount 是 USDC 十进制字符串，如 "10" = 10 USDC，"0.1" = 0.1 USDC
+  // 统一转换为最小单位（USDC 6位小数）
+  const amountUsdc = parseFloat(amount);
+  if (isNaN(amountUsdc) || amountUsdc <= 0) {
+    throw new Error(`Invalid amount: ${amount}`);
   }
+  const amountInSmallestUnits = BigInt(Math.round(amountUsdc * 1_000_000));
 
-  console.log('[LB/LD Transfer] Amount in smallest units:', amountInSmallestUnits.toString());
+  console.log('[LB/LD Transfer] Amount in smallest units:', amountInSmallestUnits.toString(), '(from', amount, 'USDC)');
 
   instructions.push(
     createTransferInstruction(
@@ -936,14 +931,18 @@ async function handlePrivyTransfer(
     )
   );
 
-  // Get fresh blockhash from RPC (dummy value causes Blockhash not found when Privy sponsorship doesn't replace it)
+  // Get fresh blockhash from RPC right before building the transaction
   const blockhashResp = await fetch(rpcUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getLatestBlockhash', params: [{ commitment: 'confirmed' }] }),
   });
   const blockhashData = await blockhashResp.json() as any;
-  const recentBlockhash = blockhashData.result?.value?.blockhash || '11111111111111111111111111111111';
+  const recentBlockhash = blockhashData.result?.value?.blockhash;
+  if (!recentBlockhash) {
+    throw new Error(`Failed to fetch blockhash from RPC: ${JSON.stringify(blockhashData)}`);
+  }
+  console.log('[LB/LD Transfer] Using blockhash:', recentBlockhash);
 
   // Build transaction
   const message = new TransactionMessage({
@@ -1091,16 +1090,15 @@ async function handleUserPrivyTransfer(
   }
 
   // Add transfer instruction
-  let amountInSmallestUnits: bigint;
-  if (amount.includes('.')) {
-    const [intPart, decPart = ''] = amount.split('.');
-    const paddedDec = decPart.padEnd(6, '0').slice(0, 6);
-    amountInSmallestUnits = BigInt(intPart + paddedDec);
-  } else {
-    amountInSmallestUnits = BigInt(amount);
+  // amount 是 USDC 十进制字符串，如 "10" = 10 USDC，"0.1" = 0.1 USDC
+  // 统一转换为最小单位（USDC 6位小数）
+  const amountUsdc = parseFloat(amount);
+  if (isNaN(amountUsdc) || amountUsdc <= 0) {
+    throw new Error(`Invalid amount: ${amount}`);
   }
+  const amountInSmallestUnits = BigInt(Math.round(amountUsdc * 1_000_000));
 
-  console.log('[User Transfer] Amount in smallest units:', amountInSmallestUnits.toString());
+  console.log('[User Transfer] Amount in smallest units:', amountInSmallestUnits.toString(), '(from', amount, 'USDC)');
 
   instructions.push(
     createTransferInstruction(
@@ -1111,14 +1109,18 @@ async function handleUserPrivyTransfer(
     )
   );
 
-  // Get fresh blockhash from RPC (dummy value causes Blockhash not found when Privy sponsorship doesn't replace it)
+  // Get fresh blockhash from RPC right before building the transaction
   const blockhashResp = await fetch(rpcUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getLatestBlockhash', params: [{ commitment: 'confirmed' }] }),
   });
   const blockhashData = await blockhashResp.json() as any;
-  const recentBlockhash = blockhashData.result?.value?.blockhash || '11111111111111111111111111111111';
+  const recentBlockhash = blockhashData.result?.value?.blockhash;
+  if (!recentBlockhash) {
+    throw new Error(`Failed to fetch blockhash from RPC: ${JSON.stringify(blockhashData)}`);
+  }
+  console.log('[User Transfer] Using blockhash:', recentBlockhash);
 
   // Build transaction
   const message = new TransactionMessage({
