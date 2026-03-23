@@ -899,8 +899,14 @@ async function handlePrivyTransfer(
     )
   );
 
-  // Get recent blockhash - use dummy value, Privy will fill it
-  const recentBlockhash = '11111111111111111111111111111111';
+  // Get fresh blockhash from RPC (dummy value causes Blockhash not found when Privy sponsorship doesn't replace it)
+  const blockhashResp = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getLatestBlockhash', params: [{ commitment: 'confirmed' }] }),
+  });
+  const blockhashData = await blockhashResp.json() as any;
+  const recentBlockhash = blockhashData.result?.value?.blockhash || '11111111111111111111111111111111';
 
   // Build transaction
   const message = new TransactionMessage({
@@ -1068,8 +1074,14 @@ async function handleUserPrivyTransfer(
     )
   );
 
-  // Get recent blockhash - use dummy value, Privy will fill it
-  const recentBlockhash = '11111111111111111111111111111111';
+  // Get fresh blockhash from RPC (dummy value causes Blockhash not found when Privy sponsorship doesn't replace it)
+  const blockhashResp = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getLatestBlockhash', params: [{ commitment: 'confirmed' }] }),
+  });
+  const blockhashData = await blockhashResp.json() as any;
+  const recentBlockhash = blockhashData.result?.value?.blockhash || '11111111111111111111111111111111';
 
   // Build transaction
   const message = new TransactionMessage({
