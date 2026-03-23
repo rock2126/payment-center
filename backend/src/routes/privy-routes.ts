@@ -893,15 +893,23 @@ async function handlePrivyTransfer(
 
   console.log('[LB/LD Transfer] Destination ATA exists:', destAtaExists);
 
+  // Load faucet keypair as fee payer (avoids Privy gas sponsor which uses a different RPC)
+  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for LB/LD transfer');
+  }
+  const bs58LbLd = (await import('bs58')).default;
+  const { Keypair: KpLbLd } = await import('@solana/web3.js');
+  const faucetKeypairLbLd = KpLbLd.fromSecretKey(bs58LbLd.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+
   // Build instructions
   const instructions: TransactionInstruction[] = [];
 
-  // Create destination ATA if needed
+  // Create destination ATA if needed (faucet pays the ATA creation rent)
   if (!destAtaExists) {
     console.log('[LB/LD Transfer] Creating destination ATA...');
     instructions.push(
       createAssociatedTokenAccountInstruction(
-        walletPubkey, // payer
+        faucetKeypairLbLd.publicKey, // payer (faucet covers rent)
         destinationATA, // ata
         destinationPubkey, // owner
         mintPubkey, // mint
@@ -926,12 +934,13 @@ async function handlePrivyTransfer(
     createTransferInstruction(
       sourceATA, // source
       destinationATA, // destination
-      walletPubkey, // owner
+      walletPubkey, // owner (LB/LD wallet signs as authority)
       amountInSmallestUnits // amount in smallest units
     )
   );
 
-  // Get fresh blockhash from RPC right before building the transaction
+  // Fetch blockhash from Helius. Since we broadcast via Helius ourselves (not Privy),
+  // 'confirmed' commitment is fine – Helius always has its own confirmed blockhashes.
   const blockhashResp = await fetch(rpcUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -944,16 +953,16 @@ async function handlePrivyTransfer(
   }
   console.log('[LB/LD Transfer] Using blockhash:', recentBlockhash);
 
-  // Build transaction
+  // Build transaction – faucet pays the fee, LB/LD wallet signs as instruction authority
   const message = new TransactionMessage({
-    payerKey: walletPubkey,
+    payerKey: faucetKeypairLbLd.publicKey,
     instructions,
     recentBlockhash,
   });
 
   const transaction = new VersionedTransaction(message.compileToV0Message());
 
-  console.log('[LB/LD Transfer] Sending transaction via Privy...');
+  console.log('[LB/LD Transfer] Signing via Privy (sign-only, no broadcast)...');
 
   // Initialize Privy client
   const privyNode = new PrivyClient({
@@ -970,22 +979,48 @@ async function handlePrivyTransfer(
     ],
   };
 
-  // Send transaction via Privy with gas sponsorship
-  const result = await privyNode.wallets().solana().signAndSendTransaction(
-    lbLdAuthId, // LB/LD wallet ID
+  // Sign via Privy (LB/LD wallet signs as the USDC transfer authority)
+  // We broadcast ourselves via Helius so there is no Privy RPC blockhash mismatch.
+  const signResult = await privyNode.wallets().solana().signTransaction(
+    lbLdAuthId,
     {
-      caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', // Solana Mainnet
       transaction: Buffer.from(transaction.serialize()).toString('base64'),
       authorization_context: authContext,
-      sponsor: true, // Enable gas sponsorship
     }
   );
 
-  console.log('[LB/LD Transfer] ✅ Transaction sent:', result.hash);
+  // Add faucet signature (fee payer) to the already-signed transaction
+  const signedTx = VersionedTransaction.deserialize(
+    Buffer.from(signResult.signed_transaction, 'base64')
+  );
+  signedTx.sign([faucetKeypairLbLd]);
+
+  // Broadcast via Helius – the same RPC that provided the blockhash, so it is guaranteed
+  // to accept the transaction without "Blockhash not found" simulation failure.
+  const broadcastResp = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'sendTransaction',
+      params: [
+        Buffer.from(signedTx.serialize()).toString('base64'),
+        { encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed' },
+      ],
+    }),
+  });
+  const broadcastData = await broadcastResp.json() as any;
+  if (broadcastData.error) {
+    throw new Error(`Error broadcasting transaction: ${broadcastData.error.message || JSON.stringify(broadcastData.error)}`);
+  }
+  const txHash = broadcastData.result as string;
+
+  console.log('[LB/LD Transfer] ✅ Transaction broadcast:', txHash);
 
   return {
-    txHash: result.hash,
-    explorerUrl: `https://solscan.io/tx/${result.hash}`,
+    txHash,
+    explorerUrl: `https://solscan.io/tx/${txHash}`,
   };
 }
 
@@ -1071,15 +1106,23 @@ async function handleUserPrivyTransfer(
 
   console.log('[User Transfer] Destination ATA exists:', destAtaExists);
 
+  // Load faucet keypair as fee payer (avoids Privy gas sponsor which uses a different RPC)
+  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for user transfer');
+  }
+  const bs58User = (await import('bs58')).default;
+  const { Keypair: KpUser } = await import('@solana/web3.js');
+  const faucetKeypairUser = KpUser.fromSecretKey(bs58User.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+
   // Build instructions
   const instructions: TransactionInstruction[] = [];
 
-  // Create destination ATA if needed
+  // Create destination ATA if needed (faucet pays the ATA creation rent)
   if (!destAtaExists) {
     console.log('[User Transfer] Creating destination ATA...');
     instructions.push(
       createAssociatedTokenAccountInstruction(
-        walletPubkey, // payer
+        faucetKeypairUser.publicKey, // payer (faucet covers rent)
         destinationATA, // ata
         destinationPubkey, // owner
         mintPubkey, // mint
@@ -1104,12 +1147,13 @@ async function handleUserPrivyTransfer(
     createTransferInstruction(
       sourceATA, // source
       destinationATA, // destination
-      walletPubkey, // owner
+      walletPubkey, // owner (user wallet signs as authority)
       amountInSmallestUnits // amount in smallest units
     )
   );
 
-  // Get fresh blockhash from RPC right before building the transaction
+  // Fetch blockhash from Helius. Since we broadcast via Helius ourselves (not Privy),
+  // 'confirmed' commitment is fine – Helius always has its own confirmed blockhashes.
   const blockhashResp = await fetch(rpcUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1122,16 +1166,16 @@ async function handleUserPrivyTransfer(
   }
   console.log('[User Transfer] Using blockhash:', recentBlockhash);
 
-  // Build transaction
+  // Build transaction – faucet pays the fee, user wallet signs as instruction authority
   const message = new TransactionMessage({
-    payerKey: walletPubkey,
+    payerKey: faucetKeypairUser.publicKey,
     instructions,
     recentBlockhash,
   });
 
   const transaction = new VersionedTransaction(message.compileToV0Message());
 
-  console.log('[User Transfer] Sending transaction via Privy...');
+  console.log('[User Transfer] Signing via Privy (sign-only, no broadcast)...');
 
   // Initialize Privy client
   const privyNode = new PrivyClient({
@@ -1148,21 +1192,47 @@ async function handleUserPrivyTransfer(
     ],
   };
 
-  // Send transaction via Privy with gas sponsorship
-  const result = await privyNode.wallets().solana().signAndSendTransaction(
+  // Sign via Privy (user wallet signs as the USDC transfer authority)
+  // We broadcast ourselves via Helius so there is no Privy RPC blockhash mismatch.
+  const signResult = await privyNode.wallets().solana().signTransaction(
     walletId,
     {
-      caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp', // Solana Mainnet
       transaction: Buffer.from(transaction.serialize()).toString('base64'),
       authorization_context: authContext,
-      sponsor: true, // Enable gas sponsorship
     }
   );
 
-  console.log('[User Transfer] ✅ Transaction sent:', result.hash);
+  // Add faucet signature (fee payer) to the already-signed transaction
+  const signedTx = VersionedTransaction.deserialize(
+    Buffer.from(signResult.signed_transaction, 'base64')
+  );
+  signedTx.sign([faucetKeypairUser]);
+
+  // Broadcast via Helius – the same RPC that provided the blockhash, so it is guaranteed
+  // to accept the transaction without "Blockhash not found" simulation failure.
+  const broadcastResp = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'sendTransaction',
+      params: [
+        Buffer.from(signedTx.serialize()).toString('base64'),
+        { encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed' },
+      ],
+    }),
+  });
+  const broadcastData = await broadcastResp.json() as any;
+  if (broadcastData.error) {
+    throw new Error(`Error broadcasting transaction: ${broadcastData.error.message || JSON.stringify(broadcastData.error)}`);
+  }
+  const txHash = broadcastData.result as string;
+
+  console.log('[User Transfer] ✅ Transaction broadcast:', txHash);
 
   return {
-    txHash: result.hash,
-    explorerUrl: `https://solscan.io/tx/${result.hash}`,
+    txHash,
+    explorerUrl: `https://solscan.io/tx/${txHash}`,
   };
 }

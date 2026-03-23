@@ -561,35 +561,49 @@ export async function burnMusdDirect(
     throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
   }
 
+  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for MUSD burn');
+  }
+  const bs58 = (await import('bs58')).default;
+  const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+
   const connection = getConnection(env);
   const userPk     = new PublicKey(userWallet.address);
   const userAta    = getMusdAta(userPk);
 
-  // 构建 burn 交易（用户 ATA 为 source，用户 pubkey 为 authority）
+  // 构建 burn 交易（用户 ATA 为 source，用户 pubkey 为 authority，faucet 为 fee payer）
   const tx = new Transaction();
   tx.add(buildSplBurnIx(userAta, userPk, amountBn));
 
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
   tx.recentBlockhash = blockhash;
   tx.lastValidBlockHeight = lastValidBlockHeight;
-  tx.feePayer = userPk;
+  // Faucet pays the fee so Privy only needs to sign as instruction authority.
+  // This way we broadcast through the same Helius connection that provided the
+  // blockhash, eliminating the "Blockhash not found" error from Privy's RPC.
+  tx.feePayer = faucetKeypair.publicKey;
 
-  // 序列化为 base64，通过 Privy 服务端钱包代签并广播
+  // Privy signs as the USDC transfer authority (sign-only, no broadcast)
   const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
 
   const privy   = getPrivyClient(env);
   const authCtx = getPrivyAuthContext(env);
-  const result  = await privy.wallets().solana().signAndSendTransaction(
+  const signResult = await privy.wallets().solana().signTransaction(
     userWallet.walletId,
     {
-      caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
       transaction: serialized,
       authorization_context: authCtx,
     },
   );
 
-  const txHash = (result as any).hash;
-  if (!txHash) throw new Error('Privy did not return txHash for MUSD burn');
+  // Add faucet signature (fee payer) and broadcast via Helius
+  const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
+  signedTx.partialSign(faucetKeypair);
+
+  const txHash = await connection.sendRawTransaction(signedTx.serialize(), {
+    skipPreflight: false,
+    preflightCommitment: 'confirmed',
+  });
   console.log(`[MUSD Direct] burn userAta=${userAta.toBase58()} user=${userWallet.address} amount=${amountBn} txHash=${txHash}`);
   return txHash;
 }
