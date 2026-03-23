@@ -1054,7 +1054,7 @@ async function handleUserPrivyTransfer(
   });
 
   // Check if destination ATA exists
-  const rpcUrl = env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`;
+  const rpcUrl = `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`;
 
   const destAtaResponse = await fetch(rpcUrl, {
     method: 'POST',
