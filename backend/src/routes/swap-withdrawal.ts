@@ -37,6 +37,7 @@ import {
   reportChannelException,
   getAvailableBalance,
 } from '../services/ledger';
+import { mintMusdDirect } from '../services/musd';
 import {
   checkAndIncrementSwapLimit,
   checkAndIncrementWithdrawLimit,
@@ -1209,6 +1210,12 @@ async function confirmSwapDeposit(params: {
         swapOrderId: orderId,
         db: dbInstance,
       });
+      // 铸造等额 MUSD 到用户 Privy 钱包
+      mintMusdDirect(env, actualAmount, userId).then((sig) => {
+        console.log(`[MUSD Mint] SwapDeposit orderId=${orderId} userId=${userId} amount=${actualAmount} sig=${sig}`);
+      }).catch((err: any) => {
+        console.error(`[MUSD Mint] FAILED SwapDeposit orderId=${orderId}:`, err.message);
+      });
     }
 
     console.log(`[SwapDeposit] ✅ Confirmed: orderId=${orderId} txHash=${txHash.slice(0, 16)}...`);
@@ -1348,15 +1355,22 @@ export async function processSwapOrders(
         // 入金：完成入金
         if (order.type === 'deposit' && order.depositId) {
           const { completeDeposit } = await import('../services/ledger');
+          const depositAmount = order.expectedAmount ?? order.sourceAmount;
           await completeDeposit({
             userId: order.userId,
             depositId: order.depositId,
             tokenId: 'SOL_USDC',
             chainId: 'SOL',
-            amount: order.expectedAmount ?? order.sourceAmount,
+            amount: depositAmount,
             txHash: order.txHash,
             swapOrderId: order.orderId,
             db,
+          });
+          // 铸造等额 MUSD 到用户 Privy 钱包
+          mintMusdDirect(env, depositAmount, order.userId).then((sig) => {
+            console.log(`[MUSD Mint] SyncSwapDeposit orderId=${order.orderId} userId=${order.userId} amount=${depositAmount} sig=${sig}`);
+          }).catch((err: any) => {
+            console.error(`[MUSD Mint] FAILED SyncSwapDeposit orderId=${order.orderId}:`, err.message);
           });
         }
 

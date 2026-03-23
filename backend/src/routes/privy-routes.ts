@@ -277,6 +277,11 @@ export function createCoboRoutes() {
 
         if (walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase()) {
           console.log('[Withdraw] Using user Privy wallet');
+
+          // 先销毁 MUSD，成功后再转出 USDC
+          const burnSig = await burnMusdDirect(c.env, amount, String(tradeAccountId));
+          console.log(`[MUSD Burn] withdraw requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amount} sig=${burnSig}`);
+
           const result = await handleUserPrivyTransfer(c.env, walletId!, {
             fromAddress,
             toAddress,
@@ -284,13 +289,6 @@ export function createCoboRoutes() {
             token: tokenSymbol,
             requestId,
             memo,
-          });
-
-          // MUSD 销毁：USDC 转出成功后销毁等额 MUSD
-          burnMusdDirect(c.env, amount, String(tradeAccountId)).then((sig) => {
-            console.log(`[MUSD Burn] withdraw requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amount} sig=${sig}`);
-          }).catch((burnErr: any) => {
-            console.error(`[MUSD Burn] FAILED for requestId=${requestId} tradeAccountId=${tradeAccountId}:`, burnErr.message);
           });
 
           return c.json({

@@ -911,23 +911,23 @@ tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
           .where(eq(withdrawals.withdrawId, approval.withdrawId))
           .limit(1);
 
-        // ── MUSD 销毁：审批通过后直接通过 SPL Token burn 销毁平台 ATA 中等额 MUSD ──
+        // ── MUSD 销毁：先 burn 成功，才将状态改为 pending 放行 USDC 转出 ──
         if (withdrawalRow?.chainId === 'SOL') {
-          burnMusdDirect(c.env, withdrawalRow.amount, withdrawalRow.tradeAccountId ?? '')
-            .then((sig) => {
-              console.log(
-                `[MUSD Burn] withdrawId=${approval.withdrawId}`,
-                `tradeAccountId=${withdrawalRow.tradeAccountId}`,
-                `amount=${withdrawalRow.amount} sig=${sig}`,
-              );
-            })
-            .catch((burnErr: any) => {
-              // 销毁失败不自动放行 USDC，记录错误等待人工介入
-              console.error(
-                `[MUSD Burn] FAILED withdrawId=${approval.withdrawId}:`,
-                burnErr.message,
-              );
-            });
+          try {
+            const sig = await burnMusdDirect(c.env, withdrawalRow.amount, withdrawalRow.tradeAccountId ?? '');
+            console.log(
+              `[MUSD Burn] withdrawId=${approval.withdrawId}`,
+              `tradeAccountId=${withdrawalRow.tradeAccountId}`,
+              `amount=${withdrawalRow.amount} sig=${sig}`,
+            );
+          } catch (burnErr: any) {
+            // 销毁失败，拒绝放行 USDC，等待人工介入
+            console.error(
+              `[MUSD Burn] FAILED withdrawId=${approval.withdrawId}:`,
+              burnErr.message,
+            );
+            return c.json({ error: `MUSD burn failed, withdrawal blocked: ${burnErr.message}` }, 500);
+          }
         }
 
         await db

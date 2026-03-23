@@ -44,6 +44,7 @@ import {
   deductFrozenBalance,
   reportChannelException,
 } from '../services/ledger';
+import { mintMusdDirect } from '../services/musd';
 import {
   checkAndIncrementBridgeLimit,
   checkAndIncrementWithdrawLimit,
@@ -1341,6 +1342,12 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
                   db,
                 });
                 console.log(`[DeBridge Monitor] ✅ Ledger deposit completed`);
+                // 铸造等额 MUSD 到用户 Privy 钱包
+                mintMusdDirect(env, actualAmount, localOrder.userId).then((sig) => {
+                  console.log(`[MUSD Mint] DeBridge orderId=${orderId} userId=${localOrder.userId} amount=${actualAmount} sig=${sig}`);
+                }).catch((err: any) => {
+                  console.error(`[MUSD Mint] FAILED DeBridge orderId=${orderId}:`, err.message);
+                });
               }
             } catch (balanceError) {
               console.error(`[DeBridge Monitor] ❌ Failed to complete deposit in ledger:`, balanceError);

@@ -2214,16 +2214,24 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               // 📝 Ledger: 完成入金
               if (order.userId && order.userId !== 'unknown') {
                 const ledger = await import('../services/ledger');
+                const tronBridgeAmount = order.rawAmount || order.amount;
                 await ledger.completeDeposit({
                   userId: order.userId,
                   depositId,
                   tokenId: 'SOL_USDC',
                   chainId: 'SOL',
-                  amount: order.rawAmount || order.amount,
+                  amount: tronBridgeAmount,
                   txHash: order.bscToSolanaOrderId || '',
                   bridgeOrderId: order.bscToSolanaOrderId || '',
                   db,
                 }).catch((e: any) => console.warn('[AutoBridge:TRON] Ledger completeDeposit failed:', e.message));
+                // 铸造等额 MUSD 到用户 Privy 钱包
+                const { mintMusdDirect: mintMusd } = await import('../services/musd');
+                mintMusd(env, tronBridgeAmount, order.userId).then((sig: string) => {
+                  console.log(`[MUSD Mint] AutoBridge:TRON userId=${order.userId} amount=${tronBridgeAmount} sig=${sig}`);
+                }).catch((err: any) => {
+                  console.error(`[MUSD Mint] FAILED AutoBridge:TRON userId=${order.userId}:`, err.message);
+                });
               }
               
               console.log(`[AutoBridge:TRON] ✅ Saved TRON bridge deposit to D1: ${depositId}, amount=${order.amount}`);
@@ -2298,16 +2306,24 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
             // 📝 Ledger: 完成入金
             if (order.userId && order.userId !== 'unknown') {
               const ledger = await import('../services/ledger');
+              const autoBridgeAmount = order.rawAmount || order.amount;
               await ledger.completeDeposit({
                 userId: order.userId,
                 depositId,
                 tokenId: 'SOL_USDC',
                 chainId: 'SOL',
-                amount: order.rawAmount || order.amount,
+                amount: autoBridgeAmount,
                 txHash: order.stage2TxHash || order.txHash || '',
                 bridgeOrderId: order.orderId || '',
                 db,
               }).catch((e: any) => console.warn('[AutoBridge] Ledger completeDeposit failed:', e.message));
+              // 铸造等额 MUSD 到用户 Privy 钱包
+              const { mintMusdDirect: mintMusd } = await import('../services/musd');
+              mintMusd(env, autoBridgeAmount, order.userId).then((sig: string) => {
+                console.log(`[MUSD Mint] AutoBridge userId=${order.userId} amount=${autoBridgeAmount} sig=${sig}`);
+              }).catch((err: any) => {
+                console.error(`[MUSD Mint] FAILED AutoBridge userId=${order.userId}:`, err.message);
+              });
             }
             
             console.log(`[AutoBridge] ✅ Saved bridge deposit to D1: ${depositId}, amount=${order.amount}`);
