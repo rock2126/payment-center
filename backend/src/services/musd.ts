@@ -30,6 +30,7 @@ import {
   TransactionInstruction,
   SystemProgram,
 } from '@solana/web3.js';
+import { ASSOCIATED_TOKEN_PROGRAM_ID as SPL_ASSOCIATED_TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import { PrivyClient } from '@privy-io/node';
 import type { AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
@@ -43,7 +44,7 @@ const TOKEN_PROG  = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA')
 
 const MUSD_ACCOUNT_SEED = Buffer.from('musd-tradeAccount');
 const MUSD_CONFIG_SEED  = Buffer.from('musd-config');
-const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJe8bbo');
+const ASSOCIATED_TOKEN_PROGRAM_ID = SPL_ASSOCIATED_TOKEN_PROGRAM_ID; // ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 工具函数
