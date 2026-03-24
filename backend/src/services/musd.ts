@@ -67,8 +67,7 @@ function parseAmountToBigInt(amount: bigint | string): bigint {
 
 /** 构建 Solana RPC 连接 */
 function getConnection(env: Env): Connection {
-  const rpc = env.SOLANA_RPC_URL
-    ?? `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`;
+  const rpc = env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
   return new Connection(rpc, 'confirmed');
 }
 

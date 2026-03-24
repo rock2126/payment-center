@@ -58,7 +58,7 @@ async function getTrxBalance(address: string, env: Env): Promise<string> {
 
 async function getSolBalance(address: string, env: Env): Promise<string> {
   const { Connection, PublicKey } = await import('@solana/web3.js');
-  const rpcUrl = env.SOLANA_RPC_URL ?? `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`;
+  const rpcUrl = env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
   const connection = new Connection(rpcUrl);
   const lamports = await connection.getBalance(new PublicKey(address));
   return (lamports / 1e9).toFixed(4);

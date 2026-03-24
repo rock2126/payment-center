@@ -95,10 +95,10 @@ ANKR_API_KEY=your_ankr_api_key
 ### 3. **Solana RPC URL**
 ```bash
 # 本地开发（.dev.vars）
-SOLANA_RPC_URL=https://rpc.ankr.com/solana/6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3
+SOLANA_RPC_URL=https://rpc.ankr.com/solana/99b28af9f6566185de240eaf7f60d5de93756d8e80efc98729a58afccf1b25c4
 ```
 
-**默认值**: `https://rpc.ankr.com/solana/6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3` (Ankr Premium - 已配置)  
+**默认值**: `https://rpc.ankr.com/solana/99b28af9f6566185de240eaf7f60d5de93756d8e80efc98729a58afccf1b25c4` (Ankr Premium - 已配置)  
 **推荐选项**:
 - Ankr Premium: `https://rpc.ankr.com/solana/YOUR_API_KEY` (推荐，当前使用)
 - 官方: `https://api.mainnet-beta.solana.com` (免费，但速率限制严格)
@@ -181,7 +181,7 @@ TRON_INITIAL_FUNDING=40
 # Solana 配置
 # ========================================
 SOLANA_FAUCET_PRIVATE_KEY=your_base58_encoded_private_key
-SOLANA_RPC_URL=https://rpc.ankr.com/solana/6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3
+SOLANA_RPC_URL=https://rpc.ankr.com/solana/99b28af9f6566185de240eaf7f60d5de93756d8e80efc98729a58afccf1b25c4
 SOLANA_INITIAL_FUNDING=0.01
 
 # ========================================

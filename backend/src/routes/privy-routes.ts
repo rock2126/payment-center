@@ -688,7 +688,7 @@ export function createCoboRoutes() {
     }
 
     try {
-      const rpcUrl = c.env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+      const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
       const rpcResp = await fetch(rpcUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -876,7 +876,7 @@ async function handlePrivyTransfer(
   });
 
   // Check if destination ATA exists
-  const rpcUrl = `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`;
+  const rpcUrl = env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
 
   const destAtaResponse = await fetch(rpcUrl, {
     method: 'POST',
@@ -1089,7 +1089,7 @@ async function handleUserPrivyTransfer(
   });
 
   // Check if destination ATA exists
-  const rpcUrl = `https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`;
+  const rpcUrl = env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
 
   const destAtaResponse = await fetch(rpcUrl, {
     method: 'POST',

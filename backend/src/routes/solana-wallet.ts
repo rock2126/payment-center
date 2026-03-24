@@ -784,8 +784,8 @@ app.get('/balance', async (c) => {
       walletAddress = solanaWallet.address;
     }
 
-    // 获取 RPC URL（Helius）
-    const rpcUrl = c.env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+    // 获取 RPC URL
+    const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
 
     // Mint 地址 (Solana mainnet)
     const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -1086,7 +1086,7 @@ app.post('/transfer', async (c) => {
     });
 
     // Check if destination ATA exists
-    const rpcUrl = c.env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+    const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
 
     const destAtaResponse = await fetch(rpcUrl, {
       method: 'POST',

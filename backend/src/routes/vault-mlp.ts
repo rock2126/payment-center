@@ -132,9 +132,7 @@ function deriveRedeemRecord(userPubkey: PublicKey): PublicKey {
 // ================================================================
 
 function getSolanaRpcUrl(env: Env): string {
-  if (env.SOLANA_RPC_URL) return env.SOLANA_RPC_URL;
-  // 合约部署在 devnet
-  return `https://devnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY ?? ''}`;
+  return env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
 }
 
 async function solanaRpc(rpcUrl: string, method: string, params: unknown[]): Promise<unknown> {
