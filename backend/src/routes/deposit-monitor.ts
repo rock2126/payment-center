@@ -1534,13 +1534,22 @@ export async function scanAllWalletDeposits(env: Env): Promise<{
   console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 
   const allDeposits: DepositDetection[] = [];
+  let skipped = 0;
 
   for (const wallet of wallets) {
+    // 热钱包检测：只扫描 30 分钟内打开过充值页面的钱包
+    const hotKey = `deposit:hot:${wallet.chain}:${wallet.address}`;
+    const isHot = await env.KV?.get(hotKey);
+    if (!isHot) {
+      skipped++;
+      continue;
+    }
     const deposits = await checkWalletDeposits(env, wallet.chain, wallet.address, wallet.userId);
     allDeposits.push(...deposits);
   }
 
   const duration = Date.now() - startTime;
+  console.log(`[DepositMonitor] Scanned ${wallets.length - skipped} hot wallets, skipped ${skipped} cold wallets`);
 
   if (allDeposits.length > 0) {
     console.log(`[DepositMonitor] 🎉 Detected ${allDeposits.length} deposits in ${duration}ms`);
@@ -1554,7 +1563,7 @@ export async function scanAllWalletDeposits(env: Env): Promise<{
   }
 
   return {
-    scanned: wallets.length,
+    scanned: wallets.length - skipped,
     deposits: allDeposits,
     duration,
   };

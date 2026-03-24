@@ -483,6 +483,19 @@ depositAddressRoutes.get('/address', async (c) => {
       tips.push('跨链桥服务由多个桥服务商提供，Mullet会采用最优报价交易');
     }
 
+    // ── 标记热钱包（30 分钟内 cron 优先扫描） ──
+    if (address) {
+      const hotTtl = 1800;
+      if (kvPrefix === 'evm') {
+        await Promise.all([
+          c.env.KV?.put(`deposit:hot:ethereum:${address}`, '1', { expirationTtl: hotTtl }),
+          c.env.KV?.put(`deposit:hot:bsc:${address}`, '1', { expirationTtl: hotTtl }),
+        ]);
+      } else {
+        await c.env.KV?.put(`deposit:hot:${kvPrefix}:${address}`, '1', { expirationTtl: hotTtl });
+      }
+    }
+
     return c.json({
       success: true,
       data: {
