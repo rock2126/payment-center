@@ -18,7 +18,7 @@ import {
   getTokenAddress,
   DEBRIDGE_CHAIN_IDS,
 } from '../services/debridgeService';
-import { burnMusdDirect } from '../services/musd';
+import { burnMusdDirect, mintMusdDirect } from '../services/musd';
 
 // Initialize Privy Node client (for wallets)
 function getPrivyNodeClient(env: Env) {
@@ -382,6 +382,12 @@ export function createCoboRoutes() {
           memo,
         });
 
+        // 退款(4)：平台钱包转回用户 → 铸造等额 MUSD
+        if (changeType === 4 && tradeAccountId) {
+          const mintSig = await mintMusdDirect(c.env, amount!, String(tradeAccountId));
+          console.log(`[MUSD Mint] refund requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amount} sig=${mintSig}`);
+        }
+
         return c.json({
           success: true,
           data: {
@@ -403,7 +409,13 @@ export function createCoboRoutes() {
 
         if (walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase()) {
           console.log('[Transfer] Using user Privy wallet for transfer');
-          
+
+          // 消费(3)：用户钱包转出 → 先销毁等额 MUSD，再转出 USDC
+          if (changeType === 3) {
+            const burnSig = await burnMusdDirect(c.env, amount!, String(tradeAccountId));
+            console.log(`[MUSD Burn] consume requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amount} sig=${burnSig}`);
+          }
+
           const result = await handleUserPrivyTransfer(c.env, walletId!, {
             fromAddress,
             toAddress,
