@@ -571,6 +571,12 @@ export function createCoboRoutes() {
         const walletAddress = await c.env.KV?.get(`solana:wallet:address:${existingWalletId}`);
         
         console.log('[v1/wallet/create] TradeAccount already has wallet:', walletAddress);
+
+        // 标记热钱包（钉钉返回地址，说明用户即将充値）
+        if (walletAddress) {
+          await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 1800 });
+        }
+
         return c.json({
           code: 200,
           msg: "操作成功",
@@ -616,6 +622,9 @@ export function createCoboRoutes() {
       await c.env.KV?.put(`solana:wallet:address:${wallet.id}`, wallet.address);
       await c.env.KV?.put(`solana:wallet:owner:${wallet.id}`, accountId);
       await c.env.KV?.put(`solana:wallet:by-address:${wallet.address}`, accountId);
+
+      // 标记热钱包（新建钱包，说明用户即将充值）
+      await c.env.KV?.put(`deposit:hot:solana:${wallet.address}`, '1', { expirationTtl: 1800 });
 
       // 🔥 同时写入 D1 数据库的 userDepositAddresses 表，供 Java 轮询充值使用
       const d1 = c.env.D1_COBO_DATABASE;

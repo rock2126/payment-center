@@ -115,6 +115,13 @@ app.post('/create', async (c) => {
       const walletAddress = await c.env.KV?.get(`${storageKey}:wallet:address:${existingWalletId}`);
       
       console.log(`[Server Wallet] TradeAccount already has an EVM wallet for ${chain}:`, existingWalletId);
+      // 标记热钱包（EVM 同一地址覆盖 ethereum + bsc）
+      if (walletAddress) {
+        await Promise.all([
+          c.env.KV?.put(`deposit:hot:ethereum:${walletAddress}`, '1', { expirationTtl: 1800 }),
+          c.env.KV?.put(`deposit:hot:bsc:${walletAddress}`, '1', { expirationTtl: 1800 }),
+        ]);
+      }
       return c.json({
         address: walletAddress,
         walletId: existingWalletId,
@@ -171,6 +178,12 @@ app.post('/create', async (c) => {
       { expirationTtl: 86400 * 90 } // 90天保留
     );
     console.log(`[Server Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
+
+    // 标记热钱包（新建 EVM 钱包，同时标记 ethereum + bsc）
+    await Promise.all([
+      c.env.KV?.put(`deposit:hot:ethereum:${wallet.address}`, '1', { expirationTtl: 1800 }),
+      c.env.KV?.put(`deposit:hot:bsc:${wallet.address}`, '1', { expirationTtl: 1800 }),
+    ]);
 
     return c.json({
       address: wallet.address,
@@ -238,6 +251,14 @@ app.get('/check', async (c) => {
     
     if (existingWalletId) {
       const walletAddress = await c.env.KV?.get(`${storageKey}:wallet:address:${existingWalletId}`);
+
+      // 标记热钱包（EVM 同一地址覆盖 ethereum + bsc）
+      if (walletAddress) {
+        await Promise.all([
+          c.env.KV?.put(`deposit:hot:ethereum:${walletAddress}`, '1', { expirationTtl: 1800 }),
+          c.env.KV?.put(`deposit:hot:bsc:${walletAddress}`, '1', { expirationTtl: 1800 }),
+        ]);
+      }
       
       return c.json({
         exists: true,

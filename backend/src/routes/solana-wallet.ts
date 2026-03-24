@@ -99,6 +99,10 @@ app.post('/create', async (c) => {
       const walletAddress = await c.env.KV?.get(`solana:wallet:address:${existingWalletId}`);
       
       console.log('[Solana Wallet] TradeAccount already has a Solana wallet:', existingWalletId);
+      // 标记热钱包
+      if (walletAddress) {
+        await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 1800 });
+      }
       return c.json({
         address: walletAddress,
         walletId: existingWalletId,
@@ -159,6 +163,9 @@ app.post('/create', async (c) => {
         console.error('[Solana Wallet] ⚠️ Failed to save to D1:', dbError.message);
       }
     }
+
+    // 标记热钱包（新建钱包，说明用户即将充值）
+    await c.env.KV?.put(`deposit:hot:solana:${wallet.address}`, '1', { expirationTtl: 1800 });
 
     // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
     const eventKey = `server-wallet:created:solana:${Date.now()}`;
@@ -294,6 +301,10 @@ app.get('/check', async (c) => {
     
     if (walletId) {
       const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+      // 标记热钱包
+      if (walletAddress) {
+        await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 1800 });
+      }
       return c.json({
         exists: true,
         address: walletAddress,

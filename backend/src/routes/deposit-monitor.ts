@@ -972,7 +972,7 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
   
   if (privyList?.keys) {
     console.log(`[DepositMonitor] Found ${privyList.keys.length} Privy wallets in KV`);
-    for (const key of privyList.keys) {
+    await Promise.all(privyList.keys.map(async (key) => {
       const tradeAccountId = key.name.replace(privyPrefix, '');
       const walletId = await env.KV?.get(key.name);
       
@@ -989,7 +989,7 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
       } else {
         console.warn(`[DepositMonitor] ⚠️ No walletId found for tradeAccount: ${tradeAccountId}`);
       }
-    }
+    }));
   }
 
   // 🔥 2. 也从 D1 数据库获取（userDepositAddresses 表）
@@ -1046,7 +1046,7 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
     const list = await env.KV?.list({ prefix, limit: 1000 });
 
     if (list?.keys) {
-      for (const key of list.keys) {
+      await Promise.all(list.keys.map(async (key) => {
         const userId = key.name.replace(prefix, '');
         const walletId = await env.KV?.get(key.name);
         
@@ -1068,7 +1068,7 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
             }
           }
         }
-      }
+      }));
     }
   }
 
@@ -1092,8 +1092,16 @@ export async function checkAllWalletDeposits(env: Env): Promise<{
     const wallets = await getMonitoredWallets(env);
     console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 
+    // 🔥 热钱包过滤：只扫描 30 分钟内打开过充值页面的钱包
+    const hotFlags = await Promise.all(
+      wallets.map(wallet => env.KV?.get(`deposit:hot:${wallet.chain}:${wallet.address}`))
+    );
+    const hotWallets = wallets.filter((_, i) => !!hotFlags[i]);
+    const skipped = wallets.length - hotWallets.length;
+    console.log(`[DepositMonitor] Hot wallets: ${hotWallets.length}, skipped cold: ${skipped}`);
+
     // 🔥 并发扫描所有钱包，显著提升速度
-    const depositPromises = wallets.map(wallet => 
+    const depositPromises = hotWallets.map(wallet => 
       checkWalletDeposits(env, wallet.chain, wallet.address, wallet.userId)
         .catch(error => {
           console.error(`[DepositMonitor] Error scanning ${wallet.chain}:${wallet.address.slice(0, 10)}:`, error);
@@ -1121,7 +1129,7 @@ export async function checkAllWalletDeposits(env: Env): Promise<{
 
     return {
       success: true,
-      scanned: wallets.length,
+      scanned: hotWallets.length,
       deposits: allDeposits,
       duration: `${duration}ms`,
     };
@@ -1226,6 +1234,9 @@ app.get('/check/:chain/:address', async (c) => {
   }
 
   try {
+    // 用户正在前端主动轮询，标记为热钱包（30 分钟内 cron 优先扫描）
+    await env.KV?.put(`deposit:hot:${chain}:${address}`, '1', { expirationTtl: 1800 });
+
     // 🔥 解析真实 userId：优先级 KV反向映射 > DB > Privy token > Header > 'unknown'
     let userId = c.req.header('X-Privy-User-Id') || '';
 
@@ -1454,12 +1465,26 @@ export async function scanAllDeposits(env: Env): Promise<{
   const wallets = await getMonitoredWallets(env);
   console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 
+  // 🔥 热钱包过滤：只扫描 30 分钟内打开过充值页面的钱包
+  const hotFlags = await Promise.all(
+    wallets.map(wallet => env.KV?.get(`deposit:hot:${wallet.chain}:${wallet.address}`))
+  );
+  const hotWallets = wallets.filter((_, i) => !!hotFlags[i]);
+  const skipped = wallets.length - hotWallets.length;
+  console.log(`[DepositMonitor] Hot wallets: ${hotWallets.length}, skipped cold: ${skipped}`);
+
   const allDeposits: DepositDetection[] = [];
 
-  for (const wallet of wallets) {
-    const deposits = await checkWalletDeposits(env, wallet.chain, wallet.address, wallet.userId);
-    allDeposits.push(...deposits);
-  }
+  const depositResults = await Promise.all(
+    hotWallets.map(wallet =>
+      checkWalletDeposits(env, wallet.chain, wallet.address, wallet.userId)
+        .catch(error => {
+          console.error(`[DepositMonitor] Error scanning ${wallet.chain}:${wallet.address.slice(0, 10)}:`, error);
+          return [] as DepositDetection[];
+        })
+    )
+  );
+  allDeposits.push(...depositResults.flat());
 
   const duration = Date.now() - startTime;
 
@@ -1475,7 +1500,7 @@ export async function scanAllDeposits(env: Env): Promise<{
   }
 
   return {
-    scanned: wallets.length,
+    scanned: hotWallets.length,
     deposits: allDeposits,
   };
 }
@@ -1536,17 +1561,24 @@ export async function scanAllWalletDeposits(env: Env): Promise<{
   const allDeposits: DepositDetection[] = [];
   let skipped = 0;
 
-  for (const wallet of wallets) {
-    // 热钱包检测：只扫描 30 分钟内打开过充值页面的钱包
-    const hotKey = `deposit:hot:${wallet.chain}:${wallet.address}`;
-    const isHot = await env.KV?.get(hotKey);
-    if (!isHot) {
-      skipped++;
-      continue;
-    }
-    const deposits = await checkWalletDeposits(env, wallet.chain, wallet.address, wallet.userId);
-    allDeposits.push(...deposits);
-  }
+  // 并发获取所有热钱包标记，再并发扫描热钱包
+  const hotFlags = await Promise.all(
+    wallets.map(wallet => env.KV?.get(`deposit:hot:${wallet.chain}:${wallet.address}`))
+  );
+
+  const hotWallets = wallets.filter((_, i) => !!hotFlags[i]);
+  skipped = wallets.length - hotWallets.length;
+
+  const depositResults = await Promise.all(
+    hotWallets.map(wallet =>
+      checkWalletDeposits(env, wallet.chain, wallet.address, wallet.userId)
+        .catch(error => {
+          console.error(`[DepositMonitor] Error scanning ${wallet.chain}:${wallet.address.slice(0, 10)}:`, error);
+          return [] as DepositDetection[];
+        })
+    )
+  );
+  allDeposits.push(...depositResults.flat());
 
   const duration = Date.now() - startTime;
   console.log(`[DepositMonitor] Scanned ${wallets.length - skipped} hot wallets, skipped ${skipped} cold wallets`);
