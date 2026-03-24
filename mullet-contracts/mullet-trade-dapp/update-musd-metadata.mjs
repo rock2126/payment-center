@@ -15,7 +15,7 @@ if (!PINATA_JWT) {
 
 const MINT = "MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR";
 const LOGO_CID = "QmbGepxGb9QmECpURWuhAdr9zcFXHRpK6g55FqiSDBD7Zb";
-const RPC = "https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3";
+const RPC = "https://rpc.ankr.com/solana/99b28af9f6566185de240eaf7f60d5de93756d8e80efc98729a58afccf1b25c4";
 const WALLET_PATH = process.env.WALLET_PATH || `${process.env.HOME}/.config/solana/id.json`;
 
 // 更新后的 metadata JSON，image 使用 https:// 格式（兼容 Solscan/Birdeye 等索引器）
