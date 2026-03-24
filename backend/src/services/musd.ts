@@ -62,7 +62,8 @@ function parseAmountToBigInt(amount: bigint | string): bigint {
     const paddedDec = decPart.padEnd(6, '0').slice(0, 6);
     return BigInt(intPart === '' ? '0' : intPart) * 1_000_000n + BigInt(paddedDec);
   }
-  return BigInt(s);
+  // 整数格式（如 "10"）视为人类可读单位，乘以 10^6 换算最小单位
+  return BigInt(s) * 1_000_000n;
 }
 
 /** 构建 Solana RPC 连接 */
