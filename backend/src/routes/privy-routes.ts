@@ -297,9 +297,9 @@ export function createCoboRoutes() {
             });
           }
 
-          // 2. 销毁 MUSD
-          const burnSig = await burnMusdDirect(c.env, amount, String(tradeAccountId));
-          console.log(`[MUSD Burn] withdraw requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amount} sig=${burnSig}`);
+          // 2. 销毁 MUSD（传 amountMicro = microunits）
+          const burnSig = await burnMusdDirect(c.env, amountMicro, String(tradeAccountId));
+          console.log(`[MUSD Burn] withdraw requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amountMicro} sig=${burnSig}`);
 
           // 3. 执行转账（成功则扭除冻结，失败则解冻）
           try {
@@ -479,10 +479,10 @@ export function createCoboRoutes() {
             });
           }
 
-          // 消费(3)：用户钱包转出 → 先销毁等额 MUSD，再转出 USDC
+          // 消费(3)：用户钱包转出 → 先销毁等额 MUSD，再转出 USDC（传 amountMicro = microunits）
           if (changeType === 3) {
-            const burnSig = await burnMusdDirect(c.env, amount!, String(tradeAccountId));
-            console.log(`[MUSD Burn] consume requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amount} sig=${burnSig}`);
+            const burnSig = await burnMusdDirect(c.env, amountMicro, String(tradeAccountId));
+            console.log(`[MUSD Burn] consume requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amountMicro} sig=${burnSig}`);
           }
 
           try {

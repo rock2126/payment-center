@@ -62,9 +62,8 @@ function parseAmountToBigInt(amount: bigint | string): bigint {
     const paddedDec = decPart.padEnd(6, '0').slice(0, 6);
     return BigInt(intPart === '' ? '0' : intPart) * 1_000_000n + BigInt(paddedDec);
   }
-  // 整数格式 → 已经是 microunits，直接返回
-  // ⚠️ 如需传人类可读整数，请用小数格式如 "10.0" 避免歧义
-  return BigInt(s);
+  // 整数格式（如 "10"）视为人类可读单位，乘以 10^6 换算最小单位
+  return BigInt(s) * 1_000_000n;
 }
 
 /** 构建 Solana RPC 连接 */
@@ -554,7 +553,8 @@ export async function burnMusdDirect(
   amount: bigint | string,
   tradeAccountId: string,
 ): Promise<string> {
-  const amountBn = parseAmountToBigInt(amount);
+  // amount 必须是 microunits（如 10000000 = 10 USDC），不经过 parseAmountToBigInt
+  const amountBn = BigInt(amount);
   if (amountBn <= 0n) throw new Error('burn amount must be > 0');
 
   // 从 KV 查询用户 Privy Solana 钱包信息
