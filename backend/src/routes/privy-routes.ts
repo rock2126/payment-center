@@ -324,6 +324,23 @@ export function createCoboRoutes() {
                 txHash: result.txHash,
                 db,
               });
+              // 写入 withdrawals 表，供 fund-flow history JOIN 查询 toAddress/status
+              await db.insert(coboSchema.withdrawals).values({
+                withdrawId: withdrawalId,
+                userId,
+                walletId: walletId!,
+                chainId: 'SOL',
+                tokenId: 'SOL_USDC',
+                fromAddress: fromAddress!,
+                toAddress: toAddress!,
+                amount: amountMicro,
+                txHash: result.txHash,
+                status: 'completed',
+                tradeAccountId: String(tradeAccountId),
+                createdAt: new Date(),
+                updatedAt: new Date(),
+                completedAt: new Date(),
+              }).onConflictDoNothing();
             }
 
             return c.json({
@@ -507,6 +524,23 @@ export function createCoboRoutes() {
                 txHash: result.txHash,
                 db,
               });
+              // 写入 withdrawals 表，供 fund-flow history JOIN 查询 toAddress/status
+              await db.insert(coboSchema.withdrawals).values({
+                withdrawId: withdrawalId,
+                userId,
+                walletId: walletId!,
+                chainId: 'SOL',
+                tokenId: 'SOL_USDC',
+                fromAddress: fromAddress!,
+                toAddress: toAddress!,
+                amount: amountMicro,
+                txHash: result.txHash,
+                status: 'completed',
+                tradeAccountId: String(tradeAccountId),
+                createdAt: new Date(),
+                updatedAt: new Date(),
+                completedAt: new Date(),
+              }).onConflictDoNothing();
             }
 
             return c.json({
