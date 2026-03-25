@@ -19,6 +19,7 @@ import {
   DEBRIDGE_CHAIN_IDS,
 } from '../services/debridgeService';
 import { burnMusdDirect, mintMusdDirect } from '../services/musd';
+import { freezeBalance, deductFrozenBalance, unfreezeBalance } from '../services/ledger';
 
 // Initialize Privy Node client (for wallets)
 function getPrivyNodeClient(env: Env) {
@@ -278,30 +279,81 @@ export function createCoboRoutes() {
         if (walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase()) {
           console.log('[Withdraw] Using user Privy wallet');
 
-          // 先销毁 MUSD，成功后再转出 USDC
+          // amount 是小数字符串（如 "10"），转为 microunits 用于账本
+          const d1 = c.env.D1_COBO_DATABASE;
+          const userId = String(tradeAccountId);
+          const amountMicro = String(Math.round(parseFloat(amount!) * 1_000_000));
+          const withdrawalId = requestId;
+
+          // 1. 冻结余额 + 写 withdrawal_initiated 账本
+          if (d1) {
+            const db = drizzle(d1);
+            await freezeBalance({
+              userId,
+              tokenId: 'SOL_USDC',
+              amount: amountMicro,
+              withdrawalId,
+              db,
+            });
+          }
+
+          // 2. 销毁 MUSD
           const burnSig = await burnMusdDirect(c.env, amount, String(tradeAccountId));
           console.log(`[MUSD Burn] withdraw requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amount} sig=${burnSig}`);
 
-          const result = await handleUserPrivyTransfer(c.env, walletId!, {
-            fromAddress,
-            toAddress,
-            amount,
-            token: tokenSymbol,
-            requestId,
-            memo,
-          });
-
-          return c.json({
-            success: true,
-            data: {
+          // 3. 执行转账（成功则扭除冻结，失败则解冻）
+          try {
+            const result = await handleUserPrivyTransfer(c.env, walletId!, {
+              fromAddress,
+              toAddress,
+              amount,
+              token: tokenSymbol,
               requestId,
-              privyTransactionId: result.txHash,
-              coboTransactionId: result.txHash,
-              status: "confirmed",
-              message: "Withdraw submitted",
-              explorerUrl: result.explorerUrl,
-            },
-          });
+              memo,
+            });
+
+            // 4. 成功：扭除冻结余额 + 写 withdrawal_completed 账本
+            if (d1) {
+              const db = drizzle(d1);
+              await deductFrozenBalance({
+                userId,
+                tokenId: 'SOL_USDC',
+                chainId: 'SOL',
+                amount: amountMicro,
+                withdrawalId,
+                txHash: result.txHash,
+                db,
+              });
+            }
+
+            return c.json({
+              success: true,
+              data: {
+                requestId,
+                privyTransactionId: result.txHash,
+                coboTransactionId: result.txHash,
+                status: "confirmed",
+                message: "Withdraw submitted",
+                explorerUrl: result.explorerUrl,
+              },
+            });
+          } catch (transferErr: any) {
+            // 5. 失败：解冻 + 写 withdrawal_failed 账本
+            console.error('[Withdraw] Transfer failed, unfreezing balance:', transferErr.message);
+            if (d1) {
+              const db = drizzle(d1);
+              await unfreezeBalance({
+                userId,
+                tokenId: 'SOL_USDC',
+                chainId: 'SOL',
+                amount: amountMicro,
+                withdrawalId,
+                failReason: transferErr.message,
+                db,
+              });
+            }
+            throw transferErr;
+          }
         }
       }
 
@@ -410,32 +462,81 @@ export function createCoboRoutes() {
         if (walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase()) {
           console.log('[Transfer] Using user Privy wallet for transfer');
 
+          const d1 = c.env.D1_COBO_DATABASE;
+          const userId = String(tradeAccountId);
+          const amountMicro = String(Math.round(parseFloat(amount!) * 1_000_000));
+          const withdrawalId = requestId;
+
+          // 1. 冻结余额 + 写 withdrawal_initiated 账本
+          if (d1) {
+            const db = drizzle(d1);
+            await freezeBalance({
+              userId,
+              tokenId: 'SOL_USDC',
+              amount: amountMicro,
+              withdrawalId,
+              db,
+            });
+          }
+
           // 消费(3)：用户钱包转出 → 先销毁等额 MUSD，再转出 USDC
           if (changeType === 3) {
             const burnSig = await burnMusdDirect(c.env, amount!, String(tradeAccountId));
             console.log(`[MUSD Burn] consume requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amount} sig=${burnSig}`);
           }
 
-          const result = await handleUserPrivyTransfer(c.env, walletId!, {
-            fromAddress,
-            toAddress,
-            amount,
-            token,
-            requestId,
-            memo,
-          });
-
-          return c.json({
-            success: true,
-            data: {
+          try {
+            const result = await handleUserPrivyTransfer(c.env, walletId!, {
+              fromAddress,
+              toAddress,
+              amount,
+              token,
               requestId,
-              privyTransactionId: result.txHash,
-              coboTransactionId: result.txHash,
-              status: "confirmed",
-              message: changeType === 3 ? "Consume transfer submitted" : "Refund transfer submitted",
-              explorerUrl: result.explorerUrl,
-            },
-          });
+              memo,
+            });
+
+            // 2. 成功：扣除冻结余额 + 写 withdrawal_completed 账本
+            if (d1) {
+              const db = drizzle(d1);
+              await deductFrozenBalance({
+                userId,
+                tokenId: 'SOL_USDC',
+                chainId: 'SOL',
+                amount: amountMicro,
+                withdrawalId,
+                txHash: result.txHash,
+                db,
+              });
+            }
+
+            return c.json({
+              success: true,
+              data: {
+                requestId,
+                privyTransactionId: result.txHash,
+                coboTransactionId: result.txHash,
+                status: "confirmed",
+                message: changeType === 3 ? "Consume transfer submitted" : "Refund transfer submitted",
+                explorerUrl: result.explorerUrl,
+              },
+            });
+          } catch (transferErr: any) {
+            // 3. 失败：解冻 + 写 withdrawal_failed 账本
+            console.error('[Transfer] Transfer failed, unfreezing balance:', transferErr.message);
+            if (d1) {
+              const db = drizzle(d1);
+              await unfreezeBalance({
+                userId,
+                tokenId: 'SOL_USDC',
+                chainId: 'SOL',
+                amount: amountMicro,
+                withdrawalId,
+                failReason: transferErr.message,
+                db,
+              });
+            }
+            throw transferErr;
+          }
         }
       }
 
