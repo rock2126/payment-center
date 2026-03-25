@@ -23,7 +23,7 @@ const metadata = {
   name: "Mullet USD",
   symbol: "MUSD",
   description: "Mullet platform stablecoin, 1:1 pegged to USDC on Solana mainnet.",
-  image: `https://gateway.pinata.cloud/ipfs/${LOGO_CID}`,
+  image: `https://dweb.link/ipfs/${LOGO_CID}`,
   external_url: "https://mulletfinance.xyz",
   attributes: [
     { trait_type: "Type", value: "Stablecoin" },
@@ -56,7 +56,7 @@ if (!pinRes.ok) {
 }
 
 const { IpfsHash: newCID } = await pinRes.json();
-const newURI = `https://gateway.pinata.cloud/ipfs/${newCID}`;
+const newURI = `https://dweb.link/ipfs/${newCID}`;
 console.log("New metadata CID:", newCID);
 console.log("New URI:", newURI);
 

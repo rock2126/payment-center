@@ -3,6 +3,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { eq, and, desc, asc, inArray, gte, gt, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../../database/privy-schema";
+import { freezeBalance, deductFrozenBalance, recordLedgerEvent } from '../ledger';
 
 export interface WithdrawParams {
   userId: string;      // 必需：用户ID（通过地址查询得到）
@@ -305,8 +306,14 @@ export class TransactionService {
         updatedAt: new Date(),
       });
 
-      // 4. 冻结余额
-      await this.updateUserBalance(userId, chainId, tokenId, amount, "freeze");
+      // 4. 冻结余额 + 写 Ledger 事件
+      await freezeBalance({
+        userId,
+        tokenId,
+        amount,
+        withdrawalId: requestId,
+        db: this.db,
+      });
 
       return { requestId, coboTransactionId: coboTxId };
     } catch (error) {
@@ -338,7 +345,7 @@ export class TransactionService {
       return;
     }
 
-    const record = withdrawal[0];
+    const record = withdrawal[0]!;
 
     // 2. 更新提现状态
     await this.db
@@ -351,25 +358,32 @@ export class TransactionService {
       })
       .where(eq(schema.withdrawals.coboTxId, coboTxId));
 
-    // 3. 处理余额
+    // 3. 处理余额 + 写 Ledger 事件
     if (status === "success") {
-      // 扣除冻结余额
-      await this.updateUserBalance(
-        record.userId,
-        record.chainId,
-        record.tokenId,
-        record.amount,
-        "deduct"
-      );
+      // 扣除冻结余额，记录 withdrawal_completed
+      await deductFrozenBalance({
+        userId: record.userId,
+        tokenId: record.tokenId,
+        amount: record.amount,
+        chainId: record.chainId,
+        withdrawalId: record.withdrawId,
+        txHash,
+        db: this.db,
+      });
     } else if (status === "failed") {
-      // 解冻余额
-      await this.updateUserBalance(
-        record.userId,
-        record.chainId,
-        record.tokenId,
-        record.amount,
-        "unfreeze"
-      );
+      // 解冻余额，记录 withdrawal_failed
+      await this.updateUserBalance(record.userId, record.chainId, record.tokenId, record.amount, "unfreeze");
+      await recordLedgerEvent({
+        userId: record.userId,
+        eventType: 'withdrawal_failed',
+        withdrawalId: record.withdrawId,
+        chain: record.chainId,
+        token: record.tokenId,
+        amount: record.amount,
+        txHash,
+        metadata: { failReason },
+        db: this.db,
+      });
     }
   }
 

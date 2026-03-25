@@ -129,9 +129,9 @@ public class PrivyDepositPollingTask {
             entity.setChangeType(1);
             entity.setToAddress(deposit.getAddress());
             entity.setFromAddress(deposit.getFromAddress());
-            // 将金额从人类可读格式转换为最小单位（USDC/USDT: 6 decimals）
-            BigDecimal amountInSmallestUnit = convertToSmallestUnit(deposit.getAmount(), deposit.getToken());
-            entity.setAmount(amountInSmallestUnit);
+            // 直接存储人类可读格式金额（如 10.00），不转换为最小单位
+            // MQ 通知和 callbackWalletRecharge 都期望人类可读格式
+            entity.setAmount(deposit.getAmount());
             entity.setToken(deposit.getToken() != null ? deposit.getToken() : "USDC");
             entity.setTxHash(deposit.getTxHash());
             entity.setFee(deposit.getFee());           // Gas 费用
@@ -166,8 +166,8 @@ public class PrivyDepositPollingTask {
                     // 回调失败不影响主流程
                 }
                 
-                log.info("充值处理成功: depositId={}, amount={} (smallest unit), tradeAccountId={}", 
-                    uniqueId, amountInSmallestUnit, tradeAccountId);
+                log.info("充值处理成功: depositId={}, amount={} USD, tradeAccountId={}", 
+                    uniqueId, deposit.getAmount(), tradeAccountId);
                 return true;  // 🔥 成功处理，返回 true
             }
             return false;  // 🔥 保存失败，返回 false
