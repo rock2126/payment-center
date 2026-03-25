@@ -305,6 +305,64 @@ export async function deductFrozenBalance(params: {
 }
 
 /**
+ * 解冻余额（出金失败时回滚）
+ */
+export async function unfreezeBalance(params: {
+  userId: string;
+  tokenId: string;
+  chainId: string;
+  amount: string;
+  withdrawalId: string;
+  txHash?: string;
+  failReason?: string;
+  db: ReturnType<typeof drizzle>;
+}): Promise<{ balanceBefore: string; balanceAfter: string }> {
+  const { userId, tokenId, chainId, amount, withdrawalId, txHash, failReason, db } = params;
+
+  const existing = await db
+    .select()
+    .from(userBalances)
+    .where(and(eq(userBalances.userId, userId), eq(userBalances.tokenId, tokenId)))
+    .limit(1);
+
+  if (existing.length === 0) throw new Error('Balance record not found');
+
+  const currentBalance = BigInt(existing[0]!.balance);
+  const currentFrozen = BigInt(existing[0]!.frozenBalance);
+  const amountBig = BigInt(amount);
+
+  const newFrozen = (currentFrozen >= amountBig ? currentFrozen - amountBig : 0n).toString();
+
+  await db
+    .update(userBalances)
+    .set({
+      frozenBalance: newFrozen,
+      lastUpdated: new Date(),
+    })
+    .where(and(eq(userBalances.userId, userId), eq(userBalances.tokenId, tokenId)));
+
+  await recordLedgerEvent({
+    userId,
+    eventType: 'withdrawal_failed',
+    withdrawalId,
+    chain: chainId,
+    token: tokenId,
+    amount,
+    txHash,
+    metadata: {
+      failReason,
+      frozenBefore: currentFrozen.toString(),
+      frozenAfter: newFrozen,
+      balance: currentBalance.toString(),
+    },
+    db,
+  });
+
+  console.log(`[Ledger] ✅ Balance unfrozen (withdrawal failed): user=${userId.slice(0, 8)}... withdrawal=${withdrawalId} unfrozen=${amount} frozen=${currentFrozen}→${newFrozen}`);
+  return { balanceBefore: currentFrozen.toString(), balanceAfter: newFrozen };
+}
+
+/**
  * 入金完成：更新余额 + 标记开放交易权限
  */
 export async function completeDeposit(params: {

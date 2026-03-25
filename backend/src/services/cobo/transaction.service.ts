@@ -3,7 +3,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { eq, and, desc, asc, inArray, gte, gt, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../../database/privy-schema";
-import { freezeBalance, deductFrozenBalance, recordLedgerEvent } from '../ledger';
+import { freezeBalance, deductFrozenBalance, unfreezeBalance, recordLedgerEvent } from '../ledger';
 
 export interface WithdrawParams {
   userId: string;      // 必需：用户ID（通过地址查询得到）
@@ -371,17 +371,15 @@ export class TransactionService {
         db: this.db,
       });
     } else if (status === "failed") {
-      // 解冻余额，记录 withdrawal_failed
-      await this.updateUserBalance(record.userId, record.chainId, record.tokenId, record.amount, "unfreeze");
-      await recordLedgerEvent({
+      // 解冻余额 + 写 withdrawal_failed 账本（原子操作）
+      await unfreezeBalance({
         userId: record.userId,
-        eventType: 'withdrawal_failed',
-        withdrawalId: record.withdrawId,
-        chain: record.chainId,
-        token: record.tokenId,
+        tokenId: record.tokenId,
+        chainId: record.chainId,
         amount: record.amount,
+        withdrawalId: record.withdrawId,
         txHash,
-        metadata: { failReason },
+        failReason,
         db: this.db,
       });
     }
