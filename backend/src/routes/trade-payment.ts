@@ -109,6 +109,17 @@ function genId(prefix: string): string {
   return `${prefix}_${Date.now()}_${randomBytes(6).toString('hex')}`;
 }
 
+/**
+ * 将金额从微单位（microunits，1 USDC = 1_000_000）转为 6 位小数的 USDC 字符串。
+ * 兼容旧数据：原始值 < 1000 视为已是 USDC 小数格式，直接保留精度。
+ */
+function toUsdc6(raw: string | null | undefined): string | null {
+  if (raw == null || raw === '') return null;
+  const n = Number(raw);
+  if (!isFinite(n)) return null;
+  return n >= 1000 ? (n / 1_000_000).toFixed(6) : n.toFixed(6);
+}
+
 // ================================================================
 // 入金管理
 // ================================================================
@@ -418,7 +429,7 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
         channel          = 'deBridge';
         channelOrderIdVal = bridge.orderId;
         txHashVal        = bridge.fulfillTxHash ?? bridge.txHash ?? r.txHash ?? null;
-        arrivedAmountUsdc = bridge.actualAmount ?? bridge.expectedAmount ?? null;
+        arrivedAmountUsdc = toUsdc6(bridge.actualAmount ?? bridge.expectedAmount ?? null);
         gasFee           = null;  // bridge gas not tracked per-user in this table
         gasFeeToken      = null;
       } else if (swap) {
@@ -426,7 +437,7 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
         channel          = swap.swapTool ?? 'LiFi';
         channelOrderIdVal = swap.orderId;
         txHashVal        = swap.txHash ?? r.txHash ?? null;
-        arrivedAmountUsdc = swap.actualAmount ?? swap.expectedAmount ?? null;
+        arrivedAmountUsdc = toUsdc6(swap.actualAmount ?? swap.expectedAmount ?? null);
         gasFee           = swap.gasFee ?? null;
         gasFeeToken      = r.chainId === 'SOL' ? 'SOL' : r.chainId;
       } else {
@@ -434,7 +445,7 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
         channel          = 'Privy';
         channelOrderIdVal = null;
         txHashVal        = r.txHash ?? null;
-        arrivedAmountUsdc = r.amount;  // direct deposit: amount is already USDC
+        arrivedAmountUsdc = toUsdc6(r.amount);  // direct deposit: microunits → USDC
         gasFee           = null;
         gasFeeToken      = null;
       }
@@ -452,7 +463,7 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
         fromAddress:       r.fromAddress,
         fromChain:         r.chainId,
         fromToken:         r.tokenId,
-        fromAmount:        r.amount,
+        fromAmount:        toUsdc6(r.amount),
         txHash:            txHashVal,
         arrivedAmountUsdc,
         gasFee,
@@ -797,21 +808,21 @@ tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
         channel           = 'deBridge';
         channelOrderIdVal = bridge.orderId;
         txHashVal         = bridge.fulfillTxHash ?? bridge.txHash ?? r.txHash ?? null;
-        arrivedAmount     = bridge.actualAmount ?? bridge.expectedAmount ?? null;
+        arrivedAmount     = toUsdc6(bridge.actualAmount ?? bridge.expectedAmount ?? null);
         gasFeeUsdc        = null; // bridge protocol fee tracked in bridge order but not per-user gas
       } else if (swap) {
         route             = 'Swap';
         channel           = swap.swapTool ?? 'LiFi';
         channelOrderIdVal = swap.orderId;
         txHashVal         = swap.txHash ?? r.txHash ?? null;
-        arrivedAmount     = swap.actualAmount ?? swap.expectedAmount ?? null;
+        arrivedAmount     = toUsdc6(swap.actualAmount ?? swap.expectedAmount ?? null);
         gasFeeUsdc        = swap.gasFee ?? null;
       } else {
         route             = 'Wallet';
         channel           = 'Privy';
         channelOrderIdVal = null;
         txHashVal         = r.txHash ?? null;
-        arrivedAmount     = r.amount; // direct Solana transfer: amount is what arrives
+        arrivedAmount     = toUsdc6(r.amount); // direct Solana transfer: amount is what arrives
         gasFeeUsdc        = r.fee ?? null;
       }
 
@@ -828,7 +839,7 @@ tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
         toAddress:         r.toAddress,
         toChain:           r.chainId,
         toToken:           r.tokenId,
-        fromAmountUsdc:    r.amount,    // amount user initiated withdrawal for (USDC)
+        fromAmountUsdc:    toUsdc6(r.amount),  // amount user initiated withdrawal for (USDC)
         txHash:            txHashVal,
         arrivedAmount,
         gasFeeUsdc,
