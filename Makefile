@@ -1,7 +1,7 @@
 # MPX Trade 项目 Makefile
 # 用于编译 Solana 交易服务
 
-.PHONY: all clean install package help solana test docker-build bladex
+.PHONY: all clean install package help solana test docker-build bladex deploy upload restart ssh logs
 
 # 默认目标
 .DEFAULT_GOAL := help
@@ -18,6 +18,15 @@ MVN_PARALLEL := -T 4C
 
 # 项目版本
 VERSION := 4.6.0.RELEASE
+
+# 远程服务器配置
+REMOTE_HOST   := ubuntu@95.40.93.57
+REMOTE_KEY    := $(CURDIR)/mullet-solana.pem
+REMOTE_DIR    := /home/ubuntu/docker-compose
+JAR_SRC       := mpx-trade/trade-service/trade-solana/target/trade-solana.jar
+JAR_REMOTE    := $(REMOTE_DIR)/trade-solana/trade-solana.jar
+SSH_CMD       := ssh -i $(REMOTE_KEY) -o StrictHostKeyChecking=no
+SCP_CMD       := scp -i $(REMOTE_KEY) -o StrictHostKeyChecking=no
 
 # 颜色输出
 GREEN := \033[0;32m
@@ -36,6 +45,14 @@ help: ## 显示帮助信息
 	@echo "  make all               # 编译整个 mpx-trade 项目（含 bladex）"
 	@echo "  make bladex            # 仅编译 bladex-framework 框架"
 	@echo "  make solana            # 编译 mpx-trade（自动编译 bladex）"
+	@echo ""
+	@echo "$(YELLOW)部署命令：$(NC)"
+	@echo "  make deploy            # 编译 + 上传 JAR + 重启远程容器"
+	@echo "  make deploy-only       # 上传已有 JAR + 重启（跳过编译）"
+	@echo "  make upload            # 仅上传 JAR"
+	@echo "  make restart           # 仅重启远程容器"
+	@echo "  make ssh               # SSH 连接到远程服务器"
+	@echo "  make logs              # 查看远程容器日志"
 	@echo ""
 
 # ==================== 完整编译 ====================
@@ -135,4 +152,32 @@ version: ## 显示项目版本信息
 	@echo ""
 	@echo "Maven 版本:"
 	@$(MVN) -version
+
+# ==================== 远程部署 ====================
+deploy: solana upload restart ## 编译 + 上传 JAR + 重启远程容器
+	@echo "$(GREEN)✅ 部署完成！$(NC)"
+
+deploy-only: upload restart ## 仅上传已有 JAR + 重启（不重新编译）
+	@echo "$(GREEN)✅ 部署完成！$(NC)"
+
+upload: ## 仅上传 JAR 到远程服务器（不编译、不重启）
+	@echo "$(YELLOW)>>> 上传 JAR 到远程服务器...$(NC)"
+	@chmod 600 $(REMOTE_KEY)
+	@test -f $(JAR_SRC) || (echo "$(RED)❌ JAR 不存在，请先执行 make solana$(NC)" && exit 1)
+	@$(SCP_CMD) $(JAR_SRC) $(REMOTE_HOST):$(JAR_REMOTE)
+	@echo "$(GREEN)✅ JAR 上传完成$(NC)"
+
+restart: ## 重启远程 trade-solana 容器
+	@echo "$(YELLOW)>>> 重启远程 trade-solana 容器...$(NC)"
+	@chmod 600 $(REMOTE_KEY)
+	@$(SSH_CMD) $(REMOTE_HOST) "cd $(REMOTE_DIR) && docker-compose restart trade-solana"
+	@echo "$(GREEN)✅ 容器重启完成$(NC)"
+
+ssh: ## SSH 连接到远程服务器
+	@chmod 600 $(REMOTE_KEY)
+	$(SSH_CMD) $(REMOTE_HOST)
+
+logs: ## 查看远程容器实时日志（Ctrl+C 退出）
+	@chmod 600 $(REMOTE_KEY)
+	$(SSH_CMD) $(REMOTE_HOST) "cd $(REMOTE_DIR) && docker-compose logs -f --tail=200 trade-solana"
 
