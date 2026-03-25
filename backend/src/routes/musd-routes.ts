@@ -135,7 +135,7 @@ musdRoutes.post('/mint', async (c) => {
     return c.json({ success: false, error: 'tradeAccountId and amount are required' }, 400);
   }
   try {
-    const sig = await mintMusdDirect(c.env, String(amount), tradeAccountId);
+    const sig = await mintMusdDirect(c.env, BigInt(amount), tradeAccountId);
     return c.json({ success: true, data: { tradeAccountId, amount, txHash: sig } });
   } catch (err: any) {
     console.error('[MUSD Route] mint error:', err);
@@ -166,7 +166,7 @@ musdRoutes.post('/mint-by-address', async (c) => {
     return c.json({ success: false, error: `No tradeAccountId found for address ${address}` }, 404);
   }
   try {
-    const sig = await mintMusdDirect(c.env, String(amount), tradeAccountId);
+    const sig = await mintMusdDirect(c.env, BigInt(amount), tradeAccountId);
     return c.json({ success: true, data: { address, tradeAccountId, amount, txHash: sig } });
   } catch (err: any) {
     console.error('[MUSD Route] mint-by-address error:', err);

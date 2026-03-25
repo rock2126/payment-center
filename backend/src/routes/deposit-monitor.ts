@@ -800,7 +800,8 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
         // 同步更新 deposit 状态为 completed（已在 insert 时设置）
 
         // ── MUSD 铸造：充值完成后直接通过 SPL Token mintTo 铸出等额 MUSD 至平台 ATA ──
-        mintMusdDirect(env, deposit.rawAmount, tradeAccountId).then(
+        // deposit.rawAmount 是 microunits（如 1000000 = 1 USDC），传 BigInt 绕过 parseAmountToBigInt 的乘法
+        mintMusdDirect(env, BigInt(deposit.rawAmount), tradeAccountId).then(
           (mintSig) => {
             console.log(
               `[MUSD Mint] deposit=${depositId} tradeAccountId=${tradeAccountId}`,

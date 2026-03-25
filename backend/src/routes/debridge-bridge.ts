@@ -1342,8 +1342,8 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
                   db,
                 });
                 console.log(`[DeBridge Monitor] ✅ Ledger deposit completed`);
-                // 铸造等额 MUSD 到用户 Privy 钱包
-                mintMusdDirect(env, actualAmount, localOrder.userId).then((sig) => {
+                // 铸造等额 MUSD 到用户 Privy 钱包（actualAmount 是 microunits，传 BigInt 避免二次乘法）
+                mintMusdDirect(env, BigInt(actualAmount), localOrder.userId).then((sig) => {
                   console.log(`[MUSD Mint] DeBridge orderId=${orderId} userId=${localOrder.userId} amount=${actualAmount} sig=${sig}`);
                 }).catch((err: any) => {
                   console.error(`[MUSD Mint] FAILED DeBridge orderId=${orderId}:`, err.message);

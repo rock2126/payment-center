@@ -1210,8 +1210,8 @@ async function confirmSwapDeposit(params: {
         swapOrderId: orderId,
         db: dbInstance,
       });
-      // 铸造等额 MUSD 到用户 Privy 钱包
-      mintMusdDirect(env, actualAmount, userId).then((sig) => {
+      // 铸造等额 MUSD 到用户 Privy 钱包（actualAmount 是 microunits，传 BigInt 避免二次乘法）
+      mintMusdDirect(env, BigInt(actualAmount), userId).then((sig) => {
         console.log(`[MUSD Mint] SwapDeposit orderId=${orderId} userId=${userId} amount=${actualAmount} sig=${sig}`);
       }).catch((err: any) => {
         console.error(`[MUSD Mint] FAILED SwapDeposit orderId=${orderId}:`, err.message);
@@ -1366,8 +1366,8 @@ export async function processSwapOrders(
             swapOrderId: order.orderId,
             db,
           });
-          // 铸造等额 MUSD 到用户 Privy 钱包
-          mintMusdDirect(env, depositAmount, order.userId).then((sig) => {
+          // 铸造等额 MUSD 到用户 Privy 钱包（depositAmount 是 microunits，传 BigInt 避免二次乘法）
+          mintMusdDirect(env, BigInt(depositAmount), order.userId).then((sig) => {
             console.log(`[MUSD Mint] SyncSwapDeposit orderId=${order.orderId} userId=${order.userId} amount=${depositAmount} sig=${sig}`);
           }).catch((err: any) => {
             console.error(`[MUSD Mint] FAILED SyncSwapDeposit orderId=${order.orderId}:`, err.message);

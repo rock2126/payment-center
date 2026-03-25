@@ -2227,7 +2227,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
                 }).catch((e: any) => console.warn('[AutoBridge:TRON] Ledger completeDeposit failed:', e.message));
                 // 铸造等额 MUSD 到用户 Privy 钱包
                 const { mintMusdDirect: mintMusd } = await import('../services/musd');
-                mintMusd(env, tronBridgeAmount, order.userId).then((sig: string) => {
+                mintMusd(env, BigInt(tronBridgeAmount), order.userId).then((sig: string) => {
                   console.log(`[MUSD Mint] AutoBridge:TRON userId=${order.userId} amount=${tronBridgeAmount} sig=${sig}`);
                 }).catch((err: any) => {
                   console.error(`[MUSD Mint] FAILED AutoBridge:TRON userId=${order.userId}:`, err.message);
@@ -2319,7 +2319,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               }).catch((e: any) => console.warn('[AutoBridge] Ledger completeDeposit failed:', e.message));
               // 铸造等额 MUSD 到用户 Privy 钱包
               const { mintMusdDirect: mintMusd } = await import('../services/musd');
-              mintMusd(env, autoBridgeAmount, order.userId).then((sig: string) => {
+              mintMusd(env, BigInt(autoBridgeAmount), order.userId).then((sig: string) => {
                 console.log(`[MUSD Mint] AutoBridge userId=${order.userId} amount=${autoBridgeAmount} sig=${sig}`);
               }).catch((err: any) => {
                 console.error(`[MUSD Mint] FAILED AutoBridge userId=${order.userId}:`, err.message);
