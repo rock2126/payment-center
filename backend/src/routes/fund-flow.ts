@@ -208,25 +208,20 @@ fundFlowRoutes.get('/history', async (c) => {
       const CHAIN_DISPLAY: Record<string, string> = { SOL: 'solana', ETH: 'ethereum', TRON: 'tron' };
       const chain = r.chain ? (CHAIN_DISPLAY[r.chain.toUpperCase()] ?? r.chain.toLowerCase()) : r.chain;
       const token = r.token ? r.token.replace(/^[A-Z]+_/, '') : r.token;
-      // Compute human-readable display amount (assume 6 decimals for USDC/USDT)
+      // Convert microunits → human-readable (6 decimals for USDC/USDT)
       const STABLECOIN_TOKENS = ['SOL_USDC', 'SOL_USDT', 'ETH_USDC', 'ETH_USDT', 'TRON_USDT', 'TRON_USDC'];
       const decimals = r.token && STABLECOIN_TOKENS.includes(r.token) ? 6 : null;
       const toDisplay = (raw: string | null | undefined): string | null => {
         if (!raw || decimals === null) return null;
         return (Number(raw) / Math.pow(10, decimals)).toFixed(decimals);
       };
-      const amountDisplay       = toDisplay(r.amount);
-      const balanceBeforeDisplay = toDisplay(balanceBefore);
-      const balanceAfterDisplay  = toDisplay(balanceAfter);
       return {
         ...r,
         chain,
         token,
-        balanceBefore,
-        balanceAfter,
-        balanceBeforeDisplay,
-        balanceAfterDisplay,
-        amountDisplay,
+        amount:        toDisplay(r.amount)   ?? r.amount,
+        balanceBefore: toDisplay(balanceBefore) ?? balanceBefore,
+        balanceAfter:  toDisplay(balanceAfter)  ?? balanceAfter,
         // 入金补充字段
         depositFromAddress:    dep?.fromAddress    ?? null,
         depositToAddress:      dep?.toAddress      ?? null,
