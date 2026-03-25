@@ -215,11 +215,13 @@ fundFlowRoutes.get('/history', async (c) => {
         if (!raw || decimals === null) return null;
         return (Number(raw) / Math.pow(10, decimals)).toFixed(decimals);
       };
+      const amountDisplay = toDisplay(r.amount) ?? r.amount;
       return {
         ...r,
         chain,
         token,
-        amount:        toDisplay(r.amount)   ?? r.amount,
+        amount:        amountDisplay,
+        amountDisplay: amountDisplay,
         balanceBefore: toDisplay(balanceBefore) ?? balanceBefore,
         balanceAfter:  toDisplay(balanceAfter)  ?? balanceAfter,
         // 入金补充字段
