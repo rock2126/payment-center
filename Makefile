@@ -6,8 +6,8 @@
 # 默认目标
 .DEFAULT_GOAL := help
 
-# Java 17 配置
-export JAVA_HOME := /usr/lib/jvm/java-17-openjdk-amd64
+# Java 配置（macOS Homebrew OpenJDK 17）
+export JAVA_HOME := /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
 export PATH := $(JAVA_HOME)/bin:$(PATH)
 
 # Maven 配置
