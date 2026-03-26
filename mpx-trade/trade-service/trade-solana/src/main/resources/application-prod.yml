@@ -21,7 +21,7 @@ solana:
 cobo:
   backend:
     base-url: https://api.mulletfinance.xyz
-    api-key: ${TRADE_SERVICE_API_KEY:}
+    api-key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0
     poll-interval: 5000
     deposit-poll-interval: 10000
     timeout: 30000

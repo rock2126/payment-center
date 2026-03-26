@@ -11,6 +11,7 @@ services:
     container_name: "trade-solana"
     environment:
       - TZ=Asia/Shanghai
+      - TRADE_SERVICE_API_KEY=${TRADE_SERVICE_API_KEY}
     command:
       --spring.cloud.nacos.config.server-addr=${NACOS_ADDR}
       --spring.cloud.nacos.discovery.server-addr=${NACOS_ADDR}
