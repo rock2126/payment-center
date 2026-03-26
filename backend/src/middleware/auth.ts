@@ -91,68 +91,24 @@ export async function validateApiKey(env: any, apiKey: string): Promise<ApiKeyVa
   }
 
   try {
-	// Support demo API keys for testing
-	if (apiKey === 'test-key') {
-	  const testUserId = 'test-user-001';
-	  const testApiKeyId = 'test-api-key-id';
-
-	  // Ensure test user exists
-	  let testUser = await env.D1_DATABASE.prepare('SELECT * FROM users WHERE id = ?').bind(testUserId).first();
-	  if (!testUser) {
-		console.log('Inserting test user...');
-		await env.D1_DATABASE.prepare('INSERT INTO users (id, email, status) VALUES (?, ?, ?)')
-		  .bind(testUserId, 'test@marsliquid.com', 'active')
-		  .run();
-		testUser = { id: testUserId, email: 'test@marsliquid.com' };
-	  }
-
-	  // Ensure test API key exists
-	  let testApiKey = await env.D1_DATABASE.prepare('SELECT * FROM api_keys WHERE id = ?').bind(testApiKeyId).first();
-	  if (!testApiKey) {
-		console.log('Inserting test API key...');
-		await env.D1_DATABASE.prepare('INSERT INTO api_keys (id, user_id, key_hash, key_prefix, name, tier, permissions, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-		  .bind(testApiKeyId, testUserId, 'test-key', 'test_', 'Test Key', 'basic', JSON.stringify(['pools_read', 'analytics_read']), 'active')
-		  .run();
-	  }
-
-	  return {
-		valid: true,
-		user: {
-		  id: testUserId,
-		  email: 'test@mars.com'
-		},
-		permissions: ['pools_read', 'analytics_read'],
-		tier: 'basic',
-		apiKeyId: testApiKeyId
-	  };
-	}
-
-	if (apiKey === 'admin-key') {
-	  return {
-		valid: true,
-		user: {
-		  id: 'admin-user-001',
-		  email: 'admin@mars.com'
-		},
-		permissions: ['admin_system', 'analytics_read', 'pools_read', 'rewards_read', 'user_read', 'vaults_read'],
-		tier: 'enterprise',
-		apiKeyId: 'admin-api-key-id' // <-- must match a real id in your test db or use a dummy for dev
-	  };
-	}
-
 	// Database lookup for production keys
 	if (!env.D1_DATABASE) {
 	  return { valid: false, error: 'Database not available' };
 	}
 
-	// Find API key by key hash (simplified - in production use proper hashing)
+	// Hash the incoming key before comparing (SHA-256)
+	const encoder = new TextEncoder();
+	const keyBuffer = await crypto.subtle.digest('SHA-256', encoder.encode(apiKey));
+	const keyHash = Array.from(new Uint8Array(keyBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
+
+	// Find API key by SHA-256 hash
 	const keyRecord = await env.D1_DATABASE.prepare(`
 	  SELECT ak.*, u.id as user_id, u.email, u.status as user_status,
 			 ak.permissions
 	  FROM api_keys ak
 	  JOIN users u ON ak.user_id = u.id
 	  WHERE ak.key_hash = ? AND ak.status = 'active' AND u.status = 'active'
-	`).bind(apiKey).first();
+	`).bind(keyHash).first();
 
 	if (!keyRecord) {
 	  return { valid: false, error: 'API key not found or inactive' };
@@ -190,25 +146,44 @@ export async function validateApiKey(env: any, apiKey: string): Promise<ApiKeyVa
 }
 
 /**
- * Check rate limits
+ * Check rate limits — sliding window using Cloudflare KV
  */
 export async function checkRateLimit(env: any, userId: string, tier: string): Promise<RateLimitResult> {
-  // Simplified rate limiting - in production use Redis or more sophisticated approach
-  const limits = {
+  const limits: Record<string, number> = {
 	free: 50,
 	basic: 1000,
 	pro: 10000,
-	enterprise: 999999
+	enterprise: 999999,
   };
+  const limit = limits[tier] ?? limits.free;
 
-  const limit = limits[tier as keyof typeof limits] || limits.free;
-  
-  // For now, return not exceeded (implement proper rate limiting later)
-  return {
-	exceeded: false,
-	limit,
-	resetTime: new Date(Date.now() + 3600000).toISOString() // 1 hour from now
-  };
+  if (!env.KV || !userId) {
+	// KV unavailable — fail open but log warning
+	console.warn('[RateLimit] KV unavailable, skipping rate limit check');
+	return { exceeded: false, limit, resetTime: new Date(Date.now() + 3600000).toISOString() };
+  }
+
+  const windowMs = 3600000; // 1-hour window
+  const windowStart = Math.floor(Date.now() / windowMs) * windowMs;
+  const kvKey = `ratelimit:${userId}:${windowStart}`;
+  const resetTime = new Date(windowStart + windowMs).toISOString();
+
+  try {
+	const raw = await env.KV.get(kvKey);
+	const current = raw ? parseInt(raw, 10) : 0;
+
+	if (current >= limit) {
+	  return { exceeded: true, limit, resetTime };
+	}
+
+	// Increment counter, expire at window end
+	const ttlSeconds = Math.ceil((windowStart + windowMs - Date.now()) / 1000);
+	await env.KV.put(kvKey, String(current + 1), { expirationTtl: ttlSeconds });
+	return { exceeded: false, limit, resetTime };
+  } catch (e) {
+	console.error('[RateLimit] KV error:', e);
+	return { exceeded: false, limit, resetTime };
+  }
 }
 
 /**

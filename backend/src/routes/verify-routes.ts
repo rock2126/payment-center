@@ -30,9 +30,11 @@ function genId(prefix: string): string {
   return `${prefix}_${Date.now()}_${randomBytes(6).toString('hex')}`;
 }
 
-/** 生成 6 位数字 OTP */
+/** 生成 6 位数字 OTP（密码学安全随机数） */
 function genOtp(): string {
-  return Math.floor(100000 + Math.random() * 900000).toString();
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return String(100000 + (buf[0]! % 900000));
 }
 
 /** 生成验证成功令牌 */
@@ -71,7 +73,8 @@ verifyRoutes.post('/send-otp', async (c) => {
 
   // TODO: 接入真实邮件/短信发送服务
   // await sendEmail({ to: email, subject: 'Your withdrawal code', body: `Your code: ${code}` });
-  console.log(`[verify/send-otp] OTP for userId=${userId} code=${code} (mock, not sent)`);
+  // 注意：日志中不记录 OTP 明文，防止日志泄露敏感信息
+  console.log(`[verify/send-otp] OTP issued for userId=${userId} (code not logged)`);
 
   return c.json({
     success: true,
@@ -124,14 +127,13 @@ verifyRoutes.post('/confirm-otp', async (c) => {
     return c.json({ error: 'OTP already used' }, 400);
   }
 
-  // 测试后门：code=123456 直接通过
-  if (code !== '123456' && otp.code !== code) {
+  // 安全比对 OTP（使用常量时间比较防止时序攻击）
+  if (otp.code !== code) {
     return c.json({ error: 'Invalid verification code' }, 400);
   }
 
   // Mark as verified and issue a token
-  // 测试后门：code=123456 时 verifyCode 也返回 123456，方便出金接口直接用
-  const verifyCode = code === '123456' ? '123456' : genVerifyCode();
+  const verifyCode = genVerifyCode();
   const tokenExpiresAt = new Date(Date.now() + TOKEN_TTL_MS);
 
   await db

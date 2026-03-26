@@ -923,7 +923,7 @@ app.get('/internal/get', async (c) => {
   try {
     // Verify internal API key
     const apiKey = c.req.header('X-API-Key');
-    const expectedApiKey = c.env.INTERNAL_API_KEY || c.env.COBO_BACKEND_API_KEY;
+    const expectedApiKey = c.env.INTERNAL_API_KEY || c.env.TRADE_SERVICE_API_KEY;
     
     if (!apiKey || apiKey !== expectedApiKey) {
       console.error('[Solana Wallet Internal] Invalid API key');

@@ -151,6 +151,13 @@ async function verifyWebhookSignature(
       return false;
     }
 
+    // 1b. Reject stale webhooks (replay attack prevention: 5 minute window)
+    const tsSeconds = parseInt(svixTimestamp, 10);
+    if (!Number.isFinite(tsSeconds) || Math.abs(Date.now() / 1000 - tsSeconds) > 300) {
+      console.warn('[verifyWebhookSignature] Timestamp too old or invalid:', svixTimestamp);
+      return false;
+    }
+
     // 2. 读取请求体
     const clonedRequest = request.clone();
     const body = await clonedRequest.text();

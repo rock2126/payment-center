@@ -24,6 +24,19 @@ import {
 
 const fundFlowRoutes = new Hono<{ Bindings: Env }>();
 
+// H-3: All fund-flow endpoints expose per-user financial data — require admin auth
+fundFlowRoutes.use('*', async (c, next) => {
+  const requiredKey = c.env.ADMIN_API_KEY;
+  if (!requiredKey) {
+    return c.json({ success: false, code: 503, msg: 'Service unavailable (ADMIN_API_KEY not configured)' }, 503);
+  }
+  const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+  if (provided !== requiredKey) {
+    return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
+  }
+  return next();
+});
+
 // ----------------------------------------------------------------
 // Helpers: UI status & timeline for deposits
 // ----------------------------------------------------------------

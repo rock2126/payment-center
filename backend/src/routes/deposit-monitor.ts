@@ -116,7 +116,8 @@ async function checkTronTokenBalance(
   rpcUrl: string,
   walletAddress: string,
   tokenAddress: string,
-  decimals: number
+  decimals: number,
+  tronGridApiKey: string
 ): Promise<{ balance: string; formatted: string }> {
   // 使用 TronGrid API 查询 TRC20 余额
   const tronGridUrl = 'https://api.trongrid.io';
@@ -126,7 +127,7 @@ async function checkTronTokenBalance(
     `${tronGridUrl}/v1/accounts/${walletAddress}/tokens?contract_address=${tokenAddress}`,
     {
       headers: {
-        'TRON-PRO-API-KEY': '7bcda08c-dc0e-4aec-9645-d153d5ea258d',
+        'TRON-PRO-API-KEY': tronGridApiKey,
       },
     }
   );
@@ -416,7 +417,7 @@ async function checkWalletDeposits(
 
       // 根据链类型选择检查方法
       if (chain === 'tron') {
-        balanceResult = await checkTronTokenBalance(rpcUrl, walletAddress, config.address, config.decimals);
+        balanceResult = await checkTronTokenBalance(rpcUrl, walletAddress, config.address, config.decimals, env.TRONGRID_API_KEY ?? '');
       } else if (chain === 'solana') {
         balanceResult = await checkSolanaTokenBalance(rpcUrl, walletAddress, config.address, config.decimals);
       } else {
@@ -1181,7 +1182,7 @@ app.get('/debug/:chain/:address', async (c) => {
         if (chain === 'solana') {
           balanceResult = await checkSolanaTokenBalance(rpcUrl, address, config.address, config.decimals);
         } else if (chain === 'tron') {
-          balanceResult = await checkTronTokenBalance(rpcUrl, address, config.address, config.decimals);
+          balanceResult = await checkTronTokenBalance(rpcUrl, address, config.address, config.decimals, c.env.TRONGRID_API_KEY ?? '');
         } else {
           balanceResult = await checkEvmTokenBalance(rpcUrl, address, config.address, config.decimals);
         }

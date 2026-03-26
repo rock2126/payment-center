@@ -96,11 +96,12 @@ const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 // ================================================================
 tradePaymentRoutes.use('*', async (c, next) => {
   const requiredKey = c.env.ADMIN_API_KEY;
-  if (requiredKey) {
-    const provided = c.req.header('X-API-Key');
-    if (provided !== requiredKey) {
-      return c.json({ success: false, code: 401, msg: 'Unauthorized: invalid API key' }, 401);
-    }
+  if (!requiredKey) {
+    return c.json({ success: false, code: 503, msg: 'Service unavailable (ADMIN_API_KEY not configured)' }, 503);
+  }
+  const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+  if (provided !== requiredKey) {
+    return c.json({ success: false, code: 401, msg: 'Unauthorized: invalid API key' }, 401);
   }
   return next();
 });

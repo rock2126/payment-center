@@ -32,7 +32,7 @@ import depositMonitorRoutes, { scanAllWalletDeposits } from './routes/deposit-mo
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
-import { checkFaucetWalletBalances, resetWalletMonitorDedup } from './cron/wallet-balance-monitor';
+import { checkFaucetWalletBalances } from './cron/wallet-balance-monitor';
 import swapWithdrawalRoutes, { processSwapOrders, processDepositAutoSwaps } from './routes/swap-withdrawal';
 import fundFlowRoutes from './routes/fund-flow';
 import verifyRoutes from './routes/verify-routes';
@@ -118,6 +118,11 @@ export interface Env {
 	MULTI_SIGNER_ENABLED?: string; // Enabled signers: 'privy', 'kms', or 'privy,kms'
 	// Admin API Key (管理后台接口鉴权)
 	ADMIN_API_KEY?: string; // Set via: wrangler secret put ADMIN_API_KEY
+	// CORS allowed origins (comma-separated)
+	ALLOWED_ORIGINS?: string;
+	// Java trade service auth key (set via: wrangler secret put TRADE_SERVICE_API_KEY)
+	TRADE_SERVICE_API_KEY?: string;
+	INTERNAL_API_KEY?: string;
     // MUSD 铸币权限私钥（MINT_AUTHORITY = 4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w）
     MUSD_AUTHORITY_SECRET_KEY?: string; // JSON byte数组格式，运行: wrangler secret put MUSD_AUTHORITY_SECRET_KEY
 }
@@ -139,8 +144,30 @@ app.use('*', cors({
 	allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
 	allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
 }));
+// 安全响应头
+ app.use('*', async (c, next) => {
+	await next();
+	c.header('X-Content-Type-Options', 'nosniff');
+	c.header('X-Frame-Options', 'DENY');
+	c.header('X-XSS-Protection', '0');
+	c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
+	c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+});
 // 统一响应格式包装：所有 JSON 响应自动转为 { success, code, msg, data }
 app.use('*', responseWrapper);
+
+// Admin 路由鉴权中间件
+const requireAdminAuth = async (c: any, next: any) => {
+	const requiredKey = c.env.ADMIN_API_KEY;
+	if (!requiredKey) {
+		return c.json({ error: 'Admin API not available (ADMIN_API_KEY not configured)' }, 503);
+	}
+	const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace('Bearer ', '');
+	if (provided !== requiredKey) {
+		return c.json({ error: 'Unauthorized' }, 401);
+	}
+	return next();
+};
 
 // Root endpoint
 app.get('/', (c) => {
@@ -169,8 +196,8 @@ app.get('/health', (c) => {
 	});
 });
 
-// 获取 Cloudflare Workers 出站 IP（用于配置 Cobo 白名单）
-app.get('/api/my-ip', async (c) => {
+// 获取 Cloudflare Workers 出站 IP（用于配置 Cobo 白名单）— 需 Admin 鉴权
+app.get('/api/my-ip', requireAdminAuth, async (c) => {
 	try {
 		const response = await fetch('https://api.ipify.org?format=json');
 		const data = await response.json() as { ip: string };
@@ -184,57 +211,6 @@ app.get('/api/my-ip', async (c) => {
 	}
 });
 
-// 🔥 临时补录端点：修复 Solana 提现记录查询问题
-app.get('/api/admin/backfill-solana-withdrawal', async (c) => {
-	try {
-		const { backfillSpecificTransaction } = await import('../scripts/backfill-solana-withdrawals');
-		await backfillSpecificTransaction(c.env);
-		return c.json({ 
-			success: true, 
-			message: 'Solana 提现记录补录成功',
-			txHash: '62FMR5Kyh68ck5J2t8hTdp91NxYuZJ4nAD1iBwbUqz3uvXtkVKCX76VY2CX2vc41QfUYUFAXvhByNPjs23J16ndj'
-		});
-	} catch (error: any) {
-		console.error('[Backfill API] Error:', error);
-		return c.json({ 
-			success: false, 
-			error: '补录失败', 
-			message: error.message 
-		}, 500);
-	}
-});
-
-// 修复孤儿补录记录（已有 ledger event 但缺 withdrawals 行）
-app.get('/api/admin/repair-orphan-backfills', async (c) => {
-	try {
-		const { repairOrphanBackfills } = await import('../scripts/backfill-solana-withdrawals');
-		const result = await repairOrphanBackfills(c.env);
-		return c.json({ success: true, message: '孤儿补录记录修复完成', ...result });
-	} catch (error: any) {
-		console.error('[RepairBackfill API] Error:', error);
-		return c.json({ success: false, error: '修复失败', message: error.message }, 500);
-	}
-});
-
-// 🔥 修复时间戳：使用交易真实时间更新补录记录
-app.get('/api/admin/fix-backfill-timestamp', async (c) => {
-	try {
-		const { fixBackfillTimestamp } = await import('../scripts/backfill-solana-withdrawals');
-		const result = await fixBackfillTimestamp(c.env);
-		return c.json({ 
-			success: true, 
-			message: '时间戳修复成功',
-			...result
-		});
-	} catch (error: any) {
-		console.error('[Fix Timestamp API] Error:', error);
-		return c.json({ 
-			success: false, 
-			error: '时间戳修复失败', 
-			message: error.message 
-		}, 500);
-	}
-});
 
 // Mount sub-routes
 // DISABLED: DEX routes cause startup timeout due to GraphQL client initialization
@@ -252,11 +228,6 @@ app.route('/api/server-wallet', serverWalletRoutes); // Generic server wallet fo
 app.route('/webhooks', privyWebhooksRoutes); // Privy webhooks handler (event logging)
 app.route('/api/wallet-sponsor', walletSponsorRoutes); // On-demand wallet sponsorship (gas funding)
 
-// 清除余额监控告警去重 KV keys，让下次 cron 立即重发 Lark 通知
-app.post('/api/wallet-monitor/reset-dedup', async (c) => {
-  const result = await resetWalletMonitorDedup(c.env);
-  return c.json({ success: true, ...result });
-});
 app.route('/api/debridge-monitor', debridgeMonitorRoutes); // DeBridge order monitoring and auto-recharge
 app.route('/api/debridge-bridge', debridgeBridgeRoutes); // DeBridge cross-chain bridging (consolidation & withdrawal)
 app.route('/api/deposit-monitor', depositMonitorRoutes); // Multi-chain deposit monitoring
