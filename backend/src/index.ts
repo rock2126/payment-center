@@ -122,8 +122,9 @@ export interface Env {
 	ALLOWED_ORIGINS?: string;
 	// Java trade service auth key (set via: wrangler secret put TRADE_SERVICE_API_KEY)
 	TRADE_SERVICE_API_KEY?: string;
-	INTERNAL_API_KEY?: string;
-    // MUSD 铸币权限私钥（MINT_AUTHORITY = 4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w）
+	INTERNAL_API_KEY?: string;    // LiFi integrator API keys (comma-separated JSON array of {name,apiKey} objects)
+    // Set via: wrangler secret put LIFI_API_KEYS
+    LIFI_API_KEYS?: string;    // MUSD 铸币权限私钥（MINT_AUTHORITY = 4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w）
     MUSD_AUTHORITY_SECRET_KEY?: string; // JSON byte数组格式，运行: wrangler secret put MUSD_AUTHORITY_SECRET_KEY
 }
 
@@ -144,7 +145,7 @@ app.use('*', cors({
 		const allowedRaw = c.env.ALLOWED_ORIGINS;
 		if (!allowedRaw || allowedRaw === '*') return origin || null;
 		const allowed = allowedRaw.split(',').map((o: string) => o.trim());
-		return allowed.includes(origin) ? origin : allowed[0] || null;
+		return allowed.includes(origin) ? origin : null;
 	},
 	allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
 	allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
@@ -251,7 +252,7 @@ app.get('/api/sync/status', async (c) => {
 	return c.json(health);
 });
 
-app.post('/api/sync/trigger', async (c) => {
+app.post('/api/sync/trigger', requireAdminAuth, async (c) => {
 	try {
 		const { runIncrementalSync } = await import('./services/substreamsIndexer');
 		const stats = await runIncrementalSync(c.env);
@@ -268,7 +269,7 @@ app.post('/api/sync/trigger', async (c) => {
 });
 
 // Debug endpoint to check if D1Agent is working
-app.get("/debug", async (c) => {
+app.get("/debug", requireAdminAuth, async (c) => {
   return c.json({
     message: 'MCP Agent debug endpoint',
     timestamp: new Date().toISOString(),

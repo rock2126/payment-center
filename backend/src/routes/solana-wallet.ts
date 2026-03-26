@@ -137,6 +137,8 @@ app.post('/create', async (c) => {
     await c.env.KV?.put(`solana:wallet:owner:${wallet.id}`, tradeAccountId);
     // Also store reverse lookup by address
     await c.env.KV?.put(`solana:wallet:by-address:${wallet.address}`, tradeAccountId);
+    // Store privy-user -> tradeAccountId mapping for ownership checks
+    await c.env.KV?.put(`solana:wallet:privy-user:${privyUserId}`, String(tradeAccountId));
 
     // 🔥 同时写入 D1 数据库的 userDepositAddresses 表，供 Java 轮询充值使用
     const d1 = c.env.D1_COBO_DATABASE;
@@ -288,12 +290,20 @@ app.get('/check', async (c) => {
     }
 
     const accessToken = authHeader.substring(7);
-    await privyAuth.verifyAuthToken(accessToken); // Just verify token is valid
+    // Just verify token is valid
+    const claims = await privyAuth.verifyAuthToken(accessToken);
 
     // Get tradeAccountId from query param
     const tradeAccountId = c.req.query('tradeAccountId');
     if (!tradeAccountId) {
       return c.json({ error: 'Missing tradeAccountId query param' }, 400);
+    }
+
+    // Ownership check: verify the tradeAccountId belongs to this Privy user.
+    // The mapping is written at wallet creation time.
+    const ownedTradeAccountId = await c.env.KV?.get(`solana:wallet:privy-user:${claims.userId}`);
+    if (ownedTradeAccountId && ownedTradeAccountId !== String(tradeAccountId)) {
+      return c.json({ error: 'Forbidden' }, 403);
     }
 
     // 🔥 Check KV storage using tradeAccountId

@@ -86,9 +86,19 @@ function getPrivyNodeClient(env: Env) {
 /**
  * GET /api/solana-wallet-bridge/task/:taskId
  * 查询 Tron 两步桥接任务状态
+ * 需 Privy Bearer token，且任务必须属于该用户
  */
 app.get('/task/:taskId', async (c) => {
   try {
+    // Require Privy authentication
+    const privyAuth = getPrivyServerAuthClient(c.env);
+    const authHeader = c.req.header('Authorization');
+    if (!authHeader?.startsWith('Bearer ')) {
+      return c.json({ error: 'Missing or invalid authorization header' }, 401);
+    }
+    const accessToken = authHeader.substring(7);
+    const claims = await privyAuth.verifyAuthToken(accessToken);
+
     const taskId = c.req.param('taskId');
     
     const taskDataJson = await c.env.KV?.get(`bridge-task:${taskId}`);
@@ -97,6 +107,11 @@ app.get('/task/:taskId', async (c) => {
     }
 
     const taskData = JSON.parse(taskDataJson);
+
+    // Ownership check: task must belong to the authenticated user
+    if (taskData.privyUserId && taskData.privyUserId !== claims.userId) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
     
     return c.json({
       success: true,
@@ -369,6 +384,7 @@ async function handleTronTwoHopBridge(c: any, params: {
     amount,
     walletId,
     walletAddress,
+    claims,
   } = params;
 
   console.log('[Solana Bridge - Tron] Starting two-hop bridge (async):', {
@@ -469,6 +485,7 @@ async function handleTronTwoHopBridge(c: any, params: {
     const taskData = {
       taskId,
       tradeAccountId,
+      privyUserId: claims.userId,
       step1: {
         txHash: step1Result.hash,
         orderId: step1OrderId,

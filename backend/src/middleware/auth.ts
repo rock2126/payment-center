@@ -158,9 +158,9 @@ export async function checkRateLimit(env: any, userId: string, tier: string): Pr
   const limit = limits[tier] ?? limits.free;
 
   if (!env.KV || !userId) {
-	// KV unavailable — fail open but log warning
-	console.warn('[RateLimit] KV unavailable, skipping rate limit check');
-	return { exceeded: false, limit, resetTime: new Date(Date.now() + 3600000).toISOString() };
+	// KV unavailable — fail closed: deny all requests to prevent rate-limit bypass
+	console.warn('[RateLimit] KV unavailable, denying request (fail-closed)');
+	return { exceeded: true, limit, resetTime: new Date(Date.now() + 3600000).toISOString() };
   }
 
   const windowMs = 3600000; // 1-hour window
@@ -182,7 +182,8 @@ export async function checkRateLimit(env: any, userId: string, tier: string): Pr
 	return { exceeded: false, limit, resetTime };
   } catch (e) {
 	console.error('[RateLimit] KV error:', e);
-	return { exceeded: false, limit, resetTime };
+	// Fail closed on KV errors
+	return { exceeded: true, limit, resetTime };
   }
 }
 

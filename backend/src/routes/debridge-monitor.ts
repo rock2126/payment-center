@@ -11,6 +11,37 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 
+// Solana base58 address pattern (32-44 alphanumeric chars, no 0/O/I/l)
+const SOLANA_ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+/**
+ * Admin auth guard for debridge-monitor management endpoints.
+ * Accepts the same X-API-Key / Authorization Bearer as requireAdminAuth in index.ts.
+ */
+async function requireAdmin(c: Context, next: () => Promise<void>): Promise<Response | void> {
+  const requiredKey = (c.env as any).ADMIN_API_KEY;
+  if (!requiredKey) {
+    return c.json({ error: 'Admin API not available' }, 503);
+  }
+  const provided = c.req.header('X-API-Key') ||
+    c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+  const enc = (s: string) => new TextEncoder().encode(s);
+  let equal = false;
+  try {
+    const a = enc(provided ?? '');
+    const b = enc(requiredKey);
+    if (a.length === b.length) {
+      equal = !!(crypto.subtle.timingSafeEqual(a, b));
+    }
+  } catch {
+    equal = false;
+  }
+  if (!equal) {
+    return c.json({ error: 'Unauthorized' }, 401);
+  }
+  return next();
+}
+
 interface BridgeOrder {
   orderId: string              // DeBridge 订单 ID
   toAddress: string            // Solana PDA 地址
@@ -63,8 +94,9 @@ const app = new Hono()
 /**
  * 接收订单 - 前端创建跨链订单后立即调用
  * GET /api/debridge-monitor/submit?orderId=xxx&toAddress=xxx&amount=xxx&token=xxx&chain=xxx
+ * 需要 Admin 鉴权
  */
-app.get('/submit', async (c: Context) => {
+app.get('/submit', requireAdmin, async (c: Context) => {
   try {
     const { orderId, toAddress, amount, token, chain } = c.req.query()
 
@@ -155,7 +187,10 @@ app.get('/submit', async (c: Context) => {
  */
 app.get('/status/:orderId', async (c: Context) => {
   try {
-    const { orderId } = c.req.param()
+    const orderId = c.req.param('orderId')
+    if (!orderId) {
+      return c.json({ success: false, code: 400, msg: '缺少 orderId' }, 400)
+    }
     const kv = c.env.KV
 
     if (!kv) {
@@ -203,10 +238,10 @@ app.get('/status/:orderId', async (c: Context) => {
 })
 
 /**
- * 手动触发订单检查（用于测试）
+ * 手动触发订单检查（仅限内部服务，需 Admin 鉴权）
  * POST /api/debridge-monitor/check
  */
-app.post('/check', async (c: Context) => {
+app.post('/check', requireAdmin, async (c: Context) => {
   try {
     const result = await checkPendingOrders(c.env)
     return c.json({
@@ -225,88 +260,10 @@ app.post('/check', async (c: Context) => {
 })
 
 /**
- * 调试：查看 KV 存储内容
- * GET /api/debridge-monitor/debug/kv
- */
-app.get('/debug/kv', async (c: Context) => {
-  try {
-    const kv = c.env.KV
-    if (!kv) {
-      throw new Error('KV namespace not available')
-    }
-
-    // 读取 pending orders 列表
-    const pendingOrdersRaw = await kv.get(PENDING_ORDERS_KEY)
-    const pendingOrders: string[] = pendingOrdersRaw ? JSON.parse(pendingOrdersRaw) : []
-
-    // 读取每个订单的详细信息
-    const orderDetails = []
-    for (const orderId of pendingOrders) {
-      const orderKey = `${KV_PREFIX}:${orderId}`
-      const orderRaw = await kv.get(orderKey)
-      if (orderRaw) {
-        orderDetails.push(JSON.parse(orderRaw))
-      } else {
-        orderDetails.push({ orderId, status: 'NOT_FOUND_IN_KV' })
-      }
-    }
-
-    return c.json({
-      success: true,
-      data: {
-        pendingOrdersKey: PENDING_ORDERS_KEY,
-        pendingOrdersCount: pendingOrders.length,
-        pendingOrderIds: pendingOrders,
-        orderDetails
-      }
-    })
-  } catch (error: any) {
-    console.error('[DeBridge Monitor] Debug KV failed:', error)
-    return c.json({
-      success: false,
-      msg: error.message
-    }, 500)
-  }
-})
-
-/**
- * 调试：直接查看某个订单
- * GET /api/debridge-monitor/debug/order/:orderId
- */
-app.get('/debug/order/:orderId', async (c: Context) => {
-  try {
-    const { orderId } = c.req.param()
-    const kv = c.env.KV
-    if (!kv) {
-      throw new Error('KV namespace not available')
-    }
-
-    const orderKey = `${KV_PREFIX}:${orderId}`
-    const orderRaw = await kv.get(orderKey)
-
-    return c.json({
-      success: true,
-      data: {
-        orderId,
-        orderKey,
-        exists: !!orderRaw,
-        order: orderRaw ? JSON.parse(orderRaw) : null
-      }
-    })
-  } catch (error: any) {
-    console.error('[DeBridge Monitor] Debug order failed:', error)
-    return c.json({
-      success: false,
-      msg: error.message
-    }, 500)
-  }
-})
-
-/**
- * 重置订单状态为 pending（用于调试）
+ * 重置订单状态为 pending（仅限内部运维，需 Admin 鉴权）
  * POST /api/debridge-monitor/reset/:orderId
  */
-app.post('/reset/:orderId', async (c: Context) => {
+app.post('/reset/:orderId', requireAdmin, async (c: Context) => {
   try {
     const { orderId } = c.req.param()
     const kv = c.env.KV
@@ -432,7 +389,19 @@ export async function checkPendingOrders(env: any) {
 
         // 🔥 自动调用充值 API
         try {
-          const rechargeUrl = `https://client-test.mullet.top/api/trade-solana/recharge/swap?toAddress=${order.toAddress}&amount=${actualAmount}`
+          // Validate toAddress (must be a valid Solana base58 address from KV)
+          // and actualAmount (must be a non-negative integer string) before
+          // embedding them in the URL to prevent SSRF / parameter injection.
+          if (!SOLANA_ADDRESS_RE.test(order.toAddress)) {
+            throw new Error(`Invalid toAddress format: ${order.toAddress}`);
+          }
+          const numericAmount = BigInt(actualAmount); // throws if not a valid integer
+          if (numericAmount <= 0n) {
+            throw new Error(`Invalid amount: ${actualAmount}`);
+          }
+          const safeToAddress = encodeURIComponent(order.toAddress);
+          const safeAmount = numericAmount.toString(); // stripped to pure digits
+          const rechargeUrl = `https://client-test.mullet.top/api/trade-solana/recharge/swap?toAddress=${safeToAddress}&amount=${safeAmount}`
           console.log(`[DeBridge Monitor] 📡 Calling recharge API:`, rechargeUrl)
           
           const rechargeResponse = await fetch(rechargeUrl, {

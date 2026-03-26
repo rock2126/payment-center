@@ -200,8 +200,18 @@ async function verifyWebhookSignature(
       return parts.length === 2 ? parts[1] : null;
     }).filter(Boolean);
 
-    // 8. 对比签名（任何一个匹配即可）
-    const isValid = signatures.some(sig => sig === hmacBase64);
+    // 8. 对比签名（任何一个匹配即可）— 使用 timingSafeEqual 防止时序攻击
+    const hmacBytes = new TextEncoder().encode(hmacBase64);
+    const isValid = signatures.some(sig => {
+      if (!sig) return false;
+      const sigBytes = new TextEncoder().encode(sig);
+      if (sigBytes.length !== hmacBytes.length) return false;
+      try {
+        return crypto.subtle.timingSafeEqual(sigBytes, hmacBytes);
+      } catch {
+        return sig === hmacBase64; // fallback for environments without timingSafeEqual
+      }
+    });
 
     if (!isValid) {
       console.error('[verifyWebhookSignature] Signature mismatch:', {

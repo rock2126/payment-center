@@ -10,6 +10,31 @@ import type { Env } from '../index';
 export function createNeonCommissionRoutes() {
   const app = new Hono<{ Bindings: Env }>();
 
+  // All commission routes require admin authentication
+  app.use('*', async (c, next) => {
+    const requiredKey = c.env.ADMIN_API_KEY;
+    if (!requiredKey) {
+      return c.json({ error: 'Admin API not available' }, 503);
+    }
+    const provided = c.req.header('X-API-Key') ||
+      c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+    const enc = (s: string) => new TextEncoder().encode(s);
+    let equal = false;
+    try {
+      const a = enc(provided ?? '');
+      const b = enc(requiredKey);
+      if (a.length === b.length) {
+        equal = !!(crypto.subtle.timingSafeEqual(a, b));
+      }
+    } catch {
+      equal = false;
+    }
+    if (!equal) {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+    return next();
+  });
+
   /**
    * 获取佣金记录列表
    */

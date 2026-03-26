@@ -529,7 +529,10 @@ async function checkWalletDeposits(
                 const swapResp = await swapRoute.fetch(
                   new Request('https://internal/deposit', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'X-API-Key': env.TRADE_SERVICE_API_KEY || env.ADMIN_API_KEY || '',
+                    },
                     body: JSON.stringify({
                       userId: privyUserId,
                       walletId,

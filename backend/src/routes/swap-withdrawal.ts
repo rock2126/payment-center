@@ -61,7 +61,8 @@ export const SOLANA_TOKENS: Record<string, { mint: string; decimals: number; sym
   JUP: { mint: 'JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN', decimals: 6, symbol: 'JUP' },
 };
 
-const LIFI_INTEGRATORS = [
+// Fallback hardcoded integrators — should be rotated and moved to LIFI_API_KEYS secret
+const LIFI_INTEGRATORS_FALLBACK = [
   { name: 'm1', apiKey: '0c0399a9-61bb-401b-9ccd-88de4b22e9c0.fd2cc714-1e85-438e-98d6-91e7a044b226' },
   { name: 'm2', apiKey: 'c3aef4e7-967b-42d8-b773-9395dbf0ac11.b2b1e2c0-1d97-471c-9278-b91040dc8de0' },
   { name: 'm3', apiKey: '4d465dea-3554-4f85-9a3e-4442388ab3bf.b45ef6e7-f8c2-472a-b058-602e7ed57567' },
@@ -74,6 +75,16 @@ const LIFI_INTEGRATORS = [
   { name: 'm10', apiKey: 'e2db5dfe-2693-4c91-9375-ef691bd8c79f.38fe301e-9ef5-489a-8dd2-6e5a15e528cd' },
 ];
 
+function getLiFiIntegrators(env?: Env): Array<{ name: string; apiKey: string }> {
+  if (env?.LIFI_API_KEYS) {
+    try {
+      const parsed = JSON.parse(env.LIFI_API_KEYS);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch { /* fall through to fallback */ }
+  }
+  return LIFI_INTEGRATORS_FALLBACK;
+}
+
 // ==================== 工具函数 ====================
 
 function generateOrderId(): string {
@@ -82,8 +93,9 @@ function generateOrderId(): string {
   return `swap_${ts}_${rand}`;
 }
 
-function getLiFiIntegrator(): { name: string; apiKey: string } {
-  return LIFI_INTEGRATORS[Math.floor(Date.now() / 60000) % LIFI_INTEGRATORS.length] || LIFI_INTEGRATORS[0]!;
+function getLiFiIntegrator(env?: Env): { name: string; apiKey: string } {
+  const integrators = getLiFiIntegrators(env);
+  return integrators[Math.floor(Date.now() / 60000) % integrators.length] || integrators[0]!;
 }
 
 function getPrivyNodeClient(env: Env) {
@@ -333,7 +345,7 @@ app.post('/quote', async (c) => {
     }
 
     if (provider === 'lifi') {
-      return c.json(await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps }));
+      return c.json(await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps, env: c.env }));
     } else {
       if (!fromAddress) return c.json({ success: false, code: 400, msg: 'Jupiter /quote 需要 fromAddress' }, 400);
       return c.json(await _jupiterQuote({ fromToken, toToken, amount, fromAddress: fromAddress!, toAddress, slippageBps, env: c.env }));
@@ -354,8 +366,9 @@ async function _lifiQuote(params: {
   fromAddress?: string;
   toAddress?: string;
   slippageBps?: number;
+  env?: Env;
 }) {
-  const { fromToken, toToken, amount, fromAddress, toAddress, slippageBps = 50 } = params;
+  const { fromToken, toToken, amount, fromAddress, toAddress, slippageBps = 50, env } = params;
 
   const from = getTokenInfo(fromToken);
   const to   = getTokenInfo(toToken);
@@ -372,7 +385,7 @@ async function _lifiQuote(params: {
   const resolvedFromAddress = fromAddress ?? 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
   // LiFi does not support a different toAddress for same-chain swaps on Solana
   const resolvedToAddress = resolvedFromAddress;
-  const integrator = getLiFiIntegrator();
+  const integrator = getLiFiIntegrator(env);
 
   const url = new URL(`${LIFI_API_URL}/quote`);
   url.searchParams.set('fromChain', 'SOL');
@@ -590,7 +603,7 @@ app.post('/build-tx', async (c) => {
 
     let quoteResult: any;
     if (provider === 'lifi') {
-      quoteResult = await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps });
+      quoteResult = await _lifiQuote({ fromToken, toToken, amount, fromAddress, slippageBps, env: c.env });
     } else {
       quoteResult = await _jupiterQuote({ fromToken, toToken, amount, fromAddress, toAddress, slippageBps, env: c.env });
     }
@@ -631,7 +644,7 @@ app.post('/build-tx', async (c) => {
 /**
  * POST /deposit
  * 入金 Swap：Solana 非 USDC → USDC
- * 由服务端自动执行（检测到非 USDC 入金后触发）
+ * 由服务端自动执行（检测到非 USDC 入金后触发）- 需 TRADE_SERVICE_API_KEY 或 ADMIN_API_KEY
  *
  * body: {
  *   userId, walletId, walletAddress,
@@ -641,6 +654,28 @@ app.post('/build-tx', async (c) => {
  * }
  */
 app.post('/deposit', async (c) => {
+  // Internal service-to-service endpoint: require TRADE_SERVICE_API_KEY or ADMIN_API_KEY
+  const provided = c.req.header('X-API-Key') ||
+    c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+  const tradeKey = c.env.TRADE_SERVICE_API_KEY;
+  const adminKey = c.env.ADMIN_API_KEY;
+  const enc = (s: string) => new TextEncoder().encode(s);
+  let authorized = false;
+  for (const requiredKey of [tradeKey, adminKey]) {
+    if (!requiredKey) continue;
+    try {
+      const a = enc(provided ?? '');
+      const b = enc(requiredKey);
+      if (a.length === b.length && !!(crypto.subtle.timingSafeEqual(a, b))) {
+        authorized = true;
+        break;
+      }
+    } catch { /* continue */ }
+  }
+  if (!authorized) {
+    return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
+  }
+
   const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
 
   try {
@@ -1620,7 +1655,7 @@ export async function processDepositAutoSwaps(
           fromAmount,
           fromAddress: walletAddress,
           slippageBps: 50,
-          integrator: getLiFiIntegrator(),
+          integrator: getLiFiIntegrator(env),
         });
         await db.update(schema.swapOrders)
           .set({
