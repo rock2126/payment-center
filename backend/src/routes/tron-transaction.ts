@@ -50,7 +50,6 @@ function getAuthorizationContext(env: Env): AuthorizationContext {
   console.log('[PrivyClient] Key format check:', {
     hasWalletAuthPrefix: env.SESSION_SIGNER_PRIVATE_KEY.startsWith('wallet-auth:'),
     keyLength: env.SESSION_SIGNER_PRIVATE_KEY.length,
-    firstChars: env.SESSION_SIGNER_PRIVATE_KEY.substring(0, 20) + '...'
   });
   
   // Remove 'wallet-auth:' prefix if present, as the SDK expects just the base64 key
@@ -159,6 +158,16 @@ app.post('/sign', async (c) => {
  * }
  */
 app.post('/broadcast', async (c) => {
+  // Require ADMIN_API_KEY to prevent unauthenticated transaction relay
+  const requiredKey = c.env.ADMIN_API_KEY;
+  if (!requiredKey) {
+    return c.json({ error: 'Service unavailable (ADMIN_API_KEY not configured)' }, 503);
+  }
+  const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+  if (provided !== requiredKey) {
+    return c.json({ error: 'Unauthorized' }, 401);
+  }
+
   try {
     const { signedTransaction } = await c.req.json();
 

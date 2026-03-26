@@ -32,9 +32,13 @@ const musdRoutes = new Hono<{ Bindings: Env }>();
 // ─────────────────────────────────────────────────────────────────────────────
 // 鉴权中间件（写操作）
 // ─────────────────────────────────────────────────────────────────────────────
-function requireAdminKey(env: Env, headerValue: string | null | undefined): boolean {
+function requireAdminKey(env: Env, req: { header: (name: string) => string | undefined }): boolean {
   if (!env.ADMIN_API_KEY) return false; // 未配置则拒绝所有请求
-  return headerValue === env.ADMIN_API_KEY;
+  // Accept X-API-Key, X-Admin-Key, or Authorization: Bearer <key>
+  const provided = req.header('X-API-Key')
+    || req.header('X-Admin-Key')
+    || req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+  return provided === env.ADMIN_API_KEY;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -81,7 +85,7 @@ musdRoutes.get('/balance/:tradeAccountId', async (c) => {
  * Body: {}
  */
 musdRoutes.post('/init-config', async (c) => {
-  if (!requireAdminKey(c.env, c.req.header('X-Admin-Key'))) {
+  if (!requireAdminKey(c.env, c.req)) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   try {
@@ -99,7 +103,7 @@ musdRoutes.post('/init-config', async (c) => {
  * Body: { tradeAccountId: string }
  */
 musdRoutes.post('/init-account', async (c) => {
-  if (!requireAdminKey(c.env, c.req.header('X-Admin-Key'))) {
+  if (!requireAdminKey(c.env, c.req)) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;
@@ -125,7 +129,7 @@ musdRoutes.post('/init-account', async (c) => {
  * Body: { tradeAccountId: string, amount: string } // amount 为 raw unit（6位小数整数）
  */
 musdRoutes.post('/mint', async (c) => {
-  if (!requireAdminKey(c.env, c.req.header('X-Admin-Key'))) {
+  if (!requireAdminKey(c.env, c.req)) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;
@@ -151,7 +155,7 @@ musdRoutes.post('/mint', async (c) => {
  * Body: { address: string, amount: string } // amount 为 raw unit（6位小数整数）
  */
 musdRoutes.post('/mint-by-address', async (c) => {
-  if (!requireAdminKey(c.env, c.req.header('X-Admin-Key'))) {
+  if (!requireAdminKey(c.env, c.req)) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;
@@ -182,7 +186,7 @@ musdRoutes.post('/mint-by-address', async (c) => {
  * Body: { tradeAccountId: string, amount: string }
  */
 musdRoutes.post('/burn', async (c) => {
-  if (!requireAdminKey(c.env, c.req.header('X-Admin-Key'))) {
+  if (!requireAdminKey(c.env, c.req)) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;
@@ -206,7 +210,7 @@ musdRoutes.post('/burn', async (c) => {
  * Body: { paused: boolean }
  */
 musdRoutes.post('/set-paused', async (c) => {
-  if (!requireAdminKey(c.env, c.req.header('X-Admin-Key'))) {
+  if (!requireAdminKey(c.env, c.req)) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;

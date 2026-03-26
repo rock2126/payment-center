@@ -35,6 +35,21 @@ function getPrivyNodeClient(env: Env) {
 export function createCoboRoutes() {
   const app = new Hono<{ Bindings: Env }>();
 
+  // ================================================================
+  // 鉴权中间件：所有 /api/v1/* 接口均需要 ADMIN_API_KEY
+  // ================================================================
+  app.use('*', async (c, next) => {
+    const requiredKey = c.env.ADMIN_API_KEY;
+    if (!requiredKey) {
+      return c.json({ success: false, error: 'Service unavailable (ADMIN_API_KEY not configured)' }, 503);
+    }
+    const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+    if (provided !== requiredKey) {
+      return c.json({ success: false, error: 'Unauthorized' }, 401);
+    }
+    return next();
+  });
+
   // ==================== 充提相关 API ====================
   
   // GET /api/v1/deposit/address

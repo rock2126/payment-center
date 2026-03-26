@@ -24,10 +24,28 @@ const verifyRoutes = new Hono<{ Bindings: Env }>();
 const OTP_TTL_MS = 10 * 60 * 1000;
 // 令牌有效期：30 分钟（完成入金操作的窗口期）
 const TOKEN_TTL_MS = 30 * 60 * 1000;
+// OTP 发送频率限制：每用户每小时最多 5 次
+const OTP_RATE_LIMIT = 5;
+const OTP_RATE_WINDOW_S = 3600;
 
 /** 生成 UUID-like ID */
 function genId(prefix: string): string {
   return `${prefix}_${Date.now()}_${randomBytes(6).toString('hex')}`;
+}
+
+/** Hash OTP code with SHA-256 before storage */
+function hashOtp(code: string): string {
+  return createHash('sha256').update(code).digest('hex');
+}
+
+/** Constant-time string comparison to prevent timing attacks */
+function safeCompare(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }
 
 /** 生成 6 位数字 OTP（密码学安全随机数） */
@@ -56,6 +74,17 @@ verifyRoutes.post('/send-otp', async (c) => {
     return c.json({ error: 'userId is required' }, 400);
   }
 
+  // Rate limiting: max OTP_RATE_LIMIT sends per user per hour (via KV)
+  if (c.env.KV) {
+    const rateLimitKey = `otp:rate:${userId}`;
+    const current = await c.env.KV.get(rateLimitKey);
+    const count = current ? parseInt(current) : 0;
+    if (count >= OTP_RATE_LIMIT) {
+      return c.json({ error: 'Too many OTP requests. Please try again later.' }, 429);
+    }
+    await c.env.KV.put(rateLimitKey, String(count + 1), { expirationTtl: OTP_RATE_WINDOW_S });
+  }
+
   const code = genOtp();
   const now = Date.now();
   const otpId = genId('otp');
@@ -64,7 +93,7 @@ verifyRoutes.post('/send-otp', async (c) => {
     otpId,
     userId,
     purpose,
-    code,
+    code: hashOtp(code), // store hash, not plaintext
     expiresAt: new Date(now + OTP_TTL_MS),
     createdAt: new Date(now),
   };
@@ -127,8 +156,8 @@ verifyRoutes.post('/confirm-otp', async (c) => {
     return c.json({ error: 'OTP already used' }, 400);
   }
 
-  // 安全比对 OTP（使用常量时间比较防止时序攻击）
-  if (otp.code !== code) {
+  // 常量时间比较防止时序攻击；比对 SHA-256 哈希值
+  if (!safeCompare(otp.code, hashOtp(code))) {
     return c.json({ error: 'Invalid verification code' }, 400);
   }
 

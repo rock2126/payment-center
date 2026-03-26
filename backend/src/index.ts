@@ -140,7 +140,12 @@ app.use('*', logger());
 app.use('*', timing());
 app.use('*', prettyJSON());
 app.use('*', cors({
-	origin: '*',
+	origin: (origin, c) => {
+		const allowedRaw = c.env.ALLOWED_ORIGINS;
+		if (!allowedRaw || allowedRaw === '*') return origin || null;
+		const allowed = allowedRaw.split(',').map((o: string) => o.trim());
+		return allowed.includes(origin) ? origin : allowed[0] || null;
+	},
 	allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
 	allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
 }));
@@ -162,7 +167,7 @@ const requireAdminAuth = async (c: any, next: any) => {
 	if (!requiredKey) {
 		return c.json({ error: 'Admin API not available (ADMIN_API_KEY not configured)' }, 503);
 	}
-	const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace('Bearer ', '');
+	const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
 	if (provided !== requiredKey) {
 		return c.json({ error: 'Unauthorized' }, 401);
 	}
@@ -172,12 +177,8 @@ const requireAdminAuth = async (c: any, next: any) => {
 // Root endpoint
 app.get('/', (c) => {
 	return c.json({
-		message: 'Mullet Finance Backend API - Powered by Hono',
 		status: 'ok',
 		timestamp: new Date().toISOString(),
-		version: '2.0.0',
-		framework: 'hono',
-		architecture: 'cloudflare-workers'
 	});
 });
 
@@ -186,13 +187,6 @@ app.get('/health', (c) => {
 	return c.json({
 		status: 'ok',
 		timestamp: new Date().toISOString(),
-		services: ['d1', 'kv', 'cobo', 'privy'],
-		architecture: 'cloudflare-workers',
-		framework: 'hono',
-		cache: {
-			kvAvailable: !!c.env.KV,
-			strategies: ['STATIC', 'POOLS', 'PRICE', 'USER', 'ANALYTICS', 'HEALTH', 'METADATA']
-		}
 	});
 });
 
