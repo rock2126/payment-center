@@ -2230,7 +2230,6 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               // 📝 Ledger: 完成入金
               if (order.userId && order.userId !== 'unknown') {
                 const ledger = await import('../services/ledger');
-                // 使用 BSC→Solana 第二步得到的 Solana USDC 数量（6位小数）铸造 MUSD
                 const tronBridgeAmount = order.bscToSolanaDstAmount || order.rawAmount || order.amount;
                 await ledger.completeDeposit({
                   userId: order.userId,
@@ -2242,13 +2241,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
                   bridgeOrderId: order.bscToSolanaOrderId || '',
                   db,
                 }).catch((e: any) => console.warn('[AutoBridge:TRON] Ledger completeDeposit failed:', e.message));
-                // 铸造等额 MUSD 到用户 Privy 钱包
-                const { mintMusdDirect: mintMusd } = await import('../services/musd');
-                mintMusd(env, BigInt(tronBridgeAmount), order.userId).then((sig: string) => {
-                  console.log(`[MUSD Mint] AutoBridge:TRON userId=${order.userId} amount=${tronBridgeAmount} sig=${sig}`);
-                }).catch((err: any) => {
-                  console.error(`[MUSD Mint] FAILED AutoBridge:TRON userId=${order.userId}:`, err.message);
-                });
+                // MUSD 铸造由 deposit-monitor 在监听到 Solana USDC 到账时用真实间上金额处理
               }
               
               console.log(`[AutoBridge:TRON] ✅ Saved TRON bridge deposit to D1: ${depositId}, amount=${order.amount}`);
@@ -2323,7 +2316,6 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
             // 📝 Ledger: 完成入金
             if (order.userId && order.userId !== 'unknown') {
               const ledger = await import('../services/ledger');
-              // 使用目标链 Solana USDC 数量（6位小数）铸造 MUSD，而非源链 18位小数的 amount
               const autoBridgeAmount = order.dstAmount || order.rawAmount || order.amount;
               await ledger.completeDeposit({
                 userId: order.userId,
@@ -2335,18 +2327,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
                 bridgeOrderId: order.orderId || '',
                 db,
               }).catch((e: any) => console.warn('[AutoBridge] Ledger completeDeposit failed:', e.message));
-              // 铸造等额 MUSD 到用户 Privy 钱包
-              // 写入防重复 key，防止 deposit-monitor 同一笔 Solana 到账再次铸造
-              const mintRecentKey = `musd:mint:recent:${order.toAddress}`;
-              await env.KV?.put(mintRecentKey, '1', { expirationTtl: 300 }); // 5 分钟
-              const { mintMusdDirect: mintMusd } = await import('../services/musd');
-              mintMusd(env, BigInt(autoBridgeAmount), order.userId).then((sig: string) => {
-                console.log(`[MUSD Mint] AutoBridge userId=${order.userId} amount=${autoBridgeAmount} sig=${sig}`);
-              }).catch((err: any) => {
-                console.error(`[MUSD Mint] FAILED AutoBridge userId=${order.userId}:`, err.message);
-                // 铸造失败则清除防重复 key，允许 deposit-monitor 补偿
-                env.KV?.delete(mintRecentKey).catch(() => {});
-              });
+              // MUSD 铸造由 deposit-monitor 在监听到 Solana USDC 到账时用真实间上金额处理
             }
             
             console.log(`[AutoBridge] ✅ Saved bridge deposit to D1: ${depositId}, amount=${order.amount}`);
