@@ -282,7 +282,7 @@ public class TradeSolanaSyncCron {
                 : privyTransactionService.createWithdrawTransaction(
                     entity.getId(), entity.getTradeAccountId(),
                     entity.getFromAddress(), entity.getToAddress(),
-                    withdrawAmount, entity.getCorrelation(), null);
+                    withdrawAmount, null, null);
 
             PrivyWithdrawRequest request = new PrivyWithdrawRequest();
             request.setTradeAccountId(entity.getTradeAccountId());
@@ -339,7 +339,7 @@ public class TradeSolanaSyncCron {
                 : privyTransactionService.createTransferTransaction(
                     entity.getId(), entity.getTradeAccountId(),
                     finalFromAddress, finalToAddress,
-                    entity.getAmount(), changeType, entity.getCorrelation(), null);
+                    entity.getAmount(), changeType, null, null);
 
             PrivyTransferRequest request = new PrivyTransferRequest();
             request.setTradeAccountId(entity.getTradeAccountId());
