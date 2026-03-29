@@ -1407,7 +1407,7 @@ async function executeTronBridge(
     }
     
     const txData = await quoteResponse.json() as any;
-    const orderId = txData.orderId || '';
+    let orderId = txData.orderId || '';
     const estimatedOutput = txData.estimation?.dstChainTokenOut?.recommendedAmount;
     
     console.log(`[AutoBridge:TRON] deBridge orderId: ${orderId}`);
@@ -1518,6 +1518,8 @@ async function executeTronBridge(
       const retryTxData = await retryQuoteResponse.json() as any;
       if (retryTxData.tx && retryTxData.tx.data) {
         console.log(`[AutoBridge:TRON] ✅ Got bridge tx after approve`);
+        // 同步更新 orderId 为最新报价的 orderId
+        orderId = retryTxData.orderId || orderId;
         // 构建完整的桥接交易
         const bridgeTx = await buildTronBridgeTx(retryTxData, walletAddress, env);
         const signedBridgeTx = await signTronTransaction(privyNode, walletId, authContext, bridgeTx);
@@ -1613,6 +1615,8 @@ async function executeTronBridge(
         evmWalletId,
         evmWalletAddress,
         solanaAddress,
+        toAddress: solanaAddress,
+        userId: tradeAccountId || 'unknown',
         orderId,
         estimatedBscAmount: estimatedOutput,
         status: 'bridging-to-bsc',
@@ -1641,6 +1645,8 @@ async function executeTronBridge(
       evmWalletId,
       evmWalletAddress,
       solanaAddress,
+      toAddress: solanaAddress,
+      userId: tradeAccountId || 'unknown',
       orderId,
       estimatedBscAmount: estimatedOutput,
       status: 'pending-bridge-tx',
