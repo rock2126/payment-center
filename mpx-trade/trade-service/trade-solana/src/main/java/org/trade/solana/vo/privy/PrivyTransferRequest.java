@@ -45,7 +45,7 @@ public class PrivyTransferRequest implements Serializable {
     private String requestId;
 
     /**
-     * 变更类型：3-消费，4-退款
+     * 变更类型：3-消费，4-退款，5-划转
      */
     private Integer changeType;
 

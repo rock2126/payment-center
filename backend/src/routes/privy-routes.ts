@@ -494,6 +494,30 @@ export function createCoboRoutes() {
         if (walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase()) {
           console.log('[Transfer] Using user Privy wallet for transfer');
 
+          // 划转(5)：用户钱包 MUSD 直接转账，无 burn/mint/冻结
+          if (changeType === 5) {
+            console.log('[Transfer] 划转 - pure MUSD SPL transfer');
+            const result = await handleUserPrivyTransfer(c.env, walletId!, {
+              fromAddress,
+              toAddress,
+              amount,
+              token,
+              requestId,
+              memo,
+            });
+            return c.json({
+              success: true,
+              data: {
+                requestId,
+                privyTransactionId: result.txHash,
+                coboTransactionId: result.txHash,
+                status: 'confirmed',
+                message: 'Transfer submitted',
+                explorerUrl: result.explorerUrl,
+              },
+            });
+          }
+
           const d1 = c.env.D1_COBO_DATABASE;
           const userId = String(tradeAccountId);
           const amountMicro = String(Math.round(parseFloat(amount!) * 1_000_000));
@@ -1014,6 +1038,7 @@ async function handlePrivyTransfer(
     'USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
     'USDT': 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
     'SOL_USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    'MUSD': 'MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR',
   };
 
   const mintAddress = tokenMints[token] || tokenMints['USDC'];
@@ -1227,6 +1252,7 @@ async function handleUserPrivyTransfer(
     'USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
     'USDT': 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
     'SOL_USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    'MUSD': 'MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR',
   };
 
   const mintAddress = tokenMints[token] || tokenMints['USDC'];

@@ -247,8 +247,16 @@ public class TradeSolanaSyncCron {
             // 提现：fromAddress → toAddress
             return executeWithdraw(entity, existing);
         } else {
-            // 消费/退款：根据 fromAddress/toAddress 判断方向（fromAddress 可能为空）
+            // 消费/退款/划转：根据 fromAddress/toAddress 判断方向（fromAddress 可能为空）
             String protocolVault = cfWorkersApiConfig.getProtocolVaultAddress();
+            String fromAddr = entity.getFromAddress();
+            String toAddr = entity.getToAddress();
+            // 两端都有值 且 都不是协议金库 → 划转（MUSD SPL token 直转）
+            if (fromAddr != null && !fromAddr.isEmpty()
+                    && toAddr != null && !toAddr.isEmpty()
+                    && (protocolVault == null || (!protocolVault.equals(fromAddr) && !protocolVault.equals(toAddr)))) {
+                return executeTransfer(entity, 5, existing);
+            }
             int changeType;
             if (protocolVault != null && protocolVault.equals(entity.getFromAddress())) {
                 changeType = 4; // 退款：协议金库 → 用户钱包
@@ -352,6 +360,9 @@ public class TradeSolanaSyncCron {
             request.setAmount(transferAmount);
             request.setChangeType(changeType);
             request.setRequestId(txEntity.getRequestId());
+            if (changeType == 5) {
+                request.setToken("MUSD"); // 划转：转移 MUSD token
+            }
 
             PrivyTransferResponse response = cfWorkersApiService.transfer(request);
 
