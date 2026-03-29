@@ -335,17 +335,21 @@ public class TradeSolanaSyncCron {
                 fromAddress = cfWorkersApiConfig.getProtocolVaultAddress();
             }
             final String finalFromAddress = fromAddress;
+            // amount 在表里存的是负数，取绝对值传给 backend
+            java.math.BigDecimal transferAmount = entity.getAmount() != null
+                ? entity.getAmount().abs()
+                : java.math.BigDecimal.ZERO;
             PrivyTransactionEntity txEntity = (existing != null) ? existing
                 : privyTransactionService.createTransferTransaction(
                     entity.getId(), entity.getTradeAccountId(),
                     finalFromAddress, finalToAddress,
-                    entity.getAmount(), changeType, null, null);
+                    transferAmount, changeType, null, null);
 
             PrivyTransferRequest request = new PrivyTransferRequest();
             request.setTradeAccountId(entity.getTradeAccountId());
             request.setFromAddress(finalFromAddress);
             request.setToAddress(finalToAddress);
-            request.setAmount(entity.getAmount());
+            request.setAmount(transferAmount);
             request.setChangeType(changeType);
             request.setRequestId(txEntity.getRequestId());
 
