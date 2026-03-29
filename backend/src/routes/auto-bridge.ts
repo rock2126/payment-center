@@ -1979,6 +1979,9 @@ export async function processPendingBridges(env: Env): Promise<{
                     expirationTtl: 86400 * 30,
                   });
                   
+                  // 🔥 标记 Solana 地址为热钱包，让 deposit-monitor 扫描
+                  await env.KV?.put(`deposit:hot:solana:${solanaAddress}`, '1', { expirationTtl: 7200 });
+                  
                   success++;
                 } else {
                   console.error(`[AutoBridge] ❌ Bridge failed: ${(result as any).error}`);
@@ -2147,6 +2150,11 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               order.bscToSolanaDstAmount = bscToSolResult.dstAmount || '';
               order.updatedAt = new Date().toISOString();
               await env.KV?.put(key.name, JSON.stringify(order));
+              
+              // 🔥 标记 Solana 地址为热钱包，让 deposit-monitor 扫描
+              if (order.solanaAddress) {
+                await env.KV?.put(`deposit:hot:solana:${order.solanaAddress}`, '1', { expirationTtl: 7200 });
+              }
               
               console.log(`[AutoBridge:TRON] ✅ BSC → Solana initiated: ${bscToSolResult.txHash}`);
               stillPending++;
