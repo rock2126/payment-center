@@ -55,14 +55,15 @@ public class PrivyTransferRequest implements Serializable {
     private String memo;
 
     /**
-     * 设置金额（从 BigDecimal 转换为最小单位字符串）
+     * 设置金额（USDC decimal → 最小单位整数字符串，1 USDC = 1,000,000 最小单位）
      */
     public void setAmount(BigDecimal amountDecimal) {
         if (amountDecimal == null) {
             this.amount = "0";
         } else {
-            // 已经是最小单位，直接转为整数字符串
-            this.amount = amountDecimal.toBigInteger().toString();
+            // 传入为 USDC 小数（如 0.01），乘以 1,000,000 转为最小单位整数字符串（如 "10000"）
+            this.amount = amountDecimal.multiply(java.math.BigDecimal.valueOf(1_000_000))
+                .toBigInteger().toString();
         }
     }
 }
