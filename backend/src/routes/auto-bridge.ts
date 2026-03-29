@@ -2318,11 +2318,16 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
                 db,
               }).catch((e: any) => console.warn('[AutoBridge] Ledger completeDeposit failed:', e.message));
               // 铸造等额 MUSD 到用户 Privy 钱包
+              // 写入防重复 key，防止 deposit-monitor 同一笔 Solana 到账再次铸造
+              const mintRecentKey = `musd:mint:recent:${order.toAddress}`;
+              await env.KV?.put(mintRecentKey, '1', { expirationTtl: 300 }); // 5 分钟
               const { mintMusdDirect: mintMusd } = await import('../services/musd');
               mintMusd(env, BigInt(autoBridgeAmount), order.userId).then((sig: string) => {
                 console.log(`[MUSD Mint] AutoBridge userId=${order.userId} amount=${autoBridgeAmount} sig=${sig}`);
               }).catch((err: any) => {
                 console.error(`[MUSD Mint] FAILED AutoBridge userId=${order.userId}:`, err.message);
+                // 铸造失败则清除防重复 key，允许 deposit-monitor 补偿
+                env.KV?.delete(mintRecentKey).catch(() => {});
               });
             }
             

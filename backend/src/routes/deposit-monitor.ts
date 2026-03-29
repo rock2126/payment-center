@@ -498,6 +498,50 @@ async function checkWalletDeposits(
           // ⚠️ D1 失败不影响余额更新，避免无限重复检测
         }
 
+        // 🔥 EVM 入金检测到余额增加 → 立即清除零余额冷却 key，让 auto-bridge cron 下次立即扫描
+        if (['bsc', 'ethereum', 'polygon', 'base', 'avalanche', 'optimism'].includes(chain)) {
+          const zeroKey = `scan:zero:${chain}:${walletAddress}:${symbol}`;
+          await env.KV?.delete(zeroKey);
+          console.log(`[DepositMonitor] 🧹 Cleared zero-balance cooldown: ${zeroKey}`);
+        }
+
+        // 🔥 Solana USDC 到账 → 铸造等额 MUSD（包含跨链桥到账场景）
+        if (chain === 'solana' && symbol === 'USDC') {
+          try {
+            // 防重: 以 txHash 为 key，7 天内不重复铸造
+            const dedupKey = depositRecord.txHash
+              ? `musd:mint:dedup:${depositRecord.txHash}`
+              : `musd:mint:dedup:${walletAddress}:${diff.toString()}`;
+            // 同时检查 auto-bridge cron 是否在 5 分钟内已经铸造过（防止双重铸造）
+            const mintRecentKey = `musd:mint:recent:${walletAddress}`;
+            const [alreadyMinted, recentlyMintedByBridge] = await Promise.all([
+              env.KV?.get(dedupKey),
+              env.KV?.get(mintRecentKey),
+            ]);
+            if (alreadyMinted || recentlyMintedByBridge) {
+              console.log(`[DepositMonitor] ⏭️ MUSD already minted for this deposit, skipping: ${recentlyMintedByBridge ? 'auto-bridge earlier' : dedupKey}`);
+            } else if (privyUserId && privyUserId !== 'unknown') {
+              // 写防重 key（先写防重，再铸造，避免 Worker 超时导致重复入队）
+              await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
+              console.log(`[DepositMonitor] 🪙 Minting ${depositRecord.amount} MUSD for userId=${privyUserId}...`);
+              const { mintMusdDirect } = await import('../services/musd');
+              mintMusdDirect(env, diff, privyUserId)
+                .then((sig: string) => {
+                  console.log(`[DepositMonitor] ✅ MUSD minted: userId=${privyUserId} amount=${diff.toString()} sig=${sig}`);
+                })
+                .catch((err: any) => {
+                  console.error(`[DepositMonitor] ❌ MUSD mint FAILED: userId=${privyUserId} amount=${diff.toString()} error=${err.message}`);
+                  // 铸造失败则删除防重 key，允许下次重试
+                  env.KV?.delete(dedupKey).catch(() => {});
+                });
+            } else {
+              console.warn(`[DepositMonitor] ⚠️ MUSD mint skipped: unknown userId for ${walletAddress.slice(0, 12)}`);
+            }
+          } catch (mintErr: any) {
+            console.error(`[DepositMonitor] ❌ MUSD mint error:`, mintErr.message);
+          }
+        }
+
         // 🔥 Solana 非 USDC 自动 swap 成 USDC（调用 swap-withdrawal 路由）
         if (chain === 'solana' && symbol !== 'USDC' && LiFiSwapService.needsSwap(symbol)) {
           try {
