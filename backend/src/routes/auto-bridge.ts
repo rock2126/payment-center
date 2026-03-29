@@ -1123,6 +1123,8 @@ async function executeBridge(
   
   const txData = await quoteResponse.json() as any;
   let orderId = txData.orderId || '';
+  // Solana USDC destination amount (6 decimals) — used for MUSD minting
+  let dstAmount: string = txData.estimation?.dstChainTokenOut?.recommendedAmount || '';
   const allowanceTarget = txData.tx?.allowanceTarget || txData.tx?.to;
   const allowanceValue = txData.tx?.allowanceValue || amount;
   
@@ -1177,9 +1179,10 @@ async function executeBridge(
         const refreshedTxData = await refreshQuoteResponse.json() as any;
         // 更新 txData 为最新报价
         Object.assign(txData, refreshedTxData);
-        // 同步更新 orderId 为最新报价的 orderId
+        // 同步更新 orderId 和 dstAmount 为最新报价的值
         orderId = refreshedTxData.orderId || orderId;
-        console.log(`[AutoBridge] ✅ Quote refreshed, new orderId: ${refreshedTxData.orderId}`);
+        dstAmount = refreshedTxData.estimation?.dstChainTokenOut?.recommendedAmount || dstAmount;
+        console.log(`[AutoBridge] ✅ Quote refreshed, new orderId: ${refreshedTxData.orderId}, dstAmount: ${dstAmount}`);
       } else {
         console.log(`[AutoBridge] ⚠️ Failed to refresh quote, using original quote`);
       }
@@ -1271,7 +1274,7 @@ async function executeBridge(
   
   console.log(`[AutoBridge] ✅ Bridge tx sent: ${bridgeTxResult.hash}`);
   
-  return { success: true, txHash: bridgeTxResult.hash, orderId };
+  return { success: true, txHash: bridgeTxResult.hash, orderId, dstAmount };
 }
 
 /**
@@ -1968,6 +1971,7 @@ export async function processPendingBridges(env: Env): Promise<{
                     tradeAccountId,
                     orderId: result.orderId,
                     txHash: result.txHash,
+                    dstAmount: result.dstAmount || '',
                     status: 'bridging',
                     createdAt: new Date().toISOString(),
                     updatedAt: new Date().toISOString(),
@@ -2140,6 +2144,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               order.status = 'bridging-to-solana';
               order.bscToSolanaOrderId = bscToSolResult.orderId;
               order.bscToSolanaTxHash = bscToSolResult.txHash;
+              order.bscToSolanaDstAmount = bscToSolResult.dstAmount || '';
               order.updatedAt = new Date().toISOString();
               await env.KV?.put(key.name, JSON.stringify(order));
               
@@ -2212,7 +2217,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
                 tokenId: 'SOL_USDC',
                 fromAddress: 'TRON→BSC→SOL',
                 toAddress: order.toAddress,
-                amount: order.rawAmount || order.amount,
+                amount: order.bscToSolanaDstAmount || order.rawAmount || order.amount,
                 txHash: null,
                 status: 'completed',
                 confirmations: 1,
@@ -2225,7 +2230,8 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               // 📝 Ledger: 完成入金
               if (order.userId && order.userId !== 'unknown') {
                 const ledger = await import('../services/ledger');
-                const tronBridgeAmount = order.rawAmount || order.amount;
+                // 使用 BSC→Solana 第二步得到的 Solana USDC 数量（6位小数）铸造 MUSD
+                const tronBridgeAmount = order.bscToSolanaDstAmount || order.rawAmount || order.amount;
                 await ledger.completeDeposit({
                   userId: order.userId,
                   depositId,
@@ -2304,7 +2310,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               tokenId: 'SOL_USDC',
               fromAddress: order.fromChain || 'bridge',
               toAddress: order.toAddress,
-              amount: order.rawAmount || order.amount,
+              amount: order.dstAmount || order.rawAmount || order.amount,
               txHash: order.stage2TxHash || order.txHash || null,
               status: 'completed',
               confirmations: 1,
@@ -2317,7 +2323,8 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
             // 📝 Ledger: 完成入金
             if (order.userId && order.userId !== 'unknown') {
               const ledger = await import('../services/ledger');
-              const autoBridgeAmount = order.rawAmount || order.amount;
+              // 使用目标链 Solana USDC 数量（6位小数）铸造 MUSD，而非源链 18位小数的 amount
+              const autoBridgeAmount = order.dstAmount || order.rawAmount || order.amount;
               await ledger.completeDeposit({
                 userId: order.userId,
                 depositId,
