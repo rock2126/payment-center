@@ -14,7 +14,12 @@ import type { Env } from '../index';
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
 
+/** Faucet gas 余额告警 webhook */
 const LARK_WEBHOOK_URL =
+  'https://open.larksuite.com/open-apis/bot/v2/hook/5bb8d4c7-a0f3-4d9c-8c1e-caab1783febc';
+
+/** LB/LD 池余额告警 webhook */
+const LBLD_LARK_WEBHOOK_URL =
   'https://open.larksuite.com/open-apis/bot/v2/hook/4011495a-600b-49bd-aec2-b6fe377990e3';
 
 /** 要监控的钱包地址 */
@@ -66,8 +71,7 @@ async function getSolBalance(address: string, env: Env): Promise<string> {
 
 // ── Lark 通知 ─────────────────────────────────────────────────────────────────
 
-async function sendLarkMessage(text: string): Promise<void> {
-  const webhookUrl = LARK_WEBHOOK_URL;
+async function sendLarkMessage(text: string, webhookUrl: string = LARK_WEBHOOK_URL): Promise<void> {
   try {
     const res = await fetch(webhookUrl, {
       method: 'POST',
@@ -299,13 +303,13 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
   console.log(`[LbLdMonitor] ${message}`);
 
   if (hasAlert) {
-    await sendLarkMessage(message);
+    await sendLarkMessage(message, LBLD_LARK_WEBHOOK_URL);
   } else {
     const summaryKey = 'lbld-monitor:summary';
     const lastSent = env.KV ? await env.KV.get(summaryKey) : null;
     if (!lastSent) {
       if (env.KV) await env.KV.put(summaryKey, '1', { expirationTtl: LBLD_SUMMARY_TTL });
-      await sendLarkMessage(message);
+      await sendLarkMessage(message, LBLD_LARK_WEBHOOK_URL);
     }
   }
 }
