@@ -86,6 +86,9 @@ ANKR_API_KEY = "99b28af9f6566185de240eaf7f60d5de93756d8e80efc98729a58afccf1b25c4
 # Wallet balance monitor dedup: 'true'=出现重复告警6小时内不重发, 'false'=每次都发
 WALLET_MONITOR_DEDUP = "false"
 
+# LB/LD 协议金库地址（Solana）
+LB_LD_WALLET_ADDRESS = "5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS"
+
 # TRON Transaction Sponsorship Configuration
 # Secrets configured via: wrangler secret put TRON_SPONSOR_PRIVATE_KEY
 # Secrets configured via: wrangler secret put TRON_FAUCET_PRIVATE_KEY
