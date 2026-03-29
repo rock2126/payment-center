@@ -329,15 +329,21 @@ public class TradeSolanaSyncCron {
             }
 
             final String finalToAddress = toAddress;
+            // 退款时若 fromAddress 为空，补填协议金库地址（LD池 → 用户钱包）
+            String fromAddress = entity.getFromAddress();
+            if (changeType == 4 && (fromAddress == null || fromAddress.isEmpty())) {
+                fromAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+            }
+            final String finalFromAddress = fromAddress;
             PrivyTransactionEntity txEntity = (existing != null) ? existing
                 : privyTransactionService.createTransferTransaction(
                     entity.getId(), entity.getTradeAccountId(),
-                    entity.getFromAddress(), finalToAddress,
+                    finalFromAddress, finalToAddress,
                     entity.getAmount(), changeType, entity.getCorrelation(), null);
 
             PrivyTransferRequest request = new PrivyTransferRequest();
             request.setTradeAccountId(entity.getTradeAccountId());
-            request.setFromAddress(entity.getFromAddress());
+            request.setFromAddress(finalFromAddress);
             request.setToAddress(finalToAddress);
             request.setAmount(entity.getAmount());
             request.setChangeType(changeType);
