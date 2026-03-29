@@ -15,7 +15,7 @@ import type { Env } from '../index';
 // ── 配置 ────────────────────────────────────────────────────────────────────
 
 const LARK_WEBHOOK_URL =
-  'https://open.larksuite.com/open-apis/bot/v2/hook/5bb8d4c7-a0f3-4d9c-8c1e-caab1783febc';
+  'https://open.larksuite.com/open-apis/bot/v2/hook/4011495a-600b-49bd-aec2-b6fe377990e3';
 
 /** 要监控的钱包地址 */
 const MONITOR_ADDRESSES = {
@@ -207,4 +207,114 @@ export async function resetWalletMonitorDedup(env: Env): Promise<{ cleared: stri
   await env.KV.delete('wallet-monitor:summary');
   cleared.push('wallet-monitor:summary');
   return { cleared };
+}
+
+// ── LB/LD 池 MUSD & USDC 余额监控 ────────────────────────────────────────────
+
+const MUSD_MINT_ADDRESS = 'MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR';
+const USDC_MINT_ADDRESS = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const TOKEN_DECIMALS = 6;
+
+/** 告警阈值 */
+const LBLD_THRESHOLDS = {
+  usdc: 1000,   // 1,000 USDC
+  musd: 1000,   // 1,000 MUSD
+};
+
+/** 巡检摘要发送间隔：4 小时 */
+const LBLD_SUMMARY_TTL = 4 * 3600;
+
+async function getSplTokenBalance(
+  rpcUrl: string,
+  walletAddress: string,
+  mintAddress: string,
+): Promise<number> {
+  const res = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'getTokenAccountsByOwner',
+      params: [
+        walletAddress,
+        { mint: mintAddress },
+        { encoding: 'jsonParsed' },
+      ],
+    }),
+  });
+  const data = await res.json() as any;
+  if (data.error) throw new Error(data.error.message || 'RPC error');
+  if (data.result?.value?.length > 0) {
+    const raw = data.result.value[0].account.data.parsed.info.tokenAmount.amount as string;
+    return Number(raw) / Math.pow(10, TOKEN_DECIMALS);
+  }
+  return 0;
+}
+
+export async function checkLbLdPoolBalances(env: Env): Promise<void> {
+  const lbLdAddress = env.LB_LD_WALLET_ADDRESS;
+  if (!lbLdAddress) {
+    console.warn('[LbLdMonitor] LB_LD_WALLET_ADDRESS not configured, skipping');
+    return;
+  }
+
+  const rpcUrl =
+    env.SOLANA_RPC_URL ??
+    (env.ANKR_API_KEY ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}` : 'https://api.mainnet-beta.solana.com');
+
+  const [usdcResult, musdResult] = await Promise.allSettled([
+    getSplTokenBalance(rpcUrl, lbLdAddress, USDC_MINT_ADDRESS),
+    getSplTokenBalance(rpcUrl, lbLdAddress, MUSD_MINT_ADDRESS),
+  ]);
+
+  const usdcBalance = usdcResult.status === 'fulfilled' ? usdcResult.value : null;
+  const musdBalance = musdResult.status === 'fulfilled' ? musdResult.value : null;
+  const usdcError   = usdcResult.status === 'rejected'  ? String((usdcResult as PromiseRejectedResult).reason) : undefined;
+  const musdError   = musdResult.status === 'rejected'  ? String((musdResult as PromiseRejectedResult).reason) : undefined;
+
+  const usdcBelow = usdcBalance !== null && usdcBalance < LBLD_THRESHOLDS.usdc;
+  const musdBelow = musdBalance !== null && musdBalance < LBLD_THRESHOLDS.musd;
+  const hasAlert  = usdcBelow || musdBelow || !!usdcError || !!musdError;
+
+  const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const addrShort = `${lbLdAddress.slice(0, 8)}...${lbLdAddress.slice(-6)}`;
+
+  const usdcLine = usdcError
+    ? `❌ USDC: 查询失败 — ${usdcError}`
+    : usdcBelow
+      ? `🚨 USDC: ${usdcBalance!.toFixed(2)}  ⚠️ 低于 ${LBLD_THRESHOLDS.usdc} USDC`
+      : `✅ USDC: ${usdcBalance!.toFixed(2)} USDC`;
+
+  const musdLine = musdError
+    ? `❌ MUSD: 查询失败 — ${musdError}`
+    : musdBelow
+      ? `🚨 MUSD: ${musdBalance!.toFixed(2)}  ⚠️ 低于 ${LBLD_THRESHOLDS.musd} MUSD`
+      : `✅ MUSD: ${musdBalance!.toFixed(2)} MUSD`;
+
+  const header = hasAlert ? '🚨【LB/LD 池余额告警】' : '💰【LB/LD 池余额巡检】';
+  const footer = hasAlert ? '\n————————————————\n⚠️ LB/LD 协议金库余额不足，请及时处理！\n————————————————' : '';
+  const message = [header, timestamp, `地址: ${addrShort}`, '', usdcLine, musdLine, footer].join('\n');
+
+  console.log(`[LbLdMonitor] ${message}`);
+
+  if (hasAlert) {
+    await sendLarkMessage(message);
+  } else {
+    const summaryKey = 'lbld-monitor:summary';
+    const lastSent = env.KV ? await env.KV.get(summaryKey) : null;
+    if (!lastSent) {
+      if (env.KV) await env.KV.put(summaryKey, '1', { expirationTtl: LBLD_SUMMARY_TTL });
+      await sendLarkMessage(message);
+    }
+  }
+}
+
+/**
+ * 清除 LB/LD 监控去重 KV key，下次 cron 立即重发 Lark 通知。
+ */
+export async function resetLbLdMonitorDedup(env: Env): Promise<{ cleared: string[] }> {
+  if (!env.KV) return { cleared: [] };
+  await env.KV.delete('lbld-monitor:summary');
+  return { cleared: ['lbld-monitor:summary'] };
 }

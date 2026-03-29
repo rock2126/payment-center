@@ -207,12 +207,21 @@ public class TradeSolanaSyncCron {
 
     /**
      * 判断该记录是否需要 Privy 资金变更
-     * 条件：fromAddress 非空（说明是实际资金转移，而非纯记录）
+     *
+     * - WITHDRAW（出金）：fromAddress 非空且 amount 非零
+     * - ACCOUNT_TRANSFER（消费/退款）：amount 非零即必须执行（fromAddress 可为空，backend 按 tradeAccountId 查钱包）
+     * - 其他类型（成交记录、修改保证金等）：无需资金转移
      */
     private boolean needsFundTransfer(TradeSolanaSyncEntity entity) {
-        return entity.getFromAddress() != null && !entity.getFromAddress().isEmpty()
-            && entity.getAmount() != null
-            && entity.getAmount().compareTo(java.math.BigDecimal.ZERO) != 0;
+        if (entity.getAmount() == null
+                || entity.getAmount().compareTo(java.math.BigDecimal.ZERO) == 0) {
+            return false;
+        }
+        if (TradeSyncType.WITHDRAW.equals(entity.getType())) {
+            return entity.getFromAddress() != null && !entity.getFromAddress().isEmpty();
+        }
+        // 消费/退款：无论 fromAddress 是否为空，资金转移都是必须的
+        return TradeSyncType.ACCOUNT_TRANSFER.equals(entity.getType());
     }
 
     /**
@@ -238,11 +247,21 @@ public class TradeSolanaSyncCron {
             // 提现：fromAddress → toAddress
             return executeWithdraw(entity, existing);
         } else {
-            // 消费/退款：根据 fromAddress 是否为协议金库地址判断方向
+            // 消费/退款：根据 fromAddress/toAddress 判断方向（fromAddress 可能为空）
             String protocolVault = cfWorkersApiConfig.getProtocolVaultAddress();
             int changeType;
             if (protocolVault != null && protocolVault.equals(entity.getFromAddress())) {
                 changeType = 4; // 退款：协议金库 → 用户钱包
+            } else if (entity.getFromAddress() == null || entity.getFromAddress().isEmpty()) {
+                // fromAddress 为空：根据 toAddress 反向推断方向
+                if (protocolVault != null && protocolVault.equals(entity.getToAddress())) {
+                    changeType = 3; // 消费：用户钱包 → 协议金库
+                } else if (entity.getToAddress() != null && !entity.getToAddress().isEmpty()) {
+                    changeType = 4; // 退款：协议金库 → 用户钱包
+                } else {
+                    log.error("无法确定转账方向：fromAddress 与 toAddress 均为空, syncId={}", entity.getId());
+                    return false;
+                }
             } else {
                 changeType = 3; // 消费：用户钱包 → 协议金库
             }

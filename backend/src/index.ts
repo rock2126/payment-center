@@ -32,7 +32,7 @@ import depositMonitorRoutes, { scanAllWalletDeposits } from './routes/deposit-mo
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
-import { checkFaucetWalletBalances } from './cron/wallet-balance-monitor';
+import { checkFaucetWalletBalances, checkLbLdPoolBalances } from './cron/wallet-balance-monitor';
 import swapWithdrawalRoutes, { processSwapOrders, processDepositAutoSwaps } from './routes/swap-withdrawal';
 import fundFlowRoutes from './routes/fund-flow';
 import verifyRoutes from './routes/verify-routes';
@@ -388,6 +388,15 @@ export default {
 					console.log("✅ Faucet wallet balance check completed");
 				} catch (error) {
 					console.error("❌ Faucet wallet balance check failed:", error);
+				}
+
+				// 🏦 LB/LD 协议金库 MUSD & USDC 余额监控
+				console.log("🏦 Checking LB/LD pool balances...");
+				try {
+					await checkLbLdPoolBalances(env);
+					console.log("✅ LB/LD pool balance check completed");
+				} catch (error) {
+					console.error("❌ LB/LD pool balance check failed:", error);
 				}
 				break;
 
