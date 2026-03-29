@@ -849,20 +849,31 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
 
         // ── MUSD 铸造：充值完成后直接通过 SPL Token mintTo 铸出等额 MUSD 至平台 ATA ──
         // deposit.rawAmount 是 microunits（如 1000000 = 1 USDC），传 BigInt 绕过 parseAmountToBigInt 的乘法
-        mintMusdDirect(env, BigInt(deposit.rawAmount), tradeAccountId).then(
-          (mintSig) => {
-            console.log(
-              `[MUSD Mint] deposit=${depositId} tradeAccountId=${tradeAccountId}`,
-              `amount=${deposit.rawAmount} sig=${mintSig}`,
+        // 防重：以 txHash 或 depositId 为 key，7 天内不重复铸造（防止余额检测路径同时触发）
+        const mintDedupKey = deposit.txHash
+          ? `musd:mint:dedup:${deposit.txHash}`
+          : `musd:mint:dedup:deposit:${depositId}`;
+        const alreadyMintedByOtherPath = await env.KV?.get(mintDedupKey);
+        if (alreadyMintedByOtherPath) {
+          console.log(`[MUSD Mint] ⏭️ Already minted for deposit=${depositId}, skipping duplicate`);
+        } else {
+          await env.KV?.put(mintDedupKey, '1', { expirationTtl: 86400 * 7 });
+          mintMusdDirect(env, BigInt(deposit.rawAmount), tradeAccountId).then(
+            (mintSig) => {
+              console.log(
+                `[MUSD Mint] deposit=${depositId} tradeAccountId=${tradeAccountId}`,
+                `amount=${deposit.rawAmount} sig=${mintSig}`,
+              );
+            },
+          ).catch((mintErr: any) => {
+            // 铸造失败不阻断入金流程，删除防重 key 允许下次重试，记录错误
+            console.error(
+              `[MUSD Mint] FAILED for deposit=${depositId} tradeAccountId=${tradeAccountId}:`,
+              mintErr.message,
             );
-          },
-        ).catch((mintErr: any) => {
-          // 铸造失败不阻断入金流程，记录错误，人工补偿
-          console.error(
-            `[MUSD Mint] FAILED for deposit=${depositId} tradeAccountId=${tradeAccountId}:`,
-            mintErr.message,
-          );
-        });
+            env.KV?.delete(mintDedupKey).catch(() => {});
+          });
+        }
       } catch (ledgerErr: any) {
         console.error(`[DepositMonitor] Ledger completeDeposit failed for ${depositId}:`, ledgerErr.message);
       }
