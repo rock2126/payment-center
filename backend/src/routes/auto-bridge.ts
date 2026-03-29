@@ -1122,7 +1122,7 @@ async function executeBridge(
   }
   
   const txData = await quoteResponse.json() as any;
-  const orderId = txData.orderId || '';
+  let orderId = txData.orderId || '';
   const allowanceTarget = txData.tx?.allowanceTarget || txData.tx?.to;
   const allowanceValue = txData.tx?.allowanceValue || amount;
   
@@ -1177,6 +1177,8 @@ async function executeBridge(
         const refreshedTxData = await refreshQuoteResponse.json() as any;
         // 更新 txData 为最新报价
         Object.assign(txData, refreshedTxData);
+        // 同步更新 orderId 为最新报价的 orderId
+        orderId = refreshedTxData.orderId || orderId;
         console.log(`[AutoBridge] ✅ Quote refreshed, new orderId: ${refreshedTxData.orderId}`);
       } else {
         console.log(`[AutoBridge] ⚠️ Failed to refresh quote, using original quote`);
@@ -1955,6 +1957,9 @@ export async function processPendingBridges(env: Env): Promise<{
                     walletAddress: evmAddress,
                     walletId: evmWalletId,
                     solanaAddress,
+                    toAddress: solanaAddress,
+                    fromChain: chain,
+                    tradeAccountId,
                     orderId: result.orderId,
                     txHash: result.txHash,
                     status: 'bridging',
