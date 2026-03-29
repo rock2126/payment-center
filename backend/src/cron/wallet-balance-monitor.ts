@@ -282,7 +282,6 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
   const hasAlert  = usdcBelow || musdBelow || !!usdcError || !!musdError;
 
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-  const addrShort = `${lbLdAddress.slice(0, 8)}...${lbLdAddress.slice(-6)}`;
 
   const usdcLine = usdcError
     ? `❌ USDC: 查询失败 — ${usdcError}`
@@ -298,7 +297,7 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
 
   const header = hasAlert ? '🚨【LB/LD 池余额告警】' : '💰【LB/LD 池余额巡检】';
   const footer = hasAlert ? '\n————————————————\n⚠️ LB/LD 协议金库余额不足，请及时处理！\n————————————————' : '';
-  const message = [header, timestamp, `地址: ${addrShort}`, '', usdcLine, musdLine, footer].join('\n');
+  const message = [header, timestamp, `地址: ${lbLdAddress}`, '', usdcLine, musdLine, footer].join('\n');
 
   console.log(`[LbLdMonitor] ${message}`);
 
