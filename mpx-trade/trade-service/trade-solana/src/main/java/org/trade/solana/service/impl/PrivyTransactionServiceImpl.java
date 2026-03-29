@@ -277,12 +277,14 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
                 }
             } else if (entity.getType() == PrivyTransactionType.TRANSFER_CONSUME 
                     || entity.getType() == PrivyTransactionType.TRANSFER_REFUND) {
-                // 重试转账
+                // 重试转账（amount 在表里可能存为负数，取绝对值传给 backend）
+                java.math.BigDecimal transferAmount = entity.getAmount() != null
+                    ? entity.getAmount().abs() : java.math.BigDecimal.ZERO;
                 PrivyTransferRequest request = new PrivyTransferRequest();
                 request.setTradeAccountId(entity.getTradeAccountId());
                 request.setFromAddress(entity.getFromAddress());
                 request.setToAddress(entity.getToAddress());
-                request.setAmount(entity.getAmount());
+                request.setAmount(transferAmount);
                 request.setChangeType(entity.getChangeType());
                 request.setRequestId(entity.getRequestId());
 
