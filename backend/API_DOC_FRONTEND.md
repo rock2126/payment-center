@@ -632,7 +632,40 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 分页查询入金订单（管理后台）。
 
-**查询参数**：`pageNum`、`pageSize`、`status`、`tradeAccountId`、`startTime`、`endTime`
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| account | string | 用户 ID（精确） |
+| orderNo | string | 入金订单 ID（depositId，精确） |
+| status | string | 内部状态过滤：`pending` / `confirming` / `completed` / `failed` |
+| tradeAccountId | string | 交易账户 ID（精确） |
+| startTime | number | 起始时间（毫秒时间戳） |
+| endTime | number | 结束时间（毫秒时间戳） |
+| current | number | 当前页（默认 1） |
+| pageSize | number | 每页条数（默认 20，最大 200） |
+
+**返回字段**（每条 `records` 项）：
+
+| 字段 | 说明 |
+|------|------|
+| `orderNo` | 入金订单 ID（depositId） |
+| `channelOrderNo` | 通道订单 ID（transactionId） |
+| `channelRevealName` | 链名（chainId） |
+| `status` | 映射后状态：`SUCCESS` / `FAIL` / `WAIT` |
+| `channelType` | 通道类型（固定为 `direct`） |
+| `orderAmount` | 入金金额（USDC 最小单位字符串） |
+| `tokenId` | 币种 ID |
+| `chainId` | 链网络 |
+| `tradeAccountId` | 交易账户 ID |
+| `userId` | 用户 ID |
+| `fromAddress` | 发起地址 |
+| `toAddress` | 收款地址 |
+| `txHash` | 链上 txHash |
+| `createTime` | 创建时间（ms） |
+| `completedTime` | 完成时间（ms） |
+
+> **状态映射**：查询参数 `status` 传内部值（`pending`/`confirming`/`completed`/`failed`），响应中的 `status` 是映射后的展示值（`completed→SUCCESS`，`failed→FAIL`，其余→`WAIT`）。
 
 **测试结果** ✅ HTTP 200（真实数据，总计 140 条记录）：
 ```json
@@ -642,14 +675,16 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
     "records": [
       {
         "orderNo": "DEP-1767062988-BWeLyCoK",
+        "channelOrderNo": "",
         "channelRevealName": "SOL",
         "status": "SUCCESS",
         "channelType": "direct",
         "orderAmount": "9793579",
         "tokenId": "SOL_USDC",
         "chainId": "SOL",
+        "tradeAccountId": "114316641",
         "userId": "114316641",
-        "fromAddress": "BSC→SOL",
+        "fromAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
         "toAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
         "txHash": "4fbV68hgZei...",
         "createTime": 1767065966000,
@@ -658,8 +693,8 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
     ],
     "total": 140,
     "current": 1,
-    "pageSize": 10,
-    "pages": 14
+    "pageSize": 20,
+    "pages": 7
   }
 }
 ```
@@ -668,13 +703,69 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 ### GET /api/trade-payment/paymentApi/deposit/getDepositOrderByOrderNo
 
-按订单号查询入金订单详情。查询参数：`orderNo`。
+按订单号查询入金订单详情。
+
+**查询参数**：`orderNo`（必填，depositId）
+
+**示例响应** ✅ HTTP 200：
+```json
+{
+  "success": true,
+  "data": {
+    "orderNo": "DEP-1767062988-BWeLyCoK",
+    "channelOrderNo": "",
+    "channelRevealName": "SOL",
+    "status": "SUCCESS",
+    "channelType": "direct",
+    "orderAmount": "9793579",
+    "tokenId": "SOL_USDC",
+    "chainId": "SOL",
+    "tradeAccountId": "114316641",
+    "userId": "114316641",
+    "fromAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
+    "toAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
+    "txHash": "4fbV68hgZei...",
+    "confirmations": 1,
+    "createTime": 1767065966000,
+    "completedTime": 1767065980000
+  }
+}
+```
+
+`orderNo` 不存在时返回 404：`{ "error": "Deposit order not found" }`
 
 ---
 
 ### GET /api/trade-payment/paymentApi/withdrawl/withdrawalOrderApprovalList
 
-获取待审批出金订单列表。查询参数：`pageNum`、`pageSize`。
+获取待审批出金订单列表（≥ 10,000 USDC 大额出金由此进入双签流程）。
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| status | string | 审批状态：`WAIT`（待审批，默认）/ `SUCCESS`（已通过，内部映射 APPROVE）/ `REJECT`（已拒绝） |
+| current | number | 当前页（默认 1） |
+| pageSize | number | 每页条数（默认 20，最大 200） |
+
+**返回字段**（每条 `records` 项）：
+
+| 字段 | 说明 |
+|------|------|
+| `approvalId` | 审批记录 ID |
+| `orderNo` | 出金订单 ID（withdrawId） |
+| `userId` | 用户 ID |
+| `amount` | 出金金额（USDC 最小单位） |
+| `tokenId` | 币种 ID（如 `SOL_USDC`） |
+| `chainId` | 链网络 |
+| `toAddress` | 用户出金目标地址 |
+| `status` | `WAIT` / `SUCCESS` / `REJECT` |
+| `approver` | 第一签审批人 |
+| `approverTime` | 第一签时间（ms） |
+| `approver2` | 第二签审批人 |
+| `approver2Time` | 第二签时间（ms） |
+| `reason` | 拒绝原因 |
+| `createTime` | 审批单创建时间（ms） |
 
 **测试结果** ✅ HTTP 200（2026-03-30，共 5 条待审批，均为 WAIT 状态）：
 ```json
@@ -683,17 +774,26 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "data": {
     "records": [
       {
-        "orderNo": "WD-xxxxxx",
+        "approvalId": "approval_1767062988_abc123",
+        "orderNo": "wd_1767062988_def456",
         "userId": "183565528",
         "amount": "100000",
         "tokenId": "SOL_USDC",
+        "chainId": "SOL",
+        "toAddress": "3NZAY8LGopr6PfWbkwk8biQztjfrhyN765d8Sa6gFvxs",
+        "tradeAccountId": "",
         "status": "WAIT",
+        "approver": "",
+        "approverTime": null,
+        "approver2": "",
+        "approver2Time": null,
+        "reason": "",
         "createTime": 1767065966000
       }
     ],
     "total": 5,
     "current": 1,
-    "pageSize": 10,
+    "pageSize": 20,
     "pages": 1
   }
 }
@@ -703,9 +803,42 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 ### GET /api/trade-payment/paymentApi/withdrawl/withdrawalOrderPageList
 
-分页查询出金订单列表。查询参数：`pageNum`、`pageSize`、`status`、`tradeAccountId`。
+分页查询全部出金订单列表（含普通提现）。
 
-**测试结果** ✅ HTTP 200（真实出金记录）：
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| account | string | 用户 ID（精确） |
+| orderNo | string | 出金订单 ID（withdrawId，精确） |
+| status | string | 状态过滤：`WAIT` / `RECEIPT` / `SUCCESS` / `FAIL`（映射内部 `pending`/`processing`/`completed`/`failed`） |
+| tradeAccountId | string | 交易账户 ID（精确） |
+| startTime | number | 起始时间（毫秒时间戳） |
+| endTime | number | 结束时间（毫秒时间戳） |
+| current | number | 当前页（默认 1） |
+| pageSize | number | 每页条数（默认 20，最大 200） |
+
+**返回字段**（每条 `records` 项）：
+
+| 字段 | 说明 |
+|------|------|
+| `orderNo` | 出金订单 ID（withdrawId） |
+| `account` | 用户 ID |
+| `address` | 出金目标地址 |
+| `amount` | 出金金额（USDC 最小单位字符串） |
+| `fee` | 手续费（USDC 最小单位字符串） |
+| `tokenId` | 币种 ID |
+| `chainId` | 链网络 |
+| `tradeAccountId` | 交易账户 ID |
+| `status` | `WAIT` / `RECEIPT` / `SUCCESS` / `FAIL` |
+| `txHash` | 链上 TxHash |
+| `riskStatus` | 风控状态（如有） |
+| `approvedBy` | 审批人（大额出金审批通过后填入） |
+| `rejectionReason` | 拒绝原因 |
+| `createTime` | 创建时间（ms） |
+| `completedTime` | 完成时间（ms） |
+
+**测试结果** ✅ HTTP 200（2026-03-30，total=27）：
 ```json
 {
   "success": true,
@@ -719,15 +852,25 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
         "fee": "0",
         "tokenId": "SOL_USDC",
         "chainId": "SOL",
+        "tradeAccountId": "",
         "status": "WAIT",
-        "txHash": ""
+        "txHash": "",
+        "riskStatus": "",
+        "approvedBy": "",
+        "rejectionReason": "",
+        "createTime": 1767065966000,
+        "completedTime": null
       }
-    ]
+    ],
+    "total": 27,
+    "current": 1,
+    "pageSize": 20,
+    "pages": 2
   }
 }
 ```
 
-**出金状态枚举**：`WAIT` | `PROCESSING` | `SUCCESS` | `FAILED` | `CANCELLED`
+**出金状态枚举**：`WAIT`（待处理）| `RECEIPT`（处理中）| `SUCCESS`（出金成功）| `FAIL`（出金失败）
 
 ---
 
@@ -739,24 +882,53 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 **请求体**：
 ```json
-{ "orderNo": "d142ce86-...", "action": "approve", "remark": "审批通过" }
+{
+  "orderNo": "approval_1767062988_abc123",
+  "action": "approve",
+  "reason": "金额合规，审批通过",
+  "approver": "admin1"
+}
 ```
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `orderNo` | string | 出金订单号 |
-| `action` | string | `approve`（通过）/ `reject`（拒绝）|
-| `remark` | string | 备注说明 |
-
-**响应**（双签完成后）：
-```json
-{ "success": true, "status": "APPROVE", "message": "审批完成，出金将继续执行" }
-```
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `orderNo` | string | ✅ | 审批单 ID（`approval_xxx`）或出金订单 ID（`withdrawId`） |
+| `action` | string | ✅ | `approve`（通过）/ `reject`（拒绝）|
+| `reason` | string | - | 审批原因/拒绝理由 |
+| `approver` | string | - | 审批人标识（默认 `admin`） |
 
 **响应**（第一签，等待第二签）：
 ```json
-{ "success": true, "status": "WAIT", "message": "已记录审批，等待第二位管理员" }
+{
+  "success": true,
+  "data": {
+    "approvalId": "approval_1767062988_abc123",
+    "status": "WAIT",
+    "canExecute": false,
+    "message": "First approval recorded"
+  }
+}
 ```
+
+**响应**（双签完成，出金放行）：
+```json
+{
+  "success": true,
+  "data": {
+    "approvalId": "approval_1767062988_abc123",
+    "status": "APPROVE",
+    "canExecute": true,
+    "message": "Both approvals confirmed, withdrawal unblocked"
+  }
+}
+```
+
+**错误响应**：
+
+| HTTP | 说明 |
+|------|------|
+| 400 | `orderNo` 或 `action` 缺失 / `action` 不是 `approve`/`reject` / 审批单不存在 |
+| 500 | MUSD burn 失败（SOL 链出金放行时触发） |
 
 ---
 
@@ -1292,9 +1464,11 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `tradeAccountId` | 交易账户 ID（通过关联 deposits 查询得出） |
 | `chain` | 链网络 |
 | `token` | 币种 |
+| `address` | 用户钱包地址 |
 | `kind` | `bridge` / `swap` |
 | `pendingAmount` | 待处理总金额 |
 | `pendingCount` | 待处理笔数 |
+| `lastDepositTxHash` | 最近一笔入金 txHash |
 | `lastUpdated` | 最后更新时间（ms） |
 
 ---
@@ -1346,36 +1520,43 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 {
   "success": true,
   "data": {
+    "period": {
+      "startTime": 1743264000000,
+      "endTime": 1743350400000,
+      "granularity": "hour"
+    },
     "summary": {
       "deposit": {
         "total": "1234560000",
         "prevTotal": "980000000",
-        "changePercent": "+26.0%",
+        "changePercent": 26.0,
         "count": 382,
         "prevCount": 301
       },
       "withdrawal": {
         "total": "876540000",
         "prevTotal": "920000000",
-        "changePercent": "-4.7%",
+        "changePercent": -4.7,
         "count": 215,
         "prevCount": 228
       }
     },
     "timeSeries": [
-      { "time": "2026-03-01 00:00", "depositAmount": "45000000", "withdrawalAmount": "32000000" }
+      { "time": "2026-03-30 00:00", "depositAmount": "45000000", "withdrawalAmount": "32000000" }
     ],
     "tokenBreakdown": {
       "deposit":    [{ "tokenId": "SOL_USDC", "amount": "980000000" }],
       "withdrawal": [{ "tokenId": "SOL_USDC", "amount": "720000000" }]
     },
     "channelBreakdown": {
-      "deposit":    [{ "channel": "direct", "amount": "600000000" }, { "channel": "bridge_eth", "amount": "380000000" }],
-      "withdrawal": [{ "channel": "swap", "amount": "450000000" }]
+      "deposit":    [{ "tokenId": "direct", "amount": "600000000" }, { "tokenId": "bridge_eth", "amount": "380000000" }],
+      "withdrawal": [{ "tokenId": "direct", "amount": "450000000" }]
     }
   }
 }
 ```
+
+> 注意：`channelBreakdown` 各项的键名为 `tokenId`（与 `tokenBreakdown` 共用同一序列化函数），值为通道标识符（`direct` / `swap` / `bridge_eth` / `bridge_sol` 等）。`changePercent` 为数字（null 表示上期为 0）。
 
 ---
 
@@ -1459,10 +1640,10 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
         "completedAt": 1767065980000
       }
     ],
-    "total": 197,
+    "total": 41717,
     "current": 1,
     "pageSize": 20,
-    "pages": 10
+    "pages": 2086
   }
 }
 ```
