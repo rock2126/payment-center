@@ -181,7 +181,6 @@ public class TradeSolanaSyncCron {
 
             // ── ACCOUNT_TRANSFER：转账 + Memo 合并为一笔交易 ─────────────
             if (TradeSyncType.ACCOUNT_TRANSFER.equals(entity.getType()) && needsFundTransfer(entity)) {
-                // 复用 executeFundTransfer 中的方向判断逻辑，拿到正确的 changeType
                 String protocolVault = cfWorkersApiConfig.getProtocolVaultAddress();
                 String fromAddr = entity.getFromAddress();
                 String toAddr = entity.getToAddress();
@@ -267,59 +266,6 @@ public class TradeSolanaSyncCron {
         }
         // 消费/退款：无论 fromAddress 是否为空，资金转移都是必须的
         return TradeSyncType.ACCOUNT_TRANSFER.equals(entity.getType());
-    }
-
-    /**
-     * 执行 Privy 资金变更（提现/消费/退款）
-     *
-     * 幂等：若该 syncSolanaId 已有 SUBMITTED/SUCCESS 状态的记录则跳过 Privy 调用
-     */
-    private boolean executeFundTransfer(TradeSolanaSyncEntity entity) {
-        Long syncId = entity.getId();
-
-        // 幂等检查：已提交/成功则跳过
-        PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(syncId);
-        if (existing != null
-                && (PrivyTransactionStatus.SUBMITTED.equals(existing.getStatus())
-                    || PrivyTransactionStatus.SUCCESS.equals(existing.getStatus()))) {
-            log.info("资金变更已提交，跳过重复调用: syncId={}, privyTxId={}", syncId, existing.getPrivyTransactionId());
-            return true;
-        }
-
-        TradeSyncType type = entity.getType();
-
-        if (TradeSyncType.WITHDRAW.equals(type)) {
-            // 提现：fromAddress → toAddress
-            return executeWithdraw(entity, existing);
-        } else {
-            // 消费/退款/划转：根据 fromAddress/toAddress 判断方向（fromAddress 可能为空）
-            String protocolVault = cfWorkersApiConfig.getProtocolVaultAddress();
-            String fromAddr = entity.getFromAddress();
-            String toAddr = entity.getToAddress();
-            // 两端都有值 且 都不是协议金库 → 划转（MUSD SPL token 直转）
-            if (fromAddr != null && !fromAddr.isEmpty()
-                    && toAddr != null && !toAddr.isEmpty()
-                    && (protocolVault == null || (!protocolVault.equals(fromAddr) && !protocolVault.equals(toAddr)))) {
-                return executeTransfer(entity, 5, existing);
-            }
-            int changeType;
-            if (protocolVault != null && protocolVault.equals(entity.getFromAddress())) {
-                changeType = 4; // 退款：协议金库 → 用户钱包
-            } else if (entity.getFromAddress() == null || entity.getFromAddress().isEmpty()) {
-                // fromAddress 为空：根据 toAddress 反向推断方向
-                if (protocolVault != null && protocolVault.equals(entity.getToAddress())) {
-                    changeType = 3; // 消费：用户钱包 → 协议金库
-                } else if (entity.getToAddress() != null && !entity.getToAddress().isEmpty()) {
-                    changeType = 4; // 退款：协议金库 → 用户钱包
-                } else {
-                    log.error("无法确定转账方向：fromAddress 与 toAddress 均为空, syncId={}", entity.getId());
-                    return false;
-                }
-            } else {
-                changeType = 3; // 消费：用户钱包 → 协议金库
-            }
-            return executeTransfer(entity, changeType, existing);
-        }
     }
 
     /**
@@ -467,7 +413,7 @@ public class TradeSolanaSyncCron {
         }
     }
 
-    /** 执行提现 Privy 调用（仅资金转移，无 Memo，供 executeFundTransfer 非 WITHDRAW 路径使用） */
+    /** 执行提现 Privy 调用（仅资金转移，无 Memo） */
     private boolean executeWithdraw(TradeSolanaSyncEntity entity, PrivyTransactionEntity existing) {
         try {
             java.math.BigDecimal withdrawAmount = entity.getAmount() != null
