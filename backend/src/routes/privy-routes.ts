@@ -1135,6 +1135,20 @@ async function handlePrivyTransfer(
     )
   );
 
+  // Append Memo instruction (business data) if provided
+  if (memo && memo.trim().length > 0) {
+    const MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
+    const memoBytes = Buffer.from(memo, 'utf-8');
+    instructions.push(
+      new TransactionInstruction({
+        keys: [{ pubkey: walletPubkey, isSigner: true, isWritable: false }],
+        programId: MEMO_PROGRAM_ID,
+        data: memoBytes.length > 566 ? memoBytes.subarray(0, 566) : memoBytes,
+      })
+    );
+    console.log('[LB/LD Transfer] Memo instruction appended, length:', memoBytes.length);
+  }
+
   // Fetch blockhash from Helius. Since we broadcast via Helius ourselves (not Privy),
   // 'confirmed' commitment is fine – Helius always has its own confirmed blockhashes.
   const blockhashResp = await fetch(rpcUrl, {
@@ -1348,6 +1362,20 @@ async function handleUserPrivyTransfer(
       amountInSmallestUnits // amount in smallest units
     )
   );
+
+  // Append Memo instruction (business data) if provided
+  if (memo && memo.trim().length > 0) {
+    const MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
+    const memoBytes = Buffer.from(memo, 'utf-8');
+    instructions.push(
+      new TransactionInstruction({
+        keys: [{ pubkey: walletPubkey, isSigner: true, isWritable: false }],
+        programId: MEMO_PROGRAM_ID,
+        data: memoBytes.length > 566 ? memoBytes.subarray(0, 566) : memoBytes,
+      })
+    );
+    console.log('[User Transfer] Memo instruction appended, length:', memoBytes.length);
+  }
 
   // Fetch blockhash from Helius. Since we broadcast via Helius ourselves (not Privy),
   // 'confirmed' commitment is fine – Helius always has its own confirmed blockhashes.

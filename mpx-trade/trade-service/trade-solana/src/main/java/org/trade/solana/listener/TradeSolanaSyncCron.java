@@ -156,21 +156,70 @@ public class TradeSolanaSyncCron {
     /**
      * 执行上链（含资金变更）
      *
-     * 对于需要实际资金转移的记录（提现/消费/退款），先通过 Privy 执行资金变更，再发 Memo 上链记录
-     * 对于纯记录类型（无 fromAddress），直接发 Memo
+     * WITHDRAW 类型：提现时 backend 已将 Memo 指令合并进同一笔交易，
+     *   直接用提现返回的 signature 回调，不再发独立 Memo 交易。
+     * ACCOUNT_TRANSFER 类型（消费/退款/划转）：转账时 backend 同样将 Memo 指令合并进同一笔交易，
+     *   直接用转账返回的 signature 回调，不再发独立 Memo 交易。
+     * 其他类型（纯记录）：发独立 Memo 上链。
      */
     private boolean syncToSolana(TradeSolanaSyncEntity entity) {
         try {
-            // 1. 如果记录需要资金变更，先执行 Privy 资金操作
-            if (needsFundTransfer(entity)) {
-                boolean fundResult = executeFundTransfer(entity);
-                if (!fundResult) {
-                    log.error("资金变更失败，跳过 Memo 上链: id={}, type={}", entity.getId(), entity.getType());
+            // ── WITHDRAW：提现 + Memo 合并为一笔交易 ─────────────────────
+            if (TradeSyncType.WITHDRAW.equals(entity.getType()) && needsFundTransfer(entity)) {
+                String signature = executeWithdrawWithMemo(entity);
+                if (signature == null) {
+                    log.error("提现失败: id={}", entity.getId());
                     return false;
                 }
+                sentCooldown.put(entity.getId(), System.currentTimeMillis());
+                log.info("提现（含 Memo）上链成功: id={}, tradeAccountId={}, signature={}",
+                    entity.getId(), entity.getTradeAccountId(), signature);
+                tradeCoreCallbackService.callbackMemoSent(
+                    entity.getId(), signature, entity.getTradeAccountId());
+                return true;
             }
 
-            // 2. 构建 Memo 请求
+            // ── ACCOUNT_TRANSFER：转账 + Memo 合并为一笔交易 ─────────────
+            if (TradeSyncType.ACCOUNT_TRANSFER.equals(entity.getType()) && needsFundTransfer(entity)) {
+                // 复用 executeFundTransfer 中的方向判断逻辑，拿到正确的 changeType
+                String protocolVault = cfWorkersApiConfig.getProtocolVaultAddress();
+                String fromAddr = entity.getFromAddress();
+                String toAddr = entity.getToAddress();
+                int changeType;
+                if (fromAddr != null && !fromAddr.isEmpty()
+                        && toAddr != null && !toAddr.isEmpty()
+                        && (protocolVault == null || (!protocolVault.equals(fromAddr) && !protocolVault.equals(toAddr)))) {
+                    changeType = 5; // 划转
+                } else if (protocolVault != null && protocolVault.equals(fromAddr)) {
+                    changeType = 4; // 退款
+                } else if (fromAddr == null || fromAddr.isEmpty()) {
+                    if (protocolVault != null && protocolVault.equals(toAddr)) {
+                        changeType = 3; // 消费
+                    } else if (toAddr != null && !toAddr.isEmpty()) {
+                        changeType = 4; // 退款
+                    } else {
+                        log.error("无法确定转账方向: id={}", entity.getId());
+                        return false;
+                    }
+                } else {
+                    changeType = 3; // 消费
+                }
+
+                PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(entity.getId());
+                String signature = executeTransferWithMemo(entity, changeType, existing);
+                if (signature == null) {
+                    log.error("转账失败: id={}, changeType={}", entity.getId(), changeType);
+                    return false;
+                }
+                sentCooldown.put(entity.getId(), System.currentTimeMillis());
+                log.info("转账（含 Memo）上链成功: id={}, tradeAccountId={}, changeType={}, signature={}",
+                    entity.getId(), entity.getTradeAccountId(), changeType, signature);
+                tradeCoreCallbackService.callbackMemoSent(
+                    entity.getId(), signature, entity.getTradeAccountId());
+                return true;
+            }
+
+            // ── 其他类型（纯记录，无资金变更）────────────────────────────
             String memo = entity.getMemoParam();
             String compressedMemo = compressMemoIfNeeded(memo);
 
@@ -180,23 +229,19 @@ public class TradeSolanaSyncCron {
             request.setType(entity.getType() != null ? entity.getType().name() : null);
             request.setCorrelation(entity.getCorrelation());
 
-            // 3. 调用 backend API 发送 Memo
             SolanaMemoResponse response = cfWorkersApiService.sendMemoTransaction(request);
 
-            // 4. 处理响应
             if (response != null && response.getSuccess()) {
                 String signature = response.getSignature();
                 sentCooldown.put(entity.getId(), System.currentTimeMillis());
-                log.info("上链请求发送成功: id={}, tradeAccountId={}, signature={}",
+                log.info("Memo 上链成功: id={}, tradeAccountId={}, signature={}",
                     entity.getId(), entity.getTradeAccountId(), signature);
-                // 通知 trade-core：Memo 已上链，请更新 status=20 并存储 signature
-                // trade-core 更新后，confirmedTransaction 定时器可以捞到该记录进行链上确认
                 tradeCoreCallbackService.callbackMemoSent(
                     entity.getId(), signature, entity.getTradeAccountId());
                 return true;
             } else {
                 String error = response != null ? response.getError() : "未知错误";
-                log.error("上链请求发送失败: id={}, error={}", entity.getId(), error);
+                log.error("Memo 上链失败: id={}, error={}", entity.getId(), error);
                 return false;
             }
         } catch (Exception e) {
@@ -277,11 +322,154 @@ public class TradeSolanaSyncCron {
         }
     }
 
-    /** 执行提现 Privy 调用 */
+    /**
+     * 执行提现 + Memo 合并交易（返回 signature，null 表示失败）
+     * backend /api/v1/withdraw 接口已将 Memo 指令合并进同一笔 Solana 交易，
+     * 返回的 privyTransactionId 即为链上 signature。
+     */
+    private String executeWithdrawWithMemo(TradeSolanaSyncEntity entity) {
+        try {
+            Long syncId = entity.getId();
+
+            // 幂等检查：已提交/成功则直接返回已有 signature
+            PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(syncId);
+            if (existing != null
+                    && (PrivyTransactionStatus.SUBMITTED.equals(existing.getStatus())
+                        || PrivyTransactionStatus.SUCCESS.equals(existing.getStatus()))) {
+                log.info("提现已提交，跳过重复调用: syncId={}, signature={}", syncId, existing.getPrivyTransactionId());
+                return existing.getPrivyTransactionId();
+            }
+
+            java.math.BigDecimal withdrawAmount = entity.getAmount() != null
+                ? entity.getAmount().abs()
+                : java.math.BigDecimal.ZERO;
+
+            PrivyTransactionEntity txEntity = (existing != null) ? existing
+                : privyTransactionService.createWithdrawTransaction(
+                    syncId, entity.getTradeAccountId(),
+                    entity.getFromAddress(), entity.getToAddress(),
+                    withdrawAmount, null, null);
+
+            PrivyWithdrawRequest request = new PrivyWithdrawRequest();
+            request.setTradeAccountId(entity.getTradeAccountId());
+            request.setFromAddress(entity.getFromAddress());
+            request.setToAddress(entity.getToAddress());
+            request.setAmount(withdrawAmount);
+            request.setRequestId(txEntity.getRequestId());
+            request.setIsSwap(entity.getIsSwap());
+            request.setSwapChain(entity.getSwapChain());
+            request.setSwapChainToken(entity.getSwapChainToken());
+            // 将业务 Memo 合并进提现交易（backend 在同一笔 Solana 交易中附加 Memo 指令）
+            String memoParam = entity.getMemoParam();
+            if (memoParam != null && !memoParam.isEmpty()) {
+                request.setMemo(compressMemoIfNeeded(memoParam));
+            }
+
+            PrivyWithdrawResponse response = cfWorkersApiService.withdraw(request);
+
+            if (response != null && response.getSuccess()) {
+                String signature = response.getPrivyTransactionId(); // txHash = signature
+                txEntity.setPrivyTransactionId(signature);
+                txEntity.setStatus(PrivyTransactionStatus.SUBMITTED);
+                privyTransactionService.updateById(txEntity);
+                log.info("提现（含 Memo）提交成功: syncId={}, signature={}", syncId, signature);
+                return signature;
+            } else {
+                String err = response != null ? response.getError() : "Unknown error";
+                txEntity.setStatus(PrivyTransactionStatus.RETRY);
+                txEntity.setFailReason(err);
+                privyTransactionService.updateById(txEntity);
+                log.error("提现提交失败: syncId={}, error={}", syncId, err);
+                return null;
+            }
+        } catch (Exception e) {
+            log.error("提现执行异常: syncId={}", entity.getId(), e);
+            return null;
+        }
+    }
+
+    /**
+     * 执行转账（消费/退款/划转）+ Memo 合并交易（返回 signature，null 表示失败）
+     * backend /api/v1/transfer 接口已将 Memo 指令合并进同一笔 Solana 交易，
+     * 返回的 privyTransactionId 即为链上 signature。
+     */
+    private String executeTransferWithMemo(TradeSolanaSyncEntity entity, int changeType, PrivyTransactionEntity existing) {
+        try {
+            String toAddress = entity.getToAddress();
+            if (changeType == 3 && (toAddress == null || toAddress.isEmpty())) {
+                toAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+            }
+            if (toAddress == null || toAddress.isEmpty()) {
+                log.error("转账目标地址为空: syncId={}, changeType={}", entity.getId(), changeType);
+                return null;
+            }
+
+            final String finalToAddress = toAddress;
+            String fromAddress = entity.getFromAddress();
+            if (changeType == 4 && (fromAddress == null || fromAddress.isEmpty())) {
+                fromAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+            }
+            final String finalFromAddress = fromAddress;
+            java.math.BigDecimal transferAmount = entity.getAmount() != null
+                ? entity.getAmount().abs()
+                : java.math.BigDecimal.ZERO;
+
+            // 幂等检查：已提交/成功则直接返回已有 signature
+            if (existing != null
+                    && (PrivyTransactionStatus.SUBMITTED.equals(existing.getStatus())
+                        || PrivyTransactionStatus.SUCCESS.equals(existing.getStatus()))) {
+                log.info("转账已提交，跳过重复调用: syncId={}, signature={}", entity.getId(), existing.getPrivyTransactionId());
+                return existing.getPrivyTransactionId();
+            }
+
+            PrivyTransactionEntity txEntity = (existing != null) ? existing
+                : privyTransactionService.createTransferTransaction(
+                    entity.getId(), entity.getTradeAccountId(),
+                    finalFromAddress, finalToAddress,
+                    transferAmount, changeType, null, null);
+
+            PrivyTransferRequest request = new PrivyTransferRequest();
+            request.setTradeAccountId(entity.getTradeAccountId());
+            request.setFromAddress(finalFromAddress);
+            request.setToAddress(finalToAddress);
+            request.setAmount(transferAmount);
+            request.setChangeType(changeType);
+            request.setRequestId(txEntity.getRequestId());
+            if (changeType == 5) {
+                request.setToken("MUSD");
+            }
+            // 将业务 Memo 合并进转账交易（backend 在同一笔 Solana 交易中附加 Memo 指令）
+            String memoParam = entity.getMemoParam();
+            if (memoParam != null && !memoParam.isEmpty()) {
+                request.setMemo(compressMemoIfNeeded(memoParam));
+            }
+
+            PrivyTransferResponse response = cfWorkersApiService.transfer(request);
+
+            if (response != null && response.getSuccess()) {
+                String signature = response.getPrivyTransactionId();
+                txEntity.setPrivyTransactionId(signature);
+                txEntity.setStatus(PrivyTransactionStatus.SUBMITTED);
+                privyTransactionService.updateById(txEntity);
+                log.info("转账（含 Memo）提交成功: syncId={}, changeType={}, signature={}", entity.getId(), changeType, signature);
+                return signature;
+            } else {
+                String err = response != null ? response.getError() : "Unknown error";
+                txEntity.setStatus(PrivyTransactionStatus.RETRY);
+                txEntity.setFailReason(err);
+                privyTransactionService.updateById(txEntity);
+                log.error("转账提交失败: syncId={}, changeType={}, error={}", entity.getId(), changeType, err);
+                return null;
+            }
+        } catch (Exception e) {
+            log.error("转账执行异常: syncId={}, changeType={}", entity.getId(), changeType, e);
+            return null;
+        }
+    }
+
+    /** 执行提现 Privy 调用（仅资金转移，无 Memo，供 executeFundTransfer 非 WITHDRAW 路径使用） */
     private boolean executeWithdraw(TradeSolanaSyncEntity entity, PrivyTransactionEntity existing) {
         try {
-            // amount 在表里存的是负数（出金扣减），取绝对值传给 backend
-            // backend 会自动处理小数（"0.1" → 最小单位）
             java.math.BigDecimal withdrawAmount = entity.getAmount() != null
                 ? entity.getAmount().abs()
                 : java.math.BigDecimal.ZERO;
