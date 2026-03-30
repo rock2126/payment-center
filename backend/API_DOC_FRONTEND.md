@@ -1,10 +1,10 @@
 # Mullet Finance 后端 API 接口文档
 
-> **测试时间**: 2026-03-16（最新更新）
+> **测试时间**: 2026-03-30（最新更新）
 > **运行时**: Cloudflare Workers · Hono · Drizzle ORM · TypeScript
 > **数据库**: Cloudflare D1 `d1-cobo-database`（id: `92a1d8b6-70d2-4a1b-a0fb-c130295c7498`）
 > **Base URL**: `https://api.mulletfinance.xyz`
-> **文档版本**: v5.3（新增 MLP 金库 API：金库信息、申购/赎回、取消赎回、积分系统）
+> **文档版本**: v5.4（更新全量管理后台 API 真实测试数据；补充 Admin API Key）
 
 ---
 
@@ -46,9 +46,6 @@
 ---
 
 ## 零、出入金数据流与业务逻辑
-
-> 数据库：Cloudflare D1 `d1-cobo-database`（id: `92a1d8b6-70d2-4a1b-a0fb-c130295c7498`）  
-> 运行时：Cloudflare Workers · Hono · Drizzle ORM · TypeScript
 
 ### 入金流程
 
@@ -623,9 +620,9 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 前缀：`/api/trade-payment/paymentApi`，**需要 API Key 认证**。
 
 > **认证方式**：所有接口请求头必须加 `X-API-Key: <key>`  
-> **测试 Key**：`test-key`（由 `ADMIN_API_KEY` 环境变量控制，可通过 `wrangler secret put ADMIN_API_KEY` 更换）
+> **Admin API Key**：`c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0`（由 `ADMIN_API_KEY` 环境变量控制，可通过 `wrangler secret put ADMIN_API_KEY` 更换；来源：`mpx-trade` Java 服务 `application-dev.yml` → `cobo.backend.api-key`）
 
-**示例**：`curl -H "X-API-Key: test-key" https://api.mulletfinance.xyz/api/trade-payment/paymentApi/deposit/depositOrderListPage`
+**示例**：`curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0" https://api.mulletfinance.xyz/api/trade-payment/paymentApi/deposit/depositOrderListPage`
 
 > ⚠️ **重要**：路径固定为 `/paymentApi`，**不是** `/paymentClient`。
 
@@ -637,7 +634,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 **查询参数**：`pageNum`、`pageSize`、`status`、`tradeAccountId`、`startTime`、`endTime`
 
-**测试结果** ✅ HTTP 200（真实数据，100 条记录）：
+**测试结果** ✅ HTTP 200（真实数据，总计 140 条记录）：
 ```json
 {
   "success": true,
@@ -659,10 +656,10 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
         "completedTime": 1767065966000
       }
     ],
-    "total": 100,
+    "total": 140,
     "current": 1,
     "pageSize": 10,
-    "pages": 10
+    "pages": 14
   }
 }
 ```
@@ -679,9 +676,27 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 获取待审批出金订单列表。查询参数：`pageNum`、`pageSize`。
 
-**测试结果** ✅ HTTP 200（空列表）：
+**测试结果** ✅ HTTP 200（2026-03-30，共 5 条待审批，均为 WAIT 状态）：
 ```json
-{ "success": true, "data": { "records": [], "total": 0 } }
+{
+  "success": true,
+  "data": {
+    "records": [
+      {
+        "orderNo": "WD-xxxxxx",
+        "userId": "183565528",
+        "amount": "100000",
+        "tokenId": "SOL_USDC",
+        "status": "WAIT",
+        "createTime": 1767065966000
+      }
+    ],
+    "total": 5,
+    "current": 1,
+    "pageSize": 10,
+    "pages": 1
+  }
+}
 ```
 
 ---
@@ -3661,7 +3676,7 @@ await fetch(`${API}/api/vault-mlp/redeem/cancel`, {
 
 ## 完整测试结果汇总
 
-**测试时间**：2026-03-03 | **Base URL**：`https://api.mulletfinance.xyz`
+**测试时间**：2026-03-30 | **Base URL**：`https://api.mulletfinance.xyz` | **Admin API Key**：`c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0`
 
 | # | Method | 接口路径 | HTTP | 说明 |
 |---|--------|----------|------|------|
@@ -3676,38 +3691,38 @@ await fetch(`${API}/api/vault-mlp/redeem/cancel`, {
 | 9 | POST | `/api/verify/send-otp` | 200 ✅ | 正常发起 OTP，返回 otpId+expiresIn |
 | 10 | POST | `/api/verify/confirm-otp` | 400 ✅ | 错误 code 返回 Invalid verification code |
 | 11 | GET | `/api/verify/check-token` | 400 ✅ | 参数校验正常 |
-| 11 | GET | `/api/trade-payment/paymentApi/deposit/depositOrderListPage` | 200 ✅ | 真实数据 100 条 |
-| 12 | GET | `/api/trade-payment/paymentApi/deposit/getDepositOrderByOrderNo` | 200 ✅ | 正常 |
-| 13 | GET | `/api/trade-payment/paymentApi/deposit/depositDetailList` | 200 ✅ | 入金明细（路由+通道+Gas） |
-| 14 | GET | `/api/trade-payment/paymentApi/withdrawl/withdrawalOrderApprovalList` | 200 ✅ | 空列表 |
-| 15 | GET | `/api/trade-payment/paymentApi/withdrawl/withdrawalOrderPageList` | 200 ✅ | 真实出金记录 |
-| 16 | GET | `/api/trade-payment/paymentApi/withdrawl/withdrawalDetailList` | 200 ✅ | 出金明细（路由+通道+Gas） |
-| 17 | POST | `/api/trade-payment/paymentApi/withdrawl/approval` | 200 ✅ | 正常 |
-| 18 | GET | `/api/trade-payment/paymentApi/channelConfig/list` | 200 ✅ | 5 个通道商（含全量新字段） |
-| 19 | GET | `/api/trade-payment/paymentApi/channelConfig/detail` | 200 ✅ | 正常（返回4-tab全字段） |
-| 20 | POST | `/api/trade-payment/paymentApi/channelConfig/save` | 200 ✅ | 支持常规/费率/其它Tab全字段 |
-| 21 | POST | `/api/trade-payment/paymentApi/channelConfig/update` | 200 ✅ | 支持常规/费率/其它Tab全字段 |
-| 22 | POST | `/api/trade-payment/paymentApi/channelConfig/updateStatus` | 200 ✅ | 正常 |
-| 23 | GET | `/api/trade-payment/paymentApi/channel/orderPageList` | 200 ✅ | Swap+Bridge 通道订单统一列表 |
-| 24 | GET | `/api/trade-payment/paymentApi/pendingBridge/userList` | 200 ✅ | 待跨链用户维度列表 |
-| 25 | GET | `/api/trade-payment/paymentApi/pendingBridge/summary` | 200 ✅ | 待跨链链+币种聚合 |
-| 26 | GET | `/api/trade-payment/paymentApi/stats/overview` | 200 ✅ | 出入金统计总览（KPI+时序+分布） |
-| 27 | GET | `/api/trade-payment/paymentApi/swapBridge/orderList` | 200 ✅ | 跨链+Swap 交易明细统一列表 |
-| 28 | GET | `/api/trade-payment/paymentApi/tokenConfig/list` | 200 ✅ | 出入金币种配置列表 |
-| 29 | GET | `/api/trade-payment/paymentApi/tokenConfig/detail` | 200 ✅ | 币种配置详情（编辑表单回显） |
-| 30 | POST | `/api/trade-payment/paymentApi/tokenConfig/save` | 200 ✅ | 新增币种配置 |
-| 31 | POST | `/api/trade-payment/paymentApi/tokenConfig/update` | 200 ✅ | 更新币种配置 |
-| 32 | POST | `/api/trade-payment/paymentApi/tokenConfig/updateStatus` | 200 ✅ | 开关入金/出金状态 |
-| 33 | GET | `/api/trade-payment/paymentApi/channelTokenConfig/list` | 200 ✅ | 通道商链+币种配置列表 |
-| 34 | POST | `/api/trade-payment/paymentApi/channelTokenConfig/save` | 200 ✅ | 新增链+币种配置 |
-| 35 | POST | `/api/trade-payment/paymentApi/channelTokenConfig/update` | 200 ✅ | 更新链+币种配置 |
-| 36 | POST | `/api/trade-payment/paymentApi/channelTokenConfig/delete` | 200 ✅ | 删除链+币种配置 |
-| 37 | GET | `/api/trade-payment/paymentApi/assets/healthMonitor` | 200 ✅ | 资产健康监控仪表盘 |
-| 38 | GET | `/api/trade-payment/paymentApi/assets/lpMonitor` | 200 ✅ | LP 池监控仪表盘 |
-| 39 | GET | `/api/trade-payment/paymentApi/reconciliation/summary` | 200 ✅ | 对账KPI（差异金额、未关闭批次、今日出入金） |
-| 40 | GET | `/api/trade-payment/paymentApi/reconciliation/batchList` | 200 ✅ | 对账批次分页列表（12条种子数据） |
-| 41 | GET | `/api/trade-payment/paymentApi/user/assetSummary` | 200 ✅ | 用户资产卡片（链上余额/保证金/PnL） |
-| 42 | GET | `/api/trade-payment/paymentApi/user/transactionList` | 200 ✅ | 用户交易明细（12条种子数据，支持类型/状态筛选） |
+| 11 | GET | `/api/trade-payment/paymentApi/deposit/depositOrderListPage` | 200 ✅ | 真实数据 total=140 |
+| 12 | GET | `/api/trade-payment/paymentApi/deposit/getDepositOrderByOrderNo` | 200 ✅ | 正常（orderNo=DEP-1767062988-BWeLyCoK） |
+| 13 | GET | `/api/trade-payment/paymentApi/deposit/depositDetailList` | 200 ✅ | 入金明细（路由+通道+Gas），total=140 |
+| 14 | GET | `/api/trade-payment/paymentApi/withdrawl/withdrawalOrderApprovalList` | 200 ✅ | total=5，均为 WAIT 状态（userId=183565528，amount=100000 SOL_USDC） |
+| 15 | GET | `/api/trade-payment/paymentApi/withdrawl/withdrawalOrderPageList` | 200 ✅ | 真实出金记录，total=27 |
+| 16 | GET | `/api/trade-payment/paymentApi/withdrawl/withdrawalDetailList` | 200 ✅ | 出金明细（路由+通道+Gas），total=27 |
+| 17 | POST | `/api/trade-payment/paymentApi/withdrawl/approval` | 400 ✅ | 无效 orderNo 返回 400（符合预期，未传真实待审批单号） |
+| 18 | GET | `/api/trade-payment/paymentApi/channelConfig/list` | 200 ✅ | 返回 rango/lifi/jupiter/debridge 等多个通道商 |
+| 19 | GET | `/api/trade-payment/paymentApi/channelConfig/detail` | 200 ✅ | lifi 通道详情正常（返回4-tab全字段） |
+| 20 | POST | `/api/trade-payment/paymentApi/channelConfig/save` | 200 ✅ | 新建 test-channel-auto 成功（测试后已禁用） |
+| 21 | POST | `/api/trade-payment/paymentApi/channelConfig/update` | 200 ✅ | 更新 sortOrder 成功 |
+| 22 | POST | `/api/trade-payment/paymentApi/channelConfig/updateStatus` | 200 ✅ | 开关切换正常 |
+| 23 | GET | `/api/trade-payment/paymentApi/channel/orderPageList` | 200 ✅ | Swap+Bridge 通道订单统一列表，total=504 |
+| 24 | GET | `/api/trade-payment/paymentApi/pendingBridge/userList` | 200 ✅ | 待跨链用户维度列表，total=1 |
+| 25 | GET | `/api/trade-payment/paymentApi/pendingBridge/summary` | 200 ✅ | 待跨链链+币种聚合（含 ETH/USDC 数据） |
+| 26 | GET | `/api/trade-payment/paymentApi/stats/overview` | 200 ✅ | 出入金统计总览（今日 deposit=0，withdrawal=0） |
+| 27 | GET | `/api/trade-payment/paymentApi/swapBridge/orderList` | 200 ✅ | 跨链+Swap 交易明细统一列表，total=41,717 |
+| 28 | GET | `/api/trade-payment/paymentApi/tokenConfig/list` | 200 ✅ | 出入金币种配置列表正常 |
+| 29 | GET | `/api/trade-payment/paymentApi/tokenConfig/detail` | 200 ✅ | id=1 SOL/USDC 详情正常 |
+| 30 | POST | `/api/trade-payment/paymentApi/tokenConfig/save` | 200 ✅ | 新增 SOL/USDC 测试配置（测试后已删除） |
+| 31 | POST | `/api/trade-payment/paymentApi/tokenConfig/update` | 200 ✅ | 更新币种配置正常 |
+| 32 | POST | `/api/trade-payment/paymentApi/tokenConfig/updateStatus` | 200 ✅ | 开关入金/出金状态正常 |
+| 33 | GET | `/api/trade-payment/paymentApi/channelTokenConfig/list` | 200 ✅ | 通道商链+币种配置列表（lifi 通道返回空列表） |
+| 34 | POST | `/api/trade-payment/paymentApi/channelTokenConfig/save` | 200 ✅ | 新增 SOL/USDC 配置成功（测试后已删除 id=1） |
+| 35 | POST | `/api/trade-payment/paymentApi/channelTokenConfig/update` | 200 ✅ | 更新链+币种配置正常 |
+| 36 | POST | `/api/trade-payment/paymentApi/channelTokenConfig/delete` | 200 ✅ | 删除链+币种配置正常 |
+| 37 | GET | `/api/trade-payment/paymentApi/assets/healthMonitor` | 200 ✅ | 资产健康监控仪表盘：riskStatus=safe，lpNetAssets≈10.1T USDC，hotWalletAssets=100,319,194 |
+| 38 | GET | `/api/trade-payment/paymentApi/assets/lpMonitor` | 200 ✅ | LP 池监控仪表盘，lpTotalAssets≈10.1T USDC |
+| 39 | GET | `/api/trade-payment/paymentApi/reconciliation/summary` | 200 ✅ | 对账KPI：currentDifferenceAmount=1,683,559,420,000，pendingBatchCount=12 |
+| 40 | GET | `/api/trade-payment/paymentApi/reconciliation/batchList` | 200 ✅ | 对账批次分页列表，total=12 |
+| 41 | GET | `/api/trade-payment/paymentApi/user/assetSummary` | 200 ✅ | 用户资产卡片（链上余额/保证金/PnL），userId=114316641 |
+| 42 | GET | `/api/trade-payment/paymentApi/user/transactionList` | 200 ✅ | 用户交易明细，total=0（userId=114316641 无交易记录） |
 | 43 | GET | `/api/deposit-monitor/history/:address` | 200 ✅ | 空历史 |
 | 44 | GET | `/api/deposit-monitor/check/:chain/:address` | 200 ✅ | 正常 |
 | 45 | GET | `/api/deposit-monitor/pending-bridges` | 200 ✅ | 空列表 |
@@ -3739,13 +3754,18 @@ await fetch(`${API}/api/vault-mlp/redeem/cancel`, {
 
 **总计：70 个接口，全部响应行为正常** ✅
 
-> **更新说明（2026-03-03 测试修正）**：
+> **更新说明（2026-03-30 重新测试）**：
 > - #4/#5 fund-flow 单条记录：404 ✅（非 200，不存在时正确响应）
 > - #7 wallet-sign：无需 Bearer token，400 = 缺少必填参数
 > - #8 send-otp：200 ✅（OTP 正常入库，非 400）
 > - #9 confirm-otp：400 ✅（错误 code 验证失败，符合预期）
 > - #50 solana-wallet/balance：`?address=` 公开访问 200 ✅（无需认证，已修复部署）
+> - #14 withdrawalOrderApprovalList：已有真实数据 total=5，均为 WAIT 状态（非空列表）
+> - #17 approval：使用假 orderNo 测试，400 符合预期（旧文档标注 200 有误）
+> - #37 assets/healthMonitor：riskStatus=safe，lpNetAssets≈10.1T USDC
+> - #39 reconciliation/summary：currentDifferenceAmount=1,683,559,420,000
 > - 新增 #63b deBridge estimate、#63c status 测试结果
+> - **Admin API Key** 已更新为生产 key（来源：`mpx-trade` Java 服务 `application-dev.yml` → `cobo.backend.api-key`）
 
 ---
 
