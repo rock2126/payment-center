@@ -18,7 +18,7 @@ import {
   getTokenAddress,
   DEBRIDGE_CHAIN_IDS,
 } from '../services/debridgeService';
-import { burnMusdDirect, mintMusdDirect } from '../services/musd';
+import { burnMusdDirect, mintMusdDirect, buildMusdBurnIx } from '../services/musd';
 import { freezeBalance, deductFrozenBalance, unfreezeBalance } from '../services/ledger';
 
 // Initialize Privy Node client (for wallets)
@@ -312,11 +312,8 @@ export function createCoboRoutes() {
             });
           }
 
-          // 2. 销毁 MUSD（传 amountMicro = microunits）
-          const burnSig = await burnMusdDirect(c.env, amountMicro, String(tradeAccountId));
-          console.log(`[MUSD Burn] withdraw requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amountMicro} sig=${burnSig}`);
-
-          // 3. 执行转账（成功则扭除冻结，失败则解冻）
+          // 2+3. 原子化：burn MUSD + 转 USDC 合并为一笔 Solana 交易
+          // burn 与 transfer 同时成功或同时回滚，彻底消除资金不一致风险
           try {
             const result = await handleUserPrivyTransfer(c.env, walletId!, {
               fromAddress,
@@ -325,6 +322,7 @@ export function createCoboRoutes() {
               token: tokenSymbol,
               requestId,
               memo,
+              burnAmountMicro: amountMicro,
             });
 
             // 4. 成功：扭除冻结余额 + 写 withdrawal_completed 账本
@@ -535,11 +533,8 @@ export function createCoboRoutes() {
             });
           }
 
-          // 消费(3)：用户钱包转出 → 先销毁等额 MUSD，再转出 USDC（传 amountMicro = microunits）
-          if (changeType === 3) {
-            const burnSig = await burnMusdDirect(c.env, amountMicro, String(tradeAccountId));
-            console.log(`[MUSD Burn] consume requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amountMicro} sig=${burnSig}`);
-          }
+          // 消费(3)：burn MUSD + 转 USDC 合并为一笔原子交易
+          const consumeBurnAmountMicro = changeType === 3 ? amountMicro : undefined;
 
           try {
             const result = await handleUserPrivyTransfer(c.env, walletId!, {
@@ -549,6 +544,7 @@ export function createCoboRoutes() {
               token,
               requestId,
               memo,
+              burnAmountMicro: consumeBurnAmountMicro,
             });
 
             // 2. 成功：扣除冻结余额 + 写 withdrawal_completed 账本
@@ -1248,9 +1244,10 @@ async function handleUserPrivyTransfer(
     token: string;
     requestId: string;
     memo?: string;
+    burnAmountMicro?: string; // 若提供，则在同一笔 tx 中原子化 burn MUSD
   }
 ): Promise<{ txHash: string; explorerUrl: string }> {
-  const { fromAddress, toAddress, amount, token, requestId, memo } = params;
+  const { fromAddress, toAddress, amount, token, requestId, memo, burnAmountMicro } = params;
 
   console.log('[User Transfer] Starting transfer:', {
     walletId,
@@ -1341,6 +1338,14 @@ async function handleUserPrivyTransfer(
         ASSOCIATED_TOKEN_PROGRAM_ID
       )
     );
+  }
+
+  // 若需要原子化 burn MUSD，在 USDC transfer 前插入 burn 指令
+  // burn + transfer 同一笔 tx，Privy 一次签名，链上原子执行
+  if (burnAmountMicro) {
+    const burnIx = buildMusdBurnIx(walletPubkey, BigInt(burnAmountMicro));
+    instructions.push(burnIx);
+    console.log('[User Transfer] MUSD burn instruction appended, amount:', burnAmountMicro);
   }
 
   // Add transfer instruction

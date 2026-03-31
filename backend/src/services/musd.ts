@@ -545,6 +545,18 @@ export async function mintMusdDirect(
 }
 
 /**
+ * 构建 MUSD burn 指令（可合并进其他交易做原子操作）
+ * authority = 用户 Privy 钱包，需在同一笔交易中由 Privy 签名
+ */
+export function buildMusdBurnIx(
+  userPubkey: PublicKey,
+  amountMicro: bigint,
+): TransactionInstruction {
+  const userAta = getMusdAta(userPubkey);
+  return buildSplBurnIx(userAta, userPubkey, amountMicro);
+}
+
+/**
  * 【直连方案】直接通过 SPL Token burn 销毁用户 Privy 钱包 ATA 中的 MUSD，不经过合约。
  * 出金审批通过后调用，通过 Privy 服务端钱包代签。
  */
