@@ -492,9 +492,10 @@ export function createCoboRoutes() {
         if (walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase()) {
           console.log('[Transfer] Using user Privy wallet for transfer');
 
-          // 划转(5)：用户钱包 USDC + MUSD 同一笔 tx 原子转账，无 burn/mint/冻结
+          // 划转(5)：仅转 USDC，MUSD 由目标侧 PrivyDepositPollingTask 检测入账后自动 mint
+          // 源侧同步 burn 等额 MUSD，保持 MUSD 与 USDC 一一对应
           if (changeType === 5) {
-            console.log('[Transfer] 划转 - USDC + MUSD atomic transfer');
+            console.log('[Transfer] 划转 - USDC transfer + source MUSD burn (atomic)');
             const transferAmountMicro = String(Math.round(parseFloat(amount!) * 1_000_000));
             const result = await handleUserPrivyTransfer(c.env, walletId!, {
               fromAddress,
@@ -503,7 +504,7 @@ export function createCoboRoutes() {
               token: 'USDC',
               requestId,
               memo,
-              musdTransferAmountMicro: transferAmountMicro,
+              burnAmountMicro: transferAmountMicro,
             });
             return c.json({
               success: true,
