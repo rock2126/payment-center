@@ -492,16 +492,18 @@ export function createCoboRoutes() {
         if (walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase()) {
           console.log('[Transfer] Using user Privy wallet for transfer');
 
-          // 划转(5)：用户钱包 MUSD 直接转账，无 burn/mint/冻结
+          // 划转(5)：用户钱包 USDC + MUSD 同一笔 tx 原子转账，无 burn/mint/冻结
           if (changeType === 5) {
-            console.log('[Transfer] 划转 - pure MUSD SPL transfer');
+            console.log('[Transfer] 划转 - USDC + MUSD atomic transfer');
+            const transferAmountMicro = String(Math.round(parseFloat(amount!) * 1_000_000));
             const result = await handleUserPrivyTransfer(c.env, walletId!, {
               fromAddress,
               toAddress,
               amount,
-              token,
+              token: 'USDC',
               requestId,
               memo,
+              musdTransferAmountMicro: transferAmountMicro,
             });
             return c.json({
               success: true,
@@ -1245,9 +1247,10 @@ async function handleUserPrivyTransfer(
     requestId: string;
     memo?: string;
     burnAmountMicro?: string; // 若提供，则在同一笔 tx 中原子化 burn MUSD
+    musdTransferAmountMicro?: string; // 若提供，则在同一笔 tx 中同时转 MUSD（划转场景）
   }
 ): Promise<{ txHash: string; explorerUrl: string }> {
-  const { fromAddress, toAddress, amount, token, requestId, memo, burnAmountMicro } = params;
+  const { fromAddress, toAddress, amount, token, requestId, memo, burnAmountMicro, musdTransferAmountMicro } = params;
 
   console.log('[User Transfer] Starting transfer:', {
     walletId,
@@ -1367,6 +1370,46 @@ async function handleUserPrivyTransfer(
       amountInSmallestUnits // amount in smallest units
     )
   );
+
+  // 若需要原子化转 MUSD（划转场景），在 USDC transfer 后追加 MUSD transfer 指令
+  // USDC + MUSD 同一笔 tx，Privy 一次签名，链上原子执行
+  if (musdTransferAmountMicro) {
+    const musdMintPubkey = new PublicKey('MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR');
+    const sourceMusdATA = getAssociatedTokenAddressSync(musdMintPubkey, walletPubkey);
+    const destinationMusdATA = getAssociatedTokenAddressSync(musdMintPubkey, destinationPubkey);
+    // Check if destination MUSD ATA exists, create if not (faucet pays rent)
+    const destMusdAtaRsp = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 2,
+        method: 'getAccountInfo',
+        params: [destinationMusdATA.toBase58(), { encoding: 'base64' }],
+      }),
+    });
+    const destMusdAtaData = await destMusdAtaRsp.json() as any;
+    if (destMusdAtaData.result?.value === null) {
+      instructions.push(
+        createAssociatedTokenAccountInstruction(
+          faucetKeypairUser.publicKey,
+          destinationMusdATA,
+          destinationPubkey,
+          musdMintPubkey,
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID,
+        )
+      );
+    }
+    instructions.push(
+      createTransferInstruction(
+        sourceMusdATA,
+        destinationMusdATA,
+        walletPubkey,
+        BigInt(musdTransferAmountMicro),
+      )
+    );
+    console.log('[User Transfer] MUSD transfer instruction appended, amount:', musdTransferAmountMicro);
+  }
 
   // Append Memo instruction (business data) if provided
   if (memo && memo.trim().length > 0) {

@@ -381,9 +381,6 @@ public class TradeSolanaSyncCron {
             request.setAmount(transferAmount);
             request.setChangeType(changeType);
             request.setRequestId(txEntity.getRequestId());
-            if (changeType == 5) {
-                request.setToken("MUSD");
-            }
             // 将业务 Memo 合并进转账交易（backend 在同一笔 Solana 交易中附加 Memo 指令）
             String memoParam = entity.getMemoParam();
             if (memoParam != null && !memoParam.isEmpty()) {
