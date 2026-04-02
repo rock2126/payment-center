@@ -2226,6 +2226,10 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               
             } catch (bscError: any) {
               console.error(`[AutoBridge:TRON] ❌ BSC → Solana failed:`, bscError.message);
+              // 🛡️ 失败时释放 BSC 处理锁，让 EVM 扫描能重试
+              const bscToken = order.token.toUpperCase();
+              const bscProcessingKey = `bridge:processing:bsc:${order.evmWalletAddress}:${bscToken}`;
+              await env.KV?.delete(bscProcessingKey);
               order.status = 'failed';
               order.error = `BSC→Solana failed: ${bscError.message}`;
               order.updatedAt = new Date().toISOString();
