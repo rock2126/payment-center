@@ -1525,28 +1525,6 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
       "endTime": 1743436800000,
       "granularity": "hour"
     },
-    "summary": {
-      "deposit": {
-        "total": "1234560000",
-        "totalDisplay": "1234.560000",
-        "prevTotal": "980000000",
-        "prevTotalDisplay": "980.000000",
-        "changePercent": 26.0,
-        "changeDirection": "up",
-        "count": 382,
-        "prevCount": 301
-      },
-      "withdrawal": {
-        "total": "876540000",
-        "totalDisplay": "876.540000",
-        "prevTotal": "920000000",
-        "prevTotalDisplay": "920.000000",
-        "changePercent": -4.7,
-        "changeDirection": "down",
-        "count": 215,
-        "prevCount": 228
-      }
-    },
     "todaySummary": {
       "deposit": {
         "total": "450000000",
@@ -1624,16 +1602,6 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `period.startTime` | number | 本次查询起始时间（ms），默认今日 00:00:00 |
 | `period.endTime` | number | 本次查询结束时间（ms），默认当前时刻 |
 | `period.granularity` | string | 时序图粒度：`hour`（按小时）/ `day`（按天） |
-| **summary（自定义时间段汇总）** | | |
-| `summary.deposit.total` | string | 查询时间段内入金总额（USDC **最小单位**，整数字符串） |
-| `summary.deposit.totalDisplay` | string | 入金总额**可读格式**（USDC，保留 6 位小数，直接展示） |
-| `summary.deposit.prevTotal` | string | 上一个等长时间段的入金总额（最小单位） |
-| `summary.deposit.prevTotalDisplay` | string | 上期入金额可读格式 |
-| `summary.deposit.changePercent` | number \| null | 较上期涨跌百分比（如 `26.0` 表示涨 26%；上期为 0 时返回 `null`） |
-| `summary.deposit.changeDirection` | `"up"` \| `"down"` \| `"unchanged"` \| null | 涨跌方向（直接驱动↑↓图标颜色；上期为 0 时返回 `null`） |
-| `summary.deposit.count` | number | 查询时间段内入金笔数 |
-| `summary.deposit.prevCount` | number | 上一时间段入金笔数 |
-| `summary.withdrawal.*` | — | 同上，出金方向，字段命名完全对称 |
 | **todaySummary（今日，固定日历今日，不受查询参数影响）** | | |
 | `todaySummary.deposit.total` | string | 今日入金总额（最小单位） |
 | `todaySummary.deposit.totalDisplay` | string | 今日入金可读格式（直接展示） |
