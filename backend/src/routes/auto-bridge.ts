@@ -1961,7 +1961,16 @@ export async function processPendingBridges(env: Env): Promise<{
                 const origAmount6dec = tokenConfig.decimals === 18
                   ? (balance / BigInt(1_000_000_000_000)).toString()
                   : balance.toString();
-                await env.KV?.put(`bridge:origin:sol:${solanaAddress}`, JSON.stringify({ amount: origAmount6dec, chain, token }), { expirationTtl: 7200 });
+                // 🛡️ 只在没有更大原始金额时才写入（防止 TRON→BSC 第二跳覆盖 TRON 原始金额）
+                const existingOriginRaw = await env.KV?.get(`bridge:origin:sol:${solanaAddress}`);
+                const existingOriginAmt = existingOriginRaw
+                  ? (() => { try { return BigInt(JSON.parse(existingOriginRaw).amount); } catch { return BigInt(0); } })()
+                  : BigInt(0);
+                if (BigInt(origAmount6dec) >= existingOriginAmt) {
+                  await env.KV?.put(`bridge:origin:sol:${solanaAddress}`, JSON.stringify({ amount: origAmount6dec, chain, token }), { expirationTtl: 7200 });
+                } else {
+                  console.log(`[AutoBridge] 🛡️ Keeping existing bridge:origin=${existingOriginAmt} (larger than current ${origAmount6dec}), skipping overwrite`);
+                }
 
                 // 执行桥接
                 const result = await executeBridge(env, {
