@@ -116,7 +116,7 @@ const CHAIN_LOGO_MAP: Record<string, string> = {
   ETH:  'https://assets.coingecko.com/coins/images/279/standard/ethereum.png',
   TRON: 'https://assets.coingecko.com/coins/images/1094/standard/tron-logo.png',
   BSC:  'https://assets.coingecko.com/coins/images/825/standard/bnb-icon2_2x.png',
-  ARB:  'https://assets.coingecko.com/coins/images/16547/standard/photo_2023-03-29_18.09.09.jpeg',
+  ARB:  'https://cdn.jsdelivr.net/gh/trustwallet/assets@master/blockchains/arbitrum/info/logo.png',
   BASE: 'https://assets.coingecko.com/coins/images/32600/standard/base-symbol-blue.png',
   OP:   'https://assets.coingecko.com/coins/images/25244/standard/Optimism.png',
 };
