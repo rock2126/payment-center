@@ -221,9 +221,10 @@ tradePaymentRoutes.get('/deposit/depositOrderListPage', async (c) => {
 
 function mapDepositStatus(s: string | null): string {
   switch (s) {
-    case 'completed': return 'SUCCESS';
-    case 'failed':    return 'FAIL';
-    default:          return 'WAIT';
+    case 'completed':
+    case 'confirmed':  return 'SUCCESS';
+    case 'failed':     return 'FAIL';
+    default:           return 'WAIT';
   }
 }
 
@@ -385,7 +386,14 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
     if (fromAddress)  conditions.push(eq(deposits.fromAddress, fromAddress));
     if (fromChain)    conditions.push(eq(deposits.chainId, fromChain));
     if (fromToken)    conditions.push(like(deposits.tokenId, `%${fromToken}%`));
-    if (statusFilter) conditions.push(eq(deposits.status, statusFilter));
+    if (statusFilter) {
+      // 'confirmed' is a legacy alias for 'completed' — treat them as the same
+      if (statusFilter === 'completed') {
+        conditions.push(inArray(deposits.status, ['completed', 'confirmed']));
+      } else {
+        conditions.push(eq(deposits.status, statusFilter));
+      }
+    }
     if (startTime)    conditions.push(gte(deposits.createdAt, new Date(startTime)));
     if (endTime)      conditions.push(lte(deposits.createdAt, new Date(endTime)));
     if (requiredDepositIds) {
