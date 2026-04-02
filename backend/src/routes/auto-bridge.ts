@@ -2173,12 +2173,17 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
             
             // TRON → BSC 完成，启动 BSC → Solana
             try {
+              // 🛡️ 设置 BSC 处理锁，防止 processPendingBridges EVM 扫描重复处理这笔 BSC 余额
+              const bscToken = order.token.toUpperCase();
+              const bscProcessingKey = `bridge:processing:bsc:${order.evmWalletAddress}:${bscToken}`;
+              await env.KV?.put(bscProcessingKey, Date.now().toString(), { expirationTtl: 3600 });
+
               const bscToSolResult = await executeBridge(env, {
                 chain: 'bsc',
                 walletId: order.evmWalletId,
                 walletAddress: order.evmWalletAddress,
                 amount: order.estimatedBscAmount || order.amount,
-                token: order.token.toUpperCase(),
+                token: bscToken,
                 solanaAddress: order.solanaAddress,
               });
               
