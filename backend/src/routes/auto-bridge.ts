@@ -1918,9 +1918,11 @@ export async function processPendingBridges(env: Env): Promise<{
             const rpcUrl = getRpcUrl(chain, env);
             if (!rpcUrl) continue;
             
-            // 🛡️ 零余额冷却：上次查为空则 30 分钟内跳过，节省 Ankr RPC 消耗
+            // � 热钱包（用户打开了充值页）：跳过零余额冷却，每次 cron 都扫
+            // 冷钱包：5 分钟零余额冷却，节省 Ankr RPC 消耗
             const zeroKey = `scan:zero:${chain}:${evmAddress}:${token}`;
-            if (await env.KV?.get(zeroKey)) {
+            const isHot = !!(await env.KV?.get(`deposit:hot:${chain}:${evmAddress}`));
+            if (!isHot && await env.KV?.get(zeroKey)) {
               skipped++;
               continue;
             }
@@ -1931,8 +1933,8 @@ export async function processPendingBridges(env: Env): Promise<{
             const minAmount = tokenConfig.decimals === 18 ? MIN_BRIDGE_AMOUNT_18 : MIN_BRIDGE_AMOUNT;
             
             if (balance < minAmount) {
-              // 余额不足：写入冷却 key，30 分钟内不再查（节省 Ankr RPC）
-              await env.KV?.put(zeroKey, '1', { expirationTtl: 1800 });
+              // 余额不足：写入冷却 key，1 小时内不再查（节省 Ankr RPC）
+              await env.KV?.put(zeroKey, '1', { expirationTtl: 3600 });
               skipped++;
               continue;
             }
@@ -2033,9 +2035,11 @@ export async function processPendingBridges(env: Env): Promise<{
           const tokenConfig = TOKEN_CONFIG.tron?.[token];
           if (!tokenConfig) continue;
           
-          // 🛡️ 零余额冷却：30 分钟内跳过
+          // � 热钱包（用户打开了充值页）：跳过零余额冷却，每次 cron 都扫
+          // 冷钱包：5 分钟零余额冷却，节省 Ankr RPC 消耗
           const tronZeroKey = `scan:zero:tron:${tronAddress}:${token}`;
-          if (await env.KV?.get(tronZeroKey)) {
+          const isTronHot = !!(await env.KV?.get(`deposit:hot:tron:${tronAddress}`));
+          if (!isTronHot && await env.KV?.get(tronZeroKey)) {
             skipped++;
             continue;
           }
@@ -2043,7 +2047,7 @@ export async function processPendingBridges(env: Env): Promise<{
           const balance = await checkTronBalance(tronAddress, tokenConfig.address, env);
           
           if (balance < MIN_BRIDGE_AMOUNT) {
-            await env.KV?.put(tronZeroKey, '1', { expirationTtl: 1800 });
+            await env.KV?.put(tronZeroKey, '1', { expirationTtl: 3600 });
             skipped++;
             continue;
           }
