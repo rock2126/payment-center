@@ -493,10 +493,10 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
         channel,
         route,
         userId:            r.userId,
-        tradeAccountId:    r.tradeAccountId ?? null,
+        tradeAccountId:    r.tradeAccountId ?? r.userId ?? null,
         fromAddress:       r.fromAddress,
         fromChain:         r.chainId,
-        fromToken:         r.tokenId,
+        fromToken:         r.tokenId?.includes('_') ? r.tokenId.split('_').pop()! : (r.tokenId ?? null),
         fromAmount:        toUsdc6(r.amount),
         txHash:            txHashVal,
         arrivedAmountUsdc,
@@ -1970,8 +1970,8 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
       return `${sign}${whole}.${String(frac).padStart(6, '0')}`;
     };
 
-    const changeDirection = (cur: bigint, prev: bigint): 'up' | 'down' | 'unchanged' | null => {
-      if (prev === 0n) return null;
+    const changeDirection = (cur: bigint, prev: bigint): 'up' | 'down' | 'unchanged' => {
+      if (prev === 0n) return cur > 0n ? 'up' : 'unchanged';
       if (cur > prev) return 'up';
       if (cur < prev) return 'down';
       return 'unchanged';
@@ -2022,8 +2022,8 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
     const allTimePrevDepTotal = allTimeDepTotal - todayDepTotal;
     const allTimePrevWdTotal  = allTimeWdTotal  - todayWdTotal;
 
-    const pctChange = (cur: bigint, prev: bigint): number | null => {
-      if (prev === 0n) return null;
+    const pctChange = (cur: bigint, prev: bigint): number => {
+      if (prev === 0n) return cur > 0n ? 100 : 0;
       return Number(((cur - prev) * 10000n) / prev) / 100;
     };
 
