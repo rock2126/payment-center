@@ -107,7 +107,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
         decimals: 6,
         displayDecimals: 2,
         displayName: 'Tether USD',
-        iconUrl: 'https://assets.coingecko.com/coins/images/325/standard/Tether.png',
+        iconUrl: 'https://cdn.jsdelivr.net/gh/trustwallet/assets@master/blockchains/ethereum/assets/0xdAC17F958D2ee523a2206206994597C13D831ec7/logo.png',
         minDeposit: '10',
       },
     ],
@@ -132,7 +132,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
         decimals: 6,
         displayDecimals: 2,
         displayName: 'Tether USD',
-        iconUrl: 'https://assets.coingecko.com/coins/images/325/standard/Tether.png',
+        iconUrl: 'https://cdn.jsdelivr.net/gh/trustwallet/assets@master/blockchains/ethereum/assets/0xdAC17F958D2ee523a2206206994597C13D831ec7/logo.png',
         minDeposit: '10',
       },
       {
@@ -166,7 +166,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
         decimals: 6,
         displayDecimals: 2,
         displayName: 'Tether USD',
-        iconUrl: 'https://assets.coingecko.com/coins/images/325/standard/Tether.png',
+        iconUrl: 'https://cdn.jsdelivr.net/gh/trustwallet/assets@master/blockchains/ethereum/assets/0xdAC17F958D2ee523a2206206994597C13D831ec7/logo.png',
         minDeposit: '20',
       },
       {
