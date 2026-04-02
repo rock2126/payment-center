@@ -317,14 +317,14 @@ async function autoSponsorTronWallet(
     };
   } catch (error: any) {
     console.error(`[AutoSponsor:TRON] Error:`, error);
+    // 🔒 失败时释放锁，允许下次 cron 重试
+    await env.KV?.delete(lockKey);
     return {
       success: false,
       message: error.message || 'Unknown error during auto-sponsor',
     };
-  } finally {
-    // 🔒 释放锁（无论成功或失败）
-    await env.KV?.delete(lockKey);
   }
+  // 注意：成功时不释放锁，让 120s TTL 自然过期，防止交易未确认期间重复赞助
 }
 
 
