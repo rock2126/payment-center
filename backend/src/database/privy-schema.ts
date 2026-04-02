@@ -467,6 +467,7 @@ export const tokenConfigs = sqliteTable("token_configs", {
   withdrawalFeeRate: text("withdrawal_fee_rate").notNull().default("0"),    // 出金手续费率（如 "0.2" 表示 0.2%）
   withdrawalEnabled: integer("withdrawal_enabled", { mode: "boolean" }).notNull().default(true),
   depositEnabled: integer("deposit_enabled",    { mode: "boolean" }).notNull().default(true),
+  logoUrl: text("logo_url").default(""),                                    // 币种图标 URL
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 }, (table) => [

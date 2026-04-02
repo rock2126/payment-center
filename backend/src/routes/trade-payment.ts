@@ -1829,7 +1829,7 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
 
   try {
     // ---- Fetch completed deposits + withdrawals for current + prev period + all-time + today + yesterday ----
-    const [allDeposits, allWithdrawals, allTimeDeposits, allTimeWithdrawals, todayDeposits, todayWithdrawals, yesterdayDeposits, yesterdayWithdrawals] = await Promise.all([
+    const [allDeposits, allWithdrawals, allTimeDeposits, allTimeWithdrawals, todayDeposits, todayWithdrawals, yesterdayDeposits, yesterdayWithdrawals, allTokenConfigs] = await Promise.all([
       db.select({
         depositId:  deposits.depositId,
         amount:     deposits.amount,
@@ -1912,6 +1912,10 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
           lt(withdrawals.createdAt, todayStart),
         ))
         .limit(10000),
+
+      // Token configs: for logo URLs in tokenBreakdown
+      db.select({ chainId: tokenConfigs.chainId, tokenSymbol: tokenConfigs.tokenSymbol, logoUrl: tokenConfigs.logoUrl })
+        .from(tokenConfigs),
     ]);
 
     // ---- Helpers ----
@@ -2029,10 +2033,36 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
     for (const r of curWithdraws) {
       tokenWdMap.set(r.tokenId, (tokenWdMap.get(r.tokenId) ?? 0n) + toBigInt(r.amount));
     }
+    // Build tokenId → logoUrl map from tokenConfigs (tokenId = chainId + '_' + tokenSymbol)
+    const logoMap = new Map<string, string>();
+    for (const tc of allTokenConfigs) {
+      logoMap.set(`${tc.chainId}_${tc.tokenSymbol}`, tc.logoUrl ?? '');
+    }
+
+    // Chain icon URL map (static, keyed by chainId as stored in deposits table)
+    const CHAIN_LOGO_MAP: Record<string, string> = {
+      SOL:  'https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png',
+      ETH:  'https://assets.coingecko.com/coins/images/279/standard/ethereum.png',
+      TRON: 'https://assets.coingecko.com/coins/images/1094/standard/tron-logo.png',
+      BSC:  'https://assets.coingecko.com/coins/images/825/standard/bnb-icon2_2x.png',
+      ARB:  'https://assets.coingecko.com/coins/images/16547/standard/photo_2023-03-29_18.09.09.jpeg',
+      BASE: 'https://assets.coingecko.com/coins/images/32600/standard/base-symbol-blue.png',
+      OP:   'https://assets.coingecko.com/coins/images/25244/standard/Optimism.png',
+    };
+
     const sortByToken = (map: Map<string, bigint>) =>
       [...map.entries()]
         .sort(([, a], [, b]) => (a > b ? -1 : a < b ? 1 : 0))
-        .map(([tokenId, amount]) => ({ tokenId, amount: amount.toString(), amountDisplay: toDisplay(amount) }));
+        .map(([tokenId, amount]) => {
+          const chainId = tokenId.split('_')[0] ?? '';
+          return {
+            tokenId,
+            amount: amount.toString(),
+            amountDisplay: toDisplay(amount),
+            logoUrl: logoMap.get(tokenId) ?? '',
+            chainLogoUrl: CHAIN_LOGO_MAP[chainId] ?? '',
+          };
+        });
 
     const sortByChannel = (map: Map<string, bigint>) =>
       [...map.entries()]

@@ -1579,8 +1579,8 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
       }
     ],
     "tokenBreakdown": {
-      "deposit":    [{ "tokenId": "SOL_USDC", "amount": "980000000", "amountDisplay": "980.000000" }],
-      "withdrawal": [{ "tokenId": "SOL_USDC", "amount": "720000000", "amountDisplay": "720.000000" }]
+      "deposit":    [{ "tokenId": "SOL_USDC", "amount": "980000000", "amountDisplay": "980.000000", "logoUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", "chainLogoUrl": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png" }],
+      "withdrawal": [{ "tokenId": "SOL_USDC", "amount": "720000000", "amountDisplay": "720.000000", "logoUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", "chainLogoUrl": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png" }]
     },
     "channelBreakdown": {
       "deposit": [
@@ -1632,7 +1632,9 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `tokenBreakdown.deposit[].tokenId` | string | 币种标识，如 `SOL_USDC` / `ETH_USDC` / `TRON_USDT` |
 | `tokenBreakdown.deposit[].amount` | string | 该币种入金总额（最小单位） |
 | `tokenBreakdown.deposit[].amountDisplay` | string | 该币种入金可读格式（直接展示在横条旁） |
-| `tokenBreakdown.withdrawal[]*` | — | 出金方向，字段完全对称 |
+| `tokenBreakdown.deposit[].logoUrl` | string | Token 图标 URL（如 USDC logo；未配置时为空字符串） |
+| `tokenBreakdown.deposit[].chainLogoUrl` | string | 链图标 URL（如 Solana/ETH/ARB logo；用于与 Token 图标叠加显示；未知链时为空字符串） |
+| `tokenBreakdown.withdrawal[]*` | — | 出金方向，字段完全对称（含 `logoUrl` 和 `chainLogoUrl`） |
 | **channelBreakdown（通道饼图）** | | |
 | `channelBreakdown.deposit[].channel` | string | 通道标识：`direct`（Solana 直充）/ `swap`（SOL 非稳定币换入）/ `bridge_eth` / `bridge_tron` / `bridge_bsc` 等 |
 | `channelBreakdown.deposit[].amount` | string | 该通道入金总额（最小单位） |
