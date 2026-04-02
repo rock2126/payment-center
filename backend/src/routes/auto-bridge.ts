@@ -378,7 +378,23 @@ async function autoSponsorWallet(
       message: `Faucet not configured for ${chain}`,
     };
   }
-  
+
+  // 🔒 Optimistic lock：防止并发 cron job 重复赞助同一地址
+  const evmLockKey = `sponsor:lock:${chain}:${address}`;
+  const existingLock = await env.KV?.get(evmLockKey);
+  if (existingLock) {
+    console.log(`[AutoSponsor] Lock held for ${chain}:${address}, skipping duplicate sponsor`);
+    return { success: false, message: 'Sponsor already in progress for this address' };
+  }
+  const evmSponsorLockId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  await env.KV?.put(evmLockKey, evmSponsorLockId, { expirationTtl: 120 });
+  await new Promise(r => setTimeout(r, 80)); // 等 KV 同步
+  const evmSponsorLockCheck = await env.KV?.get(evmLockKey);
+  if (evmSponsorLockCheck !== evmSponsorLockId) {
+    console.log(`[AutoSponsor] Lock race lost for ${chain}:${address}, skipping`);
+    return { success: false, message: 'Sponsor already in progress for this address (race lost)' };
+  }
+
   try {
     const { ethers } = await import('ethers');
     const provider = new ethers.JsonRpcProvider(rpcUrl);
@@ -444,11 +460,14 @@ async function autoSponsorWallet(
     };
   } catch (error: any) {
     console.error(`[AutoSponsor] Error:`, error);
+    // 🔒 失败时释放锁，允许下次重试
+    await env.KV?.delete(evmLockKey);
     return {
       success: false,
       message: error.message || 'Unknown error during auto-sponsor',
     };
   }
+  // 注意：成功时不释放锁，让 120s TTL 自然过期，防止交易未确认期间重复赞助
 }
 
 async function sendRawTransaction(rpcUrl: string, signedTx: string): Promise<string> {
