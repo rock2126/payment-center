@@ -1959,7 +1959,7 @@ export async function processPendingBridges(env: Env): Promise<{
                 const origAmount6dec = tokenConfig.decimals === 18
                   ? (balance / BigInt(1_000_000_000_000)).toString()
                   : balance.toString();
-                await env.KV?.put(`bridge:origin:sol:${solanaAddress}`, origAmount6dec, { expirationTtl: 7200 });
+                await env.KV?.put(`bridge:origin:sol:${solanaAddress}`, JSON.stringify({ amount: origAmount6dec, chain, token }), { expirationTtl: 7200 });
 
                 // 执行桥接
                 const result = await executeBridge(env, {
@@ -2066,7 +2066,7 @@ export async function processPendingBridges(env: Env): Promise<{
             
             try {
               // 🔥 保存 TRON 原始入金金额（TRON USDT 本身为 6 位精度）
-              await env.KV?.put(`bridge:origin:sol:${solanaAddress}`, balance.toString(), { expirationTtl: 7200 });
+              await env.KV?.put(`bridge:origin:sol:${solanaAddress}`, JSON.stringify({ amount: balance.toString(), chain: 'tron', token }), { expirationTtl: 7200 });
 
               // 执行 TRON → BSC 桥接
               const result = await executeTronBridge(env, {

@@ -524,13 +524,18 @@ async function checkWalletDeposits(
               // 写防重 key（先写防重，再铸造，避免 Worker 超时导致重复入队）
               await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
               // 🔥 若有跨链桥原始入金记录，铸造原始金额（补偿桥接手续费损耗）
+              // 只有 EVM/TRON 作为源头时才会存在此 key
               const originKey = `bridge:origin:sol:${walletAddress}`;
-              const originAmountStr = await env.KV?.get(originKey);
-              const mintAmount = originAmountStr && BigInt(originAmountStr) > diff
-                ? BigInt(originAmountStr)
+              const originRaw = await env.KV?.get(originKey);
+              let originInfo: { amount: string; chain: string; token: string } | null = null;
+              if (originRaw) {
+                try { originInfo = JSON.parse(originRaw); } catch { originInfo = { amount: originRaw, chain: 'evm', token: 'USDT' }; }
+              }
+              const mintAmount = originInfo && BigInt(originInfo.amount) > diff
+                ? BigInt(originInfo.amount)
                 : diff;
-              if (originAmountStr) {
-                console.log(`[DepositMonitor] 🪙 Bridge origin amount found: ${originAmountStr}, arrived: ${diff.toString()}, minting: ${mintAmount.toString()}`);
+              if (originInfo) {
+                console.log(`[DepositMonitor] 🪙 Bridge origin: chain=${originInfo.chain} token=${originInfo.token} amount=${originInfo.amount}, arrived: ${diff.toString()}, minting: ${mintAmount.toString()}`);
                 await env.KV?.delete(originKey);
               }
               console.log(`[DepositMonitor] 🪙 Minting ${mintAmount.toString()} MUSD for userId=${privyUserId}...`);
@@ -551,8 +556,8 @@ async function checkWalletDeposits(
                         depositId:            null,
                         bridgeOrderId:        null,
                         swapOrderId:          null,
-                        sourceChain:          'evm',
-                        sourceToken:          'USDT',
+                        sourceChain:          originInfo?.chain || 'evm',
+                        sourceToken:          originInfo?.token || 'USDT',
                         originalTxHash:       depositRecord.txHash || null,
                         originalAmount:       mintAmount.toString(),
                         actualReceivedAmount: diff.toString(),
@@ -897,15 +902,19 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           console.log(`[MUSD Mint] ⏭️ Already minted for deposit=${depositId}, skipping duplicate`);
         } else {
           await env.KV?.put(mintDedupKey, '1', { expirationTtl: 86400 * 7 });
-          // 🔥 若有跨链桥原始入金记录，铸造原始金额（补偿桥接手续费损耗）
+          // 🔥 若有跨链桥原始入金记录（仅 EVM/TRON 源头存在），铸造原始金额
           const solOriginKey = `bridge:origin:sol:${deposit.address}`;
-          const solOriginAmountStr = await env.KV?.get(solOriginKey);
+          const solOriginRaw = await env.KV?.get(solOriginKey);
+          let solOriginInfo: { amount: string; chain: string; token: string } | null = null;
+          if (solOriginRaw) {
+            try { solOriginInfo = JSON.parse(solOriginRaw); } catch { solOriginInfo = { amount: solOriginRaw, chain: 'evm', token: 'USDT' }; }
+          }
           const rawAmountBigInt = BigInt(deposit.rawAmount);
-          const mintAmountForD1 = solOriginAmountStr && BigInt(solOriginAmountStr) > rawAmountBigInt
-            ? BigInt(solOriginAmountStr)
+          const mintAmountForD1 = solOriginInfo && BigInt(solOriginInfo.amount) > rawAmountBigInt
+            ? BigInt(solOriginInfo.amount)
             : rawAmountBigInt;
-          if (solOriginAmountStr) {
-            console.log(`[MUSD Mint] 🪙 Bridge origin: ${solOriginAmountStr}, arrived: ${deposit.rawAmount}, minting: ${mintAmountForD1.toString()}`);
+          if (solOriginInfo) {
+            console.log(`[MUSD Mint] 🪙 Bridge origin: chain=${solOriginInfo.chain} token=${solOriginInfo.token} amount=${solOriginInfo.amount}, arrived: ${deposit.rawAmount}, minting: ${mintAmountForD1.toString()}`);
             await env.KV?.delete(solOriginKey);
           }
           mintMusdDirect(env, mintAmountForD1, tradeAccountId).then(
@@ -928,8 +937,8 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
                     depositId:            depositId,
                     bridgeOrderId:        null,
                     swapOrderId:          null,
-                    sourceChain:          'evm',
-                    sourceToken:          deposit.token,
+                    sourceChain:          solOriginInfo?.chain || 'evm',
+                    sourceToken:          solOriginInfo?.token || deposit.token,
                     originalTxHash:       deposit.txHash || null,
                     originalAmount:       mintAmountForD1.toString(),
                     actualReceivedAmount: deposit.rawAmount,
