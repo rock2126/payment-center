@@ -880,16 +880,41 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     // 2. Solana USDC 直通：立即完成入金，更新余额 + 开放交易权限
     if (isSolanaUsdc) {
       try {
+        // 🔥 先读 bridge:origin key（仅 EVM/TRON 桥接来源时存在），决定铸造/通知金额
+        // 必须在 completeDeposit 之前读取，以便通知金额正确
+        const solOriginKey = `bridge:origin:sol:${deposit.address}`;
+        const solOriginRaw = await env.KV?.get(solOriginKey);
+        let solOriginInfo: { amount: string; chain: string; token: string } | null = null;
+        if (solOriginRaw) {
+          try { solOriginInfo = JSON.parse(solOriginRaw); } catch { solOriginInfo = { amount: solOriginRaw, chain: 'evm', token: 'USDT' }; }
+        }
+        const rawAmountBigInt = BigInt(deposit.rawAmount);
+        const mintAmountForD1 = solOriginInfo && BigInt(solOriginInfo.amount) > rawAmountBigInt
+          ? BigInt(solOriginInfo.amount)
+          : rawAmountBigInt;
+        if (solOriginInfo) {
+          console.log(`[MUSD Mint] 🪙 Bridge origin: chain=${solOriginInfo.chain} token=${solOriginInfo.token} amount=${solOriginInfo.amount}, arrived: ${deposit.rawAmount}, minting: ${mintAmountForD1.toString()}`);
+          await env.KV?.delete(solOriginKey);
+          // 🔥 同步更新 D1 deposits.amount 为原始金额，Java 后端通知金额正确
+          try {
+            await db.update(coboSchema.deposits)
+              .set({ amount: mintAmountForD1.toString(), updatedAt: new Date() })
+              .where(eq(coboSchema.deposits.depositId, depositId));
+          } catch (updErr: any) {
+            console.warn(`[MUSD Mint] Failed to update deposits.amount:`, updErr.message);
+          }
+        }
+
+        // completeDeposit 使用 mintAmountForD1（原始入金额）更新余额及发送通知
         await completeDeposit({
           userId: tradeAccountId,
           depositId,
           tokenId: 'SOL_USDC',
           chainId: 'SOL',
-          amount: deposit.rawAmount,
+          amount: mintAmountForD1.toString(),
           txHash: deposit.txHash || undefined,
           db,
         });
-        // 同步更新 deposit 状态为 completed（已在 insert 时设置）
 
         // ── MUSD 铸造：充值完成后直接通过 SPL Token mintTo 铸出等额 MUSD 至平台 ATA ──
         // deposit.rawAmount 是 microunits（如 1000000 = 1 USDC），传 BigInt 绕过 parseAmountToBigInt 的乘法
@@ -902,21 +927,6 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           console.log(`[MUSD Mint] ⏭️ Already minted for deposit=${depositId}, skipping duplicate`);
         } else {
           await env.KV?.put(mintDedupKey, '1', { expirationTtl: 86400 * 7 });
-          // 🔥 若有跨链桥原始入金记录（仅 EVM/TRON 源头存在），铸造原始金额
-          const solOriginKey = `bridge:origin:sol:${deposit.address}`;
-          const solOriginRaw = await env.KV?.get(solOriginKey);
-          let solOriginInfo: { amount: string; chain: string; token: string } | null = null;
-          if (solOriginRaw) {
-            try { solOriginInfo = JSON.parse(solOriginRaw); } catch { solOriginInfo = { amount: solOriginRaw, chain: 'evm', token: 'USDT' }; }
-          }
-          const rawAmountBigInt = BigInt(deposit.rawAmount);
-          const mintAmountForD1 = solOriginInfo && BigInt(solOriginInfo.amount) > rawAmountBigInt
-            ? BigInt(solOriginInfo.amount)
-            : rawAmountBigInt;
-          if (solOriginInfo) {
-            console.log(`[MUSD Mint] 🪙 Bridge origin: chain=${solOriginInfo.chain} token=${solOriginInfo.token} amount=${solOriginInfo.amount}, arrived: ${deposit.rawAmount}, minting: ${mintAmountForD1.toString()}`);
-            await env.KV?.delete(solOriginKey);
-          }
           mintMusdDirect(env, mintAmountForD1, tradeAccountId).then(
             async (mintSig) => {
               console.log(
