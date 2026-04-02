@@ -1919,7 +1919,7 @@ export async function processPendingBridges(env: Env): Promise<{
             if (!rpcUrl) continue;
             
             // � 热钱包（用户打开了充值页）：跳过零余额冷却，每次 cron 都扫
-            // 冷钱包：1 小时零余额冷却，节省 Ankr RPC 消耗
+            // 冷钱包：24 小时零余额冷却，节省 Ankr RPC 消耗
             const zeroKey = `scan:zero:${chain}:${evmAddress}:${token}`;
             const isHot = !!(await env.KV?.get(`deposit:hot:${chain}:${evmAddress}`));
             if (!isHot && await env.KV?.get(zeroKey)) {
@@ -1933,8 +1933,8 @@ export async function processPendingBridges(env: Env): Promise<{
             const minAmount = tokenConfig.decimals === 18 ? MIN_BRIDGE_AMOUNT_18 : MIN_BRIDGE_AMOUNT;
             
             if (balance < minAmount) {
-              // 余额不足：写入冷却 key，1 小时内不再查（节省 Ankr RPC）
-              await env.KV?.put(zeroKey, '1', { expirationTtl: 3600 });
+              // 余额不足：写入冷却 key，24 小时内不再查（节省 Ankr RPC）
+              await env.KV?.put(zeroKey, '1', { expirationTtl: 86400 });
               skipped++;
               continue;
             }
@@ -2036,7 +2036,7 @@ export async function processPendingBridges(env: Env): Promise<{
           if (!tokenConfig) continue;
           
           // � 热钱包（用户打开了充值页）：跳过零余额冷却，每次 cron 都扫
-          // 冷钱包：1 小时零余额冷却，节省 Ankr RPC 消耗
+          // 冷钱包：24 小时零余额冷却，节省 Ankr RPC 消耗
           const tronZeroKey = `scan:zero:tron:${tronAddress}:${token}`;
           const isTronHot = !!(await env.KV?.get(`deposit:hot:tron:${tronAddress}`));
           if (!isTronHot && await env.KV?.get(tronZeroKey)) {
@@ -2047,7 +2047,7 @@ export async function processPendingBridges(env: Env): Promise<{
           const balance = await checkTronBalance(tronAddress, tokenConfig.address, env);
           
           if (balance < MIN_BRIDGE_AMOUNT) {
-            await env.KV?.put(tronZeroKey, '1', { expirationTtl: 3600 });
+            await env.KV?.put(tronZeroKey, '1', { expirationTtl: 86400 });
             skipped++;
             continue;
           }
