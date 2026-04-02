@@ -231,8 +231,15 @@ async function autoSponsorTronWallet(
     console.log(`[AutoSponsor:TRON] Lock held for ${address}, skipping duplicate sponsor`);
     return { success: false, message: 'Sponsor already in progress for this address' };
   }
-  // 锁 TTL 120 秒，足够完成一次赞助+确认
-  await env.KV?.put(lockKey, '1', { expirationTtl: 120 });
+  // 🔒 Optimistic lock: 写入唯一 lockId 后回读验签，防止 KV 并发竞态
+  const sponsorLockId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  await env.KV?.put(lockKey, sponsorLockId, { expirationTtl: 120 });
+  await new Promise(r => setTimeout(r, 80)); // 等 KV 同步
+  const sponsorLockCheck = await env.KV?.get(lockKey);
+  if (sponsorLockCheck !== sponsorLockId) {
+    console.log(`[AutoSponsor:TRON] Lock race lost for ${address}, skipping duplicate sponsor`);
+    return { success: false, message: 'Sponsor already in progress for this address (race lost)' };
+  }
 
   try {
     const faucetPrivateKey = env.TRON_OKX_FAUCET_PRIVATE_KEY;
@@ -1950,8 +1957,15 @@ export async function processPendingBridges(env: Env): Promise<{
                 continue;
               }
               
-              // 标记为处理中（5 分钟过期）
-              await env.KV?.put(processingKey, Date.now().toString(), { expirationTtl: 300 });
+              // 🔒 Optimistic lock: 写入唯一 lockId 后回读验签，防止 KV 并发竞态
+              const evmLockId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+              await env.KV?.put(processingKey, evmLockId, { expirationTtl: 300 });
+              await new Promise(r => setTimeout(r, 80)); // 等 KV 同步
+              const evmLockCheck = await env.KV?.get(processingKey);
+              if (evmLockCheck !== evmLockId) {
+                console.log(`[AutoBridge] Lock race lost for ${chain}/${token}/${evmAddress}, skipping`);
+                continue;
+              }
               
               processed++;
               
@@ -2072,8 +2086,15 @@ export async function processPendingBridges(env: Env): Promise<{
               continue;
             }
             
-            // 标记为处理中（5 分钟过期）
-            await env.KV?.put(processingKey, Date.now().toString(), { expirationTtl: 300 });
+            // 🔒 Optimistic lock: 写入唯一 lockId 后回读验签，防止 KV 并发竞态
+            const tronLockId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+            await env.KV?.put(processingKey, tronLockId, { expirationTtl: 300 });
+            await new Promise(r => setTimeout(r, 80)); // 等 KV 同步
+            const tronLockCheck = await env.KV?.get(processingKey);
+            if (tronLockCheck !== tronLockId) {
+              console.log(`[AutoBridge] Lock race lost for TRON/${token}/${tronAddress}, skipping`);
+              continue;
+            }
             
             processed++;
             
