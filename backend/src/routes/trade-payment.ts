@@ -143,6 +143,18 @@ function toUsdc6(raw: string | null | undefined): string | null {
   return n >= 1000 ? (n / 1_000_000).toFixed(6) : n.toFixed(6);
 }
 
+function chainIdToNetwork(chainId: string | null | undefined): string {
+  switch ((chainId ?? '').toUpperCase()) {
+    case 'SOL':  return 'Solana';
+    case 'ETH':  return 'Ethereum';
+    case 'TRON': return 'Tron';
+    case 'BSC':  return 'BSC';
+    case 'ARB':  return 'Arbitrum';
+    case 'BASE': return 'Base';
+    default:     return chainId ?? 'Unknown';
+  }
+}
+
 // ================================================================
 // 入金管理
 // ================================================================
@@ -453,35 +465,66 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
       let route: string;
       let channel: string;
       let channelOrderIdVal: string | null;
-      let txHashVal: string | null;
       let arrivedAmountUsdc: string | null;
       let gasFee: string | null;
       let gasFeeToken: string | null;
+      let txList: Array<{ txHash: string; fromAddress: string | null; toAddress: string | null; network: string }>;
 
       if (bridge) {
-        route            = 'Bridge';
-        channel          = 'deBridge';
+        route             = 'Bridge';
+        channel           = 'deBridge';
         channelOrderIdVal = bridge.orderId;
-        txHashVal        = bridge.fulfillTxHash ?? bridge.txHash ?? r.txHash ?? null;
         arrivedAmountUsdc = toUsdc6(bridge.actualAmount ?? bridge.expectedAmount ?? null);
-        gasFee           = null;  // bridge gas not tracked per-user in this table
-        gasFeeToken      = null;
+        gasFee            = null;
+        gasFeeToken       = null;
+        // Bridge: up to 2 txs — source chain + destination chain
+        txList = [];
+        if (bridge.txHash) {
+          txList.push({
+            txHash:      bridge.txHash,
+            fromAddress: bridge.sourceAddress ?? null,
+            toAddress:   null,
+            network:     chainIdToNetwork(bridge.sourceChain),
+          });
+        }
+        if (bridge.fulfillTxHash) {
+          txList.push({
+            txHash:      bridge.fulfillTxHash,
+            fromAddress: null,
+            toAddress:   bridge.destinationAddress ?? null,
+            network:     chainIdToNetwork(bridge.destinationChain),
+          });
+        }
+        // Fallback: if neither hash in bridge table, try deposits.txHash
+        if (txList.length === 0 && r.txHash) {
+          txList.push({ txHash: r.txHash, fromAddress: r.fromAddress ?? null, toAddress: r.toAddress ?? null, network: chainIdToNetwork(r.chainId) });
+        }
       } else if (swap) {
-        route            = 'Swap';
-        channel          = swap.swapTool ?? 'LiFi';
+        route             = 'Swap';
+        channel           = swap.swapTool ?? 'LiFi';
         channelOrderIdVal = swap.orderId;
-        txHashVal        = swap.txHash ?? r.txHash ?? null;
         arrivedAmountUsdc = toUsdc6(swap.actualAmount ?? swap.expectedAmount ?? null);
-        gasFee           = swap.gasFee ?? null;
-        gasFeeToken      = r.chainId === 'SOL' ? 'SOL' : r.chainId;
+        gasFee            = swap.gasFee ?? null;
+        gasFeeToken       = r.chainId === 'SOL' ? 'SOL' : r.chainId;
+        txList = (swap.txHash ?? r.txHash) ? [{
+          txHash:      (swap.txHash ?? r.txHash)!,
+          fromAddress: swap.sourceAddress ?? r.fromAddress ?? null,
+          toAddress:   swap.destinationAddress ?? null,
+          network:     chainIdToNetwork(swap.sourceChain ?? r.chainId),
+        }] : [];
       } else {
-        route            = 'Wallet';
-        channel          = 'Privy';
+        route             = 'Wallet';
+        channel           = 'Privy';
         channelOrderIdVal = null;
-        txHashVal        = r.txHash ?? null;
-        arrivedAmountUsdc = toUsdc6(r.amount);  // direct deposit: microunits → USDC
-        gasFee           = null;
-        gasFeeToken      = null;
+        arrivedAmountUsdc = toUsdc6(r.amount);
+        gasFee            = null;
+        gasFeeToken       = null;
+        txList = r.txHash ? [{
+          txHash:      r.txHash,
+          fromAddress: r.fromAddress ?? null,
+          toAddress:   r.toAddress   ?? null,
+          network:     chainIdToNetwork(r.chainId),
+        }] : [];
       }
 
       // Post-filter for 'privy' channel filter
@@ -498,7 +541,7 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
         fromChain:         r.chainId,
         fromToken:         r.tokenId?.includes('_') ? r.tokenId.split('_').pop()! : (r.tokenId ?? null),
         fromAmount:        toUsdc6(r.amount),
-        txHash:            txHashVal,
+        txList,
         arrivedAmountUsdc,
         gasFee,
         gasFeeToken,

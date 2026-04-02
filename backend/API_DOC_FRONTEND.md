@@ -1338,12 +1338,11 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | userId | string | 用户 ID |
 | tradeAccountId | string | 交易账户 ID |
 | fromAddress | string | 发起地址（精确） |
-| txHash | string | 链上交易哈希（精确） |
 | fromChain | string | 发起链网络（见下方枚举） |
 | fromToken | string | 发起币种（见下方枚举） |
 | status | string | 订单状态（见下方枚举） |
 | startTime / endTime | number | 毫秒时间戳 |
-| current / pageSize | number | 分页（默认 1/20，最大 100） |
+| current / pageSize | number | 分页（默认 1/20，最大 50） |
 
 **支付通道（`channel`）枚举** — 对应 UI「支付通道」下拉：
 
@@ -1378,31 +1377,45 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 **订单状态（`status`）枚举** — 对应 UI「订单状态」下拉：
 
-| API 值 | UI 显示 | 说明 |
-|--------|---------|------|
-| `completed` | 完成 | 已到账成功 |
-| `confirming` | 交易异常 | 链上已确认但处理中/异常 |
-| `failed` | 失败 | 处理失败 |
-| `pending` | — | 待处理（链上未确认） |
+| 查询参数值 | `status` 字段返回值 | `uiStatus` 字段返回值 | 说明 |
+|-----------|--------------------|--------------------|------|
+| `completed` | `completed` / `confirmed` | `SUCCESS` | 已到账成功 |
+| `failed` | `failed` | `FAIL` | 处理失败 |
+| `pending` | `pending` / `confirming` | `WAIT` | 待处理或链上确认中 |
 
 **返回字段**（每条 `records` 项）：
 
-| 字段 | 说明 |
-|------|------|
-| `orderNo` | 入金订单 ID |
-| `channelOrderId` | 通道订单 ID |
-| `channel` | 通道名（Privy / deBridge / jupiter / lifi 等） |
-| `route` | 路由：`Wallet`（直充）/ `Bridge`（跨链）/ `Swap` |
-| `userId` / `tradeAccountId` | 用户/账户 ID |
-| `fromAddress` | 发起地址 |
-| `fromChain` / `fromToken` / `fromAmount` | 发起链/币种/金额 |
-| `txHash` | 链上 txHash |
-| `arrivedAmountUsdc` | 到账 USDC 金额 |
-| `gasFee` / `gasFeeToken` | Gas 费及币种 |
-| `status` / `uiStatus` | 状态 |
-| `createdAt` / `updatedAt` / `completedAt` | 时间戳（ms） |
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `orderNo` | string | 入金订单 ID |
+| `channelOrderId` | string \| null | 通道订单 ID（Privy 直充为 null） |
+| `channel` | string | 通道名：`Privy` / `deBridge` / `jupiter` / `lifi` 等 |
+| `route` | string | 路由：`Wallet`（直充）/ `Bridge`（跨链）/ `Swap` |
+| `userId` | string | 用户 ID |
+| `tradeAccountId` | string \| null | 交易账户 ID |
+| `fromAddress` | string | 用户发起地址 |
+| `fromChain` | string | 发起链（SOL / ETH / TRON / BSC 等） |
+| `fromToken` | string | 发起币种（USDC / USDT / SOL 等） |
+| `fromAmount` | string | **用户原始发起金额**（USDC 小数，6位精度，如 `"200.340000"`） |
+| `txHash` | string \| null | 链上 txHash（⚠️ 当前只返回1个；Bridge 跨链实际有源链+目标链2笔，后续规划扩展为 `txList` 数组） |
+| `arrivedAmountUsdc` | string \| null | **实际到账 USDC**（Swap/Bridge 经滑点后的金额，USDC 小数 6位精度）；Privy 直充与 `fromAmount` 相同 |
+| `gasFee` | string \| null | Gas 费（仅 Swap 路由有值，Bridge/Wallet 为 null） |
+| `gasFeeToken` | string \| null | Gas 费币种（SOL / ETH 等，Bridge/Wallet 为 null） |
+| `status` | string | 原始状态值（`completed` / `confirmed` / `failed` / `pending` / `confirming`） |
+| `uiStatus` | string | 前端展示状态：`SUCCESS` / `FAIL` / `WAIT` |
+| `createdAt` | number \| null | 创建时间戳（ms） |
+| `updatedAt` | number \| null | 最后更新时间戳（ms） |
+| `completedAt` | number \| null | 完成时间戳（ms），未完成为 null |
 
-**示例响应**：
+> **`fromAmount` vs `arrivedAmountUsdc` 说明**
+> - `fromAmount`：用户钱包实际发出的金额（扣除链上 gas 前），是通知用户"您充值了多少"的依据
+> - `arrivedAmountUsdc`：经过 Swap/Bridge 后真正到账的 USDC 金额；Privy 直充两者相同；差值即为滑点/桥接费损耗
+
+> **⚠️ 当前已知局限（计划改进）**
+> - `txHash` 目前只返回 1 个哈希；Bridge 跨链场景存在源链 tx + 目标链 tx 2 笔；后续计划将 `txHash` 改为 `txList` 数组：`[{ txHash, fromAddress, toAddress, network }]`
+> - 当前不返回接收地址（`toAddress`）
+
+**示例响应（Swap 场景）**：
 ```json
 {
   "success": true,
@@ -1418,16 +1431,52 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
         "fromAddress": "BWeLyCoK...",
         "fromChain": "SOL",
         "fromToken": "USDT",
-        "fromAmount": "10000000",
+        "fromAmount": "10.000000",
         "txHash": "4fbV68hg...",
-        "arrivedAmountUsdc": "9980000",
-        "gasFee": "1000",
+        "arrivedAmountUsdc": "9.980000",
+        "gasFee": "0.001000",
         "gasFeeToken": "SOL",
         "status": "completed",
-        "uiStatus": "到账成功",
+        "uiStatus": "SUCCESS",
         "createdAt": 1767065966000,
         "updatedAt": 1767065980000,
         "completedAt": 1767065980000
+      }
+    ],
+    "total": 1,
+    "current": 1,
+    "pageSize": 20,
+    "pages": 1
+  }
+}
+```
+
+**示例响应（Bridge 跨链场景）**：
+```json
+{
+  "success": true,
+  "data": {
+    "records": [
+      {
+        "orderNo": "DCRJ202602290001345",
+        "channelOrderId": "bridge_order_xxx",
+        "channel": "deBridge",
+        "route": "Bridge",
+        "userId": "User ID1233",
+        "tradeAccountId": "账户ID",
+        "fromAddress": "0x1234...5678",
+        "fromChain": "ETH",
+        "fromToken": "USDC",
+        "fromAmount": "200.340000",
+        "txHash": "0xabc...",
+        "arrivedAmountUsdc": "198.900000",
+        "gasFee": null,
+        "gasFeeToken": null,
+        "status": "completed",
+        "uiStatus": "SUCCESS",
+        "createdAt": 1740844872000,
+        "updatedAt": 1740844900000,
+        "completedAt": 1740844900000
       }
     ],
     "total": 1,
