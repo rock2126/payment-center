@@ -1397,7 +1397,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `fromChain` | string | 发起链（SOL / ETH / TRON / BSC 等） |
 | `fromToken` | string | 发起币种（USDC / USDT / SOL 等） |
 | `fromAmount` | string | **用户原始发起金额**（USDC 小数，6位精度，如 `"200.340000"`） |
-| `txHash` | string \| null | 链上 txHash（⚠️ 当前只返回1个；Bridge 跨链实际有源链+目标链2笔，后续规划扩展为 `txList` 数组） |
+| `txList` | array | 链上交易列表（Wallet/Swap 通常1条；Bridge 跨链有2条：源链tx + 目标链tx） |
 | `arrivedAmountUsdc` | string \| null | **实际到账 USDC**（Swap/Bridge 经滑点后的金额，USDC 小数 6位精度）；Privy 直充与 `fromAmount` 相同 |
 | `gasFee` | string \| null | Gas 费（仅 Swap 路由有值，Bridge/Wallet 为 null） |
 | `gasFeeToken` | string \| null | Gas 费币种（SOL / ETH 等，Bridge/Wallet 为 null） |
@@ -1411,9 +1411,13 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 > - `fromAmount`：用户钱包实际发出的金额（扣除链上 gas 前），是通知用户"您充值了多少"的依据
 > - `arrivedAmountUsdc`：经过 Swap/Bridge 后真正到账的 USDC 金额；Privy 直充两者相同；差值即为滑点/桥接费损耗
 
-> **⚠️ 当前已知局限（计划改进）**
-> - `txHash` 目前只返回 1 个哈希；Bridge 跨链场景存在源链 tx + 目标链 tx 2 笔；后续计划将 `txHash` 改为 `txList` 数组：`[{ txHash, fromAddress, toAddress, network }]`
-> - 当前不返回接收地址（`toAddress`）
+> **`txList` 每项字段**
+> | 字段 | 说明 |
+> |------|------|
+> | `txHash` | 链上交易哈希 |
+> | `fromAddress` | 发起地址（Bridge 目标链tx该字段为 null） |
+> | `toAddress` | 接收地址（Bridge 源链tx该字段为 null） |
+> | `network` | 链名称：`Solana` / `Ethereum` / `Tron` / `BSC` / `Arbitrum` / `Base` |
 
 **示例响应（Swap 场景）**：
 ```json
@@ -1432,7 +1436,9 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
         "fromChain": "SOL",
         "fromToken": "USDT",
         "fromAmount": "10.000000",
-        "txHash": "4fbV68hg...",
+        "txList": [
+          { "txHash": "4fbV68hg...", "fromAddress": "BWeLyCoK...", "toAddress": "DestAddr...", "network": "Solana" }
+        ],
         "arrivedAmountUsdc": "9.980000",
         "gasFee": "0.001000",
         "gasFeeToken": "SOL",
@@ -1468,7 +1474,10 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
         "fromChain": "ETH",
         "fromToken": "USDC",
         "fromAmount": "200.340000",
-        "txHash": "0xabc...",
+        "txList": [
+          { "txHash": "0xabc...", "fromAddress": "0x1234...5678", "toAddress": null, "network": "Ethereum" },
+          { "txHash": "SolTxHash...", "fromAddress": null, "toAddress": "SolWalletAddr...", "network": "Solana" }
+        ],
         "arrivedAmountUsdc": "198.900000",
         "gasFee": null,
         "gasFeeToken": null,
