@@ -1521,42 +1521,166 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "success": true,
   "data": {
     "period": {
-      "startTime": 1743264000000,
-      "endTime": 1743350400000,
+      "startTime": 1743350400000,
+      "endTime": 1743436800000,
       "granularity": "hour"
     },
     "summary": {
       "deposit": {
         "total": "1234560000",
+        "totalDisplay": "1234.560000",
         "prevTotal": "980000000",
+        "prevTotalDisplay": "980.000000",
         "changePercent": 26.0,
+        "changeDirection": "up",
         "count": 382,
         "prevCount": 301
       },
       "withdrawal": {
         "total": "876540000",
+        "totalDisplay": "876.540000",
         "prevTotal": "920000000",
+        "prevTotalDisplay": "920.000000",
         "changePercent": -4.7,
+        "changeDirection": "down",
         "count": 215,
         "prevCount": 228
       }
     },
+    "todaySummary": {
+      "deposit": {
+        "total": "450000000",
+        "totalDisplay": "450.000000",
+        "prevTotal": "380000000",
+        "prevTotalDisplay": "380.000000",
+        "changePercent": 18.4,
+        "changeDirection": "up",
+        "count": 56,
+        "prevCount": 49
+      },
+      "withdrawal": {
+        "total": "320000000",
+        "totalDisplay": "320.000000",
+        "prevTotal": "410000000",
+        "prevTotalDisplay": "410.000000",
+        "changePercent": -21.9,
+        "changeDirection": "down",
+        "count": 31,
+        "prevCount": 38
+      }
+    },
+    "allTimeSummary": {
+      "deposit": {
+        "total": "98765400000",
+        "totalDisplay": "98765.400000",
+        "prevTotal": "98315400000",
+        "prevTotalDisplay": "98315.400000",
+        "changePercent": 0.46,
+        "changeDirection": "up",
+        "count": 4821,
+        "prevCount": 4765
+      },
+      "withdrawal": {
+        "total": "76543200000",
+        "totalDisplay": "76543.200000",
+        "prevTotal": "76223200000",
+        "prevTotalDisplay": "76223.200000",
+        "changePercent": 0.42,
+        "changeDirection": "up",
+        "count": 3107,
+        "prevCount": 3076
+      }
+    },
     "timeSeries": [
-      { "time": "2026-03-30 00:00", "depositAmount": "45000000", "withdrawalAmount": "32000000" }
+      {
+        "time": "2026-03-30 00:00",
+        "depositAmount": "45000000",
+        "depositAmountDisplay": "45.000000",
+        "withdrawalAmount": "32000000",
+        "withdrawalAmountDisplay": "32.000000"
+      }
     ],
     "tokenBreakdown": {
-      "deposit":    [{ "tokenId": "SOL_USDC", "amount": "980000000" }],
-      "withdrawal": [{ "tokenId": "SOL_USDC", "amount": "720000000" }]
+      "deposit":    [{ "tokenId": "SOL_USDC", "amount": "980000000", "amountDisplay": "980.000000" }],
+      "withdrawal": [{ "tokenId": "SOL_USDC", "amount": "720000000", "amountDisplay": "720.000000" }]
     },
     "channelBreakdown": {
-      "deposit":    [{ "tokenId": "direct", "amount": "600000000" }, { "tokenId": "bridge_eth", "amount": "380000000" }],
-      "withdrawal": [{ "tokenId": "direct", "amount": "450000000" }]
+      "deposit": [
+        { "channel": "direct",     "amount": "600000000", "amountDisplay": "600.000000" },
+        { "channel": "bridge_eth", "amount": "380000000", "amountDisplay": "380.000000" }
+      ],
+      "withdrawal": [
+        { "channel": "direct", "amount": "450000000", "amountDisplay": "450.000000" }
+      ]
     }
   }
 }
 ```
 
-> 注意：`channelBreakdown` 各项的键名为 `tokenId`（与 `tokenBreakdown` 共用同一序列化函数），值为通道标识符（`direct` / `swap` / `bridge_eth` / `bridge_sol` 等）。`changePercent` 为数字（null 表示上期为 0）。
+**返回字段说明**：
+
+| 字段路径 | 类型 | 说明 |
+|---------|------|------|
+| `period.startTime` | number | 本次查询起始时间（ms），默认今日 00:00:00 |
+| `period.endTime` | number | 本次查询结束时间（ms），默认当前时刻 |
+| `period.granularity` | string | 时序图粒度：`hour`（按小时）/ `day`（按天） |
+| **summary（自定义时间段汇总）** | | |
+| `summary.deposit.total` | string | 查询时间段内入金总额（USDC **最小单位**，整数字符串） |
+| `summary.deposit.totalDisplay` | string | 入金总额**可读格式**（USDC，保留 6 位小数，直接展示） |
+| `summary.deposit.prevTotal` | string | 上一个等长时间段的入金总额（最小单位） |
+| `summary.deposit.prevTotalDisplay` | string | 上期入金额可读格式 |
+| `summary.deposit.changePercent` | number \| null | 较上期涨跌百分比（如 `26.0` 表示涨 26%；上期为 0 时返回 `null`） |
+| `summary.deposit.changeDirection` | `"up"` \| `"down"` \| `"unchanged"` \| null | 涨跌方向（直接驱动↑↓图标颜色；上期为 0 时返回 `null`） |
+| `summary.deposit.count` | number | 查询时间段内入金笔数 |
+| `summary.deposit.prevCount` | number | 上一时间段入金笔数 |
+| `summary.withdrawal.*` | — | 同上，出金方向，字段命名完全对称 |
+| **todaySummary（今日，固定日历今日，不受查询参数影响）** | | |
+| `todaySummary.deposit.total` | string | 今日入金总额（最小单位） |
+| `todaySummary.deposit.totalDisplay` | string | 今日入金可读格式（直接展示） |
+| `todaySummary.deposit.prevTotal` | string | 昨日入金总额（最小单位） |
+| `todaySummary.deposit.prevTotalDisplay` | string | 昨日入金可读格式 |
+| `todaySummary.deposit.changePercent` | number \| null | 今日较昨日涨跌百分比 |
+| `todaySummary.deposit.changeDirection` | `"up"` \| `"down"` \| `"unchanged"` \| null | 今日较昨日涨跌方向 |
+| `todaySummary.deposit.count` | number | 今日入金笔数 |
+| `todaySummary.deposit.prevCount` | number | 昨日入金笔数 |
+| `todaySummary.withdrawal.*` | — | 同上，出金方向 |
+| **allTimeSummary（历史累计，prevTotal = 截至昨日的累计）** | | |
+| `allTimeSummary.deposit.total` | string | 历史全量入金总额（含今日，最小单位） |
+| `allTimeSummary.deposit.totalDisplay` | string | 历史累计入金可读格式（直接展示） |
+| `allTimeSummary.deposit.prevTotal` | string | 截至昨日的历史累计（= total − 今日入金，最小单位） |
+| `allTimeSummary.deposit.prevTotalDisplay` | string | 截至昨日累计可读格式 |
+| `allTimeSummary.deposit.changePercent` | number \| null | 今日新增占昨日累计的百分比（体现今日贡献度） |
+| `allTimeSummary.deposit.changeDirection` | `"up"` \| `"down"` \| `"unchanged"` \| null | 涨跌方向（通常为 `"up"` 或 `"unchanged"`） |
+| `allTimeSummary.deposit.count` | number | 历史累计入金总笔数 |
+| `allTimeSummary.deposit.prevCount` | number | 截至昨日的历史累计笔数（= count − 今日笔数） |
+| `allTimeSummary.withdrawal.*` | — | 同上，出金方向 |
+| **timeSeries（折线图数据）** | | |
+| `timeSeries[].time` | string | 时间点标签（`YYYY-MM-DD HH:mm` 按小时 / `YYYY-MM-DD` 按天） |
+| `timeSeries[].depositAmount` | string | 该时间粒度内入金金额（最小单位） |
+| `timeSeries[].depositAmountDisplay` | string | 入金金额可读格式（直接用于 Y 轴 / tooltip） |
+| `timeSeries[].withdrawalAmount` | string | 该时间粒度内出金金额（最小单位） |
+| `timeSeries[].withdrawalAmountDisplay` | string | 出金金额可读格式 |
+| **tokenBreakdown（币种横条图）** | | |
+| `tokenBreakdown.deposit[].tokenId` | string | 币种标识，如 `SOL_USDC` / `ETH_USDC` / `TRON_USDT` |
+| `tokenBreakdown.deposit[].amount` | string | 该币种入金总额（最小单位） |
+| `tokenBreakdown.deposit[].amountDisplay` | string | 该币种入金可读格式（直接展示在横条旁） |
+| `tokenBreakdown.withdrawal[]*` | — | 出金方向，字段完全对称 |
+| **channelBreakdown（通道饼图）** | | |
+| `channelBreakdown.deposit[].channel` | string | 通道标识：`direct`（Solana 直充）/ `swap`（SOL 非稳定币换入）/ `bridge_eth` / `bridge_tron` / `bridge_bsc` 等 |
+| `channelBreakdown.deposit[].amount` | string | 该通道入金总额（最小单位） |
+| `channelBreakdown.deposit[].amountDisplay` | string | 该通道入金可读格式（直接展示在饼图 tooltip） |
+| `channelBreakdown.withdrawal[]*` | — | 出金方向通道：`direct`（Solana 直转）/ `bridge_eth` 等 |
+
+**前端 KPI 卡片取值对照**：
+
+| 页面卡片 | 取值字段 | 展示字段 | 涨跌方向 |
+|---------|---------|---------|---------|
+| 今日入金 | `todaySummary.deposit.totalDisplay` | 直接渲染 | `todaySummary.deposit.changeDirection` |
+| 今日出金 | `todaySummary.withdrawal.totalDisplay` | 直接渲染 | `todaySummary.withdrawal.changeDirection` |
+| 累计入金 | `allTimeSummary.deposit.totalDisplay` | 直接渲染 | `allTimeSummary.deposit.changeDirection` |
+| 累计出金 | `allTimeSummary.withdrawal.totalDisplay` | 直接渲染 | `allTimeSummary.withdrawal.changeDirection` |
+
+> `todaySummary` / `allTimeSummary` 不受 `startTime`/`endTime` 查询参数影响，始终固定为日历今日 vs 昨日。`summary` 反映当前所选时间段的数据（用于折线图上方的范围汇总）。
 
 ---
 

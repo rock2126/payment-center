@@ -62,7 +62,7 @@
 
 import { Hono } from 'hono';
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and, like, gte, lte, desc, asc, sql, or, inArray } from 'drizzle-orm';
+import { eq, and, like, gte, lte, lt, desc, asc, sql, or, inArray } from 'drizzle-orm';
 import { randomBytes } from 'crypto';
 import type { Env } from '../index';
 import {
@@ -1816,6 +1816,7 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
   const now = Date.now();
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
+  const yesterdayStart = new Date(todayStart.getTime() - 86400_000);
 
   const startTime = c.req.query('startTime') ? parseInt(c.req.query('startTime')!) : todayStart.getTime();
   const endTime   = c.req.query('endTime')   ? parseInt(c.req.query('endTime')!)   : now;
@@ -1824,13 +1825,11 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
   const autoGran  = rangeMs < 3 * 24 * 60 * 60 * 1000 ? 'hour' : 'day';
   const gran      = (c.req.query('granularity') === 'day' ? 'day' : c.req.query('granularity') === 'hour' ? 'hour' : autoGran) as 'hour' | 'day';
 
-  // Previous period (same duration immediately before)
-  const prevStartTime = startTime - rangeMs;
-  const prevEndTime   = startTime;
+
 
   try {
-    // ---- Fetch completed deposits + withdrawals for current + prev period ----
-    const [allDeposits, allWithdrawals] = await Promise.all([
+    // ---- Fetch completed deposits + withdrawals for current + prev period + all-time + today + yesterday ----
+    const [allDeposits, allWithdrawals, allTimeDeposits, allTimeWithdrawals, todayDeposits, todayWithdrawals, yesterdayDeposits, yesterdayWithdrawals] = await Promise.all([
       db.select({
         depositId:  deposits.depositId,
         amount:     deposits.amount,
@@ -1842,7 +1841,7 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
         .from(deposits)
         .where(and(
           eq(deposits.status, 'completed'),
-          gte(deposits.createdAt, new Date(prevStartTime)),
+          gte(deposits.createdAt, new Date(startTime)),
           lte(deposits.createdAt, new Date(endTime)),
         ))
         .orderBy(asc(deposits.createdAt))
@@ -1859,11 +1858,60 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
         .from(withdrawals)
         .where(and(
           eq(withdrawals.status, 'completed'),
-          gte(withdrawals.createdAt, new Date(prevStartTime)),
+          gte(withdrawals.createdAt, new Date(startTime)),
           lte(withdrawals.createdAt, new Date(endTime)),
         ))
         .orderBy(asc(withdrawals.createdAt))
         .limit(5000),
+
+      // All-time: only need amount + count, no time filter
+      db.select({ amount: deposits.amount })
+        .from(deposits)
+        .where(eq(deposits.status, 'completed'))
+        .limit(100000),
+
+      db.select({ amount: withdrawals.amount })
+        .from(withdrawals)
+        .where(eq(withdrawals.status, 'completed'))
+        .limit(100000),
+
+      // Today: fixed to calendar today regardless of query params
+      db.select({ amount: deposits.amount })
+        .from(deposits)
+        .where(and(
+          eq(deposits.status, 'completed'),
+          gte(deposits.createdAt, todayStart),
+          lte(deposits.createdAt, new Date(now)),
+        ))
+        .limit(10000),
+
+      db.select({ amount: withdrawals.amount })
+        .from(withdrawals)
+        .where(and(
+          eq(withdrawals.status, 'completed'),
+          gte(withdrawals.createdAt, todayStart),
+          lte(withdrawals.createdAt, new Date(now)),
+        ))
+        .limit(10000),
+
+      // Yesterday: fixed to calendar yesterday 00:00 ~ today 00:00
+      db.select({ amount: deposits.amount })
+        .from(deposits)
+        .where(and(
+          eq(deposits.status, 'completed'),
+          gte(deposits.createdAt, yesterdayStart),
+          lt(deposits.createdAt, todayStart),
+        ))
+        .limit(10000),
+
+      db.select({ amount: withdrawals.amount })
+        .from(withdrawals)
+        .where(and(
+          eq(withdrawals.status, 'completed'),
+          gte(withdrawals.createdAt, yesterdayStart),
+          lt(withdrawals.createdAt, todayStart),
+        ))
+        .limit(10000),
     ]);
 
     // ---- Helpers ----
@@ -1872,6 +1920,22 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
 
     const toBigInt = (s: string | null | undefined): bigint => {
       try { return BigInt(s ?? '0'); } catch { return 0n; }
+    };
+
+    // Convert minimum-unit bigint to human-readable USDC string (6 decimal places)
+    const toDisplay = (v: bigint): string => {
+      const abs  = v < 0n ? -v : v;
+      const sign = v < 0n ? '-' : '';
+      const whole = abs / 1_000_000n;
+      const frac  = abs % 1_000_000n;
+      return `${sign}${whole}.${String(frac).padStart(6, '0')}`;
+    };
+
+    const changeDirection = (cur: bigint, prev: bigint): 'up' | 'down' | 'unchanged' | null => {
+      if (prev === 0n) return null;
+      if (cur > prev) return 'up';
+      if (cur < prev) return 'down';
+      return 'unchanged';
     };
 
     const granKey = (ms: number): string => {
@@ -1898,20 +1962,26 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
       return `bridge_${w.chainId.toLowerCase()}`;
     };
 
-    // Split into current / prev
-    const curDeposits  = allDeposits .filter(r => toMs(r.createdAt) >= startTime);
-    const prevDeposits = allDeposits .filter(r => toMs(r.createdAt) <  startTime);
-    const curWithdraws = allWithdrawals.filter(r => toMs(r.createdAt) >= startTime);
-    const prevWithdraws = allWithdrawals.filter(r => toMs(r.createdAt) <  startTime);
+    // Rename for clarity — these are the custom-range rows used for chart data
+    const curDeposits  = allDeposits;
+    const curWithdraws = allWithdrawals;
 
-    // ---- Summary ----
     const sumAmounts = (rows: Array<{ amount: string }>) =>
       rows.reduce((acc, r) => acc + toBigInt(r.amount), 0n);
 
-    const curDepTotal  = sumAmounts(curDeposits);
-    const prevDepTotal = sumAmounts(prevDeposits);
-    const curWdTotal   = sumAmounts(curWithdraws);
-    const prevWdTotal  = sumAmounts(prevWithdraws);
+    // ---- All-time summary ----
+    const allTimeDepTotal = sumAmounts(allTimeDeposits);
+    const allTimeWdTotal  = sumAmounts(allTimeWithdrawals);
+
+    // ---- Today summary (always calendar today, independent of query params) ----
+    const todayDepTotal       = sumAmounts(todayDeposits);
+    const todayWdTotal        = sumAmounts(todayWithdrawals);
+    const yesterdayDepTotal   = sumAmounts(yesterdayDeposits);
+    const yesterdayWdTotal    = sumAmounts(yesterdayWithdrawals);
+
+    // allTime prev = cumulative as of yesterday (exclude today's contribution)
+    const allTimePrevDepTotal = allTimeDepTotal - todayDepTotal;
+    const allTimePrevWdTotal  = allTimeWdTotal  - todayWdTotal;
 
     const pctChange = (cur: bigint, prev: bigint): number | null => {
       if (prev === 0n) return null;
@@ -1944,8 +2014,10 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([time, v]) => ({
         time,
-        depositAmount:    v.depositAmount.toString(),
-        withdrawalAmount: v.withdrawalAmount.toString(),
+        depositAmount:           v.depositAmount.toString(),
+        depositAmountDisplay:    toDisplay(v.depositAmount),
+        withdrawalAmount:        v.withdrawalAmount.toString(),
+        withdrawalAmountDisplay: toDisplay(v.withdrawalAmount),
       }));
 
     // ---- Token breakdown ----
@@ -1957,10 +2029,15 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
     for (const r of curWithdraws) {
       tokenWdMap.set(r.tokenId, (tokenWdMap.get(r.tokenId) ?? 0n) + toBigInt(r.amount));
     }
-    const sortByAmount = (map: Map<string, bigint>) =>
+    const sortByToken = (map: Map<string, bigint>) =>
       [...map.entries()]
         .sort(([, a], [, b]) => (a > b ? -1 : a < b ? 1 : 0))
-        .map(([tokenId, amount]) => ({ tokenId, amount: amount.toString() }));
+        .map(([tokenId, amount]) => ({ tokenId, amount: amount.toString(), amountDisplay: toDisplay(amount) }));
+
+    const sortByChannel = (map: Map<string, bigint>) =>
+      [...map.entries()]
+        .sort(([, a], [, b]) => (a > b ? -1 : a < b ? 1 : 0))
+        .map(([channel, amount]) => ({ channel, amount: amount.toString(), amountDisplay: toDisplay(amount) }));
 
     // ---- Channel breakdown ----
     const chanDepMap = new Map<string, bigint>();
@@ -1978,30 +2055,58 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
       success: true,
       data: {
         period: { startTime, endTime, granularity: gran },
-        summary: {
+        todaySummary: {
           deposit: {
-            total:         curDepTotal.toString(),
-            prevTotal:     prevDepTotal.toString(),
-            changePercent: pctChange(curDepTotal, prevDepTotal),
-            count:         curDeposits.length,
-            prevCount:     prevDeposits.length,
+            total:            todayDepTotal.toString(),
+            totalDisplay:     toDisplay(todayDepTotal),
+            prevTotal:        yesterdayDepTotal.toString(),
+            prevTotalDisplay: toDisplay(yesterdayDepTotal),
+            changePercent:    pctChange(todayDepTotal, yesterdayDepTotal),
+            changeDirection:  changeDirection(todayDepTotal, yesterdayDepTotal),
+            count:            todayDeposits.length,
+            prevCount:        yesterdayDeposits.length,
           },
           withdrawal: {
-            total:         curWdTotal.toString(),
-            prevTotal:     prevWdTotal.toString(),
-            changePercent: pctChange(curWdTotal, prevWdTotal),
-            count:         curWithdraws.length,
-            prevCount:     prevWithdraws.length,
+            total:            todayWdTotal.toString(),
+            totalDisplay:     toDisplay(todayWdTotal),
+            prevTotal:        yesterdayWdTotal.toString(),
+            prevTotalDisplay: toDisplay(yesterdayWdTotal),
+            changePercent:    pctChange(todayWdTotal, yesterdayWdTotal),
+            changeDirection:  changeDirection(todayWdTotal, yesterdayWdTotal),
+            count:            todayWithdrawals.length,
+            prevCount:        yesterdayWithdrawals.length,
+          },
+        },
+        allTimeSummary: {
+          deposit: {
+            total:            allTimeDepTotal.toString(),
+            totalDisplay:     toDisplay(allTimeDepTotal),
+            prevTotal:        allTimePrevDepTotal.toString(),
+            prevTotalDisplay: toDisplay(allTimePrevDepTotal),
+            changePercent:    pctChange(allTimeDepTotal, allTimePrevDepTotal),
+            changeDirection:  changeDirection(allTimeDepTotal, allTimePrevDepTotal),
+            count:            allTimeDeposits.length,
+            prevCount:        allTimeDeposits.length - todayDeposits.length,
+          },
+          withdrawal: {
+            total:            allTimeWdTotal.toString(),
+            totalDisplay:     toDisplay(allTimeWdTotal),
+            prevTotal:        allTimePrevWdTotal.toString(),
+            prevTotalDisplay: toDisplay(allTimePrevWdTotal),
+            changePercent:    pctChange(allTimeWdTotal, allTimePrevWdTotal),
+            changeDirection:  changeDirection(allTimeWdTotal, allTimePrevWdTotal),
+            count:            allTimeWithdrawals.length,
+            prevCount:        allTimeWithdrawals.length - todayWithdrawals.length,
           },
         },
         timeSeries,
         tokenBreakdown: {
-          deposit:    sortByAmount(tokenDepMap),
-          withdrawal: sortByAmount(tokenWdMap),
+          deposit:    sortByToken(tokenDepMap),
+          withdrawal: sortByToken(tokenWdMap),
         },
         channelBreakdown: {
-          deposit:    sortByAmount(chanDepMap),
-          withdrawal: sortByAmount(chanWdMap),
+          deposit:    sortByChannel(chanDepMap),
+          withdrawal: sortByChannel(chanWdMap),
         },
       },
     });
