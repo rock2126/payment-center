@@ -1919,7 +1919,7 @@ export async function processPendingBridges(env: Env): Promise<{
             if (!rpcUrl) continue;
             
             // � 热钱包（用户打开了充值页）：跳过零余额冷却，每次 cron 都扫
-            // 冷钱包：5 分钟零余额冷却，节省 Ankr RPC 消耗
+            // 冷钱包：1 小时零余额冷却，节省 Ankr RPC 消耗
             const zeroKey = `scan:zero:${chain}:${evmAddress}:${token}`;
             const isHot = !!(await env.KV?.get(`deposit:hot:${chain}:${evmAddress}`));
             if (!isHot && await env.KV?.get(zeroKey)) {
@@ -2002,7 +2002,7 @@ export async function processPendingBridges(env: Env): Promise<{
                   });
                   
                   // 🔥 标记 Solana 地址为热钱包，让 deposit-monitor 扫描
-                  await env.KV?.put(`deposit:hot:solana:${solanaAddress}`, '1', { expirationTtl: 7200 });
+                  await env.KV?.put(`deposit:hot:solana:${solanaAddress}`, '1', { expirationTtl: 3600 });
                   
                   success++;
                 } else {
@@ -2036,7 +2036,7 @@ export async function processPendingBridges(env: Env): Promise<{
           if (!tokenConfig) continue;
           
           // � 热钱包（用户打开了充值页）：跳过零余额冷却，每次 cron 都扫
-          // 冷钱包：5 分钟零余额冷却，节省 Ankr RPC 消耗
+          // 冷钱包：1 小时零余额冷却，节省 Ankr RPC 消耗
           const tronZeroKey = `scan:zero:tron:${tronAddress}:${token}`;
           const isTronHot = !!(await env.KV?.get(`deposit:hot:tron:${tronAddress}`));
           if (!isTronHot && await env.KV?.get(tronZeroKey)) {
@@ -2086,9 +2086,9 @@ export async function processPendingBridges(env: Env): Promise<{
               
               if (result.success) {
                 console.log(`[AutoBridge] ✅ TRON bridge initiated: TRON ${token} -> BSC, orderId: ${result.orderId}`);
-                // 🔥 TRON→BSC→SOL 整个流程耗时 30-60 分钟，提前标热 Solana 钱包（4 小时）
+                // 🔥 TRON→BSC→SOL 整个流程耗时 30-60 分钟，提前标热 Solana 钱包（1 小时）
                 // 确保 deposit-monitor 在最终 USDC 到账时能及时扫描到
-                await env.KV?.put(`deposit:hot:solana:${solanaAddress}`, '1', { expirationTtl: 14400 });
+                await env.KV?.put(`deposit:hot:solana:${solanaAddress}`, '1', { expirationTtl: 3600 });
                 success++;
               } else {
                 console.error(`[AutoBridge] ❌ TRON bridge failed: ${result.error}`);
@@ -2183,7 +2183,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               
               // 🔥 标记 Solana 地址为热钱包，让 deposit-monitor 扫描
               if (order.solanaAddress) {
-                await env.KV?.put(`deposit:hot:solana:${order.solanaAddress}`, '1', { expirationTtl: 7200 });
+                await env.KV?.put(`deposit:hot:solana:${order.solanaAddress}`, '1', { expirationTtl: 3600 });
               }
               
               console.log(`[AutoBridge:TRON] ✅ BSC → Solana initiated: ${bscToSolResult.txHash}`);
