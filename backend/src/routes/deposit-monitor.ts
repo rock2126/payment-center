@@ -523,14 +523,53 @@ async function checkWalletDeposits(
             } else if (privyUserId && privyUserId !== 'unknown') {
               // 写防重 key（先写防重，再铸造，避免 Worker 超时导致重复入队）
               await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
-              console.log(`[DepositMonitor] 🪙 Minting ${depositRecord.amount} MUSD for userId=${privyUserId}...`);
+              // 🔥 若有跨链桥原始入金记录，铸造原始金额（补偿桥接手续费损耗）
+              const originKey = `bridge:origin:sol:${walletAddress}`;
+              const originAmountStr = await env.KV?.get(originKey);
+              const mintAmount = originAmountStr && BigInt(originAmountStr) > diff
+                ? BigInt(originAmountStr)
+                : diff;
+              if (originAmountStr) {
+                console.log(`[DepositMonitor] 🪙 Bridge origin amount found: ${originAmountStr}, arrived: ${diff.toString()}, minting: ${mintAmount.toString()}`);
+                await env.KV?.delete(originKey);
+              }
+              console.log(`[DepositMonitor] 🪙 Minting ${mintAmount.toString()} MUSD for userId=${privyUserId}...`);
               const { mintMusdDirect } = await import('../services/musd');
-              mintMusdDirect(env, diff, privyUserId)
-                .then((sig: string) => {
-                  console.log(`[DepositMonitor] ✅ MUSD minted: userId=${privyUserId} amount=${diff.toString()} sig=${sig}`);
+              mintMusdDirect(env, mintAmount, privyUserId)
+                .then(async (sig: string) => {
+                  console.log(`[DepositMonitor] ✅ MUSD minted: userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
+                  // 🔥 有补偿金额时写入 depositCompensations
+                  const compensationAmt = mintAmount - diff;
+                  if (compensationAmt > 0n && env.D1_COBO_DATABASE) {
+                    try {
+                      const { drizzle: drzl } = await import('drizzle-orm/d1');
+                      const sch = await import('../database/privy-schema');
+                      const compDb = drzl(env.D1_COBO_DATABASE, { schema: sch });
+                      await compDb.insert(sch.depositCompensations).values({
+                        compensationId:       `dc_autobr_${depositRecord.txHash || Date.now()}_${walletAddress.slice(0, 8)}`,
+                        userId:               privyUserId,
+                        depositId:            null,
+                        bridgeOrderId:        null,
+                        swapOrderId:          null,
+                        sourceChain:          'evm',
+                        sourceToken:          'USDT',
+                        originalTxHash:       depositRecord.txHash || null,
+                        originalAmount:       mintAmount.toString(),
+                        actualReceivedAmount: diff.toString(),
+                        compensationAmount:   compensationAmt.toString(),
+                        mintTxSignature:      sig,
+                        status:               'completed',
+                        createdAt:            new Date(),
+                        updatedAt:            new Date(),
+                      }).onConflictDoNothing();
+                      console.log(`[DepositMonitor] 📝 Compensation recorded: ${compensationAmt.toString()} for userId=${privyUserId}`);
+                    } catch (compErr: any) {
+                      console.error(`[DepositMonitor] ❌ Failed to record compensation:`, compErr.message);
+                    }
+                  }
                 })
                 .catch((err: any) => {
-                  console.error(`[DepositMonitor] ❌ MUSD mint FAILED: userId=${privyUserId} amount=${diff.toString()} error=${err.message}`);
+                  console.error(`[DepositMonitor] ❌ MUSD mint FAILED: userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`);
                   // 铸造失败则删除防重 key，允许下次重试
                   env.KV?.delete(dedupKey).catch(() => {});
                 });
@@ -858,12 +897,53 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           console.log(`[MUSD Mint] ⏭️ Already minted for deposit=${depositId}, skipping duplicate`);
         } else {
           await env.KV?.put(mintDedupKey, '1', { expirationTtl: 86400 * 7 });
-          mintMusdDirect(env, BigInt(deposit.rawAmount), tradeAccountId).then(
-            (mintSig) => {
+          // 🔥 若有跨链桥原始入金记录，铸造原始金额（补偿桥接手续费损耗）
+          const solOriginKey = `bridge:origin:sol:${deposit.address}`;
+          const solOriginAmountStr = await env.KV?.get(solOriginKey);
+          const rawAmountBigInt = BigInt(deposit.rawAmount);
+          const mintAmountForD1 = solOriginAmountStr && BigInt(solOriginAmountStr) > rawAmountBigInt
+            ? BigInt(solOriginAmountStr)
+            : rawAmountBigInt;
+          if (solOriginAmountStr) {
+            console.log(`[MUSD Mint] 🪙 Bridge origin: ${solOriginAmountStr}, arrived: ${deposit.rawAmount}, minting: ${mintAmountForD1.toString()}`);
+            await env.KV?.delete(solOriginKey);
+          }
+          mintMusdDirect(env, mintAmountForD1, tradeAccountId).then(
+            async (mintSig) => {
               console.log(
                 `[MUSD Mint] deposit=${depositId} tradeAccountId=${tradeAccountId}`,
-                `amount=${deposit.rawAmount} sig=${mintSig}`,
+                `amount=${mintAmountForD1.toString()} sig=${mintSig}`,
               );
+              // 🔥 有补偿金额时写入 depositCompensations
+              const rawAmountBn2 = BigInt(deposit.rawAmount);
+              const compensationAmt2 = mintAmountForD1 - rawAmountBn2;
+              if (compensationAmt2 > 0n && env.D1_COBO_DATABASE) {
+                try {
+                  const { drizzle: drzl2 } = await import('drizzle-orm/d1');
+                  const sch2 = await import('../database/privy-schema');
+                  const compDb2 = drzl2(env.D1_COBO_DATABASE, { schema: sch2 });
+                  await compDb2.insert(sch2.depositCompensations).values({
+                    compensationId:       `dc_autobr_${deposit.txHash || depositId}_${tradeAccountId.slice(0, 8)}`,
+                    userId:               tradeAccountId,
+                    depositId:            depositId,
+                    bridgeOrderId:        null,
+                    swapOrderId:          null,
+                    sourceChain:          'evm',
+                    sourceToken:          deposit.token,
+                    originalTxHash:       deposit.txHash || null,
+                    originalAmount:       mintAmountForD1.toString(),
+                    actualReceivedAmount: deposit.rawAmount,
+                    compensationAmount:   compensationAmt2.toString(),
+                    mintTxSignature:      mintSig,
+                    status:               'completed',
+                    createdAt:            new Date(),
+                    updatedAt:            new Date(),
+                  }).onConflictDoNothing();
+                  console.log(`[MUSD Mint] 📝 Compensation recorded: ${compensationAmt2.toString()} for tradeAccountId=${tradeAccountId}`);
+                } catch (compErr: any) {
+                  console.error(`[MUSD Mint] ❌ Failed to record compensation:`, compErr.message);
+                }
+              }
             },
           ).catch((mintErr: any) => {
             // 铸造失败不阻断入金流程，删除防重 key 允许下次重试，记录错误

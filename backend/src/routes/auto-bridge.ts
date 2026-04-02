@@ -1954,6 +1954,13 @@ export async function processPendingBridges(env: Env): Promise<{
               processed++;
               
               try {
+                // 🔥 保存原始入金金额（统一为 6 位精度）供 deposit-monitor 铸造等额 MUSD 使用
+                // BSC USDT/USDC 为 18 位精度，需除以 1e12 换算成 6 位
+                const origAmount6dec = tokenConfig.decimals === 18
+                  ? (balance / BigInt(1_000_000_000_000)).toString()
+                  : balance.toString();
+                await env.KV?.put(`bridge:origin:sol:${solanaAddress}`, origAmount6dec, { expirationTtl: 7200 });
+
                 // 执行桥接
                 const result = await executeBridge(env, {
                   chain,
@@ -2058,6 +2065,9 @@ export async function processPendingBridges(env: Env): Promise<{
             processed++;
             
             try {
+              // 🔥 保存 TRON 原始入金金额（TRON USDT 本身为 6 位精度）
+              await env.KV?.put(`bridge:origin:sol:${solanaAddress}`, balance.toString(), { expirationTtl: 7200 });
+
               // 执行 TRON → BSC 桥接
               const result = await executeTronBridge(env, {
                 walletId: tronWalletId,
