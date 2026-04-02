@@ -28,6 +28,7 @@
 2. [资金流水 API](#二资金流水-api)
 3. [出金安全验证 API](#三出金安全验证-api)
 4. [管理后台 API（订单+渠道+通道配置）](#四管理后台-api订单渠道通道配置)
+   - [补入金明细 API（Swap/Bridge 资损补贴）](#补入金明细-apiswapbridge-资损补贴)
 5. [资产管理 API](#五资产管理-api)
 6. [存款监控 API](#六存款监控-api)
 6.5. [存款地址 & 支持链/币种配置 API（扫码转入）](#六五存款地址--支持链币种配置-api扫码转入)
@@ -2257,6 +2258,127 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   }
 }
 ```
+
+---
+
+## 补入金明细 API（Swap/Bridge 资损补贴）
+
+前缀：`/api/trade-payment/paymentApi`，**需要 API Key 认证**（`X-API-Key` header）。
+
+> **业务说明**：用户通过 Bridge 或 Swap 入金时，由于滑点/手续费会产生实际到账金额小于原始入金金额的情况。系统基于**初始交易 TxHash 的原始金额**铸造 MUSD（而非实际到账量），并将补贴差额记录在 `deposit_compensations` 表中，以便管理后台查看和核对。
+
+---
+
+### GET /api/trade-payment/paymentApi/depositCompensation/summary
+
+**功能**：补贴概览 KPI 统计（总笔数、已完成、待处理、失败、原始金额合计、实际到账合计、补贴金额合计等）
+
+**认证**：`X-API-Key` header
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `userId` | string | 按用户 ID 过滤 |
+| `tradeAccountId` | string | 按交易账户 ID 过滤 |
+| `sourceChain` | string | 来源链（ETH / BSC / TRON / ARB / MATIC / BASE / SOL），自动转大写 |
+| `startTime` | number | 开始时间戳（毫秒） |
+| `endTime` | number | 结束时间戳（毫秒） |
+
+**成功响应**：
+
+```json
+{
+  "success": true,
+  "data": {
+    "totalCount": 128,
+    "completedCount": 120,
+    "pendingCount": 5,
+    "failedCount": 3,
+    "totalOriginalAmount": "125430.000000",
+    "totalActualReceivedAmount": "124876.123456",
+    "totalCompensationAmount": "553.876544",
+    "completedCompensationAmount": "520.100000"
+  }
+}
+```
+
+> **说明**：金额字段均为 USDC 可读格式（6 位小数），基于 6 decimal 微单位累加后转换。
+
+---
+
+### GET /api/trade-payment/paymentApi/depositCompensation/list
+
+**功能**：补贴明细分页列表
+
+**认证**：`X-API-Key` header
+
+**查询参数**：
+
+| 参数 | 类型 | 默认 | 说明 |
+|------|------|------|------|
+| `userId` | string | — | 按用户 ID 过滤 |
+| `tradeAccountId` | string | — | 按交易账户 ID 过滤 |
+| `sourceChain` | string | — | 来源链（自动转大写） |
+| `sourceToken` | string | — | 来源代币（USDT / USDC，自动转大写） |
+| `bridgeOrderId` | string | — | 关联 Bridge 订单号 |
+| `swapOrderId` | string | — | 关联 Swap 订单号 |
+| `status` | string | — | `pending` \| `completed` \| `failed` |
+| `startTime` | number | — | 开始时间戳（毫秒） |
+| `endTime` | number | — | 结束时间戳（毫秒） |
+| `current` | number | 1 | 当前页码 |
+| `pageSize` | number | 20 | 每页条数（最大 100） |
+
+**成功响应**：
+
+```json
+{
+  "success": true,
+  "data": {
+    "records": [
+      {
+        "compensationId": "dc_bridge_ORDER123_1712345678901",
+        "userId": "123456",
+        "depositId": "DEP-1712345678-abcd1234",
+        "bridgeOrderId": "ORDER123",
+        "swapOrderId": null,
+        "sourceChain": "ETH",
+        "sourceToken": "USDT",
+        "originalTxHash": "0xabc123...",
+        "originalAmount": "1000.000000",
+        "actualReceivedAmount": "998.712345",
+        "compensationAmount": "1.287655",
+        "originalAmountRaw": "1000000000",
+        "actualReceivedAmountRaw": "998712345",
+        "compensationAmountRaw": "1287655",
+        "mintTxSignature": "5Kj7f...",
+        "status": "completed",
+        "errorMessage": null,
+        "createdAt": 1712345678000,
+        "updatedAt": 1712345679000
+      }
+    ],
+    "total": 128,
+    "current": 1,
+    "pageSize": 20,
+    "pages": 7
+  }
+}
+```
+
+**字段说明**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `compensationId` | string | 补贴记录唯一 ID，格式：`dc_bridge_{orderId}_{ts}` 或 `dc_swap_{orderId}_{ts}` |
+| `sourceChain` | string | 原始来源链（ETH / BSC / TRON / ARB / MATIC / BASE / SOL） |
+| `sourceToken` | string | 原始代币（USDT / USDC） |
+| `originalAmount` | string | 初始交易原始金额（USDC 可读，6 位小数） |
+| `actualReceivedAmount` | string | Bridge/Swap 后实际到账金额（USDC 可读，6 位小数） |
+| `compensationAmount` | string | 补贴差额 = originalAmount − actualReceivedAmount |
+| `*Raw` | string | 对应字段的 6 decimal 微单位原始值（供精确计算） |
+| `mintTxSignature` | string \| null | MUSD 铸造交易签名（Solana） |
+| `status` | string | `pending`（铸造中）\| `completed`（铸造成功）\| `failed`（铸造失败） |
 
 ---
 

@@ -1245,9 +1245,39 @@ async function confirmSwapDeposit(params: {
         swapOrderId: orderId,
         db: dbInstance,
       });
-      // 铸造等额 MUSD 到用户 Privy 钱包（actualAmount 是 microunits，传 BigInt 避免二次乘法）
-      mintMusdDirect(env, BigInt(actualAmount), userId).then((sig) => {
-        console.log(`[MUSD Mint] SwapDeposit orderId=${orderId} userId=${userId} amount=${actualAmount} sig=${sig}`);
+      // 铸造 MUSD：按初始入金 fromAmount（Solana USDT/TOKEN，6 dec = MUSD 6 dec），补贴 Swap 滑点
+      const mintAmountSwap      = BigInt(fromAmount);
+      const actualAmountSwapBn  = BigInt(actualAmount);
+      const compensationSwap    = mintAmountSwap > actualAmountSwapBn ? mintAmountSwap - actualAmountSwapBn : 0n;
+      mintMusdDirect(env, mintAmountSwap, userId).then(async (sig) => {
+        console.log(
+          `[MUSD Mint] SwapDeposit orderId=${orderId} userId=${userId}`,
+          `original=${mintAmountSwap} actual=${actualAmount} compensation=${compensationSwap} sig=${sig}`,
+        );
+        if (compensationSwap > 0n) {
+          try {
+            const compDb = drizzle(env.D1_COBO_DATABASE!, { schema });
+            await compDb.insert(schema.depositCompensations).values({
+              compensationId:       `dc_swap_${orderId}_${Date.now()}`,
+              userId,
+              depositId:            depositId ?? null,
+              bridgeOrderId:        null,
+              swapOrderId:          orderId,
+              sourceChain:          'SOL',
+              sourceToken:          fromToken,
+              originalTxHash:       txHash ?? null,
+              originalAmount:       mintAmountSwap.toString(),
+              actualReceivedAmount: actualAmount,
+              compensationAmount:   compensationSwap.toString(),
+              mintTxSignature:      sig,
+              status:               'completed',
+              createdAt:            new Date(),
+              updatedAt:            new Date(),
+            }).onConflictDoNothing();
+          } catch (compErr: any) {
+            console.error(`[Compensation] Failed to record swap compensation orderId=${orderId}:`, compErr.message);
+          }
+        }
       }).catch((err: any) => {
         console.error(`[MUSD Mint] FAILED SwapDeposit orderId=${orderId}:`, err.message);
       });
@@ -1401,9 +1431,39 @@ export async function processSwapOrders(
             swapOrderId: order.orderId,
             db,
           });
-          // 铸造等额 MUSD 到用户 Privy 钱包（depositAmount 是 microunits，传 BigInt 避免二次乘法）
-          mintMusdDirect(env, BigInt(depositAmount), order.userId).then((sig) => {
-            console.log(`[MUSD Mint] SyncSwapDeposit orderId=${order.orderId} userId=${order.userId} amount=${depositAmount} sig=${sig}`);
+          // 铸造 MUSD：按初始入金 sourceAmount（Solana TOKEN，6 dec），补贴 Swap 滑点
+          const mintAmountSync      = BigInt(order.sourceAmount);
+          const depositAmountBn     = BigInt(depositAmount);
+          const compensationSync    = mintAmountSync > depositAmountBn ? mintAmountSync - depositAmountBn : 0n;
+          mintMusdDirect(env, mintAmountSync, order.userId).then(async (sig) => {
+            console.log(
+              `[MUSD Mint] SyncSwapDeposit orderId=${order.orderId} userId=${order.userId}`,
+              `original=${mintAmountSync} actual=${depositAmount} compensation=${compensationSync} sig=${sig}`,
+            );
+            if (compensationSync > 0n) {
+              try {
+                const compDb = drizzle(env.D1_COBO_DATABASE!, { schema });
+                await compDb.insert(schema.depositCompensations).values({
+                  compensationId:       `dc_swapsync_${order.orderId}_${Date.now()}`,
+                  userId:               order.userId,
+                  depositId:            order.depositId ?? null,
+                  bridgeOrderId:        null,
+                  swapOrderId:          order.orderId,
+                  sourceChain:          'SOL',
+                  sourceToken:          order.sourceToken,
+                  originalTxHash:       order.txHash ?? null,
+                  originalAmount:       mintAmountSync.toString(),
+                  actualReceivedAmount: depositAmount,
+                  compensationAmount:   compensationSync.toString(),
+                  mintTxSignature:      sig,
+                  status:               'completed',
+                  createdAt:            new Date(),
+                  updatedAt:            new Date(),
+                }).onConflictDoNothing();
+              } catch (compErr: any) {
+                console.error(`[Compensation] Failed to record swapsync compensation orderId=${order.orderId}:`, compErr.message);
+              }
+            }
           }).catch((err: any) => {
             console.error(`[MUSD Mint] FAILED SyncSwapDeposit orderId=${order.orderId}:`, err.message);
           });

@@ -51,6 +51,30 @@ import {
   checkSlippage,
 } from '../services/riskControl';
 
+// ─── Bridge sourceAmount 精度归一化 ───────────────────────────────────────────
+// 各链稳定币小数位：只有 BSC USDT/USDC 是 18 dec，其余均 6 dec
+const BRIDGE_TOKEN_DECIMALS: Record<string, Record<string, number>> = {
+  ETH:  { USDT: 6,  USDC: 6  },
+  TRON: { USDT: 6,  USDC: 6  },
+  BSC:  { USDT: 18, USDC: 18 },
+  ARB:  { USDT: 6,  USDC: 6  },
+  MATIC:{ USDT: 6,  USDC: 6  },
+  BASE: { USDT: 6,  USDC: 6  },
+  SOL:  { USDT: 6,  USDC: 6  },
+};
+
+/**
+ * 将 sourceAmount（源链最小单位）归一化为 MUSD 6 dec 最小单位。
+ * 例：BSC USDT 1000 USDT = 1_000 * 10^18，归一化后 = 1_000 * 10^6。
+ */
+function normalizeSrcToMusd6(rawAmount: string, sourceChain: string, sourceToken: string): bigint {
+  const decimals = BRIDGE_TOKEN_DECIMALS[sourceChain]?.[sourceToken] ?? 6;
+  const raw = BigInt(rawAmount);
+  if (decimals === 6)  return raw;
+  if (decimals > 6)    return raw / BigInt(10 ** (decimals - 6));
+  return raw * BigInt(10 ** (6 - decimals));
+}
+
 // KV 键前缀
 const KV_PREFIX = 'BRIDGE_ORDER';
 const PENDING_ORDERS_KEY = 'DEBRIDGE_PENDING_ORDERS';
@@ -1342,9 +1366,44 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
                   db,
                 });
                 console.log(`[DeBridge Monitor] ✅ Ledger deposit completed`);
-                // 铸造等额 MUSD 到用户 Privy 钱包（actualAmount 是 microunits，传 BigInt 避免二次乘法）
-                mintMusdDirect(env, BigInt(actualAmount), localOrder.userId).then((sig) => {
-                  console.log(`[MUSD Mint] DeBridge orderId=${orderId} userId=${localOrder.userId} amount=${actualAmount} sig=${sig}`);
+                // 铸造 MUSD：按初始入金金额（归一化 6 dec），而非 Bridge 后实际到账 USDC
+                const mintAmount = normalizeSrcToMusd6(
+                  localOrder.sourceAmount,
+                  localOrder.sourceChain,
+                  localOrder.sourceToken,
+                );
+                const actualAmountBn    = BigInt(actualAmount);
+                const compensationAmount = mintAmount > actualAmountBn ? mintAmount - actualAmountBn : 0n;
+                mintMusdDirect(env, mintAmount, localOrder.userId).then(async (sig) => {
+                  console.log(
+                    `[MUSD Mint] DeBridge orderId=${orderId} userId=${localOrder.userId}`,
+                    `original=${mintAmount} actual=${actualAmount} compensation=${compensationAmount} sig=${sig}`,
+                  );
+                  // 写入补入金记录
+                  if (compensationAmount > 0n) {
+                    try {
+                      const compDb = drizzle(env.D1_COBO_DATABASE!, { schema });
+                      await compDb.insert(schema.depositCompensations).values({
+                        compensationId:       `dc_bridge_${orderId}_${Date.now()}`,
+                        userId:               localOrder.userId,
+                        depositId:            localOrder.coboDepositId ?? null,
+                        bridgeOrderId:        orderId,
+                        swapOrderId:          null,
+                        sourceChain:          localOrder.sourceChain,
+                        sourceToken:          localOrder.sourceToken,
+                        originalTxHash:       localOrder.txHash ?? null,
+                        originalAmount:       mintAmount.toString(),
+                        actualReceivedAmount: actualAmount,
+                        compensationAmount:   compensationAmount.toString(),
+                        mintTxSignature:      sig,
+                        status:               'completed',
+                        createdAt:            new Date(),
+                        updatedAt:            new Date(),
+                      }).onConflictDoNothing();
+                    } catch (compErr: any) {
+                      console.error(`[Compensation] Failed to record bridge compensation orderId=${orderId}:`, compErr.message);
+                    }
+                  }
                 }).catch((err: any) => {
                   console.error(`[MUSD Mint] FAILED DeBridge orderId=${orderId}:`, err.message);
                 });

@@ -574,3 +574,39 @@ export const userTransactions = sqliteTable("user_transactions", {
 
 export type UserTransaction    = typeof userTransactions.$inferSelect;
 export type NewUserTransaction = typeof userTransactions.$inferInsert;
+
+// ─── 补入金记录表（Swap/Bridge 滑点资损补贴） ─────────────────────────────────
+// 当用户通过其他链入金经 Swap 或 Bridge 到账 USDC 数量小于初始入金数量时，
+// 系统根据初始交易 TxHash 的金额铸造等额 MUSD，并将差额记录在此表中。
+export const depositCompensations = sqliteTable("deposit_compensations", {
+  id:                   integer("id").primaryKey({ autoIncrement: true }),
+  compensationId:       text("compensation_id").notNull().unique(),  // 补贴记录 ID
+  userId:               text("user_id").notNull(),                   // 用户 ID（tradeAccountId）
+  depositId:            text("deposit_id"),                          // 关联 deposits.deposit_id（可为空）
+  bridgeOrderId:        text("bridge_order_id"),                     // 关联 bridge_orders.order_id（Bridge 场景）
+  swapOrderId:          text("swap_order_id"),                       // 关联 swap_orders.order_id（Swap 场景）
+  sourceChain:          text("source_chain").notNull(),              // 初始入金来源链 ETH / TRON / BSC / SOL ...
+  sourceToken:          text("source_token").notNull(),              // 初始入金代币 USDT / USDC
+  originalTxHash:       text("original_tx_hash"),                   // 初始入金 TxHash（链上溯源依据）
+  // 以下金额均为 MUSD/USDC 最小单位（6 位精度，整数字符串）
+  originalAmount:       text("original_amount").notNull(),           // 初始入金金额（归一化 6 dec）
+  actualReceivedAmount: text("actual_received_amount").notNull(),    // Bridge/Swap 后实际到账 USDC 金额
+  compensationAmount:   text("compensation_amount").notNull(),       // 补贴金额 = originalAmount - actualReceivedAmount
+  mintTxSignature:      text("mint_tx_signature"),                   // Solana 铸币交易签名
+  // pending | completed | failed
+  status:               text("status").notNull().default("pending"),
+  errorMessage:         text("error_message"),
+  createdAt:            integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt:            integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+}, (t) => ({
+  idxCompensationId: index("idx_dc_compensation_id").on(t.compensationId),
+  idxUser:           index("idx_dc_user_id").on(t.userId),
+  idxDepositId:      index("idx_dc_deposit_id").on(t.depositId),
+  idxBridgeOrderId:  index("idx_dc_bridge_order_id").on(t.bridgeOrderId),
+  idxSwapOrderId:    index("idx_dc_swap_order_id").on(t.swapOrderId),
+  idxStatus:         index("idx_dc_status").on(t.status),
+  idxCreatedAt:      index("idx_dc_created_at").on(t.createdAt),
+}));
+
+export type DepositCompensation    = typeof depositCompensations.$inferSelect;
+export type NewDepositCompensation = typeof depositCompensations.$inferInsert;

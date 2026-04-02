@@ -78,6 +78,7 @@ import {
   pendingBridgeSummary,
   pendingSwapSummary,
   tokenConfigs,
+  depositCompensations,
   type NewChannelConfig,
   type NewChannelTokenConfig,
 } from '../database/privy-schema';
@@ -3339,4 +3340,162 @@ tradePaymentRoutes.get('/config/filterOptions', async (c) => {
   }
 });
 
+// ================================================================
+// 补入金明细（Swap / Bridge 滑点资损补贴）
+// ================================================================
+
+/**
+ * GET /depositCompensation/summary
+ * 补贴概览 KPI
+ * Query: userId, tradeAccountId, sourceChain, startTime, endTime
+ */
+tradePaymentRoutes.get('/depositCompensation/summary', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+
+  const userId       = c.req.query('userId');
+  const tradeAccId   = c.req.query('tradeAccountId');
+  const sourceChain  = c.req.query('sourceChain')?.toUpperCase();
+  const startTime    = c.req.query('startTime') ? parseInt(c.req.query('startTime')!) : undefined;
+  const endTime      = c.req.query('endTime')   ? parseInt(c.req.query('endTime')!)   : undefined;
+
+  const conditions: any[] = [];
+  if (userId)      conditions.push(eq(depositCompensations.userId, userId));
+  if (tradeAccId)  conditions.push(eq(depositCompensations.userId, tradeAccId));
+  if (sourceChain) conditions.push(eq(depositCompensations.sourceChain, sourceChain));
+  if (startTime)   conditions.push(gte(depositCompensations.createdAt, new Date(startTime)));
+  if (endTime)     conditions.push(lte(depositCompensations.createdAt, new Date(endTime)));
+
+  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+  try {
+    const rows = await db.select().from(depositCompensations).where(whereClause);
+
+    const totalCount         = rows.length;
+    const completedCount     = rows.filter(r => r.status === 'completed').length;
+    const pendingCount       = rows.filter(r => r.status === 'pending').length;
+    const failedCount        = rows.filter(r => r.status === 'failed').length;
+
+    // 以 6 dec 微单位累加，再转 USDC 字符串
+    const totalOriginalMicro       = rows.reduce((s, r) => s + BigInt(r.originalAmount ?? '0'), 0n);
+    const totalActualMicro         = rows.reduce((s, r) => s + BigInt(r.actualReceivedAmount ?? '0'), 0n);
+    const totalCompensationMicro   = rows.reduce((s, r) => s + BigInt(r.compensationAmount ?? '0'), 0n);
+    const completedCompensationMicro = rows
+      .filter(r => r.status === 'completed')
+      .reduce((s, r) => s + BigInt(r.compensationAmount ?? '0'), 0n);
+
+    const microToUsdc = (n: bigint) => (Number(n) / 1_000_000).toFixed(6);
+
+    return c.json({
+      success: true,
+      data: {
+        totalCount,
+        completedCount,
+        pendingCount,
+        failedCount,
+        totalOriginalAmount:         microToUsdc(totalOriginalMicro),
+        totalActualReceivedAmount:   microToUsdc(totalActualMicro),
+        totalCompensationAmount:     microToUsdc(totalCompensationMicro),
+        completedCompensationAmount: microToUsdc(completedCompensationMicro),
+      },
+    });
+  } catch (err: any) {
+    console.error('[depositCompensation/summary] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /depositCompensation/list
+ * 补贴明细分页列表
+ * Query:
+ *   userId, tradeAccountId, sourceChain, sourceToken,
+ *   bridgeOrderId, swapOrderId, status (pending|completed|failed),
+ *   startTime, endTime, current, pageSize
+ */
+tradePaymentRoutes.get('/depositCompensation/list', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+
+  const userId       = c.req.query('userId');
+  const tradeAccId   = c.req.query('tradeAccountId');
+  const sourceChain  = c.req.query('sourceChain')?.toUpperCase();
+  const sourceToken  = c.req.query('sourceToken')?.toUpperCase();
+  const bridgeOrdId  = c.req.query('bridgeOrderId');
+  const swapOrdId    = c.req.query('swapOrderId');
+  const statusFilter = c.req.query('status');
+  const startTime    = c.req.query('startTime') ? parseInt(c.req.query('startTime')!) : undefined;
+  const endTime      = c.req.query('endTime')   ? parseInt(c.req.query('endTime')!)   : undefined;
+  const current      = Math.max(1, parseInt(c.req.query('current')   ?? '1'));
+  const pageSize     = Math.min(100, parseInt(c.req.query('pageSize') ?? '20'));
+  const offset       = (current - 1) * pageSize;
+
+  const conditions: any[] = [];
+  if (userId)       conditions.push(eq(depositCompensations.userId, userId));
+  if (tradeAccId)   conditions.push(eq(depositCompensations.userId, tradeAccId));
+  if (sourceChain)  conditions.push(eq(depositCompensations.sourceChain, sourceChain));
+  if (sourceToken)  conditions.push(eq(depositCompensations.sourceToken, sourceToken));
+  if (bridgeOrdId)  conditions.push(eq(depositCompensations.bridgeOrderId, bridgeOrdId));
+  if (swapOrdId)    conditions.push(eq(depositCompensations.swapOrderId, swapOrdId));
+  if (statusFilter) conditions.push(eq(depositCompensations.status, statusFilter));
+  if (startTime)    conditions.push(gte(depositCompensations.createdAt, new Date(startTime)));
+  if (endTime)      conditions.push(lte(depositCompensations.createdAt, new Date(endTime)));
+
+  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+  const microToUsdc = (raw: string | null) => {
+    if (!raw) return null;
+    const n = Number(raw);
+    return isFinite(n) ? (n / 1_000_000).toFixed(6) : null;
+  };
+
+  try {
+    const [rows, countRows] = await Promise.all([
+      db.select().from(depositCompensations).where(whereClause)
+        .orderBy(desc(depositCompensations.createdAt))
+        .limit(pageSize).offset(offset),
+      db.select({ count: sql<number>`count(*)` }).from(depositCompensations).where(whereClause),
+    ]);
+
+    const total = countRows[0]?.count ?? 0;
+
+    const records = rows.map(r => ({
+      compensationId:       r.compensationId,
+      userId:               r.userId,
+      depositId:            r.depositId,
+      bridgeOrderId:        r.bridgeOrderId,
+      swapOrderId:          r.swapOrderId,
+      sourceChain:          r.sourceChain,
+      sourceToken:          r.sourceToken,
+      originalTxHash:       r.originalTxHash,
+      // USDC 可读格式
+      originalAmount:       microToUsdc(r.originalAmount),
+      actualReceivedAmount: microToUsdc(r.actualReceivedAmount),
+      compensationAmount:   microToUsdc(r.compensationAmount),
+      // 原始微单位（供前端精确计算）
+      originalAmountRaw:       r.originalAmount,
+      actualReceivedAmountRaw: r.actualReceivedAmount,
+      compensationAmountRaw:   r.compensationAmount,
+      mintTxSignature:      r.mintTxSignature,
+      status:               r.status,
+      errorMessage:         r.errorMessage,
+      createdAt:            r.createdAt ? new Date(r.createdAt).getTime() : null,
+      updatedAt:            r.updatedAt ? new Date(r.updatedAt).getTime() : null,
+    }));
+
+    return c.json({
+      success: true,
+      data: {
+        records,
+        total,
+        current,
+        pageSize,
+        pages: Math.ceil(total / pageSize),
+      },
+    });
+  } catch (err: any) {
+    console.error('[depositCompensation/list] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
 export default tradePaymentRoutes;
+
