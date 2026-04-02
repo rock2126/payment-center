@@ -223,54 +223,64 @@ async function autoSponsorTronWallet(
   message?: string;
 }> {
   console.log(`[AutoSponsor:TRON] Starting auto-sponsor for wallet: ${address}`);
-  
-  const faucetPrivateKey = env.TRON_OKX_FAUCET_PRIVATE_KEY;
-  const targetAmount = parseFloat(env.TRON_INITIAL_FUNDING || '40'); // 目标余额：40 TRX
-  
-  if (!faucetPrivateKey) {
-    console.error(`[AutoSponsor:TRON] Faucet private key not configured`);
-    return {
-      success: false,
-      message: 'TRON faucet not configured',
-    };
-  }
 
-  // 先检查当前余额，计算需要补多少
-  const currentBalanceSun = await getTronNativeBalance(address);
-  const targetSun = BigInt(Math.floor(targetAmount * 1_000_000));
-  
-  if (currentBalanceSun >= targetSun) {
-    console.log(`[AutoSponsor:TRON] Balance already sufficient: ${Number(currentBalanceSun) / 1e6} TRX >= ${targetAmount} TRX`);
-    return { success: true, amount: '0', message: 'Balance already sufficient' };
+  // 🔒 分布式锁：防止并发 cron job 重复赞助同一地址
+  const lockKey = `sponsor:lock:tron:${address}`;
+  const existing = await env.KV?.get(lockKey);
+  if (existing) {
+    console.log(`[AutoSponsor:TRON] Lock held for ${address}, skipping duplicate sponsor`);
+    return { success: false, message: 'Sponsor already in progress for this address' };
   }
-  
-  // 计算补差值（顶到 targetAmount TRX）
-  const topUpSun = targetSun - currentBalanceSun;
-  const topUpTrx = (Number(topUpSun) / 1_000_000).toFixed(6);
-  
+  // 锁 TTL 120 秒，足够完成一次赞助+确认
+  await env.KV?.put(lockKey, '1', { expirationTtl: 120 });
+
   try {
+    const faucetPrivateKey = env.TRON_OKX_FAUCET_PRIVATE_KEY;
+    const targetAmount = parseFloat(env.TRON_INITIAL_FUNDING || '40'); // 目标余额：40 TRX
+
+    if (!faucetPrivateKey) {
+      console.error(`[AutoSponsor:TRON] Faucet private key not configured`);
+      return {
+        success: false,
+        message: 'TRON faucet not configured',
+      };
+    }
+
+    // 先检查当前余额，计算需要补多少
+    const currentBalanceSun = await getTronNativeBalance(address);
+    const targetSun = BigInt(Math.floor(targetAmount * 1_000_000));
+
+    if (currentBalanceSun >= targetSun) {
+      console.log(`[AutoSponsor:TRON] Balance already sufficient: ${Number(currentBalanceSun) / 1e6} TRX >= ${targetAmount} TRX`);
+      return { success: true, amount: '0', message: 'Balance already sufficient' };
+    }
+
+    // 计算补差值（顶到 targetAmount TRX）
+    const topUpSun = targetSun - currentBalanceSun;
+    const topUpTrx = (Number(topUpSun) / 1_000_000).toFixed(6);
+
     const { TronWeb } = await import('tronweb');
     let privateKey = faucetPrivateKey;
-    
+
     // 兼容 0x 前缀（TronWeb 不需要 0x 前缀）
     if (privateKey.startsWith('0x')) {
       privateKey = privateKey.substring(2);
     }
-    
-    const ankrRpcUrl = env.ANKR_API_KEY 
+
+    const ankrRpcUrl = env.ANKR_API_KEY
       ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}`
       : 'https://api.trongrid.io';
-    
+
     const tronWeb = new TronWeb({ fullHost: ankrRpcUrl, privateKey });
     const faucetAddress = tronWeb.address.fromPrivateKey(privateKey);
-    
+
     console.log(`[AutoSponsor:TRON] Topping up ${topUpTrx} TRX (current: ${Number(currentBalanceSun)/1e6} TRX → target: ${targetAmount} TRX) from faucet ${faucetAddress} to ${address}`);
-    
+
     const amountSun = Number(topUpSun);
     const transaction = await tronWeb.transactionBuilder.sendTrx(address, amountSun, faucetAddress);
     const signedTx = await tronWeb.trx.sign(transaction, privateKey);
     const broadcast = await tronWeb.trx.sendRawTransaction(signedTx);
-    
+
     if (!broadcast.result) {
       console.error(`[AutoSponsor:TRON] ❌ Transaction failed:`, broadcast);
       return {
@@ -278,10 +288,10 @@ async function autoSponsorTronWallet(
         message: `Transaction broadcast failed: ${broadcast.code || 'Unknown error'}`,
       };
     }
-    
+
     const txHash = broadcast.txid || broadcast.transaction?.txID;
     console.log(`[AutoSponsor:TRON] ✅ Transaction sent: ${txHash}`);
-    
+
     // 记录到日志
     const logKey = `sponsor:log:tron:${Date.now()}`;
     await env.KV?.put(
@@ -298,7 +308,7 @@ async function autoSponsorTronWallet(
       }),
       { expirationTtl: 86400 * 30 } // 30天保留
     );
-    
+
     return {
       success: true,
       txHash,
@@ -311,6 +321,9 @@ async function autoSponsorTronWallet(
       success: false,
       message: error.message || 'Unknown error during auto-sponsor',
     };
+  } finally {
+    // 🔒 释放锁（无论成功或失败）
+    await env.KV?.delete(lockKey);
   }
 }
 
