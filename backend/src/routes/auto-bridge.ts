@@ -2199,11 +2199,23 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               const bscProcessingKey = `bridge:processing:bsc:${order.evmWalletAddress}:${bscToken}`;
               await env.KV?.put(bscProcessingKey, Date.now().toString(), { expirationTtl: 3600 });
 
+              // 🔥 读取 BSC 实际余额（而非估算值），避免因滑点导致 transfer amount exceeds balance
+              const bscRpcUrl = getRpcUrl('bsc', env);
+              const bscTokenConfig = TOKEN_CONFIG['bsc']?.[bscToken];
+              let actualBscAmount = order.estimatedBscAmount || order.amount;
+              if (bscRpcUrl && bscTokenConfig) {
+                const actualBalance = await checkEvmBalance(bscRpcUrl, order.evmWalletAddress, bscTokenConfig.address, bscTokenConfig.decimals);
+                if (actualBalance > BigInt(0)) {
+                  actualBscAmount = actualBalance.toString();
+                  console.log(`[AutoBridge:TRON] Using actual BSC balance: ${actualBscAmount} (estimated: ${order.estimatedBscAmount})`);
+                }
+              }
+
               const bscToSolResult = await executeBridge(env, {
                 chain: 'bsc',
                 walletId: order.evmWalletId,
                 walletAddress: order.evmWalletAddress,
-                amount: order.estimatedBscAmount || order.amount,
+                amount: actualBscAmount,
                 token: bscToken,
                 solanaAddress: order.solanaAddress,
               });
