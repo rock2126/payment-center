@@ -1325,7 +1325,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 **管理后台：入金明细列表（2026-03-03 新增）**
 
-返回带通道/路由/Gas 费用富化信息的入金明细，用于演示标签页的「入金明细」页面。
+返回带通道/路由/Gas 费用富化信息的入金明细，用于管理后台「入金明细」页面。
 
 **查询参数**：
 
@@ -1333,15 +1333,56 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 |------|------|------|
 | orderNo | string | 入金订单 ID（精确） |
 | channelOrderId | string | 通道订单 ID（精确），可关联 swapOrders/bridgeOrders |
-| channel | string | 通道：`privy` / `debridge` / `jupiter` / `lifi` / `rango` / `rocketx` |
+| channel | string | 支付通道（见下方枚举） |
 | userId | string | 用户 ID |
 | tradeAccountId | string | 交易账户 ID |
-| fromAddress | string | 发起地址 |
-| fromChain | string | 发起链网络（`SOL` / `ETH` / `TRON` / `BSC` / `ARB` / `BASE`） |
-| fromToken | string | 发起币种（前缀模糊） |
-| status | string | `pending` / `submitted` / `processing` / `completed` / `failed` |
+| fromAddress | string | 发起地址（精确） |
+| txHash | string | 链上交易哈希（精确） |
+| fromChain | string | 发起链网络（见下方枚举） |
+| fromToken | string | 发起币种（见下方枚举） |
+| status | string | 订单状态（见下方枚举） |
 | startTime / endTime | number | 毫秒时间戳 |
 | current / pageSize | number | 分页（默认 1/20，最大 100） |
+
+**支付通道（`channel`）枚举** — 对应 UI「支付通道」下拉：
+
+| API 值 | UI 显示 | 说明 |
+|--------|---------|------|
+| `privy` | Privy | Privy 钱包直充（链上直转 USDC） |
+| `debridge` | deBridge | deBridge 跨链桥 |
+| `jupiter` | Jup | Jupiter Swap（Solana 链上兑换） |
+| `rango` | Rango | Rango 跨链聚合器 |
+| `lifi` | LiFi | LiFi 跨链聚合器 |
+| `rocketx` | RocketX | RocketX 跨链桥 |
+
+**发起链网络（`fromChain`）枚举** — 对应 UI「发起链网络」下拉（传 API 值，不区分大小写）：
+
+| API 值 | UI 显示 |
+|--------|---------|
+| `SOL` | Solana |
+| `ETH` | Ethereum |
+| `TRON` | Tron |
+| `BSC` | BSC |
+| `ARB` | Arbitrum |
+| `BASE` | Base |
+
+**发起币种（`fromToken`）枚举** — 对应 UI「发起币种」下拉：
+
+| API 值 | UI 显示 |
+|--------|---------|
+| `USDC` | USDC |
+| `USDT` | USDT |
+| `SOL` | SOL |
+| `ETH` | ETH |
+
+**订单状态（`status`）枚举** — 对应 UI「订单状态」下拉：
+
+| API 值 | UI 显示 | 说明 |
+|--------|---------|------|
+| `completed` | 完成 | 已到账成功 |
+| `confirming` | 交易异常 | 链上已确认但处理中/异常 |
+| `failed` | 失败 | 处理失败 |
+| `pending` | — | 待处理（链上未确认） |
 
 **返回字段**（每条 `records` 项）：
 
@@ -1402,23 +1443,64 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 **管理后台：出金明细列表（2026-03-03 新增）**
 
-返回带通道/路由/Gas 费用富化信息的出金明细，用于演示标签页的「出金明细」页面。
+返回带通道/路由/Gas 费用富化信息的出金明细，用于管理后台「出金明细」页面。
 
 **查询参数**：
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
 | orderNo | string | 出金订单 ID（精确） |
-| channelOrderId | string | 通道订单 ID |
-| channel | string | 通道：`privy` / `debridge` / `jupiter` / `lifi` / `rango` / `rocketx` |
+| channelOrderId | string | 通道订单 ID（精确） |
+| channel | string | 支付通道（见下方枚举） |
 | userId | string | 用户 ID |
 | tradeAccountId | string | 交易账户 ID |
-| toAddress | string | 接收地址 |
-| toChain | string | 接收链网络 |
-| toToken | string | 接收币种（前缀模糊） |
-| status | string | `pending` / `submitted` / `processing` / `completed` / `failed` |
+| toAddress | string | 接收地址（精确） |
+| toChain | string | 接收链网络（见下方枚举） |
+| toToken | string | 接收币种（见下方枚举） |
+| status | string | 订单状态（见下方枚举） |
 | startTime / endTime | number | 毫秒时间戳 |
 | current / pageSize | number | 分页（默认 1/20，最大 100） |
+
+**支付通道（`channel`）枚举** — 对应 UI「支付通道」下拉：
+
+| API 值 | UI 显示 | 说明 |
+|--------|---------|------|
+| `privy` | Privy | Privy 钱包直转 |
+| `debridge` | deBridge | deBridge 跨链桥 |
+| `jupiter` | Jup | Jupiter Swap |
+| `rango` | Rango | Rango 跨链聚合器 |
+| `lifi` | LiFi | LiFi 跨链聚合器 |
+| `rocketx` | RocketX | RocketX 跨链桥 |
+
+**接收链网络（`toChain`）枚举** — 对应 UI「发起链网络」下拉（传 API 值，不区分大小写）：
+
+| API 值 | UI 显示 |
+|--------|---------|
+| `SOL` | Solana |
+| `ETH` | Ethereum |
+| `TRON` | Tron |
+| `BSC` | BSC |
+| `ARB` | Arbitrum |
+| `BASE` | Base |
+
+**接收币种（`toToken`）枚举** — 对应 UI「发起币种」下拉：
+
+| API 值 | UI 显示 |
+|--------|---------|
+| `USDC` | USDC |
+| `USDT` | USDT |
+| `SOL` | SOL |
+| `ETH` | ETH |
+
+**订单状态（`status`）枚举** — 对应 UI「订单状态」下拉：
+
+| API 值 | UI 显示 | 说明 |
+|--------|---------|------|
+| `completed` | 完成 | 出金成功 |
+| `processing` | 交易异常 | 处理中/异常 |
+| `failed` | 失败 | 出金失败 |
+| `submitted` | — | 已提交待处理 |
+| `pending` | — | 待审批 |
 
 **返回字段**（每条 `records` 项）：
 
@@ -1436,6 +1518,100 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `gasFeeUsdc` | Gas 费（USDC） |
 | `status` / `uiStatus` / `riskStatus` | 状态/风控状态 |
 | `createdAt` / `updatedAt` / `completedAt` | 时间戳（ms） |
+
+---
+
+### GET /api/trade-payment/paymentApi/config/filterOptions
+
+**管理后台：下拉筛选配置项（2026-04-02 新增）**
+
+动态返回入金明细/出金明细页面所有下拉菜单的配置项，渠道/链/币种均从数据库读取，状态枚举静态返回。
+
+**查询参数**：无
+
+**返回字段**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `channels` | array | 支付通道列表，来自 `channel_configs` 表（仅激活渠道） |
+| `chains` | array | 链网络列表，来自 `token_configs` 表去重 |
+| `tokens` | array | 币种列表，来自 `token_configs` 表去重 |
+| `depositStatuses` | array | 入金订单状态枚举 |
+| `withdrawalStatuses` | array | 出金订单状态枚举 |
+
+**`channels` 每项字段**：
+
+| 字段 | 说明 |
+|------|------|
+| `value` | API 传参值（如 `privy`、`debridge`） |
+| `label` | UI 展示名（如 `Privy`、`deBridge`） |
+
+**`chains` 每项字段**：
+
+| 字段 | 说明 |
+|------|------|
+| `value` | API 传参值（如 `SOL`、`ETH`） |
+| `label` | UI 展示名（如 `Solana`、`Ethereum`） |
+| `chainLogoUrl` | 链图标 URL |
+| `depositEnabled` | 是否支持入金 |
+| `withdrawalEnabled` | 是否支持出金 |
+
+**`tokens` 每项字段**：
+
+| 字段 | 说明 |
+|------|------|
+| `value` | API 传参值（如 `USDC`、`USDT`） |
+| `label` | UI 展示名（同 value） |
+| `logoUrl` | 币种图标 URL |
+| `depositEnabled` | 是否支持入金 |
+| `withdrawalEnabled` | 是否支持出金 |
+
+**`depositStatuses` / `withdrawalStatuses` 每项字段**：
+
+| 字段 | 说明 |
+|------|------|
+| `value` | API 传参值 |
+| `label` | UI 展示名（中文） |
+| `uiStatus` | 内部 UI 状态码（`SUCCESS` / `FAIL` / `WAIT` / `RECEIPT`） |
+
+**示例响应**：
+```json
+{
+  "success": true,
+  "data": {
+    "channels": [
+      { "value": "privy",    "label": "Privy" },
+      { "value": "debridge", "label": "deBridge" },
+      { "value": "jupiter",  "label": "Jup" },
+      { "value": "rango",    "label": "Rango" }
+    ],
+    "chains": [
+      { "value": "SOL",  "label": "Solana",   "chainLogoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": true },
+      { "value": "ETH",  "label": "Ethereum", "chainLogoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": true },
+      { "value": "TRON", "label": "Tron",     "chainLogoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": false }
+    ],
+    "tokens": [
+      { "value": "USDC", "label": "USDC", "logoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": true },
+      { "value": "USDT", "label": "USDT", "logoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": false }
+    ],
+    "depositStatuses": [
+      { "value": "completed",  "label": "完成",    "uiStatus": "SUCCESS" },
+      { "value": "confirming", "label": "交易异常", "uiStatus": "WAIT" },
+      { "value": "failed",     "label": "失败",    "uiStatus": "FAIL" },
+      { "value": "pending",    "label": "待处理",   "uiStatus": "WAIT" }
+    ],
+    "withdrawalStatuses": [
+      { "value": "completed",  "label": "完成",    "uiStatus": "SUCCESS" },
+      { "value": "processing", "label": "交易异常", "uiStatus": "RECEIPT" },
+      { "value": "failed",     "label": "失败",    "uiStatus": "FAIL" },
+      { "value": "submitted",  "label": "已提交",   "uiStatus": "WAIT" },
+      { "value": "pending",    "label": "待审批",   "uiStatus": "WAIT" }
+    ]
+  }
+}
+```
+
+**示例**：`curl -H "X-API-Key: ..." https://api.mulletfinance.xyz/api/trade-payment/paymentApi/config/filterOptions`
 
 ---
 

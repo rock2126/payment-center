@@ -110,6 +110,27 @@ function genId(prefix: string): string {
   return `${prefix}_${Date.now()}_${randomBytes(6).toString('hex')}`;
 }
 
+// ── 模块级常量：链图标 & 链展示名 ──────────────────────────────────────────
+const CHAIN_LOGO_MAP: Record<string, string> = {
+  SOL:  'https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png',
+  ETH:  'https://assets.coingecko.com/coins/images/279/standard/ethereum.png',
+  TRON: 'https://assets.coingecko.com/coins/images/1094/standard/tron-logo.png',
+  BSC:  'https://assets.coingecko.com/coins/images/825/standard/bnb-icon2_2x.png',
+  ARB:  'https://assets.coingecko.com/coins/images/16547/standard/photo_2023-03-29_18.09.09.jpeg',
+  BASE: 'https://assets.coingecko.com/coins/images/32600/standard/base-symbol-blue.png',
+  OP:   'https://assets.coingecko.com/coins/images/25244/standard/Optimism.png',
+};
+
+const CHAIN_DISPLAY_MAP: Record<string, string> = {
+  SOL:  'Solana',
+  ETH:  'Ethereum',
+  TRON: 'Tron',
+  BSC:  'BSC',
+  ARB:  'Arbitrum',
+  BASE: 'Base',
+  OP:   'Optimism',
+};
+
 /**
  * 将金额从微单位（microunits，1 USDC = 1_000_000）转为 6 位小数的 USDC 字符串。
  * 兼容旧数据：原始值 < 1000 视为已是 USDC 小数格式，直接保留精度。
@@ -2039,17 +2060,6 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
       logoMap.set(`${tc.chainId}_${tc.tokenSymbol}`, tc.logoUrl ?? '');
     }
 
-    // Chain icon URL map (static, keyed by chainId as stored in deposits table)
-    const CHAIN_LOGO_MAP: Record<string, string> = {
-      SOL:  'https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png',
-      ETH:  'https://assets.coingecko.com/coins/images/279/standard/ethereum.png',
-      TRON: 'https://assets.coingecko.com/coins/images/1094/standard/tron-logo.png',
-      BSC:  'https://assets.coingecko.com/coins/images/825/standard/bnb-icon2_2x.png',
-      ARB:  'https://assets.coingecko.com/coins/images/16547/standard/photo_2023-03-29_18.09.09.jpeg',
-      BASE: 'https://assets.coingecko.com/coins/images/32600/standard/base-symbol-blue.png',
-      OP:   'https://assets.coingecko.com/coins/images/25244/standard/Optimism.png',
-    };
-
     const sortByToken = (map: Map<string, bigint>) =>
       [...map.entries()]
         .sort(([, a], [, b]) => (a > b ? -1 : a < b ? 1 : 0))
@@ -3190,6 +3200,128 @@ tradePaymentRoutes.get('/user/transactionList', async (c) => {
     });
   } catch (err: any) {
     console.error('[user/transactionList] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// 通用配置 — 下拉筛选选项
+// ================================================================
+
+/**
+ * GET /config/filterOptions
+ * 返回入金明细/出金明细页面下拉菜单的全量配置项
+ *
+ * Query:
+ *   type — 可选，`deposit`（入金）/ `withdrawal`（出金），不传则同时返回
+ *
+ * 返回：
+ *   channels       — 支付通道列表（从 channel_configs 动态读取）
+ *   chains         — 链网络列表（从 token_configs 去重读取）
+ *   tokens         — 币种列表（从 token_configs 去重读取，含 logoUrl）
+ *   depositStatuses    — 入金订单状态枚举
+ *   withdrawalStatuses — 出金订单状态枚举
+ */
+tradePaymentRoutes.get('/config/filterOptions', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+
+  try {
+    const [channelRows, chainRows, tokenRows] = await Promise.all([
+      // 渠道：从 channel_configs 读，按 sortOrder 排
+      db.select({
+        channelId:   channelConfigs.channelId,
+        channelName: channelConfigs.channelName,
+      })
+        .from(channelConfigs)
+        .where(eq(channelConfigs.isActive, true))
+        .orderBy(asc(channelConfigs.sortOrder)),
+
+      // 链：从 token_configs 去重取 chainId + depositEnabled + withdrawalEnabled
+      db.select({
+        chainId:            tokenConfigs.chainId,
+        depositEnabled:     tokenConfigs.depositEnabled,
+        withdrawalEnabled:  tokenConfigs.withdrawalEnabled,
+      })
+        .from(tokenConfigs)
+        .groupBy(tokenConfigs.chainId),
+
+      // 币种：从 token_configs 去重取 tokenSymbol + logoUrl + enabled 状态
+      db.select({
+        tokenSymbol:        tokenConfigs.tokenSymbol,
+        logoUrl:            tokenConfigs.logoUrl,
+        depositEnabled:     tokenConfigs.depositEnabled,
+        withdrawalEnabled:  tokenConfigs.withdrawalEnabled,
+      })
+        .from(tokenConfigs)
+        .groupBy(tokenConfigs.tokenSymbol)
+        .orderBy(asc(tokenConfigs.tokenSymbol)),
+    ]);
+
+    // 链网络列表：按 chainId 去重聚合（group by 后 enabled 取 OR）
+    const chainMap = new Map<string, { depositEnabled: boolean; withdrawalEnabled: boolean }>();
+    for (const r of chainRows) {
+      const prev = chainMap.get(r.chainId);
+      chainMap.set(r.chainId, {
+        depositEnabled:    (prev?.depositEnabled    ?? false) || (r.depositEnabled    ?? false),
+        withdrawalEnabled: (prev?.withdrawalEnabled ?? false) || (r.withdrawalEnabled ?? false),
+      });
+    }
+
+    // 币种列表：按 tokenSymbol 去重聚合
+    const tokenMap = new Map<string, { logoUrl: string; depositEnabled: boolean; withdrawalEnabled: boolean }>();
+    for (const r of tokenRows) {
+      const prev = tokenMap.get(r.tokenSymbol);
+      tokenMap.set(r.tokenSymbol, {
+        logoUrl:           r.logoUrl ?? prev?.logoUrl ?? '',
+        depositEnabled:    (prev?.depositEnabled    ?? false) || (r.depositEnabled    ?? false),
+        withdrawalEnabled: (prev?.withdrawalEnabled ?? false) || (r.withdrawalEnabled ?? false),
+      });
+    }
+
+    const chains = Array.from(chainMap.entries()).map(([chainId, v]) => ({
+      value:             chainId,
+      label:             CHAIN_DISPLAY_MAP[chainId] ?? chainId,
+      chainLogoUrl:      CHAIN_LOGO_MAP[chainId] ?? '',
+      depositEnabled:    v.depositEnabled,
+      withdrawalEnabled: v.withdrawalEnabled,
+    }));
+
+    const tokens = Array.from(tokenMap.entries()).map(([tokenSymbol, v]) => ({
+      value:             tokenSymbol,
+      label:             tokenSymbol,
+      logoUrl:           v.logoUrl,
+      depositEnabled:    v.depositEnabled,
+      withdrawalEnabled: v.withdrawalEnabled,
+    }));
+
+    const channels = channelRows.map(r => ({
+      value: r.channelId,
+      label: r.channelName,
+    }));
+
+    return c.json({
+      success: true,
+      data: {
+        channels,
+        chains,
+        tokens,
+        depositStatuses: [
+          { value: 'completed',  label: '完成',    uiStatus: 'SUCCESS' },
+          { value: 'confirming', label: '交易异常', uiStatus: 'WAIT' },
+          { value: 'failed',     label: '失败',    uiStatus: 'FAIL' },
+          { value: 'pending',    label: '待处理',   uiStatus: 'WAIT' },
+        ],
+        withdrawalStatuses: [
+          { value: 'completed',  label: '完成',    uiStatus: 'SUCCESS' },
+          { value: 'processing', label: '交易异常', uiStatus: 'RECEIPT' },
+          { value: 'failed',     label: '失败',    uiStatus: 'FAIL' },
+          { value: 'submitted',  label: '已提交',   uiStatus: 'WAIT' },
+          { value: 'pending',    label: '待审批',   uiStatus: 'WAIT' },
+        ],
+      },
+    });
+  } catch (err: any) {
+    console.error('[config/filterOptions] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
