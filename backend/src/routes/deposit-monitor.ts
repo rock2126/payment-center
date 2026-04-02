@@ -1046,6 +1046,27 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
         } else {
           console.warn(`[DepositMonitor] ⚠️ No address found for walletId: ${walletId}, tradeAccountId: ${tradeAccountId}`);
         }
+
+        // 🔥 同时获取该 tradeAccount 的 EVM 和 TRON 地址（用于入金监控）
+        const [evmWalletId, tronWalletId] = await Promise.all([
+          env.KV?.get(`evm:wallet:trade-account:${tradeAccountId}`),
+          env.KV?.get(`tron:wallet:trade-account:${tradeAccountId}`),
+        ]);
+
+        if (evmWalletId) {
+          const evmAddress = await env.KV?.get(`evm:wallet:address:${evmWalletId}`);
+          if (evmAddress && !wallets.some(w => w.address === evmAddress && w.chain === 'ethereum')) {
+            wallets.push({ chain: 'ethereum', address: evmAddress, userId: tradeAccountId });
+            wallets.push({ chain: 'bsc', address: evmAddress, userId: tradeAccountId });
+          }
+        }
+
+        if (tronWalletId) {
+          const tronAddress = await env.KV?.get(`tron:wallet:address:${tronWalletId}`);
+          if (tronAddress && !wallets.some(w => w.address === tronAddress && w.chain === 'tron')) {
+            wallets.push({ chain: 'tron', address: tronAddress, userId: tradeAccountId });
+          }
+        }
       } else {
         console.warn(`[DepositMonitor] ⚠️ No walletId found for tradeAccount: ${tradeAccountId}`);
       }

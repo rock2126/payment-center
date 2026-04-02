@@ -271,6 +271,18 @@ async function ensureChainWallet(
       await Promise.all([
         env.KV?.put(`deposit:hot:ethereum:${address}`, '1', { expirationTtl: hotTtl }),
         env.KV?.put(`deposit:hot:bsc:${address}`, '1', { expirationTtl: hotTtl }),
+        // 🔥 清除零余额冷却，让 auto-bridge cron 在用户打开充值页后立即扫描余额
+        env.KV?.delete(`scan:zero:ethereum:${address}:USDC`),
+        env.KV?.delete(`scan:zero:ethereum:${address}:USDT`),
+        env.KV?.delete(`scan:zero:bsc:${address}:USDC`),
+        env.KV?.delete(`scan:zero:bsc:${address}:USDT`),
+      ]);
+    } else if (kvPrefix === 'tron') {
+      await Promise.all([
+        env.KV?.put(`deposit:hot:tron:${address}`, '1', { expirationTtl: hotTtl }),
+        // 🔥 清除 TRON 零余额冷却
+        env.KV?.delete(`scan:zero:tron:${address}:USDC`),
+        env.KV?.delete(`scan:zero:tron:${address}:USDT`),
       ]);
     } else {
       await env.KV?.put(`deposit:hot:${kvPrefix}:${address}`, '1', { expirationTtl: hotTtl });
