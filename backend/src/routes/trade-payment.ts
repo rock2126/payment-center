@@ -317,7 +317,9 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
   const startTime      = c.req.query('startTime') ? parseInt(c.req.query('startTime')!) : undefined;
   const endTime        = c.req.query('endTime')   ? parseInt(c.req.query('endTime')!)   : undefined;
   const current        = Math.max(1, parseInt(c.req.query('current')   ?? '1'));
-  const pageSize       = Math.min(100, parseInt(c.req.query('pageSize') ?? '20'));
+  // D1 max 100 bound variables per query; inArray(depositIds, N) + LIMIT + OFFSET + other conditions
+  // must stay under 100, so cap pageSize at 50
+  const pageSize       = Math.min(50, parseInt(c.req.query('pageSize') ?? '20'));
 
   try {
     // ── If channelOrderId filter: resolve deposit IDs via swap/bridge tables first ──
@@ -397,7 +399,8 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
     if (startTime)    conditions.push(gte(deposits.createdAt, new Date(startTime)));
     if (endTime)      conditions.push(lte(deposits.createdAt, new Date(endTime)));
     if (requiredDepositIds) {
-      conditions.push(inArray(deposits.depositId, requiredDepositIds.slice(0, 300)));
+      // D1 limit: 100 bound variables total; stay well under with slice(0, 50)
+      conditions.push(inArray(deposits.depositId, requiredDepositIds.slice(0, 50)));
     }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -405,7 +408,7 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
     // Count + page fetch
     const [rows, countRows] = await Promise.all([
       db.select().from(deposits).where(whereClause)
-        .orderBy(desc(deposits.updatedAt))
+        .orderBy(desc(deposits.updatedAt), desc(deposits.depositId))
         .limit(pageSize).offset((current - 1) * pageSize),
       db.select({ count: sql<number>`count(*)` }).from(deposits).where(whereClause),
     ]);
@@ -711,7 +714,8 @@ tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
   const startTime      = c.req.query('startTime') ? parseInt(c.req.query('startTime')!) : undefined;
   const endTime        = c.req.query('endTime')   ? parseInt(c.req.query('endTime')!)   : undefined;
   const current        = Math.max(1, parseInt(c.req.query('current')   ?? '1'));
-  const pageSize       = Math.min(100, parseInt(c.req.query('pageSize') ?? '20'));
+  // D1 max 100 bound variables per query; cap pageSize at 50
+  const pageSize       = Math.min(50, parseInt(c.req.query('pageSize') ?? '20'));
 
   try {
     // ── Resolve withdrawal IDs from channelOrderId filter ──
@@ -778,14 +782,15 @@ tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
     if (startTime)    conditions.push(gte(withdrawals.createdAt, new Date(startTime)));
     if (endTime)      conditions.push(lte(withdrawals.createdAt, new Date(endTime)));
     if (requiredWithdrawIds) {
-      conditions.push(inArray(withdrawals.withdrawId, requiredWithdrawIds.slice(0, 300)));
+      // D1 limit: 100 bound variables total; stay well under with slice(0, 50)
+      conditions.push(inArray(withdrawals.withdrawId, requiredWithdrawIds.slice(0, 50)));
     }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
     const [rows, countRows] = await Promise.all([
       db.select().from(withdrawals).where(whereClause)
-        .orderBy(desc(withdrawals.updatedAt))
+        .orderBy(desc(withdrawals.updatedAt), desc(withdrawals.withdrawId))
         .limit(pageSize).offset((current - 1) * pageSize),
       db.select({ count: sql<number>`count(*)` }).from(withdrawals).where(whereClause),
     ]);
