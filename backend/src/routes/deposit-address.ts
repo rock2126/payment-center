@@ -264,9 +264,11 @@ async function ensureChainWallet(
   // 3. 读地址
   const address = (await env.KV?.get(`${kvPrefix}:wallet:address:${walletId}`)) ?? '';
 
-  // 4. 标记热钱包（30 分钟内 cron 优先扫描）
+  // 4. 标记热钱包
+  // EVM/TRON：2 小时（桥接发起 + 等待跨链确认可能超 30 分钟）
+  // Solana：2 小时（等待 EVM/TRON→SOL 桥接完成后 deposit-monitor 须仍能扫到 Solana 地址）
   if (address) {
-    const hotTtl = 1800;
+    const hotTtl = 7200;
     if (kvPrefix === 'evm') {
       await Promise.all([
         env.KV?.put(`deposit:hot:ethereum:${address}`, '1', { expirationTtl: hotTtl }),
@@ -285,6 +287,7 @@ async function ensureChainWallet(
         env.KV?.delete(`scan:zero:tron:${address}:USDT`),
       ]);
     } else {
+      // Solana：同样给 2 小时，覆盖整个 EVM/TRON→SOL 跨链周期
       await env.KV?.put(`deposit:hot:${kvPrefix}:${address}`, '1', { expirationTtl: hotTtl });
     }
   }
