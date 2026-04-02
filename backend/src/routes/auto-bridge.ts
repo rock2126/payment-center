@@ -2082,6 +2082,9 @@ export async function processPendingBridges(env: Env): Promise<{
               
               if (result.success) {
                 console.log(`[AutoBridge] ✅ TRON bridge initiated: TRON ${token} -> BSC, orderId: ${result.orderId}`);
+                // 🔥 TRON→BSC→SOL 整个流程耗时 30-60 分钟，提前标热 Solana 钱包（4 小时）
+                // 确保 deposit-monitor 在最终 USDC 到账时能及时扫描到
+                await env.KV?.put(`deposit:hot:solana:${solanaAddress}`, '1', { expirationTtl: 14400 });
                 success++;
               } else {
                 console.error(`[AutoBridge] ❌ TRON bridge failed: ${result.error}`);
