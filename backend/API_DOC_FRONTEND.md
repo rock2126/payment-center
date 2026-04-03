@@ -112,18 +112,17 @@ verify-routes /check-token → 无效 → 401
   → 系统创建 withdrawal_approvals 记录（status=WAIT）
   → 返回 { requiresApproval: true, approvalId }
 
-管理员1  POST /api/trade-payment/paymentApi/withdrawl/approval { action: 'approve' }
-  → approver_1 填写，status 仍为 WAIT
+任意管理员  POST /api/trade-payment/paymentApi/withdrawl/approval { action: 'approve' }
+  → approver1 填写，status 变为 APPROVE
+  → withdrawals.status 重置为 pending，允许执行出金
 
-管理员2  POST /api/trade-payment/paymentApi/withdrawl/approval { action: 'approve' }
-  → approver_2 填写，status 变为 APPROVE
-  → withdrawals.status 重置为 pending，允许执行
-
-任一管理员 POST ... { action: 'reject' }
+任意管理员  POST /api/trade-payment/paymentApi/withdrawl/approval { action: 'reject' }
   → status 变为 REJECT，流程终止
+
+流程结束后其他管理员进入只能查看审批状态，无法再操作
 ```
 
-**审批状态枚举**：`WAIT`（等待审批）→ `APPROVE`（双签通过）/ `REJECT`（拒绝）
+**审批状态枚举**：`WAIT`（待审批）→ `APPROVE`（已通过）/ `REJECT`（已拒绝）
 
 ---
 
@@ -878,7 +877,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 ### POST /api/trade-payment/paymentApi/withdrawl/approval
 
-审批通过 / 拒绝大额出金订单（≥ 10,000 USDC 需两名管理员双签）。
+审批通过 / 拒绝大额出金订单（≥ 10,000 USDC，**单人审批即生效**）。
 
 > 完整工作流见 [零、大额出金审批工作流](#大额出金审批工作流)
 
@@ -897,22 +896,9 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `orderNo` | string | ✅ | 审批单 ID（`approval_xxx`）或出金订单 ID（`withdrawId`） |
 | `action` | string | ✅ | `approve`（通过）/ `reject`（拒绝）|
 | `reason` | string | - | 审批原因/拒绝理由 |
-| `approver` | string | - | 审批人标识（默认 `admin`） |
+| `approver` | string | - | 审批人标识（如管理员用户名，默认 `admin`） |
 
-**响应**（第一签，等待第二签）：
-```json
-{
-  "success": true,
-  "data": {
-    "approvalId": "approval_1767062988_abc123",
-    "status": "WAIT",
-    "canExecute": false,
-    "message": "First approval recorded"
-  }
-}
-```
-
-**响应**（双签完成，出金放行）：
+**响应**（审批通过，出金放行）：
 ```json
 {
   "success": true,
@@ -920,7 +906,20 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
     "approvalId": "approval_1767062988_abc123",
     "status": "APPROVE",
     "canExecute": true,
-    "message": "Both approvals confirmed, withdrawal unblocked"
+    "message": "审批通过，执行出金"
+  }
+}
+```
+
+**响应**（拒绝）：
+```json
+{
+  "success": true,
+  "data": {
+    "approvalId": "approval_1767062988_abc123",
+    "status": "REJECT",
+    "canExecute": false,
+    "message": "审批人已拒绝，流程终止"
   }
 }
 ```
@@ -929,8 +928,10 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 | HTTP | 说明 |
 |------|------|
-| 400 | `orderNo` 或 `action` 缺失 / `action` 不是 `approve`/`reject` / 审批单不存在 |
+| 400 | `orderNo` 或 `action` 缺失 / `action` 不是 `approve`/`reject` / 审批单不存在 / 审批流程已完结 |
 | 500 | MUSD burn 失败（SOL 链出金放行时触发） |
+
+> **前端判断逻辑**：查看审批单 `approver1` 字段，不为 `null` 说明已有人审批，此时按钮置灰并展示 `status`（`APPROVE`/`REJECT`）。|
 
 ---
 

@@ -130,9 +130,8 @@ export async function processApproval(
 
   const now = new Date();
 
-  // 判断分配给哪一位审批人
+  // 单人审批制：第一个审批人操作即终结流程
   if (!record.approver1) {
-    // 第一位审批人
     if (action === 'reject') {
       await db
         .update(withdrawalApprovals)
@@ -146,55 +145,25 @@ export async function processApproval(
         })
         .where(eq(withdrawalApprovals.approvalId, approvalId));
 
-      return { approvalId, status: 'REJECT', canExecute: false, message: '审批人1已拒绝，流程终止' };
+      return { approvalId, status: 'REJECT', canExecute: false, message: '审批人已拒绝，流程终止' };
     } else {
+      // 单人 approve 即可执行出金
       await db
         .update(withdrawalApprovals)
         .set({
           approver1: approver,
           approver1At: now,
           approver1Action: 'approve',
-          updatedAt: now,
-        })
-        .where(eq(withdrawalApprovals.approvalId, approvalId));
-
-      return { approvalId, status: 'WAIT', canExecute: false, message: '审批人1已通过，等待审批人2' };
-    }
-  } else if (record.approver1 === approver) {
-    throw new Error('审批人不能重复审批');
-  } else if (!record.approver2) {
-    // 第二位审批人
-    if (action === 'reject') {
-      await db
-        .update(withdrawalApprovals)
-        .set({
-          approver2: approver,
-          approver2At: now,
-          approver2Action: 'reject',
-          status: 'REJECT',
-          reason: reason ?? '审批人拒绝',
-          updatedAt: now,
-        })
-        .where(eq(withdrawalApprovals.approvalId, approvalId));
-
-      return { approvalId, status: 'REJECT', canExecute: false, message: '审批人2已拒绝，流程终止' };
-    } else {
-      // 两位都 approve → 执行出金
-      await db
-        .update(withdrawalApprovals)
-        .set({
-          approver2: approver,
-          approver2At: now,
-          approver2Action: 'approve',
           status: 'APPROVE',
           updatedAt: now,
         })
         .where(eq(withdrawalApprovals.approvalId, approvalId));
 
-      return { approvalId, status: 'APPROVE', canExecute: true, message: '两位审批人均已通过，可执行出金' };
+      return { approvalId, status: 'APPROVE', canExecute: true, message: '审批通过，执行出金' };
     }
   } else {
-    throw new Error('审批流程已完结');
+    // 已有人审批过，流程已结束，后续管理员只能查看状态
+    throw new Error(`审批流程已完结：${record.status}`);
   }
 }
 
