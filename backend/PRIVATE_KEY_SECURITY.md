@@ -31,6 +31,19 @@
 
 > 文档中标注 **【目标架构】** 的部分描述 Phase N 规划；标注 **【当前实现】** 的描述 Phase 1 现状；未标注内容对两阶段均适用。
 
+### 1.4 Phase 1 → Phase N 迁移规划
+
+迁移核心挑战：Privy 托管的用户 Solana 钱包地址与 Phase N Enclave 自管钱包地址**不同**，迁移会导致用户链上地址发生变化。
+
+| 迁移项 | 说明 | 关键决策 |
+|--------|------|----------|
+| **用户 Solana 钱包** | Privy 持有 ed25519 私钥；Phase N 由 Mullet Enclave 重新生成独立密钥对，链上地址变更 | 须提前通知用户，由 Mullet 代为将旧地址资产转移至新地址，迁移窗口期内双地址并行支持充值 |
+| **TRON/EVM 钱包** | Phase 1 已使用 KMS secp256k1 签名，地址即 KMS 公钥对应地址；Phase N 继续使用同一 KMS 密钥 | 地址**不变**，天然平滑过渡，无需链上迁移 |
+| **存储层** | Cloudflare D1 → AWS RDS (PostgreSQL)；Cloudflare R2 → AWS S3 | 须双写过渡期（≥ 14 天），确保历史记录可查，迁移完成后 D1/R2 保留只读 30 天 |
+| **签名服务** | Cloudflare Workers → AWS EC2 + API Gateway | 灰度切流（5% → 20% → 50% → 100%）；Days 0-7 保留降级回退能力 |
+
+> **⚠️ 用户钱包地址变更是迁移的最大风险**。迁移前须制定完整的用户通知方案、资产转移预案、旧地址过渡期支持（建议 ≥ 90 天），并经超级管理员与合规团队审批后方可执行。
+
 ---
 
 ## 二、核心安全架构（Nitro Enclave + KMS）
@@ -212,6 +225,11 @@ AWS Nitro Enclave 集群（跨可用区，每个 Enclave 仅存 1 碎片）
 - **内存防护**：硬件级内存加密，明文碎片仅在 CPU 缓存中临时存在（防 memory dump / 侧信道攻击）；重启后内存数据自动清零
 - **访问控制**：仅父 EC2 代理进程（通过 vsock 本地套接字）可向 Enclave 传递请求；Enclave 无任何对外网络端口，无法被直接访问
 - **KMS 通信代理**：Enclave 本身无网络接口，调用 KMS 须经由父 EC2 代理进程转发；父 EC2 携带 Enclave Attestation Token（含 PCR 哈希值）发起 KMS 请求；KMS 校验 PCR 值后，将加密结果用 Enclave 的临时公钥二次包装返回，父 EC2 无法解密，明文仅在 Enclave 内存中短暂可见
+- **vsock 代理进程安全加固**：父 EC2 上的代理进程须做以下防篡改处理：
+  - 以最小权限独立系统账号运行（无 root 权限），由 systemd 守护，崩溃后自动重启
+  - 代理进程二进制文件加入完整性校验白名单，被篡改则拒绝启动
+  - Attestation Token 由 Enclave 内 `/dev/nsm` 设备签发，有效期 ≤ 60 秒，过期须重新获取，防止重放攻击
+  - 代理进程所用 AWS 凭证通过 **EC2 Instance Profile**（IAM Role）动态获取，禁止硬编码或使用长期 Access Key，凭证自动 15 分钟轮换
 
 #### 3.2.3 碎片更新与销毁管控
 
@@ -221,6 +239,38 @@ AWS Nitro Enclave 集群（跨可用区，每个 Enclave 仅存 1 碎片）
 #### 3.2.4 异常防护
 
 启用 Enclave 完整性监测，发现镜像篡改/内存异常/越权访问时：**立即自动重启 + 内存清零 + 触发安全告警**；配置 CPU/内存资源隔离，防范资源耗尽攻击。
+
+#### 3.2.5 PCR 值管理与 Enclave 崩溃恢复
+
+**PCR 值管理**：Enclave 镜像每次更新后将生成新的 PCR0/PCR1/PCR2 哈希值，须同步更新 KMS 密钥策略：
+
+1. 在测试环境执行 `nitro-cli build-enclave`，记录新镜像的 PCR 哈希值
+2. **先更新 KMS 策略**，将新 PCR 值加入白名单（保留旧 PCR 值 1 个版本周期作为回滚保障）：
+
+```json
+"Condition": {
+  "StringEqualsIgnoreCase": {
+    "kms:RecipientAttestation:PCR0": "<new-pcr0-sha384-hash>",
+    "kms:RecipientAttestation:PCR1": "<new-pcr1-sha384-hash>"
+  }
+}
+```
+
+3. 部署新 Enclave 镜像，验证 KMS key unwrapping 正常
+4. 旧 PCR 白名单保留 7 天后从 KMS 策略中移除
+5. PCR 值变更须经超级管理员审批，新旧 PCR 值与审批记录留存 ≥ 1 年
+
+**Enclave 崩溃恢复流程**（Enclave 重启后内存清零，须重新从 RDS 加载密文碎片）：
+
+```
+① 父 EC2 进程检测到 Enclave 心跳超时（> 30s）→ 自动触发 nitro-cli run-enclave 重启
+② Enclave 启动后通过 vsock 向父进程发送"就绪"握手信号
+③ 父进程下发"初始化"指令，携带本实例须加载的碎片 ID 列表
+④ Enclave 经 vsock 代理向 RDS 发起 TLS 连接（IAM 认证），读取密文碎片
+⑤ Enclave 通过 vsock → 父 EC2 代理 → KMS 完成 key unwrapping（附 Attestation Token）
+⑥ 明文碎片加载至 Enclave 内存，返回"碎片就绪"，恢复正常签名服务
+⑦ 崩溃与恢复全程记录至 CloudWatch；5 分钟内连续崩溃 ≥ 3 次则升级为 P1 安全事件
+```
 
 ---
 
@@ -243,6 +293,20 @@ KMS Key ARN:  arn:aws:kms:ap-east-1:423623858235:key/dcbaaa1e-649c-4320-83f1-f10
 | 更新临时密钥 | 碎片更新过程临时加密 | 更新完成后立即销毁 |
 
 > 密钥材料仅存储于 KMS HSM 内，永不导出；加密密钥轮换自动执行；签名密钥变更须走专项审批和链上迁移流程。
+
+**KMS secp256k1 签名密钥更换（计划性钱包迁移）操作流程**：
+
+| 步骤 | 操作 | 负责方 |
+|------|------|--------|
+| ① 评估发起 | 安全团队评估轮换必要性（密钥泄露风险 / 安全策略更新），提交书面申请 | 安全运维 |
+| ② 审批 | 超级管理员书面审批，出具批准记录 | 超级管理员 |
+| ③ 新密钥创建 | 在 KMS 创建新 ECC_SECG_P256K1 密钥，导出公钥，计算新 TRON/EVM 链上地址 | 安全运维 |
+| ④ 资产清单 | 统计旧热钱包地址下全部链上资产（TRON TRX / TRC-20 / EVM ETH / ERC-20） | 安全运维 + 审计 |
+| ⑤ 用户通知 | 公告旧热钱包停用时间线（建议提前 30 天），引导更新充值地址 | 运营 |
+| ⑥ 资产迁移 | 使用旧 KMS 密钥签名，将全部资产转移至新热钱包地址；双人复核余额归零 | 安全运维（双人） |
+| ⑦ 系统切换 | 更新系统配置中的热钱包地址和 KMS 密钥 ARN；灰度验证签名与广播正常 | 技术团队 |
+| ⑧ 旧密钥停用 | 旧地址监控 30 天（防误充），到期后在 KMS 中**禁用**旧密钥；90 天后**彻底销毁** | 安全运维 |
+| ⑨ 审计归档 | 全流程操作记录留存 ≥ 3 年 | 审计人员 |
 
 #### 3.3.2 加密与签名流程
 
@@ -448,7 +512,7 @@ KMS Key ARN:  arn:aws:kms:ap-east-1:423623858235:key/dcbaaa1e-649c-4320-83f1-f10
 
 ## 十、技术实现参考
 
-### 10.1 支持的签名模式
+### 10.1 支持的签名模式（Phase 1：Cloudflare Workers + wrangler 体系）
 
 | 模式 | 说明 |
 |------|------|
@@ -456,7 +520,7 @@ KMS Key ARN:  arn:aws:kms:ap-east-1:423623858235:key/dcbaaa1e-649c-4320-83f1-f10
 | `multi` | 多签名，所有启用的签名者都必须签名 |
 | `threshold` | 门限签名，达到指定权重即可 |
 
-### 10.2 Wrangler 配置
+### 10.2 Wrangler 配置（Phase 1 专属，Phase N 迁移至 AWS 后不适用）
 
 ```toml
 [vars]
@@ -475,10 +539,10 @@ wrangler secret put AWS_KMS_KEY_ID
 # 输入: arn:aws:kms:ap-east-1:423623858235:key/dcbaaa1e-649c-4320-83f1-f10344444c42
 
 wrangler secret put AWS_ACCESS_KEY_ID
-# 输入: AKIAWFIPTDA5YAC73DKX
+# 输入: <YOUR_AWS_ACCESS_KEY_ID>
 
 wrangler secret put AWS_SECRET_ACCESS_KEY
-# 输入: p7RsFM5rW3kFYopWFfhPqYkXpyQ3e3CcEsFR3Mdh
+# 输入: <YOUR_AWS_SECRET_ACCESS_KEY>
 ```
 
 ### 10.3 secp256k1 vs ed25519
@@ -490,7 +554,7 @@ wrangler secret put AWS_SECRET_ACCESS_KEY
 
 KMS 签名适用于 TRON/EVM 交易签名（secp256k1 直签）；**KMS 不支持 ed25519**，Solana 链上签名在 Phase 1 由 Privy signAndSendTransaction 完成，Phase N 由 Nitro Enclave 内代码完成 ed25519 阈值签名，KMS 只负责加密碎片静态存储（key wrapping/unwrapping）。
 
-### 10.4 签名使用场景
+### 10.4 签名使用场景（Phase 1：Cloudflare Workers）
 
 **场景 1：单签名（仅 Privy）**
 ```toml
@@ -517,8 +581,8 @@ MULTI_SIGNER_THRESHOLD = "1"
 1. 前端构建交易
 2. 计算交易哈希
 3. 调用 `/api/kms/raw-sign` 获取 KMS secp256k1 签名
-4. 使用 Privy signAndSendTransaction 广播交易
-5. KMS 签名作为审计证据存储
+4. 将 KMS 签名结果组装至原始交易体，通过 TRON 节点（TronGrid API）直接广播（不经 Privy）
+5. KMS CloudTrail 自动记录本次签名，作为审计证据
 
 **Phase N（目标）**：
 1. 前端构建交易
@@ -529,7 +593,7 @@ MULTI_SIGNER_THRESHOLD = "1"
 
 ---
 
-## 十一、API 接口参考
+## 十一、API 接口参考（Phase 1：Cloudflare Workers 当前实现）
 
 **API 域名**: `https://api.mulletfinance.xyz`
 
