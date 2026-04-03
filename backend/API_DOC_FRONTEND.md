@@ -2522,19 +2522,74 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 ---
 
+### GET /api/trade-payment/paymentApi/depositFillOrder/validateTxHash
+
+**功能**：校验 TxHash 是否属于指定交易账户的入金地址（用于入金补录表单的实时校验）
+
+**查询参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `txHash` | string | **是** | 链上交易 Hash |
+| `tradeAccountId` | string | **是** | 交易账户 ID |
+
+**返回结果**：
+
+| 场景 | `data.valid` | `data.reason` | 说明 |
+|------|-------------|--------------|------|
+| TxHash 属于该账户 | `true` | — | 校验通过，同时返回入金详情 |
+| TxHash 属于其他账户 | `false` | `WRONG_ACCOUNT` | 显示：该TxHash非交易账户地址所产生 |
+| TxHash 不在系统中 | `false` | `NOT_IN_DB` | 系统未检测到该记录，需人工核实 |
+| 账户无入金地址 | `false` | — | 404，该账户无注册入金地址 |
+
+**校验通过示例**：
+```json
+{
+  "success": true,
+  "data": {
+    "valid": true,
+    "depositId": "dep_abc123",
+    "toAddress": "4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w",
+    "amount": "100.000000",
+    "chainId": "SOL",
+    "tokenId": "SOL_USDC",
+    "status": "completed"
+  }
+}
+```
+
+**校验失败示例**：
+```json
+{
+  "success": true,
+  "data": { "valid": false, "reason": "WRONG_ACCOUNT", "msg": "该TxHash非交易账户地址所产生" }
+}
+```
+
+---
+
 ### POST /api/trade-payment/paymentApi/depositFillOrder/save
 
 **功能**：新增入金补单（管理员人工补录）
 
 **Content-Type**：`application/json`
 
-**请求体**：
+**请求体（新版表单）**：
 
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| `userOrderNo` | string | **是** | 关联的客户入金订单号 |
-| `actualAmount` | number | **是** | 实际转入金额（法币） |
+| `tradeAccountId` | string | **是** | 交易账户 ID（`userOrderNo` 和 `tradeAccountId` 至少填一个） |
+| `tradeAccountAddress` | string | 否 | 交易账户入金地址 |
+| `actualAmount` | number | **是** | 实际入金金额（USDC） |
+| `txHash` | string | 否 | 链上交易 Hash |
+| `isCollected` | boolean | 否 | 是否已归集（默认 `false`） |
 | `remark` | string | 否 | 补单备注（最长 500 字符） |
+
+**请求体（旧版兼容字段）**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `userOrderNo` | string | **是**（旧版） | 关联的客户入金订单号 |
 | `voucherPicture` | string | 否 | 凭证图片文件名（多张逗号分隔） |
 
 **返回示例**：
@@ -2544,7 +2599,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 ```
 
 **错误示例**：
-- 缺少 `userOrderNo`：`{"success":false,"code":400,"msg":"Missing required field: userOrderNo"}`
+- 缺少账户信息：`{"success":false,"code":400,"msg":"Missing required field: tradeAccountId or userOrderNo"}`
 - 缺少 `actualAmount`：`{"success":false,"code":400,"msg":"Missing required field: actualAmount"}`
 
 ---
