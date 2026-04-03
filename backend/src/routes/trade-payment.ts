@@ -79,8 +79,10 @@ import {
   pendingSwapSummary,
   tokenConfigs,
   depositCompensations,
+  depositFillOrders,
   type NewChannelConfig,
   type NewChannelTokenConfig,
+  type NewDepositFillOrder,
 } from '../database/privy-schema';
 import {
   listPendingApprovals,
@@ -855,54 +857,136 @@ tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
           inArray(swapOrders.withdrawalId, withdrawIds),
         ))
         .orderBy(desc(swapOrders.createdAt))
-        .limit(withdrawIds.length * 3),
+        .limit(withdrawIds.length * 5),
       db.select().from(bridgeOrders)
         .where(and(
           eq(bridgeOrders.type, 'withdrawal'),
           inArray(bridgeOrders.coboWithdrawalId, withdrawIds),
         ))
         .orderBy(desc(bridgeOrders.createdAt))
-        .limit(withdrawIds.length * 3),
+        .limit(withdrawIds.length * 5),
     ]);
 
-    // Build maps: withdrawId → latest linked order
-    const swapMap   = new Map<string, typeof linkedSwaps[0]>();
-    const bridgeMap = new Map<string, typeof linkedBridges[0]>();
-    for (const s of linkedSwaps)   { if (!swapMap.has(s.withdrawalId!))          swapMap.set(s.withdrawalId!, s); }
-    for (const b of linkedBridges) { if (!bridgeMap.has(b.coboWithdrawalId!))    bridgeMap.set(b.coboWithdrawalId!, b); }
+    // Build maps: withdrawId → ALL linked orders (collect all rows)
+    const swapMap   = new Map<string, typeof linkedSwaps[0][]>();
+    const bridgeMap = new Map<string, typeof linkedBridges[0][]>();
+    for (const s of linkedSwaps) {
+      if (!swapMap.has(s.withdrawalId!)) swapMap.set(s.withdrawalId!, []);
+      swapMap.get(s.withdrawalId!)!.push(s);
+    }
+    for (const b of linkedBridges) {
+      if (!bridgeMap.has(b.coboWithdrawalId!)) bridgeMap.set(b.coboWithdrawalId!, []);
+      bridgeMap.get(b.coboWithdrawalId!)!.push(b);
+    }
 
     const records = rows.map(r => {
-      const swap   = swapMap.get(r.withdrawId);
-      const bridge = bridgeMap.get(r.withdrawId);
+      const swaps   = swapMap.get(r.withdrawId) ?? [];
+      const bridges = bridgeMap.get(r.withdrawId) ?? [];
+      const swap    = swaps[0]   ?? null;
+      const bridge  = bridges[0] ?? null;
 
       let route: string;
       let channel: string;
       let channelOrderIdVal: string | null;
-      let txHashVal: string | null;
       let arrivedAmount: string | null;
       let gasFeeUsdc: string | null;
+      let txList: Array<{ txHash: string; fromAddress: string | null; toAddress: string | null; network: string }>;
+      let orders: Array<{
+        orderId: string | null;
+        type: string;
+        channel: string;
+        status: string | null;
+        fromAmount: string | null;
+        toAmount: string | null;
+        fromChain: string | null;
+        toChain: string | null;
+        gasFee: string | null;
+        createdAt: number | null;
+      }>;
 
       if (bridge) {
         route             = 'Bridge';
         channel           = 'deBridge';
         channelOrderIdVal = bridge.orderId;
-        txHashVal         = bridge.fulfillTxHash ?? bridge.txHash ?? r.txHash ?? null;
         arrivedAmount     = toUsdc6(bridge.actualAmount ?? bridge.expectedAmount ?? null);
-        gasFeeUsdc        = null; // bridge protocol fee tracked in bridge order but not per-user gas
+        gasFeeUsdc        = null;
+        // Build txList from all bridge hops
+        txList = [];
+        for (const b of bridges) {
+          if (b.txHash) {
+            txList.push({
+              txHash:      b.txHash,
+              fromAddress: b.sourceAddress ?? null,
+              toAddress:   null,
+              network:     chainIdToNetwork(b.sourceChain),
+            });
+          }
+          if (b.fulfillTxHash) {
+            txList.push({
+              txHash:      b.fulfillTxHash,
+              fromAddress: null,
+              toAddress:   b.destinationAddress ?? null,
+              network:     chainIdToNetwork(b.destinationChain),
+            });
+          }
+        }
+        if (txList.length === 0 && r.txHash) {
+          txList.push({ txHash: r.txHash, fromAddress: null, toAddress: r.toAddress ?? null, network: chainIdToNetwork(r.chainId) });
+        }
+        orders = bridges.map(b => ({
+          orderId:   b.orderId,
+          type:      'Bridge',
+          channel:   'deBridge',
+          status:    b.status ?? null,
+          fromAmount:toUsdc6(b.sourceAmount ?? null),
+          toAmount:  toUsdc6(b.actualAmount ?? b.expectedAmount ?? null),
+          fromChain: b.sourceChain ?? null,
+          toChain:   b.destinationChain ?? null,
+          gasFee:    null,
+          createdAt: b.createdAt ? new Date(b.createdAt).getTime() : null,
+        }));
       } else if (swap) {
         route             = 'Swap';
         channel           = swap.swapTool ?? 'LiFi';
         channelOrderIdVal = swap.orderId;
-        txHashVal         = swap.txHash ?? r.txHash ?? null;
         arrivedAmount     = toUsdc6(swap.actualAmount ?? swap.expectedAmount ?? null);
         gasFeeUsdc        = swap.gasFee ?? null;
+        txList = [];
+        for (const s of swaps) {
+          if (s.txHash ?? r.txHash) {
+            txList.push({
+              txHash:      (s.txHash ?? r.txHash)!,
+              fromAddress: s.sourceAddress ?? null,
+              toAddress:   s.destinationAddress ?? r.toAddress ?? null,
+              network:     chainIdToNetwork(s.sourceChain ?? r.chainId),
+            });
+          }
+        }
+        orders = swaps.map(s => ({
+          orderId:   s.orderId,
+          type:      'Swap',
+          channel:   s.swapTool ?? 'LiFi',
+          status:    s.status ?? null,
+          fromAmount:toUsdc6(s.sourceAmount ?? null),
+          toAmount:  toUsdc6(s.actualAmount ?? s.expectedAmount ?? null),
+          fromChain: s.sourceChain ?? r.chainId ?? null,
+          toChain:   s.destinationChain ?? 'SOL',
+          gasFee:    s.gasFee ?? null,
+          createdAt: s.createdAt ? new Date(s.createdAt).getTime() : null,
+        }));
       } else {
         route             = 'Wallet';
         channel           = 'Privy';
         channelOrderIdVal = null;
-        txHashVal         = r.txHash ?? null;
-        arrivedAmount     = toUsdc6(r.amount); // direct Solana transfer: amount is what arrives
+        arrivedAmount     = toUsdc6(r.amount);
         gasFeeUsdc        = r.fee ?? null;
+        txList = r.txHash ? [{
+          txHash:      r.txHash,
+          fromAddress: null,
+          toAddress:   r.toAddress ?? null,
+          network:     chainIdToNetwork(r.chainId),
+        }] : [];
+        orders = [];
       }
 
       // Post-filter for 'privy' channel filter
@@ -917,9 +1001,10 @@ tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
         tradeAccountId:    r.tradeAccountId ?? null,
         toAddress:         r.toAddress,
         toChain:           r.chainId,
-        toToken:           r.tokenId,
-        fromAmountUsdc:    toUsdc6(r.amount),  // amount user initiated withdrawal for (USDC)
-        txHash:            txHashVal,
+        toToken:           r.tokenId?.includes('_') ? r.tokenId.split('_').pop()! : (r.tokenId ?? null),
+        fromAmountUsdc:    toUsdc6(r.amount),
+        txList,
+        orders,
         arrivedAmount,
         gasFeeUsdc,
         status:            r.status,
@@ -3536,6 +3621,203 @@ tradePaymentRoutes.get('/depositCompensation/list', async (c) => {
     });
   } catch (err: any) {
     console.error('[depositCompensation/list] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// 入金补单管理
+// ================================================================
+
+/**
+ * GET /depositFillOrder/list
+ * 入金补单列表（分页）
+ * Query: account, fillOrderNo, tradeAccountId, status, current, pageSize
+ */
+tradePaymentRoutes.get('/depositFillOrder/list', async (c) => {
+  const db          = drizzle(c.env.D1_COBO_DATABASE!);
+  const account     = c.req.query('account')?.trim();
+  const fillOrderNo = c.req.query('fillOrderNo')?.trim();
+  const tradeAccId  = c.req.query('tradeAccountId')?.trim();
+  const statusFilter= c.req.query('status')?.trim();
+  const startTime   = c.req.query('startTime') ? parseInt(c.req.query('startTime')!) : undefined;
+  const endTime     = c.req.query('endTime')   ? parseInt(c.req.query('endTime')!)   : undefined;
+  const current     = Math.max(1, parseInt(c.req.query('current')  ?? '1'));
+  const pageSize    = Math.min(100, parseInt(c.req.query('pageSize') ?? '20'));
+
+  try {
+    const conditions: any[] = [];
+    if (fillOrderNo) conditions.push(eq(depositFillOrders.fillOrderNo, fillOrderNo));
+    if (tradeAccId)  conditions.push(eq(depositFillOrders.tradeAccountId, tradeAccId));
+    if (account)     conditions.push(eq(depositFillOrders.tradeAccountId, account));
+    if (statusFilter)conditions.push(eq(depositFillOrders.status, statusFilter));
+    if (startTime)   conditions.push(gte(depositFillOrders.createdAt, new Date(startTime)));
+    if (endTime)     conditions.push(lte(depositFillOrders.createdAt, new Date(endTime)));
+
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [rows, countRows] = await Promise.all([
+      db.select().from(depositFillOrders).where(whereClause)
+        .orderBy(desc(depositFillOrders.createdAt))
+        .limit(pageSize).offset((current - 1) * pageSize),
+      db.select({ count: sql<number>`count(*)` }).from(depositFillOrders).where(whereClause),
+    ]);
+
+    const total = countRows[0]?.count ?? 0;
+
+    const records = rows.map(r => ({
+      id:               r.id,
+      fillOrderNo:      r.fillOrderNo,
+      userOrderNo:      r.userOrderNo,
+      tradeAccountId:   r.tradeAccountId,
+      channelOrderNo:   r.channelOrderNo,
+      channelName:      r.channelName,
+      channelType:      r.channelType,
+      orderAmount:      r.orderAmount ? Number(r.orderAmount) : null,
+      baseOrderAmount:  r.baseOrderAmount ? Number(r.baseOrderAmount) : null,
+      actualAmount:     r.actualAmount ? Number(r.actualAmount) : null,
+      receiptAmount:    r.receiptAmount ? Number(r.receiptAmount) : null,
+      baseReceiptAmount:r.baseReceiptAmount ? Number(r.baseReceiptAmount) : null,
+      exchangeRate:     r.exchangeRate ? Number(r.exchangeRate) : null,
+      symbol:           r.symbol,
+      baseCurrency:     r.baseCurrency,
+      remark:           r.remark,
+      voucherPicture:   r.voucherPicture,
+      status:           r.status,
+      createTime:       r.createdAt ? new Date(r.createdAt).getTime() : null,
+      updateTime:       r.updatedAt ? new Date(r.updatedAt).getTime() : null,
+    }));
+
+    return c.json({
+      success: true,
+      data: {
+        records,
+        total,
+        current,
+        pageSize,
+        pages: Math.ceil(total / pageSize),
+      },
+    });
+  } catch (err: any) {
+    console.error('[depositFillOrder/list] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /depositFillOrder/detail
+ * 入金补单详情
+ * Query: id
+ */
+tradePaymentRoutes.get('/depositFillOrder/detail', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const idParam = c.req.query('id');
+  if (!idParam) {
+    return c.json({ success: false, code: 400, msg: 'Missing required query param: id' }, 400);
+  }
+
+  try {
+    const rows = await db.select().from(depositFillOrders)
+      .where(eq(depositFillOrders.id, parseInt(idParam)))
+      .limit(1);
+
+    if (rows.length === 0) {
+      return c.json({ success: false, code: 404, msg: 'Fill order not found' }, 404);
+    }
+
+    const r = rows[0]!;
+    return c.json({
+      success: true,
+      data: {
+        id:               r.id,
+        fillOrderNo:      r.fillOrderNo,
+        userOrderNo:      r.userOrderNo,
+        tradeAccountId:   r.tradeAccountId,
+        channelOrderNo:   r.channelOrderNo,
+        channelName:      r.channelName,
+        channelType:      r.channelType,
+        orderAmount:      r.orderAmount ? Number(r.orderAmount) : null,
+        baseOrderAmount:  r.baseOrderAmount ? Number(r.baseOrderAmount) : null,
+        actualAmount:     r.actualAmount ? Number(r.actualAmount) : null,
+        receiptAmount:    r.receiptAmount ? Number(r.receiptAmount) : null,
+        baseReceiptAmount:r.baseReceiptAmount ? Number(r.baseReceiptAmount) : null,
+        exchangeRate:     r.exchangeRate ? Number(r.exchangeRate) : null,
+        symbol:           r.symbol,
+        baseCurrency:     r.baseCurrency,
+        remark:           r.remark,
+        voucherPicture:   r.voucherPicture,
+        status:           r.status,
+        createTime:       r.createdAt ? new Date(r.createdAt).getTime() : null,
+        updateTime:       r.updatedAt ? new Date(r.updatedAt).getTime() : null,
+      },
+    });
+  } catch (err: any) {
+    console.error('[depositFillOrder/detail] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /depositFillOrder/save
+ * 新增入金补单
+ * Body: { actualAmount, remark, userOrderNo, voucherPicture }
+ */
+tradePaymentRoutes.post('/depositFillOrder/save', async (c) => {
+  const db = drizzle(c.env.D1_COBO_DATABASE!);
+
+  let body: any;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ success: false, code: 400, msg: 'Invalid JSON body' }, 400);
+  }
+
+  const { actualAmount, remark, userOrderNo, voucherPicture } = body;
+  if (!userOrderNo) {
+    return c.json({ success: false, code: 400, msg: 'Missing required field: userOrderNo' }, 400);
+  }
+  if (actualAmount == null) {
+    return c.json({ success: false, code: 400, msg: 'Missing required field: actualAmount' }, 400);
+  }
+
+  try {
+    // Look up original deposit order to copy channel/account info
+    const depositRows = await db.select().from(deposits)
+      .where(eq(deposits.depositId, userOrderNo))
+      .limit(1);
+
+    const orig = depositRows[0] ?? null;
+
+    const now = new Date();
+    const fillOrderNo = genId('DFO');
+
+    const newRecord: NewDepositFillOrder = {
+      fillOrderNo,
+      userOrderNo,
+      tradeAccountId:   orig?.tradeAccountId ?? orig?.userId ?? null,
+      channelOrderNo:   null,
+      channelName:      null,
+      channelType:      null,
+      orderAmount:      orig?.amount ?? null,
+      baseOrderAmount:  null,
+      actualAmount:     String(actualAmount),
+      receiptAmount:    null,
+      baseReceiptAmount:null,
+      exchangeRate:     null,
+      symbol:           null,
+      baseCurrency:     'USD',
+      remark:           remark ?? null,
+      voucherPicture:   voucherPicture ?? null,
+      status:           'WAIT_CALLBACK',
+      createdAt:        now,
+      updatedAt:        now,
+    };
+
+    await db.insert(depositFillOrders).values(newRecord);
+
+    return c.json({ success: true, data: { fillOrderNo } });
+  } catch (err: any) {
+    console.error('[depositFillOrder/save] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });

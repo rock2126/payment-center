@@ -610,3 +610,39 @@ export const depositCompensations = sqliteTable("deposit_compensations", {
 
 export type DepositCompensation    = typeof depositCompensations.$inferSelect;
 export type NewDepositCompensation = typeof depositCompensations.$inferInsert;
+
+// ============================================================
+// 入金补单记录（管理后台人工补录）
+// ============================================================
+export const depositFillOrders = sqliteTable("deposit_fill_orders", {
+  id:               integer("id").primaryKey({ autoIncrement: true }),
+  fillOrderNo:      text("fill_order_no").notNull().unique(),        // 补单号（系统生成）
+  userOrderNo:      text("user_order_no"),                           // 客户入金订单号
+  tradeAccountId:   text("trade_account_id"),                        // 交易账户 ID
+  channelOrderNo:   text("channel_order_no"),                        // 渠道订单号
+  channelName:      text("channel_name"),                            // 渠道名称
+  channelType:      text("channel_type"),                            // 渠道类型
+  orderAmount:      text("order_amount"),                            // 订单法币金额
+  baseOrderAmount:  text("base_order_amount"),                       // 基准货币金额（USD）
+  actualAmount:     text("actual_amount"),                           // 实际转入金额（法币）
+  receiptAmount:    text("receipt_amount"),                          // 到账金额（法币）
+  baseReceiptAmount:text("base_receipt_amount"),                     // 到账金额（USD）
+  exchangeRate:     text("exchange_rate"),                           // 汇率
+  symbol:           text("symbol"),                                  // 法币单位
+  baseCurrency:     text("base_currency"),                           // 基准货币
+  remark:           text("remark"),                                  // 补单备注
+  voucherPicture:   text("voucher_picture"),                         // 凭证图片（多张逗号隔开）
+  // WAIT_CALLBACK | RECEIPT
+  status:           text("status").notNull().default("WAIT_CALLBACK"),
+  createdAt:        integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt:        integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+}, (t) => ({
+  idxFillOrderNo:    index("idx_dfo_fill_order_no").on(t.fillOrderNo),
+  idxUserOrderNo:    index("idx_dfo_user_order_no").on(t.userOrderNo),
+  idxTradeAccountId: index("idx_dfo_trade_account_id").on(t.tradeAccountId),
+  idxStatus:         index("idx_dfo_status").on(t.status),
+  idxCreatedAt:      index("idx_dfo_created_at").on(t.createdAt),
+}));
+
+export type DepositFillOrder    = typeof depositFillOrders.$inferSelect;
+export type NewDepositFillOrder = typeof depositFillOrders.$inferInsert;
