@@ -266,7 +266,7 @@ AWS Nitro Enclave 集群（跨可用区，每个 Enclave 仅存 1 碎片）
 ① 父 EC2 进程检测到 Enclave 心跳超时（> 30s）→ 自动触发 nitro-cli run-enclave 重启
 ② Enclave 启动后通过 vsock 向父进程发送"就绪"握手信号
 ③ 父进程下发"初始化"指令，携带本实例须加载的碎片 ID 列表
-④ Enclave 经 vsock 代理向 RDS 发起 TLS 连接（IAM 认证），读取密文碎片
+④ Enclave 通过 vsock → 父 EC2 代理进程 → RDS 读取本实例对应的密文碎片（IAM 认证，Enclave 无直接网络出口，RDS 访问同样须经代理转发）
 ⑤ Enclave 通过 vsock → 父 EC2 代理 → KMS 完成 key unwrapping（附 Attestation Token）
 ⑥ 明文碎片加载至 Enclave 内存，返回"碎片就绪"，恢复正常签名服务
 ⑦ 崩溃与恢复全程记录至 CloudWatch；5 分钟内连续崩溃 ≥ 3 次则升级为 P1 安全事件
@@ -280,7 +280,7 @@ AWS Nitro Enclave 集群（跨可用区，每个 Enclave 仅存 1 碎片）
 
 ```
 AWS 区域:     ap-east-1（亚太 - 香港）
-KMS Key ARN:  arn:aws:kms:ap-east-1:423623858235:key/dcbaaa1e-649c-4320-83f1-f10344444c42
+KMS Key ARN:  arn:aws:kms:ap-east-1:<AWS_ACCOUNT_ID>:key/<KMS_KEY_UUID>
 签名规格:     ECC_SECG_P256K1（secp256k1，兼容 Ethereum/TRON）
 ```
 
