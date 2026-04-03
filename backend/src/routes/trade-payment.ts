@@ -69,6 +69,7 @@ import {
   deposits,
   withdrawals,
   userBalances,
+  userDepositAddresses,
   channelConfigs,
   channelTokenConfigs,
   reconciliationBatches,
@@ -3759,9 +3760,82 @@ tradePaymentRoutes.get('/depositFillOrder/detail', async (c) => {
 });
 
 /**
+ * GET /depositFillOrder/validateTxHash
+ * 校验 TxHash 是否属于指定交易账户的入金地址
+ * Query: txHash (required), tradeAccountId (required)
+ */
+tradePaymentRoutes.get('/depositFillOrder/validateTxHash', async (c) => {
+  const db             = drizzle(c.env.D1_COBO_DATABASE!);
+  const txHash         = c.req.query('txHash')?.trim();
+  const tradeAccountId = c.req.query('tradeAccountId')?.trim();
+
+  if (!txHash)         return c.json({ success: false, code: 400, msg: 'Missing txHash' }, 400);
+  if (!tradeAccountId) return c.json({ success: false, code: 400, msg: 'Missing tradeAccountId' }, 400);
+
+  try {
+    // Step 1: look up the txHash in deposits table
+    const depositRows = await db.select().from(deposits)
+      .where(eq(deposits.txHash, txHash))
+      .limit(5);
+
+    if (depositRows.length === 0) {
+      // txHash not yet in system — check if account has any registered addresses at all
+      const addrRows = await db.select({ address: userDepositAddresses.address })
+        .from(userDepositAddresses)
+        .where(eq(userDepositAddresses.userId, tradeAccountId))
+        .limit(1);
+      if (addrRows.length === 0) {
+        return c.json({
+          success: false,
+          code: 404,
+          msg: '该交易账户暂无入金地址记录',
+          valid: false,
+        });
+      }
+      // TxHash not in our DB yet — cannot verify on-chain, return unverified
+      return c.json({
+        success: true,
+        data: { valid: false, reason: 'NOT_IN_DB', msg: '系统暂未检测到该TxHash对应入金记录，请人工核实' },
+      });
+    }
+
+    // Step 2: check if any of the found deposits belong to this tradeAccountId
+    const matched = depositRows.find(
+      d => d.tradeAccountId === tradeAccountId || d.userId === tradeAccountId
+    );
+
+    if (matched) {
+      return c.json({
+        success: true,
+        data: {
+          valid: true,
+          depositId: matched.depositId,
+          toAddress: matched.toAddress,
+          amount: matched.amount,
+          chainId: matched.chainId,
+          tokenId: matched.tokenId,
+          status: matched.status,
+        },
+      });
+    }
+
+    // txHash exists but belongs to a different account
+    return c.json({
+      success: true,
+      data: { valid: false, reason: 'WRONG_ACCOUNT', msg: '该TxHash非交易账户地址所产生' },
+    });
+
+  } catch (err: any) {
+    console.error('[depositFillOrder/validateTxHash] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
  * POST /depositFillOrder/save
  * 新增入金补单
- * Body: { actualAmount, remark, userOrderNo, voucherPicture }
+ * Body (新版表单): { tradeAccountId, tradeAccountAddress, actualAmount, txHash, isCollected, remark }
+ * Body (旧版兼容): { userOrderNo, actualAmount, remark, voucherPicture }
  */
 tradePaymentRoutes.post('/depositFillOrder/save', async (c) => {
   const db = drizzle(c.env.D1_COBO_DATABASE!);
@@ -3773,40 +3847,60 @@ tradePaymentRoutes.post('/depositFillOrder/save', async (c) => {
     return c.json({ success: false, code: 400, msg: 'Invalid JSON body' }, 400);
   }
 
-  const { actualAmount, remark, userOrderNo, voucherPicture } = body;
-  if (!userOrderNo) {
-    return c.json({ success: false, code: 400, msg: 'Missing required field: userOrderNo' }, 400);
-  }
+  const {
+    actualAmount,
+    remark,
+    userOrderNo,
+    voucherPicture,
+    // 新版表单字段
+    tradeAccountId: bodyTradeAccountId,
+    tradeAccountAddress,
+    txHash,
+    isCollected,
+  } = body;
+
   if (actualAmount == null) {
     return c.json({ success: false, code: 400, msg: 'Missing required field: actualAmount' }, 400);
   }
+  // 新版需要 tradeAccountId；旧版需要 userOrderNo
+  if (!bodyTradeAccountId && !userOrderNo) {
+    return c.json({ success: false, code: 400, msg: 'Missing required field: tradeAccountId or userOrderNo' }, 400);
+  }
 
   try {
-    // Look up original deposit order to copy channel/account info
-    const depositRows = await db.select().from(deposits)
-      .where(eq(deposits.depositId, userOrderNo))
-      .limit(1);
+    let resolvedTradeAccountId: string | null = bodyTradeAccountId ?? null;
+    let resolvedOrderAmount: string | null = null;
 
-    const orig = depositRows[0] ?? null;
+    if (userOrderNo && !bodyTradeAccountId) {
+      // 旧版：从原始入金单获取账户信息
+      const depositRows = await db.select().from(deposits)
+        .where(eq(deposits.depositId, userOrderNo))
+        .limit(1);
+      const orig = depositRows[0] ?? null;
+      resolvedTradeAccountId = orig?.tradeAccountId ?? orig?.userId ?? null;
+      resolvedOrderAmount    = orig?.amount ?? null;
+    }
 
     const now = new Date();
     const fillOrderNo = genId('DFO');
 
     const newRecord: NewDepositFillOrder = {
       fillOrderNo,
-      userOrderNo,
-      tradeAccountId:   orig?.tradeAccountId ?? orig?.userId ?? null,
-      channelOrderNo:   null,
+      userOrderNo:      userOrderNo ?? null,
+      tradeAccountId:   resolvedTradeAccountId,
+      channelOrderNo:   tradeAccountAddress ?? null, // 复用字段暂存地址
       channelName:      null,
       channelType:      null,
-      orderAmount:      orig?.amount ?? null,
+      orderAmount:      resolvedOrderAmount,
       baseOrderAmount:  null,
       actualAmount:     String(actualAmount),
       receiptAmount:    null,
       baseReceiptAmount:null,
       exchangeRate:     null,
-      symbol:           null,
+      symbol:           'USDC',
       baseCurrency:     'USD',
+      txHash:           txHash ?? null,
+      isCollected:      isCollected === true || isCollected === 1 ? true : false,
       remark:           remark ?? null,
       voucherPicture:   voucherPicture ?? null,
       status:           'WAIT_CALLBACK',

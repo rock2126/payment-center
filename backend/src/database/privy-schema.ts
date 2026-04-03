@@ -630,6 +630,8 @@ export const depositFillOrders = sqliteTable("deposit_fill_orders", {
   exchangeRate:     text("exchange_rate"),                           // 汇率
   symbol:           text("symbol"),                                  // 法币单位
   baseCurrency:     text("base_currency"),                           // 基准货币
+  txHash:           text("tx_hash"),                                 // 链上 TxHash（人工填写）
+  isCollected:      integer("is_collected", { mode: "boolean" }).default(false), // 是否已归集
   remark:           text("remark"),                                  // 补单备注
   voucherPicture:   text("voucher_picture"),                         // 凭证图片（多张逗号隔开）
   // WAIT_CALLBACK | RECEIPT
