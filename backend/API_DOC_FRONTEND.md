@@ -821,7 +821,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 |------|------|------|
 | account | string | 用户 ID（精确） |
 | orderNo | string | 出金订单 ID（withdrawId，精确） |
-| status | string | 状态过滤：`WAIT` / `RECEIPT` / `SUCCESS` / `FAIL`（映射内部 `pending`/`processing`/`completed`/`failed`） |
+| status | string | 状态过滤：`WAIT`（待处理）/ `RECEIPT`（处理中）/ `SUCCESS`（成功）/ `FAIL`（失败）/ `DONE`（已完结 = SUCCESS+REJECT，映射 `completed`+`failed`） |
 | tradeAccountId | string | 交易账户 ID（精确） |
 | startTime | number | 起始时间（毫秒时间戳） |
 | endTime | number | 结束时间（毫秒时间戳） |

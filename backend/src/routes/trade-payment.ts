@@ -610,7 +610,7 @@ tradePaymentRoutes.get('/withdrawl/withdrawalOrderApprovalList', async (c) => {
       orderNo:       r.withdrawId,
       userId:        r.userId,
       amount:        r.amount,
-      tokenId:       r.tokenId,
+      tokenId:       r.tokenId?.replace(/^[A-Z]+_/, '') ?? r.tokenId,
       chainId:       r.chainId,
       toAddress:     r.toAddress,
       tradeAccountId: '',
