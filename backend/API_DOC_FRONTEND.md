@@ -2422,7 +2422,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 前缀：`/api/trade-payment/paymentApi`，**需要 API Key 认证**（`X-API-Key` header）。
 
-> **业务说明**：管理员手动录入一笔补单，关联已有的客户入金订单，填写实际转入金额和凭证图片，系统生成补单记录并触发到账流程。补单状态：`WAIT_CALLBACK`（待回调）→ `RECEIPT`（已到账）。
+> **业务说明**：管理员手动录入一笔补单（新版表单）：填写用户账户ID、交易账户地址、入金金额、TxHash、是否已归集，系统校验 TxHash 归属后保存记录。补单状态：`WAIT_CALLBACK`（待回调）→ `RECEIPT`（已到账）。
 
 ---
 
@@ -2447,19 +2447,22 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 |------|------|------|
 | `id` | number | 记录 ID |
 | `fillOrderNo` | string | 补单号（系统生成，格式 `DFO_时间戳_随机` ） |
-| `userOrderNo` | string\|null | 关联的客户入金订单号 |
+| `userOrderNo` | string\|null | 关联的客户入金订单号（旧版兼容） |
 | `tradeAccountId` | string\|null | 交易账户 ID |
+| `tradeAccountAddress` | string\|null | 交易账户入金地址 |
 | `channelOrderNo` | string\|null | 渠道订单号 |
 | `channelName` | string\|null | 渠道名称 |
 | `channelType` | string\|null | 渠道类型 |
 | `orderAmount` | number\|null | 订单法币金额 |
 | `baseOrderAmount` | number\|null | 基准货币金额（USD） |
-| `actualAmount` | number\|null | 实际转入金额（法币） |
-| `receiptAmount` | number\|null | 到账金额（法币） |
+| `actualAmount` | number\|null | 实际入金金额（USDC） |
+| `receiptAmount` | number\|null | 到账金额 |
 | `baseReceiptAmount` | number\|null | 到账金额（USD） |
 | `exchangeRate` | number\|null | 汇率 |
-| `symbol` | string\|null | 法币单位（如 `CNY`） |
+| `symbol` | string\|null | 货币单位（`USDC`） |
 | `baseCurrency` | string\|null | 基准货币（`USD`） |
+| `txHash` | string\|null | 链上 TxHash |
+| `isCollected` | boolean | 是否已归集（`true` = 已归集） |
 | `remark` | string\|null | 备注 |
 | `voucherPicture` | string\|null | 凭证图片 URL（多张逗号分隔） |
 | `status` | string | `WAIT_CALLBACK` \| `RECEIPT` |
@@ -2475,25 +2478,28 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
     "records": [
       {
         "id": 1,
-        "fillOrderNo": "DFO_1743600000000_a1b2c3",
-        "userOrderNo": "RJ202602280001234",
-        "tradeAccountId": "150045695",
-        "channelOrderNo": "-",
-        "channelName": "CNY银行转账",
+        "fillOrderNo": "DFO_1775193352098_094372cb",
+        "userOrderNo": null,
+        "tradeAccountId": "178271288",
+        "tradeAccountAddress": "2ux2XZivbeFySjuTDx52HVukhvwsThRNkPHcWwzpz8A1",
+        "channelOrderNo": null,
+        "channelName": null,
         "channelType": null,
-        "orderAmount": 1460.0,
-        "baseOrderAmount": 200.0,
-        "actualAmount": 1460.0,
-        "receiptAmount": 190.0,
-        "baseReceiptAmount": 190.0,
-        "exchangeRate": 7.3,
-        "symbol": "CNY",
+        "orderAmount": null,
+        "baseOrderAmount": null,
+        "actualAmount": 100.5,
+        "receiptAmount": null,
+        "baseReceiptAmount": null,
+        "exchangeRate": null,
+        "symbol": "USDC",
         "baseCurrency": "USD",
+        "txHash": "6mP7BK8UozMcwQAAgHHQMcEYK22ZavvGHYbi1xqop9U81CMiAH",
+        "isCollected": true,
         "remark": "人工补录",
-        "voucherPicture": "https://cdn.example.com/voucher/abc.jpg",
+        "voucherPicture": null,
         "status": "WAIT_CALLBACK",
-        "createTime": 1743600000000,
-        "updateTime": 1743600000000
+        "createTime": 1775193352098,
+        "updateTime": 1775193352098
       }
     ],
     "total": 1,
