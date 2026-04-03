@@ -1503,7 +1503,9 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 **管理后台：出金明细列表（2026-03-03 新增）**
 
-返回带通道/路由/Gas 费用富化信息的出金明细，用于管理后台「出金明细」页面。
+返回带通道/路由/Gas 费用富化信息的出金明细，用于管理后台「出金明细」列表页及「出金单明细」详情页。
+
+> **详情页用法**：传 `orderNo=出金订单ID` 即可获取单条订单的完整明细（`total: 1`，取 `records[0]`）。
 
 **查询参数**：
 
@@ -1552,15 +1554,15 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `SOL` | SOL |
 | `ETH` | ETH |
 
-**订单状态（`status`）枚举** — 对应 UI「订单状态」下拉：
+**订单状态（`status`）枚举** — 查询参数传此值，返回 `uiStatus` 为对应中文：
 
-| API 值 | UI 显示 | 说明 |
-|--------|---------|------|
-| `completed` | 完成 | 出金成功 |
-| `processing` | 交易异常 | 处理中/异常 |
+| `status` 查询值 | `uiStatus` 展示 | 说明 |
+|----------------|----------------|------|
+| `completed` | 已完成 | 出金成功 |
+| `processing` | 处理中 | 链上处理中 |
 | `failed` | 失败 | 出金失败 |
-| `submitted` | — | 已提交待处理 |
-| `pending` | — | 待审批 |
+| `submitted` | 已提交 | 已提交待处理 |
+| `pending` | 待审批 | 待审批 |
 
 **返回字段**（每条 `records` 项）：
 
@@ -1579,7 +1581,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `arrivedAmount` | string\|null | 实际到账金额（6 位小数） |
 | `gasFeeUsdc` | string\|null | Gas 费（USDC，6 位小数） |
 | `status` | string | 原始状态（`completed` / `failed` / `processing` 等） |
-| `uiStatus` | string | UI 展示状态 |
+| `uiStatus` | string | UI 展示状态（`已完成` / `处理中` / `失败` / `已提交` / `待审批`） |
 | `riskStatus` | string\|null | 风控状态 |
 | `createdAt` / `updatedAt` / `completedAt` | number\|null | 时间戳（ms） |
 | `txList` | array | **链上交易列表**（结构见下方，与入金明细结构保持一致） |
