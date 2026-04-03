@@ -48,27 +48,40 @@
 ### 2.2 核心架构图
 
 ```
+【Phase N 目标架构】
+
 用户端
  │  交易发起 / 身份验证（不接触、不持有任何私钥碎片）
  ▼
-Privy MPC 组织钱包
- │  分片生成 / 更新调度 → 调度对应 Enclave 完成阈值签名
- ▼
-AWS Nitro Enclave 集群（跨可用区部署）
+业务服务层（EC2 父进程 + API Gateway）
+ │  接收签名请求，转发至 Enclave（vsock 本地套接字）
+ ▼                                          ⚠️ 无直接网络出口
+AWS Nitro Enclave 集群（跨可用区，每个 Enclave 仅存 1 碎片）
  │  碎片仅在此以明文存在，出 Enclave 后立即加密
- ├─ 碎片加密 / 存储 ──────────────────────────────────────┐
- ├─ 密钥管理 / 加密 / 签名 ──→ AWS KMS 服务 ←── 签名计算/密钥调用
- └─ 签名结果 ──→ Solana 链（交易签名）                      │
-                                                          ▼
-                                               AWS RDS 加密版
-                                               （字段级 + TDE）
-                                                每日加密备份
-                                                          │
-                                                          ▼
-                                               AWS S3 加密存储桶
-                                               （SSE-KMS，跨区域）
-审计人员 ──→ 日志审计 / 更新审计（只读，无碎片访问权限）
-安全运维人员 ──→ 权限审批 / 更新操作（MFA 验证，操作留存日志）
+ │  [ed25519 Shamir 阈值签名在此执行]
+ │
+ │  KMS 通信（无直接网络，需代理）：
+ │  Enclave ──vsock──→ 父 EC2 代理进程 ──→ AWS KMS
+ │                     （携带 Enclave Attestation Token）
+ │                     KMS 校验 PCR 值，仅允许授权 Enclave 触发
+ │                     解密结果用 Enclave 公钥二次包装，父 EC2 无法读取
+ │
+ ├─ ed25519 碎片加密存储  ──→ AWS KMS AES key wrapping
+ ├─ TRON/EVM 交易签名    ──→ AWS KMS secp256k1 直签（私钥不离 HSM）
+ └─ Solana 交易签名      ──→ Enclave 内 ed25519 阈值签名，广播至 Solana 链
+                                      │
+                              ┌───────┴───────┐
+                              ▼               ▼
+                     AWS RDS 加密版      AWS KMS（ap-east-1）
+                     （字段级 + TDE）    key wrapping / secp256k1
+                      每日加密备份
+                              │
+                              ▼
+                     AWS S3 加密存储桶
+                     （SSE-KMS，跨区域备份）
+
+审计人员  ──→ CloudTrail / CloudWatch 日志审计（只读，无碎片访问权限）
+安全运维  ──→ 权限审批 / 更新操作（MFA 验证，操作留存日志）
 ```
 
 > **架构说明**：以上架构图为 **Phase N 目标状态**。Phase 1 当前实现采用 Cloudflare Workers（无状态 serverless）+ Privy 托管 MPC，不含自建 Nitro Enclave 集群；私钥碎片的生成、存储与签名均委托 Privy 平台托管，KMS 负责 TRON/EVM 签名及审计层，Solana 签名由 Privy ed25519 直接完成。
@@ -79,7 +92,7 @@ AWS Nitro Enclave 集群（跨可用区部署）
 
 ## 三、核心组件安全配置
 
-### 3.1 Privy MPC 组织钱包
+### 3.1 钱包签名层（Phase 1：Privy 托管 MPC；Phase N：Enclave 自管）
 
 #### 3.1.1 私钥分片生成规则
 
@@ -188,15 +201,17 @@ AWS Nitro Enclave 集群（跨可用区部署）
 
 | 配置项 | 规范 |
 |--------|------|
-| 实例类型 | AWS Nitro Enclave，独立虚拟机，与 EC2 主机内核/内存/存储完全隔离，无独立网络接口/文件系统/外部访问入口 |
+| 实例类型 | AWS Nitro Enclave，独立虚拟机，与 EC2 主机内核/内存/存储完全隔离，**无独立网络接口**、无文件系统、无外部访问入口 |
 | 部署架构 | 用户钱包碎片：3 个 Enclave 集群（跨 AWS 可用区）；热钱包碎片：3 个 Enclave 实例 + 2 个离线加密硬件 |
 | 镜像安全 | 最小化无依赖构建，仅含核心代码；镜像哈希值提前固化，启动前完整性校验 |
+| KMS 通信 | Enclave 无网络出口，通过 vsock 套接字与父 EC2 上的代理进程通信；代理进程携带 Enclave Attestation Token 向 KMS 发起请求；KMS 用 Enclave 临时公钥包装响应，仅 Enclave 可解密 |
 
 #### 3.2.2 碎片存储与内存安全
 
 - **存储规则**：私钥碎片仅在 Enclave 内以明文存于内存，不本地持久化；如需持久化必须经 KMS 加密后存入 RDS
 - **内存防护**：硬件级内存加密，明文碎片仅在 CPU 缓存中临时存在（防 memory dump / 侧信道攻击）；重启后内存数据自动清零
-- **访问控制**：仅 Privy MPC 与授权系统服务可通过 Enclave 本地套接字通信，无任何外部网络端口开放
+- **访问控制**：仅父 EC2 代理进程（通过 vsock 本地套接字）可向 Enclave 传递请求；Enclave 无任何对外网络端口，无法被直接访问
+- **KMS 通信代理**：Enclave 本身无网络接口，调用 KMS 须经由父 EC2 代理进程转发；父 EC2 携带 Enclave Attestation Token（含 PCR 哈希值）发起 KMS 请求；KMS 校验 PCR 值后，将加密结果用 Enclave 的临时公钥二次包装返回，父 EC2 无法解密，明文仅在 Enclave 内存中短暂可见
 
 #### 3.2.3 碎片更新与销毁管控
 
@@ -498,11 +513,19 @@ MULTI_SIGNER_THRESHOLD = "1"
 
 ### 10.5 TRON 交易签名流程
 
+**Phase 1（当前）**：
 1. 前端构建交易
 2. 计算交易哈希
-3. 调用 `/api/kms/raw-sign` 获取双重签名
-4. 使用 Privy 签名广播交易
+3. 调用 `/api/kms/raw-sign` 获取 KMS secp256k1 签名
+4. 使用 Privy signAndSendTransaction 广播交易
 5. KMS 签名作为审计证据存储
+
+**Phase N（目标）**：
+1. 前端构建交易
+2. 计算交易哈希
+3. 调用 `/api/kms/raw-sign` 获取 KMS secp256k1 签名（KMS HSM 内直签，私钥不离 HSM）
+4. 使用 KMS 签名直接广播交易（Privy 不参与）
+5. KMS CloudTrail 自动留存审计记录
 
 ---
 
