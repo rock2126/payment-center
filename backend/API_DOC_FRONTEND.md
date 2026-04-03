@@ -739,13 +739,13 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 ### GET /api/trade-payment/paymentApi/withdrawl/withdrawalOrderApprovalList
 
-获取待审批出金订单列表（≥ 10,000 USDC 大额出金由此进入双签流程）。
+获取出金审批订单列表（≥ 10,000 USDC 大额出金由此进入审批流程）。
 
 **查询参数**：
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
-| status | string | 审批状态：`WAIT`（待审批，默认）/ `SUCCESS`（已通过，内部映射 APPROVE）/ `REJECT`（已拒绝） |
+| status | string | 审批状态：`WAIT`（待审批，默认）/ `SUCCESS`（已通过，内部映射 APPROVE）/ `REJECT`（已拒绝）/ `DONE`（已审批，通过 + 拒绝全部，内部映射 APPROVE \| REJECT） |
 | current | number | 当前页（默认 1） |
 | pageSize | number | 每页条数（默认 20，最大 200） |
 
@@ -768,7 +768,16 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `reason` | 拒绝原因 |
 | `createTime` | 审批单创建时间（ms） |
 
-**测试结果** ✅ HTTP 200（2026-03-30，共 5 条待审批，均为 WAIT 状态）：
+**status 参数映射表**：
+
+| 请求 status | 查 DB 状态 | 含义 |
+|-------------|-----------|------|
+| `WAIT`（默认） | `WAIT` | 待审批 |
+| `SUCCESS` | `APPROVE` | 已通过 |
+| `REJECT` | `REJECT` | 已拒绝 |
+| `DONE` | `APPROVE` \| `REJECT` | 已审批（通过 + 拒绝） |
+
+**测试结果** ✅ HTTP 200（2026-04-03，已支持 DONE 状态同时返回通过和拒绝记录）：
 ```json
 {
   "success": true,

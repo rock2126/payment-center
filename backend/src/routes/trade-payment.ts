@@ -591,8 +591,10 @@ tradePaymentRoutes.get('/withdrawl/withdrawalOrderApprovalList', async (c) => {
   const offset   = (current - 1) * pageSize;
 
   // Map manager status → internal approval status
-  const approvalStatus = status === 'SUCCESS' ? 'APPROVE'
-    : status === 'REJECT' ? 'REJECT'
+  const approvalStatus: string | string[] =
+      status === 'SUCCESS' ? 'APPROVE'
+    : status === 'REJECT'  ? 'REJECT'
+    : status === 'DONE'    ? ['APPROVE', 'REJECT']   // 已审批（通过 + 拒绝）
     : 'WAIT';
 
   try {

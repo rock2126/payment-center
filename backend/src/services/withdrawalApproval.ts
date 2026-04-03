@@ -173,7 +173,7 @@ export async function processApproval(
  * 查询待审批列表（管理后台用）
  */
 export async function listPendingApprovals(params: {
-  status?: string;      // WAIT | APPROVE | REJECT
+  status?: string | string[];      // WAIT | APPROVE | REJECT | string[]
   userId?: string;
   limit?: number;
   offset?: number;
@@ -182,7 +182,13 @@ export async function listPendingApprovals(params: {
   const { status, userId, limit = 50, offset = 0, db } = params;
 
   const conditions = [];
-  if (status) conditions.push(eq(withdrawalApprovals.status, status));
+  if (status) {
+    if (Array.isArray(status)) {
+      conditions.push(inArray(withdrawalApprovals.status, status));
+    } else {
+      conditions.push(eq(withdrawalApprovals.status, status));
+    }
+  }
   if (userId) conditions.push(eq(withdrawalApprovals.userId, userId));
 
   const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
