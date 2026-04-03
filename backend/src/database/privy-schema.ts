@@ -619,6 +619,7 @@ export const depositFillOrders = sqliteTable("deposit_fill_orders", {
   fillOrderNo:      text("fill_order_no").notNull().unique(),        // 补单号（系统生成）
   userOrderNo:      text("user_order_no"),                           // 客户入金订单号
   tradeAccountId:   text("trade_account_id"),                        // 交易账户 ID
+  tradeAccountAddress: text("trade_account_address"),               // 交易账户入金地址
   channelOrderNo:   text("channel_order_no"),                        // 渠道订单号
   channelName:      text("channel_name"),                            // 渠道名称
   channelType:      text("channel_type"),                            // 渠道类型
