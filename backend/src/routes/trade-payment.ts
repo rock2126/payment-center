@@ -714,11 +714,12 @@ tradePaymentRoutes.get('/withdrawl/withdrawalOrderPageList', async (c) => {
 
 function mapWithdrawalStatus(s: string | null): string {
   switch (s) {
-    case 'completed':  return 'SUCCESS';
-    case 'failed':     return 'FAIL';
-    case 'processing': return 'RECEIPT';
-    case 'pending':    return 'WAIT';
-    default:           return s ?? 'WAIT';
+    case 'completed':  return '已完成';
+    case 'failed':     return '失败';
+    case 'processing': return '处理中';
+    case 'submitted':  return '已提交';
+    case 'pending':    return '待审批';
+    default:           return s ?? '待审批';
   }
 }
 
@@ -982,7 +983,7 @@ tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
         gasFeeUsdc        = r.fee ?? null;
         txList = r.txHash ? [{
           txHash:      r.txHash,
-          fromAddress: null,
+          fromAddress: r.fromAddress ?? null,
           toAddress:   r.toAddress ?? null,
           network:     chainIdToNetwork(r.chainId),
         }] : [];

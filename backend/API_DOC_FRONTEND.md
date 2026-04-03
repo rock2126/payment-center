@@ -29,6 +29,7 @@
 3. [出金安全验证 API](#三出金安全验证-api)
 4. [管理后台 API（订单+渠道+通道配置）](#四管理后台-api订单渠道通道配置)
    - [补入金明细 API（Swap/Bridge 资损补贴）](#补入金明细-apiswapbridge-资损补贴)
+   - [入金补单 API（管理后台人工补录）](#入金补单-api管理后台人工补录)
 5. [资产管理 API](#五资产管理-api)
 6. [存款监控 API](#六存款监控-api)
 6.5. [存款地址 & 支持链/币种配置 API（扫码转入）](#六五存款地址--支持链币种配置-api扫码转入)
@@ -1563,20 +1564,116 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 **返回字段**（每条 `records` 项）：
 
-| 字段 | 说明 |
-|------|------|
-| `orderNo` | 出金订单 ID |
-| `channelOrderId` | 通道订单 ID |
-| `channel` | 通道名（Privy / deBridge / jupiter / lifi 等） |
-| `route` | 路由：`Wallet` / `Bridge` / `Swap` |
-| `userId` / `tradeAccountId` | 用户/账户 ID |
-| `toAddress` / `toChain` / `toToken` | 接收地址/链/币种 |
-| `fromAmountUsdc` | 发起 USDC 金额 |
-| `txHash` | 链上 txHash |
-| `arrivedAmount` | 实际到账金额 |
-| `gasFeeUsdc` | Gas 费（USDC） |
-| `status` / `uiStatus` / `riskStatus` | 状态/风控状态 |
-| `createdAt` / `updatedAt` / `completedAt` | 时间戳（ms） |
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `orderNo` | string | 出金订单 ID |
+| `channelOrderId` | string\|null | 最新通道订单 ID |
+| `channel` | string | 通道名（`Privy` / `deBridge` / `jupiter` / `lifi` 等） |
+| `route` | string | 路由：`Wallet` / `Bridge` / `Swap` |
+| `userId` | string | 用户 ID |
+| `tradeAccountId` | string\|null | 交易账户 ID |
+| `toAddress` | string | 接收地址 |
+| `toChain` | string | 接收链（`SOL` / `ETH` / `BSC` 等） |
+| `toToken` | string\|null | 接收币种（`USDC` / `USDT` 等） |
+| `fromAmountUsdc` | string\|null | 用户发起出金 USDC 金额（6 位小数） |
+| `arrivedAmount` | string\|null | 实际到账金额（6 位小数） |
+| `gasFeeUsdc` | string\|null | Gas 费（USDC，6 位小数） |
+| `status` | string | 原始状态（`completed` / `failed` / `processing` 等） |
+| `uiStatus` | string | UI 展示状态 |
+| `riskStatus` | string\|null | 风控状态 |
+| `createdAt` / `updatedAt` / `completedAt` | number\|null | 时间戳（ms） |
+| `txList` | array | **链上交易列表**（结构见下方，与入金明细结构保持一致） |
+| `orders` | array | **通道订单列表**（Bridge / Swap 明细，结构见下方） |
+
+**`txList` 元素结构**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `txHash` | string | 链上交易哈希 |
+| `fromAddress` | string\|null | 发起地址（热钱包地址 / 发起地址） |
+| `toAddress` | string\|null | 接收地址（接收地址 / 用户目标地址） |
+| `network` | string | 链网络名称（`Solana` / `Ethereum` / `BSC` 等） |
+
+> Bridge 类型出金通常有 2 条 tx：第 1 条（热钱包→锁定合约，Solana），第 2 条（目标链释放，Ethereum 等）。Swap / Wallet 类型通常 1 条。
+
+**`orders` 元素结构**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `orderId` | string\|null | 通道订单 ID |
+| `type` | string | `Bridge` / `Swap` |
+| `channel` | string | 通道名（`deBridge` / `jupiter` / `lifi` 等） |
+| `status` | string\|null | 通道订单状态 |
+| `fromAmount` | string\|null | 发起金额（USDC，6 位小数） |
+| `toAmount` | string\|null | 到达金额（USDC，6 位小数） |
+| `fromChain` | string\|null | 发起链 |
+| `toChain` | string\|null | 目标链 |
+| `gasFee` | string\|null | Gas 费（USDC） |
+| `createdAt` | number\|null | 时间戳（ms） |
+
+**返回示例**：
+
+```json
+{
+  "success": true,
+  "data": {
+    "records": [
+      {
+        "orderNo": "DCRJ202602280001345",
+        "channelOrderId": "channel_order_id_001",
+        "channel": "deBridge",
+        "route": "Bridge",
+        "userId": "User ID1233",
+        "tradeAccountId": "1001",
+        "toAddress": "0x1234...5678",
+        "toChain": "ETH",
+        "toToken": "USDC",
+        "fromAmountUsdc": "200.340000",
+        "arrivedAmount": "199.850000",
+        "gasFeeUsdc": null,
+        "status": "completed",
+        "uiStatus": "已完成",
+        "riskStatus": null,
+        "createdAt": 1740844800000,
+        "updatedAt": 1740844900000,
+        "completedAt": 1740844900000,
+        "txList": [
+          {
+            "txHash": "5xNy...abc",
+            "fromAddress": "HotWallet111...sol",
+            "toAddress": null,
+            "network": "Solana"
+          },
+          {
+            "txHash": "0xabc...def",
+            "fromAddress": null,
+            "toAddress": "0x1234...5678",
+            "network": "Ethereum"
+          }
+        ],
+        "orders": [
+          {
+            "orderId": "channel_order_id_001",
+            "type": "Bridge",
+            "channel": "deBridge",
+            "status": "fulfilled",
+            "fromAmount": "200.340000",
+            "toAmount": "199.850000",
+            "fromChain": "SOL",
+            "toChain": "ETH",
+            "gasFee": null,
+            "createdAt": 1740844800000
+          }
+        ]
+      }
+    ],
+    "total": 1,
+    "current": 1,
+    "pageSize": 20,
+    "pages": 1
+  }
+}
+```
 
 ---
 
@@ -2316,6 +2413,137 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   }
 }
 ```
+
+---
+
+## 入金补单 API（管理后台人工补录）
+
+前缀：`/api/trade-payment/paymentApi`，**需要 API Key 认证**（`X-API-Key` header）。
+
+> **业务说明**：管理员手动录入一笔补单，关联已有的客户入金订单，填写实际转入金额和凭证图片，系统生成补单记录并触发到账流程。补单状态：`WAIT_CALLBACK`（待回调）→ `RECEIPT`（已到账）。
+
+---
+
+### GET /api/trade-payment/paymentApi/depositFillOrder/list
+
+**功能**：入金补单分页列表
+
+**查询参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `account` | string | 否 | 交易账户 ID（等同 tradeAccountId） |
+| `fillOrderNo` | string | 否 | 补单号（精确） |
+| `tradeAccountId` | string | 否 | 交易账户 ID |
+| `status` | string | 否 | `WAIT_CALLBACK` \| `RECEIPT` |
+| `startTime` / `endTime` | number | 否 | 毫秒时间戳范围 |
+| `current` / `pageSize` | number | 否 | 分页（默认 1/20，最大 100） |
+
+**返回字段**（每条 `records` 项）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | number | 记录 ID |
+| `fillOrderNo` | string | 补单号（系统生成，格式 `DFO_时间戳_随机` ） |
+| `userOrderNo` | string\|null | 关联的客户入金订单号 |
+| `tradeAccountId` | string\|null | 交易账户 ID |
+| `channelOrderNo` | string\|null | 渠道订单号 |
+| `channelName` | string\|null | 渠道名称 |
+| `channelType` | string\|null | 渠道类型 |
+| `orderAmount` | number\|null | 订单法币金额 |
+| `baseOrderAmount` | number\|null | 基准货币金额（USD） |
+| `actualAmount` | number\|null | 实际转入金额（法币） |
+| `receiptAmount` | number\|null | 到账金额（法币） |
+| `baseReceiptAmount` | number\|null | 到账金额（USD） |
+| `exchangeRate` | number\|null | 汇率 |
+| `symbol` | string\|null | 法币单位（如 `CNY`） |
+| `baseCurrency` | string\|null | 基准货币（`USD`） |
+| `remark` | string\|null | 备注 |
+| `voucherPicture` | string\|null | 凭证图片 URL（多张逗号分隔） |
+| `status` | string | `WAIT_CALLBACK` \| `RECEIPT` |
+| `createTime` | number\|null | 创建时间戳（ms） |
+| `updateTime` | number\|null | 更新时间戳（ms） |
+
+**返回示例**：
+
+```json
+{
+  "success": true,
+  "data": {
+    "records": [
+      {
+        "id": 1,
+        "fillOrderNo": "DFO_1743600000000_a1b2c3",
+        "userOrderNo": "RJ202602280001234",
+        "tradeAccountId": "150045695",
+        "channelOrderNo": "-",
+        "channelName": "CNY银行转账",
+        "channelType": null,
+        "orderAmount": 1460.0,
+        "baseOrderAmount": 200.0,
+        "actualAmount": 1460.0,
+        "receiptAmount": 190.0,
+        "baseReceiptAmount": 190.0,
+        "exchangeRate": 7.3,
+        "symbol": "CNY",
+        "baseCurrency": "USD",
+        "remark": "人工补录",
+        "voucherPicture": "https://cdn.example.com/voucher/abc.jpg",
+        "status": "WAIT_CALLBACK",
+        "createTime": 1743600000000,
+        "updateTime": 1743600000000
+      }
+    ],
+    "total": 1,
+    "current": 1,
+    "pageSize": 20,
+    "pages": 1
+  }
+}
+```
+
+---
+
+### GET /api/trade-payment/paymentApi/depositFillOrder/detail
+
+**功能**：入金补单详情
+
+**查询参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `id` | number | 是 | 补单记录 ID |
+
+**返回字段**：同 list 接口单条记录结构，`data` 直接为单个对象（非数组）。
+
+**错误示例**（id 不存在）：`{"success":false,"code":404,"msg":"Fill order not found"}`
+
+---
+
+### POST /api/trade-payment/paymentApi/depositFillOrder/save
+
+**功能**：新增入金补单（管理员人工补录）
+
+**Content-Type**：`application/json`
+
+**请求体**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `userOrderNo` | string | **是** | 关联的客户入金订单号 |
+| `actualAmount` | number | **是** | 实际转入金额（法币） |
+| `remark` | string | 否 | 补单备注（最长 500 字符） |
+| `voucherPicture` | string | 否 | 凭证图片文件名（多张逗号分隔） |
+
+**返回示例**：
+
+```json
+{ "success": true, "data": { "fillOrderNo": "DFO_1743600000000_a1b2c3" } }
+```
+
+**错误示例**：
+- 缺少 `userOrderNo`：`{"success":false,"code":400,"msg":"Missing required field: userOrderNo"}`
+- 缺少 `actualAmount`：`{"success":false,"code":400,"msg":"Missing required field: actualAmount"}`
 
 ---
 
