@@ -2636,6 +2636,23 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 **成功响应**：
 
+**返回字段说明**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `totalCount` | number | 符合筛选条件的总笔数 |
+| `completedCount` | number | 状态为 `completed` 的笔数 |
+| `pendingCount` | number | 状态为 `pending` 的笔数 |
+| `failedCount` | number | 状态为 `failed` 的笔数 |
+| `totalOriginalAmount` | string | 原始入金金额合计（USDC 可读，6 位小数） |
+| `totalActualReceivedAmount` | string | 实际到账金额合计（USDC 可读，6 位小数） |
+| `totalCompensationAmount` | string | 总补贴差额合计（USDC 可读，6 位小数） |
+| `completedCompensationAmount` | string | 已完成笔的补贴差额合计（USDC 可读，6 位小数） |
+
+> **说明**：金额字段均为 USDC 可读格式（6 位小数），基于 6 decimal 微单位累加后转换。
+
+**返回示例**：
+
 ```json
 {
   "success": true,
@@ -2651,8 +2668,6 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   }
 }
 ```
-
-> **说明**：金额字段均为 USDC 可读格式（6 位小数），基于 6 decimal 微单位累加后转换。
 
 ---
 
@@ -2715,19 +2730,29 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 }
 ```
 
-**字段说明**：
+**返回字段说明**：
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `compensationId` | string | 补贴记录唯一 ID，格式：`dc_bridge_{orderId}_{ts}` 或 `dc_swap_{orderId}_{ts}` |
-| `sourceChain` | string | 原始来源链（ETH / BSC / TRON / ARB / MATIC / BASE / SOL） |
-| `sourceToken` | string | 原始代币（USDT / USDC） |
-| `originalAmount` | string | 初始交易原始金额（USDC 可读，6 位小数） |
-| `actualReceivedAmount` | string | Bridge/Swap 后实际到账金额（USDC 可读，6 位小数） |
-| `compensationAmount` | string | 补贴差额 = originalAmount − actualReceivedAmount |
-| `*Raw` | string | 对应字段的 6 decimal 微单位原始值（供精确计算） |
+| `userId` | string \| null | 用户 ID |
+| `depositId` | string \| null | 关联入金记录 ID |
+| `bridgeOrderId` | string \| null | 关联 Bridge 订单号 |
+| `swapOrderId` | string \| null | 关联 Swap 订单号 |
+| `sourceChain` | string \| null | 原始来源链（ETH / BSC / TRON / ARB / MATIC / BASE / SOL） |
+| `sourceToken` | string \| null | 原始代币（USDT / USDC） |
+| `originalTxHash` | string \| null | 初始交易的链上 TxHash |
+| `originalAmount` | string \| null | 初始交易原始金额（USDC 可读，6 位小数） |
+| `actualReceivedAmount` | string \| null | Bridge/Swap 后实际到账金额（USDC 可读，6 位小数） |
+| `compensationAmount` | string \| null | 补贴差额 = originalAmount − actualReceivedAmount（USDC 可读，6 位小数） |
+| `originalAmountRaw` | string \| null | `originalAmount` 的 6 decimal 微单位原始值（供精确计算） |
+| `actualReceivedAmountRaw` | string \| null | `actualReceivedAmount` 的微单位原始值 |
+| `compensationAmountRaw` | string \| null | `compensationAmount` 的微单位原始值 |
 | `mintTxSignature` | string \| null | MUSD 铸造交易签名（Solana） |
 | `status` | string | `pending`（铸造中）\| `completed`（铸造成功）\| `failed`（铸造失败） |
+| `errorMessage` | string \| null | 铸造失败时的错误信息 |
+| `createdAt` | number \| null | 创建时间戳（ms） |
+| `updatedAt` | number \| null | 更新时间戳（ms） |
 
 ---
 
