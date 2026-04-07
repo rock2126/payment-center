@@ -187,7 +187,7 @@ class AdminService(BaseService, rpc.AdminServiceServicer):
         trans = TradeTransInfo()
         trans.type = TT_BR_BALANCE
         trans.cmd = OP_BALANCE
-        trans.login = request.login
+        trans.orderby = request.login   # TradeTransInfo 使用 orderby 字段存储账户号
         trans.price = request.amount   # MT4 用 price 字段存金额
         if request.comment:
             encode_str(request.comment, trans.comment, len(trans.comment))

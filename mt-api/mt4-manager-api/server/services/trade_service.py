@@ -1,12 +1,12 @@
 """MT4 交易服务 (TradeService gRPC)
 
 实现接口:
-  PlaceOrder      → TradeTransaction(TT_ORDER_OPEN / TT_ORDER_PENDING)
-  CloseOrder      → TradeTransaction(TT_ORDER_CLOSE)
-  ModifyOrder     → TradeTransaction(TT_ORDER_MODIFY)
-  DeleteOrder     → TradeTransaction(TT_ORDER_DELETE)
-  Deposit/Withdraw→ TradeTransaction(TT_BR_BALANCE)
-  CreditIn/Out    → TradeTransaction(TT_BR_CREDIT)
+  PlaceOrder      → TradeTransaction(TT_BR_ORDER_OPEN)
+  CloseOrder      → TradeTransaction(TT_BR_ORDER_CLOSE)
+  ModifyOrder     → TradeTransaction(TT_BR_ORDER_MODIFY)
+  DeleteOrder     → TradeTransaction(TT_BR_ORDER_DELETE)
+  Deposit/Withdraw→ TradeTransaction(TT_BR_BALANCE, cmd=OP_BALANCE)
+  CreditIn/Out    → TradeTransaction(TT_BR_BALANCE, cmd=OP_CREDIT)
   TradeTransaction→ 直接调用
 """
 import ctypes
@@ -23,8 +23,8 @@ from mt4_types import (
     TradeTransInfo,
     OP_BUY, OP_SELL, OP_BUY_LIMIT, OP_SELL_LIMIT, OP_BUY_STOP, OP_SELL_STOP,
     OP_BALANCE, OP_CREDIT,
-    TT_ORDER_OPEN, TT_ORDER_PENDING, TT_ORDER_CLOSE, TT_ORDER_DELETE,
-    TT_ORDER_MODIFY, TT_BR_BALANCE, TT_BR_CREDIT,
+    TT_BR_ORDER_OPEN, TT_BR_ORDER_CLOSE, TT_BR_ORDER_DELETE, TT_BR_ORDER_MODIFY,
+    TT_BR_BALANCE, TT_BR_CREDIT,
     RET_OK, encode_str,
 )
 from mt4_utils import mt4_error, get_current_timestamp
@@ -47,13 +47,13 @@ def _build_trans(
     tp: float = 0.0,
     comment: str = "",
     expiration: int = 0,
-    ie_deviation: float = 0.0,
+    ie_deviation: int = 0,
 ) -> TradeTransInfo:
     trans = TradeTransInfo()
     trans.type         = tt_type
     trans.cmd          = cmd
     trans.order        = order
-    trans.login        = login
+    trans.orderby      = login   # TradeTransInfo.orderby 是账户号字段 (无 login 字段)
     if symbol:
         trans.symbol   = encode_str(symbol, 12)
     trans.volume       = volume
@@ -73,8 +73,8 @@ class TradeService(BaseService, rpc.TradeServiceServicer):
 
     def PlaceOrder(self, request, context):
         cmd = request.cmd
-        # 市价单: TT_ORDER_OPEN, 挂单: TT_ORDER_PENDING
-        tt_type = TT_ORDER_PENDING if cmd in (OP_BUY_LIMIT, OP_SELL_LIMIT, OP_BUY_STOP, OP_SELL_STOP) else TT_ORDER_OPEN
+        # 市价单/挂单均使用 TT_BR_ORDER_OPEN, cmd 字段区分 (OP_BUY_LIMIT 等)
+        tt_type = TT_BR_ORDER_OPEN
 
         trans = _build_trans(
             tt_type=tt_type,
@@ -103,7 +103,7 @@ class TradeService(BaseService, rpc.TradeServiceServicer):
 
     def CloseOrder(self, request, context):
         trans = _build_trans(
-            tt_type=TT_ORDER_CLOSE,
+            tt_type=TT_BR_ORDER_CLOSE,
             login=request.login,
             order=request.order,
             volume=request.volume,
@@ -133,7 +133,7 @@ class TradeService(BaseService, rpc.TradeServiceServicer):
             return pb.ModifyOrderResponse(ret_code=13, ret_msg="Order not found")
 
         trans = _build_trans(
-            tt_type=TT_ORDER_MODIFY,
+            tt_type=TT_BR_ORDER_MODIFY,
             cmd=existing.cmd,
             login=request.login,
             order=request.order,
@@ -164,7 +164,7 @@ class TradeService(BaseService, rpc.TradeServiceServicer):
             return pb.DeleteOrderResponse(ret_code=13, ret_msg="Order not found")
 
         trans = _build_trans(
-            tt_type=TT_ORDER_DELETE,
+            tt_type=TT_BR_ORDER_DELETE,
             cmd=existing.cmd,
             login=request.login,
             order=request.order,
@@ -283,7 +283,7 @@ class TradeService(BaseService, rpc.TradeServiceServicer):
 
         for trade in candidates:
             trans = _build_trans(
-                tt_type=TT_ORDER_CLOSE,
+                tt_type=TT_BR_ORDER_CLOSE,
                 login=login,
                 order=trade.order,
                 volume=0,          # 0 = 全部平仓

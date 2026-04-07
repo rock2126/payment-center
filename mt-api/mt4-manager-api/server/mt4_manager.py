@@ -564,12 +564,17 @@ class MT4ManagerConnection:
             return None
         return ctypes.cast(ptr, ctypes.POINTER(TradeRecord)).contents
 
-    def adm_trades_request(self, group_or_login: str) -> List[TradeRecord]:
-        """Admin: 获取订单 (按组/账户/ticket)"""
+    def adm_trades_request(self, group_or_login: str, open_only: bool = True) -> List[TradeRecord]:
+        """Admin: 获取订单 (按组名/账户号查询)
+        open_only=True: 仅返回开仓订单; False: 包含历史订单
+        C++ 签名: AdmTradesRequest(LPCSTR group, const int open_only, int *total)
+        """
         total = ctypes.c_int(0)
         ptr = self._call(VI_ADM_TRADES_REQUEST, ctypes.c_void_p,
-                         group_or_login.encode(), ctypes.byref(total),
-                         argtypes=(ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)))
+                         group_or_login.encode(),
+                         ctypes.c_int(1 if open_only else 0),
+                         ctypes.byref(total),
+                         argtypes=(ctypes.c_char_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int)))
         return self._read_array(ptr, TradeRecord, total.value)
 
     def adm_trades_delete(self, tickets: List[int]) -> int:
@@ -592,15 +597,24 @@ class MT4ManagerConnection:
                          argtypes=(ctypes.c_char_p, ctypes.POINTER(ctypes.c_int)))
         return self._read_array(ptr, UserRecord, total.value)
 
-    def adm_balance_check(self, group_or_login: str) -> int:
-        """Admin: 校验余额"""
+    def adm_balance_check(self, logins: List[int]) -> int:
+        """Admin: 校验余额一致性 (历史遗留接口)
+        C++ 签名: AdmBalanceCheckObsolete(int *logins, int *total)
+        """
+        arr = (ctypes.c_int * len(logins))(*logins)
+        total = ctypes.c_int(len(logins))
         return self._call(VI_ADM_BALANCE_CHECK, ctypes.c_int,
-                          group_or_login.encode(), argtypes=(ctypes.c_char_p,))
+                          arr, ctypes.byref(total),
+                          argtypes=(ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)))
 
-    def adm_balance_fix(self, group_or_login: str) -> int:
-        """Admin: 修正余额"""
+    def adm_balance_fix(self, logins: List[int]) -> int:
+        """Admin: 修正余额 (重新计算指定账户的余额)
+        C++ 签名: AdmBalanceFix(const int *logins, const int total)
+        """
+        arr = (ctypes.c_int * len(logins))(*logins)
         return self._call(VI_ADM_BALANCE_FIX, ctypes.c_int,
-                          group_or_login.encode(), argtypes=(ctypes.c_char_p,))
+                          arr, ctypes.c_int(len(logins)),
+                          argtypes=(ctypes.c_void_p, ctypes.c_int))
 
     # ---- 品种 ----
 

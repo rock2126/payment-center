@@ -52,18 +52,38 @@ OP_BONUS        = 9
 OP_COMMISSION   = 10
 
 # ==================== TradeTransaction 类型 ====================
+# 完整枚举值来自 MT4ManagerAPI.h TradeTransInfo.type
+TT_PRICES_GET        = 0    # 内部价格请求 (不用于 TradeTransaction)
+TT_PRICES_REQUOTE    = 1    # 内部重新报价 (不用于 TradeTransaction)
+
+# 客户端操作 (64-74) — 由客户终端发起, Manager API 通常不直接使用
+TT_ORDER_IE_OPEN     = 64   # 即时执行开仓
+TT_ORDER_REQ_OPEN    = 65   # 请求执行开仓
+TT_ORDER_MK_OPEN     = 66   # 市场执行开仓
+TT_ORDER_PENDING_OPEN = 67  # 挂单
+TT_ORDER_IE_CLOSE    = 68   # 即时执行平仓
+TT_ORDER_REQ_CLOSE   = 69   # 请求执行平仓
+TT_ORDER_MK_CLOSE    = 70   # 市场执行平仓
+TT_ORDER_MODIFY      = 71   # 修改订单
+TT_ORDER_DELETE      = 72   # 删除挂单
+TT_ORDER_CLOSE_BY    = 73   # 对锁平仓
+TT_ORDER_CLOSE_ALL   = 74   # 全部平仓
+
+# Manager/Broker 操作 (75-83) — Manager API TradeTransaction 使用这些值
+TT_BR_ORDER_OPEN     = 75   # Broker 开仓 (市价单/挂单均用此类型, cmd 区分)
+TT_BR_ORDER_CLOSE    = 76   # Broker 平仓
+TT_BR_ORDER_DELETE   = 77   # Broker 删除订单
+TT_BR_ORDER_CLOSE_BY = 78   # Broker 对锁平仓
+TT_BR_ORDER_CLOSE_ALL = 79  # Broker 全部平仓
+TT_BR_ORDER_MODIFY   = 80   # Broker 修改价格/止损/止盈
+TT_BR_ORDER_ACTIVATE = 81   # Broker 激活挂单
+TT_BR_ORDER_COMMENT  = 82   # Broker 修改注释
+TT_BR_BALANCE        = 83   # 余额/出入金/信用操作 (cmd=OP_BALANCE 或 OP_CREDIT)
+
+# 兼容别名 (旧代码引用这些名称)
 TT_NONE              = 0
-TT_ORDER_OPEN        = 0   # 新订单(市价)
-TT_ORDER_PENDING     = 1   # 新挂单
-TT_ORDER_CLOSE       = 2   # 平仓
-TT_ORDER_DELETE      = 3   # 删除挂单
-TT_ORDER_MODIFY      = 4   # 修改订单
-TT_ORDER_ACTIVATE    = 5   # 激活挂单
-TT_ORDER_CLOSE_BY    = 7   # 对锁平仓
-TT_ORDER_CLOSE_ALL   = 8   # 全部平仓
-TT_BR_BALANCE        = 64  # 余额操作
-TT_BR_CREDIT         = 65  # 信用操作
-TT_BR_CORRECTION     = 66  # 校正操作
+TT_BR_CREDIT         = TT_BR_BALANCE   # 信用操作: cmd=OP_CREDIT
+TT_BR_CORRECTION     = TT_BR_BALANCE   # 校正操作: cmd=OP_BALANCE
 
 # ==================== Pumping 事件码 ====================
 PUMP_START_PUMPING   = 0
@@ -95,9 +115,9 @@ MARGINLEVEL_MARGINCALL = 1
 MARGINLEVEL_STOPOUT  = 2
 
 # ==================== Dealer 事件码 ====================
-DEAL_START_DEALING   = 10
-DEAL_REQUEST_NEW     = 11
-DEAL_STOP_DEALING    = 15
+DEAL_START_DEALING   = 0   # 来自 MT4ManagerAPI.h enum
+DEAL_REQUEST_NEW     = 1
+DEAL_STOP_DEALING    = 2
 
 # ==================== Activation 标志 ====================
 ACTIVATION_SL            = 0x01
@@ -125,29 +145,26 @@ class TradeTransInfo(ctypes.Structure):
     """
     _pack_ = 1
     _fields_ = [
-        ("type",         ctypes.c_ubyte),    # 1: 交易类型 TT_ORDER_*
-        ("flags",        ctypes.c_ubyte),    # 1
-        ("cmd",          ctypes.c_int),      # 4: OP_BUY, OP_SELL etc
-        ("order",        ctypes.c_int),      # 4: 订单ticket
-        ("orderby",      ctypes.c_int),      # 4
-        ("login",        ctypes.c_int),      # 4: 账户号
+        ("type",         ctypes.c_ubyte),    # 1: 交易类型 TT_BR_ORDER_OPEN 等
+        ("flags",        ctypes.c_byte),     # 1
+        ("cmd",          ctypes.c_short),    # 2: OP_BUY, OP_SELL 等 (short, 非 int)
+        ("order",        ctypes.c_int),      # 4: 订单 ticket (平仓/修改时填写)
+        ("orderby",      ctypes.c_int),      # 4: 账户号 (开仓方 login)
         ("symbol",       ctypes.c_char * 12),# 12
         ("volume",       ctypes.c_int),      # 4: 手数×100
         ("price",        ctypes.c_double),   # 8
         ("sl",           ctypes.c_double),   # 8
         ("tp",           ctypes.c_double),   # 8
-        ("ie_deviation", ctypes.c_double),   # 8
-        ("alias",        ctypes.c_int),      # 4
-        ("comment_id",   ctypes.c_int),      # 4
+        ("ie_deviation", ctypes.c_int),      # 4: 点差偏差 (int, 非 double)
         ("comment",      ctypes.c_char * 32),# 32
-        ("expiration",   ctypes.c_int),      # 4
+        ("expiration",   ctypes.c_int),      # 4: 挂单过期时间 (__time32_t)
         ("crc",          ctypes.c_int),      # 4
     ]
-    # Total: 1+1+4+4+4+4+12+4+8+8+8+8+4+4+32+4+4 = 118 bytes
+    # Total: 1+1+2+4+4+12+4+8+8+8+4+32+4+4 = 96 bytes (匹配 MT4ManagerAPI.h)
 
     def __repr__(self):
         return (
-            f"TradeTransInfo(type={self.type}, cmd={self.cmd}, login={self.login}, "
+            f"TradeTransInfo(type={self.type}, cmd={self.cmd}, orderby={self.orderby}, "
             f"symbol={self.symbol!r}, volume={self.volume}, price={self.price})"
         )
 
@@ -438,17 +455,17 @@ class RateInfo(ctypes.Structure):
     _pack_ = 1
     _fields_ = [
         ("ctm",   ctypes.c_uint),    # 4  bar 开盘时间 (UTC unix)
-        ("open",  ctypes.c_double),  # 8  开盘价（实际价格，非整数点）
-        ("high",  ctypes.c_double),  # 8
-        ("low",   ctypes.c_double),  # 8
-        ("close", ctypes.c_double),  # 8
+        ("open",  ctypes.c_int),     # 4  开盘价 (整数点, 实际价格 = open / 10^digits)
+        ("high",  ctypes.c_int),     # 4  最高价偏移 (相对 open 的点差)
+        ("low",   ctypes.c_int),     # 4  最低价偏移 (相对 open 的点差)
+        ("close", ctypes.c_int),     # 4  收盘价偏移 (相对 open 的点差)
         ("vol",   ctypes.c_double),  # 8  成交量 (tick count)
-    ]  # total 44 bytes
+    ]  # total 28 bytes (匹配 MT4ManagerAPI.h #pragma pack(push,1))
 
     def __repr__(self):
         return (
-            f"RateInfo(ctm={self.ctm}, O={self.open:.5f}, H={self.high:.5f}, "
-            f"L={self.low:.5f}, C={self.close:.5f}, V={self.vol})"
+            f"RateInfo(ctm={self.ctm}, O={self.open}, H={self.high}, "
+            f"L={self.low}, C={self.close}, V={self.vol})"
         )
 
 
