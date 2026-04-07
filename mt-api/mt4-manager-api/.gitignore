@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+dist/
+*.egg-info/
+
+# Generated gRPC stubs
+server/pb2/*_pb2.py
+server/pb2/*_pb2_grpc.py
+server/pb2/*_pb2.pyi
+
+# MT4 proprietary DLLs
+!api/*.dll
+!api/*.DLL
+
+# Keep the header file (C++ reference only, no binary)
+!api/MT4ManagerAPI.h
+
+# Env / secrets
+.env
+*.env
+
+# macOS
+.DS_Store
