@@ -29,6 +29,7 @@ from pb2 import (
 )
 from connection_pool import create_pool_from_env
 from pumping import PumpingManager
+from websocket_manager import WebSocketManager, create_from_env as ws_from_env
 from auth import AuthInterceptor
 from services import TradeService, QueryService, AdminService, DealerService
 
@@ -50,6 +51,7 @@ _grpc_server = None
 _pool = None
 _pumping: PumpingManager = None
 _dealer_svc: DealerService = None
+_ws: WebSocketManager = None
 
 
 def _shutdown_handler(signum, frame):
@@ -63,6 +65,12 @@ def _shutdown_handler(signum, frame):
             _dealer_svc.close()
         except Exception as e:
             logger.warning("dealer_svc.close: %s", e)
+
+    if _ws:
+        try:
+            _ws.stop()
+        except Exception as e:
+            logger.warning("ws.stop: %s", e)
 
     if _pumping:
         try:
@@ -126,7 +134,7 @@ def _setup_health(server) -> HealthServicer:
 
 
 def main():
-    global _grpc_server, _pool, _pumping
+    global _grpc_server, _pool, _pumping, _ws
 
     signal.signal(signal.SIGINT, _shutdown_handler)
     signal.signal(signal.SIGTERM, _shutdown_handler)
@@ -149,6 +157,20 @@ def main():
             _pumping = None
     else:
         logger.info("Pumping disabled (MT4_PUMPING_ENABLED=false)")
+
+    # ---- WebSocket 推送 ----
+    try:
+        _ws = ws_from_env()
+        if _ws is not None:
+            _ws.start()
+            if _pumping is not None:
+                _ws.start_pump_bridge(_pumping)
+            logger.info("WebSocket server started")
+        else:
+            logger.info("WebSocket disabled (MT4_WS_ENABLED=false)")
+    except Exception as e:
+        logger.error("Failed to start WebSocket server: %s", e)
+        _ws = None
 
     # ---- 认证拦截器 ----
     auth_interceptor = AuthInterceptor.from_env()

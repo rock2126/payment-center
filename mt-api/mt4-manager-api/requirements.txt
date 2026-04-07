@@ -8,6 +8,9 @@ protobuf>=4.25.0
 # Auth
 PyJWT>=2.8.0
 
+# WebSocket push server
+websockets>=13.0
+
 # Cache (optional, set REDIS_CACHE_ENABLED=true to activate)
 redis>=5.0.0
 

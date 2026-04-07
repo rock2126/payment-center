@@ -13,6 +13,8 @@ service TradeService {
     rpc PlaceOrder       (PlaceOrderRequest)        returns (PlaceOrderResponse);
     // 平仓
     rpc CloseOrder       (CloseOrderRequest)         returns (CloseOrderResponse);
+    // 批量平仓 (平掉账户所有开仓或指定品种)
+    rpc CloseAllOrders   (CloseAllOrdersRequest)     returns (CloseAllOrdersResponse);
     // 修改订单 (SL/TP/价格)
     rpc ModifyOrder      (ModifyOrderRequest)        returns (ModifyOrderResponse);
     // 删除挂单
@@ -62,7 +64,26 @@ message CloseOrderResponse {
     int32  order     = 3;
 }
 
-// === ModifyOrder ===
+// === CloseAllOrders (批量平仓) ===
+// 平掉指定账户的全部开仓（或指定品种的开仓）。
+// 挂单 (OP_BUY_LIMIT/SELL_LIMIT/BUY_STOP/SELL_STOP) 不受影响。
+message CloseAllOrdersRequest {
+    int32  login   = 1;            // 账户号
+    string symbol  = 2;            // 过滤品种 (空=所有品种)
+    int32  cmd     = 3;            // 过滤方向: -1=所有, 0=BUY, 1=SELL
+    double price   = 4;            // 平仓参考价 (0=市价)
+    string comment = 5;
+}
+message CloseAllOrdersResponse {
+    int32  ret_code         = 1;   // 整体结果: 0=全部成功, 其他=有失败
+    string ret_msg          = 2;
+    int32  total            = 3;   // 尝试平仓笔数
+    int32  closed           = 4;   // 成功平仓笔数
+    int32  failed           = 5;   // 失败笔数
+    repeated int32 failed_orders = 6; // 失败的 ticket 列表
+}
+
+
 message ModifyOrderRequest {
     int32  login  = 1;
     int32  order  = 2;

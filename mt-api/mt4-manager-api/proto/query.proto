@@ -30,6 +30,9 @@ service QueryService {
     rpc GetMarginLevel   (GetMarginLevelRequest)   returns (GetMarginLevelResponse);
     rpc GetAllMarginLevels (GetAllMarginLevelsRequest) returns (GetAllMarginLevelsResponse);
 
+    // K 线行情
+    rpc GetKlines        (GetKlinesRequest)        returns (GetKlinesResponse);
+
     // 实时推送流
     rpc StreamEvents     (StreamEventsRequest)     returns (stream StreamEvent);
 }
@@ -146,4 +149,29 @@ message StreamEvent {
     MT4User  user        = 5;
     MT4Symbol quote      = 6;
     MT4MarginLevel margin = 7;
+}
+
+// === GetKlines (K 线行情) ===
+message GetKlinesRequest {
+    string symbol    = 1;            // 品种名称, 如 "EURUSD"
+    int32  period    = 2;            // 时间周期(分钟): 1/5/15/30/60/240/1440/10080/43200
+    int32  from_time = 3;            // 开始时间 unix (0=不限)
+    int32  count     = 4;            // 最多返回条数 (默认/最大: 5000)
+}
+
+message MT4Kline {
+    uint32 time   = 1;   // bar 开盘时间 (UTC unix)
+    double open   = 2;
+    double high   = 3;
+    double low    = 4;
+    double close  = 5;
+    double volume = 6;   // tick 成交量
+}
+
+message GetKlinesResponse {
+    int32           ret_code = 1;
+    string          ret_msg  = 2;
+    string          symbol   = 3;
+    int32           period   = 4;
+    repeated MT4Kline bars   = 5;
 }

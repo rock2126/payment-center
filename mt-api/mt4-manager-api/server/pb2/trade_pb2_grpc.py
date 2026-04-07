@@ -5,7 +5,7 @@ import warnings
 
 import trade_pb2 as trade__pb2
 
-GRPC_GENERATED_VERSION = '1.80.0'
+GRPC_GENERATED_VERSION = '1.76.0'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -45,6 +45,11 @@ class TradeServiceStub(object):
                 '/mt4.TradeService/CloseOrder',
                 request_serializer=trade__pb2.CloseOrderRequest.SerializeToString,
                 response_deserializer=trade__pb2.CloseOrderResponse.FromString,
+                _registered_method=True)
+        self.CloseAllOrders = channel.unary_unary(
+                '/mt4.TradeService/CloseAllOrders',
+                request_serializer=trade__pb2.CloseAllOrdersRequest.SerializeToString,
+                response_deserializer=trade__pb2.CloseAllOrdersResponse.FromString,
                 _registered_method=True)
         self.ModifyOrder = channel.unary_unary(
                 '/mt4.TradeService/ModifyOrder',
@@ -97,6 +102,13 @@ class TradeServiceServicer(object):
 
     def CloseOrder(self, request, context):
         """平仓
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CloseAllOrders(self, request, context):
+        """批量平仓 (平掉账户所有开仓或指定品种)
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -163,6 +175,11 @@ def add_TradeServiceServicer_to_server(servicer, server):
                     servicer.CloseOrder,
                     request_deserializer=trade__pb2.CloseOrderRequest.FromString,
                     response_serializer=trade__pb2.CloseOrderResponse.SerializeToString,
+            ),
+            'CloseAllOrders': grpc.unary_unary_rpc_method_handler(
+                    servicer.CloseAllOrders,
+                    request_deserializer=trade__pb2.CloseAllOrdersRequest.FromString,
+                    response_serializer=trade__pb2.CloseAllOrdersResponse.SerializeToString,
             ),
             'ModifyOrder': grpc.unary_unary_rpc_method_handler(
                     servicer.ModifyOrder,
@@ -256,6 +273,33 @@ class TradeService(object):
             '/mt4.TradeService/CloseOrder',
             trade__pb2.CloseOrderRequest.SerializeToString,
             trade__pb2.CloseOrderResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CloseAllOrders(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/mt4.TradeService/CloseAllOrders',
+            trade__pb2.CloseAllOrdersRequest.SerializeToString,
+            trade__pb2.CloseAllOrdersResponse.FromString,
             options,
             channel_credentials,
             insecure,

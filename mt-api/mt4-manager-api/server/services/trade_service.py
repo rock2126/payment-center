@@ -31,6 +31,9 @@ from mt4_utils import mt4_error, get_current_timestamp
 
 logger = logging.getLogger(__name__)
 
+# cmd 值 → 是否是挂单
+_PENDING_CMDS = {OP_BUY_LIMIT, OP_SELL_LIMIT, OP_BUY_STOP, OP_SELL_STOP}
+
 
 def _build_trans(
     tt_type: int,
@@ -242,6 +245,76 @@ class TradeService(BaseService, rpc.TradeServiceServicer):
         except Exception as e:
             return pb.CreditOutResponse(ret_code=-1, ret_msg=str(e))
         return pb.CreditOutResponse(ret_code=ret, ret_msg="OK" if ret == RET_OK else mt4_error(ret), order=ticket)
+
+    # ---- CloseAllOrders (批量平仓) ----
+
+    def CloseAllOrders(self, request, context):
+        """平掉指定账户的全部开仓（或指定品种的开仓）。
+
+        挂单 (BUY_LIMIT / SELL_LIMIT / BUY_STOP / SELL_STOP) 不平。
+        """
+        login   = request.login
+        symbol  = request.symbol or ""
+        cmd_filter = request.cmd   # -1=all, 0=BUY, 1=SELL
+        price   = request.price or 0.0
+        comment = request.comment or ""
+
+        # 获取该账户的开仓订单
+        try:
+            with self._pool.get_connection() as cw:
+                trades = cw.conn.trades_request()
+        except Exception as e:
+            return pb.CloseAllOrdersResponse(ret_code=-1, ret_msg=str(e))
+
+        from mt4_types import decode_bytes
+
+        candidates = [
+            t for t in trades
+            if t.login == login
+            and t.close_time == 0
+            and t.cmd not in _PENDING_CMDS
+            and (not symbol or decode_bytes(t.symbol).upper() == symbol.upper())
+            and (cmd_filter < 0 or t.cmd == cmd_filter)
+        ]
+
+        total   = len(candidates)
+        closed  = 0
+        failed_orders = []
+
+        for trade in candidates:
+            trans = _build_trans(
+                tt_type=TT_ORDER_CLOSE,
+                login=login,
+                order=trade.order,
+                volume=0,          # 0 = 全部平仓
+                price=price,
+                comment=comment,
+            )
+            try:
+                with self._pool.get_connection() as cw:
+                    ret, _ = cw.conn.trade_transaction(trans)
+            except Exception as e:
+                logger.error("CloseAllOrders ticket=%d error: %s", trade.order, e)
+                ret = -1
+
+            if ret == RET_OK:
+                closed += 1
+            else:
+                failed_orders.append(trade.order)
+                logger.warning(
+                    "CloseAllOrders: ticket=%d ret=%d (%s)",
+                    trade.order, ret, mt4_error(ret),
+                )
+
+        overall = 0 if not failed_orders else (failed_orders[0] if len(failed_orders) == 1 else RET_OK + 1)
+        return pb.CloseAllOrdersResponse(
+            ret_code=0 if not failed_orders else 2,
+            ret_msg="OK" if not failed_orders else f"{len(failed_orders)} order(s) failed",
+            total=total,
+            closed=closed,
+            failed=len(failed_orders),
+            failed_orders=failed_orders,
+        )
 
     # ---- TradeTransaction (直接) ----
 

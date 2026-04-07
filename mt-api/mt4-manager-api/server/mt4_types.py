@@ -427,6 +427,64 @@ class OnlineRecord(ctypes.Structure):
     ]
 
 
+class RateInfo(ctypes.Structure):
+    """历史 K 线 Bar (OHLCV)
+
+    对应 MT4ManagerAPI.h 中的 RateInfo。
+    ctm 是 bar 开盘时间 (unix 32-bit)。
+    open/high/low/close 均为整数，单位 = 点 (point)，除以 10^digits 得实际价格。
+    vol 是成交量 (tick 计数)。
+    """
+    _pack_ = 1
+    _fields_ = [
+        ("ctm",   ctypes.c_uint),    # 4  bar 开盘时间 (UTC unix)
+        ("open",  ctypes.c_double),  # 8  开盘价（实际价格，非整数点）
+        ("high",  ctypes.c_double),  # 8
+        ("low",   ctypes.c_double),  # 8
+        ("close", ctypes.c_double),  # 8
+        ("vol",   ctypes.c_double),  # 8  成交量 (tick count)
+    ]  # total 44 bytes
+
+    def __repr__(self):
+        return (
+            f"RateInfo(ctm={self.ctm}, O={self.open:.5f}, H={self.high:.5f}, "
+            f"L={self.low:.5f}, C={self.close:.5f}, V={self.vol})"
+        )
+
+
+class ChartInfo(ctypes.Structure):
+    """K 线请求参数
+
+    对应 MT4ManagerAPI.h 中的 ChartInfo。
+    period: 分钟数 (1,5,15,30,60,240,1440 等) 或 PERIOD_* 常量。
+    """
+    _pack_ = 1
+    _fields_ = [
+        ("symbol",  ctypes.c_char * 12),  # 品种名
+        ("period",  ctypes.c_int),         # 时间周期（分钟）
+        ("start",   ctypes.c_uint),        # 开始时间 (unix, 0=最旧)
+        ("bars",    ctypes.c_int),         # 最多返回 bar 数
+    ]  # total 24 bytes
+
+
+# MT4 内置时间周期常量 (分钟)
+PERIOD_M1   = 1
+PERIOD_M5   = 5
+PERIOD_M15  = 15
+PERIOD_M30  = 30
+PERIOD_H1   = 60
+PERIOD_H4   = 240
+PERIOD_D1   = 1440
+PERIOD_W1   = 10080
+PERIOD_MN   = 43200
+
+PERIOD_NAMES = {
+    1: "M1", 5: "M5", 15: "M15", 30: "M30",
+    60: "H1", 240: "H4", 1440: "D1",
+    10080: "W1", 43200: "MN",
+}
+
+
 class ConManager(ctypes.Structure):
     """Manager 权限配置"""
     _pack_ = 1

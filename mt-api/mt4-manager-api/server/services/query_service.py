@@ -223,6 +223,51 @@ class QueryService(BaseService, rpc.QueryServiceServicer):
         levels = [_make_margin(build_margin_dict(r)) for r in records]
         return pb.GetAllMarginLevelsResponse(ret_code=0, ret_msg="OK", levels=levels)
 
+    # ---- GetKlines ----
+
+    def GetKlines(self, request, context):
+        """获取历史 K 线数据。
+
+        Args:
+            symbol:    品种名称 (必填)
+            period:    分钟数，如 1/5/15/30/60/240/1440
+            from_time: 开始 unix 时间 (0=不限)
+            count:     最多条数 (0 默认 1000，最大 5000)
+        """
+        symbol    = request.symbol
+        period    = request.period or 60
+        from_time = request.from_time or 0
+        count     = min(request.count or 1000, 5000)
+
+        if not symbol:
+            return pb.GetKlinesResponse(ret_code=3, ret_msg="symbol is required")
+
+        try:
+            with self._pool.get_connection() as cw:
+                bars = cw.conn.chart_request(symbol, period, from_time, count)
+        except Exception as e:
+            logger.error("GetKlines error: %s", e)
+            return pb.GetKlinesResponse(ret_code=-1, ret_msg=str(e))
+
+        klines = [
+            pb.MT4Kline(
+                time=b.ctm,
+                open=b.open,
+                high=b.high,
+                low=b.low,
+                close=b.close,
+                volume=b.vol,
+            )
+            for b in bars
+        ]
+        return pb.GetKlinesResponse(
+            ret_code=0,
+            ret_msg="OK",
+            symbol=symbol,
+            period=period,
+            bars=klines,
+        )
+
     # ---- StreamEvents ----
 
     def StreamEvents(self, request, context):

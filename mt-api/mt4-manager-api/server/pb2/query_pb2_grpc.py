@@ -5,7 +5,7 @@ import warnings
 
 import query_pb2 as query__pb2
 
-GRPC_GENERATED_VERSION = '1.80.0'
+GRPC_GENERATED_VERSION = '1.76.0'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -91,6 +91,11 @@ class QueryServiceStub(object):
                 request_serializer=query__pb2.GetAllMarginLevelsRequest.SerializeToString,
                 response_deserializer=query__pb2.GetAllMarginLevelsResponse.FromString,
                 _registered_method=True)
+        self.GetKlines = channel.unary_unary(
+                '/mt4.QueryService/GetKlines',
+                request_serializer=query__pb2.GetKlinesRequest.SerializeToString,
+                response_deserializer=query__pb2.GetKlinesResponse.FromString,
+                _registered_method=True)
         self.StreamEvents = channel.unary_stream(
                 '/mt4.QueryService/StreamEvents',
                 request_serializer=query__pb2.StreamEventsRequest.SerializeToString,
@@ -174,6 +179,13 @@ class QueryServiceServicer(object):
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def GetKlines(self, request, context):
+        """K 线行情
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def StreamEvents(self, request, context):
         """实时推送流
         """
@@ -238,6 +250,11 @@ def add_QueryServiceServicer_to_server(servicer, server):
                     servicer.GetAllMarginLevels,
                     request_deserializer=query__pb2.GetAllMarginLevelsRequest.FromString,
                     response_serializer=query__pb2.GetAllMarginLevelsResponse.SerializeToString,
+            ),
+            'GetKlines': grpc.unary_unary_rpc_method_handler(
+                    servicer.GetKlines,
+                    request_deserializer=query__pb2.GetKlinesRequest.FromString,
+                    response_serializer=query__pb2.GetKlinesResponse.SerializeToString,
             ),
             'StreamEvents': grpc.unary_stream_rpc_method_handler(
                     servicer.StreamEvents,
@@ -544,6 +561,33 @@ class QueryService(object):
             '/mt4.QueryService/GetAllMarginLevels',
             query__pb2.GetAllMarginLevelsRequest.SerializeToString,
             query__pb2.GetAllMarginLevelsResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetKlines(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/mt4.QueryService/GetKlines',
+            query__pb2.GetKlinesRequest.SerializeToString,
+            query__pb2.GetKlinesResponse.FromString,
             options,
             channel_credentials,
             insecure,

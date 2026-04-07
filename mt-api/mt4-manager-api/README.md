@@ -1,7 +1,6 @@
 # MT4 Manager API
 
-Python gRPC 服务端，封装 MT4 Manager DLL（`mtmanapi.dll` / `mtmanapi64.dll`）,  
-架构与 [mt5-manager-api](../mt5-manager-api) 相同。
+Python gRPC 服务端，封装 MT4 Manager DLL（`mtmanapi.dll` / `mtmanapi64.dll`）
 
 ---
 

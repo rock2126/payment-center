@@ -1,114 +1,114 @@
-# MT4 Manager API — Deployment Guide
+# MT4 Manager API — 部署指南
 
-This document explains how to obtain the MT4 Manager API DLL, set up the Windows environment, and run or containerize the `mt4-manager-api` gRPC service.
-
----
-
-## Table of Contents
-
-1. [Prerequisites](#prerequisites)
-2. [Obtaining the DLL](#obtaining-the-dll)
-3. [Windows Test Server](#windows-test-server)
-4. [Copying the DLL to the Linux/Docker Host](#copying-the-dll-to-the-linuxdocker-host)
-5. [Environment Variables](#environment-variables)
-6. [Running Locally with Python](#running-locally-with-python)
-7. [Docker Deployment](#docker-deployment)
-8. [Wine-based Linux Deployment](#wine-based-linux-deployment)
-9. [Known Limitations](#known-limitations)
+本文档说明如何获取 MT4 Manager API DLL、配置 Windows 环境，以及运行或容器化 `mt4-manager-api` gRPC 服务。
 
 ---
 
-## Prerequisites
+## 目录
 
-| Requirement | Detail |
+1. [前提条件](#前提条件)
+2. [获取 DLL](#获取-dll)
+3. [Windows 测试服务器](#windows-测试服务器)
+4. [将 DLL 复制到 Linux/Docker 宿主机](#将-dll-复制到-linuxdocker-宿主机)
+5. [环境变量](#环境变量)
+6. [本地 Python 运行](#本地-python-运行)
+7. [Docker 部署](#docker-部署)
+8. [基于 Wine 的 Linux 部署](#基于-wine-的-linux-部署)
+9. [已知限制](#已知限制)
+
+---
+
+## 前提条件
+
+| 要求 | 说明 |
 |-------------|--------|
-| MT4 Administrator terminal | Must be installed and licensed on a Windows machine |
-| Manager account | A manager login/password configured on the MT4 server |
-| MT4 Server access | IP:port of the MT4 trading server (default port 443) |
-| Python 3.11+ | For running the gRPC service |
-| Docker | For containerized deployment |
+| MT4 管理员终端 | 必须在 Windows 机器上安装并授权 |
+| Manager 账户 | 在 MT4 服务器上配置好的管理员登录名/密码 |
+| MT4 服务器访问 | MT4 交易服务器的 IP:端口（默认端口 443） |
+| Python 3.11+ | 用于运行 gRPC 服务 |
+| Docker | 用于容器化部署 |
 
 ---
 
-## Obtaining the DLL
+## 获取 DLL
 
-> **The DLL is NOT available as a standalone download from MetaQuotes.**
+> **DLL 无法从 MetaQuotes 官方单独下载。**
 
-The `mtmanapi.dll` (32-bit) and `mtmanapi64.dll` (64-bit) are distributed **exclusively with the MT4 Administrator terminal** and are updated automatically via the server's LiveUpdate mechanism.
+`mtmanapi.dll`（32 位）和 `mtmanapi64.dll`（64 位）**只随 MT4 管理员终端一起分发**，并通过服务器的 LiveUpdate 机制自动更新。
 
-**Steps to obtain the DLL:**
+**获取 DLL 的步骤：**
 
-1. Install the MT4 Administrator terminal on the Windows server (see [Windows Test Server](#windows-test-server) below).
-2. After installation and login, the DLL will appear at:
+1. 在 Windows 服务器上安装 MT4 管理员终端（参见下方 [Windows 测试服务器](#windows-测试服务器)）。
+2. 安装并登录后，DLL 文件将出现在：
    ```
    C:\Program Files (x86)\MetaTrader 4 Administrator\api\mtmanapi.dll
    C:\Program Files (x86)\MetaTrader 4 Administrator\api\mtmanapi64.dll
    C:\Program Files (x86)\MetaTrader 4 Administrator\api\MT4ManagerAPI.h
    ```
-3. Copy `mtmanapi.dll` (or `mtmanapi64.dll`) to the machine running the gRPC service.
+3. 将 `mtmanapi.dll`（或 `mtmanapi64.dll`）复制到运行 gRPC 服务的机器上。
 
-**Which version to use:**
-- Use `mtmanapi.dll` (32-bit) — **recommended** — full API including mail/news functions.
-- Use `mtmanapi64.dll` only if your host is 64-bit only; note that the following functions are **missing**: `MailsRequest`, `MailSend`, `NewsSend`, `NewsGet`, `NewsTopicGet`, `NewsBodyGet`.
+**选择哪个版本：**
+- 使用 `mtmanapi.dll`（32 位）—— **推荐**，包含完整 API（含邮件/新闻功能）。
+- 仅在宿主机为纯 64 位时才使用 `mtmanapi64.dll`；注意以下函数**缺失**：`MailsRequest`、`MailSend`、`NewsSend`、`NewsGet`、`NewsTopicGet`、`NewsBodyGet`。
 
 ---
 
-## Windows Test Server
+## Windows 测试服务器
 
-The project has a pre-configured Windows test server:
+项目已预配置好一台 Windows 测试服务器：
 
-| Item | Value |
+| 项目 | 值 |
 |------|-------|
-| **Hostname** | `ec2-13-215-220-114.ap-southeast-1.compute.amazonaws.com` |
-| **Username** | `Administrator` |
-| **RDP file** | `docs/mt4-test-server.rdp` |
-| **Platform** | AWS EC2, ap-southeast-1 (Singapore) |
+| **主机名** | `ec2-13-215-220-114.ap-southeast-1.compute.amazonaws.com` |
+| **用户名** | `Administrator` |
+| **RDP 文件** | `docs/mt4-test-server.rdp` |
+| **平台** | AWS EC2，ap-southeast-1（新加坡） |
 
-**Connect via RDP (macOS):**
+**通过 RDP 连接（macOS）：**
 ```bash
 open docs/mt4-test-server.rdp
-# or use Microsoft Remote Desktop from the Mac App Store
+# 或使用 Mac App Store 中的 Microsoft Remote Desktop
 ```
 
-Once connected to the Windows server, you can find the DLL at the MT4 Administrator installation directory.
+连接到 Windows 服务器后，可在 MT4 管理员安装目录中找到 DLL 文件。
 
 ---
 
-## Copying the DLL to the Linux/Docker Host
+## 将 DLL 复制到 Linux/Docker 宿主机
 
-After retrieving `mtmanapi.dll` from the Windows server:
+从 Windows 服务器取得 `mtmanapi.dll` 后：
 
 ```bash
-# Example: SCP from Windows via a jump or direct path
-# (Copy the file manually via RDP clipboard, or use an S3 bucket / shared drive)
+# 示例：通过跳板或直接路径从 Windows 复制
+# （可通过 RDP 剪贴板手动复制，或使用 S3 存储桶/共享磁盘）
 
-# Place the DLL in the api/ directory of this project
+# 将 DLL 放在本项目的 api/ 目录下
 cp mtmanapi.dll /path/to/mt4-manager-api/api/
 ```
 
-The `Dockerfile` and server code expect the DLL at:
+`Dockerfile` 和服务器代码期望 DLL 位于：
 ```
 mt4-manager-api/api/mtmanapi.dll
 ```
 
 ---
 
-## Environment Variables
+## 环境变量
 
-Configure a `.env` file or set these environment variables before running:
+运行前配置 `.env` 文件或设置以下环境变量：
 
-| Variable | Required | Example | Description |
+| 变量 | 必填 | 示例 | 说明 |
 |----------|----------|---------|-------------|
-| `MT4_SERVER` | ✅ | `192.168.1.1:443` | MT4 trading server address and port |
-| `MT4_MANAGER_LOGIN` | ✅ | `1000` | Manager account login number |
-| `MT4_MANAGER_PASSWORD` | ✅ | `secretpassword` | Manager account password |
-| `GRPC_PORT` | ❌ | `50051` | gRPC server port (default: 50051) |
-| `API_KEY` | ❌ | `my-api-key` | Static API key for gRPC auth (if enabled) |
-| `POOL_SIZE` | ❌ | `5` | Number of manager interface connections in pool |
-| `LOG_LEVEL` | ❌ | `INFO` | Python logging level |
-| `MT4_DLL_PATH` | ❌ | `./api/mtmanapi.dll` | Override default DLL path |
+| `MT4_SERVER` | ✅ | `192.168.1.1:443` | MT4 交易服务器地址和端口 |
+| `MT4_MANAGER_LOGIN` | ✅ | `1000` | 管理员账户登录号 |
+| `MT4_MANAGER_PASSWORD` | ✅ | `secretpassword` | 管理员账户密码 |
+| `GRPC_PORT` | ❌ | `50051` | gRPC 服务端口（默认：50051） |
+| `API_KEY` | ❌ | `my-api-key` | gRPC 认证静态 API Key（启用后生效） |
+| `POOL_SIZE` | ❌ | `5` | 连接池中管理员接口连接数 |
+| `LOG_LEVEL` | ❌ | `INFO` | Python 日志级别 |
+| `MT4_DLL_PATH` | ❌ | `./api/mtmanapi.dll` | 覆盖默认 DLL 路径 |
 
-Example `.env`:
+`.env` 示例：
 ```env
 MT4_SERVER=ec2-13-215-220-114.ap-southeast-1.compute.amazonaws.com:443
 MT4_MANAGER_LOGIN=100
@@ -119,43 +119,43 @@ POOL_SIZE=3
 
 ---
 
-## Running Locally with Python
+## 本地 Python 运行
 
-**Requirements:** Windows or Wine (see [Wine section](#wine-based-linux-deployment)), Python 3.11+, `uv`.
+**要求：** Windows 或 Wine（参见 [Wine 部分](#基于-wine-的-linux-部署)）、Python 3.11+、`uv`。
 
 ```bash
 cd mt4-manager-api/
 
-# Install dependencies
+# 安装依赖
 uv sync
 
-# Generate protobuf stubs (if not already done)
+# 生成 protobuf 存根（如果尚未生成）
 bash gen.sh
 
-# Run the gRPC server
+# 启动 gRPC 服务器
 uv run python server/server.py
 ```
 
-The server listens on `0.0.0.0:50051` by default.
+服务器默认监听 `0.0.0.0:50051`。
 
-**Testing the connection:**
+**测试连接：**
 ```bash
-# Using grpcurl
+# 使用 grpcurl
 grpcurl -plaintext -H "x-api-key: your-key" \
   -d '{}' localhost:50051 mt4.MT4Service/GetServerTime
 ```
 
 ---
 
-## Docker Deployment
+## Docker 部署
 
-Build and run the container:
+构建并运行容器：
 
 ```bash
-# Build
+# 构建
 docker build -t mt4-manager-api:latest .
 
-# Run
+# 运行
 docker run -d \
   --name mt4-manager-api \
   -p 50051:50051 \
@@ -166,11 +166,11 @@ docker run -d \
   mt4-manager-api:latest
 ```
 
-> **Important:** Mount the `api/` directory containing `mtmanapi.dll` into the container at `/app/api/`.
+> **重要：** 需将包含 `mtmanapi.dll` 的 `api/` 目录挂载到容器的 `/app/api/` 路径。
 
-**Using Docker Compose:**
+**使用 Docker Compose：**
 
-Add to `docker-compose/docker-compose.yml`:
+在 `docker-compose/docker-compose.yml` 中添加：
 ```yaml
 services:
   mt4-manager-api:
@@ -188,33 +188,33 @@ services:
 
 ---
 
-## Wine-based Linux Deployment
+## 基于 Wine 的 Linux 部署
 
-The `mtmanapi.dll` is a Windows DLL. On Linux, it requires Wine:
+`mtmanapi.dll` 是 Windows DLL，在 Linux 上需要 Wine：
 
 ```bash
-# Install Wine (Ubuntu/Debian)
+# 安装 Wine（Ubuntu/Debian）
 sudo apt-get install wine32 wine64
 
-# The Python ctypes loader will use Wine automatically if configured.
-# Set WINEPREFIX if needed:
+# Python ctypes 加载器会在配置好的情况下自动使用 Wine。
+# 如需设置 WINEPREFIX：
 export WINEPREFIX=$HOME/.wine_mt4
 wine wineboot --init
 ```
 
-The `Dockerfile` in this project includes Wine setup if deploying on Linux. The DLL is loaded via Python `ctypes` with the Wine bridge layer.
+本项目的 `Dockerfile` 已包含 Linux 部署所需的 Wine 配置。DLL 通过 Python `ctypes` 经 Wine 桥接层加载。
 
 ---
 
-## Known Limitations
+## 已知限制
 
-| Limitation | Detail |
+| 限制 | 说明 |
 |------------|--------|
-| **Windows-only DLL** | `mtmanapi.dll` is a native Win32 DLL — requires Wine or a Windows host |
-| **64-bit DLL missing mail** | `mtmanapi64.dll` lacks: `MailsRequest`, `MailSend`, `NewsSend`, `NewsGet`, `NewsTopicGet`, `NewsBodyGet` |
-| **Single-threaded DLL** | The Manager API is not thread-safe; use the connection pool (`connection_pool.py`) to manage concurrent access |
-| **Connection limit** | Each `CManagerInterface` instance is one TCP connection; pool size should be ≤ configured manager session limit on MT4 server |
-| **Pumping blocks** | A connection in pumping or dealing mode cannot issue direct DB requests; use separate pooled connections for each mode |
-| **Ping required** | Call `Ping()` periodically (every ~30s) to keep the connection alive; implement reconnect logic on `IsConnected() == false` |
-| **Port 443** | Default MT4 server port is 443 (not HTTPS); most firewalls allow it outbound |
-| **LiveUpdate** | If the MT4 server updates via LiveUpdate, the DLL version on the server may change; update your local copy accordingly |
+| **仅限 Windows DLL** | `mtmanapi.dll` 是原生 Win32 DLL，需要 Wine 或 Windows 宿主机 |
+| **64 位 DLL 缺少邮件功能** | `mtmanapi64.dll` 缺失：`MailsRequest`、`MailSend`、`NewsSend`、`NewsGet`、`NewsTopicGet`、`NewsBodyGet` |
+| **单线程 DLL** | Manager API 非线程安全，使用连接池（`connection_pool.py`）管理并发访问 |
+| **连接数限制** | 每个 `CManagerInterface` 实例占用一个 TCP 连接，连接池大小应 ≤ MT4 服务器上配置的管理员会话数限制 |
+| **Pumping 阻塞** | 处于 Pumping 或 Dealing 模式的连接无法发出直接数据库请求，各模式需使用独立的连接池连接 |
+| **需要定期 Ping** | 每隔约 30 秒调用 `Ping()` 保持连接，并在 `IsConnected() == false` 时实现重连逻辑 |
+| **端口 443** | MT4 服务器默认端口为 443（非 HTTPS），大多数防火墙允许出站访问 |
+| **LiveUpdate** | MT4 服务器通过 LiveUpdate 升级后，服务器上的 DLL 版本可能变更，需同步更新本地副本 |

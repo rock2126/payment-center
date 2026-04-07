@@ -44,6 +44,7 @@ from typing import List, Optional, Tuple
 from mt4_types import (
     TradeTransInfo, TradeRecord, UserRecord, ConSymbol, ConGroup,
     MarginLevel, RequestInfo, OnlineRecord, ConManager,
+    RateInfo, ChartInfo,
     RET_OK, RET_ERROR, RET_OK_NONE,
     TRANS_ADD, TRANS_DELETE, TRANS_UPDATE,
     decode_bytes, encode_str,
@@ -712,6 +713,35 @@ class MT4ManagerConnection:
         """退回队列"""
         return self._call(VI_DEALER_RESET, ctypes.c_int,
                           ctypes.c_int(req_id), argtypes=(ctypes.c_int,))
+
+    # ---- K 线历史数据 ----
+
+    def chart_request(self, symbol: str, period: int, start: int = 0, bars: int = 1000) -> List[RateInfo]:
+        """获取历史 K 线数据
+
+        Args:
+            symbol: 品种名称，如 "EURUSD"
+            period: 时间周期（分钟），如 1=M1, 60=H1, 1440=D1
+            start:  起始时间 (unix timestamp, 0=最旧可用数据)
+            bars:   最多返回 bar 数 (建议 ≤ 5000)
+
+        Returns:
+            RateInfo 列表（按时间升序）
+        """
+        info = ChartInfo()
+        sym_bytes = symbol.encode('ascii', errors='replace')[:11]
+        ctypes.memmove(info.symbol, sym_bytes, len(sym_bytes))
+        info.period = period
+        info.start  = start
+        info.bars   = bars
+
+        total = ctypes.c_int(0)
+        ptr = self._call(
+            VI_CHART_REQUEST, ctypes.c_void_p,
+            ctypes.byref(info), ctypes.byref(total),
+            argtypes=(ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)),
+        )
+        return self._read_array(ptr, RateInfo, total.value)
 
     # ---- 辅助 ----
 
