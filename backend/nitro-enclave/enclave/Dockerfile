@@ -1,9 +1,9 @@
-# ── 第一階段：安裝 Python 依賴 ──────────────────────────────────────────────
+# ── 第一阶段：安装 Python 依赖 ──────────────────────────────────────────────
 FROM python:3.11-slim AS base
 
 WORKDIR /app
 
-# 安裝 cryptography 需要的 C 編譯工具（slim image 預設無）
+# 安装 cryptography 所需的 C 编译工具（slim 镜像默认不含）
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         gcc libffi-dev && \
@@ -12,8 +12,8 @@ RUN apt-get update && \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# ── 第二階段（可選）：編譯 kmstool_enclave_cli（Attestation 模式需要）───────
-# 若使用 IAM 模式（預設），可跳過此步驟，直接用 base stage。
+# ── 第二阶段（可选）：编译 kmstool_enclave_cli（Attestation 模式所需）────────────────────
+# 若使用 IAM 模式（默认），可跳过此阶段，直接使用 base stage。
 #
 # FROM public.ecr.aws/amazonlinux/amazonlinux:2 AS kmstool-builder
 # RUN yum install -y \
@@ -24,24 +24,24 @@ RUN pip install --no-cache-dir -r requirements.txt
 #           -DCMAKE_BUILD_TYPE=Release && \
 #     cmake3 --build /sdk/build --target kmstool_enclave_cli
 
-# ── 最終鏡像 ────────────────────────────────────────────────────────────────
+# ── 最终镜像 ────────────────────────────────────────────────────────────────
 FROM base AS final
 
 WORKDIR /app
 
-# （Attestation 模式）從 builder stage 複製工具
+# （Attestation 模式）从 builder 阶段复制工具二进制文件
 # COPY --from=kmstool-builder /sdk/build/kmstool_enclave_cli ./kmstool_enclave_cli
 
 COPY app.py .
 
-# ── 環境變數預設值（可在 nitro-cli run-enclave 時透過 --env 覆寫）───────────
+# ── 环境变量默认值（可在 nitro-cli run-enclave 时通过 --env 覆盖）───────────
 ENV AWS_REGION=us-east-1
 ENV USE_ATTESTATION=false
 ENV VSOCK_LISTEN_PORT=5000
 ENV KMS_PROXY_VSOCK_PORT=8000
 ENV BRIDGE_LOCAL_PORT=8001
 
-# Enclave 執行時無 root CA bundle，設為空讓 boto3 使用內建 certifi
+# Enclave 运行时无 root CA bundle，设为空以使 boto3 使用内置 certifi
 ENV AWS_CA_BUNDLE=""
 
 CMD ["python3", "app.py"]

@@ -4,17 +4,17 @@ Parent 应用程式 (宿主机端)
 ===========================
 功能：
   1. 在背景执行绪启动 kms_proxy.py（KMS CONNECT Proxy）
-  2. 用 KMS GenerateDataKey 产生 AES-256 DEK，加密测试资料
+  2. 用 KMS GenerateDataKey 产生 AES-256 DEK，加密测试数据
   3. 透过 VSOCK 连线至 Enclave，发送加密 payload
   4. 接收解密结果并验证正确性
 
 执行前置条件：
   - EC2 instance 已开启 Nitro Enclave 功能
   - IAM Role 具有 kms:GenerateDataKey + kms:Decrypt 权限
-  - Enclave 已用 nitro-cli run-enclave 启动（取得 ENCLAVE_CID）
+  - Enclave 已通过 nitro-cli run-enclave 启动（获取 ENCLAVE_CID）
 
 环境变数：
-  KMS_KEY_ID    KMS 金钥 ID 或 ARN（必填）
+  KMS_KEY_ID    KMS 密钥 ID 或 ARN（必填）
   ENCLAVE_CID   Enclave CID（nitro-cli run-enclave 输出，预设 16）
   AWS_REGION    AWS 区域（预设 us-east-1）
 
@@ -33,14 +33,14 @@ import time
 
 import boto3
 
-# ── 日志 ─────────────────────────────────────────────────────────────────────
+# ── 日志配置 ────────────────────────────────────────────────────────────────
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [PARENT] %(levelname)s %(message)s",
 )
 log = logging.getLogger(__name__)
 
-# ── 常数 ─────────────────────────────────────────────────────────────────────
+# ── 常量 ─────────────────────────────────────────────────────────────────────────────
 ENCLAVE_CID   = int(os.getenv("ENCLAVE_CID",  "16"))
 ENCLAVE_PORT  = int(os.getenv("ENCLAVE_PORT", "5000"))
 AWS_REGION    = os.getenv("AWS_REGION",    "us-east-1")
@@ -49,11 +49,11 @@ VSOCK_TIMEOUT = 30                        # 秒
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-# 一、KMS Proxy 背景执行绪
+# 一、KMS 代理后台线程
 # ═════════════════════════════════════════════════════════════════════════════
 
 def _start_kms_proxy() -> None:
-    """在背景执行绪汇入并执行 kms_proxy.run()。"""
+    """在后台线程中动态导入并运行 kms_proxy.run()。"""
     import importlib.util, pathlib
 
     proxy_path = pathlib.Path(__file__).parent / "kms_proxy.py"
@@ -68,33 +68,33 @@ def _start_kms_proxy() -> None:
 def start_kms_proxy() -> None:
     t = threading.Thread(target=_start_kms_proxy, daemon=True)
     t.start()
-    time.sleep(0.8)    # 等待 VSOCK server 就绪
-    log.info("kms_proxy 已在背景启动")
+    time.sleep(0.8)    # 等待 VSOCK 服务器就绪
+    log.info("kms_proxy 已在后台启动")
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-# 二、加密（产生 DEK + AES-GCM）
+# 二、数据加密（生成 DEK + AES-GCM）
 # ═════════════════════════════════════════════════════════════════════════════
 
 def encrypt_payload(plaintext: bytes) -> dict:
     """
-    1. 呼叫 KMS GenerateDataKey → 取得 DEK 明文（暂用）+ DEK 密文（传给 Enclave）
-    2. 用 DEK 明文做 AES-256-GCM 加密
+    1. 调用 KMS GenerateDataKey → 获取 DEK 明文（临时使用）+ DEK 密文（传给 Enclave）
+    2. 使用 DEK 明文执行 AES-256-GCM 加密
     3. 立即销毁 DEK 明文的引用
-    4. 回传 {encrypted_dek, ciphertext, encryption_context, kms_key_id}
+    4. 返回 {encrypted_dek, ciphertext, encryption_context, kms_key_id}
     """
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     kms = boto3.client("kms", region_name=AWS_REGION)
 
-    log.info("呼叫 KMS GenerateDataKey (KeyId=%s)...", KMS_KEY_ID)
+    log.info("调用 KMS GenerateDataKey (KeyId=%s)...", KMS_KEY_ID)
     resp = kms.generate_data_key(
         KeyId=KMS_KEY_ID,
         KeySpec="AES_256",
         EncryptionContext={"purpose": "nitro-demo"},
     )
     dek_plaintext  = resp["Plaintext"]       # bytes (32)
-    dek_ciphertext = resp["CiphertextBlob"]  # KMS 加密后的 DEK，只有 Enclave + KMS 能解
+    dek_ciphertext = resp["CiphertextBlob"]  # KMS 加密后的 DEK，只有 Enclave + KMS 能解密
 
     # AES-256-GCM：nonce(12) || ciphertext+tag
     nonce     = os.urandom(12)
@@ -111,13 +111,13 @@ def encrypt_payload(plaintext: bytes) -> dict:
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-# 三、VSOCK 通讯
+# 三、VSOCK 通信
 # ═════════════════════════════════════════════════════════════════════════════
 
 def call_enclave(action: str, payload: dict | None = None) -> dict:
     """
-    透过 VSOCK 向 Enclave 发送 JSON 请求，等待并解析 JSON 回应。
-    协议：单行 JSON（以 \\n 结尾）请求/回应。
+    通过 VSOCK 向 Enclave 发送 JSON 请求，等待并解析 JSON 响应。
+    协议：单行 JSON（以 \\n 结尾）请求/响应。
     """
     request = json.dumps(
         {"action": action, **(payload or {})}, ensure_ascii=False
@@ -138,7 +138,7 @@ def call_enclave(action: str, payload: dict | None = None) -> dict:
             if b"\n" in buf:
                 break
     except socket.timeout:
-        raise TimeoutError(f"等待 Enclave 回应超时（{VSOCK_TIMEOUT}s）")
+        raise TimeoutError(f"等待 Enclave 响应超时（{VSOCK_TIMEOUT}s）")
     finally:
         sock.close()
 
@@ -151,11 +151,11 @@ def call_enclave(action: str, payload: dict | None = None) -> dict:
 
 def main() -> None:
     if not KMS_KEY_ID:
-        log.error("请设定环境变数 KMS_KEY_ID（KMS 金钥 ID 或 ARN）")
+        log.error("请设置环境变量 KMS_KEY_ID（KMS 密钥 ID 或 ARN）")
         sys.exit(1)
 
     log.info("=" * 60)
-    log.info("Parent 应用程式启动")
+    log.info("Parent 应用程序启动")
     log.info("  ENCLAVE_CID  : %d", ENCLAVE_CID)
     log.info("  AWS_REGION   : %s", AWS_REGION)
     log.info("  KMS_KEY_ID   : %s", KMS_KEY_ID)
@@ -164,26 +164,26 @@ def main() -> None:
     # 1. 启动 KMS Proxy ──────────────────────────────────────────────────────
     start_kms_proxy()
 
-    # 2. Health Check ─────────────────────────────────────────────────────────
-    log.info("Health check 中...")
+    # 2. 健康检查 ──────────────────────────────────────────────────────────────────────────
+    log.info("执行健康检查...")
     health = call_enclave("health")
     log.info("Enclave 状态: %s", health)
     if health.get("status") != "ok":
-        log.error("Enclave 回报异常状态，中止。")
+        log.error("Enclave 返回异常状态，终止运行。")
         sys.exit(1)
 
-    # 3. 准备敏感资料并加密 ────────────────────────────────────────────────
-    # 实际场景中，这里可以是私钥、Token、资料库密码等
+    # 3. 准备敏感数据并加密 ───────────────────────────────────────────────
+    # 实际场景中，此处可替换为私钥、Token、数据库密码等敏感信息
     secret = b"Private Key: 0xDEADBEEFCAFEBABE1234567890ABCDEF"
-    log.info("原始资料 : %s", secret.decode())
+    log.info("原始数据 : %s", secret.decode())
 
-    log.info("加密资料中（KMS GenerateDataKey + AES-256-GCM）...")
+    log.info("加密数据中（KMS GenerateDataKey + AES-256-GCM）...")    
     encrypted = encrypt_payload(secret)
     log.info("encrypted_dek : %s ...", encrypted["encrypted_dek"][:48])
     log.info("ciphertext    : %s ...", encrypted["ciphertext"][:48])
 
     # 4. 发送给 Enclave 解密 ──────────────────────────────────────────────────
-    log.info("发送加密 payload 给 Enclave (CID %d)...", ENCLAVE_CID)
+    log.info("向 Enclave (CID %d)...", ENCLAVE_CID)
     result = call_enclave("decrypt", encrypted)
 
     if "error" in result:
@@ -195,15 +195,15 @@ def main() -> None:
     log.info("解密结果 : %s", decrypted.decode())
 
     if decrypted != secret:
-        log.error("验证失败：解密结果与原始资料不符！")
+        log.error("验证失败：解密结果与原始数据不一致！")
         log.error("  期望: %r", secret)
         log.error("  实际: %r", decrypted)
         sys.exit(1)
 
     log.info("=" * 60)
     log.info("✓ 全流程验证成功！")
-    log.info("  * 资料在 Enclave 外始终处于加密状态")
-    log.info("  * 明文仅在 Enclave 内可见，不会泄漏给宿主机")
+    log.info("  * 数据在 Enclave 外始终处于加密状态")
+    log.info("  * 明文仅在 Enclave 内可见，不会泄露给宿主机")
     log.info("=" * 60)
 
 
