@@ -1,0 +1,149 @@
+syntax = "proto3";
+
+package mt4;
+
+option go_package = ".;pb";
+
+import "common.proto";
+
+// ==================== Query Service ====================
+
+service QueryService {
+    // 用户查询
+    rpc GetUser          (GetUserRequest)          returns (GetUserResponse);
+    rpc GetUsers         (GetUsersRequest)         returns (GetUsersResponse);
+    rpc GetUsersOnline   (GetUsersOnlineRequest)   returns (GetUsersOnlineResponse);
+
+    // 持仓/订单查询
+    rpc GetOpenOrders    (GetOpenOrdersRequest)    returns (GetOpenOrdersResponse);
+    rpc GetOrdersByLogin (GetOrdersByLoginRequest) returns (GetOrdersByLoginResponse);
+    rpc GetHistory       (GetHistoryRequest)       returns (GetHistoryResponse);
+
+    // 品种查询
+    rpc GetSymbol        (GetSymbolRequest)        returns (GetSymbolResponse);
+    rpc GetAllSymbols    (GetAllSymbolsRequest)    returns (GetAllSymbolsResponse);
+
+    // 组查询
+    rpc GetGroups        (GetGroupsRequest)        returns (GetGroupsResponse);
+
+    // 保证金查询
+    rpc GetMarginLevel   (GetMarginLevelRequest)   returns (GetMarginLevelResponse);
+    rpc GetAllMarginLevels (GetAllMarginLevelsRequest) returns (GetAllMarginLevelsResponse);
+
+    // 实时推送流
+    rpc StreamEvents     (StreamEventsRequest)     returns (stream StreamEvent);
+}
+
+// === GetUser ===
+message GetUserRequest  { int32 login = 1; }
+message GetUserResponse {
+    int32   ret_code = 1;
+    string  ret_msg  = 2;
+    MT4User user     = 3;
+}
+
+// === GetUsers (批量/分组查询) ===
+message GetUsersRequest {
+    string group   = 1; // 组名, 空=所有
+    int32  login   = 2; // 指定login, 0=不指定
+}
+message GetUsersResponse {
+    int32              ret_code = 1;
+    string             ret_msg  = 2;
+    repeated MT4User   users    = 3;
+}
+
+// === GetUsersOnline ===
+message GetUsersOnlineRequest  {}
+message GetUsersOnlineResponse {
+    int32                    ret_code = 1;
+    string                   ret_msg  = 2;
+    repeated MT4OnlineRecord records  = 3;
+}
+
+// === GetOpenOrders ===
+message GetOpenOrdersRequest  {
+    string group  = 1; // 空=所有组
+}
+message GetOpenOrdersResponse {
+    int32              ret_code = 1;
+    string             ret_msg  = 2;
+    repeated MT4Trade  orders   = 3;
+}
+
+// === GetOrdersByLogin ===
+message GetOrdersByLoginRequest {
+    int32  login = 1;
+    string group = 2; // 账户所在组 (pumping模式需要)
+}
+message GetOrdersByLoginResponse {
+    int32              ret_code = 1;
+    string             ret_msg  = 2;
+    repeated MT4Trade  orders   = 3;
+}
+
+// === GetHistory ===
+message GetHistoryRequest {
+    int32  login     = 1;
+    int32  from_time = 2; // unix timestamp
+    int32  to_time   = 3; // unix timestamp
+}
+message GetHistoryResponse {
+    int32              ret_code = 1;
+    string             ret_msg  = 2;
+    repeated MT4Trade  trades   = 3;
+}
+
+// === GetSymbol ===
+message GetSymbolRequest  { string symbol = 1; }
+message GetSymbolResponse {
+    int32      ret_code = 1;
+    string     ret_msg  = 2;
+    MT4Symbol  symbol   = 3;
+}
+
+// === GetAllSymbols ===
+message GetAllSymbolsRequest  {}
+message GetAllSymbolsResponse {
+    int32              ret_code = 1;
+    string             ret_msg  = 2;
+    repeated MT4Symbol symbols  = 3;
+}
+
+// === GetGroups ===
+message GetGroupsRequest  {}
+message GetGroupsResponse {
+    int32              ret_code = 1;
+    string             ret_msg  = 2;
+    repeated MT4Group  groups   = 3;
+}
+
+// === GetMarginLevel ===
+message GetMarginLevelRequest  { int32 login = 1; }
+message GetMarginLevelResponse {
+    int32          ret_code = 1;
+    string         ret_msg  = 2;
+    MT4MarginLevel level    = 3;
+}
+
+// === GetAllMarginLevels ===
+message GetAllMarginLevelsRequest  {}
+message GetAllMarginLevelsResponse {
+    int32                   ret_code = 1;
+    string                  ret_msg  = 2;
+    repeated MT4MarginLevel levels   = 3;
+}
+
+// === StreamEvents ===
+message StreamEventsRequest {
+    repeated string event_types = 1; // 空=所有: trade, user, quote, margin
+}
+message StreamEvent {
+    string   event_type  = 1; // trade.add, trade.update, trade.delete, user.update, quote, margin.call
+    int32    trans_type  = 2; // 0=ADD, 1=DELETE, 2=UPDATE
+    int32    timestamp   = 3;
+    MT4Trade trade       = 4;
+    MT4User  user        = 5;
+    MT4Symbol quote      = 6;
+    MT4MarginLevel margin = 7;
+}

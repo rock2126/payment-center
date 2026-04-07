@@ -1,0 +1,287 @@
+name: build-deploy
+on:
+  workflow_dispatch:
+    inputs:
+      deploy_mode:
+        description: 'Deployment mode'
+        required: true
+        default: 'allin1'
+        type: choice
+        options:
+          - allin1        # 单体部署 (MT5_SERVICE_MODE=all)
+          - microservices # 微服务分离部署
+          - single        # 部署单个微服务
+      service:
+        description: 'Service to deploy (only for single mode)'
+        required: false
+        default: 'trade'
+        type: choice
+        options:
+          - trade
+          - common
+          - cache
+          - notice
+          - notice-config
+          - quotes-kline
+          - trade-async
+          - admin
+          - monitoring
+          - config
+          - reports
+      no_cache:
+        description: 'Build without Docker cache'
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches:
+      - develop
+      - main
+      - test
+
+env:
+  IMAGE_NAME: metatrader-api/mt-manager-api
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.ref || github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ========== 准备阶段：确定部署模式和服务列表 ==========
+  prepare:
+    name: Prepare Deployment
+    runs-on: decodeex-action-runner
+    outputs:
+      deploy_mode: ${{ steps.set-mode.outputs.deploy_mode }}
+      services: ${{ steps.set-services.outputs.services }}
+      branch_name: ${{ steps.compose.outputs.BRANCH_NAME }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.DECODEFX_GH_TOKEN }}
+          repository: decodeex/action-workflows
+          path: .github/cicd
+
+      - id: compose
+        uses: ./.github/cicd/actions/build-args
+
+      - id: set-mode
+        name: Determine deploy mode
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "deploy_mode=${{ github.event.inputs.deploy_mode }}" >> $GITHUB_OUTPUT
+          else
+            # Push 触发默认使用单体部署
+            echo "deploy_mode=allin1" >> $GITHUB_OUTPUT
+          fi
+
+      - id: set-services
+        name: Determine services to deploy
+        run: |
+          mode="${{ steps.set-mode.outputs.deploy_mode }}"
+          if [[ "$mode" == "microservices" ]]; then
+            echo 'services=["trade","common","cache","notice","notice-config","quotes-kline","trade-async","admin","monitoring","config","reports"]' >> $GITHUB_OUTPUT
+          elif [[ "$mode" == "single" ]]; then
+            echo 'services=["${{ github.event.inputs.service }}"]' >> $GITHUB_OUTPUT
+          else
+            echo 'services=[]' >> $GITHUB_OUTPUT
+          fi
+
+  # ========== 构建阶段：Docker 镜像构建 ==========
+  build:
+    name: Build Image
+    runs-on: decodeex-action-runner
+    needs: prepare
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.DECODEFX_GH_TOKEN }}
+          repository: decodeex/action-workflows
+          path: .github/cicd
+
+      - id: compose
+        uses: ./.github/cicd/actions/build-args
+
+      - name: Build
+        uses: ./.github/cicd/actions/build
+        with:
+          IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          DOCKERFILE: ./Dockerfile
+          BRANCH_NAME: ${{ steps.compose.outputs.BRANCH_NAME }}
+          CONTEXT_PATH: .
+          NO_CACHE: ${{ github.event.inputs.no_cache == 'true' }}
+
+  # ========== 单体部署模式 ==========
+  deploy-allin1:
+    name: Deploy Allin1
+    runs-on: decodeex-action-runner
+    needs: [prepare, build]
+    if: needs.prepare.outputs.deploy_mode == 'allin1'
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.DECODEFX_GH_TOKEN }}
+          repository: decodeex/action-workflows
+          path: .github/cicd
+
+      - id: compose
+        uses: ./.github/cicd/actions/build-args
+
+      - name: Deploy on kubernetes
+        uses: ./.github/cicd/actions/deploy
+        with:
+          IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          BRANCH_NAME: ${{ steps.compose.outputs.BRANCH_NAME }}
+          DEPLOY_SCRIPT: |-
+            namespace=metatrader-api
+            
+            # develop 分支使用 develop.yaml (重构版本)
+            # test 分支使用 test.yaml (原版本)
+            config_file=develop.yaml
+            if [[ "$GITHUB_REF_NAME" == "main" ]]; then
+              config_file=main.yaml
+            fi
+
+            echo "Deploying allin1: $app (config: $config_file)"
+
+            helm upgrade \
+              --install $app \
+              --namespace $namespace --create-namespace \
+              --set image.repository=$repository \
+              --set image.tag=$tag \
+              -f .github/$config_file \
+              .github/mt-manager-api --dry-run
+            
+            # FIXME 测试环境暴露 nlb 方便调试
+            if [[ "$GITHUB_REF_NAME" == "develop" ]]; then
+              kubectl apply -f .github/nlb.yaml
+
+              # FIXME 测试环境, 部署指向线上 mt5, 方便测试 decodefx-api
+              helm upgrade \
+                --install mt-manager-api-live-mt5 \
+                --namespace $namespace --create-namespace \
+                --set image.repository=$repository \
+                --set image.tag=$tag \
+                --set fullnameOverride="mt-manager-api-live-mt5" \
+                --set nameOverride="mt-manager-api-live-mt5" \
+                -f .github/develop-live-mt5.yaml \
+                .github/mt-manager-api
+
+              # FIXME 测试环境, 部署指向线上 mt5, 方便测试 copytrade
+              helm upgrade \
+                --install mt-manager-api-live-mt5-copytrade \
+                --namespace $namespace --create-namespace \
+                --set image.repository=$repository \
+                --set image.tag=$tag \
+                --set fullnameOverride="mt-manager-api-live-mt5-copytrade" \
+                --set nameOverride="mt-manager-api-live-mt5-copytrade" \
+                -f .github/develop-live-mt5-copytrade.yaml \
+                .github/mt-manager-api
+            fi
+            
+            if [[ "$GITHUB_REF_NAME" == "main" ]]; then
+              helm upgrade \
+                --install mt-manager-api-live-mt5-copytrade \
+                --namespace $namespace --create-namespace \
+                --set image.repository=$repository \
+                --set image.tag=$tag \
+                --set fullnameOverride="mt-manager-api-copytrade" \
+                --set nameOverride="mt-manager-api-copytrade" \
+                -f .github/main-copytrade.yaml \
+                .github/mt-manager-api
+            fi
+            
+            helm upgrade \
+              --install $app \
+              --namespace $namespace --create-namespace \
+              --set image.repository=$repository \
+              --set image.tag=$tag \
+              -f .github/$config_file \
+              .github/mt-manager-api
+
+  # ========== 微服务分离部署模式 ==========
+  deploy-microservices:
+    name: Deploy ${{ matrix.service }}
+    runs-on: decodeex-action-runner
+    needs: [prepare, build]
+    if: needs.prepare.outputs.deploy_mode == 'microservices' || needs.prepare.outputs.deploy_mode == 'single'
+    permissions:
+      id-token: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        service: ${{ fromJson(needs.prepare.outputs.services) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.DECODEFX_GH_TOKEN }}
+          repository: decodeex/action-workflows
+          path: .github/cicd
+
+      - id: compose
+        uses: ./.github/cicd/actions/build-args
+
+      - name: Deploy ${{ matrix.service }} service
+        uses: ./.github/cicd/actions/deploy
+        with:
+          IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          BRANCH_NAME: ${{ steps.compose.outputs.BRANCH_NAME }}
+          DEPLOY_SCRIPT: |-
+            namespace=metatrader-api
+            service="${{ matrix.service }}"
+            app="${app}-${service}"
+
+            # 根据分支选择基础配置
+            # develop 分支使用 develop.yaml, test 分支使用 test.yaml
+            config_file=develop.yaml
+            if [[ "$GITHUB_REF_NAME" == "main" ]]; then
+              config_file=main.yaml
+            elif [[ "$GITHUB_REF_NAME" == "test" ]]; then
+              config_file=test.yaml
+            fi
+
+            # 检查服务配置文件是否存在
+            service_config=".github/services/${service}.yaml"
+            if [[ ! -f "$service_config" ]]; then
+              echo "Warning: $service_config not found, using defaults"
+              service_config=""
+            fi
+
+            echo "Deploying microservice: $app"
+            echo "  Base config: $config_file"
+            echo "  Service config: $service_config"
+
+            # 构建 helm 命令
+            helm_args=(
+              --install $app
+              --namespace $namespace --create-namespace
+              --set image.repository=$repository
+              --set image.tag=$tag
+              --set fullnameOverride=$app
+              --set nameOverride=$app
+              -f .github/$config_file
+            )
+
+            # 添加服务特定配置
+            if [[ -n "$service_config" ]]; then
+              helm_args+=(-f $service_config)
+            fi
+
+            helm_args+=(.github/mt-manager-api)
+
+            # Dry run
+            helm upgrade "${helm_args[@]}" --dry-run
+            
+            # 实际部署
+            helm upgrade "${helm_args[@]}"

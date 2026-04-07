@@ -1,0 +1,154 @@
+syntax = "proto3";
+
+package mt4;
+
+option go_package = ".;pb";
+
+// ==================== Common Types ====================
+
+// MT4 User Record
+message MT4User {
+    int32  login          = 1;
+    string group          = 2;
+    string name           = 3;
+    string email          = 4;
+    string phone          = 5;
+    string country        = 6;
+    string city           = 7;
+    string address        = 8;
+    string comment        = 9;
+    string status         = 10;
+    int32  leverage       = 11;
+    int32  agent_account  = 12;
+    double balance        = 13;
+    double credit         = 14;
+    int32  regdate        = 15;
+    int32  lastdate       = 16;
+    int32  enable         = 17;
+    double equity         = 18; // 实时净值 (pumping模式)
+    double margin         = 19; // 实时保证金 (pumping模式)
+    double margin_free    = 20; // 可用保证金 (pumping模式)
+    double profit         = 21; // 浮动盈亏 (pumping模式)
+    string zipcode        = 22;
+    string state          = 23;
+    string id_card        = 24;
+}
+
+// MT4 Trade Record (open order or history)
+message MT4Trade {
+    int32  order       = 1; // ticket 号
+    int32  login       = 2; // 账户号
+    string symbol      = 3; // 品种
+    int32  digits      = 4; // 价格小数位
+    int32  cmd         = 5; // 操作类型: 0=BUY,1=SELL,2=BUY_LIMIT,3=SELL_LIMIT,4=BUY_STOP,5=SELL_STOP,6=BALANCE,7=CREDIT
+    int32  volume      = 6; // 手数 (100 = 1.00 lot)
+    int32  open_time   = 7; // 开仓时间
+    double open_price  = 8; // 开仓价
+    double sl          = 9; // 止损
+    double tp          = 10; // 止盈
+    int32  close_time  = 11; // 平仓时间 (0表示未平仓)
+    double close_price = 12; // 平仓价
+    double commission  = 13; // 手续费
+    double storage     = 14; // 隔夜利息
+    double profit      = 15; // 盈亏
+    int32  magic       = 16; // EA标识
+    string comment     = 17; // 备注
+    int32  expiration  = 18; // 挂单过期时间
+    int32  state       = 19; // 订单状态
+    int32  activation  = 20; // 激活标志
+}
+
+// MT4 Symbol Config
+message MT4Symbol {
+    string symbol        = 1;
+    string description   = 2;
+    string currency      = 3;
+    int32  digits        = 4;
+    double bid           = 5;
+    double ask           = 6;
+    double point         = 7;
+    int32  spread        = 8;
+    double contract_size = 9;
+    double margin_init   = 10;
+    double margin_maint  = 11;
+    double profit_mode   = 12;
+    double swap_long     = 13;
+    double swap_short    = 14;
+    int32  swap_mode     = 15;
+}
+
+// MT4 Group Config
+message MT4Group {
+    string group         = 1;
+    string currency      = 2;
+    int32  leverage      = 3;
+    double margin_call   = 4;
+    double margin_mode   = 5;
+    double stop_out      = 6;
+    int32  enable        = 7;
+}
+
+// MT4 Manager Rights
+message MT4ManagerRights {
+    int32  login         = 1;
+    string name          = 2;
+    string ip_filter     = 3;
+    int64  rights        = 4; // 权限位标志
+}
+
+// MT4 Margin Level
+message MT4MarginLevel {
+    int32  login         = 1;
+    double balance       = 2;
+    double equity        = 3;
+    double margin        = 4;
+    double margin_free   = 5;
+    double margin_level  = 6; // 保证金比率
+    int32  level_type    = 7; // 0=OK, 1=MarginCall, 2=StopOut
+    double profit        = 8;
+}
+
+// MT4 Online Client Record
+message MT4OnlineRecord {
+    int32  login         = 1;
+    string ip            = 2;
+    string reason        = 3;
+    int32  ping          = 4;
+}
+
+// MT4 Dealer Request Info
+message MT4RequestInfo {
+    int32  id            = 1;
+    int32  login         = 2;
+    string group         = 3;
+    string balance       = 4;
+    int32  status        = 5;
+    string manager       = 6;
+    double balance_val   = 7;
+    double credit        = 8;
+    string trade_symbol  = 9;
+    int32  trade_cmd     = 10;
+    double trade_price   = 11;
+    int32  trade_volume  = 12;
+    double trade_sl      = 13;
+    double trade_tp      = 14;
+    int32  trade_order   = 15;
+    int32  time          = 16;
+    repeated double prices = 17;
+}
+
+// TradeTransInfo - 下单/平仓/修改参数
+message MT4TradeTransaction {
+    int32  type        = 1; // TT_ORDER_OPEN=0, TT_ORDER_CLOSE=2, TT_ORDER_MODIFY=4, TT_BR_BALANCE=64
+    int32  cmd         = 2; // OP_BUY=0, OP_SELL=1, ...
+    int32  order       = 3; // ticket (平仓/修改时使用)
+    int32  login       = 4; // 账户号
+    string symbol      = 5; // 品种
+    int32  volume      = 6; // 手数 (100 = 1.00 lot)
+    double price       = 7; // 价格
+    double sl          = 8; // 止损
+    double tp          = 9; // 止盈
+    string comment     = 10; // 备注
+    int32  expiration  = 11; // 挂单过期时间
+    double ie_deviation= 12; // 滑点
+}

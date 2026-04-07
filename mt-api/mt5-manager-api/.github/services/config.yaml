@@ -1,0 +1,21 @@
+# config - 配置服务
+# GetServerConfig, GetHolidays, GetRoutes, GetSymbols
+# 直连模式，低频查询
+
+replicaCount: 2
+
+environments:
+- name: MT5_SERVICE_MODE
+  value: "config"
+- name: MT5_POOL_MIN_CONNECTIONS
+  value: "5"
+- name: MT5_POOL_MAX_CONNECTIONS
+  value: "10"
+- name: MT5_PUMPING_ENABLED
+  value: "false"
+- name: REDIS_CACHE_ENABLED
+  value: "false"
+- name: LARK_SERVICE_NAME
+  value: "mt5-config"
+- name: MT5_METHODS_SUBSET
+  value: "GetServerConfig,UpdateServerConfig,GetHolidays,AddHoliday,DeleteHoliday,GetRoutes,UpdateRoute,GetDataSources"

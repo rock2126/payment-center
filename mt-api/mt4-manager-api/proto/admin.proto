@@ -1,0 +1,111 @@
+syntax = "proto3";
+
+package mt4;
+
+option go_package = ".;pb";
+
+import "common.proto";
+
+// ==================== Admin Service ====================
+
+service AdminService {
+    // 用户管理
+    rpc CreateUser       (CreateUserRequest)       returns (CreateUserResponse);
+    rpc UpdateUser       (UpdateUserRequest)       returns (UpdateUserResponse);
+    rpc DeleteUser       (DeleteUserRequest)       returns (DeleteUserResponse);
+    rpc SetPassword      (SetPasswordRequest)      returns (SetPasswordResponse);
+
+    // 订单强制操作 (Admin权限)
+    rpc AdmDeleteOrder   (AdmDeleteOrderRequest)   returns (AdmDeleteOrderResponse);
+    rpc AdmModifyOrder   (AdmModifyOrderRequest)   returns (AdmModifyOrderResponse);
+
+    // 余额校正 (Admin权限)
+    rpc CheckBalance     (CheckBalanceRequest)     returns (CheckBalanceResponse);
+    rpc FixBalance       (FixBalanceRequest)       returns (FixBalanceResponse);
+}
+
+// === CreateUser ===
+message CreateUserRequest {
+    string group          = 1;
+    string name           = 2;
+    string email          = 3;
+    string phone          = 4;
+    string country        = 5;
+    string city           = 6;
+    string address        = 7;
+    int32  leverage       = 8;
+    int32  agent_account  = 9;
+    string comment        = 10;
+    string password       = 11; // 主密码
+    string password_inv   = 12; // 投资者密码
+}
+message CreateUserResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+    int32  login    = 3; // 新账户号
+}
+
+// === UpdateUser ===
+message UpdateUserRequest {
+    MT4User user = 1;
+}
+message UpdateUserResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+}
+
+// === DeleteUser ===
+message DeleteUserRequest {
+    int32  login = 1;
+}
+message DeleteUserResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+}
+
+// === SetPassword ===
+message SetPasswordRequest {
+    int32  login         = 1;
+    string password      = 2;
+    bool   is_investor   = 3; // false=主密码, true=投资者密码
+}
+message SetPasswordResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+}
+
+// === AdmDeleteOrder ===
+message AdmDeleteOrderRequest {
+    repeated int32 tickets = 1;
+}
+message AdmDeleteOrderResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+}
+
+// === AdmModifyOrder ===
+message AdmModifyOrderRequest {
+    MT4Trade order = 1; // 完整的TradeRecord
+}
+message AdmModifyOrderResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+}
+
+// === CheckBalance ===
+message CheckBalanceRequest {
+    string group = 1; // 可以是逗号分隔的账户或组
+}
+message CheckBalanceResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+}
+
+// === FixBalance ===
+message FixBalanceRequest {
+    string group = 1;
+}
+message FixBalanceResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+}

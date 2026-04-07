@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: mt-manager-api-nlb
+  namespace: metatrader-api
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-name: mt-manager-api
+    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+    service.beta.kubernetes.io/aws-load-balancer-alpn-policy: HTTP2Preferred
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+    service.beta.kubernetes.io/aws-load-balancer-cross-zone-load-balancing-enabled: "true"
+    service.beta.kubernetes.io/aws-load-balancer-manage-backend-security-group-rules: "true"
+    service.beta.kubernetes.io/aws-load-balancer-inbound-sg-rules-on-private-link-traffic: "on"
+    service.beta.kubernetes.io/aws-load-balancer-attributes: >-
+      deletion_protection.enabled=false
+    service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: >-
+      load_balancing.cross_zone.enabled=true,
+spec:
+  selector:
+    app.kubernetes.io/instance: mt-manager-api
+    app.kubernetes.io/name: mt-manager-api
+  ports:
+    - port: 9001
+      name: grpc
+      targetPort: 9001
+      protocol: TCP
+  type: LoadBalancer
+  loadBalancerClass: service.k8s.aws/nlb

@@ -1,0 +1,145 @@
+syntax = "proto3";
+
+package mt4;
+
+option go_package = ".;pb";
+
+import "common.proto";
+
+// ==================== Trade Service ====================
+
+service TradeService {
+    // 下单 (市价/挂单)
+    rpc PlaceOrder       (PlaceOrderRequest)        returns (PlaceOrderResponse);
+    // 平仓
+    rpc CloseOrder       (CloseOrderRequest)         returns (CloseOrderResponse);
+    // 修改订单 (SL/TP/价格)
+    rpc ModifyOrder      (ModifyOrderRequest)        returns (ModifyOrderResponse);
+    // 删除挂单
+    rpc DeleteOrder      (DeleteOrderRequest)        returns (DeleteOrderResponse);
+    // 余额入金
+    rpc Deposit          (DepositRequest)            returns (DepositResponse);
+    // 余额出金
+    rpc Withdraw         (WithdrawRequest)           returns (WithdrawResponse);
+    // 信用入金
+    rpc CreditIn         (CreditInRequest)           returns (CreditInResponse);
+    // 信用出金
+    rpc CreditOut        (CreditOutRequest)          returns (CreditOutResponse);
+    // 低层交易接口 (TradeTransaction直接调用)
+    rpc TradeTransaction (TradeTransactionRequest)   returns (TradeTransactionResponse);
+}
+
+// === PlaceOrder ===
+message PlaceOrderRequest {
+    int32  login    = 1;
+    string symbol   = 2;
+    int32  cmd      = 3; // 0=BUY,1=SELL,2=BUY_LIMIT,3=SELL_LIMIT,4=BUY_STOP,5=SELL_STOP
+    int32  volume   = 4; // 手数 (100 = 1.00 lot)
+    double price    = 5;
+    double sl       = 6;
+    double tp       = 7;
+    string comment  = 8;
+    int32  expiration = 9;
+    int32  magic    = 10;
+}
+message PlaceOrderResponse {
+    int32  ret_code  = 1;
+    string ret_msg   = 2;
+    int32  order     = 3; // 返回的ticket号
+}
+
+// === CloseOrder ===
+message CloseOrderRequest {
+    int32  login    = 1;
+    int32  order    = 2; // ticket号
+    int32  volume   = 3; // 手数 (0=全部平仓)
+    double price    = 4; // 平仓价 (0=市价)
+    string comment  = 5;
+}
+message CloseOrderResponse {
+    int32  ret_code  = 1;
+    string ret_msg   = 2;
+    int32  order     = 3;
+}
+
+// === ModifyOrder ===
+message ModifyOrderRequest {
+    int32  login  = 1;
+    int32  order  = 2;
+    double price  = 3; // 新触发价 (挂单)
+    double sl     = 4;
+    double tp     = 5;
+    int32  expiration = 6;
+}
+message ModifyOrderResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+}
+
+// === DeleteOrder (挂单) ===
+message DeleteOrderRequest {
+    int32  login = 1;
+    int32  order = 2;
+}
+message DeleteOrderResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+}
+
+// === Deposit ===
+message DepositRequest {
+    int32  login   = 1;
+    double amount  = 2;
+    string comment = 3;
+}
+message DepositResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+    int32  order    = 3; // 余额操作的ticket号
+}
+
+// === Withdraw ===
+message WithdrawRequest {
+    int32  login   = 1;
+    double amount  = 2;
+    string comment = 3;
+}
+message WithdrawResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+    int32  order    = 3;
+}
+
+// === CreditIn ===
+message CreditInRequest {
+    int32  login   = 1;
+    double amount  = 2;
+    string comment = 3;
+}
+message CreditInResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+    int32  order    = 3;
+}
+
+// === CreditOut ===
+message CreditOutRequest {
+    int32  login   = 1;
+    double amount  = 2;
+    string comment = 3;
+}
+message CreditOutResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+    int32  order    = 3;
+}
+
+// === TradeTransaction (直接) ===
+message TradeTransactionRequest {
+    MT4TradeTransaction trans = 1;
+}
+message TradeTransactionResponse {
+    int32  ret_code = 1;
+    string ret_msg  = 2;
+    int32  order    = 3;
+}
