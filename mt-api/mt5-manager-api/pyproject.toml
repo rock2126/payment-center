@@ -23,6 +23,8 @@ dependencies = [
     "opentelemetry-sdk>=1.39.1",
     "opentelemetry-instrumentation-grpc>=0.50b0",
     "PyJWT>=2.10.1",
+    "fastapi>=0.111.0",
+    "uvicorn[standard]>=0.29.0",
 ]
 
 [project.optional-dependencies]

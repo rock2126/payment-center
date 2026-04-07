@@ -29,9 +29,9 @@ from pb2 import (
 )
 from connection_pool import create_pool_from_env
 from pumping import PumpingManager
-from websocket_manager import WebSocketManager, create_from_env as ws_from_env
 from auth import AuthInterceptor
 from services import TradeService, QueryService, AdminService, DealerService
+from lark_notify import init_notifier, LarkLogHandler, LarkNotifier
 
 # ===== 配置 =====
 HOST = "0.0.0.0"
@@ -46,16 +46,22 @@ PUMPING_ENABLED = os.environ.get("MT4_PUMPING_ENABLED", "false").lower() in ("tr
 # gRPC workers
 GRPC_WORKERS = int(os.environ.get("GRPC_WORKERS", 10))
 
+# HTTP REST API (FastAPI)
+HTTP_ENABLED = os.environ.get("HTTP_ENABLED", "true").lower() in ("true", "1", "yes")
+
 # 全局句柄（用于优雅关闭）
 _grpc_server = None
 _pool = None
 _pumping: PumpingManager = None
 _dealer_svc: DealerService = None
-_ws: WebSocketManager = None
+_notifier: LarkNotifier = None
 
 
 def _shutdown_handler(signum, frame):
     logger.info("Received signal %s, shutting down...", signum)
+
+    if _notifier and _notifier.enabled:
+        _notifier.service_stop("收到信号 %s" % signum)
 
     if _grpc_server:
         _grpc_server.stop(grace=10)
@@ -65,12 +71,6 @@ def _shutdown_handler(signum, frame):
             _dealer_svc.close()
         except Exception as e:
             logger.warning("dealer_svc.close: %s", e)
-
-    if _ws:
-        try:
-            _ws.stop()
-        except Exception as e:
-            logger.warning("ws.stop: %s", e)
 
     if _pumping:
         try:
@@ -134,10 +134,15 @@ def _setup_health(server) -> HealthServicer:
 
 
 def main():
-    global _grpc_server, _pool, _pumping, _ws
+    global _grpc_server, _pool, _pumping, _notifier
 
     signal.signal(signal.SIGINT, _shutdown_handler)
     signal.signal(signal.SIGTERM, _shutdown_handler)
+
+    # ---- Lark 告警 ----
+    _notifier = init_notifier()
+    if _notifier.enabled:
+        logging.getLogger().addHandler(LarkLogHandler(_notifier))
 
     logger.info("Starting MT4 Manager API server (mode=%s)...", SERVICE_MODE)
 
@@ -157,20 +162,6 @@ def main():
             _pumping = None
     else:
         logger.info("Pumping disabled (MT4_PUMPING_ENABLED=false)")
-
-    # ---- WebSocket 推送 ----
-    try:
-        _ws = ws_from_env()
-        if _ws is not None:
-            _ws.start()
-            if _pumping is not None:
-                _ws.start_pump_bridge(_pumping)
-            logger.info("WebSocket server started")
-        else:
-            logger.info("WebSocket disabled (MT4_WS_ENABLED=false)")
-    except Exception as e:
-        logger.error("Failed to start WebSocket server: %s", e)
-        _ws = None
 
     # ---- 认证拦截器 ----
     auth_interceptor = AuthInterceptor.from_env()
@@ -233,7 +224,18 @@ def main():
         logger.info("Listening on %s (plaintext)", listen_addr)
 
     _grpc_server.start()
-    logger.info("MT4 Manager API server started")
+    logger.info("MT4 Manager API gRPC server started")
+
+    if _notifier and _notifier.enabled:
+        _notifier.service_start()
+
+    # ---- HTTP REST API (FastAPI + uvicorn, daemon 线程) ----
+    if HTTP_ENABLED:
+        try:
+            from http_server import start_http_server
+            start_http_server(_pool, _pumping)
+        except Exception as e:
+            logger.error("Failed to start HTTP server: %s", e)
 
     _grpc_server.wait_for_termination()
 

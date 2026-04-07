@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "mt4-manager-api"
 version = "0.1.0"
 description = "MT4 Manager API — gRPC server wrapping the MT4 Manager DLL via ctypes"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
     # gRPC
     "grpcio>=1.60.0",
@@ -20,6 +20,10 @@ dependencies = [
     "redis>=7.4.0",
     # Metrics (optional)
     "prometheus-client>=0.19.0",
+    # HTTP API
+    "fastapi>=0.111.0",
+    "uvicorn[standard]>=0.29.0",
+    "websockets>=13.0",
 ]
 
 [project.optional-dependencies]

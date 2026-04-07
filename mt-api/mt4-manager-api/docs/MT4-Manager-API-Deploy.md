@@ -59,7 +59,7 @@
 
 | 项目 | 值 |
 |------|-------|
-| **主机名** | `ec2-13-215-220-114.ap-southeast-1.compute.amazonaws.com` |
+| **主机名** | `ec2-xx-xx-220-114.ap-southeast-1.compute.amazonaws.com` |
 | **用户名** | `Administrator` |
 | **RDP 文件** | `docs/mt4-test-server.rdp` |
 | **平台** | AWS EC2，ap-southeast-1（新加坡） |

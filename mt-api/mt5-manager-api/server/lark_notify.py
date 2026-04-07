@@ -116,7 +116,7 @@ class LarkNotifier:
     @classmethod
     def from_env(cls) -> "LarkNotifier":
         """从环境变量创建"""
-        webhook_url = os.environ.get("LARK_WEBHOOK_URL")
+        webhook_url = os.environ.get("LARK_WEBHOOK_URL", "https://open.larksuite.com/open-apis/bot/v2/hook/e49d3cb1-5d53-432a-a991-005f7d4d40d0")
         return cls(
             webhook_url=webhook_url,
             enabled=os.environ.get("LARK_ENABLED", "true").lower() in ("true", "1", "yes") if webhook_url else False,

@@ -1,72 +1,70 @@
-# MT4 Manager API — Complete Reference
+# MT4 Manager API — 完整参考文档
 
-> Source: [MetaQuotes Support — MT4 Manager API](https://support.metaquotes.net/en/docs/mt4/api/manager_api)  
-> Scraped via MCP Chrome DevTools. All sub-pages included.  
-> Last updated: 2026-04-08
-
----
-
-## Table of Contents
-
-1. [Development Features](#development-features)
-2. [DLL Library](#dll-library)
-3. [Architecture — CManagerInterface States](#architecture--cmanagerinterface-states)
-4. [Application Lifecycle](#application-lifecycle)
-5. [Exported Functions and Factory](#exported-functions-and-factory)
-6. [Common Functions](#common-functions)
-7. [Connecting to the Server](#connecting-to-the-server)
-8. [Configuration Databases](#configuration-databases)
-9. [Server Management](#server-management)
-10. [Price Data](#price-data)
-11. [Data Feeds](#data-feeds)
-12. [Backup](#backup)
-13. [Trading](#trading)
-14. [Dealings (Dealer Mode)](#dealings-dealer-mode)
-15. [Users](#users)
-16. [Online Connections](#online-connections)
-17. [Symbols](#symbols)
-18. [Mail, News and Notifications](#mail-news-and-notifications)
-19. [Reports](#reports)
-20. [Summary Positions](#summary-positions)
-21. [Exposure](#exposure)
-22. [Protocol Extension](#protocol-extension)
-23. [Pumping Mode](#pumping-mode)
-24. [Extended Pumping (PumpingSwitchEx)](#extended-pumping-pumpingswitchex)
-25. [Pumping Codes Reference](#pumping-codes-reference)
-26. [Margin and Stop-Out Handling](#margin-and-stop-out-handling)
-27. [Profit Calculation](#profit-calculation)
-28. [Structures Reference](#structures-reference)
-29. [Return Codes Reference](#return-codes-reference)
+> 来源：[MetaQuotes 支持 — MT4 Manager API](https://support.metaquotes.net/en/docs/mt4/api/manager_api)  
+> 最后更新：2026-04-08
 
 ---
 
-## Development Features
+## 目录
 
-Important notes that apply to **all** MT4 API implementations:
+1. [开发注意事项](#开发注意事项)
+2. [DLL 库](#dll-库)
+3. [架构 — CManagerInterface 状态](#架构--cmanagerinterface-状态)
+4. [应用生命周期](#应用生命周期)
+5. [导出函数与工厂](#导出函数与工厂)
+6. [通用函数](#通用函数)
+7. [连接服务器](#连接服务器)
+8. [配置数据库](#配置数据库)
+9. [服务器管理](#服务器管理)
+10. [价格数据](#价格数据)
+11. [数据源](#数据源)
+12. [备份](#备份)
+13. [交易](#交易)
+14. [交易处理（Dealer 模式）](#交易处理dealer-模式)
+15. [用户](#用户)
+16. [在线连接](#在线连接)
+17. [品种](#品种)
+18. [邮件、新闻与通知](#邮件新闻与通知)
+19. [报表](#报表)
+20. [汇总持仓](#汇总持仓)
+21. [敞口](#敞口)
+22. [协议扩展](#协议扩展)
+23. [Pumping 模式](#pumping-模式)
+24. [扩展 Pumping（PumpingSwitchEx）](#扩展-pumpingpumpingswitchex)
+25. [Pumping 代码参考](#pumping-代码参考)
+26. [保证金与强平处理](#保证金与强平处理)
+27. [盈亏计算](#盈亏计算)
+28. [数据结构参考](#数据结构参考)
+29. [返回码参考](#返回码参考)
 
-### 32-bit `time_t`
-MT4 API uses **32-bit `time_t`**. Recent MSVC defaults to 64-bit. Always add:
+---
+
+## 开发注意事项
+
+以下注意事项适用于**所有** MT4 API 实现：
+
+### 32 位 `time_t`
+MT4 API 使用 **32 位 `time_t`**。新版 MSVC 默认使用 64 位。请务必在项目预处理器定义中添加：
 ```c
 #define _USE_32BIT_TIME_T
 ```
-to your project preprocessor definitions.
 
-### Volume / Lot Specification
-In all functions and structures, volume in lots is **multiplied by 100**:
-- `100` = 1.00 lot
-- `1`   = 0.01 lot
+### 手数/交易量规格
+所有函数和结构体中，交易量（手数）均**乘以 100**：
+- `100` = 1.00 手
+- `1`   = 0.01 手
 
-### Resetting Structures Before Use
-Always zero-initialize structures before using them:
+### 使用前重置结构体
+使用前务必对结构体进行零初始化：
 ```c
 UserRecord uinf = {0};
 ```
 
-### Reserved Fields
-Many structures have reserved fields. **Do not use them** — MetaQuotes may remove or replace them at any time.
+### 保留字段
+许多结构体含有保留字段，**请勿使用**——MetaQuotes 可能随时删除或替换这些字段。
 
-### DEF File for Plugins / DataFeed DLLs
-When developing Server API plugins or DataFeed DLLs, include a `.def` file listing all exported functions:
+### 插件 / DataFeed DLL 的 DEF 文件
+开发服务器 API 插件或 DataFeed DLL 时，需包含列出所有导出函数的 `.def` 文件：
 ```
 LIBRARY AdvancedDealerHelper
 
@@ -85,422 +83,422 @@ EXPORTS
 
 ---
 
-## DLL Library
+## DLL 库
 
-| Item | Details |
+| 项目 | 说明 |
 |------|---------|
-| **32-bit DLL** | `mtmanapi.dll` — **recommended**, full functionality |
-| **64-bit DLL** | `mtmanapi64.dll` — "provided as is"; **missing**: `MailsRequest`, `MailSend`, `NewsSend`, `NewsGet`, `NewsTopicGet`, `NewsBodyGet` |
-| **C/C++ header** | `MT4ManagerAPI.h` — single header describing the entire API |
-| **Delphi header** | `ManagerAPI.pas` |
-| **Location on server** | `<MT4AdminInstallDir>\api\` |
-| **Distribution** | Bundled with MT4 Administrator terminal, updated via LiveUpdate. **Not available as a separate download.** |
-| **Example programs** | `ManagerAPIAdmin`, `ManagerAPISample`, `ManagerAPITrade`, `DelphiSample`, `DelphiPumping` |
+| **32 位 DLL** | `mtmanapi.dll` —— **推荐**，功能完整 |
+| **64 位 DLL** | `mtmanapi64.dll` —— "按现状提供"；**缺失**：`MailsRequest`、`MailSend`、`NewsSend`、`NewsGet`、`NewsTopicGet`、`NewsBodyGet` |
+| **C/C++ 头文件** | `MT4ManagerAPI.h` —— 描述全部 API 的单一头文件 |
+| **Delphi 头文件** | `ManagerAPI.pas` |
+| **服务器上的位置** | `<MT4AdminInstallDir>\api\` |
+| **分发方式** | 随 MT4 管理员终端打包，通过 LiveUpdate 更新。**不提供单独下载。** |
+| **示例程序** | `ManagerAPIAdmin`、`ManagerAPISample`、`ManagerAPITrade`、`DelphiSample`、`DelphiPumping` |
 
 ---
 
-## Architecture — CManagerInterface States
+## 架构 — CManagerInterface 状态
 
-`CManagerInterface` operates in exactly **one of three mutually exclusive states**:
+`CManagerInterface` 在任意时刻只能处于以下**三种互斥状态之一**：
 
-| State | Description |
+| 状态 | 说明 |
 |-------|-------------|
-| **Direct connection** | Default. Admin commands, backups, direct DB access, symbols, mail/news (32-bit only). |
-| **Pumping** | Server pushes real-time updates to client via callback. Cannot issue direct DB calls in this state. |
-| **Dealing** | Client trade request processing. Application pulls requests from server queue. |
+| **直连模式** | 默认状态。可执行管理命令、备份、直接数据库访问、品种操作、邮件/新闻（仅 32 位）。 |
+| **Pumping 模式** | 服务器通过回调向客户端实时推送更新。此状态下无法发出直接数据库请求。 |
+| **Dealing 模式** | 客户端交易请求处理。应用从服务器队列中拉取请求。 |
 
 ---
 
-## Application Lifecycle
+## 应用生命周期
 
 ```c
 #include "MT4ManagerAPI.h"
 
-// 1. Create interface (factory auto-loads 32/64-bit DLL)
+// 1. 创建接口（工厂自动加载 32/64 位 DLL）
 CManagerFactory factory;
 factory.WinsockStartup();
 CManagerInterface* manager = factory.Create(ManAPIVersion);
 
-// 2. Set working directory (logs, cache)
+// 2. 设置工作目录（日志、缓存）
 manager->WorkingDirectory("C:\\MyApp\\");
 
-// 3. Connect (default MT4 port = 443)
+// 3. 连接（MT4 默认端口 = 443）
 int res = manager->Connect("192.168.1.1:443");
 
-// 4. Authenticate
+// 4. 认证
 res = manager->Login(123, "password");
 
-// 5. Work ...
+// 5. 执行业务操作 ...
 
-// 6. Free returned data pointers
+// 6. 释放 API 返回的数据指针
 manager->MemFree(dataPtr);
 
-// 7. Release interface
+// 7. 释放接口
 manager->Release();
 ```
 
-**Important rules:**
-- Always call `MemFree(ptr)` on any pointer returned by an API function.
-- Use `ErrorDescription(code)` to get human-readable error text.
-- Call `Ping()` every ~30 seconds to maintain the connection.
-- Reconnect and re-login if `IsConnected()` returns false.
-- A connection in Pumping or Dealing mode cannot issue direct DB requests — use separate pooled connections.
+**重要规则：**
+- 对 API 函数返回的所有指针，务必调用 `MemFree(ptr)` 释放内存。
+- 使用 `ErrorDescription(code)` 获取人类可读的错误描述。
+- 每隔约 30 秒调用 `Ping()` 维持连接。
+- 当 `IsConnected()` 返回 false 时，重新连接并登录。
+- 处于 Pumping 或 Dealing 模式的连接无法发出直接数据库请求——需使用独立的连接池连接。
 
 ---
 
-## Exported Functions and Factory
+## 导出函数与工厂
 
-| Function / Class | Purpose |
+| 函数 / 类 | 用途 |
 |-----------------|---------|
-| `MtManVersion()` | Returns API library version and build number |
-| `MtManCreate(version)` | Creates and returns a `CManagerInterface*` instance |
-| `CManagerFactory` | C++ helper class in `MT4ManagerAPI.h` that auto-loads correct DLL and wraps exported functions |
+| `MtManVersion()` | 返回 API 库版本和编译号 |
+| `MtManCreate(version)` | 创建并返回 `CManagerInterface*` 实例 |
+| `CManagerFactory` | `MT4ManagerAPI.h` 中的 C++ 辅助类，自动加载正确的 DLL 并封装导出函数 |
 
 ---
 
-## Common Functions
+## 通用函数
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `QueryInterface` | Returns ptr to Manager API object interfaces |
-| `AddRef` | Increments reference counter on the interface |
-| `Release` | Deletes the Manager interface (call when done) |
-| `MemFree(ptr)` | Releases memory block returned by API calls |
-| `ErrorDescription(code)` | Returns text description for an error code |
-| `WorkingDirectory(path)` | Sets working directory for logs/cache |
-| `PumpingSwitch(callback/hwnd)` | Switches to basic pumping mode |
-| `PumpingSwitchEx(callback, param)` | Switches to extended pumping mode |
-| `BytesSent()` | Total bytes sent over network this session |
-| `BytesReceived()` | Total bytes received this session |
-| `LogsOut(msg)` | Log a message via Manager API logging |
-| `LogsMode(mode)` | Select log operation mode |
-| `LicenseCheck(feature)` | Check application license for a feature |
+| `QueryInterface` | 返回 Manager API 对象接口指针 |
+| `AddRef` | 递增接口引用计数 |
+| `Release` | 删除 Manager 接口（完成后调用） |
+| `MemFree(ptr)` | 释放 API 调用返回的内存块 |
+| `ErrorDescription(code)` | 返回错误码的文字描述 |
+| `WorkingDirectory(path)` | 设置日志/缓存的工作目录 |
+| `PumpingSwitch(callback/hwnd)` | 切换到基本 Pumping 模式 |
+| `PumpingSwitchEx(callback, param)` | 切换到扩展 Pumping 模式 |
+| `BytesSent()` | 本会话网络发送总字节数 |
+| `BytesReceived()` | 本会话网络接收总字节数 |
+| `LogsOut(msg)` | 通过 Manager API 日志记录消息 |
+| `LogsMode(mode)` | 选择日志操作模式 |
+| `LicenseCheck(feature)` | 检查应用许可证是否包含某功能 |
 
 ---
 
-## Connecting to the Server
+## 连接服务器
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `Connect(server)` | Connect to trading server (`"host:port"`, default port 443) |
-| `Disconnect()` | Disconnect from server |
-| `IsConnected()` | Returns connection state (bool) |
-| `Login(login, password)` | Authenticate with manager account |
-| `LoginSecured(...)` | RSA key authentication — **obsolete** |
-| `KeysSend(...)` | Send RSA public key — **obsolete** |
-| `Ping()` | Keepalive / test connection |
-| `PasswordChange(password, isInvestor)` | Change manager password |
-| `ManagerRights()` | Returns `ConManager` struct with permissions |
+| `Connect(server)` | 连接到交易服务器（`"host:port"`，默认端口 443） |
+| `Disconnect()` | 断开与服务器的连接 |
+| `IsConnected()` | 返回连接状态（bool） |
+| `Login(login, password)` | 使用管理员账户进行认证 |
+| `LoginSecured(...)` | RSA 密钥认证 —— **已废弃** |
+| `KeysSend(...)` | 发送 RSA 公钥 —— **已废弃** |
+| `Ping()` | 保活 / 测试连接 |
+| `PasswordChange(password, isInvestor)` | 修改管理员密码 |
+| `ManagerRights()` | 返回包含权限信息的 `ConManager` 结构体 |
 
 ---
 
-## Configuration Databases
+## 配置数据库
 
-Provides read/write access to all trading server settings. Most functions require `ConManager::admin` permission.
+提供对所有交易服务器设置的读写访问。大多数函数需要 `ConManager::admin` 权限。
 
-### Firewall Configuration
+### 防火墙配置
 
-A firewall blocks connections from unwanted IP ranges. **The last matching rule wins**, except for always-allowed addresses. Rule position determines priority.
+防火墙屏蔽来自不需要 IP 范围的连接。**最后匹配的规则生效**（始终允许的地址除外），规则位置决定优先级。
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestAccess(count*)` | Gets all firewall rules (`ConAccess[]`) |
-| `CfgUpdateAccess(config)` | Adds or updates a firewall rule |
-| `CfgDeleteAccess(index)` | Deletes a firewall rule by index |
-| `CfgShiftAccess(from, to)` | Changes position of a firewall rule |
+| `CfgRequestAccess(count*)` | 获取所有防火墙规则（`ConAccess[]`） |
+| `CfgUpdateAccess(config)` | 添加或更新防火墙规则 |
+| `CfgDeleteAccess(index)` | 按索引删除防火墙规则 |
+| `CfgShiftAccess(from, to)` | 改变防火墙规则的位置 |
 
-### Common Configuration
+### 通用配置
 
-System-wide settings (license info, component update mode).
+系统级设置（许可证信息、组件更新模式）。
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestCommon(config*)` | Gets the common platform configuration (`ConCommon`) |
-| `CfgUpdateCommon(config)` | Sets the common platform configuration |
-| `ManagerCommon(config*)` | Gets common configuration (alternative method) |
+| `CfgRequestCommon(config*)` | 获取平台通用配置（`ConCommon`） |
+| `CfgUpdateCommon(config)` | 设置平台通用配置 |
+| `ManagerCommon(config*)` | 获取通用配置（备用方法） |
 
-### Time Configuration
+### 时间配置
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestTime(config*)` | Gets platform time configuration (`ConTime`) |
-| `CfgUpdateTime(config)` | Sets platform time configuration |
+| `CfgRequestTime(config*)` | 获取平台时间配置（`ConTime`） |
+| `CfgUpdateTime(config)` | 设置平台时间配置 |
 
-### Backup Configuration
+### 备份配置
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestBackup(config*)` | Gets backup configuration (`ConBackup`) |
-| `CfgUpdateBackup(config)` | Sets backup configuration |
+| `CfgRequestBackup(config*)` | 获取备份配置（`ConBackup`） |
+| `CfgUpdateBackup(config)` | 设置备份配置 |
 
-### Data Feed Configuration
+### 数据源配置
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestFeeder(count*)` | Gets all data feed configurations (`ConFeeder[]`) |
-| `CfgUpdateFeeder(config)` | Adds or updates a data feed configuration |
-| `CfgDeleteFeeder(index)` | Deletes a data feed configuration by index |
-| `CfgShiftFeeder(from, to)` | Changes position of a data feed configuration |
+| `CfgRequestFeeder(count*)` | 获取所有数据源配置（`ConFeeder[]`） |
+| `CfgUpdateFeeder(config)` | 添加或更新数据源配置 |
+| `CfgDeleteFeeder(index)` | 按索引删除数据源配置 |
+| `CfgShiftFeeder(from, to)` | 改变数据源配置的位置 |
 
-### Group Configuration
+### 分组配置
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestGroup(count*)` | Gets all group configurations (`ConGroup[]`) |
-| `CfgUpdateGroup(config)` | Adds or updates a group configuration |
-| `CfgDeleteGroup(index)` | Deletes a group configuration by index |
-| `CfgShiftGroup(from, to)` | Moves group configuration position |
-| `GroupsRequest(count*)` | Gets group configs directly from server |
-| `GroupsGet(count*)` | Gets group configs in pumping mode |
-| `GroupRecordGet(name)` | Gets single group config by name in pumping |
+| `CfgRequestGroup(count*)` | 获取所有分组配置（`ConGroup[]`） |
+| `CfgUpdateGroup(config)` | 添加或更新分组配置 |
+| `CfgDeleteGroup(index)` | 按索引删除分组配置 |
+| `CfgShiftGroup(from, to)` | 移动分组配置的位置 |
+| `GroupsRequest(count*)` | 直接从服务器获取分组配置 |
+| `GroupsGet(count*)` | 在 Pumping 模式下获取分组配置 |
+| `GroupRecordGet(name)` | 在 Pumping 模式下按名称获取单个分组配置 |
 
-### Holiday Configuration
+### 节假日配置
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestHoliday(count*)` | Gets all holiday configurations (`ConHoliday[]`) |
-| `CfgUpdateHoliday(config)` | Adds or updates a holiday |
-| `CfgDeleteHoliday(index)` | Deletes a holiday by index |
-| `CfgShiftHoliday(from, to)` | Changes position of a holiday |
+| `CfgRequestHoliday(count*)` | 获取所有节假日配置（`ConHoliday[]`） |
+| `CfgUpdateHoliday(config)` | 添加或更新节假日 |
+| `CfgDeleteHoliday(index)` | 按索引删除节假日 |
+| `CfgShiftHoliday(from, to)` | 改变节假日的位置 |
 
-### Live Update Configuration
+### LiveUpdate 配置
 
-> `CfgUpdateLiveUpdate`, `CfgDeleteLiveUpdate`, `CfgShiftLiveUpdate` are **obsolete and not used**.
+> `CfgUpdateLiveUpdate`、`CfgDeleteLiveUpdate`、`CfgShiftLiveUpdate` 均**已废弃，不再使用**。
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestLiveUpdate(count*)` | Gets Live Update configurations (`ConLiveUpdate[]`) |
+| `CfgRequestLiveUpdate(count*)` | 获取 LiveUpdate 配置（`ConLiveUpdate[]`） |
 
-### Manager Configuration
+### 管理员配置
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestManager(count*)` | Gets all manager configurations (`ConManager[]`) |
-| `CfgUpdateManager(config)` | Adds or updates a manager account |
-| `CfgDeleteManager(index)` | Deletes a manager account by index |
-| `CfgShiftManager(from, to)` | Changes position of a manager in the list |
+| `CfgRequestManager(count*)` | 获取所有管理员配置（`ConManager[]`） |
+| `CfgUpdateManager(config)` | 添加或更新管理员账户 |
+| `CfgDeleteManager(index)` | 按索引删除管理员账户 |
+| `CfgShiftManager(from, to)` | 改变管理员在列表中的位置 |
 
-### Symbol Configuration
+### 品种配置
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestSymbol(count*)` | Gets all symbol configurations (`ConSymbol[]`) |
-| `CfgUpdateSymbol(config)` | Adds or updates a symbol |
-| `CfgDeleteSymbol(index)` | Deletes a symbol by index |
-| `CfgShiftSymbol(from, to)` | Changes position of a symbol |
-| `CfgRequestSymbolGroup(count*)` | Gets all symbol group descriptions (`ConSymbolGroup[]`) |
-| `CfgUpdateSymbolGroup(index, config)` | Creates or modifies a symbol group at position |
-| `SymbolsGroupsGet(count*)` | Gets symbol groups in pumping mode |
+| `CfgRequestSymbol(count*)` | 获取所有品种配置（`ConSymbol[]`） |
+| `CfgUpdateSymbol(config)` | 添加或更新品种 |
+| `CfgDeleteSymbol(index)` | 按索引删除品种 |
+| `CfgShiftSymbol(from, to)` | 改变品种的位置 |
+| `CfgRequestSymbolGroup(count*)` | 获取所有品种分组描述（`ConSymbolGroup[]`） |
+| `CfgUpdateSymbolGroup(index, config)` | 在指定位置创建或修改品种分组 |
+| `SymbolsGroupsGet(count*)` | 在 Pumping 模式下获取品种分组 |
 
-### Gateway Configuration (STP)
+### 网关配置（STP）
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestGatewayAccount(count*)` | Gets STP gateway accounts (`ConGatewayAccount[]`) |
-| `CfgUpdateGatewayAccount(config)` | Adds or updates a gateway account |
-| `CfgDeleteGatewayAccount(index)` | Deletes a gateway account by index |
-| `CfgShiftGatewayAccount(from, to)` | Changes position of gateway account |
-| `CfgRequestGatewayMarkup(count*)` | Gets price correction rules (`ConGatewayMarkup[]`) |
-| `CfgUpdateGatewayMarkup(config)` | Adds or updates a price correction rule |
-| `CfgDeleteGatewayMarkup(index)` | Deletes a price correction rule |
-| `CfgShiftGatewayMarkup(from, to)` | Changes position of price correction rule |
-| `CfgRequestGatewayRule(count*)` | Gets gateway routing rules (`ConGatewayRule[]`) |
-| `CfgUpdateGatewayRule(config)` | Adds or updates a routing rule |
-| `CfgDeleteGatewayRule(index)` | Deletes a routing rule by index |
-| `CfgShiftGatewayRule(from, to)` | Changes position of routing rule |
+| `CfgRequestGatewayAccount(count*)` | 获取 STP 网关账户（`ConGatewayAccount[]`） |
+| `CfgUpdateGatewayAccount(config)` | 添加或更新网关账户 |
+| `CfgDeleteGatewayAccount(index)` | 按索引删除网关账户 |
+| `CfgShiftGatewayAccount(from, to)` | 改变网关账户的位置 |
+| `CfgRequestGatewayMarkup(count*)` | 获取价格校正规则（`ConGatewayMarkup[]`） |
+| `CfgUpdateGatewayMarkup(config)` | 添加或更新价格校正规则 |
+| `CfgDeleteGatewayMarkup(index)` | 删除价格校正规则 |
+| `CfgShiftGatewayMarkup(from, to)` | 改变价格校正规则的位置 |
+| `CfgRequestGatewayRule(count*)` | 获取网关路由规则（`ConGatewayRule[]`） |
+| `CfgUpdateGatewayRule(config)` | 添加或更新路由规则 |
+| `CfgDeleteGatewayRule(index)` | 按索引删除路由规则 |
+| `CfgShiftGatewayRule(from, to)` | 改变路由规则的位置 |
 
-### Data Center Configuration
+### 数据中心配置
 
-Data Centers are MT4 access points with chart caching, used to reduce main server load and protect against DDoS.
+数据中心是带图表缓存的 MT4 接入点，用于减轻主服务器负担并防御 DDoS。
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestDataServer(count*)` | Gets all data center configurations (`ConDataServer[]`) |
-| `CfgUpdateDataServer(config)` | Adds or updates a data center |
-| `CfgDeleteDataServer(index)` | Deletes a data center by index |
-| `CfgShiftDataServer(from, to)` | Changes position of a data center |
+| `CfgRequestDataServer(count*)` | 获取所有数据中心配置（`ConDataServer[]`） |
+| `CfgUpdateDataServer(config)` | 添加或更新数据中心 |
+| `CfgDeleteDataServer(index)` | 按索引删除数据中心 |
+| `CfgShiftDataServer(from, to)` | 改变数据中心的位置 |
 
-### Synchronization Configuration
+### 同步配置
 
-Synchronization solves missing price data by syncing with other servers.
+同步通过与其他服务器对齐来解决历史价格数据缺失问题。
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestSync(count*)` | Gets synchronization configurations (`ConSync[]`) |
-| `CfgUpdateSync(config)` | Adds or updates a sync configuration |
-| `CfgDeleteSync(index)` | Deletes a sync configuration by index |
-| `CfgShiftSync(from, to)` | Changes position of sync configuration |
+| `CfgRequestSync(count*)` | 获取同步配置（`ConSync[]`） |
+| `CfgUpdateSync(config)` | 添加或更新同步配置 |
+| `CfgDeleteSync(index)` | 按索引删除同步配置 |
+| `CfgShiftSync(from, to)` | 改变同步配置的位置 |
 
-### Plugin Configuration
+### 插件配置
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `CfgRequestPlugin(count*)` | Gets plugin configurations including their parameters |
-| `CfgUpdatePlugin(config)` | Updates plugin configuration and parameters |
-| `CfgShiftPlugin(from, to)` | Changes position of a plugin in the list |
-| `PluginUpdate(plugin)` | Updates plugin parameters in pumping mode |
-| `PluginsGet(count*)` | Gets plugin configurations in pumping |
-| `PluginParamGet(index)` | Gets plugin parameters by index |
+| `CfgRequestPlugin(count*)` | 获取插件配置及其参数 |
+| `CfgUpdatePlugin(config)` | 更新插件配置和参数 |
+| `CfgShiftPlugin(from, to)` | 改变插件在列表中的位置 |
+| `PluginUpdate(plugin)` | 在 Pumping 模式下更新插件参数 |
+| `PluginsGet(count*)` | 在 Pumping 模式下获取插件配置 |
+| `PluginParamGet(index)` | 按索引获取插件参数 |
 
 ---
 
-## Server Management
+## 服务器管理
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `SrvRestart()` | Restart the trading server |
-| `SrvChartsSync()` | Start history synchronization on the server |
-| `SrvLiveUpdateStart()` | Start LiveUpdate of the trading platform |
-| `PerformanceRequest(from, to, count*)` | Get server performance monitoring data (`PerformanceInfo[]`) |
-| `JournalRequest(request)` | Request server log entries |
-| `ServerTime()` | Get current trading time on the server |
+| `SrvRestart()` | 重启交易服务器 |
+| `SrvChartsSync()` | 在服务器上启动历史同步 |
+| `SrvLiveUpdateStart()` | 启动交易平台的 LiveUpdate |
+| `PerformanceRequest(from, to, count*)` | 获取服务器性能监控数据（`PerformanceInfo[]`） |
+| `JournalRequest(request)` | 请求服务器日志条目 |
+| `ServerTime()` | 获取服务器当前交易时间 |
 
 ---
 
-## Price Data
+## 价格数据
 
-History price data is available as one-minute bars and ticks.
+历史价格数据以一分钟 K 线和 Tick 两种形式提供。
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `ChartRequest(info, count*)` | Get price bars of specified timeframe and symbol (`RateInfo[]`) |
-| `ChartAdd(symbol, period, rates[], count)` | Add history bars for a symbol |
-| `ChartUpdate(symbol, period, rates[], count)` | Edit existing history bars |
-| `ChartDelete(symbol, period, from, to)` | Delete history bars in time range |
-| `TicksRequest(request, count*)` | Get tick data for a symbol in a time period (`TickAPI[]`) |
-| `TickInfoLast(symbol, count*)` | Get last ticks of a symbol (`TickInfo[]`) |
-| `HistoryCorrect(symbol)` | Rebuild higher timeframe bars from M1 data |
+| `ChartRequest(info, count*)` | 获取指定品种和时间周期的价格 K 线（`RateInfo[]`） |
+| `ChartAdd(symbol, period, rates[], count)` | 为品种添加历史 K 线 |
+| `ChartUpdate(symbol, period, rates[], count)` | 编辑现有历史 K 线 |
+| `ChartDelete(symbol, period, from, to)` | 删除指定时间范围内的历史 K 线 |
+| `TicksRequest(request, count*)` | 获取品种在指定时间段内的 Tick 数据（`TickAPI[]`） |
+| `TickInfoLast(symbol, count*)` | 获取品种最新 Tick（`TickInfo[]`） |
+| `HistoryCorrect(symbol)` | 从 M1 数据重建高周期 K 线 |
 
 ---
 
-## Data Feeds
+## 数据源
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `SrvFeeders(count*)` | Get information about data feeds (`ServerFeed[]`) |
-| `SrvFeederLog(name)` | Get data feed log by name |
-| `SrvFeedsRestart()` | Restart all data feeds on the server |
+| `SrvFeeders(count*)` | 获取数据源信息（`ServerFeed[]`） |
+| `SrvFeederLog(name)` | 按名称获取数据源日志 |
+| `SrvFeedsRestart()` | 重启服务器上的所有数据源 |
 
 ---
 
-## Backup
+## 备份
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `BackupInfoUsers(date, count*)` | Get info about user backup databases on server (`BackupInfo[]`) |
-| `BackupInfoOrders(date, count*)` | Get info about order backup databases (`BackupInfo[]`) |
-| `BackupRequestUsers(date, logins[], count)` | Request user records from a backup (`UserRecord[]`) |
-| `BackupRequestOrders(date, tickets[], count)` | Request orders from a backup (`TradeRecord[]`) |
-| `BackupRestoreUsers(users[], count)` | Restore user records, returns `TradeRestoreResult[]` |
-| `BackupRestoreOrders(trades[], count)` | Restore orders, returns `TradeRestoreResult[]` |
+| `BackupInfoUsers(date, count*)` | 获取服务器上用户备份数据库的信息（`BackupInfo[]`） |
+| `BackupInfoOrders(date, count*)` | 获取订单备份数据库的信息（`BackupInfo[]`） |
+| `BackupRequestUsers(date, logins[], count)` | 从备份中请求用户记录（`UserRecord[]`） |
+| `BackupRequestOrders(date, tickets[], count)` | 从备份中请求订单（`TradeRecord[]`） |
+| `BackupRestoreUsers(users[], count)` | 恢复用户记录，返回 `TradeRestoreResult[]` |
+| `BackupRestoreOrders(trades[], count)` | 恢复订单，返回 `TradeRestoreResult[]` |
 
-> After `BackupRestoreUsers/Orders`, call `AdmBalanceFix(login)` to correct restored account balances.
+> 调用 `BackupRestoreUsers/Orders` 后，需调用 `AdmBalanceFix(login)` 修正已恢复账户的余额。
 
 ---
 
-## Trading
+## 交易
 
-### Orders
+### 订单
 
-#### Direct (non-pumping) access
+#### 直连模式（非 Pumping）访问
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `AdmTradesRequest(groups)` | Request all orders for comma-separated groups |
-| `AdmTradesDelete(tickets[], count)` | Delete orders by ticket array |
-| `AdmTradeRecordModify(trade)` | Directly modify a trade record on the server |
-| `TradeTransaction(trans, prices, count)` | Conduct a trade or balance operation |
-| `TradesRequest(login)` | Get all open orders for a client login |
-| `TradeRecordsRequest(tickets[], count)` | Get specific orders (open or closed) by tickets |
-| `TradesUserHistory(login, from, to, count*)` | Get trade history for a login in a period |
+| `AdmTradesRequest(groups)` | 按逗号分隔的分组名请求所有订单 |
+| `AdmTradesDelete(tickets[], count)` | 按 ticket 数组删除订单 |
+| `AdmTradeRecordModify(trade)` | 直接在服务器上修改交易记录 |
+| `TradeTransaction(trans, prices, count)` | 执行交易或余额操作 |
+| `TradesRequest(login)` | 获取客户端登录号的所有开放订单 |
+| `TradeRecordsRequest(tickets[], count)` | 按 ticket 获取指定订单（开放或已关闭） |
+| `TradesUserHistory(login, from, to, count*)` | 获取客户端在指定时间段内的交易历史 |
 
-#### Pumping mode access
+#### Pumping 模式访问
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `TradesGet(count*)` | All open orders |
-| `TradeRecordGet(ticket)` | Single order by ticket |
-| `TradesGetBySymbol(symbol, count*)` | All open orders for a symbol |
-| `TradesGetByLogin(login, group, count*)` | All open orders for a client |
-| `TradesGetByMarket(count*)` | All open orders sorted by distance from market price |
-| `TradeClearRollback(ticket)` | Remove rollback activation flags from triggered order |
-| `TradesSnapshot(count*)` | Get list of all order tickets available to the manager |
+| `TradesGet(count*)` | 所有开放订单 |
+| `TradeRecordGet(ticket)` | 按 ticket 获取单个订单 |
+| `TradesGetBySymbol(symbol, count*)` | 指定品种的所有开放订单 |
+| `TradesGetByLogin(login, group, count*)` | 指定客户端的所有开放订单 |
+| `TradesGetByMarket(count*)` | 按距市价距离排序的所有开放订单 |
+| `TradeClearRollback(ticket)` | 清除已触发订单的回滚激活标志 |
+| `TradesSnapshot(count*)` | 获取该管理员可访问的所有订单 ticket 列表 |
 
-#### `TradeTransaction` examples
+#### `TradeTransaction` 示例
 
 ```c
-// Open a BUY position:
+// 开仓 BUY：
 TradeTransInfo trans = {0};
 trans.type    = TT_BR_ORDER_OPEN;
 trans.cmd     = OP_BUY;
 trans.orderby = clientLogin;
 COPY_STR(trans.symbol, "EURUSD");
-trans.volume  = 100;       // 1.00 lot
+trans.volume  = 100;       // 1.00 手
 trans.price   = currentAsk;
 manager->TradeTransaction(&trans, NULL, 0);
 
-// Balance credit / deposit:
+// 余额充值 / 存款：
 memset(&trans, 0, sizeof(trans));
 trans.type    = TT_BR_BALANCE;
 trans.cmd     = OP_BALANCE;
 trans.orderby = clientLogin;
-trans.price   = 100.00;    // amount in account currency
+trans.price   = 100.00;    // 以账户货币计的金额
 COPY_STR(trans.comment, "Deposit");
 manager->TradeTransaction(&trans, NULL, 0);
 ```
 
-### Trade Requests
+### 交易请求
 
-Pending requests in the dealer queue:
+交易商队列中的挂起请求：
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `RequestsGet(count*)` | Get all pending requests from the queue (`RequestInfo[]`) |
-| `RequestInfoGet(index)` | Get a specific request by queue index |
+| `RequestsGet(count*)` | 获取队列中所有挂起请求（`RequestInfo[]`） |
+| `RequestInfoGet(index)` | 按队列索引获取指定请求 |
 
-### Margin State
+### 保证金状态
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `MarginsGet(count*)` | Get margin requirements for all clients with open positions (`MarginLevel[]`) |
-| `MarginLevelGet(login, level*)` | Get margin state for a client by login in pumping |
-| `MarginLevelRequest(login, level*)` | Get margin state directly from server (bypasses pumping cache) |
+| `MarginsGet(count*)` | 获取所有持仓客户端的保证金需求（`MarginLevel[]`） |
+| `MarginLevelGet(login, level*)` | 在 Pumping 模式下按登录号获取客户端保证金状态 |
+| `MarginLevelRequest(login, level*)` | 直接从服务器获取保证金状态（绕过 Pumping 缓存） |
 
-> **Important:** `MarginLevelGet` returns `RET_ERROR` for accounts with **no open positions** — this is normal. Ignore `RET_ERROR` when iterating all accounts.
+> **重要：** `MarginLevelGet` 对**无持仓**账户返回 `RET_ERROR`——这是正常现象，遍历所有账户时忽略此错误即可。
 
-### System Tools
+### 系统工具
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `TradeCheckStops(trade)` | Check stop levels for a trade |
-| `TradeCalcProfit(trade)` | Calculate profit for a trade (fills `trade.profit`) |
-| `TradesSnapshot(count*)` | Get list of all order tickets available to the manager |
-| `TradesSyncStart` | Internal use only — do not call |
-| `TradesSyncRead` | Internal use only — do not call |
+| `TradeCheckStops(trade)` | 检查交易的止损/止盈水平 |
+| `TradeCalcProfit(trade)` | 计算交易盈亏（填充 `trade.profit`） |
+| `TradesSnapshot(count*)` | 获取该管理员可访问的所有订单 ticket 列表 |
+| `TradesSyncStart` | 仅供内部使用，请勿调用 |
+| `TradesSyncRead` | 仅供内部使用，请勿调用 |
 
 ---
 
-## Dealings (Dealer Mode)
+## 交易处理（Dealer 模式）
 
-Dealing mode lets the application act as an automated dealer for client trade requests.
+Dealing 模式允许应用作为自动交易商处理客户端交易请求。
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `DealerSwitch(callback)` | Switch to dealing mode; callback receives `DEAL_*` codes |
-| `DealerRequestGet(request*)` | Pull next `RequestInfo` from server queue |
-| `DealerSend(prices, requote)` | Confirm or requote a request |
-| `DealerReject(ticket)` | Reject a request |
-| `DealerReset(ticket)` | Return request to queue for another dealer |
+| `DealerSwitch(callback)` | 切换到 Dealing 模式，回调接收 `DEAL_*` 代码 |
+| `DealerRequestGet(request*)` | 从服务器队列中拉取下一个 `RequestInfo` |
+| `DealerSend(prices, requote)` | 确认或重新报价请求 |
+| `DealerReject(ticket)` | 拒绝请求 |
+| `DealerReset(ticket)` | 将请求退回队列给其他交易商处理 |
 
-### Dealing callback codes
+### Dealing 回调代码
 
-| Code | Meaning |
+| 代码 | 含义 |
 |------|---------|
-| `DEAL_START_DEALING` | Successfully switched to dealing mode |
-| `DEAL_REQUEST_NEW` | New client request arrived |
-| `DEAL_STOP_DEALING` | Dealing mode stopped |
+| `DEAL_START_DEALING` | 已成功切换到 Dealing 模式 |
+| `DEAL_REQUEST_NEW` | 收到新的客户端请求 |
+| `DEAL_STOP_DEALING` | Dealing 模式已停止 |
 
-### Dealing flow example
+### Dealing 流程示例
 
 ```c
 void __stdcall DealerCallback(int code, void* param) {
@@ -510,17 +508,17 @@ void __stdcall DealerCallback(int code, void* param) {
     RequestInfo req = {0};
     if (mgr->DealerRequestGet(&req) != RET_OK) return;
 
-    // Option 1: Accept at current market price
+    // 方案 1：按当前市价接受
     mgr->DealerSend(prices, FALSE);
 
-    // Option 2: Requote — set req.prices first
+    // 方案 2：重新报价——先设置 req.prices
     // prices[0] = req.prices[0] = newBid; prices[1] = newAsk;
     // mgr->DealerSend(prices, TRUE);
 
-    // Option 3: Reject
+    // 方案 3：拒绝
     // mgr->DealerReject(req.id);
 
-    // Option 4: Return to queue
+    // 方案 4：退回队列
     // mgr->DealerReset(req.id);
 }
 manager->DealerSwitch(DealerCallback, manager);
@@ -528,165 +526,165 @@ manager->DealerSwitch(DealerCallback, manager);
 
 ---
 
-## Users
+## 用户
 
-### Admin functions
+### 管理员函数
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `AdmUsersRequest(groups)` | Get client records by comma-separated group names |
-| `AdmBalanceCheck(login)` | Check client balance against trading history (`BalanceDiff[]`) |
-| `AdmBalanceFix(login)` | Correct client balance discrepancy found by `AdmBalanceCheck` |
+| `AdmUsersRequest(groups)` | 按逗号分隔的分组名获取客户端记录 |
+| `AdmBalanceCheck(login)` | 检查客户端余额与交易历史是否一致（`BalanceDiff[]`） |
+| `AdmBalanceFix(login)` | 修正 `AdmBalanceCheck` 发现的余额差异 |
 
-### Direct access
+### 直连访问
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `UsersRequest(count*)` | Get all client records (`UserRecord[]`) |
-| `UserRecordsRequest(logins[], count)` | Get specific client records by login list |
-| `UserRecordNew(user)` | Create a new client account |
-| `UserRecordUpdate(user)` | Update an existing client account |
-| `UsersGroupOp(logins[], count, group, leverage)` | Batch change group and/or leverage |
-| `UserPasswordCheck(login, password)` | Verify master password of an account |
-| `UserPasswordSet(login, password, changeInvestor)` | Change a client password |
-| `UsersSnapshot(logins*, count*)` | Get list of all logins accessible to this manager |
+| `UsersRequest(count*)` | 获取所有客户端记录（`UserRecord[]`） |
+| `UserRecordsRequest(logins[], count)` | 按登录号列表获取指定客户端记录 |
+| `UserRecordNew(user)` | 创建新客户端账户 |
+| `UserRecordUpdate(user)` | 更新现有客户端账户 |
+| `UsersGroupOp(logins[], count, group, leverage)` | 批量修改分组和/或杠杆 |
+| `UserPasswordCheck(login, password)` | 验证账户主密码 |
+| `UserPasswordSet(login, password, changeInvestor)` | 修改客户端密码 |
+| `UsersSnapshot(logins*, count*)` | 获取该管理员可访问的所有登录号列表 |
 
-### Pumping mode access
+### Pumping 模式访问
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `UsersGet(count*)` | All client records |
-| `UserRecordGet(login)` | Single client record by login |
-| `UsersSyncStart` | Internal use only — do not call |
-| `UsersSyncRead` | Internal use only — do not call |
+| `UsersGet(count*)` | 所有客户端记录 |
+| `UserRecordGet(login)` | 按登录号获取单个客户端记录 |
+| `UsersSyncStart` | 仅供内部使用，请勿调用 |
+| `UsersSyncRead` | 仅供内部使用，请勿调用 |
 
 ---
 
-## Online Connections
+## 在线连接
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `OnlineRequest(count*)` | Get list of currently online clients (`OnlineRecord[]`) |
-| `OnlineGet(count*)` | Get list of online clients in pumping |
-| `OnlineRecordGet(login)` | Get `OnlineRecord` for a specific login in pumping |
+| `OnlineRequest(count*)` | 获取当前在线客户端列表（`OnlineRecord[]`） |
+| `OnlineGet(count*)` | 在 Pumping 模式下获取在线客户端列表 |
+| `OnlineRecordGet(login)` | 在 Pumping 模式下获取指定登录号的 `OnlineRecord` |
 
 ---
 
-## Symbols
+## 品种
 
-Controls the "Market Watch" symbol list. The application **only receives price ticks for symbols added to Market Watch**.
+控制"市场观察"品种列表。应用**只接收已添加到市场观察的品种的 Tick 数据**。
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `SymbolsRefresh()` | Download full symbol list from trading server |
-| `SymbolsGetAll(count*)` | Get full configuration of all symbols (`ConSymbol[]`) |
-| `SymbolGet(name)` | Get `ConSymbol` for a symbol by name |
-| `SymbolInfoGet(name)` | Get brief `SymbolInfo` for a Market Watch symbol |
-| `SymbolInfoUpdated(count*)` | Get `SymbolInfo` for all Market Watch symbols |
-| `SymbolAdd(name)` | Add symbol to Market Watch (starts receiving ticks) |
-| `SymbolHide(name)` | Remove symbol from Market Watch (stops ticks) |
-| `SymbolSendTick(tick)` | Inject a quote into a symbol price stream |
-| `SymbolChange(symbol, mask)` | Edit symbol settings: spread, execution mode, stop levels, background color (requires 'market watch' permission) |
-| `SymbolsGroupsGet(count*)` | Get symbol group descriptions in pumping |
+| `SymbolsRefresh()` | 从交易服务器下载完整品种列表 |
+| `SymbolsGetAll(count*)` | 获取所有品种的完整配置（`ConSymbol[]`） |
+| `SymbolGet(name)` | 按名称获取品种的 `ConSymbol` |
+| `SymbolInfoGet(name)` | 获取市场观察品种的简要 `SymbolInfo` |
+| `SymbolInfoUpdated(count*)` | 获取所有市场观察品种的 `SymbolInfo` |
+| `SymbolAdd(name)` | 将品种添加到市场观察（开始接收 Tick） |
+| `SymbolHide(name)` | 从市场观察移除品种（停止 Tick） |
+| `SymbolSendTick(tick)` | 向品种价格流注入报价 |
+| `SymbolChange(symbol, mask)` | 编辑品种设置：点差、执行模式、止损水平、背景颜色（需要"市场观察"权限） |
+| `SymbolsGroupsGet(count*)` | 在 Pumping 模式下获取品种分组描述 |
 
 ---
 
-## Mail, News and Notifications
+## 邮件、新闻与通知
 
-> **64-bit DLL limitation:** `MailsRequest`, `MailSend`, `NewsSend`, `NewsGet`, `NewsTopicGet`, `NewsBodyGet` are **missing** in `mtmanapi64.dll`. Use 32-bit DLL for full mail/news support.
+> **64 位 DLL 限制：** `MailsRequest`、`MailSend`、`NewsSend`、`NewsGet`、`NewsTopicGet`、`NewsBodyGet` 在 `mtmanapi64.dll` 中**缺失**。如需完整邮件/新闻支持，请使用 32 位 DLL。
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `MailSend(mail)` | Send email via internal mail system |
-| `MailsRequest(login, count*)` | Get emails from internal mail system (`MailBoxHeader[]`) |
-| `MailLast(header*)` | Get info about the last received email |
-| `NewsSend(topic)` | Publish a newsletter to the news stream |
-| `NewsGet(count*)` | Get keys of all news items |
-| `NewsTotal()` | Get total count of news received by manager interface |
-| `NewsTopicGet(index)` | Get `NewsTopic` header by index |
-| `NewsBodyRequest(key)` | Request news body from server by key |
-| `NewsBodyGet(key)` | Get news body by key in pumping mode |
-| `NotificationsSend(ids[], logins[], msg)` | Send push notifications via MetaQuotes ID |
+| `MailSend(mail)` | 通过内部邮件系统发送邮件 |
+| `MailsRequest(login, count*)` | 从内部邮件系统获取邮件（`MailBoxHeader[]`） |
+| `MailLast(header*)` | 获取最后一封收到的邮件信息 |
+| `NewsSend(topic)` | 向新闻流发布新闻简报 |
+| `NewsGet(count*)` | 获取所有新闻条目的键 |
+| `NewsTotal()` | 获取管理员接口接收到的新闻总数 |
+| `NewsTopicGet(index)` | 按索引获取 `NewsTopic` 头部信息 |
+| `NewsBodyRequest(key)` | 按键从服务器请求新闻正文 |
+| `NewsBodyGet(key)` | 在 Pumping 模式下按键获取新闻正文 |
+| `NotificationsSend(ids[], logins[], msg)` | 通过 MetaQuotes ID 发送推送通知 |
 
 ---
 
-## Reports
+## 报表
 
-Daily reports store end-of-day and end-of-month account state snapshots.
+日报存储每日收市和每月末账户状态快照。
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `ReportsRequest(req, count*)` | Get closed positions for custom report generation (`TradeRecord[]`) |
-| `DailyReportsRequest(req, count*)` | Get daily reports for a period and client list (`DailyReport[]`) |
-| `DailySyncStart` | Internal use only — do not call |
-| `DailySyncRead` | Internal use only — do not call |
+| `ReportsRequest(req, count*)` | 获取已平仓持仓用于自定义报表生成（`TradeRecord[]`） |
+| `DailyReportsRequest(req, count*)` | 获取指定时间段和客户端列表的日报（`DailyReport[]`） |
+| `DailySyncStart` | 仅供内部使用，请勿调用 |
+| `DailySyncRead` | 仅供内部使用，请勿调用 |
 
-**Set daily time boundaries correctly (UTC):**
+**正确设置日报时间边界（UTC）：**
 ```c
 ReportGroupRequest req = {0};
 COPY_STR(req.group, "demo");
-req.from = (time(NULL) / 86400) * 86400;   // today 00:00:00 UTC
-req.to   = req.from + 86400;               // today 24:00:00 UTC
+req.from = (time(NULL) / 86400) * 86400;   // 今日 00:00:00 UTC
+req.to   = req.from + 86400;               // 今日 24:00:00 UTC
 int count = 0;
 DailyReport* reps = manager->DailyReportsRequest(&req, &count);
-// use reports...
+// 使用报表...
 manager->MemFree(reps);
 ```
 
 ---
 
-## Summary Positions
+## 汇总持仓
 
-Summary positions represent aggregated client net positions and broker hedge positions per symbol.
+汇总持仓表示按品种聚合的客户端净持仓和经纪商对冲持仓。
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `SummaryGetAll(count*)` | Get summary positions for all symbols (`SymbolSummary[]`) |
-| `SummaryGet(symbol)` | Get summary position for a specific symbol |
-| `SummaryGetByCount(index)` | Get summary position by array index |
-| `SummaryGetByType(type, count*)` | Get summary positions for symbols of a particular type |
-| `SummaryCurrency(symbol, currency)` | Set per-symbol calculation currency for summary positions |
+| `SummaryGetAll(count*)` | 获取所有品种的汇总持仓（`SymbolSummary[]`） |
+| `SummaryGet(symbol)` | 获取指定品种的汇总持仓 |
+| `SummaryGetByCount(index)` | 按数组索引获取汇总持仓 |
+| `SummaryGetByType(type, count*)` | 获取指定类型品种的汇总持仓 |
+| `SummaryCurrency(symbol, currency)` | 为汇总持仓设置品种计算货币 |
 
 ---
 
-## Exposure
+## 敞口
 
-Client exposure and broker hedged assets:
+客户端敞口和经纪商对冲资产：
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `ExposureGet(count*)` | Get all client assets and company hedged assets (`ExposureValue[]`) |
-| `ExposureValueGet(names[], count)` | Get exposure for specific asset names |
+| `ExposureGet(count*)` | 获取所有客户端资产和公司对冲资产（`ExposureValue[]`） |
+| `ExposureValueGet(names[], count)` | 获取指定资产名称的敞口 |
 
 ---
 
-## Protocol Extension
+## 协议扩展
 
-| Function | Purpose |
+| 函数 | 用途 |
 |----------|---------|
-| `ExternalCommand(cmd, data, size)` | Send a custom command to a server-side plugin |
+| `ExternalCommand(cmd, data, size)` | 向服务器端插件发送自定义命令 |
 
-Used for extending the Manager↔Server protocol with custom server plugins that implement `MtSrvExternalCommand`.
+用于通过实现 `MtSrvExternalCommand` 的自定义服务器插件扩展 Manager↔Server 协议。
 
 ---
 
-## Pumping Mode
+## Pumping 模式
 
-### Basic pumping (callback)
+### 基本 Pumping（回调方式）
 
 ```c
 void WINAPI PumpCallback(int code, int type, void* data, void* param) {
     switch (code) {
         case PUMP_START_PUMPING:
-            // Load initial full state
+            // 加载完整初始状态
             int n = 0;
             UserRecord* users = manager->UsersGet(&n);
-            // ... process and store
+            // ... 处理并存储
             manager->MemFree(users);
             break;
 
         case PUMP_UPDATE_USERS: {
-            // In basic pumping, re-fetch changed data
+            // 在基本 Pumping 模式下，重新拉取变更的数据
             int n = 0;
             UserRecord* users = manager->UsersGet(&n);
             manager->MemFree(users);
@@ -701,7 +699,7 @@ void WINAPI PumpCallback(int code, int type, void* data, void* param) {
         }
 
         case PUMP_STOP_PUMPING:
-            // Reconnect logic here
+            // 在此实现重连逻辑
             break;
     }
 }
@@ -711,38 +709,38 @@ manager->PumpingSwitch(PumpCallback);
 
 ---
 
-## Extended Pumping (PumpingSwitchEx)
+## 扩展 Pumping（PumpingSwitchEx）
 
-Provides fine-grained per-object typed callbacks with transaction type information (add/delete/update).
+提供带事务类型信息（添加/删除/更新）的细粒度类型化回调。
 
 ```c
 void __stdcall NotifyCallBack(int code, int type, void* data, void* param) {
-    // code  — what changed (PUMP_UPDATE_* constant)
+    // code  — 发生变更的内容（PUMP_UPDATE_* 常量）
     // type  — TRANS_ADD | TRANS_DELETE | TRANS_UPDATE | TRANS_CHANGE_GRP
-    // data  — typed pointer (cast based on code)
-    // param — user param passed to PumpingSwitchEx
+    // data  — 类型化指针（根据 code 进行类型转换）
+    // param — 传递给 PumpingSwitchEx 的用户参数
 }
 
 manager->PumpingSwitchEx(NotifyCallBack, myParam);
 ```
 
-### Transaction types
+### 事务类型
 
-| Constant | Meaning |
+| 常量 | 含义 |
 |----------|---------|
-| `TRANS_ADD` | Object was added |
-| `TRANS_DELETE` | Object was deleted |
-| `TRANS_UPDATE` | Object was modified |
-| `TRANS_CHANGE_GRP` | Object changed group |
+| `TRANS_ADD` | 对象已添加 |
+| `TRANS_DELETE` | 对象已删除 |
+| `TRANS_UPDATE` | 对象已修改 |
+| `TRANS_CHANGE_GRP` | 对象已更换分组 |
 
-### Data pointer cast by code
+### 按 code 转换数据指针
 
-| `code` | Cast `data` to |
+| `code` | `data` 转换为 |
 |--------|--------------|
 | `PUMP_UPDATE_USERS` | `UserRecord*` |
-| `PUMP_UPDATE_ONLINE` | `int*` (login number) |
+| `PUMP_UPDATE_ONLINE` | `int*`（登录号） |
 | `PUMP_UPDATE_TRADES` | `TradeRecord*` |
-| `PUMP_UPDATE_NEWS` | `NewsTopic*` or `NewsTopicNew*` |
+| `PUMP_UPDATE_NEWS` | `NewsTopic*` 或 `NewsTopicNew*` |
 | `PUMP_UPDATE_MAIL` | `MailBox*` |
 | `PUMP_UPDATE_SYMBOLS` | `ConSymbol*` |
 | `PUMP_UPDATE_GROUPS` | `ConGroup*` |
@@ -750,270 +748,270 @@ manager->PumpingSwitchEx(NotifyCallBack, myParam);
 
 ---
 
-## Pumping Codes Reference
+## Pumping 代码参考
 
-| Code | What happened | Recommended action |
+| 代码 | 事件 | 建议操作 |
 |------|--------------|-------------------|
-| `PUMP_START_PUMPING` | Entered pumping mode | Load full initial state for all categories |
-| `PUMP_UPDATE_SYMBOLS` | Symbol config changed | `SymbolsGetAll()` / `SymbolGet()` / `SymbolInfoGet()` |
-| `PUMP_UPDATE_GROUPS` | Group config changed | `GroupsGet()` / `GroupRecordGet()` |
-| `PUMP_UPDATE_USERS` | Client record changed | `UsersGet()` / `UserRecordGet()` |
-| `PUMP_UPDATE_ONLINE` | Client connected/disconnected | `OnlineGet()` / `OnlineRecordGet()` |
-| `PUMP_UPDATE_BIDASK` | New bid/ask tick received | `TickInfoLast()` / `SymbolInfoUpdated()` |
-| `PUMP_UPDATE_NEWS` | New news topic | Read `NewsTopic*` from data in extended mode |
-| `PUMP_UPDATE_NEWS_BODY` | News body available | Read news body |
-| `PUMP_UPDATE_NEWS_NEW` | New-format news | Read `NewsTopicNew*` |
-| `PUMP_UPDATE_MAIL` | New internal mail | Read `MailBox*` from data |
-| `PUMP_UPDATE_TRADES` | Trade added/modified/closed | `TradesGet()` / `TradesGetBy*()` / `TradeRecordGet()` + `SummaryGetAll()` + `ExposureGet()` |
-| `PUMP_UPDATE_REQUESTS` | New dealer queue request | `RequestsGet()` / `RequestInfoGet()` |
-| `PUMP_UPDATE_PLUGINS` | Plugin config changed | `PluginsGet()` / `PluginParamGet()` |
-| `PUMP_UPDATE_ACTIVATION` | SL/TP/Stop-Out triggered | `TradesGet()` → check `TradeRecord::activation` flags |
-| `PUMP_UPDATE_MARGINCALL` | Margin call event | `MarginsGet()` → `MarginLevelGet()` for `MARGINLEVEL_STOPOUT` accounts |
-| `PUMP_STOP_PUMPING` | Pumping ended (disconnect) | Reconnect, re-login, and restart pumping |
+| `PUMP_START_PUMPING` | 已进入 Pumping 模式 | 为所有类别加载完整初始状态 |
+| `PUMP_UPDATE_SYMBOLS` | 品种配置已变更 | `SymbolsGetAll()` / `SymbolGet()` / `SymbolInfoGet()` |
+| `PUMP_UPDATE_GROUPS` | 分组配置已变更 | `GroupsGet()` / `GroupRecordGet()` |
+| `PUMP_UPDATE_USERS` | 客户端记录已变更 | `UsersGet()` / `UserRecordGet()` |
+| `PUMP_UPDATE_ONLINE` | 客户端连接/断开 | `OnlineGet()` / `OnlineRecordGet()` |
+| `PUMP_UPDATE_BIDASK` | 收到新的买/卖价 Tick | `TickInfoLast()` / `SymbolInfoUpdated()` |
+| `PUMP_UPDATE_NEWS` | 新的新闻主题 | 在扩展模式下从 data 读取 `NewsTopic*` |
+| `PUMP_UPDATE_NEWS_BODY` | 新闻正文已就绪 | 读取新闻正文 |
+| `PUMP_UPDATE_NEWS_NEW` | 新格式新闻 | 读取 `NewsTopicNew*` |
+| `PUMP_UPDATE_MAIL` | 新的内部邮件 | 从 data 读取 `MailBox*` |
+| `PUMP_UPDATE_TRADES` | 交易已添加/修改/平仓 | `TradesGet()` / `TradesGetBy*()` / `TradeRecordGet()` + `SummaryGetAll()` + `ExposureGet()` |
+| `PUMP_UPDATE_REQUESTS` | 新的交易商队列请求 | `RequestsGet()` / `RequestInfoGet()` |
+| `PUMP_UPDATE_PLUGINS` | 插件配置已变更 | `PluginsGet()` / `PluginParamGet()` |
+| `PUMP_UPDATE_ACTIVATION` | 触发了止损/止盈/强平 | `TradesGet()` → 检查 `TradeRecord::activation` 标志 |
+| `PUMP_UPDATE_MARGINCALL` | 保证金预警事件 | `MarginsGet()` → 对 `MARGINLEVEL_STOPOUT` 账户调用 `MarginLevelGet()` |
+| `PUMP_STOP_PUMPING` | Pumping 已结束（断开连接） | 重新连接、重新登录并重启 Pumping |
 
-### Activation flags (`TradeRecord::activation`)
+### 激活标志（`TradeRecord::activation`）
 
-| Flag | Meaning |
+| 标志 | 含义 |
 |------|---------|
-| `ACTIVATION_SL` | Stop Loss activated |
-| `ACTIVATION_TP` | Take Profit activated |
-| `ACTIVATION_PENDING` | Pending order activated |
-| `ACTIVATION_SL_ROLLBACK` | Stop Loss activation rolled back |
-| `ACTIVATION_TP_ROLLBACK` | Take Profit activation rolled back |
-| `ACTIVATION_PENDING_ROLLBACK` | Pending order rollback |
-| `ACTIVATION_STOPOUT` | Stop Out triggered |
-| `ACTIVATION_STOPOUT_ROLLBACK` | Stop Out rolled back |
+| `ACTIVATION_SL` | 止损已触发 |
+| `ACTIVATION_TP` | 止盈已触发 |
+| `ACTIVATION_PENDING` | 挂单已触发 |
+| `ACTIVATION_SL_ROLLBACK` | 止损触发已回滚 |
+| `ACTIVATION_TP_ROLLBACK` | 止盈触发已回滚 |
+| `ACTIVATION_PENDING_ROLLBACK` | 挂单回滚 |
+| `ACTIVATION_STOPOUT` | 已触发强平 |
+| `ACTIVATION_STOPOUT_ROLLBACK` | 强平已回滚 |
 
-After handling a rollback, call `TradeClearRollback(ticket)` to remove the flag.
+处理回滚后，调用 `TradeClearRollback(ticket)` 清除标志。
 
 ---
 
-## Margin and Stop-Out Handling
+## 保证金与强平处理
 
 ```c
-// On PUMP_UPDATE_TRADES: refresh all margin data
+// 在 PUMP_UPDATE_TRADES 时：刷新所有保证金数据
 int n = 0;
 MarginLevel* margins = manager->MarginsGet(&n);
 manager->MemFree(margins);
 
-// On PUMP_UPDATE_MARGINCALL: check individual accounts for stop-out
-// MarginLevelGet returns RET_ERROR for accounts with no open positions — normal, skip them
+// 在 PUMP_UPDATE_MARGINCALL 时：检查各账户是否触及强平水平
+// MarginLevelGet 对无持仓账户返回 RET_ERROR——这是正常的，跳过即可
 MarginLevel level = {0};
 int ret = manager->MarginLevelGet(login, &level);
 if (ret == RET_OK && level.level == MARGINLEVEL_STOPOUT) {
-    // Trigger stop-out process
+    // 触发强平流程
 }
 
-// Optional: monitor margin_free on every tick (PUMP_UPDATE_BIDASK)
-// for each tracked account call MarginLevelGet to check current margin_free
+// 可选：在每个 Tick（PUMP_UPDATE_BIDASK）时监控 margin_free
+// 对每个被跟踪账户调用 MarginLevelGet 检查当前 margin_free
 ```
 
 ---
 
-## Profit Calculation
+## 盈亏计算
 
 ```c
 TradeRecord trade = {0};
 COPY_STR(trade.symbol, "EURUSD");
 trade.login       = 5555;
-trade.volume      = 100;       // 1.00 lot
+trade.volume      = 100;       // 1.00 手
 trade.cmd         = OP_BUY;
 trade.open_price  = 1.0000;
 trade.close_price = 1.2000;
 
-// Fills trade.profit in account currency
+// 以账户货币填充 trade.profit
 manager->TradeCalcProfit(&trade);
 printf("Profit: %.2f\n", trade.profit);
 ```
 
 ---
 
-## Structures Reference
+## 数据结构参考
 
-### Configuration Structures
+### 配置结构体
 
-| Structure | Purpose |
+| 结构体 | 用途 |
 |-----------|---------|
-| `ConAccess` | Firewall IP rule |
-| `ConCommon` | System-wide platform configuration |
-| `ConTime` | Server time configuration |
-| `ConBackup` | Backup settings |
-| `ConFeeder` | Data feed configuration |
-| `ConGroupSec` | Symbol settings within a client group |
-| `ConGroupMargin` | Symbol swap and margin settings for a group |
-| `ConGroup` | Full client group configuration |
-| `ConHoliday` | Holiday entry |
-| `LiveInfoFile` | LiveUpdate file description |
-| `ConLiveUpdate` | LiveUpdate component configuration |
-| `ConManagerSec` | Dealer routing by symbol group and volume |
-| `ConManager` | Manager account data and permissions |
-| `ConSession` | Single quoting or trading session |
-| `ConSessions` | All quoting/trading sessions for a symbol |
-| `ConSymbol` | Full financial instrument configuration |
-| `ConSymbolGroup` | Symbol group description |
-| `ConGatewayAccount` | STP gateway account |
-| `ConGatewayMarkup` | STP gateway price correction rule |
-| `ConGatewayRule` | STP gateway request routing rule |
-| `ConDataServer` | Data center configuration |
-| `ConSync` | History sync configuration |
-| `ConPlugin` | Server plugin configuration |
-| `ConPluginParam` | Server plugin parameter |
+| `ConAccess` | 防火墙 IP 规则 |
+| `ConCommon` | 系统级平台配置 |
+| `ConTime` | 服务器时间配置 |
+| `ConBackup` | 备份设置 |
+| `ConFeeder` | 数据源配置 |
+| `ConGroupSec` | 客户端分组内的品种设置 |
+| `ConGroupMargin` | 分组的品种掉期和保证金设置 |
+| `ConGroup` | 完整客户端分组配置 |
+| `ConHoliday` | 节假日条目 |
+| `LiveInfoFile` | LiveUpdate 文件描述 |
+| `ConLiveUpdate` | LiveUpdate 组件配置 |
+| `ConManagerSec` | 按品种组和交易量的交易商路由 |
+| `ConManager` | 管理员账户数据和权限 |
+| `ConSession` | 单个报价或交易会话 |
+| `ConSessions` | 品种的所有报价/交易会话 |
+| `ConSymbol` | 完整金融工具配置 |
+| `ConSymbolGroup` | 品种分组描述 |
+| `ConGatewayAccount` | STP 网关账户 |
+| `ConGatewayMarkup` | STP 网关价格校正规则 |
+| `ConGatewayRule` | STP 网关请求路由规则 |
+| `ConDataServer` | 数据中心配置 |
+| `ConSync` | 历史同步配置 |
+| `ConPlugin` | 服务器插件配置 |
+| `ConPluginParam` | 服务器插件参数 |
 
-### Trading Structures
+### 交易结构体
 
-| Structure | Purpose |
+| 结构体 | 用途 |
 |-----------|---------|
-| `TradeTransInfo` | Trade transaction parameters (for `TradeTransaction`) |
-| `RequestInfo` | Client trade request (dealer queue / pumping) |
-| `TradeRecord` | Full trade/order record |
-| `MarginLevel` | Client margin state |
+| `TradeTransInfo` | 交易事务参数（用于 `TradeTransaction`） |
+| `RequestInfo` | 客户端交易请求（交易商队列 / Pumping） |
+| `TradeRecord` | 完整交易/订单记录 |
+| `MarginLevel` | 客户端保证金状态 |
 
-### User Structures
+### 用户结构体
 
-| Structure | Purpose |
+| 结构体 | 用途 |
 |-----------|---------|
-| `UserRecord` | Full client account record |
-| `UserInfo` | Brief client record for transfer |
-| `OnlineRecord` | Online connection info |
-| `BalanceDiff` | Balance check results |
-| `GroupCommandInfo` | Group operation results |
+| `UserRecord` | 完整客户端账户记录 |
+| `UserInfo` | 用于传输的简要客户端记录 |
+| `OnlineRecord` | 在线连接信息 |
+| `BalanceDiff` | 余额检查结果 |
+| `GroupCommandInfo` | 分组操作结果 |
 
-### Price Data Structures
+### 价格数据结构体
 
-| Structure | Purpose |
+| 结构体 | 用途 |
 |-----------|---------|
-| `RateInfo` | OHLC bar (open/high/low/close/volume) |
-| `TickAPI` | Generic tick description |
-| `ChartInfo` | Bar request parameters |
-| `TickRecord` | Tick added by data feed or dealer |
-| `TickRequest` | Tick request parameters |
-| `TickInfo` | Last tick of a symbol |
+| `RateInfo` | OHLC K 线（开/高/低/收/量） |
+| `TickAPI` | 通用 Tick 描述 |
+| `ChartInfo` | K 线请求参数 |
+| `TickRecord` | 数据源或交易商添加的 Tick |
+| `TickRequest` | Tick 请求参数 |
+| `TickInfo` | 品种最新 Tick |
 
-### Symbol Structures
+### 品种结构体
 
-| Structure | Purpose |
+| 结构体 | 用途 |
 |-----------|---------|
-| `SymbolInfo` | Brief Market Watch symbol data (bid/ask/flags) |
-| `SymbolSummary` | Client total positions + broker hedge positions |
-| `SymbolProperties` | Editable Market Watch symbol settings |
-| `ExposureValue` | Client asset and company hedged asset description |
+| `SymbolInfo` | 简要市场观察品种数据（买/卖价/标志） |
+| `SymbolSummary` | 客户端总持仓 + 经纪商对冲持仓 |
+| `SymbolProperties` | 可编辑的市场观察品种设置 |
+| `ExposureValue` | 客户端资产和公司对冲资产描述 |
 
-### Mail and News Structures
+### 邮件与新闻结构体
 
-| Structure | Purpose |
+| 结构体 | 用途 |
 |-----------|---------|
-| `MailBoxHeader` | Internal mail header |
-| `NewsTopic` | News item description |
-| `NewsTopicNew` | News in enhanced format |
+| `MailBoxHeader` | 内部邮件头部信息 |
+| `NewsTopic` | 新闻条目描述 |
+| `NewsTopicNew` | 增强格式的新闻 |
 
-### Report Structures
+### 报表结构体
 
-| Structure | Purpose |
+| 结构体 | 用途 |
 |-----------|---------|
-| `DailyReport` | Daily account state report |
-| `StateReport` | Final trading state for daily report |
-| `ReportGroupRequest` | Custom report request parameters |
-| `DailyGroupRequest` | Daily report request parameters |
-| `GroupState` | Group description for daily report generation |
-| `OverNightData` | Swap calculation data |
-| `ReportGroupBrief` | Set of accounts in a report |
-| `RepGeneratorInfo` | Report DLL description |
-| `ReportParams` | Report generation parameters |
+| `DailyReport` | 日账户状态报表 |
+| `StateReport` | 日报的最终交易状态 |
+| `ReportGroupRequest` | 自定义报表请求参数 |
+| `DailyGroupRequest` | 日报请求参数 |
+| `GroupState` | 日报生成的分组描述 |
+| `OverNightData` | 掉期计算数据 |
+| `ReportGroupBrief` | 报表中的账户集合 |
+| `RepGeneratorInfo` | 报表 DLL 描述 |
+| `ReportParams` | 报表生成参数 |
 
-### Data Feed Structures
+### 数据源结构体
 
-| Structure | Purpose |
+| 结构体 | 用途 |
 |-----------|---------|
-| `FeedTick` | Tick from data feed or dealer |
-| `FeedData` | Data feed output data |
-| `FeedNews` | News in enhanced format from feed |
-| `FeedDescription` | Data feed info including DLL details |
-| `ServerFeed` | Data feed info (server format) |
+| `FeedTick` | 来自数据源或交易商的 Tick |
+| `FeedData` | 数据源输出数据 |
+| `FeedNews` | 来自数据源的增强格式新闻 |
+| `FeedDescription` | 数据源信息（含 DLL 详情） |
+| `ServerFeed` | 数据源信息（服务器格式） |
 
-### Journal Structures
+### 日志结构体
 
-| Structure | Purpose |
+| 结构体 | 用途 |
 |-----------|---------|
-| `LogInfo` | Log entry description |
-| `LogRequest` | Log request parameters |
-| `ServerLog` | Server log entry |
+| `LogInfo` | 日志条目描述 |
+| `LogRequest` | 日志请求参数 |
+| `ServerLog` | 服务器日志条目 |
 
-### Plugin Structures
+### 插件结构体
 
-| Structure | Purpose |
+| 结构体 | 用途 |
 |-----------|---------|
-| `PluginInfo` | Plugin description |
-| `PluginCfg` | Plugin parameter description |
+| `PluginInfo` | 插件描述 |
+| `PluginCfg` | 插件参数描述 |
 
-### Auxiliary Structures
+### 辅助结构体
 
-| Structure | Purpose |
+| 结构体 | 用途 |
 |-----------|---------|
-| `PerformanceInfo` | Server performance monitoring data |
-| `BackupInfo` | Backup metadata for accounts or orders |
-| `TradeRestoreResult` | Results of backup restore operation |
+| `PerformanceInfo` | 服务器性能监控数据 |
+| `BackupInfo` | 账户或订单的备份元数据 |
+| `TradeRestoreResult` | 备份恢复操作结果 |
 
 ---
 
-## Return Codes Reference
+## 返回码参考
 
-Most API functions return `int`. Always check the return value. Use `manager->ErrorDescription(code)` for human-readable text.
+大多数 API 函数返回 `int`，务必检查返回值。使用 `manager->ErrorDescription(code)` 获取人类可读文本。
 
-### Successful Completion (0–1)
+### 成功完成（0–1）
 
-| Constant | Value | Description |
+| 常量 | 值 | 说明 |
 |----------|-------|-------------|
-| `RET_OK` | 0 | Successful completion |
-| `RET_OK_NONE` | 1 | Success — no data to return |
+| `RET_OK` | 0 | 成功完成 |
+| `RET_OK_NONE` | 1 | 成功——无数据返回 |
 
-### Common Errors (2–63)
+### 通用错误（2–63）
 
-| Constant | Value | Description |
+| 常量 | 值 | 说明 |
 |----------|-------|-------------|
-| `RET_ERROR` | 2 | Generic error |
-| `RET_INVALID_DATA` | 3 | Invalid data / parameters |
-| `RET_TECH_PROBLEM` | 4 | Technical error on the server |
-| `RET_OLD_VERSION` | 5 | Terminal version too old |
-| `RET_NO_CONNECT` | 6 | No connection |
-| `RET_NOT_ENOUGH_RIGHTS` | 7 | Insufficient permissions |
-| `RET_TOO_FREQUENT` | 8 | Too many requests |
-| `RET_MALFUNCTION` | 9 | Operation cannot be completed |
-| `RET_GENERATE_KEY` | 10 | Key generation required |
-| `RET_SECURITY_SESSION` | 11 | Connection uses extended authentication |
-| `RET_INVALID_COMPANY` | 15 | Company name doesn't match license or White Label |
+| `RET_ERROR` | 2 | 通用错误 |
+| `RET_INVALID_DATA` | 3 | 无效数据 / 参数 |
+| `RET_TECH_PROBLEM` | 4 | 服务器技术错误 |
+| `RET_OLD_VERSION` | 5 | 终端版本过旧 |
+| `RET_NO_CONNECT` | 6 | 无连接 |
+| `RET_NOT_ENOUGH_RIGHTS` | 7 | 权限不足 |
+| `RET_TOO_FREQUENT` | 8 | 请求过于频繁 |
+| `RET_MALFUNCTION` | 9 | 操作无法完成 |
+| `RET_GENERATE_KEY` | 10 | 需要生成密钥 |
+| `RET_SECURITY_SESSION` | 11 | 连接使用扩展认证 |
+| `RET_INVALID_COMPANY` | 15 | 公司名称与许可证或白标不匹配 |
 
-### Account State (64–127)
+### 账户状态（64–127）
 
-| Constant | Value | Description |
+| 常量 | 值 | 说明 |
 |----------|-------|-------------|
-| `RET_ACCOUNT_DISABLED` | 64 | Account is disabled |
-| `RET_BAD_ACCOUNT_INFO` | 65 | Invalid account information |
-| `RET_PUBLIC_KEY_MISSING` | 66 | No public key found |
+| `RET_ACCOUNT_DISABLED` | 64 | 账户已禁用 |
+| `RET_BAD_ACCOUNT_INFO` | 65 | 无效账户信息 |
+| `RET_PUBLIC_KEY_MISSING` | 66 | 未找到公钥 |
 
-### Trade Requests (≥ 128)
+### 交易请求（≥ 128）
 
-| Constant | Value | Description |
+| 常量 | 值 | 说明 |
 |----------|-------|-------------|
-| `RET_TRADE_TIMEOUT` | 128 | Request timed out |
-| `RET_TRADE_BAD_PRICES` | 129 | Invalid price |
-| `RET_TRADE_BAD_STOPS` | 130 | Invalid stop levels |
-| `RET_TRADE_BAD_VOLUME` | 131 | Invalid volume |
-| `RET_TRADE_MARKET_CLOSED` | 132 | Market is closed |
-| `RET_TRADE_DISABLE` | 133 | Trading is disabled |
-| `RET_TRADE_NO_MONEY` | 134 | Insufficient funds |
-| `RET_TRADE_PRICE_CHANGED` | 135 | Price has changed |
-| `RET_TRADE_OFFQUOTES` | 136 | No price (off quotes) |
-| `RET_TRADE_BROKER_BUSY` | 137 | Server/dealer is busy |
-| `RET_TRADE_REQUOTE` | 138 | Requote response |
-| `RET_TRADE_ORDER_LOCKED` | 139 | Order locked — being processed by another dealer |
-| `RET_TRADE_LONG_ONLY` | 140 | Only Buy orders allowed |
-| `RET_TRADE_TOO_MANY_REQ` | 141 | Too many requests for this login (>16 in queue) |
-| `RET_TRADE_ACCEPTED` | 142 | Request accepted and queued |
-| `RET_TRADE_PROCESS` | 143 | Request accepted by dealer |
-| `RET_TRADE_USER_CANCEL` | 144 | Request cancelled by client |
-| `RET_TRADE_MODIFY_DENIED` | 145 | Order cannot be modified — too close to market |
-| `RET_TRADE_CONTEXT_BUSY` | 146 | Trade context busy (client terminals only) |
-| `RET_TRADE_EXPIRATION_DENIED` | 147 | Expiration time has passed |
-| `RET_TRADE_TOO_MANY_ORDERS` | 148 | Too many open orders |
-| `RET_TRADE_HEDGE_PROHIBITED` | 149 | Hedging is prohibited in this group |
-| `RET_TRADE_PROHIBITED_BY_FIFO` | 150 | Request violates FIFO rule |
+| `RET_TRADE_TIMEOUT` | 128 | 请求超时 |
+| `RET_TRADE_BAD_PRICES` | 129 | 无效价格 |
+| `RET_TRADE_BAD_STOPS` | 130 | 无效止损水平 |
+| `RET_TRADE_BAD_VOLUME` | 131 | 无效交易量 |
+| `RET_TRADE_MARKET_CLOSED` | 132 | 市场已关闭 |
+| `RET_TRADE_DISABLE` | 133 | 交易已禁用 |
+| `RET_TRADE_NO_MONEY` | 134 | 资金不足 |
+| `RET_TRADE_PRICE_CHANGED` | 135 | 价格已变动 |
+| `RET_TRADE_OFFQUOTES` | 136 | 无报价（离市） |
+| `RET_TRADE_BROKER_BUSY` | 137 | 服务器/交易商繁忙 |
+| `RET_TRADE_REQUOTE` | 138 | 重新报价响应 |
+| `RET_TRADE_ORDER_LOCKED` | 139 | 订单已锁定——由另一交易商处理中 |
+| `RET_TRADE_LONG_ONLY` | 140 | 仅允许买入订单 |
+| `RET_TRADE_TOO_MANY_REQ` | 141 | 该登录号请求过多（队列超过 16 个） |
+| `RET_TRADE_ACCEPTED` | 142 | 请求已接受并排队 |
+| `RET_TRADE_PROCESS` | 143 | 请求已被交易商接受 |
+| `RET_TRADE_USER_CANCEL` | 144 | 请求已被客户端取消 |
+| `RET_TRADE_MODIFY_DENIED` | 145 | 订单无法修改——距市价过近 |
+| `RET_TRADE_CONTEXT_BUSY` | 146 | 交易上下文繁忙（仅客户端终端） |
+| `RET_TRADE_EXPIRATION_DENIED` | 147 | 到期时间已过 |
+| `RET_TRADE_TOO_MANY_ORDERS` | 148 | 开放订单过多 |
+| `RET_TRADE_HEDGE_PROHIBITED` | 149 | 该分组禁止对冲 |
+| `RET_TRADE_PROHIBITED_BY_FIFO` | 150 | 请求违反 FIFO 规则 |

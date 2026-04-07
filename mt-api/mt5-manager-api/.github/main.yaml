@@ -56,7 +56,7 @@ environments:
   # all = 自动加载所有品种; 或者逗号分隔的品种列表如 "EURUSD,GBPUSD,USDJPY"
   value: "all"
 - name: LARK_WEBHOOK_URL
-  value: "https://open.larksuite.com/open-apis/bot/v2/hook/fd58f241-619c-48f7-9dcc-d30a75b6413a"
+  value: "https://open.larksuite.com/open-apis/bot/v2/hook/e49d3cb1-5d53-432a-a991-005f7d4d40d0"
 - name: LARK_SERVICE_NAME
   value: "live-mt-manager-api"
 - name: LARK_ENV

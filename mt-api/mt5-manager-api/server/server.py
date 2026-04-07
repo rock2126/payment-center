@@ -43,7 +43,6 @@ from services import (
 )
 from cache import RedisCache
 from pumping import PumpingManager
-from websocket_manager import WebSocketManager, WEBSOCKETS_AVAILABLE
 from mq_manager import MQManager, create_mq_manager_from_env
 
 # OpenTelemetry, Auth, Lark 通知
@@ -80,7 +79,6 @@ _grpc_server = None
 _manager_pool = None
 _redis_cache = None  # Redis cache for query caching
 _pumping_manager = None  # Pumping manager for real-time events
-_websocket_manager = None  # WebSocket push manager
 _mq_manager = None  # Message queue push manager
 _telemetry: TelemetryManager = None
 _notifier: LarkNotifier = None
@@ -112,13 +110,6 @@ def _shutdown_handler(signum, frame):
         except Exception as e:
             logger.warning("Failed to stop pumping manager: %s", e)
     
-    # 关闭 WebSocket 推送
-    if _websocket_manager:
-        try:
-            _websocket_manager.stop()
-        except Exception as e:
-            logger.warning("Failed to stop WebSocket manager: %s", e)
-    
     # 关闭 MQ 推送
     if _mq_manager:
         try:
@@ -143,7 +134,7 @@ def _shutdown_handler(signum, frame):
 
 
 def serve():
-    global _grpc_server, _services, _manager_pool, _redis_cache, _pumping_manager, _telemetry, _notifier, _websocket_manager, _mq_manager
+    global _grpc_server, _services, _manager_pool, _redis_cache, _pumping_manager, _telemetry, _notifier, _mq_manager
     
     # ========== 初始化基础设施 ==========
     
@@ -182,28 +173,7 @@ def serve():
             logger.error("Failed to start PumpingManager: %s", e)
             _pumping_manager = None
     
-    # 5. 初始化 WebSocket 推送管理器 (可通过 WEBSOCKET_ENABLED 控制)
-    _websocket_manager = None
-    websocket_enabled = os.environ.get("WEBSOCKET_ENABLED", "false").lower() in ("true", "1", "yes")
-    if websocket_enabled and WEBSOCKETS_AVAILABLE:
-        try:
-            ws_host = os.environ.get("WEBSOCKET_HOST", "0.0.0.0")
-            ws_port = int(os.environ.get("WEBSOCKET_PORT", "8765"))
-            ws_auth_token = os.environ.get("WEBSOCKET_AUTH_TOKEN", "")
-            _websocket_manager = WebSocketManager(host=ws_host, port=ws_port, auth_token=ws_auth_token)
-            _websocket_manager.start()
-            logger.info("WebSocket server started on ws://%s:%d (auth=%s)", ws_host, ws_port, "enabled" if ws_auth_token else "disabled")
-
-            # 桥接 PumpingManager 事件 → WS 广播
-            if _pumping_manager:
-                _websocket_manager.start_pump_bridge(_pumping_manager)
-        except Exception as e:
-            logger.error("Failed to start WebSocket server: %s", e)
-            _websocket_manager = None
-    elif websocket_enabled and not WEBSOCKETS_AVAILABLE:
-        logger.warning("WebSocket enabled but websockets library not installed")
-    
-    # 6. 初始化 MQ 推送管理器 (可通过 MQ_TYPE 控制)
+    # 5. 初始化 MQ 推送管理器 (可通过 MQ_TYPE 控制)
     _mq_manager = create_mq_manager_from_env()
     
     # 7. 添加 Lark 日志处理器 (ERROR 级别以上发送到 Lark)
@@ -243,7 +213,6 @@ def serve():
     logger.info("  - Lark Notify: %s", "enabled" if _notifier and _notifier.enabled else "disabled")
     logger.info("  - Redis Cache: %s", "enabled" if _redis_cache and _redis_cache.enabled else "disabled")
     logger.info("  - Pumping (Real-time): %s", "enabled" if _pumping_manager else "disabled")
-    logger.info("  - WebSocket Push: %s", "enabled" if _websocket_manager else "disabled")
     logger.info("  - MQ Push: %s", _mq_manager.mq_type.value if _mq_manager else "disabled")
     logger.info("=" * 60)
     
@@ -360,14 +329,12 @@ def serve():
         notification_service = NotificationService(
             _manager_pool,
             pumping_manager=_pumping_manager,
-            websocket_manager=_websocket_manager,
             mq_manager=_mq_manager,
         )
         _services.append(notification_service)
-        logger.info("  - NotificationService created (%d methods, pumping=%s, websocket=%s, mq=%s)", 
+        logger.info("  - NotificationService created (%d methods, pumping=%s, mq=%s)",
                     len(NotificationService.METHODS),
                     "enabled" if _pumping_manager else "disabled",
-                    "enabled" if _websocket_manager else "disabled",
                     _mq_manager.mq_type.value if _mq_manager else "disabled")
     
     if SERVICE_MODE in ("all", "quotes"):
@@ -460,6 +427,15 @@ def serve():
     # 发送启动通知
     if _notifier and _notifier.enabled:
         _notifier.service_start()
+
+    # ---- HTTP REST API (FastAPI + uvicorn, daemon 线程) ----
+    http_enabled = os.environ.get("HTTP_ENABLED", "true").lower() in ("true", "1", "yes")
+    if http_enabled:
+        try:
+            from http_server import start_http_server
+            start_http_server(_manager_pool, _redis_cache, _pumping_manager)
+        except Exception as e:
+            logger.error("Failed to start HTTP server: %s", e)
     
     try:
         _grpc_server.wait_for_termination()
