@@ -176,27 +176,27 @@ jobs:
                 -f .github/develop-live-mt5.yaml \
                 .github/mt-manager-api
 
-              # FIXME 测试环境, 部署指向线上 mt5, 方便测试 copytrade
+              # FIXME 测试环境, 部署指向线上 mt5, 方便测试 social
               helm upgrade \
-                --install mt-manager-api-live-mt5-copytrade \
+                --install mt-manager-api-live-mt5-social \
                 --namespace $namespace --create-namespace \
                 --set image.repository=$repository \
                 --set image.tag=$tag \
-                --set fullnameOverride="mt-manager-api-live-mt5-copytrade" \
-                --set nameOverride="mt-manager-api-live-mt5-copytrade" \
-                -f .github/develop-live-mt5-copytrade.yaml \
+                --set fullnameOverride="mt-manager-api-live-mt5-social" \
+                --set nameOverride="mt-manager-api-live-mt5-social" \
+                -f .github/develop-live-mt5-social.yaml \
                 .github/mt-manager-api
             fi
             
             if [[ "$GITHUB_REF_NAME" == "main" ]]; then
               helm upgrade \
-                --install mt-manager-api-live-mt5-copytrade \
+                --install mt-manager-api-live-mt5-social \
                 --namespace $namespace --create-namespace \
                 --set image.repository=$repository \
                 --set image.tag=$tag \
-                --set fullnameOverride="mt-manager-api-copytrade" \
-                --set nameOverride="mt-manager-api-copytrade" \
-                -f .github/main-copytrade.yaml \
+                --set fullnameOverride="mt-manager-api-social" \
+                --set nameOverride="mt-manager-api-social" \
+                -f .github/main-social.yaml \
                 .github/mt-manager-api
             fi
             

@@ -349,7 +349,7 @@ manager->Release();
 | `SrvRestart()` | 重启交易服务器 |
 | `SrvChartsSync()` | 在服务器上启动历史同步 |
 | `SrvLiveUpdateStart()` | 启动交易平台的 LiveUpdate |
-| `PerformanceRequest(from, to, count*)` | 获取服务器性能监控数据（`PerformanceInfo[]`） |
+| `PerformanceRequest(from, to, count*)` | 获取服务器性能监控数据（`PerformanceInfo[]`）——首次请求后须自行维护本地数据库，仅增量查询缺失数据 |
 | `JournalRequest(request)` | 请求服务器日志条目 |
 | `ServerTime()` | 获取服务器当前交易时间 |
 
@@ -422,7 +422,8 @@ manager->Release();
 | `TradesGetByLogin(login, group, count*)` | 指定客户端的所有开放订单 |
 | `TradesGetByMarket(count*)` | 按距市价距离排序的所有开放订单 |
 | `TradeClearRollback(ticket)` | 清除已触发订单的回滚激活标志 |
-| `TradesSnapshot(count*)` | 获取该管理员可访问的所有订单 ticket 列表 |
+
+> `TradeTransaction` 执行成功后，新订单或余额操作的 ticket 号将写入 `TradeTransInfo::order` 字段。
 
 #### `TradeTransaction` 示例
 
@@ -546,7 +547,7 @@ manager->DealerSwitch(DealerCallback, manager);
 | `UserRecordUpdate(user)` | 更新现有客户端账户 |
 | `UsersGroupOp(logins[], count, group, leverage)` | 批量修改分组和/或杠杆 |
 | `UserPasswordCheck(login, password)` | 验证账户主密码 |
-| `UserPasswordSet(login, password, changeInvestor)` | 修改客户端密码 |
+| `UserPasswordSet(login, password, changeInvestor)` | 修改客户端密码；若使用扩展认证，同时可重置服务器端公钥——服务器将在下次连接时向客户端请求新密钥 |
 | `UsersSnapshot(logins*, count*)` | 获取该管理员可访问的所有登录号列表 |
 
 ### Pumping 模式访问
@@ -576,7 +577,7 @@ manager->DealerSwitch(DealerCallback, manager);
 
 | 函数 | 用途 |
 |----------|---------|
-| `SymbolsRefresh()` | 从交易服务器下载完整品种列表 |
+| `SymbolsRefresh()` | 从交易服务器下载完整品种列表（首次调用全量下载并存为 `symbols.raw`；后续调用仅在设置变更时更新） |
 | `SymbolsGetAll(count*)` | 获取所有品种的完整配置（`ConSymbol[]`） |
 | `SymbolGet(name)` | 按名称获取品种的 `ConSymbol` |
 | `SymbolInfoGet(name)` | 获取市场观察品种的简要 `SymbolInfo` |
@@ -721,7 +722,33 @@ void __stdcall NotifyCallBack(int code, int type, void* data, void* param) {
     // param — 传递给 PumpingSwitchEx 的用户参数
 }
 
-manager->PumpingSwitchEx(NotifyCallBack, myParam);
+if (manager->PumpingSwitchEx(PumpingNotify, 0, NULL) != RET_OK)
+    printf("pumping switch error");
+```
+
+### 扩展 Pumping 完整示例（PUMP_UPDATE_TRADES）
+
+```c
+void __stdcall PumpingNotify(int code, int type, void* data, void* param)
+{
+    if (code == PUMP_UPDATE_TRADES && data != NULL)
+    {
+        TradeRecord* trade = (TradeRecord*)data;
+        switch (type)
+        {
+            case TRANS_ADD:
+                printf("#%d added", trade->order);
+                break;
+            case TRANS_DELETE:
+                printf("#%d closed", trade->order);
+                break;
+            case TRANS_UPDATE:
+                if (trade->login == 0) printf("#%d deleted", trade->order);
+                else                  printf("#%d updated", trade->order);
+                break;
+        }
+    }
+}
 ```
 
 ### 事务类型
@@ -799,12 +826,18 @@ manager->MemFree(margins);
 MarginLevel level = {0};
 int ret = manager->MarginLevelGet(login, &level);
 if (ret == RET_OK && level.level == MARGINLEVEL_STOPOUT) {
-    // 触发强平流程
+    // 触发强平流程（默认：关闭最亏损持仓）
 }
 
 // 可选：在每个 Tick（PUMP_UPDATE_BIDASK）时监控 margin_free
 // 对每个被跟踪账户调用 MarginLevelGet 检查当前 margin_free
 ```
+
+> **自定义强平策略：** 若需采用「关闭最亏损持仓」以外的方式处理强平，收到 `PUMP_UPDATE_MARGINCALL` 后：
+> 1. 调用 `MarginsGet()` 获取所有保证金级别
+> 2. 筛选状态为 `MARGINLEVEL_STOPOUT` 的账户
+> 3. 对筛选出的登录号调用 `TradesGetByLogin()` 获取持仓列表
+> 4. 依据自定义规则选择并平仓目标持仓
 
 ---
 

@@ -65,7 +65,7 @@ environments:
 - name: GRPC_MAX_WORKERS
   # 默认 20 太低！每个流式订阅 (Subscribe*) 占 1 个 worker，
   # 7 个流式连接 + 大量并发 API 调用 → 线程池饱和 → 服务卡死
-  # copytrade 启用 5 连接池后并发请求增多，需要更多 worker
+  # social 启用 5 连接池后并发请求增多，需要更多 worker
   value: "100"
 - name: MT5_POOL_MIN_CONNECTIONS
   value: "10"

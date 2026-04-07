@@ -8,33 +8,26 @@ websocketService:
   port: 8765
 
 serviceAnnotations:
+    teleport: "true"
     teleport.dev/port: "9001"
     teleport.dev/protocol: tcp
-    teleport.dev/name: "live-mt-manager-api-copytrade"
-
-resources:
-  limits:
-    cpu: "32"
-    memory: 14Gi
-  requests:
-    cpu: "5"
-    memory: 10Gi
+    teleport.dev/name: "dev-mt-manager-api-live-mt5-social"
 
 environments:
 - name: MT5_ACCESS_SERVER
   value: access.mt5.decodefx.org
 # Manager 账户（用于交易操作、查询等）
 - name: MANAGER_LOGIN
-  value: "9016"
+  value: "3017"
 - name: MANAGER_PASSWORD
-  value: "Patrick1!"
+  value: "Dec!12345"
 # Admin API 账户（用于品种管理等，需要 Admin 权限）
 - name: ADMIN_LOGIN
-  value: "9016"
+  value: "3017"
 - name: ADMIN_PASSWORD
-  value: "Patrick1!"
+  value: "Dec!12345"
 - name: REDIS_HOST
-  value: "decodeex-api-valkey-cache.pbuymn.ng.0001.apse1.cache.amazonaws.com"
+  value: "mt-manager-redis-headless.redis.svc.cluster.local"
 - name: REDIS_PORT
   value: "6379"
 - name: REDIS_PASSWORD
@@ -46,8 +39,8 @@ environments:
 - name: MT5_PUMPING_ENABLED
   value: "true"
 - name: MT5_PUMPING_MODE
-  # full = 全部事件; quotes = 仅行情; orders = 仅订单; positions = 仅持仓; users = 仅用户
-  # 如果需要 GetTicks/GetKlines 从 Pumping 缓存获取数据，需要设置为 full 或 quotes
+  # full = 全部事件; quotes = 仅行情; orders = 仅订单+持仓; positions = 仅持仓; users = 仅用户
+  # social 只需要交易事件（订单+持仓），不需要行情数据
   value: "orders"
 - name: MT5_PUMPING_QUEUE_SIZE
   # 订阅者队列大小，默认 1000，高流量环境建议 10000+
@@ -58,9 +51,9 @@ environments:
 - name: LARK_WEBHOOK_URL
   value: "https://open.larksuite.com/open-apis/bot/v2/hook/e49d3cb1-5d53-432a-a991-005f7d4d40d0"
 - name: LARK_SERVICE_NAME
-  value: "live-mt-manager-api-copytrade"
+  value: "mt-manager-api-develop-live-mt5-social"
 - name: LARK_ENV
-  value: "live-mt5"
+  value: "develop-live-mt5-social"
 - name: MT5_SERVICE_MODE
   value: "all"
 - name: TEST_GROUP
@@ -73,7 +66,6 @@ environments:
 - name: GRPC_MAX_WORKERS
   # 默认 20 太低！每个流式订阅 (Subscribe*) 占 1 个 worker，
   # 7 个流式连接 + 大量并发 API 调用 → 线程池饱和 → 服务卡死
-  # copytrade 启用 5 连接池后并发请求增多，需要更多 worker
   value: "100"
 - name: MT5_POOL_MIN_CONNECTIONS
   value: "10"

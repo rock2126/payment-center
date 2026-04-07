@@ -1,6 +1,6 @@
 # MT4 Manager API — 部署指南
 
-本文档说明如何获取 MT4 Manager API DLL、配置 Windows 环境，以及运行或容器化 `mt4-manager-api` gRPC 服务。
+本文档说明如何获取 MT4 Manager API DLL、配置 Wine 环境，以及运行或容器化 `mt4-manager-api` gRPC 服务。
 
 ---
 
@@ -10,10 +10,10 @@
 2. [获取 DLL](#获取-dll)
 3. [Windows 测试服务器](#windows-测试服务器)
 4. [将 DLL 复制到 Linux/Docker 宿主机](#将-dll-复制到-linuxdocker-宿主机)
-5. [环境变量](#环境变量)
-6. [本地 Python 运行](#本地-python-运行)
-7. [Docker 部署](#docker-部署)
-8. [基于 Wine 的 Linux 部署](#基于-wine-的-linux-部署)
+5. [生产环境部署架构](#生产环境部署架构)
+6. [环境变量](#环境变量)
+7. [本地 Python 运行](#本地-python-运行)
+8. [Docker 部署](#docker-部署)
 9. [已知限制](#已知限制)
 
 ---
@@ -22,11 +22,10 @@
 
 | 要求 | 说明 |
 |-------------|--------|
-| MT4 管理员终端 | 必须在 Windows 机器上安装并授权 |
+| MT4 管理员终端 | 必须在 Windows 机器上安装并授权（用于获取 DLL） |
 | Manager 账户 | 在 MT4 服务器上配置好的管理员登录名/密码 |
 | MT4 服务器访问 | MT4 交易服务器的 IP:端口（默认端口 443） |
-| Python 3.11+ | 用于运行 gRPC 服务 |
-| Docker | 用于容器化部署 |
+| Docker | 用于容器化部署（基于 `tobix/pywine`，无需 Windows 宿主机） |
 
 ---
 
@@ -93,35 +92,79 @@ mt4-manager-api/api/mtmanapi.dll
 
 ---
 
+## 生产环境部署架构
+
+生产环境采用**微服务分离**部署方式，按功能将 MT4 Manager API 拆分为 7 个独立服务实例，各服务使用独立 Manager 账号和连接池。
+
+### 服务列表
+
+| 生产环境名称 | 服务模式 | 节点数 | 连接数 | 描述 |
+|---|---|---|---|---|
+| `mullet.mt4.trade.api` | 直连 | 2 | 5-10 | 交易服务（开仓/平仓/改单） |
+| `mullet.mt4.common.api` | 直连 | 2 | 5-10 | 查询服务（历史/报表/账户） |
+| `mullet.mt4.cache.api` | Pumping | 1 | 1 | 查询服务 Pumping 缓存模式 |
+| `mullet.mt4.notice` | Pumping | 1 | 1 | 订单成交/修改/平仓实时通知 |
+| `mullet.mt4.notice.config` | Pumping | 1 | 1 | 账户、账户组、产品配置变更通知 |
+| `mullet.mt4.quotes.kline` | Pumping | 1 | 1 | 行情 K 线服务 |
+| `mullet.mt4.trade.async` | 直连 | 1 | 5-10 | 批量平仓（异步交易） |
+
+### 生产环境建议
+
+**1. 多 Manager 账号：** 为不同服务创建独立的 Manager 账号
+
+- `manager_trade_api` — 交易服务专用（`trade.api` + `trade.async`）
+- `manager_cache_api` — 查询/缓存服务专用（`common.api` + `cache.api`）
+- `manager_notification` — 通知服务专用（`notice` + `notice.config`）
+- `manager_quotes` — 行情服务专用（`quotes.kline`）
+
+**2. 连接池配置：** 根据 MT4 License 限制调整
+
+```yaml
+# 直连服务（trade.api / common.api / trade.async）
+MT4_POOL_MIN: "5"
+MT4_POOL_MAX: "10"
+
+# Pumping 服务（cache.api / notice / notice.config / quotes.kline）
+MT4_POOL_MIN: "1"
+MT4_POOL_MAX: "1"
+```
+
+> MT4 服务器对 Manager API 连接有以下限制：
+> - **单 Manager 账号最大连接数**：由 MT4 License 决定
+> - **Pumping 连接**：每个 Pumping 连接占用独立 Manager 会话，不能同时发出直接请求
+> - **网络超时**：默认 30 秒无活动会断开，需定期调用 `Ping()`
+
+**3. 健康检查：** 连接池自动重连机制
+- 初始化重试：3 次，指数退避
+- 健康检查间隔：30 秒
+- 连续失败阈值：3 次后停止重试
+
+---
+
 ## 环境变量
 
-运行前配置 `.env` 文件或设置以下环境变量：
+运行前配置各服务的环境变量：
 
 | 变量 | 必填 | 示例 | 说明 |
 |----------|----------|---------|-------------|
-| `MT4_SERVER` | ✅ | `192.168.1.1:443` | MT4 交易服务器地址和端口 |
-| `MT4_MANAGER_LOGIN` | ✅ | `1000` | 管理员账户登录号 |
-| `MT4_MANAGER_PASSWORD` | ✅ | `secretpassword` | 管理员账户密码 |
-| `GRPC_PORT` | ❌ | `50051` | gRPC 服务端口（默认：50051） |
-| `API_KEY` | ❌ | `my-api-key` | gRPC 认证静态 API Key（启用后生效） |
-| `POOL_SIZE` | ❌ | `5` | 连接池中管理员接口连接数 |
-| `LOG_LEVEL` | ❌ | `INFO` | Python 日志级别 |
-| `MT4_DLL_PATH` | ❌ | `./api/mtmanapi.dll` | 覆盖默认 DLL 路径 |
-
-`.env` 示例：
-```env
-MT4_SERVER=ec2-13-215-220-114.ap-southeast-1.compute.amazonaws.com:443
-MT4_MANAGER_LOGIN=100
-MT4_MANAGER_PASSWORD=YourManagerPassword
-GRPC_PORT=50051
-POOL_SIZE=3
-```
+| `MT4_ACCESS_SERVER` | ✅ | `192.168.1.1:443` | MT4 交易服务器地址和端口 |
+| `MANAGER_LOGIN` | ✅ | `1000` | 管理员账户登录号 |
+| `MANAGER_PASSWORD` | ✅ | `secretpassword` | 管理员账户密码 |
+| `GRPC_PORT` | ❌ | `9001` | gRPC 服务端口（默认：9001） |
+| `MT4_POOL_MIN` | ❌ | `1` | 连接池最小连接数 |
+| `MT4_POOL_MAX` | ❌ | `5` | 连接池最大连接数 |
+| `MT4_SERVICE_MODE` | ❌ | `all` | 服务模式（`all` / `trade` / `query` / `pumping`） |
+| `MT4_PUMPING_ENABLED` | ❌ | `false` | 是否启用 Pumping 模式 |
+| `AUTH_ENABLED` | ❌ | `false` | 是否启用 API Key 认证 |
+| `REDIS_CACHE_ENABLED` | ❌ | `false` | 是否启用 Redis 缓存 |
+| `REDIS_HOST` | ❌ | `localhost` | Redis 主机 |
+| `REDIS_PORT` | ❌ | `6379` | Redis 端口 |
 
 ---
 
 ## 本地 Python 运行
 
-**要求：** Windows 或 Wine（参见 [Wine 部分](#基于-wine-的-linux-部署)）、Python 3.11+、`uv`。
+**要求：** Wine + Python 3.11+，或直接在 Windows 上运行。
 
 ```bash
 cd mt4-manager-api/
@@ -132,77 +175,101 @@ uv sync
 # 生成 protobuf 存根（如果尚未生成）
 bash gen.sh
 
-# 启动 gRPC 服务器
+# 启动 gRPC 服务器（Wine 环境）
+wine python server/server.py
+
+# 或直接在 Windows 上
 uv run python server/server.py
 ```
 
-服务器默认监听 `0.0.0.0:50051`。
+服务器默认监听 `0.0.0.0:9001`。
 
 **测试连接：**
 ```bash
 # 使用 grpcurl
 grpcurl -plaintext -H "x-api-key: your-key" \
-  -d '{}' localhost:50051 mt4.MT4Service/GetServerTime
+  -d '{}' localhost:9001 mt4.MT4Service/GetServerTime
 ```
 
 ---
 
 ## Docker 部署
 
-构建并运行容器：
+镜像基于 [`tobix/pywine`](https://github.com/webcomics/pywine)，内置 Wine，在 Linux 容器中直接运行 Windows DLL，**无需 Windows 宿主机**。`mtmanapi.dll` 通过 volume mount 挂载至容器。
 
+**构建镜像：**
 ```bash
-# 构建
 docker build -t mt4-manager-api:latest .
+```
 
-# 运行
+**运行单个服务（以交易服务为例）：**
+```bash
 docker run -d \
-  --name mt4-manager-api \
-  -p 50051:50051 \
-  -e MT4_SERVER="your-server:443" \
-  -e MT4_MANAGER_LOGIN="100" \
-  -e MT4_MANAGER_PASSWORD="password" \
-  -v $(pwd)/api:/app/api \
+  --name mt4-trade-api \
+  -p 9001:9001 \
+  -e MT4_ACCESS_SERVER="your-server:443" \
+  -e MANAGER_LOGIN="1001" \
+  -e MANAGER_PASSWORD="password" \
+  -e MT4_SERVICE_MODE="trade" \
+  -e MT4_POOL_MIN="5" \
+  -e MT4_POOL_MAX="10" \
+  -v $(pwd)/api/mtmanapi.dll:/app/api/mtmanapi.dll:ro \
   mt4-manager-api:latest
 ```
 
-> **重要：** 需将包含 `mtmanapi.dll` 的 `api/` 目录挂载到容器的 `/app/api/` 路径。
+> **重要：** `mtmanapi.dll` 必须通过 volume 挂载到 `/app/api/mtmanapi.dll`。
 
-**使用 Docker Compose：**
+**使用 Docker Compose（多服务）：**
 
-在 `docker-compose/docker-compose.yml` 中添加：
 ```yaml
 services:
-  mt4-manager-api:
+  mt4-trade-api:
     build: ../mt-api/mt4-manager-api
     ports:
-      - "50051:50051"
+      - "9001:9001"
     environment:
-      MT4_SERVER: "your-server:443"
-      MT4_MANAGER_LOGIN: "100"
-      MT4_MANAGER_PASSWORD: "password"
+      MT4_ACCESS_SERVER: "your-server:443"
+      MANAGER_LOGIN: "1001"
+      MANAGER_PASSWORD: "password"
+      MT4_SERVICE_MODE: "trade"
+      MT4_POOL_MIN: "5"
+      MT4_POOL_MAX: "10"
+    volumes:
+      - ./api/mtmanapi.dll:/app/api/mtmanapi.dll:ro
+    restart: unless-stopped
+
+  mt4-cache-api:
+    build: ../mt-api/mt4-manager-api
+    ports:
+      - "9002:9001"
+    environment:
+      MT4_ACCESS_SERVER: "your-server:443"
+      MANAGER_LOGIN: "1002"
+      MANAGER_PASSWORD: "password"
+      MT4_SERVICE_MODE: "query"
+      MT4_PUMPING_ENABLED: "true"
+      MT4_POOL_MIN: "1"
+      MT4_POOL_MAX: "1"
+    volumes:
+      - ./api/mtmanapi.dll:/app/api/mtmanapi.dll:ro
+    restart: unless-stopped
+
+  mt4-notice:
+    build: ../mt-api/mt4-manager-api
+    ports:
+      - "9003:9001"
+    environment:
+      MT4_ACCESS_SERVER: "your-server:443"
+      MANAGER_LOGIN: "1003"
+      MANAGER_PASSWORD: "password"
+      MT4_SERVICE_MODE: "pumping"
+      MT4_PUMPING_ENABLED: "true"
+      MT4_POOL_MIN: "1"
+      MT4_POOL_MAX: "1"
     volumes:
       - ./api/mtmanapi.dll:/app/api/mtmanapi.dll:ro
     restart: unless-stopped
 ```
-
----
-
-## 基于 Wine 的 Linux 部署
-
-`mtmanapi.dll` 是 Windows DLL，在 Linux 上需要 Wine：
-
-```bash
-# 安装 Wine（Ubuntu/Debian）
-sudo apt-get install wine32 wine64
-
-# Python ctypes 加载器会在配置好的情况下自动使用 Wine。
-# 如需设置 WINEPREFIX：
-export WINEPREFIX=$HOME/.wine_mt4
-wine wineboot --init
-```
-
-本项目的 `Dockerfile` 已包含 Linux 部署所需的 Wine 配置。DLL 通过 Python `ctypes` 经 Wine 桥接层加载。
 
 ---
 
