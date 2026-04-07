@@ -66,185 +66,265 @@ else:
     logger.warning("Not running on Windows — MT4 DLL will not be available. Mock mode only.")
 
 
-# ==================== vtable 索引常量 (MT4ManagerAPI.h build 1270) ====================
-# CManagerInterface 方法 vtable 序号 (从0开始)
+# ==================== vtable 索引常量 (MT4ManagerAPI.h build 1090) ====================
+# 基于本项目 api/MT4ManagerAPI.h (ManAPIProgramBuild 1090, Version 400)
+# 索引 = 类中虚函数声明的顺序(从0开始), 跨 build 版本 vtable 布局会变化。
+# 如果使用 build 1270 或更新版本的 DLL, 需要重新对照对应版本的头文件校准所有索引。
 
-# --- 基础 ---
+# --- 基础方法 ---
 VI_QUERY_INTERFACE         = 0
 VI_ADDREF                  = 1
 VI_RELEASE                 = 2
 VI_MEM_FREE                = 3
 VI_ERROR_DESCRIPTION       = 4
 VI_WORKING_DIRECTORY       = 5
-VI_LICENSE_CHECK           = 6
 
 # --- 连接 ---
-VI_CONNECT                 = 7
-VI_DISCONNECT              = 8
-VI_IS_CONNECTED            = 9
-VI_LOGIN                   = 10
-VI_LOGIN_SECURED           = 11
-VI_KEYS_SEND               = 12
-VI_PING                    = 13
-VI_PASSWORD_CHANGE         = 14
-VI_MANAGER_RIGHTS          = 15
-VI_SERVER_TIME             = 16
-VI_SERVER_TIME_MSC         = 17    # build 1270+ 新增
+VI_CONNECT                 = 6
+VI_DISCONNECT              = 7
+VI_IS_CONNECTED            = 8
+VI_LOGIN                   = 9
+VI_LOGIN_SECURED           = 10
+VI_KEYS_SEND               = 11
+VI_PING                    = 12
+VI_PASSWORD_CHANGE         = 13
+VI_MANAGER_RIGHTS          = 14
 
 # --- 服务器管理 ---
-VI_SRV_RESTART             = 18
-VI_SRV_CHARTS_SYNC         = 19
-VI_SRV_LIVEUPDATE_START    = 20
-VI_SRV_FEEDS_RESTART       = 21
-VI_EXTERNAL_COMMAND        = 22
+VI_SRV_RESTART             = 15
+VI_SRV_CHARTS_SYNC         = 16
+VI_SRV_LIVEUPDATE_START    = 17
+VI_SRV_FEEDS_RESTART       = 18
 
 # --- 配置 (CfgRequest*) ---
-VI_CFG_REQUEST_COMMON      = 23
-VI_CFG_UPDATE_COMMON       = 24
-VI_CFG_REQUEST_PLUGINS     = 25
-VI_CFG_UPDATE_PLUGINS      = 26
-VI_CFG_DELETE_PLUGINS      = 27
-VI_CFG_REQUEST_ACCESS      = 28
-VI_CFG_UPDATE_ACCESS       = 29
-VI_CFG_DELETE_ACCESS       = 30
-VI_CFG_SHIFT_ACCESS        = 31
-VI_CFG_REQUEST_DATASERVER  = 32
-VI_CFG_UPDATE_DATASERVER   = 33
-VI_CFG_DELETE_DATASERVER   = 34
-VI_CFG_SHIFT_DATASERVER    = 35
-VI_CFG_REQUEST_MANAGER     = 36    # ConManager 配置
-VI_CFG_UPDATE_MANAGER      = 37
-VI_CFG_DELETE_MANAGER      = 38
-VI_CFG_SHIFT_MANAGER       = 39
-VI_CFG_REQUEST_GROUP       = 40    # 组配置
-VI_CFG_UPDATE_GROUP        = 41
-VI_CFG_DELETE_GROUP        = 42
-VI_CFG_SHIFT_GROUP         = 43
-VI_CFG_REQUEST_SYMBOL      = 44
-VI_CFG_UPDATE_SYMBOL       = 45
-VI_CFG_DELETE_SYMBOL       = 46
-VI_CFG_SHIFT_SYMBOL        = 47
+VI_CFG_REQUEST_COMMON      = 19
+VI_CFG_REQUEST_TIME        = 20
+VI_CFG_REQUEST_BACKUP      = 21
+VI_CFG_REQUEST_SYMBOLGROUP = 22
+VI_CFG_REQUEST_ACCESS      = 23
+VI_CFG_REQUEST_DATASERVER  = 24
+VI_CFG_REQUEST_HOLIDAY     = 25
+VI_CFG_REQUEST_SYMBOL      = 26
+VI_CFG_REQUEST_GROUP       = 27
+VI_CFG_REQUEST_MANAGER     = 28
+VI_CFG_REQUEST_FEEDER      = 29
+VI_CFG_REQUEST_LIVEUPDATE  = 30
+VI_CFG_REQUEST_SYNC        = 31
+VI_CFG_REQUEST_PLUGINS     = 32
 
-# --- 服务器性能 & Feed ---
-VI_SRV_FEEDERS             = 48
-VI_SRV_FEEDER_LOG          = 49
-VI_PERFORMANCE_REQUEST     = 50
-VI_SERVER_LOGS             = 51
+VI_CFG_UPDATE_COMMON       = 33
+VI_CFG_UPDATE_ACCESS       = 34
+VI_CFG_UPDATE_DATASERVER   = 35
+VI_CFG_UPDATE_TIME         = 36
+VI_CFG_UPDATE_HOLIDAY      = 37
+VI_CFG_UPDATE_SYMBOL       = 38
+VI_CFG_UPDATE_SYMBOLGROUP  = 39
+VI_CFG_UPDATE_GROUP        = 40
+VI_CFG_UPDATE_MANAGER      = 41
+VI_CFG_UPDATE_FEEDER       = 42
+VI_CFG_UPDATE_BACKUP       = 43
+VI_CFG_UPDATE_LIVEUPDATE   = 44
+VI_CFG_UPDATE_SYNC         = 45
+VI_CFG_UPDATE_PLUGINS      = 46
 
-# --- Chart (历史K线) ---
-VI_CHART_REQUEST           = 52
-VI_CHART_ADD               = 53
-VI_CHART_UPDATE            = 54
-VI_CHART_DELETE            = 55
+VI_CFG_DELETE_ACCESS       = 47
+VI_CFG_DELETE_DATASERVER   = 48
+VI_CFG_DELETE_HOLIDAY      = 49
+VI_CFG_DELETE_SYMBOL       = 50
+VI_CFG_DELETE_GROUP        = 51
+VI_CFG_DELETE_MANAGER      = 52
+VI_CFG_DELETE_FEEDER       = 53
+VI_CFG_DELETE_LIVEUPDATE   = 54
+VI_CFG_DELETE_SYNC         = 55
 
-# --- Backup ---
-VI_BACKUP_INFO_USERS       = 56
-VI_BACKUP_INFO_ORDERS      = 57
-VI_BACKUP_REQUEST_USERS    = 58
-VI_BACKUP_REQUEST_ORDERS   = 59
-VI_BACKUP_RESTORE_USERS    = 60
-VI_BACKUP_RESTORE_ORDERS   = 61
+VI_CFG_SHIFT_ACCESS        = 56
+VI_CFG_SHIFT_DATASERVER    = 57
+VI_CFG_SHIFT_HOLIDAY       = 58
+VI_CFG_SHIFT_SYMBOL        = 59
+VI_CFG_SHIFT_GROUP         = 60
+VI_CFG_SHIFT_MANAGER       = 61
+VI_CFG_SHIFT_FEEDER        = 62
+VI_CFG_SHIFT_LIVEUPDATE    = 63
+VI_CFG_SHIFT_SYNC          = 64
+VI_CFG_SHIFT_PLUGINS       = 65
+
+# --- 服务器 Feed & 性能 ---
+VI_SRV_FEEDERS             = 66
+VI_SRV_FEEDER_LOG          = 67
+
+# --- Chart (历史K线 旧版) ---
+VI_CHART_REQUEST_OBSOLETE  = 68
+VI_CHART_ADD_OBSOLETE      = 69
+VI_CHART_UPDATE_OBSOLETE   = 70
+VI_CHART_DELETE_OBSOLETE   = 71
+
+# --- 性能 & Backup ---
+VI_PERFORMANCE_REQUEST     = 72
+VI_BACKUP_INFO_USERS       = 73
+VI_BACKUP_INFO_ORDERS      = 74
+VI_BACKUP_REQUEST_USERS    = 75
+VI_BACKUP_REQUEST_ORDERS   = 76
+VI_BACKUP_RESTORE_USERS    = 77
+VI_BACKUP_RESTORE_ORDERS   = 78
 
 # --- Admin 用户/订单 ---
-VI_ADM_USERS_REQUEST       = 62
-VI_ADM_TRADES_REQUEST      = 63
-VI_ADM_TRADES_DELETE       = 64
-VI_ADM_TRADE_RECORD_MODIFY = 65
-VI_ADM_BALANCE_CHECK       = 66
-VI_ADM_BALANCE_FIX         = 67
-
-# --- Pumping ---
-VI_PUMPING_SWITCH          = 68
-VI_PUMPING_SWITCH_EX       = 69
+VI_ADM_USERS_REQUEST       = 79
+VI_ADM_TRADES_REQUEST      = 80
+VI_ADM_BALANCE_CHECK       = 81   # AdmBalanceCheckObsolete (返回 int)
+VI_ADM_BALANCE_FIX         = 82
+VI_ADM_TRADES_DELETE       = 83
+VI_ADM_TRADE_RECORD_MODIFY = 84
 
 # --- Symbol ---
-VI_SYMBOLS_REFRESH         = 70
-VI_SYMBOLS_GET_ALL         = 71
-VI_SYMBOL_GET              = 72   # By name
-VI_SYMBOL_ADD              = 73
-VI_SYMBOL_HIDE             = 74
-VI_SYMBOL_INFO_GET         = 75
-VI_SYMBOL_CHANGE           = 76
-VI_SYMBOL_SEND_TICK        = 77
-VI_SYMBOLS_GROUP_GET       = 78
+VI_SYMBOLS_REFRESH         = 85
+VI_SYMBOLS_GET_ALL         = 86
+VI_SYMBOL_GET              = 87   # By name (填充 ConSymbol)
+VI_SYMBOL_INFO_GET         = 88   # 填充 SymbolInfo
+VI_SYMBOL_ADD              = 89
+VI_SYMBOL_HIDE             = 90
+VI_SYMBOL_CHANGE_OBSOLETE  = 91
+VI_SYMBOL_SEND_TICK        = 92
 
-# --- 用户 ---
-VI_GROUPS_REQUEST          = 79
-VI_GROUPS_GET              = 80   # pumping
-VI_GROUP_RECORD_GET        = 81   # pumping
-VI_USERS_REQUEST           = 82
-VI_USER_RECORDS_REQUEST    = 83
-VI_USER_RECORD_NEW         = 84
-VI_USER_RECORD_UPDATE      = 85
-VI_USERS_GROUP_OP          = 86
-VI_USER_PASSWORD_CHECK     = 87
-VI_USER_PASSWORD_SET       = 88
-VI_USERS_GET               = 89   # pumping
-VI_USER_RECORD_GET         = 90   # pumping
-VI_USERS_SYNC_START        = 91
-VI_USERS_SYNC_READ         = 92
-VI_USERS_SNAPSHOT          = 93
-VI_ONLINE_REQUEST          = 94
-VI_ONLINE_GET              = 95   # pumping
-VI_ONLINE_RECORD_GET       = 96   # pumping
+# --- 组 & 邮件 ---
+VI_GROUPS_REQUEST          = 93
+VI_MAIL_SEND               = 94
+VI_NEWS_SEND               = 95
+VI_JOURNAL_REQUEST         = 96
+
+# --- 用户 (直接请求, 非 Pumping) ---
+VI_USERS_REQUEST           = 97
+VI_USER_RECORDS_REQUEST    = 98
+VI_USER_RECORD_NEW         = 99
+VI_USER_RECORD_UPDATE      = 100
+VI_USERS_GROUP_OP          = 101
+VI_USER_PASSWORD_CHECK     = 102
+VI_USER_PASSWORD_SET       = 103
+VI_ONLINE_REQUEST          = 104
 
 # --- 交易 ---
-VI_TRADES_REQUEST          = 97
-VI_TRADE_RECORDS_REQUEST   = 98
-VI_TRADES_USER_HISTORY     = 99
-VI_TRADE_TRANSACTION       = 100
-VI_TRADE_CHECK_STOPS       = 101
-VI_TRADE_CLEAR_ROLLBACK    = 102
-VI_TRADES_GET              = 103  # pumping
-VI_TRADE_RECORD_GET        = 104  # pumping
-VI_TRADES_GET_BY_SYMBOL    = 105  # pumping
-VI_TRADES_GET_BY_LOGIN     = 106  # pumping
-VI_TRADES_GET_BY_MARKET    = 107  # pumping
-VI_TRADES_SNAPSHOT         = 108
-VI_TRADE_CALC_PROFIT       = 109
-
-# --- Dealer ---
-VI_DEALER_SWITCH           = 110
-VI_DEALER_REQUEST_GET      = 111
-VI_DEALER_SEND             = 112
-VI_DEALER_REJECT           = 113
-VI_DEALER_RESET            = 114
+VI_TRADE_TRANSACTION       = 105
+VI_TRADES_REQUEST          = 106
+VI_TRADE_RECORDS_REQUEST   = 107
+VI_TRADES_USER_HISTORY     = 108
+VI_TRADE_CHECK_STOPS       = 109
 
 # --- 报表 ---
-VI_REPORTS_REQUEST         = 115
-VI_DAILY_REPORTS_REQUEST   = 116
-VI_SUMMARY_GET_ALL         = 117
-VI_SUMMARY_GET             = 118
-VI_SUMMARY_GET_BY_COUNT    = 119
-VI_SUMMARY_GET_BY_TYPE     = 120
-VI_EXPOSURE_GET            = 121
-VI_EXPOSURE_VALUE_GET      = 122
+VI_REPORTS_REQUEST         = 110
+VI_DAILY_REPORTS_REQUEST   = 111
 
-# --- Margin ---
-VI_MARGINS_GET             = 123
-VI_MARGIN_LEVEL_GET        = 124
+# --- 外部命令 & 插件 ---
+VI_EXTERNAL_COMMAND        = 112
+VI_PLUGIN_UPDATE           = 113
+
+# --- Pumping ---
+VI_PUMPING_SWITCH          = 114
+
+# --- Pumping 缓存读取 (仅 Pumping 模式有效) ---
+VI_GROUPS_GET              = 115
+VI_GROUP_RECORD_GET        = 116
+VI_SYMBOL_INFO_UPDATED     = 117
+VI_USERS_GET               = 118
+VI_USER_RECORD_GET         = 119
+VI_ONLINE_GET              = 120
+VI_ONLINE_RECORD_GET       = 121
+VI_TRADES_GET              = 122
+VI_TRADES_GET_BY_SYMBOL    = 123
+VI_TRADES_GET_BY_LOGIN     = 124
+VI_TRADES_GET_BY_MARKET    = 125
+VI_TRADE_RECORD_GET        = 126
+VI_TRADE_CLEAR_ROLLBACK    = 127
+VI_MARGINS_GET             = 128
+VI_MARGIN_LEVEL_GET        = 129
+VI_REQUESTS_GET            = 130
+VI_REQUEST_INFO_GET        = 131
+VI_PLUGINS_GET             = 132
+VI_PLUGIN_PARAM_GET        = 133
+VI_MAIL_LAST               = 134
+VI_NEWS_GET                = 135
+VI_NEWS_TOTAL              = 136
+VI_NEWS_TOPIC_GET          = 137
+VI_NEWS_BODY_REQUEST       = 138
+VI_NEWS_BODY_GET           = 139
+
+# --- Dealer ---
+VI_DEALER_SWITCH           = 140
+VI_DEALER_REQUEST_GET      = 141
+VI_DEALER_SEND             = 142
+VI_DEALER_REJECT           = 143
+VI_DEALER_RESET            = 144
 
 # --- 杂项 ---
-VI_TICK_INFO_LAST          = 125
-VI_SYMBOL_INFO_UPDATED     = 126
-VI_BYTES_SENT              = 127
-VI_BYTES_RECEIVED          = 128
-VI_LOGS_OUT                = 129
-VI_LOGS_MODE               = 130
-VI_MAILS_REQUEST           = 131
-VI_MAIL_SEND               = 132
-VI_NEWS_GET                = 133
-VI_NEWS_TOTAL              = 134
-VI_NEWS_TOPIC_GET          = 135
-VI_NEWS_BODY_REQUEST       = 136
-VI_NEWS_BODY_GET           = 137
-VI_NEWS_SEND               = 138
-VI_JOURNAL_REQUEST         = 139
-VI_REQUESTS_GET            = 140  # pumping
-VI_REQUEST_INFO_GET        = 141  # pumping
-VI_PLUGINS_GET             = 142  # pumping
-VI_PLUGIN_PARAM_GET        = 143  # pumping
-VI_PLUGIN_UPDATE           = 144
+VI_TICK_INFO_LAST          = 145
+VI_SYMBOLS_GROUP_GET       = 146
+VI_SERVER_TIME             = 147
+VI_MAILS_REQUEST           = 148
+
+# --- 风控汇总 ---
+VI_SUMMARY_GET_ALL         = 149
+VI_SUMMARY_GET             = 150
+VI_SUMMARY_GET_BY_COUNT    = 151
+VI_SUMMARY_GET_BY_TYPE     = 152
+VI_SUMMARY_CURRENCY        = 153
+VI_EXPOSURE_GET            = 154
+VI_EXPOSURE_VALUE_GET      = 155
+
+# --- 保证金直接请求 (不需要 Pumping) ---
+VI_MARGIN_LEVEL_REQUEST    = 156
+VI_HISTORY_CORRECT         = 157
+
+# --- Chart (新版, RateInfo 含 int open/high/low/close) ---
+VI_CHART_REQUEST           = 158
+VI_CHART_ADD               = 159
+VI_CHART_UPDATE            = 160
+VI_CHART_DELETE            = 161
+VI_TICKS_REQUEST           = 162
+
+# --- 扩展 Pumping ---
+VI_PUMPING_SWITCH_EX       = 163
+
+# --- Sync ---
+VI_USERS_SYNC_START        = 164
+VI_USERS_SYNC_READ         = 165
+VI_USERS_SNAPSHOT          = 166
+VI_TRADES_SYNC_START       = 167
+VI_TRADES_SYNC_READ        = 168
+VI_TRADES_SNAPSHOT         = 169
+VI_DAILY_SYNC_START        = 170
+VI_DAILY_SYNC_READ         = 171
+
+# --- 利润重算 & Symbol 命令 ---
+VI_TRADE_CALC_PROFIT       = 172
+VI_SYMBOL_CHANGE           = 173
+
+# --- 网络统计 & 日志 ---
+VI_BYTES_SENT              = 174
+VI_BYTES_RECEIVED          = 175
+VI_MANAGER_COMMON          = 176
+VI_LOGS_OUT                = 177
+VI_LOGS_MODE               = 178
+
+# --- 授权 ---
+VI_LICENSE_CHECK           = 179
+
+# --- Gateway 配置 ---
+VI_CFG_REQUEST_GW_ACCOUNT  = 180
+VI_CFG_REQUEST_GW_MARKUP   = 181
+VI_CFG_REQUEST_GW_RULE     = 182
+VI_CFG_UPDATE_GW_ACCOUNT   = 183
+VI_CFG_UPDATE_GW_MARKUP    = 184
+VI_CFG_UPDATE_GW_RULE      = 185
+VI_CFG_DELETE_GW_ACCOUNT   = 186
+VI_CFG_DELETE_GW_MARKUP    = 187
+VI_CFG_DELETE_GW_RULE      = 188
+VI_CFG_SHIFT_GW_ACCOUNT    = 189
+VI_CFG_SHIFT_GW_MARKUP     = 190
+VI_CFG_SHIFT_GW_RULE       = 191
+
+# --- 新版余额校验 (返回 BalanceDiff*) ---
+VI_ADM_BALANCE_CHECK_NEW   = 192
+
+# --- 推送通知 ---
+VI_NOTIFICATIONS_SEND      = 193
 
 
 # ==================== DLL 加载 ====================
@@ -631,12 +711,16 @@ class MT4ManagerConnection:
         return self._read_array(ptr, ConSymbol, total.value, owned=False)  # 不释放 (静态缓存)
 
     def symbol_get(self, symbol: str) -> Optional[ConSymbol]:
-        """按名称获取品种"""
-        ptr = self._call(VI_SYMBOL_GET, ctypes.c_void_p,
-                         symbol.encode(), argtypes=(ctypes.c_char_p,))
-        if not ptr:
+        """按名称获取品种配置 (SymbolsRefresh 后才有效)
+        C++ 签名: SymbolGet(LPCSTR symbol, ConSymbol *cs) -> int
+        """
+        cs = ConSymbol()
+        ret = self._call(VI_SYMBOL_GET, ctypes.c_int,
+                         symbol.encode(), ctypes.byref(cs),
+                         argtypes=(ctypes.c_char_p, ctypes.c_void_p))
+        if ret != RET_OK:
             return None
-        return ctypes.cast(ptr, ctypes.POINTER(ConSymbol)).contents
+        return cs
 
     # ---- 组 ----
 
@@ -668,25 +752,34 @@ class MT4ManagerConnection:
                          argtypes=(ctypes.POINTER(ctypes.c_int),))
         return self._read_array(ptr, MarginLevel, total.value)
 
-    def margin_level_get(self, login: int) -> Optional[MarginLevel]:
-        """获取账户保证金级别 (Pumping 模式)"""
-        ptr = self._call(VI_MARGIN_LEVEL_GET, ctypes.c_void_p,
-                         ctypes.c_int(login),
-                         argtypes=(ctypes.c_int,))
-        if not ptr:
+    def margin_level_get(self, login: int, group: str = "") -> Optional[MarginLevel]:
+        """获取账户保证金级别 (Pumping 模式)
+        C++ 签名: MarginLevelGet(const int login, LPCSTR group, MarginLevel *margin) -> int
+        """
+        margin = MarginLevel()
+        ret = self._call(VI_MARGIN_LEVEL_GET, ctypes.c_int,
+                         ctypes.c_int(login), group.encode(),
+                         ctypes.byref(margin),
+                         argtypes=(ctypes.c_int, ctypes.c_char_p, ctypes.c_void_p))
+        if ret != RET_OK:
             return None
-        return ctypes.cast(ptr, ctypes.POINTER(MarginLevel)).contents
+        return margin
 
     # ---- Pumping ----
 
-    def pumping_switch(self, callback_fn: ctypes.c_void_p, param: int = 0) -> int:
+    def pumping_switch(self, callback_fn: ctypes.c_void_p) -> int:
         """切换到 Pumping 模式 (标准回调)
-        
-        callback 签名: void CALLBACK cb(int code, void* param)
+        C++ 签名: PumpingSwitch(MTAPI_NOTIFY_FUNC pfnFunc, HWND destwnd, UINT eventmsg, int flags)
+        非 GUI 环境下 destwnd=0, eventmsg=0, flags=0
+        callback 签名: void __stdcall cb(int code)
         """
         return self._call(VI_PUMPING_SWITCH, ctypes.c_int,
-                          callback_fn, ctypes.c_void_p(param),
-                          argtypes=(ctypes.c_void_p, ctypes.c_void_p))
+                          callback_fn,
+                          ctypes.c_void_p(0),    # HWND = NULL
+                          ctypes.c_uint(0),      # eventmsg = 0
+                          ctypes.c_int(0),       # flags = 0
+                          argtypes=(ctypes.c_void_p, ctypes.c_void_p,
+                                    ctypes.c_uint, ctypes.c_int))
 
     def pumping_switch_ex(self, callback_fn: ctypes.c_void_p, param: int = 0) -> int:
         """切换到扩展 Pumping 模式 (带数据的回调)
@@ -699,11 +792,16 @@ class MT4ManagerConnection:
 
     # ---- Dealer ----
 
-    def dealer_switch(self, callback_fn: ctypes.c_void_p, param: int = 0) -> int:
-        """切换到 Dealing 模式"""
+    def dealer_switch(self, callback_fn: ctypes.c_void_p) -> int:
+        """切换到 Dealing 模式
+        C++ 签名: DealerSwitch(MTAPI_NOTIFY_FUNC pfnFunc, HWND destwnd, UINT eventmsg)
+        非 GUI 环境下 destwnd=0, eventmsg=0
+        """
         return self._call(VI_DEALER_SWITCH, ctypes.c_int,
-                          callback_fn, ctypes.c_void_p(param),
-                          argtypes=(ctypes.c_void_p, ctypes.c_void_p))
+                          callback_fn,
+                          ctypes.c_void_p(0),    # HWND = NULL
+                          ctypes.c_uint(0),      # eventmsg = 0
+                          argtypes=(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint))
 
     def dealer_request_get(self) -> Optional[RequestInfo]:
         """获取当前待处理请求"""
@@ -712,11 +810,14 @@ class MT4ManagerConnection:
             return None
         return ctypes.cast(ptr, ctypes.POINTER(RequestInfo)).contents
 
-    def dealer_send(self, info: RequestInfo, requote: bool = False) -> int:
-        """确认或重报请求"""
+    def dealer_send(self, info: RequestInfo, requote: int = 0, mode: int = 0) -> int:
+        """确认或重报请求
+        C++ 签名: DealerSend(const RequestInfo *info, const int requote, const int mode)
+        requote=0 表示确认成交价, requote=1 表示重报 (Requote)
+        """
         return self._call(VI_DEALER_SEND, ctypes.c_int,
-                          ctypes.byref(info), ctypes.c_bool(requote),
-                          argtypes=(ctypes.c_void_p, ctypes.c_bool))
+                          ctypes.byref(info), ctypes.c_int(requote), ctypes.c_int(mode),
+                          argtypes=(ctypes.c_void_p, ctypes.c_int, ctypes.c_int))
 
     def dealer_reject(self, req_id: int) -> int:
         """拒绝请求"""
@@ -749,11 +850,16 @@ class MT4ManagerConnection:
         info.start  = start
         info.bars   = bars
 
-        total = ctypes.c_int(0)
+        # C++ 签名: ChartRequest(const ChartInfo *chart, __time32_t *timesign, int *total)
+        # timesign=0 表示获取所有数据; 传入上次同步的时间戳可做增量更新
+        timesign = ctypes.c_uint(0)   # __time32_t (32-bit unsigned)
+        total    = ctypes.c_int(0)
         ptr = self._call(
             VI_CHART_REQUEST, ctypes.c_void_p,
-            ctypes.byref(info), ctypes.byref(total),
-            argtypes=(ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)),
+            ctypes.byref(info), ctypes.byref(timesign), ctypes.byref(total),
+            argtypes=(ctypes.c_void_p,
+                      ctypes.POINTER(ctypes.c_uint),
+                      ctypes.POINTER(ctypes.c_int)),
         )
         return self._read_array(ptr, RateInfo, total.value)
 

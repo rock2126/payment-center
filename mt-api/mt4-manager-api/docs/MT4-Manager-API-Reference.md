@@ -36,6 +36,7 @@
 27. [盈亏计算](#盈亏计算)
 28. [数据结构参考](#数据结构参考)
 29. [返回码参考](#返回码参考)
+30. [Python 封装 DLL 原理详解](#python-封装-dll-原理详解)
 
 ---
 
@@ -983,6 +984,318 @@ printf("Profit: %.2f\n", trade.profit);
 | `PerformanceInfo` | 服务器性能监控数据 |
 | `BackupInfo` | 账户或订单的备份元数据 |
 | `TradeRestoreResult` | 备份恢复操作结果 |
+
+---
+
+## Python 封装 DLL 原理详解
+
+> 本节说明 `server/mt4_manager.py` 和 `server/mt4_types.py` 如何用 Python ctypes 封装 MT4 Manager API 的 C++ DLL，以及背后涉及的每个底层机制。
+
+---
+
+### 1. C++ 纯虚接口的内存布局
+
+MT4 Manager API 采用 **COM-style 纯虚接口**。`CManagerInterface` 继承自一个纯虚基类，所有方法都是 `virtual`：
+
+```cpp
+// MT4ManagerAPI.h (节选)
+class CManagerInterface {
+public:
+    virtual MTAPIRES __stdcall QueryInterface(...)   = 0;  // vtable[0]
+    virtual UINT     __stdcall AddRef()              = 0;  // vtable[1]
+    virtual UINT     __stdcall Release()             = 0;  // vtable[2]
+    virtual void     __stdcall MemFree(void* ptr)    = 0;  // vtable[3]
+    // ...
+    virtual MTAPIRES __stdcall Connect(LPCSTR server)= 0;  // vtable[6]
+    virtual MTAPIRES __stdcall Login(int login, LPCSTR pass) = 0; // vtable[9]
+    // ...
+};
+```
+
+C++ 编译器为每个含虚函数的类生成一张 **vtable（虚函数表）**：
+
+```
+内存中 CManagerInterface 对象的布局:
+┌─────────────────────┐
+│  vtable 指针 (8字节) │  ← 对象首8字节就是指向 vtable 的指针
+├─────────────────────┤
+│  成员变量 ...        │
+└─────────────────────┘
+
+vtable 本身:
+┌───────────────┬────────────────────────────────┐
+│ vtable[0]     │ → QueryInterface 函数地址       │
+│ vtable[1]     │ → AddRef 函数地址               │
+│ vtable[2]     │ → Release 函数地址              │
+│ vtable[3]     │ → MemFree 函数地址              │
+│ vtable[4]     │ → ErrorDescription 函数地址    │
+│ vtable[5]     │ → WorkingDirectory 函数地址    │
+│ vtable[6]     │ → Connect 函数地址             │
+│ vtable[7]     │ → Disconnect 函数地址          │
+│ vtable[8]     │ → IsConnected 函数地址         │
+│ vtable[9]     │ → Login 函数地址               │
+│    ...        │    ...                         │
+│ vtable[194]   │ → 最后一个方法地址             │
+└───────────────┴────────────────────────────────┘
+```
+
+**关键规律：vtable 索引 = 该方法在类中虚函数声明的顺序（从 0 开始），且跨 build 版本可能变化。**
+
+---
+
+### 2. Python 如何读取 vtable 并调用函数
+
+`create()` 方法从 DLL 获取对象指针，再读出 vtable 地址：
+
+```python
+ptr = MtManCreate(0)            # ptr 是 CManagerInterface* (void*)
+vtable_pp = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_void_p))
+self._vtable = vtable_pp[0]     # 对象第一个字（8字节）就是 vtable 指针
+```
+
+`_call()` 方法通过 vtable 索引 `vi` 定位函数地址，构造调用类型，然后调用：
+
+```python
+def _call(self, vi: int, restype, *args, argtypes=()):
+    vtable_ptr = ctypes.cast(self._vtable, ctypes.POINTER(ctypes.c_void_p))
+    func_addr  = vtable_ptr[vi]                              # 取第 vi 个函数地址
+    proto = FUNCTYPE(restype, ctypes.c_void_p, *argtypes)    # 构造函数类型
+    fn    = proto(func_addr)                                 # 绑定到地址
+    return fn(self._ptr, *args)                              # 调用: this + 参数
+```
+
+等价的 C++ 调用链：
+```
+Python: self._call(VI_CONNECT=6, c_int, b"127.0.0.1:443", argtypes=(c_char_p,))
+    ↓
+C++:    pMgr->Connect("127.0.0.1:443")
+    ↓
+汇编:   call [vtable + 6*8]   # 64位; 32位为 6*4
+```
+
+---
+
+### 3. `__stdcall` 调用约定
+
+C++ 方法使用 `__stdcall`，与默认的 `__cdecl` 区别在于**由被调用方（callee）而非调用方（caller）清理栈帧**。
+
+| 约定 | 栈清理方 | 参数顺序 | 用途 |
+|------|----------|----------|------|
+| `__cdecl` | 调用方 | 右→左压栈 | C 标准库默认 |
+| `__stdcall` | 被调用方 | 右→左压栈 | Win32 API、COM 接口 |
+| `__thiscall` | 被调用方 | 右→左，this 在 ECX | C++ 普通成员函数 |
+
+MT4 API 虽然是 C++ 虚函数，但用 `__stdcall` 修饰（而不是默认的 `__thiscall`），因此 `this` 指针也像普通参数一样压入栈，这使 ctypes 能够正确模拟：
+
+```python
+# Windows 下必须用 WINFUNCTYPE（对应 __stdcall），不能用 CFUNCTYPE（对应 __cdecl）
+FUNCTYPE = ctypes.WINFUNCTYPE
+
+# 函数类型: 返回 int, 第一个参数固定是 void*（this 指针）, 后跟业务参数
+proto = FUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_char_p)
+fn    = proto(func_addr)
+ret   = fn(self._ptr, b"127.0.0.1:443")
+#         ↑ this     ↑ server 参数
+```
+
+---
+
+### 4. `#pragma pack` 与 `_pack_ = 1`
+
+C++ 结构体默认会在字段之间插入 **对齐填充（padding）** 使访问更快，但 MT4 使用 `#pragma pack(push,1)` 取消了填充：
+
+```cpp
+// MT4ManagerAPI.h
+#pragma pack(push,1)
+struct TradeTransInfo {
+    UCHAR  type;          // 1 字节，offset=0
+    char   flags;         // 1 字节，offset=1
+    short  cmd;           // 2 字节，offset=2  ← 没有填充！
+    int    order;         // 4 字节，offset=4
+    int    orderby;       // 4 字节，offset=8
+    char   symbol[12];    // 12 字节，offset=12
+    // ... 共 96 字节
+};
+#pragma pack(pop)
+```
+
+Python ctypes 用 `_pack_ = 1` 对应：
+
+```python
+class TradeTransInfo(ctypes.Structure):
+    _pack_ = 1             # 对应 #pragma pack(push,1)
+    _fields_ = [
+        ("type",     ctypes.c_ubyte),    # 1 字节 → UCHAR
+        ("flags",    ctypes.c_byte),     # 1 字节 → char
+        ("cmd",      ctypes.c_short),    # 2 字节 → short  ← 注意不是 int！
+        ("order",    ctypes.c_int),      # 4 字节 → int
+        ("orderby",  ctypes.c_int),      # 4 字节 → int
+        ("symbol",   ctypes.c_char * 12),# 12 字节 → char[12]
+        # ...
+    ]
+```
+
+**如果漏写 `_pack_ = 1`，Python 会默认插入对齐填充，结构体大小和字段偏移都会与 DLL 不匹配，导致读取数据错乱或崩溃。**
+
+---
+
+### 5. 类型对应关系（C++ → ctypes）
+
+| C++ 类型 | ctypes 类型 | 大小 | 注意事项 |
+|----------|-------------|------|----------|
+| `int` | `c_int` | 4 字节 | |
+| `UINT` / `unsigned int` | `c_uint` | 4 字节 | |
+| `short` | `c_short` | 2 字节 | **容易误用 c_int** |
+| `char` | `c_byte` / `c_char` | 1 字节 | `c_char` 用于字符串 |
+| `UCHAR` / `unsigned char` | `c_ubyte` | 1 字节 | |
+| `double` | `c_double` | 8 字节 | |
+| `float` | `c_float` | 4 字节 | |
+| `BOOL` / `int` | `c_int` | 4 字节 | **不要用 c_bool（1字节）** |
+| `__time32_t` | `c_uint` | 4 字节 | 32位时间戳，非64位 |
+| `char[N]` | `c_char * N` | N 字节 | 自动处理 null 终止 |
+| `void*` / 指针 | `c_void_p` | 4/8 字节 | 依平台 |
+| `LPCSTR` (const char*) | `c_char_p` | 4/8 字节 | |
+| `MTAPIRES` (int) | `c_int` | 4 字节 | 返回码，参见返回码表 |
+
+**特别注意 `RateInfo` 的 OHLC 字段：**
+
+```cpp
+// MT4ManagerAPI.h
+struct RateInfo {
+    __time32_t ctm;    // 时间
+    int        open;   // 开盘价（整数点位！非浮点价格）
+    USHORT     high;   // 高于 open 的偏移，单位：点
+    USHORT     low;    // 低于 open 的偏移（正值表示更低）
+    int        close;  // 收盘价与 open 的偏移
+    double     vol;    // 成交量
+};
+```
+
+OHLC 不是双精度浮点，是**整数点位**，需结合 `ConSymbol.digits` 转换为真实价格：
+```python
+real_price = rate.open / (10 ** digits)
+```
+
+---
+
+### 6. 返回指针与内存所有权
+
+许多 API 函数返回 `void*`（指向 API 内部分配的数据数组）。**调用方必须用 `MemFree()` 释放**，否则内存泄漏。
+
+```python
+def trades_get(self) -> List[TradeRecord]:
+    total = ctypes.c_int(0)
+    ptr = self._call(VI_TRADES_GET, ctypes.c_void_p,
+                     ctypes.byref(total),
+                     argtypes=(ctypes.POINTER(ctypes.c_int),))
+    return self._read_array(ptr, TradeRecord, total.value)  # ← 内部调用 MemFree
+
+def _read_array(self, ptr, ctype, count: int, owned=True) -> list:
+    if not ptr or count <= 0:
+        return []
+    try:
+        arr = ctypes.cast(ptr, ctypes.POINTER(ctype * count)).contents
+        return list(arr)      # 深拷贝到 Python 列表
+    finally:
+        if owned and ptr:
+            self.mem_free(ptr) # 释放 DLL 分配的内存
+```
+
+**部分函数返回指向 DLL 内部静态对象的指针（如 `ErrorDescription`、`MarginLevelGet` 的某些重载）——这些指针不需要也不能调用 `MemFree`。** 判断依据：看 C++ 头文件注释或文档中是否说明返回值需要释放。
+
+---
+
+### 7. 传递结构体给 DLL
+
+需要传结构体指针时，用 `ctypes.byref()` 获取 C 级指针（比 `ctypes.pointer()` 开销小）：
+
+```python
+trans = TradeTransInfo()
+trans.type    = TT_BR_ORDER_OPEN
+trans.cmd     = OP_BUY
+trans.orderby = 12345
+trans.symbol  = b"EURUSD"
+trans.volume  = 100        # 1.00 手
+trans.price   = 1.08500
+
+# 等价 C++: manager->TradeTransaction(&trans, NULL, 0)
+ret = self._call(VI_TRADE_TRANSACTION, ctypes.c_int,
+                 ctypes.byref(trans),       # const TradeTransInfo*
+                 ctypes.c_void_p(0),        # const double* prices = NULL
+                 ctypes.c_int(0),           # int count = 0
+                 argtypes=(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int))
+```
+
+---
+
+### 8. vtable 索引与 build 版本
+
+**这是最容易出错的地方。** vtable 索引由头文件中虚函数的声明顺序决定。MetaQuotes 在新 build 中会在 vtable **中间**插入新方法，导致后续所有方法的索引全部偏移。
+
+```
+build 1090:  vtable[105] = TradeTransaction
+build 1270:  vtable[100] = TradeTransaction  ← 中间插入了5个新方法
+```
+
+本项目的 vtable 常量基于 `api/MT4ManagerAPI.h`（**build 1090**）。验证方法：
+
+```bash
+# 查看头文件中所有虚函数并编号（0-based）
+grep -n "virtual.*__stdcall" api/MT4ManagerAPI.h | awk '{print NR-1, $0}'
+```
+
+输出第一列即为该方法在 vtable 中的索引。
+
+**如果生产服务器的 DLL 是其他 build，必须从服务器 `api/` 目录复制对应的 `.dll` 和 `.h`，然后重新对照校准所有 `VI_*` 常量。**
+
+---
+
+### 9. 回调函数
+
+Pumping 和 Dealer 模式需要向 DLL 传入 Python 回调。**回调必须用 `WINFUNCTYPE`（`__stdcall`）包装，防止栈帧被 DLL 错误清理。**
+
+```python
+# 扩展 Pumping 回调签名:
+# void __stdcall callback(int code, int type, void* data, void* param)
+PUMPING_NOTIFY_FUNC = ctypes.WINFUNCTYPE(
+    None,                # 返回 void
+    ctypes.c_int,        # code
+    ctypes.c_int,        # type (TRANS_ADD / TRANS_UPDATE / TRANS_DELETE)
+    ctypes.c_void_p,     # data (根据 code 强转为不同结构体指针)
+    ctypes.c_void_p,     # param (用户自定义参数)
+)
+
+@PUMPING_NOTIFY_FUNC
+def on_pump(code, trans_type, data, param):
+    if code == PUMP_UPDATE_TRADES and data:
+        trade = ctypes.cast(data, ctypes.POINTER(TradeRecord)).contents
+        print(f"Trade update: #{trade.order} login={trade.login}")
+
+# 传入回调地址（不是 Python 函数对象，是 ctypes 包装后的 c_void_p）
+self._call(VI_PUMPING_SWITCH_EX, ctypes.c_int,
+           on_pump, ctypes.c_int(0), ctypes.c_void_p(0),
+           argtypes=(ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p))
+```
+
+**必须保持回调对象在整个 Pumping 期间存活（赋值给成员变量 `self._pump_cb`），否则 GC 回收后 DLL 调用的是悬空指针，导致段错误/崩溃。**
+
+---
+
+### 10. 常见坑汇总
+
+| 错误 | 现象 | 正确做法 |
+|------|------|----------|
+| vtable 索引用了错误 build 的值 | 调用错误函数，随机崩溃或返回乱码 | 用 `grep + awk` 从实际 `.h` 文件编号 |
+| 忘写 `_pack_ = 1` | 结构体字段偏移错乱，读取数据全是垃圾 | 所有对应 `pack(push,1)` 的结构体都加 `_pack_ = 1` |
+| 用 `c_int` 代替 `c_short` (如 `cmd` 字段) | 结构体后续字段偏移全部错误，96字节变118字节 | 对照头文件逐字段核对类型和大小 |
+| 用 `c_bool` 传 `BOOL` 参数 | 只传1字节，栈污染，函数读到错误值 | 用 `c_int(1)` / `c_int(0)` 代替 `c_bool` |
+| `c_double` 用于 `RateInfo.open/high/low/close` | 价格读取全是 NaN 或无意义浮点数 | 这些字段是 **整数点位**，用 `c_int` / `c_ushort` |
+| 忘记 `__time32_t` 是 32 位 | 时间戳截断成负数或错误值 | 用 `c_uint`（4字节），不是 `c_long`（8字节） |
+| 回调用 `CFUNCTYPE`（`__cdecl`）而不是 `WINFUNCTYPE`（`__stdcall`）| 调用返回后栈指针不对，随机崩溃 | Pumping/Dealer 回调必须用 `WINFUNCTYPE` |
+| 不释放 API 返回的指针 | 内存泄漏，长期运行后 OOM | 每次调用后 `MemFree(ptr)` |
+| 释放不该释放的静态指针 | 堆损坏，后续随机崩溃 | 只对动态分配的数组调用 `MemFree` |
+| 回调被 GC 回收 | Pumping 期间随机段错误 | 把回调赋给成员变量 `self._pump_cb = cb` 保活 |
+| 缺少参数（如 `ChartRequest` 的 `timesign`）| 参数全部偏移，返回错值或崩溃 | 严格对照头文件每个参数，包括输出参数 |
 
 ---
 
