@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
 """
-Parent 应用程式 (宿主机端)
-===========================
+Parent 应用程序（宿主机侧）
+============================
 功能：
-  1. 在背景执行绪启动 kms_proxy.py（KMS CONNECT Proxy）
-  2. 用 KMS GenerateDataKey 产生 AES-256 DEK，加密测试数据
-  3. 透过 VSOCK 连线至 Enclave，发送加密 payload
+  1. 在后台线程中启动 kms_proxy.py（KMS CONNECT 代理）
+  2. 通过 KMS GenerateDataKey 生成 AES-256 DEK，加密测试数据
+  3. 通过 VSOCK 连接 Enclave，发送加密载荷
   4. 接收解密结果并验证正确性
 
-执行前置条件：
+前提条件：
   - EC2 instance 已开启 Nitro Enclave 功能
   - IAM Role 具有 kms:GenerateDataKey + kms:Decrypt 权限
   - Enclave 已通过 nitro-cli run-enclave 启动（获取 ENCLAVE_CID）
 
-环境变数：
+环境变量：
   KMS_KEY_ID    KMS 密钥 ID 或 ARN（必填）
-  ENCLAVE_CID   Enclave CID（nitro-cli run-enclave 输出，预设 16）
-  AWS_REGION    AWS 区域（预设 us-east-1）
+  ENCLAVE_CID   Enclave CID（nitro-cli run-enclave 输出，默认 16）
+  AWS_REGION    AWS 区域（默认 us-east-1）
 
-执行：
+运行：
   KMS_KEY_ID=<key-id> ENCLAVE_CID=16 python3 parent.py
 """
 
@@ -183,7 +183,7 @@ def main() -> None:
     log.info("ciphertext    : %s ...", encrypted["ciphertext"][:48])
 
     # 4. 发送给 Enclave 解密 ──────────────────────────────────────────────────
-    log.info("向 Enclave (CID %d)...", ENCLAVE_CID)
+    log.info("向 Enclave (CID %d) 发送加密载荷...", ENCLAVE_CID)
     result = call_enclave("decrypt", encrypted)
 
     if "error" in result:

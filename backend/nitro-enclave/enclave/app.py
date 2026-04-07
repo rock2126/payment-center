@@ -32,7 +32,6 @@ import os
 import socket
 import threading
 import time
-from typing import Optional
 
 # ── 日志配置 ────────────────────────────────────────────────────────────────
 logging.basicConfig(
@@ -111,7 +110,12 @@ def start_bridge() -> None:
                     target=_handle_bridge_conn, args=(conn,), daemon=True
                 ).start()
             except OSError as exc:
-                log.error("桥接 Accept 异常: %s", exc)
+                # EINTR（信号中断）等瞬时错误直接重试；
+                # 若 socket 已不可用则记录并退出，外部不再重启（Enclave 会随之崩溃）
+                import errno as _errno
+                if exc.errno == _errno.EINTR:
+                    continue
+                log.error("桥接 Accept 异常（不可恢复）: %s", exc)
                 break
 
     threading.Thread(target=_loop, daemon=True).start()
@@ -183,6 +187,10 @@ def kms_decrypt_attestation(encrypted_dek_b64: str, kms_key_id: str, enc_ctx: di
         "--aws-session-token",       os.getenv("AWS_SESSION_TOKEN",     ""),
         "--ciphertext",              encrypted_dek_b64,
     ]
+    # 若加密时使用了 EncryptionContext，解密时必须传入相同的值，否则 KMS 会拒绝
+    if enc_ctx:
+        for k, v in enc_ctx.items():
+            cmd += ["--encryption-context", f"{k}={v}"]
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     if result.returncode != 0:
         raise RuntimeError(f"kmstool_enclave_cli 执行失败: {result.stderr.strip()}")
