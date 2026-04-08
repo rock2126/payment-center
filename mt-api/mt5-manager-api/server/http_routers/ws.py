@@ -230,7 +230,7 @@ async def ws_stream_events(
         "timestamp": _ts(),
     })
 
-    loop  = asyncio.get_event_loop()
+    loop  = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue(maxsize=512)
 
     t = _make_dispatcher_thread(ws.app.state.pumping, et_list, loop, queue, login=login, symbols=sym_set)
@@ -260,7 +260,7 @@ async def ws_orders(
 
     await _send_json(ws, {"type": "welcome", "message": "Order notification stream", "timestamp": _ts()})
 
-    loop  = asyncio.get_event_loop()
+    loop  = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue(maxsize=256)
 
     ORDER_TYPES = ["order.add", "order.update", "order.delete"]
@@ -291,7 +291,7 @@ async def ws_deals(
 
     await _send_json(ws, {"type": "welcome", "message": "Deal notification stream", "timestamp": _ts()})
 
-    loop  = asyncio.get_event_loop()
+    loop  = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue(maxsize=256)
 
     DEAL_TYPES = ["deal.add"]
@@ -322,7 +322,7 @@ async def ws_positions(
 
     await _send_json(ws, {"type": "welcome", "message": "Position notification stream", "timestamp": _ts()})
 
-    loop  = asyncio.get_event_loop()
+    loop  = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue(maxsize=256)
 
     POS_TYPES = ["position.add", "position.update", "position.delete"]
@@ -353,7 +353,7 @@ async def ws_margin_calls(
 
     await _send_json(ws, {"type": "welcome", "message": "Margin call notification stream", "timestamp": _ts()})
 
-    loop  = asyncio.get_event_loop()
+    loop  = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue(maxsize=128)
 
     MARGIN_TYPES = ["margin.call", "margin.stopout"]
@@ -395,7 +395,7 @@ async def ws_quotes(
         "timestamp": _ts(),
     })
 
-    loop  = asyncio.get_event_loop()
+    loop  = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue(maxsize=2048)
 
     QUOTE_TYPES = ["tick"]

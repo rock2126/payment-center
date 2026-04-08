@@ -84,11 +84,11 @@ def _svc(req: Request) -> QueryService:
     return QueryService(req.app.state.pool, req.app.state.cache)
 
 
-@router.get("/users/{login}", response_model=UserResp, summary="用户信息 (GetUser)")
-async def get_user(login: int, request: Request, _=Depends(require_auth)):
-    r = _svc(request).GetUser(_R(login=login), _Ctx())
-    result = _proto_to_dict(getattr(r, "result", None)) if r.ret_code == 0 else None
-    return UserResp(ret_code=r.ret_code, ret_msg=r.ret_msg, time_now=r.time_now, result=result)
+@router.get("/users/total", response_model=TotalResp, summary="用户总数 (GetUsersTotal)")
+async def get_users_total(request: Request, _=Depends(require_auth)):
+    r = _svc(request).GetUsersTotal(_R(), _Ctx())
+    total = getattr(getattr(r, "result", None), "total", 0) or 0
+    return TotalResp(ret_code=r.ret_code, ret_msg=r.ret_msg, time_now=r.time_now, total=total)
 
 
 @router.get("/users", response_model=UsersResp, summary="按组查询用户 (GetUsersFromGroup)")
@@ -103,11 +103,11 @@ async def get_users_from_group(
     return UsersResp(ret_code=r.ret_code, ret_msg=r.ret_msg, time_now=r.time_now, data=data)
 
 
-@router.get("/users/total", response_model=TotalResp, summary="用户总数 (GetUsersTotal)")
-async def get_users_total(request: Request, _=Depends(require_auth)):
-    r = _svc(request).GetUsersTotal(_R(), _Ctx())
-    total = getattr(getattr(r, "result", None), "total", 0) or 0
-    return TotalResp(ret_code=r.ret_code, ret_msg=r.ret_msg, time_now=r.time_now, total=total)
+@router.get("/users/{login}", response_model=UserResp, summary="用户信息 (GetUser)")
+async def get_user(login: int, request: Request, _=Depends(require_auth)):
+    r = _svc(request).GetUser(_R(login=login), _Ctx())
+    result = _proto_to_dict(getattr(r, "result", None)) if r.ret_code == 0 else None
+    return UserResp(ret_code=r.ret_code, ret_msg=r.ret_msg, time_now=r.time_now, result=result)
 
 
 @router.get("/accounts/{login}", response_model=AccountResp, summary="账户资金信息 (GetAccount)")

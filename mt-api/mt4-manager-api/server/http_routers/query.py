@@ -107,11 +107,11 @@ def _svc(req: Request) -> QueryService:
     return QueryService(req.app.state.pool, req.app.state.pumping)
 
 
-@router.get("/users/{login}", response_model=UserResp, summary="查询单账户 (GetUser)")
-async def get_user(login: int, request: Request, _=Depends(require_auth)):
-    r = _svc(request).GetUser(_R(login=login), _Ctx())
-    user = _proto_to_dict(r.user) if r.ret_code == 0 else None
-    return UserResp(ret_code=r.ret_code, ret_msg=r.ret_msg, user=user)
+@router.get("/users/online", response_model=OnlineResp, summary="在线账户 (GetUsersOnline)")
+async def get_users_online(request: Request, _=Depends(require_auth)):
+    r = _svc(request).GetUsersOnline(_R(), _Ctx())
+    records = [_proto_to_dict(rec) for rec in r.records]
+    return OnlineResp(ret_code=r.ret_code, ret_msg=r.ret_msg, records=records)
 
 
 @router.get("/users", response_model=UsersResp, summary="查询账户列表 (GetUsers)")
@@ -126,11 +126,11 @@ async def get_users(
     return UsersResp(ret_code=r.ret_code, ret_msg=r.ret_msg, users=users)
 
 
-@router.get("/users/online", response_model=OnlineResp, summary="在线账户 (GetUsersOnline)")
-async def get_users_online(request: Request, _=Depends(require_auth)):
-    r = _svc(request).GetUsersOnline(_R(), _Ctx())
-    records = [_proto_to_dict(rec) for rec in r.records]
-    return OnlineResp(ret_code=r.ret_code, ret_msg=r.ret_msg, records=records)
+@router.get("/users/{login}", response_model=UserResp, summary="查询单账户 (GetUser)")
+async def get_user(login: int, request: Request, _=Depends(require_auth)):
+    r = _svc(request).GetUser(_R(login=login), _Ctx())
+    user = _proto_to_dict(r.user) if r.ret_code == 0 else None
+    return UserResp(ret_code=r.ret_code, ret_msg=r.ret_msg, user=user)
 
 
 @router.get("/orders", response_model=OrdersResp, summary="所有开仓订单 (GetOpenOrders)")

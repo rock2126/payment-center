@@ -71,7 +71,7 @@ def _proto_to_dict(msg) -> Dict[str, Any]:
 
 
 def _svc(req: Request) -> QuotesService:
-    return QuotesService(req.app.state.pool, req.app.state.cache)
+    return QuotesService(req.app.state.pool, redis_cache=req.app.state.cache)
 
 
 # ---------------------------------------------------------------------------

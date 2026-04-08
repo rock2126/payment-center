@@ -103,7 +103,7 @@ async def ws_stream_events(
         "timestamp": _ts(),
     })
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue(maxsize=256)
 
     def _pump_to_queue():
@@ -226,7 +226,7 @@ async def ws_stream_dealer(
         "timestamp": _ts(),
     })
 
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     queue: asyncio.Queue = asyncio.Queue(maxsize=128)
 
     def _pump_dealer():
