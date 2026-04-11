@@ -1,0 +1,21 @@
+{
+  "CLIENT_ID_H5": "trade-h5-client",
+  "CLIENT_ID_PC": "trade-pc-client",
+  "CLIENT_SECRET_H5": "trade-h5-client-secret",
+  "CLIENT_SECRET_PC": "trade-pc-client-secret",
+  "DEBUG": false,
+  "HIDE_ACCOUNT_RENAME": false,
+  "HIDE_ACCOUNT_TRANSFER": false,
+  "HIDE_CREATE_ACCOUNT": false,
+  "HIDE_SWITCH_LANGUAGE": false,
+  "ID_CARD_ONLY": true,
+  "REGISTER_MODULE": true,
+  "SHOW_QUOTE_CATEGORY_ALL_TAB": true,
+  "SKIP_KYC_STEP_ONE": true,
+  "domain": "https://client.mullet.top",
+  "imgDomain": "https://file.mullet.top/files/",
+  "name": "Mullet",
+  "salesmartlyJSUrl": "https://plugin-code.salesmartly.com/js/project_247867_254558_1739880055.js",
+  "websiteUrl": "client.mullet.top",
+  "ws": "wss://websocket.mullet.top/websocketServer"
+}
