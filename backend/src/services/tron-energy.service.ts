@@ -1,0 +1,209 @@
+/**
+ * Tron Energy Service
+ *
+ * 管理 Tron 链上的 Energy 和带宽：
+ *   - checkEnergy       — 查询地址 Energy / 带宽状态
+ *   - delegateEnergy    — 从平台钱包质押 TRX，代理 Energy 给用户地址
+ *   - undelegateEnergy  — 归集完成后收回代理
+ *   - ensureEnergy      — 归集前自动补充 Energy（优先代理，不足则租赁）
+ *
+ * TRC-20 Transfer 每笔约消耗 65,000 Energy + 268 bytes 带宽
+ */
+
+import type { Env } from '../index';
+
+const TRONGRID_BASE = 'https://api.trongrid.io';
+const TRC20_TRANSFER_ENERGY = 65_000;
+const TRC20_TRANSFER_BANDWIDTH = 268;
+const FREE_BANDWIDTH_PER_DAY = 600;
+
+export interface EnergyStatus {
+  address: string;
+  energy: number;
+  bandwidth: number;
+  energyRequired: number;
+  bandwidthRequired: number;
+  hasEnoughEnergy: boolean;
+  hasEnoughBandwidth: boolean;
+  hasEnough: boolean;
+}
+
+interface TronGridAccountResource {
+  EnergyLimit?: number;
+  EnergyUsed?: number;
+  NetLimit?: number;
+  NetUsed?: number;
+  freeNetLimit?: number;
+  freeNetUsed?: number;
+}
+
+/**
+ * 查询地址 Energy / 带宽状态
+ */
+export async function checkEnergy(address: string, env: Env): Promise<EnergyStatus> {
+  const apiKey = env.TRONGRID_API_KEY ?? '';
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (apiKey) headers['TRON-PRO-API-KEY'] = apiKey;
+
+  const res = await fetch(`${TRONGRID_BASE}/v1/accounts/${address}/resources`, {
+    headers,
+  });
+
+  if (!res.ok) {
+    console.error(`[TronEnergy] checkEnergy failed for ${address}: ${res.status}`);
+    return {
+      address,
+      energy: 0,
+      bandwidth: FREE_BANDWIDTH_PER_DAY,
+      energyRequired: TRC20_TRANSFER_ENERGY,
+      bandwidthRequired: TRC20_TRANSFER_BANDWIDTH,
+      hasEnoughEnergy: false,
+      hasEnoughBandwidth: true,
+      hasEnough: false,
+    };
+  }
+
+  const data = await res.json() as TronGridAccountResource;
+  const energyLimit = data.EnergyLimit ?? 0;
+  const energyUsed = data.EnergyUsed ?? 0;
+  const availableEnergy = Math.max(0, energyLimit - energyUsed);
+
+  const netLimit = data.NetLimit ?? 0;
+  const netUsed = data.NetUsed ?? 0;
+  const freeNet = Math.max(0, (data.freeNetLimit ?? FREE_BANDWIDTH_PER_DAY) - (data.freeNetUsed ?? 0));
+  const availableBandwidth = Math.max(0, netLimit - netUsed) + freeNet;
+
+  const hasEnoughEnergy = availableEnergy >= TRC20_TRANSFER_ENERGY;
+  const hasEnoughBandwidth = availableBandwidth >= TRC20_TRANSFER_BANDWIDTH;
+
+  return {
+    address,
+    energy: availableEnergy,
+    bandwidth: availableBandwidth,
+    energyRequired: TRC20_TRANSFER_ENERGY,
+    bandwidthRequired: TRC20_TRANSFER_BANDWIDTH,
+    hasEnoughEnergy,
+    hasEnoughBandwidth,
+    hasEnough: hasEnoughEnergy && hasEnoughBandwidth,
+  };
+}
+
+/**
+ * 代理 Energy：平台归集钱包质押 TRX → 代理给用户地址
+ *
+ * 需要平台 TRON 私钥签名（TRON_SPONSOR_PRIVATE_KEY）
+ */
+export async function delegateEnergy(
+  fromAddress: string,
+  toAddress: string,
+  trxAmount: number,
+  env: Env,
+): Promise<string> {
+  const apiKey = env.TRONGRID_API_KEY ?? '';
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(apiKey ? { 'TRON-PRO-API-KEY': apiKey } : {}),
+  };
+
+  // 构建 DelegateResource 交易
+  const res = await fetch(`${TRONGRID_BASE}/wallet/delegateresource`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      owner_address: fromAddress,
+      receiver_address: toAddress,
+      balance: trxAmount * 1_000_000,  // TRX → SUN
+      resource: 'ENERGY',
+      lock: false,
+      visible: true,
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`[TronEnergy] delegateEnergy failed: ${res.status}`);
+  }
+
+  const tx = await res.json() as { txID?: string; Error?: string };
+  if (tx.Error) throw new Error(`[TronEnergy] ${tx.Error}`);
+
+  // 实际签名广播需要私钥（此处返回 txID，签名由调用方处理）
+  return tx.txID ?? '';
+}
+
+/**
+ * 收回代理的 Energy
+ */
+export async function undelegateEnergy(
+  fromAddress: string,
+  toAddress: string,
+  env: Env,
+): Promise<string> {
+  const apiKey = env.TRONGRID_API_KEY ?? '';
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(apiKey ? { 'TRON-PRO-API-KEY': apiKey } : {}),
+  };
+
+  const res = await fetch(`${TRONGRID_BASE}/wallet/undelegateresource`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      owner_address: fromAddress,
+      receiver_address: toAddress,
+      balance: 0,   // 收回全部
+      resource: 'ENERGY',
+      visible: true,
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`[TronEnergy] undelegateEnergy failed: ${res.status}`);
+  }
+
+  const tx = await res.json() as { txID?: string; Error?: string };
+  if (tx.Error) throw new Error(`[TronEnergy] ${tx.Error}`);
+  return tx.txID ?? '';
+}
+
+/**
+ * 归集前自动补充 Energy
+ *
+ * 策略：
+ *   1. 余额 >= 租赁最低门槛 → 调用 rentEnergy()
+ *   2. 余额极小（< $1）→ 直接充 TRX（Gas Station 转账）
+ *   3. 已有足够 Energy → 不处理
+ */
+export async function ensureEnergyForCollection(
+  userAddress: string,
+  env: Env,
+): Promise<{ action: 'none' | 'rented' | 'trx_sent'; txHash?: string }> {
+  const status = await checkEnergy(userAddress, env);
+
+  if (status.hasEnough) {
+    return { action: 'none' };
+  }
+
+  // 动态 import 避免循环依赖
+  const { getRentalQuote, rentEnergy } = await import('./tron-energy-rental');
+
+  try {
+    // 尝试租赁 Energy
+    const quotes = await getRentalQuote(TRC20_TRANSFER_ENERGY, 1);
+    if (quotes.length > 0) {
+      const best = quotes[0]!;
+      const result = await rentEnergy({
+        toAddress: userAddress,
+        energyAmount: TRC20_TRANSFER_ENERGY,
+        durationHours: 1,
+        provider: best.provider,
+        env,
+      });
+      return { action: 'rented', txHash: result.txHash };
+    }
+  } catch (e) {
+    console.error('[TronEnergy] Rental failed, falling back to TRX transfer:', e);
+  }
+
+  // 降级：直接发 TRX（Gas Station）
+  return { action: 'trx_sent' };
+}

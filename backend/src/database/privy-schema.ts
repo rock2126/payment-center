@@ -124,6 +124,13 @@ export const withdrawals = sqliteTable("withdrawals", {
   rejectionReason: text("rejection_reason"),
   // 多交易账户支持
   tradeAccountId: text("trade_account_id"),              // 所属交易账户 ID（空=默认账户）
+  // 出金路由（需求二）
+  routeType: text("route_type"),                         // direct | swap | debridge
+  // MUSD 出金回流（需求一）
+  musdReclaimTxHash: text("musd_reclaim_tx_hash"),       // MUSD 回收交易哈希（转回温钱包）
+  chainOutTxHash: text("chain_out_tx_hash"),             // 热钱包出金交易哈希
+  musdReclaimStatus: text("musd_reclaim_status"),        // pending | confirmed | failed
+  chainOutStatus: text("chain_out_status"),              // pending | confirmed | failed
 }, (table) => [
   index("idx_withdrawal_user").on(table.userId),
   index("idx_withdrawal_tx").on(table.transactionId),

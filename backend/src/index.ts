@@ -40,6 +40,8 @@ import tradePaymentRoutes from './routes/trade-payment';
 import depositAddressRoutes from './routes/deposit-address';
 import withdrawConfigRoutes from './routes/withdraw-config';
 import musdRoutes from './routes/musd-routes';
+import gatewayRoutes from './routes/gateway';
+import safeheronWebhookHandler from './services/safeheron/webhook.handler';
 import * as coboDatabaseSchema from './database/privy-schema';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import kmsRoutes from './routes/kms-routes';
@@ -99,12 +101,26 @@ export interface Env {
 	GOV_WALLET_ADDRESS?: string; // GOV wallet address
 	GOV_AUTH_ID?: string; // GOV authorization ID
 	GOV_PRIVATE_KEY?: string; // Set via: wrangler secret put GOV_PRIVATE_KEY
-	// Cobo WaaS 2.0 Configuration
-	COBO_API_KEY?: string; // Set via: wrangler secret put COBO_API_KEY
-	COBO_API_SECRET?: string; // Set via: wrangler secret put COBO_API_SECRET
-	COBO_WEBHOOK_PUBKEY?: string; // Cobo Portal 公钥，用于验证 Webhook 签名
-	COBO_ENV?: string; // production or development
-	D1_SAFEHERON_DATABASE?: D1Database; // Separate D1 database for Cobo charging/withdrawal system
+	// Cobo WaaS 2.0 Configuration (legacy, being replaced by Safeheron)
+	COBO_API_KEY?: string;
+	COBO_API_SECRET?: string;
+	COBO_WEBHOOK_PUBKEY?: string;
+	COBO_ENV?: string;
+	D1_SAFEHERON_DATABASE?: D1Database; // Safeheron D1 database
+	// Safeheron Configuration
+	SAFEHERON_API_KEY?: string;
+	SAFEHERON_RSA_PRIVATE_KEY?: string;   // PEM format RSA-2048 private key
+	SAFEHERON_PLATFORM_PUBLIC_KEY?: string; // Safeheron platform public key
+	SAFEHERON_API_BASE_URL?: string;
+	SAFEHERON_COSIGNER_CALLBACK_SECRET?: string;
+	SAFEHERON_HOT_WALLET_ID?: string;
+	SAFEHERON_HOT_WALLET_ADDRESS?: string;
+	SAFEHERON_HOT_WALLET_ID_TRON?: string;
+	SAFEHERON_HOT_WALLET_ADDRESS_TRON?: string;
+	SAFEHERON_HOT_WALLET_ID_ETH?: string;
+	SAFEHERON_HOT_WALLET_ADDRESS_ETH?: string;
+	SAFEHERON_WARM_WALLET_ID?: string;
+	SAFEHERON_WARM_WALLET_SOLANA_ADDRESS?: string;
 	// WebSocket Durable Object
 	WEBSOCKET_DO?: DurableObjectNamespace;
 	// AWS KMS Configuration (for multi-signer support)
@@ -238,6 +254,8 @@ app.route('/api/trade-payment/paymentApi', tradePaymentRoutes); // 管理后台�
 app.route('/api/deposit', depositAddressRoutes); // 存款地址 & 支持链/币种配置
 app.route('/api/withdraw', withdrawConfigRoutes); // 出金链 & 币种配置（独立于入金）
 app.route('/api/musd', musdRoutes); // MUSD 铸造/销毁 & 紧急暂停管理
+app.route('/api/v1/gateway', gatewayRoutes); // 第三方合作伙伴出入金 API
+app.route('/webhook/safeheron', safeheronWebhookHandler); // Safeheron 交易回调 & Co-Signer
 
 // WebSocket routes
 app.route('/ws', createWebSocketRoutes());
