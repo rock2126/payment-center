@@ -623,6 +623,103 @@ export async function burnMusdDirect(
 }
 
 /**
+ * SPL Token Transfer 指令（tag=3）
+ * source authority → destination token account
+ */
+function buildSplTransferIx(
+  source: PublicKey,
+  destination: PublicKey,
+  owner: PublicKey,
+  amount: bigint,
+): TransactionInstruction {
+  const data = Buffer.allocUnsafe(9);
+  data.writeUInt8(3, 0);
+  data.writeBigUInt64LE(amount, 1);
+  return new TransactionInstruction({
+    programId: TOKEN_PROG,
+    keys: [
+      { pubkey: source,      isSigner: false, isWritable: true },
+      { pubkey: destination, isSigner: false, isWritable: true },
+      { pubkey: owner,       isSigner: true,  isWritable: false },
+    ],
+    data,
+  });
+}
+
+/**
+ * 从用户 Privy 钱包的 MUSD ATA 转账到目标地址的 MUSD ATA。
+ * 用于 MUSD 回收：用户地址 → 温钱包。
+ * 用户 Privy 钱包签名（sign-only），faucet 作为 fee payer。
+ *
+ * @param env               - Worker 环境变量
+ * @param amount            - 转账数量（microunits，如 10000000 = 10 MUSD）
+ * @param fromTradeAccountId - 发送方 tradeAccountId（从 KV 查 Privy 钱包）
+ * @param toSolanaAddress   - 接收方 Solana 地址（base58）
+ */
+export async function transferMusd(
+  env: Env,
+  amount: bigint | string,
+  fromTradeAccountId: string,
+  toSolanaAddress: string,
+): Promise<string> {
+  const amountBn = BigInt(amount);
+  if (amountBn <= 0n) throw new Error('transfer amount must be > 0');
+
+  const userWallet = await getUserSolanaWallet(env, fromTradeAccountId);
+  if (!userWallet) {
+    throw new Error(`No Privy Solana wallet found for tradeAccountId=${fromTradeAccountId}`);
+  }
+
+  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for MUSD transfer');
+  }
+  const bs58 = (await import('bs58')).default;
+  const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+
+  const connection = getConnection(env);
+  const userPk     = new PublicKey(userWallet.address);
+  const toPk       = new PublicKey(toSolanaAddress);
+  const userAta    = getMusdAta(userPk);
+  const toAta      = getMusdAta(toPk);
+
+  // Ensure destination ATA exists (create if absent, fee paid by faucet)
+  const tx = new Transaction();
+  const toAtaInfo = await connection.getAccountInfo(toAta);
+  if (!toAtaInfo) {
+    tx.add(buildCreateAtaIdempotentIx(faucetKeypair.publicKey, toAta, toPk));
+  }
+  tx.add(buildSplTransferIx(userAta, toAta, userPk, amountBn));
+
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+  tx.recentBlockhash = blockhash;
+  tx.lastValidBlockHeight = lastValidBlockHeight;
+  tx.feePayer = faucetKeypair.publicKey;
+
+  // Privy signs as transfer authority (sign-only, no broadcast)
+  const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
+  const privy   = getPrivyClient(env);
+  const authCtx = getPrivyAuthContext(env);
+  const signResult = await privy.wallets().solana().signTransaction(
+    userWallet.walletId,
+    {
+      transaction: serialized,
+      authorization_context: authCtx,
+    },
+  );
+
+  // Add faucet signature and broadcast via Helius
+  const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
+  signedTx.partialSign(faucetKeypair);
+
+  const txHash = await connection.sendRawTransaction(signedTx.serialize(), {
+    skipPreflight: false,
+    preflightCommitment: 'confirmed',
+  });
+  console.log(`[MUSD Transfer] from=${userWallet.address} to=${toSolanaAddress} amount=${amountBn} txHash=${txHash}`);
+  return txHash;
+}
+
+/**
  * 充值入金后铸造 MUSD 的完整流程（合约方案，保留备用）：
  * 1. 确保用户 MUSD PDA 账户已初始化（idempotent）
  * 2. 铸造等额 MUSD

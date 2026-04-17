@@ -238,26 +238,14 @@ async function reclaimMusd(
   env: Env,
   params: { userSolanaAddress: string; amount: string; userId: string },
 ): Promise<string> {
-  // 动态 import（避免循环依赖）
-  const { mintMusdDirect } = await import('./musd');
+  const { transferMusd } = await import('./musd');
 
   const warmVaultAddress = (env as any).SAFEHERON_WARM_WALLET_SOLANA_ADDRESS;
   if (!warmVaultAddress) throw new Error('SAFEHERON_WARM_WALLET_SOLANA_ADDRESS not configured');
 
-  // MUSD 回收使用 SPL Transfer：用户地址 → 温钱包
-  // 此处借用 mintMusdDirect 的底层 Privy 签名能力，实际发送 SPL transfer 指令
-  // TODO: 实现独立的 transferMusd(env, from, to, amount) 函数
-  // 当前版本：写入 KV pending，由后台 cron 处理
-  const reclaimKey = `musd:reclaim:${params.userId}:${Date.now()}`;
-  if (env.KV) {
-    await env.KV.put(reclaimKey, JSON.stringify({
-      fromAddress: params.userSolanaAddress,
-      toAddress: warmVaultAddress,
-      amount: params.amount,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-    }), { expirationTtl: 3600 });
-  }
-
-  return reclaimKey; // 返回追踪 key，实际 txHash 异步填充
+  // MUSD 回收：用户 ATA → 温钱包 ATA（SPL Transfer，Privy 签名）
+  // amount 单位为 microunits（与链上一致，6 位精度）
+  const amountMicro = BigInt(Math.round(parseFloat(params.amount) * 1_000_000));
+  const txHash = await transferMusd(env, amountMicro, params.userId, warmVaultAddress);
+  return txHash;
 }
