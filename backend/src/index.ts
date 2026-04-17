@@ -12,8 +12,6 @@ import { createDBRoutes } from './database/routes';
 // import { neon } from '@neondatabase/serverless';
 
 import { createIndexerRoutes } from './containers';
-// DISABLED: Mars routes may cause startup timeout
-// import { createMarsRoutes } from './mars/routes';
 import { createNeonCommissionRoutes } from './neon/commission-routes';
 // import { runIncrementalSync, getIndexerHealth } from './services/substreamsIndexer';
 // import { collectVaultHistoricalData } from './services/vaultHistoricalCollector';
@@ -227,9 +225,6 @@ app.get('/api/my-ip', requireAdminAuth, async (c) => {
 // DISABLED: DEX routes cause startup timeout due to GraphQL client initialization
 // app.route('/dex', createDexRoutes());
 app.route('/mcp', createDBRoutes());
-// DISABLED: Mars routes may also cause startup timeout
-// app.route('/mars', createMarsRoutes());
-// app.route('/v1/api/mars', createMarsRoutes()); // V1 API compatibility
 app.route('/api/neon', createNeonCommissionRoutes());
 app.route('/api/tron-wallet', tronWalletRoutes); // TRON wallet creation (Privy Tier 2)
 app.route('/api/tron-transaction', tronTransactionRoutes); // TRON transaction signing (Privy Tier 2)
