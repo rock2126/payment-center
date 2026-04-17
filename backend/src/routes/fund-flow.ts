@@ -128,7 +128,7 @@ function buildWithdrawTimeline(uiStatus: string, hasBridgeStep: boolean) {
 //   endTime   ms timestamp
 // ----------------------------------------------------------------
 fundFlowRoutes.get('/history', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   const userId = c.req.query('accountId');
   if (!userId) {
@@ -262,7 +262,7 @@ fundFlowRoutes.get('/history', async (c) => {
 // 余额汇总（按 userId，可选 tradeAccountId）
 // ----------------------------------------------------------------
 fundFlowRoutes.get('/summary', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   const userId = c.req.query('userId');
   if (!userId) {
@@ -317,7 +317,7 @@ fundFlowRoutes.get('/summary', async (c) => {
 // 入金订单详情（含 uiStatus / timeline / networkFee 说明）
 // ----------------------------------------------------------------
 fundFlowRoutes.get('/deposit/:depositId', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const { depositId } = c.req.param();
 
   try {
@@ -357,7 +357,7 @@ fundFlowRoutes.get('/deposit/:depositId', async (c) => {
 // 出金订单详情（含 uiStatus / timeline / bridge & swap 关联订单）
 // ----------------------------------------------------------------
 fundFlowRoutes.get('/withdrawal/:withdrawId', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const { withdrawId } = c.req.param();
 
   try {

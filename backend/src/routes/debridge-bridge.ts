@@ -99,7 +99,7 @@ function mapToCoboChainId(chain: string): string {
 }
 
 interface Env {
-  D1_COBO_DATABASE?: D1Database;
+  D1_SAFEHERON_DATABASE?: D1Database;
   KV?: KVNamespace;
   COBO_API_KEY?: string;
   COBO_API_SECRET?: string;
@@ -262,7 +262,7 @@ app.post('/consolidate', async (c: Context) => {
     }
 
     // 保存订单到数据库
-    const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
     
     await db.insert(schema.bridgeOrders).values({
       orderId: order.orderId,
@@ -434,7 +434,7 @@ app.post('/withdraw', async (c: Context) => {
     // 🔒 出金安全验证（OTP 令牌校验）
     const verifyCode = body.verifyCode as string | undefined;
     if (verifyCode) {
-      const debridgeVerifyDb = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+      const debridgeVerifyDb = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
       const { validateVerifyCode } = await import('./verify-routes');
       const tokenCheck = await validateVerifyCode(verifyCode, debridgeVerifyDb);
       if (!tokenCheck.valid) {
@@ -445,7 +445,7 @@ app.post('/withdraw', async (c: Context) => {
     // 🔒 大额出金审批
     const { checkApprovalRequired, createApprovalRequest } = await import('../services/withdrawalApproval');
     if (checkApprovalRequired(amount)) {
-      const debridgeApprovalDb = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+      const debridgeApprovalDb = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
       const draftWithdrawId = `wd_bridge_pending_${Date.now().toString(36)}`;
       const approval = await createApprovalRequest({
         withdrawId: draftWithdrawId,
@@ -466,7 +466,7 @@ app.post('/withdraw', async (c: Context) => {
     }
 
     // 🔒 风控检查
-    const debridgeOut = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const debridgeOut = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
     const withdrawRisk = await checkAndIncrementWithdrawLimit({
       userId,
       amount,
@@ -512,7 +512,7 @@ app.post('/withdraw', async (c: Context) => {
     }
 
     // 检查可用余额 + 冻结
-    const dbForWithdraw = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const dbForWithdraw = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
     const frozenOk = await freezeBalance({
       userId,
       tokenId: 'SOL_USDC',
@@ -525,7 +525,7 @@ app.post('/withdraw', async (c: Context) => {
     }
 
     // 保存订单到数据库
-    const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
     
     await db.insert(schema.bridgeOrders).values({
       orderId: order.orderId,
@@ -620,7 +620,7 @@ app.get('/status/:orderId', async (c: Context) => {
     }
 
     // 先查询本地数据库
-    const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
     const localOrder = await db
       .select()
       .from(schema.bridgeOrders)
@@ -667,7 +667,7 @@ app.get('/orders', async (c: Context) => {
       }, 400);
     }
 
-    const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
 
     // 构建查询条件
     let conditions = [eq(schema.bridgeOrders.userId, userId)];
@@ -733,7 +733,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
   console.log('[DeBridge Monitor] 🔍 Starting bridge order check...');
 
   const kv = env.KV;
-  const db = drizzle(env.D1_COBO_DATABASE!, { schema });
+  const db = drizzle(env.D1_SAFEHERON_DATABASE!, { schema });
 
   if (!kv) {
     throw new Error('KV namespace not available');
@@ -749,7 +749,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
   
   // 初始化 Cobo 服务（用于执行合约调用）
   let transactionService: TransactionService | null = null;
-  if (env.COBO_API_KEY && env.COBO_API_SECRET && env.D1_COBO_DATABASE) {
+  if (env.COBO_API_KEY && env.COBO_API_SECRET && env.D1_SAFEHERON_DATABASE) {
     const baseUrl = env.COBO_ENV === 'development' 
       ? 'https://api.dev.cobo.com/v2'
       : 'https://api.cobo.com/v2';
@@ -758,7 +758,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
       apiSecret: env.COBO_API_SECRET,
       baseUrl,
     });
-    transactionService = new TransactionService(httpClient, env.D1_COBO_DATABASE);
+    transactionService = new TransactionService(httpClient, env.D1_SAFEHERON_DATABASE);
     console.log('[DeBridge Monitor] ✅ Cobo TransactionService initialized');
   } else {
     console.warn('[DeBridge Monitor] ⚠️ Cobo API not configured, bridge execution will be skipped');
@@ -1382,7 +1382,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
                   // 写入补入金记录
                   if (compensationAmount > 0n) {
                     try {
-                      const compDb = drizzle(env.D1_COBO_DATABASE!, { schema });
+                      const compDb = drizzle(env.D1_SAFEHERON_DATABASE!, { schema });
                       await compDb.insert(schema.depositCompensations).values({
                         compensationId:       `dc_bridge_${orderId}_${Date.now()}`,
                         userId:               localOrder.userId,
@@ -1600,7 +1600,7 @@ app.get('/debug/pending', async (c: Context) => {
     const pendingOrdersRaw = await kv.get(PENDING_ORDERS_KEY);
     const pendingOrders = pendingOrdersRaw ? JSON.parse(pendingOrdersRaw) : [];
 
-    const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
     const orders = await db
       .select()
       .from(schema.bridgeOrders)

@@ -168,7 +168,7 @@ function chainIdToNetwork(chainId: string | null | undefined): string {
  * Query: account, orderNo, status, tradeAccountId, startTime, endTime, current, pageSize
  */
 tradePaymentRoutes.get('/deposit/depositOrderListPage', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   const account      = c.req.query('account');        // userId / userEmail (fuzzy)
   const orderNo      = c.req.query('orderNo');        // depositId
@@ -250,7 +250,7 @@ function mapDepositStatus(s: string | null): string {
  * Query: orderNo (depositId)
  */
 tradePaymentRoutes.get('/deposit/getDepositOrderByOrderNo', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const orderNo = c.req.query('orderNo');
 
   if (!orderNo) {
@@ -319,7 +319,7 @@ tradePaymentRoutes.get('/deposit/getDepositOrderByOrderNo', async (c) => {
  *   pageSize       — 每页条数（默认20，最大100）
  */
 tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   const orderNo        = c.req.query('orderNo')?.trim();
   const channelOrderId = c.req.query('channelOrderId')?.trim();
@@ -583,7 +583,7 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
  *        current, pageSize
  */
 tradePaymentRoutes.get('/withdrawl/withdrawalOrderApprovalList', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   const status   = c.req.query('status') ?? 'WAIT';
   const current  = Math.max(1, parseInt(c.req.query('current') ?? '1'));
@@ -643,7 +643,7 @@ tradePaymentRoutes.get('/withdrawl/withdrawalOrderApprovalList', async (c) => {
  * 出金全部列表（含普通提现）
  */
 tradePaymentRoutes.get('/withdrawl/withdrawalOrderPageList', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   const account    = c.req.query('account');
   const orderNo    = c.req.query('orderNo');
@@ -750,7 +750,7 @@ function mapWithdrawalStatus(s: string | null): string {
  *   pageSize       — 每页条数（默认20，最大100）
  */
 tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   const orderNo        = c.req.query('orderNo')?.trim();
   const channelOrderId = c.req.query('channelOrderId')?.trim();
@@ -1042,7 +1042,7 @@ tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
  * Body: { orderNo: string, action: 'approve'|'reject', reason?: string, approver?: string }
  */
 tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const body = await c.req.json();
   const { orderNo, action, reason, approver = 'admin' } = body;
 
@@ -1140,7 +1140,7 @@ tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
  * Query: channelId（ID模糊）, channelName（名称模糊）, channelType, isActive
  */
 tradePaymentRoutes.get('/channelConfig/list', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const { channelId: channelIdKw, channelName: channelNameKw, channelType, isActive } = c.req.query();
 
   const conditions: any[] = [];
@@ -1171,7 +1171,7 @@ tradePaymentRoutes.get('/channelConfig/list', async (c) => {
  * Query: channelId（通道商唯一ID）
  */
 tradePaymentRoutes.get('/channelConfig/detail', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const channelId = c.req.query('channelId');
 
   if (!channelId) return c.json({ error: 'channelId is required' }, 400);
@@ -1207,7 +1207,7 @@ tradePaymentRoutes.get('/channelConfig/detail', async (c) => {
  * }
  */
 tradePaymentRoutes.post('/channelConfig/save', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const body = await c.req.json();
 
   const {
@@ -1276,7 +1276,7 @@ tradePaymentRoutes.post('/channelConfig/save', async (c) => {
  *         minAmount?, maxAmount?, configJson? }
  */
 tradePaymentRoutes.post('/channelConfig/update', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const body = await c.req.json();
 
   const {
@@ -1334,7 +1334,7 @@ tradePaymentRoutes.post('/channelConfig/update', async (c) => {
  * Body: { channelId, isActive: boolean }
  */
 tradePaymentRoutes.post('/channelConfig/updateStatus', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const body = await c.req.json();
 
   const { channelId, isActive } = body;
@@ -1366,7 +1366,7 @@ tradePaymentRoutes.post('/channelConfig/updateStatus', async (c) => {
  * Query: channelId（必填）, chainId（可选，按链筛选）
  */
 tradePaymentRoutes.get('/channelTokenConfig/list', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const { channelId, chainId } = c.req.query();
 
   if (!channelId) return c.json({ error: 'channelId is required' }, 400);
@@ -1395,7 +1395,7 @@ tradePaymentRoutes.get('/channelTokenConfig/list', async (c) => {
  *         minDepositAmount?, sellEnabled?, buyEnabled? }
  */
 tradePaymentRoutes.post('/channelTokenConfig/save', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const body = await c.req.json();
 
   const {
@@ -1438,7 +1438,7 @@ tradePaymentRoutes.post('/channelTokenConfig/save', async (c) => {
  *         sellEnabled?, buyEnabled? }
  */
 tradePaymentRoutes.post('/channelTokenConfig/update', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const body = await c.req.json();
 
   const { id, contractAddress, contractDecimals, minDepositAmount, sellEnabled, buyEnabled } = body;
@@ -1471,7 +1471,7 @@ tradePaymentRoutes.post('/channelTokenConfig/update', async (c) => {
  * Body: { id }
  */
 tradePaymentRoutes.post('/channelTokenConfig/delete', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const { id } = await c.req.json();
 
   if (!id) return c.json({ error: 'id is required' }, 400);
@@ -1515,7 +1515,7 @@ tradePaymentRoutes.post('/channelTokenConfig/delete', async (c) => {
  *   pageSize       — 每页条数（默认 20，最大 100）
  */
 tradePaymentRoutes.get('/channel/orderPageList', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   // ---- Parse params ----
   const ioOrderId      = c.req.query('ioOrderId')?.trim();
@@ -1771,7 +1771,7 @@ tradePaymentRoutes.get('/channel/orderPageList', async (c) => {
  *   pageSize     — 每页条数（默认 20，最大 100）
  */
 tradePaymentRoutes.get('/pendingBridge/userList', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   const chain          = c.req.query('chain')?.trim().toUpperCase();
   const token          = c.req.query('token')?.trim().toUpperCase();
@@ -1886,7 +1886,7 @@ tradePaymentRoutes.get('/pendingBridge/userList', async (c) => {
  *   kind   — bridge / swap（不填=合并输出）
  */
 tradePaymentRoutes.get('/pendingBridge/summary', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   const chain      = c.req.query('chain')?.trim().toUpperCase();
   const token      = c.req.query('token')?.trim().toUpperCase();
@@ -1977,7 +1977,7 @@ tradePaymentRoutes.get('/pendingBridge/summary', async (c) => {
  *   granularity — hour | day（不填则自动：< 3天 → hour，否则 → day）
  */
 tradePaymentRoutes.get('/stats/overview', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   // ---- Parse time range ----
   const now = Date.now();
@@ -2326,7 +2326,7 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
  */
 tradePaymentRoutes.get('/swapBridge/orderList', async (c) => {
   try {
-    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const {
       linkedOrderId,
       orderId,
@@ -2518,7 +2518,7 @@ tradePaymentRoutes.get('/swapBridge/orderList', async (c) => {
  */
 tradePaymentRoutes.get('/tokenConfig/list', async (c) => {
   try {
-    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const { chainId, keyword } = c.req.query();
 
     const conds: any[] = [];
@@ -2549,7 +2549,7 @@ tradePaymentRoutes.get('/tokenConfig/list', async (c) => {
  */
 tradePaymentRoutes.get('/tokenConfig/detail', async (c) => {
   try {
-    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const { id } = c.req.query();
     if (!id) return c.json({ error: 'id is required' }, 400);
 
@@ -2572,7 +2572,7 @@ tradePaymentRoutes.get('/tokenConfig/detail', async (c) => {
  */
 tradePaymentRoutes.post('/tokenConfig/save', async (c) => {
   try {
-    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const body = await c.req.json();
     const now = new Date();
     const {
@@ -2610,7 +2610,7 @@ tradePaymentRoutes.post('/tokenConfig/save', async (c) => {
  */
 tradePaymentRoutes.post('/tokenConfig/update', async (c) => {
   try {
-    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const body = await c.req.json();
     const { id, ...rest } = body;
     if (!id) return c.json({ error: 'id is required' }, 400);
@@ -2645,7 +2645,7 @@ tradePaymentRoutes.post('/tokenConfig/update', async (c) => {
  */
 tradePaymentRoutes.post('/tokenConfig/updateStatus', async (c) => {
   try {
-    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const { id, type, enabled } = await c.req.json();
     if (!id || !type) return c.json({ error: 'id and type are required' }, 400);
     if (type !== 'deposit' && type !== 'withdrawal') {
@@ -2696,7 +2696,7 @@ tradePaymentRoutes.post('/tokenConfig/updateStatus', async (c) => {
  *   updatedAt              — 数据计算时间
  */
 tradePaymentRoutes.get('/assets/healthMonitor', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const now = Date.now();
   const ts24hAgo = now - 24 * 60 * 60 * 1000;
   const ts30dAgo = now - 30 * 24 * 60 * 60 * 1000;
@@ -2906,7 +2906,7 @@ tradePaymentRoutes.get('/assets/healthMonitor', async (c) => {
  *   updatedAt
  */
 tradePaymentRoutes.get('/assets/lpMonitor', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const now = Date.now();
   const ts24hAgo = now - 24 * 60 * 60 * 1000;
 
@@ -3020,7 +3020,7 @@ tradePaymentRoutes.get('/assets/lpMonitor', async (c) => {
  */
 tradePaymentRoutes.get('/reconciliation/summary', async (c) => {
   try {
-    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const now = Date.now();
     const todayStart = new Date();
     todayStart.setHours(0, 0, 0, 0);
@@ -3102,7 +3102,7 @@ tradePaymentRoutes.get('/reconciliation/summary', async (c) => {
  */
 tradePaymentRoutes.get('/reconciliation/batchList', async (c) => {
   try {
-    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const q = c.req.query();
 
     const userId        = q.userId        || '';
@@ -3192,7 +3192,7 @@ tradePaymentRoutes.get('/reconciliation/batchList', async (c) => {
  */
 tradePaymentRoutes.get('/user/assetSummary', async (c) => {
   try {
-    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const userId = c.req.query('userId') || '';
     if (!userId) return c.json({ success: false, code: 400, msg: 'userId is required' }, 400);
 
@@ -3262,7 +3262,7 @@ tradePaymentRoutes.get('/user/assetSummary', async (c) => {
  */
 tradePaymentRoutes.get('/user/transactionList', async (c) => {
   try {
-    const db = drizzle(c.env.D1_COBO_DATABASE!);
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const q = c.req.query();
 
     const userId       = q.userId   || '';
@@ -3369,7 +3369,7 @@ tradePaymentRoutes.get('/user/transactionList', async (c) => {
  *   withdrawalStatuses — 出金订单状态枚举
  */
 tradePaymentRoutes.get('/config/filterOptions', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   try {
     const [channelRows, chainRows, tokenRows] = await Promise.all([
@@ -3482,7 +3482,7 @@ tradePaymentRoutes.get('/config/filterOptions', async (c) => {
  * Query: userId, tradeAccountId, sourceChain, startTime, endTime
  */
 tradePaymentRoutes.get('/depositCompensation/summary', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   const userId       = c.req.query('userId');
   const tradeAccId   = c.req.query('tradeAccountId');
@@ -3545,7 +3545,7 @@ tradePaymentRoutes.get('/depositCompensation/summary', async (c) => {
  *   startTime, endTime, current, pageSize
  */
 tradePaymentRoutes.get('/depositCompensation/list', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   const userId       = c.req.query('userId');
   const tradeAccId   = c.req.query('tradeAccountId');
@@ -3639,7 +3639,7 @@ tradePaymentRoutes.get('/depositCompensation/list', async (c) => {
  * Query: account, fillOrderNo, tradeAccountId, status, current, pageSize
  */
 tradePaymentRoutes.get('/depositFillOrder/list', async (c) => {
-  const db          = drizzle(c.env.D1_COBO_DATABASE!);
+  const db          = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const account     = c.req.query('account')?.trim();
   const fillOrderNo = c.req.query('fillOrderNo')?.trim();
   const tradeAccId  = c.req.query('tradeAccountId')?.trim();
@@ -3717,7 +3717,7 @@ tradePaymentRoutes.get('/depositFillOrder/list', async (c) => {
  * Query: id
  */
 tradePaymentRoutes.get('/depositFillOrder/detail', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const idParam = c.req.query('id');
   if (!idParam) {
     return c.json({ success: false, code: 400, msg: 'Missing required query param: id' }, 400);
@@ -3773,7 +3773,7 @@ tradePaymentRoutes.get('/depositFillOrder/detail', async (c) => {
  * Query: txHash (required), tradeAccountId (required)
  */
 tradePaymentRoutes.get('/depositFillOrder/validateTxHash', async (c) => {
-  const db             = drizzle(c.env.D1_COBO_DATABASE!);
+  const db             = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const txHash         = c.req.query('txHash')?.trim();
   const tradeAccountId = c.req.query('tradeAccountId')?.trim();
 
@@ -3846,7 +3846,7 @@ tradePaymentRoutes.get('/depositFillOrder/validateTxHash', async (c) => {
  * Body (旧版兼容): { userOrderNo, actualAmount, remark, voucherPicture }
  */
 tradePaymentRoutes.post('/depositFillOrder/save', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
   let body: any;
   try {

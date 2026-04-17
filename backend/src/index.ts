@@ -104,7 +104,7 @@ export interface Env {
 	COBO_API_SECRET?: string; // Set via: wrangler secret put COBO_API_SECRET
 	COBO_WEBHOOK_PUBKEY?: string; // Cobo Portal 公钥，用于验证 Webhook 签名
 	COBO_ENV?: string; // production or development
-	D1_COBO_DATABASE?: D1Database; // Separate D1 database for Cobo charging/withdrawal system
+	D1_SAFEHERON_DATABASE?: D1Database; // Separate D1 database for Cobo charging/withdrawal system
 	// WebSocket Durable Object
 	WEBSOCKET_DO?: DurableObjectNamespace;
 	// AWS KMS Configuration (for multi-signer support)
@@ -353,7 +353,7 @@ export default {
 				// 🔥 Solana 非 USDC 入金 → 自动 Jupiter Swap 为 USDC
 				console.log("💱 Auto-swapping Solana non-USDC deposits...");
 				try {
-					const depositSwapResult = await processDepositAutoSwaps(drizzleD1(env.D1_COBO_DATABASE!, { schema: coboDatabaseSchema }), env);
+					const depositSwapResult = await processDepositAutoSwaps(drizzleD1(env.D1_SAFEHERON_DATABASE!, { schema: coboDatabaseSchema }), env);
 					console.log(`✅ Deposit auto-swap: scanned ${depositSwapResult.scanned}, submitted ${depositSwapResult.submitted}, skipped ${depositSwapResult.skipped}, failed ${depositSwapResult.failed}`);
 				} catch (error) {
 					console.error("❌ Deposit auto-swap failed:", error);
@@ -362,7 +362,7 @@ export default {
 				// 🔥 Swap 订单状态跟踪（确认已提交的 swap）
 				console.log("🔄 Processing pending swap orders...");
 				try {
-					const swapResult = await processSwapOrders(drizzleD1(env.D1_COBO_DATABASE!, { schema: coboDatabaseSchema }), env);
+					const swapResult = await processSwapOrders(drizzleD1(env.D1_SAFEHERON_DATABASE!, { schema: coboDatabaseSchema }), env);
 					console.log(`✅ Swap orders: processed ${swapResult.processed}, completed ${swapResult.completed}, failed ${swapResult.failed}`);
 				} catch (error) {
 					console.error("❌ Swap order processing failed:", error);

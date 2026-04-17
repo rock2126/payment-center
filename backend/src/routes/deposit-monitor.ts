@@ -545,11 +545,11 @@ async function checkWalletDeposits(
                   console.log(`[DepositMonitor] ✅ MUSD minted: userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
                   // 🔥 有补偿金额时写入 depositCompensations
                   const compensationAmt = mintAmount - diff;
-                  if (compensationAmt > 0n && env.D1_COBO_DATABASE) {
+                  if (compensationAmt > 0n && env.D1_SAFEHERON_DATABASE) {
                     try {
                       const { drizzle: drzl } = await import('drizzle-orm/d1');
                       const sch = await import('../database/privy-schema');
-                      const compDb = drzl(env.D1_COBO_DATABASE, { schema: sch });
+                      const compDb = drzl(env.D1_SAFEHERON_DATABASE, { schema: sch });
                       await compDb.insert(sch.depositCompensations).values({
                         compensationId:       `dc_autobr_${depositRecord.txHash || Date.now()}_${walletAddress.slice(0, 8)}`,
                         userId:               privyUserId,
@@ -596,11 +596,11 @@ async function checkWalletDeposits(
             if (walletId) {
               // 查找关联的 depositId
               let linkedDepositId: string | undefined;
-              if (env.D1_COBO_DATABASE) {
+              if (env.D1_SAFEHERON_DATABASE) {
                 try {
                   const { drizzle: drizzleImport } = await import('drizzle-orm/d1');
                   const coboSch = await import('../database/privy-schema');
-                  const dbInner = drizzleImport(env.D1_COBO_DATABASE, { schema: coboSch });
+                  const dbInner = drizzleImport(env.D1_SAFEHERON_DATABASE, { schema: coboSch });
                   const found = await dbInner
                     .select({ depositId: coboSch.deposits.depositId })
                     .from(coboSch.deposits)
@@ -709,9 +709,9 @@ async function checkWalletDeposits(
  * 🔥 将充值记录写入 D1 数据库，供 Java 服务轮询
  */
 async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<void> {
-  const d1 = env.D1_COBO_DATABASE;
+  const d1 = env.D1_SAFEHERON_DATABASE;
   if (!d1) {
-    console.warn('[DepositMonitor] D1_COBO_DATABASE not configured, skipping D1 save');
+    console.warn('[DepositMonitor] D1_SAFEHERON_DATABASE not configured, skipping D1 save');
     return;
   }
 
@@ -936,11 +936,11 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
               // 🔥 有补偿金额时写入 depositCompensations
               const rawAmountBn2 = BigInt(deposit.rawAmount);
               const compensationAmt2 = mintAmountForD1 - rawAmountBn2;
-              if (compensationAmt2 > 0n && env.D1_COBO_DATABASE) {
+              if (compensationAmt2 > 0n && env.D1_SAFEHERON_DATABASE) {
                 try {
                   const { drizzle: drzl2 } = await import('drizzle-orm/d1');
                   const sch2 = await import('../database/privy-schema');
-                  const compDb2 = drzl2(env.D1_COBO_DATABASE, { schema: sch2 });
+                  const compDb2 = drzl2(env.D1_SAFEHERON_DATABASE, { schema: sch2 });
                   await compDb2.insert(sch2.depositCompensations).values({
                     compensationId:       `dc_autobr_${deposit.txHash || depositId}_${tradeAccountId.slice(0, 8)}`,
                     userId:               tradeAccountId,
@@ -1173,7 +1173,7 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
   }
 
   // 🔥 2. 也从 D1 数据库获取（userDepositAddresses 表）
-  const d1 = env.D1_COBO_DATABASE;
+  const d1 = env.D1_SAFEHERON_DATABASE;
   if (d1) {
     try {
       const { drizzle } = await import('drizzle-orm/d1');
@@ -1428,11 +1428,11 @@ app.get('/check/:chain/:address', async (c) => {
 
     // 2. 从 D1 userDepositAddresses 表查找（所有链）
     if (!userId || userId === 'unknown') {
-      if (env.D1_COBO_DATABASE) {
+      if (env.D1_SAFEHERON_DATABASE) {
         try {
           const { drizzle: drizzleD1 } = await import('drizzle-orm/d1');
           const coboSch = await import('../database/privy-schema');
-          const dbLookup = drizzleD1(env.D1_COBO_DATABASE, { schema: coboSch });
+          const dbLookup = drizzleD1(env.D1_SAFEHERON_DATABASE, { schema: coboSch });
           const found = await dbLookup
             .select({ userId: coboSch.userDepositAddresses.userId })
             .from(coboSch.userDepositAddresses)

@@ -54,9 +54,9 @@ export function createCoboRoutes() {
   
   // GET /api/v1/deposit/address
   app.get("/deposit/address", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -65,9 +65,9 @@ export function createCoboRoutes() {
 
   // GET /api/v1/balance
   app.get("/balance", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -295,7 +295,7 @@ export function createCoboRoutes() {
           console.log('[Withdraw] Using user Privy wallet');
 
           // amount 是小数字符串（如 "10"），转为 microunits 用于账本
-          const d1 = c.env.D1_COBO_DATABASE;
+          const d1 = c.env.D1_SAFEHERON_DATABASE;
           const userId = String(tradeAccountId);
           const amountMicro = String(Math.round(parseFloat(amount!) * 1_000_000));
           const withdrawalId = requestId;
@@ -519,7 +519,7 @@ export function createCoboRoutes() {
             });
           }
 
-          const d1 = c.env.D1_COBO_DATABASE;
+          const d1 = c.env.D1_SAFEHERON_DATABASE;
           const userId = String(tradeAccountId);
           const amountMicro = String(Math.round(parseFloat(amount!) * 1_000_000));
           const withdrawalId = requestId;
@@ -629,9 +629,9 @@ export function createCoboRoutes() {
 
   // GET /api/v1/deposits/pending - 查询待处理充值（mpx-trade 轮询用）
   app.get("/deposits/pending", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -640,9 +640,9 @@ export function createCoboRoutes() {
 
   // GET /api/v1/addresses/all - 获取所有钱包地址（mpx-trade 充值轮询用）
   app.get("/addresses/all", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -651,9 +651,9 @@ export function createCoboRoutes() {
 
   // GET /api/v1/deposit/history
   app.get("/deposit/history", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -662,9 +662,9 @@ export function createCoboRoutes() {
 
   // GET /api/v1/withdraw/history
   app.get("/withdraw/history", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -675,9 +675,9 @@ export function createCoboRoutes() {
   
   // POST /api/v1/wallets/create - 创建 MPC 组织控制钱包
   app.post("/wallets/create", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -686,9 +686,9 @@ export function createCoboRoutes() {
 
   // GET /api/v1/wallets/list - 列出所有钱包
   app.get("/wallets/list", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -697,9 +697,9 @@ export function createCoboRoutes() {
 
   // GET /api/v1/wallets/:walletId - 查询钱包详情
   app.get("/wallets/:walletId", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const walletId = c.req.param("walletId");
@@ -709,9 +709,9 @@ export function createCoboRoutes() {
 
   // GET /api/v1/wallet - 根据 userId 查询用户钱包
   app.get("/wallet", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -800,7 +800,7 @@ export function createCoboRoutes() {
       await c.env.KV?.put(`deposit:hot:solana:${wallet.address}`, '1', { expirationTtl: 1800 });
 
       // 🔥 同时写入 D1 数据库的 userDepositAddresses 表，供 Java 轮询充值使用
-      const d1 = c.env.D1_COBO_DATABASE;
+      const d1 = c.env.D1_SAFEHERON_DATABASE;
       if (d1) {
         try {
           const { drizzle } = await import('drizzle-orm/d1');
@@ -854,9 +854,9 @@ export function createCoboRoutes() {
 
   // POST /api/v1/addresses/create - 为钱包创建新地址
   app.post("/addresses/create", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -865,9 +865,9 @@ export function createCoboRoutes() {
 
   // GET /api/v1/transactions - 查询交易列表
   app.get("/transactions", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -927,9 +927,9 @@ export function createCoboRoutes() {
 
   // POST /api/v1/webhooks/cobo - Cobo Webhook 事件回调 (wallets.transaction.xxx 格式)
   app.post("/webhooks/cobo", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -939,9 +939,9 @@ export function createCoboRoutes() {
 
   // POST /api/v1/callbacks/cobo - Cobo 直接交易回调 (Deposit/Withdrawal 格式)
   app.post("/callbacks/cobo", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -952,9 +952,9 @@ export function createCoboRoutes() {
   
   // POST /api/v1/test/auto-consolidation
   app.post("/test/auto-consolidation", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -963,9 +963,9 @@ export function createCoboRoutes() {
 
   // GET /api/v1/test/cobo-quote
   app.get("/test/cobo-quote", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -976,9 +976,9 @@ export function createCoboRoutes() {
 
   // GET /api/v1/cobo/chains - 查询所有支持的链
   app.get("/cobo/chains", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);
@@ -987,9 +987,9 @@ export function createCoboRoutes() {
 
   // GET /api/v1/cobo/enabled-chains - 查询已启用的链
   app.get("/cobo/enabled-chains", async (c) => {
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) {
-      return c.json({ error: "D1_COBO_DATABASE not configured" }, 500);
+      return c.json({ error: "D1_SAFEHERON_DATABASE not configured" }, 500);
     }
 
     const handler = new CoboApiHandler(d1, c.env);

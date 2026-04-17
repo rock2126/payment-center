@@ -676,7 +676,7 @@ app.post('/deposit', async (c) => {
     return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
   }
 
-  const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
 
   try {
     const body = await c.req.json<{
@@ -850,7 +850,7 @@ app.post('/deposit', async (c) => {
  * }
  */
 app.post('/withdraw', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
 
   try {
     // 🔒 Privy Bearer token 验证（与 /api/solana-wallet/transfer 一致）
@@ -1122,7 +1122,7 @@ app.post('/withdraw', async (c) => {
  * 查询单个 Swap 订单状态
  */
 app.get('/order/:orderId', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
 
   const orderId = c.req.param('orderId');
   const orders = await db
@@ -1143,7 +1143,7 @@ app.get('/order/:orderId', async (c) => {
  * 查询用户 Swap 订单列表
  */
 app.get('/orders', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
 
   const userId = c.req.query('userId');
   const type = c.req.query('type');
@@ -1174,7 +1174,7 @@ app.get('/orders', async (c) => {
  * 由 scheduled handler 每分钟调用
  */
 app.post('/cron/process', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!, { schema });
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
   const result = await processSwapOrders(db, c.env);
   return c.json({ success: true, code: 200, data: result });
 });
@@ -1228,7 +1228,7 @@ async function confirmSwapDeposit(params: {
       .where(eq(schema.swapOrders.orderId, orderId));
 
     // 更新待 Swap 汇总（减少）
-    const dbInstance = drizzle(env.D1_COBO_DATABASE!, { schema });
+    const dbInstance = drizzle(env.D1_SAFEHERON_DATABASE!, { schema });
     const walletAddress = params.walletAddress;
     await updatePendingSwapSummary({ userId, walletAddress, token: fromToken, amount: fromAmount, delta: -1, db: dbInstance });
 
@@ -1256,7 +1256,7 @@ async function confirmSwapDeposit(params: {
         );
         if (compensationSwap > 0n) {
           try {
-            const compDb = drizzle(env.D1_COBO_DATABASE!, { schema });
+            const compDb = drizzle(env.D1_SAFEHERON_DATABASE!, { schema });
             await compDb.insert(schema.depositCompensations).values({
               compensationId:       `dc_swap_${orderId}_${Date.now()}`,
               userId,
@@ -1306,7 +1306,7 @@ async function confirmSwapWithdrawal(params: {
   env: Env;
 }): Promise<void> {
   const { orderId, userId, txHash, toToken, usdcAmount, expectedOutputAmount, withdrawId, env } = params;
-  const db = drizzle(env.D1_COBO_DATABASE!, { schema });
+  const db = drizzle(env.D1_SAFEHERON_DATABASE!, { schema });
 
   try {
     const confirmed = await confirmSolanaTransaction(env, txHash, 40);
@@ -1442,7 +1442,7 @@ export async function processSwapOrders(
             );
             if (compensationSync > 0n) {
               try {
-                const compDb = drizzle(env.D1_COBO_DATABASE!, { schema });
+                const compDb = drizzle(env.D1_SAFEHERON_DATABASE!, { schema });
                 await compDb.insert(schema.depositCompensations).values({
                   compensationId:       `dc_swapsync_${order.orderId}_${Date.now()}`,
                   userId:               order.userId,

@@ -141,7 +141,7 @@ app.post('/create', async (c) => {
     await c.env.KV?.put(`solana:wallet:privy-user:${privyUserId}`, String(tradeAccountId));
 
     // 🔥 同时写入 D1 数据库的 userDepositAddresses 表，供 Java 轮询充值使用
-    const d1 = c.env.D1_COBO_DATABASE;
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (d1) {
       try {
         const { drizzle } = await import('drizzle-orm/d1');
@@ -1027,7 +1027,7 @@ app.post('/transfer', async (c) => {
     if (verifyCode) {
       const { drizzle } = await import('drizzle-orm/d1');
       const { validateVerifyCode } = await import('./verify-routes');
-      const db = drizzle(c.env.D1_COBO_DATABASE!);
+      const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
       const tokenCheck = await validateVerifyCode(verifyCode, db);
       if (!tokenCheck.valid) {
         return c.json({ success: false, error: '安全验证令牌无效或已过期，请重新验证' }, 401);
@@ -1198,7 +1198,7 @@ app.post('/transfer', async (c) => {
       const { drizzle } = await import('drizzle-orm/d1');
       const { deductFrozenBalance } = await import('../services/ledger');
       const { withdrawals: withdrawalsTable } = await import('../database/privy-schema');
-      const db = drizzle(c.env.D1_COBO_DATABASE!);
+      const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
       // 生成 withdrawalId（与前端记录保持一致）
       const withdrawalId = `sol_direct_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;

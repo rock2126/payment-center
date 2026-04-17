@@ -130,12 +130,12 @@ database_name = "mars-liquid-database"
 database_id = "db7389fb-ea41-46d3-87aa-5d283618d113"
 migrations_dir = "drizzle"
 
-# ✅ Cobo WaaS 2.0 Database (separate charging/withdrawal system)
+# ✅ Safeheron Database (enterprise wallet / signing / collection system)
 [[d1_databases]]
-binding = "D1_COBO_DATABASE"
-database_name = "d1-cobo-database"
+binding = "D1_SAFEHERON_DATABASE"
+database_name = "d1-safeheron-database"
 database_id = "92a1d8b6-70d2-4a1b-a0fb-c130295c7498"
-migrations_dir = "drizzle/cobo"
+migrations_dir = "drizzle/safeheron"
 
 # ✅ KV Namespaces for caching
 [[kv_namespaces]]

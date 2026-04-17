@@ -235,11 +235,11 @@ async function ensureChainWallet(
     ]);
 
     // SOL 额外写 D1 userDepositAddresses
-    if (kvPrefix === 'solana' && env.D1_COBO_DATABASE) {
+    if (kvPrefix === 'solana' && env.D1_SAFEHERON_DATABASE) {
       try {
         const { drizzle } = await import('drizzle-orm/d1');
         const coboSchema = await import('../database/privy-schema');
-        const db = drizzle(env.D1_COBO_DATABASE, { schema: coboSchema });
+        const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema: coboSchema });
         const now = new Date();
         await db.insert(coboSchema.userDepositAddresses).values({
           userId: String(tradeAccountId),

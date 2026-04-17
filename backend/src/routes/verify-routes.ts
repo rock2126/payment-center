@@ -66,7 +66,7 @@ function genVerifyCode(): string {
 // Body: { userId: string, purpose?: string, email?: string }
 // ----------------------------------------------------------------
 verifyRoutes.post('/send-otp', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const body = await c.req.json();
   const { userId, purpose = 'withdrawal', email } = body;
 
@@ -124,7 +124,7 @@ verifyRoutes.post('/send-otp', async (c) => {
 // Body: { otpId: string, code: string }
 // ----------------------------------------------------------------
 verifyRoutes.post('/confirm-otp', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const body = await c.req.json();
   const { otpId, code } = body;
 
@@ -320,7 +320,7 @@ verifyRoutes.post('/wallet-sign', async (c) => {
   const otpId = genId('wsign');
 
   // Store as a verified OTP entry (purpose=wallet_sign)
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   await db.insert(otpVerifications).values({
     otpId,
     userId,
@@ -348,7 +348,7 @@ verifyRoutes.post('/wallet-sign', async (c) => {
 // Query: verifyCode
 // ----------------------------------------------------------------
 verifyRoutes.get('/check-token', async (c) => {
-  const db = drizzle(c.env.D1_COBO_DATABASE!);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const verifyCode = c.req.query('verifyCode');
 
   if (!verifyCode) {
