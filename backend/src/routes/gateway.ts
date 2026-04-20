@@ -137,6 +137,30 @@ gateway.post('/withdraw', async (c) => {
   // 查询用户 Solana 地址（MUSD 回收需要）
   const userSolanaAddress = await c.env.KV?.get(`user:solana:address:${body.userId}`);
 
+  // 预先写入 withdrawals 记录（main D1），用于跟踪 MUSD 回收和出金状态
+  let mainDb: ReturnType<typeof drizzle> | null = null;
+  if (c.env.D1_DATABASE) {
+    try {
+      mainDb = drizzle(c.env.D1_DATABASE, { schema: privySchema });
+      await (mainDb as any).insert(privySchema.withdrawals).values({
+        withdrawId: withdrawalId,
+        userId: body.userId,
+        walletId: null,
+        chainId: body.toChain.toUpperCase(),
+        tokenId: (body.fromToken ?? 'MUSD').toUpperCase(),
+        fromAddress: userSolanaAddress ?? null,
+        toAddress: body.toAddress,
+        amount: body.amount,
+        status: 'pending',
+        routeType: body.routeType ?? null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }).onConflictDoNothing();
+    } catch (dbErr: any) {
+      console.warn('[Gateway] Failed to pre-create withdrawal record:', dbErr.message);
+    }
+  }
+
   const gw = createStablecoinGateway(c.env);
   const result = await gw.withdraw({
     userId: body.userId,
@@ -149,6 +173,28 @@ gateway.post('/withdraw', async (c) => {
     routeType: body.routeType as any,
     userSolanaAddress: userSolanaAddress ?? undefined,
   });
+
+  // 更新 withdrawals 记录：写入 MUSD 回收 + 出金 hash 和状态
+  if (mainDb) {
+    try {
+      await (mainDb as any)
+        .update(privySchema.withdrawals)
+        .set({
+          status: result.status === 'success' ? 'completed' : result.status === 'failed' ? 'failed' : 'submitted',
+          routeType: result.route ?? body.routeType ?? null,
+          musdReclaimTxHash: result.musdReclaimTxHash ?? null,
+          chainOutTxHash: result.chainOutTxHash ?? null,
+          musdReclaimStatus: result.musdReclaimTxHash ? 'success' : null,
+          chainOutStatus: result.chainOutTxHash ? 'pending' : null,
+          txHash: result.chainOutTxHash ?? null,
+          submittedAt: new Date(),
+          updatedAt: new Date(),
+        })
+        .where(eq((privySchema.withdrawals as any).withdrawId, withdrawalId));
+    } catch (dbErr: any) {
+      console.warn('[Gateway] Failed to update withdrawal record:', dbErr.message);
+    }
+  }
 
   return c.json({
     code: 200,

@@ -505,6 +505,18 @@ async function checkWalletDeposits(
           console.log(`[DepositMonitor] 🧹 Cleared zero-balance cooldown: ${zeroKey}`);
         }
 
+        // 🔥 TRON 入金检测到余额增加 → 确保有足够 Energy 完成 TRC-20 归集
+        if (chain === 'tron') {
+          try {
+            const { ensureEnergyForCollection } = await import('../services/tron-energy.service');
+            const energyResult = await ensureEnergyForCollection(walletAddress, env);
+            console.log(`[DepositMonitor] ⚡ Tron energy ensured for ${walletAddress.slice(0, 10)}...: action=${energyResult.action} txHash=${energyResult.txHash ?? 'none'}`);
+          } catch (energyErr: any) {
+            // 不阻断入金流程，仅记录错误
+            console.warn(`[DepositMonitor] ⚠️ Tron energy check failed for ${walletAddress.slice(0, 10)}...:`, energyErr.message);
+          }
+        }
+
         // 🔥 Solana USDC 到账 → 铸造等额 MUSD（包含跨链桥到账场景）
         if (chain === 'solana' && symbol === 'USDC') {
           try {

@@ -249,6 +249,11 @@ app.route('/api/trade-payment/paymentApi', tradePaymentRoutes); // 管理后台�
 app.route('/api/deposit', depositAddressRoutes); // 存款地址 & 支持链/币种配置
 app.route('/api/withdraw', withdrawConfigRoutes); // 出金链 & 币种配置（独立于入金）
 app.route('/api/musd', musdRoutes); // MUSD 铸造/销毁 & 紧急暂停管理
+// 温钱包 MUSD 管理（warm-mint / warm-burn）— 额外加一层 requireAdminAuth 中间件
+const adminMusdApp = new Hono<{ Bindings: Env }>();
+adminMusdApp.use('*', requireAdminAuth);
+adminMusdApp.route('/', musdRoutes);
+app.route('/admin/musd', adminMusdApp);
 app.route('/api/v1/gateway', gatewayRoutes); // 第三方合作伙伴出入金 API
 app.route('/webhook/safeheron', safeheronWebhookHandler); // Safeheron 交易回调 & Co-Signer
 

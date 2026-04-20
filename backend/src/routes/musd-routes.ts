@@ -22,6 +22,8 @@ import {
   burnMusd,
   mintMusdDirect,
   burnMusdDirect,
+  mintMusdToAddress,
+  burnMusdFromAddress,
   setMusdPaused,
   getMusdBalance,
   getMusdConfigState,
@@ -200,6 +202,74 @@ musdRoutes.post('/burn', async (c) => {
     return c.json({ success: true, data: { tradeAccountId, amount, txHash: sig } });
   } catch (err: any) {
     console.error('[MUSD Route] burn error:', err);
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /admin/musd/mint  (admin-only warm wallet mint)
+ * 铸造 MUSD 到温钱包（Safeheron 温钱包备付金补充）
+ * Body: { amount: string, targetAddress?: string }
+ *   amount        — raw microunits（6 位小数整数，如 1000000 = 1 MUSD）
+ *   targetAddress — 目标 Solana 地址（默认使用 SAFEHERON_WARM_WALLET_SOLANA_ADDRESS）
+ */
+musdRoutes.post('/warm-mint', async (c) => {
+  if (!requireAdminKey(c.env, c.req)) {
+    return c.json({ success: false, error: 'Unauthorized' }, 401);
+  }
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ success: false, error: 'Invalid JSON body' }, 400); }
+  const { amount, targetAddress } = body;
+  if (!amount) {
+    return c.json({ success: false, error: 'amount is required' }, 400);
+  }
+  const warmWalletAddress = targetAddress ?? (c.env as any).SAFEHERON_WARM_WALLET_SOLANA_ADDRESS;
+  if (!warmWalletAddress) {
+    return c.json({ success: false, error: 'SAFEHERON_WARM_WALLET_SOLANA_ADDRESS not configured and no targetAddress provided' }, 500);
+  }
+  try {
+    const sig = await mintMusdToAddress(c.env, BigInt(amount), warmWalletAddress);
+    return c.json({
+      success: true,
+      data: { targetAddress: warmWalletAddress, amount, txHash: sig },
+    });
+  } catch (err: any) {
+    console.error('[MUSD Route] warm-mint error:', err);
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /admin/musd/burn  (admin-only warm wallet burn)
+ * 从温钱包销毁 MUSD（备付金回收）
+ * Body: { amount: string, sourceAddress?: string }
+ *   amount        — raw microunits（6 位小数整数）
+ *   sourceAddress — 来源 Solana 地址（默认使用 SAFEHERON_WARM_WALLET_SOLANA_ADDRESS）
+ *
+ * 注意：此操作要求温钱包 ATA 的 token account owner 是 MUSD mint authority。
+ */
+musdRoutes.post('/warm-burn', async (c) => {
+  if (!requireAdminKey(c.env, c.req)) {
+    return c.json({ success: false, error: 'Unauthorized' }, 401);
+  }
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ success: false, error: 'Invalid JSON body' }, 400); }
+  const { amount, sourceAddress } = body;
+  if (!amount) {
+    return c.json({ success: false, error: 'amount is required' }, 400);
+  }
+  const warmWalletAddress = sourceAddress ?? (c.env as any).SAFEHERON_WARM_WALLET_SOLANA_ADDRESS;
+  if (!warmWalletAddress) {
+    return c.json({ success: false, error: 'SAFEHERON_WARM_WALLET_SOLANA_ADDRESS not configured and no sourceAddress provided' }, 500);
+  }
+  try {
+    const sig = await burnMusdFromAddress(c.env, BigInt(amount), warmWalletAddress);
+    return c.json({
+      success: true,
+      data: { sourceAddress: warmWalletAddress, amount, txHash: sig },
+    });
+  } catch (err: any) {
+    console.error('[MUSD Route] warm-burn error:', err);
     return c.json({ success: false, error: err.message }, 500);
   }
 });

@@ -545,6 +545,72 @@ export async function mintMusdDirect(
 }
 
 /**
+ * 铸造 MUSD 到任意 Solana 地址（用于温钱包备付金管理）。
+ * 使用 mint authority 直接铸造，不需要 Privy 钱包查询。
+ *
+ * @param env           - Worker 环境变量
+ * @param amount        - 铸币数量（microunits，6 位小数）
+ * @param targetAddress - 目标 Solana 地址（base58），如温钱包地址
+ */
+export async function mintMusdToAddress(
+  env: Env,
+  amount: bigint | string,
+  targetAddress: string,
+): Promise<string> {
+  const amountBn = BigInt(amount);
+  if (amountBn <= 0n) throw new Error('mint amount must be > 0');
+
+  const connection = getConnection(env);
+  const authority  = getMintAuthority(env);
+  const targetPk   = new PublicKey(targetAddress);
+  const targetAta  = getMusdAta(targetPk);
+
+  const tx = new Transaction();
+
+  // 如果目标 ATA 不存在，先创建（平台付租金，idempotent）
+  const ataInfo = await connection.getAccountInfo(targetAta);
+  if (!ataInfo) {
+    tx.add(buildCreateAtaIdempotentIx(authority.publicKey, targetAta, targetPk));
+  }
+
+  tx.add(buildSplMintToIx(targetAta, authority.publicKey, amountBn));
+  const sig = await sendAndWait(connection, tx, [authority]);
+  console.log(`[MUSD Direct] mintToAddress targetAta=${targetAta.toBase58()} target=${targetAddress} amount=${amountBn} sig=${sig}`);
+  return sig;
+}
+
+/**
+ * 销毁任意 Solana 地址 ATA 中的 MUSD（用于温钱包备付金管理）。
+ * 使用 mint authority 签名 burn 指令（burn authority = mint authority, 仅适用于 mintAuthority 控制的 ATA）。
+ * 注意：标准 SPL burn 中 authority 必须是 ATA 的 token account owner，因此本函数仅适用于
+ * mint authority 同时作为 ATA owner 的场景（如温钱包 ATA 由 mint authority 创建并持有）。
+ *
+ * @param env           - Worker 环境变量
+ * @param amount        - 销毁数量（microunits，6 位小数）
+ * @param sourceAddress - 来源 Solana 地址（base58），即 ATA owner，如温钱包地址
+ */
+export async function burnMusdFromAddress(
+  env: Env,
+  amount: bigint | string,
+  sourceAddress: string,
+): Promise<string> {
+  const amountBn = BigInt(amount);
+  if (amountBn <= 0n) throw new Error('burn amount must be > 0');
+
+  const connection = getConnection(env);
+  const authority  = getMintAuthority(env);
+  const sourcePk   = new PublicKey(sourceAddress);
+  const sourceAta  = getMusdAta(sourcePk);
+
+  // Burn: authority must be the ATA owner (温钱包 ATA owner = mint authority for admin-controlled vaults)
+  const tx = new Transaction();
+  tx.add(buildSplBurnIx(sourceAta, authority.publicKey, amountBn));
+  const sig = await sendAndWait(connection, tx, [authority]);
+  console.log(`[MUSD Direct] burnFromAddress sourceAta=${sourceAta.toBase58()} source=${sourceAddress} amount=${amountBn} sig=${sig}`);
+  return sig;
+}
+
+/**
  * 构建 MUSD burn 指令（可合并进其他交易做原子操作）
  * authority = 用户 Privy 钱包，需在同一笔交易中由 Privy 签名
  */
