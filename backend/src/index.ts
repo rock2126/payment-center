@@ -119,6 +119,8 @@ export interface Env {
 	SAFEHERON_HOT_WALLET_ADDRESS_ETH?: string;
 	SAFEHERON_WARM_WALLET_ID?: string;
 	SAFEHERON_WARM_WALLET_SOLANA_ADDRESS?: string;
+	SAFEHERON_COSIGNER_PUBLIC_KEY?: string;    // Co-Signer 二进制程序的 RSA 公钥（PEM），用于验证 V3 回调签名
+	SAFEHERON_CALLBACK_PRIVATE_KEY?: string;   // 回调服务 RSA 私钥（PEM），用于签名 Co-Signer V3 响应（默认使用 SAFEHERON_RSA_PRIVATE_KEY）
 	// WebSocket Durable Object
 	WEBSOCKET_DO?: DurableObjectNamespace;
 	// AWS KMS Configuration (for multi-signer support)

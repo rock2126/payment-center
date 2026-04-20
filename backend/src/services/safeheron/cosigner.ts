@@ -1,8 +1,13 @@
 /**
  * Safeheron API Co-Signer 自动审批策略
  *
- * Co-Signer 接收 Safeheron 推送的待审批交易回调，
+ * Co-Signer 接收 Safeheron 推送的待审批交易回调（V3 协议），
  * 根据策略规则决定 APPROVE / REJECT。
+ *
+ * Co-Signer V3 协议要点：
+ *   - 回调 bizContent = Base64(JSON({approvalId, type, detail}))，非 AES 加密
+ *   - sig = RSA-PSS-SHA256，用 Co-Signer 二进制程序的私钥签名
+ *   - 审批决定通过 HTTP 响应体返回，不调用单独 API
  *
  * 策略规则（来自需求文档）：
  *   热钱包   单笔 ≤ $5,000，每小时累计 ≤ $100,000，目标地址在白名单
@@ -13,24 +18,10 @@
  * 超出策略 → REJECT，转人工审核队列 + 触发告警
  */
 
-import { createSafeheronClient } from './client';
+import type { CosignerV3BizContent, TransactionApprovalDetail } from './client';
 import type { Env } from '../../index';
 
 export type ApprovalDecision = 'APPROVE' | 'REJECT';
-
-export interface CosignerCallbackPayload {
-  txKey: string;
-  customerRefId?: string;
-  walletId: string;
-  toAddress: string;
-  amount: string;       // USD value from Safeheron
-  coin: string;
-  coinDecimal: number;
-  walletTag?: string;   // hot | warm | gas_station（需要在 Safeheron Console 配置 tag）
-  note?: string;
-  createdAt: string;
-  sign: string;         // 平台签名（用于验签）
-}
 
 interface HourlyAccumulator {
   total: number;
@@ -40,17 +31,17 @@ interface HourlyAccumulator {
 // 内存内每小时累计（Workers 无状态，每实例独立）
 const hourlyAccumulators = new Map<string, HourlyAccumulator>();
 
-function getHourlyTotal(walletId: string): number {
-  const acc = hourlyAccumulators.get(walletId);
+function getHourlyTotal(accountKey: string): number {
+  const acc = hourlyAccumulators.get(accountKey);
   if (!acc || Date.now() > acc.resetAt) return 0;
   return acc.total;
 }
 
-function addHourlyTotal(walletId: string, amount: number): void {
-  const acc = hourlyAccumulators.get(walletId);
+function addHourlyTotal(accountKey: string, amount: number): void {
+  const acc = hourlyAccumulators.get(accountKey);
   const now = Date.now();
   if (!acc || now > acc.resetAt) {
-    hourlyAccumulators.set(walletId, { total: amount, resetAt: now + 3_600_000 });
+    hourlyAccumulators.set(accountKey, { total: amount, resetAt: now + 3_600_000 });
   } else {
     acc.total += amount;
   }
@@ -84,62 +75,79 @@ const POLICY: Record<string, PolicyRule> = {
   },
 };
 
+/** 通过 accountKey 前缀或 env 映射推断钱包类型标签 */
+function inferWalletTag(sourceAccountKey: string, env: Env): keyof typeof POLICY {
+  if (sourceAccountKey === (env as any).SAFEHERON_HOT_WALLET_ID) return 'hot';
+  if (sourceAccountKey === (env as any).SAFEHERON_HOT_WALLET_ID_TRON) return 'hot';
+  if (sourceAccountKey === (env as any).SAFEHERON_HOT_WALLET_ID_ETH) return 'hot';
+  if (sourceAccountKey === (env as any).SAFEHERON_WARM_WALLET_ID) return 'warm';
+  // 默认视为热钱包（最严格）
+  return 'hot';
+}
+
 export interface CosignerDecisionResult {
-  txKey: string;
+  approvalId: string;
   decision: ApprovalDecision;
   reason: string;
   delayMs?: number;
 }
 
+/**
+ * 根据 Co-Signer V3 bizContent 评估审批策略
+ *
+ * @param bizContent — 已由 client.verifyCosignerCallback() 解码的 V3 bizContent
+ * @param env — Cloudflare Worker Env
+ */
 export async function evaluateCosignerRequest(
-  payload: CosignerCallbackPayload,
+  bizContent: CosignerV3BizContent,
   env: Env,
 ): Promise<CosignerDecisionResult> {
-  const client = createSafeheronClient(env);
+  const { approvalId, type, detail } = bizContent;
 
-  // 1. 验签
-  const bodyStr = JSON.stringify(payload);
-  const isValid = await client.verifyCallback(bodyStr, payload.sign);
-  if (!isValid) {
-    return { txKey: payload.txKey, decision: 'REJECT', reason: 'Invalid signature' };
+  // 只处理 TRANSACTION 类型，其他类型默认批准（如 MPC_SIGN 测试）
+  if (type !== 'TRANSACTION') {
+    return { approvalId, decision: 'APPROVE', reason: `Non-transaction type: ${type}` };
   }
 
-  const walletTag = (payload.walletTag ?? 'hot') as keyof typeof POLICY;
-  const policy = POLICY[walletTag] ?? POLICY.hot!;
-  const amountUsd = parseFloat(payload.amount ?? '0');
+  const txDetail = detail as TransactionApprovalDetail;
+  const sourceAccountKey = txDetail?.sourceAccountKey ?? '';
+  const amountUsd = parseFloat(txDetail?.txAmount ?? '0');
 
-  // 2. 单笔限额
+  const walletTag = inferWalletTag(sourceAccountKey, env);
+  const policy = POLICY[walletTag] ?? POLICY.hot!;
+
+  // 1. 单笔限额
   if (amountUsd > policy.singleTxLimit) {
-    await triggerAlert(env, `[Co-Signer] REJECT: single tx $${amountUsd} > limit $${policy.singleTxLimit} (wallet: ${payload.walletId})`);
+    await triggerAlert(env, `[Co-Signer] REJECT: single tx $${amountUsd} > limit $${policy.singleTxLimit} (account: ${sourceAccountKey})`);
     return {
-      txKey: payload.txKey,
+      approvalId,
       decision: 'REJECT',
       reason: `Single tx amount $${amountUsd} exceeds ${walletTag} limit $${policy.singleTxLimit}`,
     };
   }
 
-  // 3. 每小时累计限额
-  const hourlyTotal = getHourlyTotal(payload.walletId);
+  // 2. 每小时累计限额
+  const hourlyTotal = getHourlyTotal(sourceAccountKey);
   if (hourlyTotal + amountUsd > policy.hourlyLimit) {
     await triggerAlert(env, `[Co-Signer] REJECT: hourly total $${hourlyTotal + amountUsd} > limit $${policy.hourlyLimit}`);
     return {
-      txKey: payload.txKey,
+      approvalId,
       decision: 'REJECT',
       reason: `Hourly accumulation $${hourlyTotal + amountUsd} exceeds limit $${policy.hourlyLimit}`,
     };
   }
 
-  // 4. 大额延迟（返回 delayMs，调用方决定是否 sleep）
+  // 3. 大额延迟（返回 delayMs，webhook.handler 决定是否 waitUntil 延迟后回调）
   let delayMs = 0;
   if (amountUsd > policy.largeAmountThreshold) {
     delayMs = policy.largeAmountDelayMs;
   }
 
-  // 5. 更新累计
-  addHourlyTotal(payload.walletId, amountUsd);
+  // 4. 更新累计
+  addHourlyTotal(sourceAccountKey, amountUsd);
 
   return {
-    txKey: payload.txKey,
+    approvalId,
     decision: 'APPROVE',
     reason: 'Policy check passed',
     delayMs,

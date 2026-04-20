@@ -88,16 +88,21 @@ export class SafeheronTransactionService {
       }
     }
 
-    const data = await this.client.post<SafeheronTx>('/v2/transactions/create', {
-      walletId: params.walletId,
+    // v3 endpoint with correct param names per official docs
+    const data = await this.client.post<{ txKey: string; transactionStatus?: string }>('/v3/transactions/create', {
+      sourceAccountKey: params.walletId,   // walletId is the Safeheron accountKey
+      sourceAccountType: 'VAULT_ACCOUNT',
+      destinationAccountType: 'ONE_TIME_ADDRESS',
+      destinationAddress: params.toAddress,
       coinKey: params.coin,
       txAmount: params.amount,
-      toAddress: params.toAddress,
       customerRefId: txKey,
       note: params.note ?? 'Platform transfer',
+      failOnContract: false,
+      failOnAml: false,
     });
 
-    // 写入 D1
+    // 写入 D1（v3 响应只有 txKey，初始状态为 pending）
     if (this.db) {
       await this.db.insert(schema.safeheronTransactions).values({
         txKey,
@@ -109,23 +114,64 @@ export class SafeheronTransactionService {
         amount: params.amount,
         coin: params.coin,
         chainType: params.chainType,
-        status: data.status,
+        status: 'pending',
         createdAt: new Date(),
         updatedAt: new Date(),
       });
     }
 
-    return { ...data, txKey };
+    return {
+      txKey: data.txKey,
+      status: 'pending',
+      fromAddress: params.fromAddress,
+      toAddress: params.toAddress,
+      amount: params.amount,
+      coin: params.coin,
+      chainType: params.chainType,
+      walletId: params.walletId,
+    };
   }
 
   /**
    * 查询交易状态
+   * POST /v1/transactions/one（官方规范路径）
    */
   async getTransactionStatus(txKey: string): Promise<SafeheronTx | null> {
-    const data = await this.client.post<SafeheronTx>('/v2/transactions/one', {
+    const data = await this.client.post<{
+      txKey: string;
+      txHash?: string;
+      transactionStatus: string;
+      sourceAccountKey?: string;
+      destinationAddress?: string;
+      txAmount?: string;
+      coinKey?: string;
+      customerRefId?: string;
+    }>('/v1/transactions/one', {
       customerRefId: txKey,
     });
-    return data;
+    if (!data) return null;
+    // Map Safeheron status to our internal status
+    const statusMap: Record<string, string> = {
+      SUBMITTED: 'pending',
+      SIGNING: 'processing',
+      BROADCASTING: 'broadcasting',
+      CONFIRMING: 'broadcasting',
+      COMPLETED: 'success',
+      CANCELLED: 'failed',
+      FAILED: 'failed',
+      REJECTED: 'rejected',
+    };
+    return {
+      txKey: data.txKey,
+      txHash: data.txHash,
+      status: (statusMap[data.transactionStatus] ?? 'pending') as TransactionStatus,
+      fromAddress: '',
+      toAddress: data.destinationAddress ?? '',
+      amount: data.txAmount ?? '',
+      coin: data.coinKey ?? '',
+      chainType: '',
+      walletId: data.sourceAccountKey ?? '',
+    };
   }
 
   /**

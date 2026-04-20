@@ -1,12 +1,22 @@
 /**
  * Safeheron Wallet Service
  *
- * 封装企业钱包的创建、地址查询、余额查询等操作。
+ * 封装企业钱包账户（Vault Account）的创建、地址查询、余额查询等操作。
+ *
+ * 官方文档 API 路径（v1）：
+ *   POST /v1/account/create          — 创建 Vault Account
+ *   POST /v1/account/list            — 查询账户列表
+ *   POST /v1/account/coin/create     — 为账户添加代币（获取收款地址）
+ *   POST /v1/account/coin/list       — 查询账户内代币列表
+ *   POST /v1/account/address/balance — 查询地址余额
  *
  * 支持钱包类型：
  *   hot        — 热钱包（自动出金，Co-Signer 审批）
  *   warm       — 温钱包（MUSD 预存 + 大额归集）
  *   gas_station — Gas 补充钱包
+ *
+ * 注意：Safeheron 内部使用 accountKey 作为账户唯一标识符，
+ *       此服务将其映射为 walletId 供内部使用。
  */
 
 import { createSafeheronClient } from './client';
@@ -15,7 +25,7 @@ import type { Env } from '../../index';
 export type WalletType = 'hot' | 'warm' | 'gas_station';
 
 export interface SafeheronWallet {
-  walletId: string;
+  walletId: string;   // 映射自 Safeheron accountKey
   walletName: string;
   walletType: WalletType;
   status: string;
@@ -36,6 +46,34 @@ export interface WalletBalance {
   availableBalance: string;
 }
 
+// Safeheron v1 API 响应类型
+interface AccountCreateResponse {
+  accountKey: string;
+  pubKeys?: Array<{ signAlg: string; pubKey: string }>;
+  coinAddressList?: Array<{
+    coinKey: string;
+    addressGroupKey: string;
+    addressGroupName?: string;
+    addressList: Array<{ address: string; addressType: string; derivePath: string }>;
+  }>;
+}
+
+interface AccountListResponse {
+  accountKey: string;
+  accountName?: string;
+  accountTag?: string;
+  usdBalance?: string;
+}
+
+interface CoinInfoResponse {
+  coinKey: string;
+  coinBalance?: string;
+  balance?: string;
+  frozenBalance?: string;
+  availableBalance?: string;
+  addressList?: Array<{ address: string; addressType: string; derivePath: string }>;
+}
+
 export class SafeheronWalletService {
   constructor(private readonly env: Env) {}
 
@@ -44,56 +82,98 @@ export class SafeheronWalletService {
   }
 
   /**
-   * 创建 MPC 钱包
+   * 创建 MPC Vault Account（对应旧接口的"创建钱包"）
+   *
+   * POST /v1/account/create
+   * 参数：accountName, customerRefId, accountTag, coinKeyList
    */
   async createWallet(params: {
     walletName: string;
     walletType: WalletType;
+    coinKeyList?: string[];  // 初始代币列表，如 ["TRON_USDT", "SOL_USDC"]
+    customerRefId?: string;
   }): Promise<SafeheronWallet> {
-    const data = await this.client.post<SafeheronWallet>('/v2/wallets/create', {
-      walletName: params.walletName,
-      walletType: 'mpc-org-controlled',
-      tag: params.walletType,
+    const data = await this.client.post<AccountCreateResponse>('/v1/account/create', {
+      accountName: params.walletName,
+      customerRefId: params.customerRefId,
+      accountTag: params.walletType.toUpperCase(),  // HOT / WARM / GAS_STATION
+      hiddenOnUI: false,
+      autoFuel: false,
+      coinKeyList: params.coinKeyList ?? [],
     });
-    return data;
+    return {
+      walletId: data.accountKey,
+      walletName: params.walletName,
+      walletType: params.walletType,
+      status: 'active',
+    };
   }
 
   /**
-   * 查询钱包列表
+   * 查询 Vault Account 列表
+   *
+   * POST /v1/account/list
    */
   async listWallets(walletType?: WalletType): Promise<SafeheronWallet[]> {
-    const data = await this.client.post<{ wallets: SafeheronWallet[] }>('/v2/wallets', {
+    const data = await this.client.post<AccountListResponse[]>('/v1/account/list', {
+      pageNumber: 1,
       pageSize: 50,
-      tag: walletType,
+      ...(walletType ? { accountTag: walletType.toUpperCase() } : {}),
     });
-    return data.wallets ?? [];
+    return (data ?? []).map(a => ({
+      walletId: a.accountKey,
+      walletName: a.accountName ?? a.accountKey,
+      walletType: (a.accountTag?.toLowerCase() ?? 'hot') as WalletType,
+      status: 'active',
+    }));
   }
 
   /**
-   * 查询或生成钱包地址
+   * 为账户添加代币并获取收款地址
+   *
+   * POST /v1/account/coin/create（V1，每次添加单个 coin）
+   * 参数：coinKey, accountKey
+   * 响应：[{ address, addressType, derivePath }]
    */
   async getOrCreateAddress(params: {
-    walletId: string;
-    chainType: string;   // SOL, TRON, ETH, BSC
-    coin: string;        // SOL_USDC, TRON_USDT, ETH_USDT …
+    walletId: string;   // 实为 accountKey
+    chainType: string;  // 此字段在 v1 中不需要，改用 coinKey 即可
+    coin: string;       // Safeheron coinKey，如 "TRON_USDT", "SOL_USDC"
   }): Promise<SafeheronAddress> {
-    const data = await this.client.post<SafeheronAddress>('/v2/wallets/address/create', {
+    const data = await this.client.post<Array<{ address: string; addressType: string; derivePath: string }>>(
+      '/v1/account/coin/create',
+      {
+        coinKey: params.coin,
+        accountKey: params.walletId,
+      },
+    );
+    const address = Array.isArray(data) ? data[0]?.address ?? '' : (data as any).address ?? '';
+    return {
       walletId: params.walletId,
-      chainType: params.chainType,
       coin: params.coin,
-    });
-    return data;
+      chainType: params.chainType,
+      address,
+    };
   }
 
   /**
-   * 批量查询钱包余额
+   * 查询账户内所有代币余额
+   *
+   * POST /v1/account/coin/list
+   * 参数：accountKey
    */
   async getBalances(walletId: string): Promise<WalletBalance[]> {
-    const data = await this.client.post<{ coinBalances: WalletBalance[] }>(
-      '/v2/wallets/coinBalance/list',
-      { walletId },
+    const data = await this.client.post<CoinInfoResponse[]>(
+      '/v1/account/coin/list',
+      { accountKey: walletId },
     );
-    return data.coinBalances ?? [];
+    return (data ?? []).map(c => ({
+      walletId,
+      coin: c.coinKey,
+      balance: c.coinBalance ?? c.balance ?? '0',
+      frozenBalance: c.frozenBalance ?? '0',
+      availableBalance: c.availableBalance ?? c.coinBalance ?? c.balance ?? '0',
+    }));
   }
 
   /**

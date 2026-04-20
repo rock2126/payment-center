@@ -1,13 +1,18 @@
 /**
  * Safeheron API Client
  *
- * 实现 Safeheron 的 RSA-2048 请求签名、AES 参数加密和响应验签。
+ * 实现 Safeheron 的 RSA-4096 请求签名、AES-256-GCM 参数加密和响应解密验签。
+ *
+ * 官方文档: https://docs.safeheron.com/api/index.html
+ * 请求加密方案：AES/GCM/NoPadding + RSA/ECB/OAEPWithSHA-256AndMGF1Padding
  *
  * 依赖环境变量：
  *   SAFEHERON_API_KEY               — Safeheron Console 生成的 API Key
- *   SAFEHERON_RSA_PRIVATE_KEY       — 后端持有的 RSA 私钥（PEM）
- *   SAFEHERON_PLATFORM_PUBLIC_KEY   — Safeheron 平台公钥（PEM），用于加密 & 验签
- *   SAFEHERON_API_BASE_URL          — 默认 https://api.safeheron.com
+ *   SAFEHERON_RSA_PRIVATE_KEY       — 后端持有的 RSA 私钥（PEM，4096-bit），用于 API 请求签名和 Webhook 解密
+ *   SAFEHERON_PLATFORM_PUBLIC_KEY   — Safeheron 平台公钥（PEM），用于加密 AES 密钥 & 验签 API 响应和 Webhook
+ *   SAFEHERON_COSIGNER_PUBLIC_KEY   — Co-Signer 二进制程序的 RSA 公钥（PEM），用于验证 Co-Signer 回调
+ *   SAFEHERON_CALLBACK_PRIVATE_KEY  — 回调服务私钥（PEM），用于签名 Co-Signer 响应（默认使用 SAFEHERON_RSA_PRIVATE_KEY）
+ *   SAFEHERON_API_BASE_URL          — 默认 https://api.safeheron.vip
  */
 
 import type { Env } from '../../index';
@@ -27,7 +32,8 @@ function pemToBuffer(pem: string): ArrayBuffer {
   return buf.buffer;
 }
 
-async function importRsaPrivateKey(pem: string): Promise<CryptoKey> {
+/** 导入 RSA 私钥用于 RSASSA-PKCS1-v1_5 签名（API 请求） */
+async function importRsaSignKey(pem: string): Promise<CryptoKey> {
   return crypto.subtle.importKey(
     'pkcs8',
     pemToBuffer(pem),
@@ -37,8 +43,19 @@ async function importRsaPrivateKey(pem: string): Promise<CryptoKey> {
   );
 }
 
-async function importRsaPublicKey(pem: string): Promise<CryptoKey> {
-  // 平台公钥用于 OAEP 加密（AES key 加密）和签名验证
+/** 导入 RSA 私钥用于 RSA-OAEP 解密（接收 Safeheron 加密的 AES 密钥） */
+async function importRsaDecryptKey(pem: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    'pkcs8',
+    pemToBuffer(pem),
+    { name: 'RSA-OAEP', hash: 'SHA-256' },
+    false,
+    ['decrypt'],
+  );
+}
+
+/** 导入 RSA 公钥用于 RSA-OAEP 加密（加密 AES 密钥发送给 Safeheron） */
+async function importRsaEncryptKey(pem: string): Promise<CryptoKey> {
   return crypto.subtle.importKey(
     'spki',
     pemToBuffer(pem),
@@ -48,11 +65,34 @@ async function importRsaPublicKey(pem: string): Promise<CryptoKey> {
   );
 }
 
+/** 导入 RSA 公钥用于 RSASSA-PKCS1-v1_5 验签（API 响应 + Webhook 验签） */
 async function importRsaVerifyKey(pem: string): Promise<CryptoKey> {
   return crypto.subtle.importKey(
     'spki',
     pemToBuffer(pem),
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['verify'],
+  );
+}
+
+/** 导入 RSA 私钥用于 RSA-PSS 签名（Co-Signer V3 响应签名） */
+async function importRsaPssSignKey(pem: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    'pkcs8',
+    pemToBuffer(pem),
+    { name: 'RSA-PSS', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+}
+
+/** 导入 RSA 公钥用于 RSA-PSS 验签（Co-Signer V3 回调验签） */
+async function importRsaPssVerifyKey(pem: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    'spki',
+    pemToBuffer(pem),
+    { name: 'RSA-PSS', hash: 'SHA-256' },
     false,
     ['verify'],
   );
@@ -69,72 +109,177 @@ function fromBase64(b64: string): ArrayBuffer {
   return buf.buffer;
 }
 
-/**
- * 生成 AES-256-CBC 密钥 + 随机 IV，返回 { key, iv }
- */
+/** 生成 AES-256-GCM 密钥 + 随机 16 字节 IV */
 async function generateAesKey(): Promise<{ key: CryptoKey; iv: Uint8Array }> {
-  const key = await crypto.subtle.generateKey({ name: 'AES-CBC', length: 256 }, true, ['encrypt', 'decrypt']) as CryptoKey;
+  const key = await crypto.subtle.generateKey(
+    { name: 'AES-GCM', length: 256 },
+    true,
+    ['encrypt', 'decrypt'],
+  ) as CryptoKey;
   const iv = crypto.getRandomValues(new Uint8Array(16));
   return { key, iv };
 }
 
-/**
- * AES-256-CBC 加密 plaintext → base64 ciphertext
- */
+/** AES-256-GCM 加密 → base64（输出含 16 字节 auth tag） */
 async function aesEncrypt(plaintext: string, key: CryptoKey, iv: Uint8Array): Promise<string> {
   const enc = new TextEncoder();
-  const ct = await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, key, enc.encode(plaintext));
+  const ct = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, tagLength: 128 },
+    key,
+    enc.encode(plaintext),
+  );
   return toBase64(ct);
 }
 
-/**
- * 用平台 RSA 公钥加密 AES key raw bytes → base64 encryptedKey
- */
-async function rsaEncryptAesKey(aesKey: CryptoKey, platformPublicKey: CryptoKey): Promise<string> {
-  const rawAes = await crypto.subtle.exportKey('raw', aesKey) as ArrayBuffer;
-  const encrypted = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, platformPublicKey, rawAes);
-  return toBase64(encrypted);
+/** AES-256-GCM 解密 base64 密文 */
+async function aesDecrypt(ciphertextB64: string, key: CryptoKey, iv: Uint8Array): Promise<string> {
+  const pt = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv, tagLength: 128 },
+    key,
+    fromBase64(ciphertextB64),
+  );
+  return new TextDecoder().decode(pt);
 }
 
 /**
- * RSA-SHA256 签名 → base64
+ * 将 AES key（32字节）+ IV（16字节）= 48字节 RSA-OAEP 加密 → base64
+ * 官方规范：encrypt(AES_KEY || IV) as `key` field
  */
+async function rsaEncryptAesKeyAndIv(aesKey: CryptoKey, iv: Uint8Array, platformPublicKey: CryptoKey): Promise<string> {
+  const rawAes = new Uint8Array(await crypto.subtle.exportKey('raw', aesKey) as ArrayBuffer);
+  const combined = new Uint8Array(48);
+  combined.set(rawAes, 0);  // bytes 0-31: AES-256 key
+  combined.set(iv, 32);     // bytes 32-47: IV
+  const encrypted = await crypto.subtle.encrypt({ name: 'RSA-OAEP' }, platformPublicKey, combined);
+  return toBase64(encrypted);
+}
+
+/** 用 RSA 私钥 RSA-OAEP 解密 `key` 字段，返回 AES key + IV */
+async function rsaDecryptKeyAndIv(encryptedB64: string, privateKey: CryptoKey): Promise<{ aesKey: CryptoKey; iv: Uint8Array }> {
+  const combined = new Uint8Array(
+    await crypto.subtle.decrypt({ name: 'RSA-OAEP' }, privateKey, fromBase64(encryptedB64)),
+  );
+  const aesKeyBytes = combined.slice(0, 32);
+  const iv = combined.slice(32, 48);
+  const aesKey = await crypto.subtle.importKey('raw', aesKeyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
+  return { aesKey, iv };
+}
+
+/** SHA256WithRSA 签名 → base64 */
 async function rsaSign(privateKey: CryptoKey, data: string): Promise<string> {
   const enc = new TextEncoder();
   const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, enc.encode(data));
   return toBase64(sig);
 }
 
-/**
- * RSA-SHA256 验签
- */
+/** SHA256WithRSA 验签 */
 async function rsaVerify(publicKey: CryptoKey, signature: string, data: string): Promise<boolean> {
   const enc = new TextEncoder();
   return crypto.subtle.verify('RSASSA-PKCS1-v1_5', publicKey, fromBase64(signature), enc.encode(data));
+}
+
+/** RSA-PSS-SHA256 签名 → base64（Co-Signer V3 响应） */
+async function rsaPssSign(privateKey: CryptoKey, data: string): Promise<string> {
+  const enc = new TextEncoder();
+  const sig = await crypto.subtle.sign(
+    { name: 'RSA-PSS', saltLength: 32 },
+    privateKey,
+    enc.encode(data),
+  );
+  return toBase64(sig);
+}
+
+/** RSA-PSS-SHA256 验签（Co-Signer V3 回调） */
+async function rsaPssVerify(publicKey: CryptoKey, signature: string, data: string): Promise<boolean> {
+  const enc = new TextEncoder();
+  return crypto.subtle.verify(
+    { name: 'RSA-PSS', saltLength: 32 },
+    publicKey,
+    fromBase64(signature),
+    enc.encode(data),
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Types
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Safeheron 加密响应格式 */
+export interface SafeheronEncryptedResponse {
+  code: number;
+  message: string;
+  timestamp?: string;
+  key?: string;        // RSA-OAEP 加密的 AES key+IV（48字节）
+  bizContent?: string; // AES-GCM 加密的响应数据
+  sig?: string;
+  rsaType?: string;
+  aesType?: string;
+}
+
+/** Safeheron Webhook 回调格式 */
+export interface SafeheronWebhookBody {
+  bizContent: string;
+  key: string;
+  timestamp: string;
+  sig: string;
+  rsaType?: string;
+  aesType?: string;
+}
+
+/** Co-Signer V3 回调请求（来自 Co-Signer 二进制程序） */
+export interface CosignerV3Request {
+  bizContent: string;  // Base64(JSON({approvalId, type, detail}))，非 AES 加密
+  timestamp: string;
+  version: string;     // "v3"
+  sig: string;         // RSA-PSS-SHA256 签名，用 Co-Signer 私钥签名
+}
+
+/** Co-Signer V3 bizContent 解码后的结构 */
+export interface CosignerV3BizContent {
+  approvalId: string;
+  type: 'TRANSACTION' | 'MPC_SIGN' | 'WEB3_SIGN' | 'CALLBACK_TEST';
+  detail?: TransactionApprovalDetail | Record<string, unknown>;
+}
+
+/** 交易审批详情 */
+export interface TransactionApprovalDetail {
+  txKey: string;
+  txHash?: string;
+  coinKey: string;
+  txAmount: string;
+  sourceAccountKey: string;
+  sourceAccountType: string;
+  destinationAccountKey?: string;
+  destinationAccountType: string;
+  destinationAddress?: string;
+  transactionStatus: string;
+  transactionSubStatus?: string;
+  createTime?: number;
+  note?: string;
+  customerRefId?: string;
+  estimateFee?: string;
+  feeCoinKey?: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SafeheronClient
 // ─────────────────────────────────────────────────────────────────────────────
 
-export interface SafeheronResponse<T = unknown> {
-  code: number;
-  message: string;
-  bizContent?: string; // base64 AES-CBC 加密的 JSON（部分接口）
-  data?: T;
-}
-
 export class SafeheronClient {
   private readonly apiKey: string;
   private readonly privateKeyPem: string;
   private readonly platformPublicKeyPem: string;
+  private readonly cosignerPublicKeyPem: string;
+  private readonly callbackPrivateKeyPem: string;
   private readonly baseUrl: string;
 
   constructor(env: Env) {
     this.apiKey = env.SAFEHERON_API_KEY ?? '';
     this.privateKeyPem = env.SAFEHERON_RSA_PRIVATE_KEY ?? '';
     this.platformPublicKeyPem = env.SAFEHERON_PLATFORM_PUBLIC_KEY ?? '';
-    this.baseUrl = env.SAFEHERON_API_BASE_URL ?? 'https://api.safeheron.com';
+    this.cosignerPublicKeyPem = (env as any).SAFEHERON_COSIGNER_PUBLIC_KEY ?? '';
+    this.callbackPrivateKeyPem = (env as any).SAFEHERON_CALLBACK_PRIVATE_KEY ?? this.privateKeyPem;
+    this.baseUrl = env.SAFEHERON_API_BASE_URL ?? 'https://api.safeheron.vip';
 
     if (!this.apiKey || !this.privateKeyPem || !this.platformPublicKeyPem) {
       console.warn('[Safeheron] Missing API credentials – service will be unavailable');
@@ -142,36 +287,49 @@ export class SafeheronClient {
   }
 
   /**
-   * 发起签名加密 POST 请求
+   * 发起 AES-256-GCM 加密 POST 请求，自动解密 AES-GCM 加密的响应
+   *
+   * 请求格式（官方规范）：
+   *   - bizContent: AES-GCM 加密的 JSON
+   *   - key: RSA-OAEP 加密的 (AES_KEY || IV) 48字节
+   *   - sig: SHA256WithRSA 签名，原文为 apiKey=...&bizContent=...&key=...&timestamp=...（字典序升序）
+   *   - rsaType: ECB_OAEP
+   *   - aesType: GCM_NOPADDING
    */
   async post<T = unknown>(path: string, params: Record<string, unknown>): Promise<T> {
-    const privateKey = await importRsaPrivateKey(this.privateKeyPem);
-    const platformPublicKey = await importRsaPublicKey(this.platformPublicKeyPem);
+    const signKey = await importRsaSignKey(this.privateKeyPem);
+    const platformPublicKey = await importRsaEncryptKey(this.platformPublicKeyPem);
+    const decryptKey = await importRsaDecryptKey(this.privateKeyPem);
 
     const timestamp = Date.now().toString();
-    const nonce = crypto.randomUUID().replace(/-/g, '');
 
-    // 1. 序列化参数
+    // 1. AES-256-GCM 加密 bizContent
     const bizContentJson = JSON.stringify(params);
-
-    // 2. AES 加密 bizContent
     const { key: aesKey, iv } = await generateAesKey();
     const encryptedBizContent = await aesEncrypt(bizContentJson, aesKey, iv);
-    const encryptedAesKey = await rsaEncryptAesKey(aesKey, platformPublicKey);
-    const ivBase64 = toBase64(iv.buffer as ArrayBuffer);
 
-    // 3. 构造签名原文: apiKey + timestamp + nonce + bizContent(明文)
-    const signContent = `${this.apiKey}${timestamp}${nonce}${bizContentJson}`;
-    const signature = await rsaSign(privateKey, signContent);
+    // 2. 用平台公钥 RSA-OAEP 加密 AES key + IV（共 48 字节）
+    const encryptedKey = await rsaEncryptAesKeyAndIv(aesKey, iv, platformPublicKey);
 
+    // 3. 构造签名原文：按字典序升序排列（排除 rsaType/aesType）
+    const signParams: Record<string, string> = {
+      apiKey: this.apiKey,
+      bizContent: encryptedBizContent,
+      key: encryptedKey,
+      timestamp,
+    };
+    const signContent = Object.keys(signParams).sort().map(k => `${k}=${signParams[k]}`).join('&');
+    const signature = await rsaSign(signKey, signContent);
+
+    // 4. 构造请求体
     const body = {
       apiKey: this.apiKey,
       timestamp,
-      nonce,
+      rsaType: 'ECB_OAEP',
+      aesType: 'GCM_NOPADDING',
       bizContent: encryptedBizContent,
-      encryptedKey: encryptedAesKey,
-      iv: ivBase64,
-      sign: signature,
+      key: encryptedKey,
+      sig: signature,
     };
 
     const res = await fetch(`${this.baseUrl}${path}`, {
@@ -181,20 +339,109 @@ export class SafeheronClient {
     });
 
     if (!res.ok) {
-      throw new Error(`[Safeheron] HTTP ${res.status} ${res.statusText} for ${path}`);
+      const text = await res.text().catch(() => '');
+      throw new Error(`[Safeheron] HTTP ${res.status} ${res.statusText} for ${path}: ${text}`);
     }
 
-    const json = await res.json() as SafeheronResponse<T>;
+    const responseBody = await res.json() as SafeheronEncryptedResponse;
 
-    if (json.code !== 200) {
-      throw new Error(`[Safeheron] API error ${json.code}: ${json.message}`);
+    if (responseBody.code !== 200) {
+      throw new Error(`[Safeheron] API error ${responseBody.code}: ${responseBody.message}`);
     }
 
-    return (json.data ?? json.bizContent) as T;
+    // 5. 解密响应：用我方私钥解密 key 字段 → AES key+IV → 解密 bizContent
+    if (responseBody.key && responseBody.bizContent) {
+      const { aesKey: respAesKey, iv: respIv } = await rsaDecryptKeyAndIv(responseBody.key, decryptKey);
+      const plaintext = await aesDecrypt(responseBody.bizContent, respAesKey, respIv);
+      return JSON.parse(plaintext) as T;
+    }
+
+    return responseBody as unknown as T;
   }
 
   /**
-   * 验证来自 Safeheron 的 webhook / Co-Signer 回调签名
+   * 验证并解密来自 Safeheron 的 Webhook 回调
+   *
+   * 官方规范：
+   *   验签原文：bizContent=...&key=...&timestamp=...（字典序升序，排除 rsaType/aesType/sig）
+   *   验签算法：SHA256WithRSA，使用 Safeheron Webhook RSA 公钥
+   *   解密：用我方 RSA 私钥 RSA-OAEP 解密 key 字段 → AES key+IV → AES-GCM 解密 bizContent
+   */
+  async verifyAndDecryptWebhook(
+    webhookBody: SafeheronWebhookBody,
+  ): Promise<{ valid: boolean; payload?: unknown }> {
+    try {
+      const verifyKey = await importRsaVerifyKey(this.platformPublicKeyPem);
+      const verifyContent = `bizContent=${webhookBody.bizContent}&key=${webhookBody.key}&timestamp=${webhookBody.timestamp}`;
+      const valid = await rsaVerify(verifyKey, webhookBody.sig, verifyContent);
+      if (!valid) return { valid: false };
+
+      const decryptKey = await importRsaDecryptKey(this.privateKeyPem);
+      const { aesKey, iv } = await rsaDecryptKeyAndIv(webhookBody.key, decryptKey);
+      const plaintext = await aesDecrypt(webhookBody.bizContent, aesKey, iv);
+      return { valid: true, payload: JSON.parse(plaintext) };
+    } catch (e) {
+      console.error('[Safeheron] Webhook verify/decrypt error:', e);
+      return { valid: false };
+    }
+  }
+
+  /**
+   * 验证 Co-Signer V3 回调签名（RSA-PSS-SHA256）并解码 bizContent
+   *
+   * 官方规范：
+   *   验签原文：bizContent=...&timestamp=...&version=v3（字典序升序）
+   *   验签算法：RSA-PSS-SHA256，使用 Co-Signer 公钥
+   *   bizContent 是 Base64(JSON({approvalId, type, detail}))，非 AES 加密
+   */
+  async verifyCosignerCallback(
+    request: CosignerV3Request,
+  ): Promise<{ valid: boolean; bizContent?: CosignerV3BizContent }> {
+    try {
+      if (this.cosignerPublicKeyPem) {
+        const verifyKey = await importRsaPssVerifyKey(this.cosignerPublicKeyPem);
+        const verifyContent = `bizContent=${request.bizContent}&timestamp=${request.timestamp}&version=${request.version}`;
+        const valid = await rsaPssVerify(verifyKey, request.sig, verifyContent);
+        if (!valid) return { valid: false };
+      } else {
+        console.warn('[Safeheron] SAFEHERON_COSIGNER_PUBLIC_KEY not configured – skipping Co-Signer sig verification');
+      }
+
+      const decoded = JSON.parse(atob(request.bizContent)) as CosignerV3BizContent;
+      return { valid: true, bizContent: decoded };
+    } catch (e) {
+      console.error('[Safeheron] Co-Signer callback verify error:', e);
+      return { valid: false };
+    }
+  }
+
+  /**
+   * 构造并签名 Co-Signer V3 审批响应（RSA-PSS-SHA256）
+   *
+   * 官方规范：
+   *   签名原文：bizContent=...&code=...&message=...&timestamp=...&version=v3（字典序升序）
+   *   签名算法：RSA-PSS-SHA256，使用回调服务私钥
+   *   bizContent = Base64(JSON({approvalId, action}))
+   */
+  async buildCosignerResponse(approvalId: string, action: 'APPROVE' | 'REJECT'): Promise<Record<string, string>> {
+    const timestamp = Date.now().toString();
+    const bizContent = btoa(JSON.stringify({ approvalId, action }));
+    const version = 'v3';
+    const code = '200';
+    const message = 'SUCCESS';
+
+    const signParams: Record<string, string> = { bizContent, code, message, timestamp, version };
+    const signContent = Object.keys(signParams).sort().map(k => `${k}=${signParams[k]}`).join('&');
+
+    const pssKey = await importRsaPssSignKey(this.callbackPrivateKeyPem);
+    const sig = await rsaPssSign(pssKey, signContent);
+
+    return { code, message, timestamp, bizContent, version, sig };
+  }
+
+  /**
+   * @deprecated 请迁移到 verifyAndDecryptWebhook()
+   * 保留供旧代码兼容
    */
   async verifyCallback(body: string, signature: string): Promise<boolean> {
     try {
