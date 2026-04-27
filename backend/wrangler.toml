@@ -158,11 +158,7 @@ database_name = "d1-safeheron-database"
 database_id = "92a1d8b6-70d2-4a1b-a0fb-c130295c7498"
 migrations_dir = "drizzle/safeheron"
 
-# ✅ KV Namespaces for caching
-[[kv_namespaces]]
-binding = "KV"
-id = "f68574afd1684065b575ca4635be1050"
-preview_id = "df3f475a32684aaf9843e876628171ca"
+# ✅ KV Namespaces removed — replaced by D1KVAdapter (see src/services/d1-kv-adapter.ts)
 
 # ✅ Hyperdrive configuration for Neon PostgreSQL
 # Commented out for local development to avoid connection errors
@@ -238,9 +234,7 @@ database_name = "mars-liquid-database"
 database_id = "db7389fb-ea41-46d3-87aa-5d283618d113"
 migrations_dir = "drizzle"
 
-[[env.development.kv_namespaces]]
-binding = "KV"
-id = "df3f475a32684aaf9843e876628171ca"
+# KV removed — replaced by D1KVAdapter
 
 [env.development.durable_objects]
 bindings = [
@@ -269,9 +263,7 @@ SOLANA_CLUSTER = "mainnet-beta"
 [env.production.ai]
 binding = "AI"
 
-[[env.production.kv_namespaces]]
-binding = "KV"
-id = "f68574afd1684065b575ca4635be1050"
+# KV removed — replaced by D1KVAdapter
 
 # Privy Session Signer
 SESSION_SIGNER_ID = "hy983tfo584tf3i4ca1to3by"

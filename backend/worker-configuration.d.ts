@@ -7,7 +7,6 @@ declare namespace Cloudflare {
 		durableNamespaces: "D1Agent" | "SubstreamsIndexerContainer";
 	}
 	interface Env {
-		KV: KVNamespace;
 		LOG_LEVEL: "info" | "debug" | "warn";
 		ENABLE_CONSOLE_LOGS: "true" | "false";
 		ENABLE_STRUCTURED_LOGS: "true";

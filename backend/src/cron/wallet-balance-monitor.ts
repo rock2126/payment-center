@@ -11,6 +11,7 @@
  */
 
 import type { Env } from '../index';
+import { D1KVAdapter } from '../services/d1-kv-adapter';
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
 
@@ -159,10 +160,17 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
   // WALLET_MONITOR_DEDUP=false 时跳过所有去重直接发送
   const dedupEnabled = env.WALLET_MONITOR_DEDUP !== 'false';
 
-  if (!env.KV || !dedupEnabled) {
+  if (!dedupEnabled) {
     await sendLarkMessage(message);
     return;
   }
+
+  if (!env.D1_DATABASE) {
+    await sendLarkMessage(message);
+    return;
+  }
+
+  const kv = new D1KVAdapter(env.D1_DATABASE);
 
   if (hasAlert) {
     // 告警：每条链单独去重，6 小时内不重复发
@@ -173,9 +181,9 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
     const newAlerts: string[] = [];
     for (const chain of alertChains) {
       const dedupKey = `wallet-monitor:alert:${chain}`;
-      const already = await env.KV.get(dedupKey);
+      const already = await kv.get(dedupKey);
       if (!already) {
-        await env.KV.put(dedupKey, '1', { expirationTtl: ALERT_DEDUP_TTL });
+        await kv.put(dedupKey, '1', { expirationTtl: ALERT_DEDUP_TTL });
         newAlerts.push(chain);
       }
     }
@@ -188,9 +196,9 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
   } else {
     // 正常巡检：每 4 小时发一次摘要
     const summaryKey = 'wallet-monitor:summary';
-    const lastSent = await env.KV.get(summaryKey);
+    const lastSent = await kv.get(summaryKey);
     if (!lastSent) {
-      await env.KV.put(summaryKey, '1', { expirationTtl: 4 * 3600 });
+      await kv.put(summaryKey, '1', { expirationTtl: 4 * 3600 });
       await sendLarkMessage(message);
     }
   }
@@ -201,21 +209,22 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
  * 供 API endpoint 调用。
  */
 export async function resetWalletMonitorDedup(env: Env): Promise<{ cleared: string[] }> {
-  if (!env.KV) return { cleared: [] };
+  if (!env.D1_DATABASE) return { cleared: [] };
+  const kv = new D1KVAdapter(env.D1_DATABASE);
   const chains = ['ETH', 'BNB', 'TRX', 'SOL'];
   const cleared: string[] = [];
   for (const chain of chains) {
-    await env.KV.delete(`wallet-monitor:alert:${chain}`);
+    await kv.delete(`wallet-monitor:alert:${chain}`);
     cleared.push(`wallet-monitor:alert:${chain}`);
   }
-  await env.KV.delete('wallet-monitor:summary');
+  await kv.delete('wallet-monitor:summary');
   cleared.push('wallet-monitor:summary');
   return { cleared };
 }
 
 // ── LB/LD 池 MUSD & USDC 余额监控 ────────────────────────────────────────────
 
-const MUSD_MINT_ADDRESS = 'MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR';
+const MUSD_MINT_ADDRESS = 'MU4ZTV1VpxmX3NS7qFcPbBAfLF5kfWDbCw9CYHhoA5H';
 const USDC_MINT_ADDRESS = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const TOKEN_DECIMALS = 6;
 
@@ -303,11 +312,12 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
 
   if (hasAlert) {
     await sendLarkMessage(message, LBLD_LARK_WEBHOOK_URL);
-  } else {
+  } else if (env.D1_DATABASE) {
     const summaryKey = 'lbld-monitor:summary';
-    const lastSent = env.KV ? await env.KV.get(summaryKey) : null;
+    const kv = new D1KVAdapter(env.D1_DATABASE);
+    const lastSent = await kv.get(summaryKey);
     if (!lastSent) {
-      if (env.KV) await env.KV.put(summaryKey, '1', { expirationTtl: LBLD_SUMMARY_TTL });
+      await kv.put(summaryKey, '1', { expirationTtl: LBLD_SUMMARY_TTL });
       await sendLarkMessage(message, LBLD_LARK_WEBHOOK_URL);
     }
   }
@@ -317,7 +327,8 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
  * 清除 LB/LD 监控去重 KV key，下次 cron 立即重发 Lark 通知。
  */
 export async function resetLbLdMonitorDedup(env: Env): Promise<{ cleared: string[] }> {
-  if (!env.KV) return { cleared: [] };
-  await env.KV.delete('lbld-monitor:summary');
+  if (!env.D1_DATABASE) return { cleared: [] };
+  const kv = new D1KVAdapter(env.D1_DATABASE);
+  await kv.delete('lbld-monitor:summary');
   return { cleared: ['lbld-monitor:summary'] };
 }

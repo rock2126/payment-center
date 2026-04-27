@@ -45,6 +45,7 @@ import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import kmsRoutes from './routes/kms-routes';
 import vaultMlpRoutes from './routes/vault-mlp';
 import { responseWrapper } from './utils/response';
+import { D1KVAdapter } from './services/d1-kv-adapter';
 
 export interface Env {
 	D1_DATABASE?: D1Database;
@@ -153,6 +154,13 @@ export { WebSocketDO } from './websocket';
 const app = new Hono<{ Bindings: Env }>();
 
 // Global middleware
+// Replace Cloudflare KV with D1-backed adapter (cheaper: ~500x less for reads)
+app.use('*', async (c, next) => {
+	if (c.env.D1_DATABASE) {
+		(c.env as any).KV = new D1KVAdapter(c.env.D1_DATABASE);
+	}
+	await next();
+});
 app.use('*', logger());
 app.use('*', timing());
 app.use('*', prettyJSON());
@@ -336,7 +344,12 @@ export default {
 		ctx: ExecutionContext
 	): Promise<void> {
 		const cronTimestamp = new Date(controller.scheduledTime).toISOString();
-		
+
+		// Replace Cloudflare KV with D1-backed adapter
+		if (env.D1_DATABASE) {
+			(env as any).KV = new D1KVAdapter(env.D1_DATABASE);
+		}
+
 		console.log(`🕐 Cron job triggered: ${controller.cron} at ${cronTimestamp}`);
 
 		try {
