@@ -77,12 +77,12 @@ verifyRoutes.post('/send-otp', async (c) => {
   // Rate limiting: max OTP_RATE_LIMIT sends per user per hour (via KV)
   if (c.env.KV) {
     const rateLimitKey = `otp:rate:${userId}`;
-    const current = await c.env.KV.get(rateLimitKey);
+    const current = await c.env.KV!.get(rateLimitKey);
     const count = current ? parseInt(current) : 0;
     if (count >= OTP_RATE_LIMIT) {
       return c.json({ error: 'Too many OTP requests. Please try again later.' }, 429);
     }
-    await c.env.KV.put(rateLimitKey, String(count + 1), { expirationTtl: OTP_RATE_WINDOW_S });
+    await c.env.KV!.put(rateLimitKey, String(count + 1), { expirationTtl: OTP_RATE_WINDOW_S });
   }
 
   const code = genOtp();

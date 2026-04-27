@@ -55,7 +55,7 @@ const FAUCET_BALANCE_THRESHOLDS = {
 async function getUserVipTier(privyUserId: string, env: Env): Promise<keyof typeof VIP_TIERS> {
   try {
     // 从 KV 中获取用户 VIP 等级
-    const userTierData = await env.KV.get(`user:vip:${privyUserId}`);
+    const userTierData = await env.KV!.get(`user:vip:${privyUserId}`);
     if (userTierData) {
       const tier = JSON.parse(userTierData).tier;
       if (tier in VIP_TIERS) {
@@ -146,13 +146,13 @@ async function sendFaucetAlert(chain: 'ethereum' | 'tron' | 'solana', balance: s
   const alertKey = `faucet:alert:${chain}:${new Date().toISOString().split('T')[0]}`;
   
   // 检查今天是否已经发送过告警（避免重复告警）
-  const alreadySent = await env.KV.get(alertKey);
+  const alreadySent = await env.KV!.get(alertKey);
   if (alreadySent) {
     return;
   }
 
   // 记录告警到 KV（24小时过期）
-  await env.KV.put(
+  await env.KV!.put(
     alertKey,
     JSON.stringify({
       chain,
@@ -165,7 +165,7 @@ async function sendFaucetAlert(chain: 'ethereum' | 'tron' | 'solana', balance: s
 
   // 记录到日志 KV
   const logKey = `faucet:alert:log:${chain}:${Date.now()}`;
-  await env.KV.put(
+  await env.KV!.put(
     logKey,
     JSON.stringify({
       chain,
@@ -200,7 +200,7 @@ async function sponsorWallet(
 }> {
   // 1. 检查是否已经充值过
   const sponsoredKey = `${chain}:sponsored:${address}`;
-  const alreadySponsored = await env.KV.get(sponsoredKey);
+  const alreadySponsored = await env.KV!.get(sponsoredKey);
   if (alreadySponsored) {
     return {
       success: false,
@@ -338,7 +338,7 @@ async function sponsorWallet(
     }
 
     // 5. 记录充值成功到 KV
-    await env.KV.put(
+    await env.KV!.put(
       sponsoredKey,
       JSON.stringify({
         txHash,
@@ -352,7 +352,7 @@ async function sponsorWallet(
 
     // 6. 记录日志
     const logKey = `${chain}:sponsor:log:${Date.now()}`;
-    await env.KV.put(
+    await env.KV!.put(
       logKey,
       JSON.stringify({
         chain,
@@ -380,7 +380,7 @@ async function sponsorWallet(
     
     // 记录错误日志
     const errorKey = `${chain}:sponsor:error:${Date.now()}`;
-    await env.KV.put(
+    await env.KV!.put(
       errorKey,
       JSON.stringify({
         chain,
@@ -500,7 +500,7 @@ app.get('/status/:chain/:address', async (c) => {
     }
 
     const sponsoredKey = `${chain}:sponsored:${address}`;
-    const sponsorData = await c.env.KV.get(sponsoredKey);
+    const sponsorData = await c.env.KV!.get(sponsoredKey);
 
     if (sponsorData) {
       return c.json({
@@ -555,7 +555,7 @@ app.post('/set-vip', async (c) => {
     }
 
     // 保存到 KV
-    await c.env.KV.put(
+    await c.env.KV!.put(
       `user:vip:${privyUserId}`,
       JSON.stringify({
         tier,
@@ -596,7 +596,7 @@ app.get('/alerts', async (c) => {
     // 获取所有链的今日告警
     for (const chain of ['ethereum', 'tron', 'solana']) {
       const alertKey = `faucet:alert:${chain}:${new Date().toISOString().split('T')[0]}`;
-      const alertData = await c.env.KV.get(alertKey);
+      const alertData = await c.env.KV!.get(alertKey);
       
       if (alertData) {
         alerts.push(JSON.parse(alertData));

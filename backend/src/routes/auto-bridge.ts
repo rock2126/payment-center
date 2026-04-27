@@ -1858,7 +1858,7 @@ export async function processPendingBridges(env: Env): Promise<{
   try {
     // 🔥 从 KV 扫描所有 Solana 钱包（以 tradeAccountId 为主键）
     const solanaPrefix = 'solana:wallet:trade-account:';
-    const solanaList = await env.KV.list({ prefix: solanaPrefix, limit: 1000 });
+    const solanaList = await env.KV!.list({ prefix: solanaPrefix, limit: 1000 });
     
     console.log(`[AutoBridge] Found ${solanaList.keys.length} Solana wallets in KV`);
     
@@ -1878,22 +1878,22 @@ export async function processPendingBridges(env: Env): Promise<{
     const results = await Promise.all(
       tradeAccountIds.map(async (tradeAccountId, i) => {
         // 先获取 solanaWalletId
-        const solanaWalletId = await env.KV.get(solanaList.keys[i].name);
+        const solanaWalletId = await env.KV!.get(solanaList.keys[i].name);
         if (!solanaWalletId) return null;
         
         // 并行获取 solana 地址 + EVM walletId + TRON walletId
         const [solanaAddress, evmWalletId, tronWalletId] = await Promise.all([
-          env.KV.get(`solana:wallet:address:${solanaWalletId}`),
-          env.KV.get(`evm:wallet:trade-account:${tradeAccountId}`),
-          env.KV.get(`tron:wallet:trade-account:${tradeAccountId}`)
+          env.KV!.get(`solana:wallet:address:${solanaWalletId}`),
+          env.KV!.get(`evm:wallet:trade-account:${tradeAccountId}`),
+          env.KV!.get(`tron:wallet:trade-account:${tradeAccountId}`)
         ]);
         
         if (!solanaAddress) return null;
         
         // 并行获取 EVM 和 TRON 地址
         const [evmAddress, tronAddress] = await Promise.all([
-          evmWalletId ? env.KV.get(`evm:wallet:address:${evmWalletId}`) : Promise.resolve(null),
-          tronWalletId ? env.KV.get(`tron:wallet:address:${tronWalletId}`) : Promise.resolve(null)
+          evmWalletId ? env.KV!.get(`evm:wallet:address:${evmWalletId}`) : Promise.resolve(null),
+          tronWalletId ? env.KV!.get(`tron:wallet:address:${tronWalletId}`) : Promise.resolve(null)
         ]);
         
         // 组装结果

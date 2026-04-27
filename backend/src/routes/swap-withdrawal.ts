@@ -523,7 +523,7 @@ async function _jupiterQuote(params: {
 
     const freshPrice = (solPriceResult as any)?.price ? parseFloat((solPriceResult as any).price) : 0;
     if (freshPrice > 0 && env?.KV) {
-      env.KV.put('sol:price:usd', String(freshPrice), { expirationTtl: 10 }).catch(() => {});
+      env.KV!.put('sol:price:usd', String(freshPrice), { expirationTtl: 10 }).catch(() => {});
     }
     solPriceUSD = freshPrice > 0 ? freshPrice : cachedPrice;
   } catch { /* ignore, fees will be null */ }

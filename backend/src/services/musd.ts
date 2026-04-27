@@ -153,9 +153,9 @@ async function getUserSolanaWallet(
   tradeAccountId: string,
 ): Promise<{ address: string; walletId: string } | null> {
   if (!env.KV || !tradeAccountId) return null;
-  const walletId = await env.KV.get(`solana:wallet:trade-account:${tradeAccountId}`);
+  const walletId = await env.KV!.get(`solana:wallet:trade-account:${tradeAccountId}`);
   if (!walletId) return null;
-  const address = await env.KV.get(`solana:wallet:address:${walletId}`);
+  const address = await env.KV!.get(`solana:wallet:address:${walletId}`);
   if (!address) return null;
   return { address, walletId };
 }

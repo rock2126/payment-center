@@ -206,7 +206,7 @@ export async function executeWithdrawal(env: Env, params: WithdrawalParams): Pro
     } else {
       // DeBridge：写入 KV pending，由 auto-bridge cron 处理
       if (env.KV) {
-        await env.KV.put(
+        await env.KV!.put(
           `bridge:pending:withdrawal:${params.withdrawalId}`,
           JSON.stringify({
             userId: params.userId,

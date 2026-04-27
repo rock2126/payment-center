@@ -169,7 +169,7 @@ export async function checkRateLimit(env: any, userId: string, tier: string): Pr
   const resetTime = new Date(windowStart + windowMs).toISOString();
 
   try {
-	const raw = await env.KV.get(kvKey);
+	const raw = await env.KV!.get(kvKey);
 	const current = raw ? parseInt(raw, 10) : 0;
 
 	if (current >= limit) {
@@ -178,7 +178,7 @@ export async function checkRateLimit(env: any, userId: string, tier: string): Pr
 
 	// Increment counter, expire at window end
 	const ttlSeconds = Math.ceil((windowStart + windowMs - Date.now()) / 1000);
-	await env.KV.put(kvKey, String(current + 1), { expirationTtl: ttlSeconds });
+	await env.KV!.put(kvKey, String(current + 1), { expirationTtl: ttlSeconds });
 	return { exceeded: false, limit, resetTime };
   } catch (e) {
 	console.error('[RateLimit] KV error:', e);

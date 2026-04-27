@@ -210,7 +210,7 @@ export async function handleDeposit(env: Env, event: DepositEvent): Promise<Depo
       // 实际执行在 processPendingBridges() 中
       if (env.KV) {
         const bridgeKey = `bridge:pending:deposit:${event.txHash}`;
-        await env.KV.put(bridgeKey, JSON.stringify({
+        await env.KV!.put(bridgeKey, JSON.stringify({
           userId: event.userId,
           fromChain: event.fromChain,
           fromToken: event.fromToken,
