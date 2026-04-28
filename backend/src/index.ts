@@ -267,6 +267,18 @@ app.route('/admin/musd', adminMusdApp);
 app.route('/api/v1/gateway', gatewayRoutes); // 第三方合作伙伴出入金 API
 app.route('/webhook/safeheron', safeheronWebhookHandler); // Safeheron 交易回调 & Co-Signer
 
+// Safeheron API 连通性测试（Admin only）
+app.get('/api/safeheron/test', requireAdminAuth, async (c) => {
+	try {
+		const { createWalletService } = await import('./services/safeheron/wallet.service');
+		const walletService = createWalletService(c.env as any);
+		const result = await walletService.listWallets();
+		return c.json({ ok: true, data: result });
+	} catch (error: any) {
+		return c.json({ ok: false, error: error.message, stack: error.stack }, 500);
+	}
+});
+
 // WebSocket routes
 app.route('/ws', createWebSocketRoutes());
 

@@ -104,7 +104,7 @@ COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"  # vault_user
 # wrangler secret put SAFEHERON_RSA_PRIVATE_KEY
 # wrangler secret put SAFEHERON_PLATFORM_PUBLIC_KEY
 # wrangler secret put SAFEHERON_COSIGNER_CALLBACK_SECRET
-SAFEHERON_API_BASE_URL = "https://api.safeheron.com"
+SAFEHERON_API_BASE_URL = "https://api.safeheron.vip"
 # ⚠️ Safeheron Hot/Warm Wallet Addresses — set via secrets:
 # wrangler secret put SAFEHERON_HOT_WALLET_ID
 # wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS
