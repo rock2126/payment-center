@@ -21,24 +21,28 @@ test/
 ## 🧪 测试类型
 
 ### 1. 单元测试
+
 - **index.spec.ts**: 测试主路由和健康检查
 - **database.spec.ts**: 测试数据库操作和验证
 - **dex.spec.ts**: 测试 DEX API 的所有端点
 - **mars-dex-api.spec.ts**: 测试 Mars 协议特定功能
 
 ### 2. 集成测试
+
 - **integration.spec.ts**: 测试服务间的交互和工作流程
 - 跨服务数据流测试
 - API 一致性测试
 - CORS 和错误处理测试
 
 ### 3. 性能测试
+
 - **performance.spec.ts**: 响应时间基准测试
 - 负载测试
 - 并发请求处理
 - 资源使用测试
 
 ### 4. 安全测试
+
 - **security.spec.ts**: 输入验证边界情况
 - SQL 注入防护测试
 - XSS 攻击防护测试
@@ -48,6 +52,7 @@ test/
 ## 🚀 运行测试
 
 ### 快速开始
+
 ```bash
 # 运行所有测试
 ./run-tests.sh
@@ -57,6 +62,7 @@ npm test
 ```
 
 ### 运行特定测试
+
 ```bash
 # 运行单个测试文件
 npx vitest run test/dex.spec.ts
@@ -72,6 +78,7 @@ npx vitest run test/security.spec.ts
 ```
 
 ### 开发模式
+
 ```bash
 # 监视模式运行测试
 npx vitest watch
@@ -95,6 +102,7 @@ open coverage/index.html
 ## 🔧 测试配置
 
 测试使用 Cloudflare Workers 测试池：
+
 - **环境**: Cloudflare Workers Runtime
 - **测试框架**: Vitest
 - **超时**: 30秒（集成测试）
@@ -103,12 +111,14 @@ open coverage/index.html
 ## 📋 测试覆盖范围
 
 ### AI 服务测试
+
 - ✅ 参数验证
 - ✅ 请求方法验证
 - ✅ 错误处理
 - ✅ AI 服务可用性检查
 
 ### 数据库服务测试
+
 - ✅ 认证和授权
 - ✅ Sandbox CRUD 操作
 - ✅ 用户管理
@@ -117,6 +127,7 @@ open coverage/index.html
 - ✅ 生成限制
 
 ### 存储服务测试
+
 - ✅ 文件操作（创建、读取、删除）
 - ✅ 项目初始化
 - ✅ 大小计算
@@ -124,6 +135,7 @@ open coverage/index.html
 - ✅ 权限验证
 
 ### DEX API 测试
+
 - ✅ 代币管理
 - ✅ 交易对信息
 - ✅ 价格查询
@@ -135,18 +147,21 @@ open coverage/index.html
 - ✅ CORS 支持
 
 ### 集成测试
+
 - ✅ 服务间通信
 - ✅ 完整工作流程
 - ✅ 错误传播
 - ✅ API 一致性
 
 ### 性能测试
+
 - ✅ 响应时间基准
 - ✅ 并发处理能力
 - ✅ 负载测试
 - ✅ 内存使用
 
 ### 安全测试
+
 - ✅ 输入验证
 - ✅ SQL 注入防护
 - ✅ XSS 防护
@@ -203,6 +218,7 @@ npx vitest run test/dex.spec.ts --reporter=verbose --no-coverage
 ## ⚡ 性能基准
 
 当前性能目标：
+
 - 健康检查: < 1秒
 - 简单查询: < 2秒
 - 复杂操作: < 3秒

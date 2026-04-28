@@ -264,10 +264,12 @@ require!(!ctx.accounts.musd_config.paused, ErrorCode::ContractPaused);
 ```
 
 **新增指令**：
+
 - `init_musd_config` — OWNER 初始化全局配置 PDA（只需调用一次）
 - `set_paused(paused: bool)` — OWNER 切换暂停状态
 
 **使用流程**：
+
 1. 部署后调用 `init_musd_config` 完成一次性初始化
 2. 发现安全风险时调用 `set_paused(true)` 立即阻断铸币/销毁
 3. 修复完成后调用 `set_paused(false)` 恢复正常
@@ -426,6 +428,7 @@ PINATA_JWT=your_jwt_token node upload-musd-metadata.mjs
 ```
 
 脚本 `upload-musd-metadata.mjs` 会：
+
 1. 上传 `mullet-logo.png` → 得到 Logo IPFS CID
 2. 上传 metadata JSON（含 name/symbol/description/image）→ 得到 metadata URI
 3. 输出链上注册命令，结果保存到 `musd-metadata-result.json`

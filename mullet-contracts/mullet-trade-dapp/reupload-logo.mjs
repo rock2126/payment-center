@@ -10,8 +10,8 @@ import fs from "fs";
 const PINATA_JWT = process.env.PINATA_JWT;
 if (!PINATA_JWT) { console.error("Set PINATA_JWT env var"); process.exit(1); }
 
-const MINT = "MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR";
-const LOGO_PATH = "/Users/jong-un/mullet-projects/mullet-manager/public/platform/icons/icon-512x512.png";
+const MINT = "MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd";
+const LOGO_PATH = "/Users/jong-un/mullet-projects/mullet-frontend/dist/platform/icons/icon-512x512.png";
 const RPC = "https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3";
 const WALLET_PATH = `${process.env.HOME}/.config/solana/id.json`;
 
@@ -35,7 +35,7 @@ const metadata = {
   name: "Mullet USD",
   symbol: "MUSD",
   description: "Mullet platform stablecoin, 1:1 pegged to USDC on Solana mainnet.",
-  image: `ipfs://${logoCID}`,
+  image: `https://gateway.pinata.cloud/ipfs/${logoCID}`,
   external_url: "https://mulletfinance.xyz",
   attributes: [
     { trait_type: "Type", value: "Stablecoin" },
@@ -47,7 +47,7 @@ const metadata = {
 
 const metaForm = new FormData();
 metaForm.append("file", new Blob([JSON.stringify(metadata)], { type: "application/json" }), "musd-metadata.json");
-metaForm.append("pinataMetadata", JSON.stringify({ name: "MUSD Token Metadata v3" }));
+metaForm.append("pinataMetadata", JSON.stringify({ name: "MUSD Token Metadata v4" }));
 
 const metaRes = await fetch("https://api.pinata.cloud/pinning/pinFileToIPFS", {
   method: "POST",
@@ -78,7 +78,7 @@ const { signature } = await updateV1(umi, {
 }).sendAndConfirm(umi);
 
 console.log("\n✅ Done!");
-console.log("Logo:", `ipfs://${logoCID}`);
+console.log("Logo:", `https://gateway.pinata.cloud/ipfs/${logoCID}`);
 console.log("Metadata URI:", metaURI);
 console.log("Signature:", Buffer.from(signature).toString("base64"));
 
