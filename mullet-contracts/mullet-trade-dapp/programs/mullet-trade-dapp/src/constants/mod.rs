@@ -10,7 +10,7 @@ pub const OWNER: &str = "8UbHfAezAciyHJpJDDHK5WV6ipngyf228HBxPzvhv54y";     // �
 pub const MINT_AUTHORITY: &str = "8UbHfAezAciyHJpJDDHK5WV6ipngyf228HBxPzvhv54y";
 
 /// MUSD SPL Token 铸币地址
-pub const MUSD_MINT: &str = "MU4ZTV1VpxmX3NS7qFcPbBAfLF5kfWDbCw9CYHhoA5H";
+pub const MUSD_MINT: &str = "MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd";
 
 /// MUSD 账户 PDA seed（区别于 USDC 账户的 "token-tradeAccount"）
 pub const MUSD_ACCOUNT_SEED: &[u8] = b"musd-tradeAccount";
