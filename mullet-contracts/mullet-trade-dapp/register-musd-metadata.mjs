@@ -8,7 +8,7 @@ import { keypairIdentity, publicKey, percentAmount } from "@metaplex-foundation/
 import fs from "fs";
 
 const RPC = "https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3";
-const MUSD_MINT = "MU4ZTV1VpxmX3NS7qFcPbBAfLF5kfWDbCw9CYHhoA5H";
+const MUSD_MINT = "MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd";
 const METADATA_URI =
   "https://gateway.pinata.cloud/ipfs/QmY89CMHosVst2otqwXgtkddGp9zVkBXk7gR5x9z1cTuSa";
 const WALLET_PATH = process.env.WALLET_PATH || `${process.env.HOME}/.config/solana/id.json`;
