@@ -18,7 +18,7 @@
  *
  * 合约常量：
  *   Program ID:   MULLw8kQyyGDKjKtagxoKMHiKioNtZRMQbYbpzwqSaH
- *   MUSD Mint:    MU4ZTV1VpxmX3NS7qFcPbBAfLF5kfWDbCw9CYHhoA5H
+ *   MUSD Mint:    MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd
  *   Token Prog:   TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA
  */
 
@@ -39,7 +39,7 @@ import type { Env } from '../index';
 // 合约常量
 // ─────────────────────────────────────────────────────────────────────────────
 const PROGRAM_ID  = new PublicKey('MULLQnwfpXkBq7vvscZadb7T2M5ToMyEpJMzaBWLq8o');
-const MUSD_MINT   = new PublicKey('MU4ZTV1VpxmX3NS7qFcPbBAfLF5kfWDbCw9CYHhoA5H');
+const MUSD_MINT   = new PublicKey('MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd');
 const TOKEN_PROG  = new PublicKey('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
 
 const MUSD_ACCOUNT_SEED = Buffer.from('musd-tradeAccount');

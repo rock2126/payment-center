@@ -1037,7 +1037,7 @@ async function handlePrivyTransfer(
     'USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
     'USDT': 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
     'SOL_USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
-    'MUSD': 'MU4ZTV1VpxmX3NS7qFcPbBAfLF5kfWDbCw9CYHhoA5H',
+    'MUSD': 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd',
   };
 
   const mintAddress = tokenMints[token] || tokenMints['USDC'];
@@ -1267,7 +1267,7 @@ async function handleUserPrivyTransfer(
     'USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
     'USDT': 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
     'SOL_USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
-    'MUSD': 'MU4ZTV1VpxmX3NS7qFcPbBAfLF5kfWDbCw9CYHhoA5H',
+    'MUSD': 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd',
   };
 
   const mintAddress = tokenMints[token] || tokenMints['USDC'];
@@ -1375,7 +1375,7 @@ async function handleUserPrivyTransfer(
   // 若需要原子化转 MUSD（划转场景），在 USDC transfer 后追加 MUSD transfer 指令
   // USDC + MUSD 同一笔 tx，Privy 一次签名，链上原子执行
   if (musdTransferAmountMicro) {
-    const musdMintPubkey = new PublicKey('MU4ZTV1VpxmX3NS7qFcPbBAfLF5kfWDbCw9CYHhoA5H');
+    const musdMintPubkey = new PublicKey('MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd');
     const sourceMusdATA = getAssociatedTokenAddressSync(musdMintPubkey, walletPubkey);
     const destinationMusdATA = getAssociatedTokenAddressSync(musdMintPubkey, destinationPubkey);
     // Check if destination MUSD ATA exists, create if not (faucet pays rent)

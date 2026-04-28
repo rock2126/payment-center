@@ -224,7 +224,7 @@ export async function resetWalletMonitorDedup(env: Env): Promise<{ cleared: stri
 
 // ── LB/LD 池 MUSD & USDC 余额监控 ────────────────────────────────────────────
 
-const MUSD_MINT_ADDRESS = 'MU4ZTV1VpxmX3NS7qFcPbBAfLF5kfWDbCw9CYHhoA5H';
+const MUSD_MINT_ADDRESS = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
 const USDC_MINT_ADDRESS = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const TOKEN_DECIMALS = 6;
 

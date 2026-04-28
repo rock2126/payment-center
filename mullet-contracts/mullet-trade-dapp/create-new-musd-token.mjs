@@ -99,18 +99,18 @@ const { signature } = await createV1(umi, {
 
 console.log("✅ Metadata registered! Signature:", Buffer.from(signature).toString("base64"));
 
-// Step 3: Mint 2,000,000 MUSD to 8UbH... wallet
+// Step 3: Mint 1,000,000,000 MUSD to 8UbH... wallet
 const MINT_TARGET = new PublicKey(NEW_MINT_AUTHORITY);
-console.log("\n[3/4] Minting 2,000,000 MUSD to", NEW_MINT_AUTHORITY, "...");
+console.log("\n[3/4] Minting 1,000,000,000 MUSD to", NEW_MINT_AUTHORITY, "...");
 const targetAta = await getAssociatedTokenAddress(mintKeypair.publicKey, MINT_TARGET);
 const { blockhash: bh3 } = await connection.getLatestBlockhash();
 const mintTx = new Transaction({ recentBlockhash: bh3, feePayer: payer.publicKey });
 mintTx.add(
   createAssociatedTokenAccountInstruction(payer.publicKey, targetAta, MINT_TARGET, mintKeypair.publicKey),
-  createMintToInstruction(mintKeypair.publicKey, targetAta, payer.publicKey, 2_000_000 * 1_000_000)
+  createMintToInstruction(mintKeypair.publicKey, targetAta, payer.publicKey, 1_000_000_000n * 1_000_000n)
 );
 const sig3 = await sendAndConfirmTransaction(connection, mintTx, [payer]);
-console.log("✅ Minted 2,000,000 MUSD! Signature:", sig3);
+console.log("✅ Minted 1,000,000,000 MUSD! Signature:", sig3);
 
 // Step 4: Transfer mint authority to new authority
 console.log("\n[4/4] Transferring mint authority to", NEW_MINT_AUTHORITY, "...");

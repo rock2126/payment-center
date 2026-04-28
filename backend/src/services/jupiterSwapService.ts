@@ -21,7 +21,7 @@ export const SOL_TOKEN_MINTS: Record<string, { mint: string; decimals: number }>
   USDC: { mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', decimals: 6 },
   USDT: { mint: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB', decimals: 6 },
   SOL:  { mint: 'So11111111111111111111111111111111111111112', decimals: 9 },
-  MUSD: { mint: 'MU4ZTV1VpxmX3NS7qFcPbBAfLF5kfWDbCw9CYHhoA5H', decimals: 6 },
+  MUSD: { mint: 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd', decimals: 6 },
 };
 
 export interface JupiterQuote {
