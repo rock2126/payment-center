@@ -200,87 +200,95 @@ const CHAIN_COIN_KEYS: Record<string, string[]> = {
 };
 
 // ================================================================
-// 核心辅助：确保 Safeheron Vault Account 存在，返回 {walletId, address, justCreated}
+// 核心辅助 1：确保用户的 Safeheron Vault Account 存在（一次创建，包含所有链）
+// 该函数对同一 userId 是幂等的：customerRefId=userId 让 Safeheron 不会重复创建。
+// ================================================================
+async function ensureSafeheronAccount(
+  env: Env,
+  tradeAccountId: string,
+): Promise<{ accountKey: string; justCreated: boolean }> {
+  const cacheKey = `safeheron:account:trade-account:${tradeAccountId}`;
+
+  // 1. KV 缓存命中
+  const cached = await env.KV?.get(cacheKey);
+  if (cached) return { accountKey: cached, justCreated: false };
+
+  // 2. 创建 Vault Account（包含所有链的代币）
+  const allCoins = Object.values(CHAIN_COIN_KEYS).flat();
+  const walletService = new SafeheronWalletService(env);
+  const wallet = await walletService.createUserWallet({
+    userId: tradeAccountId,
+    coinKeyList: allCoins,
+  });
+  const accountKey = wallet.walletId;
+  console.log(`[DepositAddress] Created Safeheron Vault Account: ${accountKey} for user ${tradeAccountId}`);
+
+  // 3. 获取各链地址
+  const addresses = await walletService.addCoinsAndGetAddresses({
+    walletId: accountKey,
+    coinKeyList: allCoins,
+  });
+
+  // 4. 写入 accountKey 缓存
+  await env.KV?.put(cacheKey, accountKey);
+
+  // 5. 为每条链写入地址映射
+  for (const [cid, coins] of Object.entries(CHAIN_COIN_KEYS)) {
+    const chainCfg = CHAIN_CONFIGS.find(c => c.chainId === cid);
+    if (!chainCfg) continue;
+    const addr = addresses.find(a => coins.includes(a.coin))?.address;
+    if (!addr) continue;
+
+    await Promise.all([
+      // deposit-monitor 兼容 key
+      env.KV?.put(`${chainCfg.kvPrefix}:wallet:trade-account:${tradeAccountId}`, accountKey),
+      // 地址查询
+      env.KV?.put(`${chainCfg.kvPrefix}:wallet:address:${accountKey}`, addr),
+      // 反向查询（webhook 用）
+      env.KV?.put(`safeheron:address:by-address:${addr}`, tradeAccountId),
+    ]);
+
+    // SOL 额外写 D1 userDepositAddresses（Java 服务轮询用）
+    if (cid === 'SOL' && env.D1_SAFEHERON_DATABASE) {
+      try {
+        const { drizzle } = await import('drizzle-orm/d1');
+        const coboSchema = await import('../database/privy-schema');
+        const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema: coboSchema });
+        const now = new Date();
+        await db.insert(coboSchema.userDepositAddresses).values({
+          userId: String(tradeAccountId),
+          chainId: 'SOL',
+          address: addr,
+          walletId: accountKey,
+          addressIndex: 0,
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        }).onConflictDoNothing();
+        console.log('[DepositAddress] ✅ SOL address saved to D1');
+      } catch (dbErr: any) {
+        console.error('[DepositAddress] ⚠️ Failed to save SOL to D1:', dbErr.message);
+      }
+    }
+  }
+
+  return { accountKey, justCreated: true };
+}
+
+// ================================================================
+// 核心辅助 2：返回某条链的地址（必须先调 ensureSafeheronAccount）
 // ================================================================
 async function ensureChainWallet(
   env: Env,
   cfg: ChainConfig,
   tradeAccountId: string,
+  accountKey: string,
+  justCreated: boolean,
 ): Promise<{ walletId: string; address: string; justCreated: boolean }> {
-  const { kvPrefix, chainId } = cfg;
-  const safeheronAccountKey = `safeheron:account:trade-account:${tradeAccountId}`;
-
-  // 1. 检查是否已有 Safeheron Vault Account
-  let accountKey = await env.KV?.get(safeheronAccountKey);
-  let justCreated = false;
-
-  if (!accountKey) {
-    // 2. 创建 Safeheron Vault Account（包含所有链的代币，一次创建）
-    const allCoins = Object.values(CHAIN_COIN_KEYS).flat();
-    const walletService = new SafeheronWalletService(env);
-    const wallet = await walletService.createUserWallet({
-      userId: tradeAccountId,
-      coinKeyList: allCoins,
-    });
-    accountKey = wallet.walletId;
-    justCreated = true;
-
-    console.log(`[DepositAddress] Created Safeheron Vault Account: ${accountKey} for user ${tradeAccountId}`);
-
-    // 3. 获取各链地址并存入 KV
-    const addresses = await walletService.addCoinsAndGetAddresses({
-      walletId: accountKey,
-      coinKeyList: allCoins,
-    });
-
-    // 保存 accountKey
-    await env.KV?.put(safeheronAccountKey, accountKey);
-
-    // 为每条链写入地址映射
-    for (const [cid, coins] of Object.entries(CHAIN_COIN_KEYS)) {
-      const chainCfg = CHAIN_CONFIGS.find(c => c.chainId === cid);
-      if (!chainCfg) continue;
-      const addr = addresses.find(a => coins.includes(a.coin))?.address;
-      if (!addr) continue;
-
-      await Promise.all([
-        // deposit-monitor 兼容 key：{kvPrefix}:wallet:trade-account:{userId} → accountKey
-        env.KV?.put(`${chainCfg.kvPrefix}:wallet:trade-account:${tradeAccountId}`, accountKey),
-        // 地址查询：{kvPrefix}:wallet:address:{accountKey} → address
-        env.KV?.put(`${chainCfg.kvPrefix}:wallet:address:${accountKey}`, addr),
-        // 反向查询（webhook 用）：safeheron:address:by-address:{addr} → userId
-        env.KV?.put(`safeheron:address:by-address:${addr}`, tradeAccountId),
-      ]);
-
-      // SOL 额外写 D1 userDepositAddresses
-      if (cid === 'SOL' && env.D1_SAFEHERON_DATABASE) {
-        try {
-          const { drizzle } = await import('drizzle-orm/d1');
-          const coboSchema = await import('../database/privy-schema');
-          const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema: coboSchema });
-          const now = new Date();
-          await db.insert(coboSchema.userDepositAddresses).values({
-            userId: String(tradeAccountId),
-            chainId: 'SOL',
-            address: addr,
-            walletId: accountKey,
-            addressIndex: 0,
-            status: 'active',
-            createdAt: now,
-            updatedAt: now,
-          }).onConflictDoNothing();
-          console.log('[DepositAddress] ✅ SOL address saved to D1');
-        } catch (dbErr: any) {
-          console.error('[DepositAddress] ⚠️ Failed to save SOL to D1:', dbErr.message);
-        }
-      }
-    }
-  }
-
-  // 4. 读取本链地址
+  const { kvPrefix } = cfg;
   const address = (await env.KV?.get(`${kvPrefix}:wallet:address:${accountKey}`)) ?? '';
 
-  // 5. 标记热钱包（供 deposit-monitor cron 扫描用）
+  // 标记热钱包，供 deposit-monitor cron 扫描
   if (address) {
     const hotTtl = 3600;
     if (kvPrefix === 'evm') {
@@ -303,7 +311,7 @@ async function ensureChainWallet(
     }
   }
 
-  return { walletId: accountKey!, address, justCreated };
+  return { walletId: accountKey, address, justCreated };
 }
 
 // ================================================================
@@ -508,10 +516,13 @@ depositAddressRoutes.get('/address', async (c) => {
       }
     }
 
-    // ── 并行确保所有链钱包都存在 ──
+    // ── 先确保 Safeheron Vault Account 存在（一次创建，包含所有链）──
+    const { accountKey, justCreated } = await ensureSafeheronAccount(c.env, tradeAccountId);
+
+    // ── 并行读取每条链的地址 + 标记热钱包 ──
     const enabledChains = CHAIN_CONFIGS.filter(cfg => cfg.enabled);
     const walletResults = await Promise.allSettled(
-      enabledChains.map(cfg => ensureChainWallet(c.env, cfg, tradeAccountId))
+      enabledChains.map(cfg => ensureChainWallet(c.env, cfg, tradeAccountId, accountKey, justCreated))
     );
 
     // 组装每条链结果
