@@ -88,25 +88,11 @@ export class SafeheronTransactionService {
       }
     }
 
-    // v3 endpoint with correct param names per official docs
-    const data = await this.client.post<{ txKey: string; transactionStatus?: string }>('/v3/transactions/create', {
-      sourceAccountKey: params.walletId,   // walletId is the Safeheron accountKey
-      sourceAccountType: 'VAULT_ACCOUNT',
-      destinationAccountType: 'ONE_TIME_ADDRESS',
-      destinationAddress: params.toAddress,
-      coinKey: params.coin,
-      txAmount: params.amount,
-      customerRefId: txKey,
-      note: params.note ?? 'Platform transfer',
-      failOnContract: false,
-      failOnAml: false,
-    });
-
-    // 写入 D1（v3 响应只有 txKey，初始状态为 pending）
+    // 先写入 D1（customerRefId 必须在调用 API 之前持久化，防止孤儿交易）
     if (this.db) {
       await this.db.insert(schema.safeheronTransactions).values({
         txKey,
-        safeheronTxId: data.txKey,
+        safeheronTxId: '',
         walletId: params.walletId,
         walletType: 'hot',
         fromAddress: params.fromAddress,
@@ -118,6 +104,28 @@ export class SafeheronTransactionService {
         createdAt: new Date(),
         updatedAt: new Date(),
       });
+    }
+
+    // v3 endpoint with correct param names per official docs
+    const data = await this.client.post<{ txKey: string; transactionStatus?: string }>('/v3/transactions/create', {
+      sourceAccountKey: params.walletId,
+      sourceAccountType: 'VAULT_ACCOUNT',
+      destinationAccountType: 'ONE_TIME_ADDRESS',
+      destinationAddress: params.toAddress,
+      coinKey: params.coin,
+      txAmount: params.amount,
+      customerRefId: txKey,
+      note: params.note ?? 'Platform transfer',
+      failOnContract: false,
+      failOnAml: true,
+    });
+
+    // 更新 D1：补充 Safeheron 返回的 txKey
+    if (this.db) {
+      await this.db
+        .update(schema.safeheronTransactions)
+        .set({ safeheronTxId: data.txKey, updatedAt: new Date() })
+        .where(eq(schema.safeheronTransactions.txKey, txKey));
     }
 
     return {
@@ -193,6 +201,93 @@ export class SafeheronTransactionService {
     }
 
     return tx.status;
+  }
+
+  /**
+   * 内部归集：用户充值钱包 → 平台热钱包（VAULT_ACCOUNT → VAULT_ACCOUNT）
+   * 使用 VAULT_ACCOUNT 目标类型，无需白名单，手续费更低
+   */
+  async sweepToHotWallet(params: {
+    userAccountKey: string;      // 用户钱包 accountKey（sourceAccountKey）
+    hotWalletAccountKey: string; // 平台热钱包 accountKey（destinationAccountKey）
+    coin: string;
+    amount: string;
+    note?: string;
+  }): Promise<SafeheronTx> {
+    const txKey = crypto.randomUUID().replace(/-/g, '');
+
+    // 先写 DB
+    if (this.db) {
+      await this.db.insert(schema.safeheronTransactions).values({
+        txKey,
+        safeheronTxId: '',
+        walletId: params.userAccountKey,
+        walletType: 'user',
+        fromAddress: '',
+        toAddress: '',
+        amount: params.amount,
+        coin: params.coin,
+        chainType: params.coin.split('_')[0] ?? '',
+        status: 'pending',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    }
+
+    const data = await this.client.post<{ txKey: string }>('/v3/transactions/create', {
+      sourceAccountKey: params.userAccountKey,
+      sourceAccountType: 'VAULT_ACCOUNT',
+      destinationAccountType: 'VAULT_ACCOUNT',
+      destinationAccountKey: params.hotWalletAccountKey,
+      coinKey: params.coin,
+      txAmount: params.amount,
+      customerRefId: txKey,
+      txFeeLevel: 'MIDDLE',
+      note: params.note ?? 'Auto sweep',
+      failOnAml: true,
+    });
+
+    if (this.db) {
+      await this.db
+        .update(schema.safeheronTransactions)
+        .set({ safeheronTxId: data.txKey, updatedAt: new Date() })
+        .where(eq(schema.safeheronTransactions.txKey, txKey));
+    }
+
+    return {
+      txKey: data.txKey,
+      status: 'pending',
+      fromAddress: '',
+      toAddress: '',
+      amount: params.amount,
+      coin: params.coin,
+      chainType: params.coin.split('_')[0] ?? '',
+      walletId: params.userAccountKey,
+    };
+  }
+
+  /**
+   * 加速卡住的交易（提高 Gas）
+   * 支持链：所有 EVM、BTC、BCH 等（TRON / SOL / TON 不支持）
+   */
+  async accelerateTransaction(params: {
+    txKey: string;
+    feeLevel?: 'HIGH';
+  }): Promise<SafeheronTx> {
+    const data = await this.client.post<{ txKey: string }>('/v3/transactions/recreate', {
+      txKey: params.txKey,
+      txFeeLevel: params.feeLevel ?? 'HIGH',
+    });
+    return {
+      txKey: data.txKey,
+      status: 'pending',
+      fromAddress: '',
+      toAddress: '',
+      amount: '',
+      coin: '',
+      chainType: '',
+      walletId: '',
+    };
   }
 
   /**

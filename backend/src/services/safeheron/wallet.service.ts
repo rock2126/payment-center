@@ -22,7 +22,7 @@
 import { createSafeheronClient } from './client';
 import type { Env } from '../../index';
 
-export type WalletType = 'hot' | 'warm' | 'gas_station';
+export type WalletType = 'hot' | 'warm' | 'gas_station' | 'user';
 
 export interface SafeheronWallet {
   walletId: string;   // 映射自 Safeheron accountKey
@@ -96,7 +96,7 @@ export class SafeheronWalletService {
     const data = await this.client.post<AccountCreateResponse>('/v1/account/create', {
       accountName: params.walletName,
       customerRefId: params.customerRefId,
-      accountTag: params.walletType.toUpperCase(),  // HOT / WARM / GAS_STATION
+      accountTag: 'NONE',  // Safeheron 只接受 DEPOSIT / NONE；业务钱包类型用 accountName 区分
       hiddenOnUI: false,
       autoFuel: false,
       coinKeyList: params.coinKeyList ?? [],
@@ -107,6 +107,74 @@ export class SafeheronWalletService {
       walletType: params.walletType,
       status: 'active',
     };
+  }
+
+  /**
+   * 为每个业务用户创建独立钱包（1用户:1钱包模式）
+   *
+   * POST /v1/account/create
+   * - accountTag: DEPOSIT（自动归集所需）
+   * - hiddenOnUI: true（不在 Console/App 显示）
+   * - customerRefId: userId（幂等 key，同一 userId 重复调用返回同一钱包）
+   */
+  async createUserWallet(params: {
+    userId: string;
+    coinKeyList?: string[];  // 初始代币，如 ["USDT(ERC20)_ETHEREUM_USDT", "TRON_USDT"]
+  }): Promise<SafeheronWallet> {
+    const data = await this.client.post<AccountCreateResponse>('/v1/account/create', {
+      accountName: `user-${params.userId}`,
+      customerRefId: params.userId,
+      accountTag: 'DEPOSIT',
+      hiddenOnUI: true,
+      autoFuel: true,
+      coinKeyList: params.coinKeyList ?? [],
+    });
+    return {
+      walletId: data.accountKey,
+      walletName: `user-${params.userId}`,
+      walletType: 'user',
+      status: 'active',
+    };
+  }
+
+  /**
+   * 批量添加代币并获取存款地址（V2，最多 20 个）
+   *
+   * POST /v2/account/coin/create
+   * 添加代币自动添加主网币（如 USDT-ERC20 → 同时添加 ETH）
+   */
+  async addCoinsAndGetAddresses(params: {
+    walletId: string;
+    coinKeyList: string[];
+  }): Promise<SafeheronAddress[]> {
+    const data = await this.client.post<{
+      coinAddressList: Array<{
+        coinKey: string;
+        addressList: Array<{ address: string; addressType: string; derivePath: string }>;
+      }>;
+    }>('/v2/account/coin/create', {
+      accountKey: params.walletId,
+      coinKeyList: params.coinKeyList,
+    });
+    return (data.coinAddressList ?? []).map(c => ({
+      walletId: params.walletId,
+      coin: c.coinKey,
+      chainType: c.coinKey.split('_')[0] ?? '',
+      address: c.addressList[0]?.address ?? '',
+    }));
+  }
+
+  /**
+   * 验证链上地址格式是否合法
+   *
+   * POST /v1/coin/address/check
+   */
+  async validateAddress(params: { coinKey: string; address: string }): Promise<boolean> {
+    const data = await this.client.post<{ addressValid: boolean }>('/v1/coin/address/check', {
+      coinKey: params.coinKey,
+      address: params.address,
+    });
+    return data.addressValid === true;
   }
 
   /**

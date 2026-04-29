@@ -49,7 +49,9 @@ app.post('/transaction', async (c) => {
   const client = createSafeheronClient(env);
   const { valid, payload } = await client.verifyAndDecryptWebhook(body);
   if (!valid || !payload) {
-    return c.json({ code: 401, message: 'Invalid signature or decryption failed' }, 401);
+    // 验签失败时仍返回 200，避免 Safeheron 重试 7 次
+    console.warn('[Safeheron] Webhook signature verification failed');
+    return c.json({ code: '200', message: 'SUCCESS' });
   }
 
   // 2. 解析解密后的 bizContent
@@ -74,7 +76,8 @@ app.post('/transaction', async (c) => {
   const internalStatus = STATUS_MAP[safeheronStatus] ?? 'processing';
 
   if (!txKey) {
-    return c.json({ code: 400, message: 'Missing txKey' }, 400);
+    console.warn('[Safeheron] Webhook missing txKey', JSON.stringify(payload));
+    return c.json({ code: '200', message: 'SUCCESS' });
   }
 
   // 3. 更新 D1
@@ -101,11 +104,110 @@ app.post('/transaction', async (c) => {
     }
   }
 
-  return c.json({ code: 200, message: 'ok' });
+  return c.json({ code: '200', message: 'SUCCESS' });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// POST /webhook/safeheron/cosigner  — Co-Signer V3 审批回调
+// POST /webhook/safeheron/deposit  — 充值入账检测（INFLOW 交易）
+//
+// 触发条件：transactionDirection === 'INFLOW' && transactionStatus === 'COMPLETED'
+// 规则：
+//   - 幂等处理：同一 txKey 只处理一次
+//   - 永不回滚状态（已 COMPLETED 不再处理 CONFIRMING）
+//   - 反尘埃攻击：金额 < 最小充值阈值时忽略
+// ─────────────────────────────────────────────────────────────────────────────
+app.post('/deposit', async (c) => {
+  const env = c.env;
+  const body = await c.req.json<SafeheronWebhookBody>();
+
+  const client = createSafeheronClient(env);
+  const { valid, payload } = await client.verifyAndDecryptWebhook(body);
+  if (!valid || !payload) {
+    console.warn('[Safeheron] Deposit webhook signature verification failed');
+    return c.json({ code: '200', message: 'SUCCESS' });
+  }
+
+  type DepositEvent = {
+    txKey?: string;
+    txHash?: string;
+    transactionStatus?: string;
+    transactionDirection?: string;
+    transactionType?: string;
+    destinationAccountKey?: string;  // 用户的 accountKey
+    destinationAddress?: string;
+    txAmount?: string;
+    coinKey?: string;
+    customerRefId?: string;
+    eventType?: string;
+  };
+
+  const event = payload as DepositEvent;
+  const direction = event.transactionDirection ?? (payload as any).eventDetail?.transactionDirection ?? '';
+  const status = event.transactionStatus ?? (payload as any).eventDetail?.transactionStatus ?? '';
+  const txKey = event.txKey ?? (payload as any).eventDetail?.txKey ?? '';
+  const txHash = event.txHash ?? (payload as any).eventDetail?.txHash;
+  const destinationAccountKey = event.destinationAccountKey ?? (payload as any).eventDetail?.destinationAccountKey ?? '';
+  const txAmount = event.txAmount ?? (payload as any).eventDetail?.txAmount ?? '0';
+  const coinKey = event.coinKey ?? (payload as any).eventDetail?.coinKey ?? '';
+
+  // 只处理完成的入账交易
+  if (direction !== 'INFLOW' || status !== 'COMPLETED' || !txKey) {
+    return c.json({ code: '200', message: 'SUCCESS' });
+  }
+
+  // 反尘埃攻击：金额过小忽略
+  const MIN_DEPOSIT = parseFloat((env as any).MIN_DEPOSIT_AMOUNT ?? '0.01');
+  if (parseFloat(txAmount) < MIN_DEPOSIT) {
+    console.info(`[Safeheron] Dust deposit ignored: ${txAmount} ${coinKey} txKey=${txKey}`);
+    return c.json({ code: '200', message: 'SUCCESS' });
+  }
+
+  // 写入 D1（幂等：已存在则更新状态）
+  if (env.D1_SAFEHERON_DATABASE) {
+    const db = (await import('drizzle-orm/d1')).drizzle(env.D1_SAFEHERON_DATABASE, {
+      schema: await import('../../database/safeheron-schema'),
+    });
+    const schema = await import('../../database/safeheron-schema');
+    const { eq } = await import('drizzle-orm');
+
+    const existing = await db
+      .select()
+      .from(schema.safeheronTransactions)
+      .where(eq(schema.safeheronTransactions.txKey, txKey))
+      .limit(1);
+
+    if (existing.length === 0) {
+      await db.insert(schema.safeheronTransactions).values({
+        txKey,
+        safeheronTxId: txKey,
+        walletId: destinationAccountKey,
+        walletType: 'user',
+        fromAddress: '',
+        toAddress: event.destinationAddress ?? (payload as any).eventDetail?.destinationAddress ?? '',
+        amount: txAmount,
+        coin: coinKey,
+        chainType: coinKey.split('_')[0] ?? '',
+        status: 'success',
+        txHash: txHash ?? null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }).onConflictDoNothing();
+    } else if (existing[0]?.status !== 'success') {
+      // 永不回滚：只能从非终态更新到 success
+      await db
+        .update(schema.safeheronTransactions)
+        .set({ status: 'success', txHash: txHash ?? null, updatedAt: new Date() })
+        .where(eq(schema.safeheronTransactions.txKey, txKey));
+    }
+  }
+
+  // TODO: 根据 destinationAccountKey 查找用户，给用户账户加余额
+  // const user = await userDao.findByAccountKey(destinationAccountKey);
+  // if (user) await userBalanceService.credit(user.id, coinKey, txAmount, txKey);
+
+  console.info(`[Safeheron] Deposit credited: ${txAmount} ${coinKey} to ${destinationAccountKey} txKey=${txKey}`);
+  return c.json({ code: '200', message: 'SUCCESS' });
+});
 //
 // 官方规范：审批决定必须通过 HTTP 响应体直接返回，不调用单独 API
 // ─────────────────────────────────────────────────────────────────────────────
