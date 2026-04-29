@@ -359,6 +359,152 @@ export class SafeheronTransactionService {
       note: 'Hot wallet replenishment',
     });
   }
+
+  /**
+   * 游标翻页查询交易列表（POST /v1/transactions/list）
+   * 用于 Webhook 漏单补偿轮询：每隔几分钟拉取最近 INFLOW COMPLETED 交易
+   */
+  async listTransactions(params: {
+    /** 方向过滤：INFLOW（充值）| OUTFLOW（提现）*/
+    direction?: 'INFLOW' | 'OUTFLOW';
+    /** 状态过滤，可传多个 e.g. ['COMPLETED'] */
+    transactionStatusList?: string[];
+    /** 游标，上次返回的 pageIndex */
+    pageIndex?: number;
+    /** 每页数量，最大 50，默认 10 */
+    pageSize?: number;
+    /** 开始时间（毫秒时间戳） */
+    startTime?: number;
+    /** 结束时间（毫秒时间戳） */
+    endTime?: number;
+    /** 按指定 coinKey 过滤 */
+    coinKey?: string;
+  }): Promise<{
+    transactions: Array<{
+      txKey: string;
+      txHash?: string;
+      transactionStatus: string;
+      direction: string;
+      sourceAccountKey?: string;
+      destinationAccountKey?: string;
+      destinationAddress?: string;
+      txAmount?: string;
+      coinKey?: string;
+      customerRefId?: string;
+      createdTime?: number;
+      completedTime?: number;
+    }>;
+    pageIndex: number;
+    hasMore: boolean;
+  }> {
+    const body: Record<string, unknown> = {
+      pageSize: params.pageSize ?? 10,
+    };
+    if (params.direction) body['direction'] = params.direction;
+    if (params.transactionStatusList) body['transactionStatusList'] = params.transactionStatusList;
+    if (params.pageIndex !== undefined) body['pageIndex'] = params.pageIndex;
+    if (params.startTime) body['startTime'] = params.startTime;
+    if (params.endTime) body['endTime'] = params.endTime;
+    if (params.coinKey) body['coinKey'] = params.coinKey;
+
+    const data = await this.client.post<{
+      transactions?: Array<Record<string, unknown>>;
+      pageIndex?: number;
+      nextPageIndex?: number;
+    }>('/v1/transactions/list', body);
+
+    const txList = (data.transactions ?? []) as Array<Record<string, unknown>>;
+    return {
+      transactions: txList.map((t) => ({
+        txKey: t['txKey'] as string,
+        txHash: t['txHash'] as string | undefined,
+        transactionStatus: t['transactionStatus'] as string,
+        direction: t['direction'] as string,
+        sourceAccountKey: t['sourceAccountKey'] as string | undefined,
+        destinationAccountKey: t['destinationAccountKey'] as string | undefined,
+        destinationAddress: t['destinationAddress'] as string | undefined,
+        txAmount: t['txAmount'] as string | undefined,
+        coinKey: t['coinKey'] as string | undefined,
+        customerRefId: t['customerRefId'] as string | undefined,
+        createdTime: t['createdTime'] as number | undefined,
+        completedTime: t['completedTime'] as number | undefined,
+      })),
+      pageIndex: (data.nextPageIndex ?? data.pageIndex ?? 0) as number,
+      hasMore: txList.length >= (params.pageSize ?? 10),
+    };
+  }
+
+  /**
+   * 预估交易手续费（POST /v1/transactions/fee-rate-set）
+   * 提现前展示给用户选择费率档位
+   */
+  async estimateFee(params: {
+    coinKey: string;
+    txAmount: string;
+    sourceAccountKey: string;
+    destinationAddress: string;
+  }): Promise<{
+    low: { feeRate: string; fee: string; duration: string };
+    middle: { feeRate: string; fee: string; duration: string };
+    high: { feeRate: string; fee: string; duration: string };
+  }> {
+    const data = await this.client.post<{
+      feeRateSet?: {
+        LOW?: { feeRate: string; minerFee: string; minersFeeCoinKey: string };
+        MIDDLE?: { feeRate: string; minerFee: string; minersFeeCoinKey: string };
+        HIGH?: { feeRate: string; minerFee: string; minersFeeCoinKey: string };
+      };
+    }>('/v1/transactions/fee-rate-set', {
+      coinKey: params.coinKey,
+      txAmount: params.txAmount,
+      sourceAccountKey: params.sourceAccountKey,
+      destinationAddress: params.destinationAddress,
+    });
+
+    const feeSet = data.feeRateSet ?? {};
+    return {
+      low: {
+        feeRate: feeSet.LOW?.feeRate ?? '0',
+        fee: feeSet.LOW?.minerFee ?? '0',
+        duration: '~30 min',
+      },
+      middle: {
+        feeRate: feeSet.MIDDLE?.feeRate ?? '0',
+        fee: feeSet.MIDDLE?.minerFee ?? '0',
+        duration: '~10 min',
+      },
+      high: {
+        feeRate: feeSet.HIGH?.feeRate ?? '0',
+        fee: feeSet.HIGH?.minerFee ?? '0',
+        duration: '~3 min',
+      },
+    };
+  }
+
+  /**
+   * 取消交易（POST /v1/transactions/cancel）
+   * 仅限 SUBMITTED / SIGNING 状态的交易可取消
+   */
+  async cancelTransaction(txKey: string): Promise<{ success: boolean }> {
+    await this.client.post<Record<string, unknown>>('/v1/transactions/cancel', {
+      txKey,
+    });
+
+    // 同步本地状态
+    if (this.db) {
+      await this.db
+        .update(schema.safeheronTransactions)
+        .set({ status: 'failed', updatedAt: new Date() })
+        .where(
+          and(
+            eq(schema.safeheronTransactions.txKey, txKey),
+            eq(schema.safeheronTransactions.status, 'pending'),
+          ),
+        );
+    }
+
+    return { success: true };
+  }
 }
 
 export function createTransactionService(env: Env): SafeheronTransactionService {

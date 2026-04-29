@@ -125,4 +125,26 @@ const config: SafeheronConfig = {
 
 | Wrong | Correct |
 |-------|---------|
-| `rsaPrivateKey` set to Safeheron's public key | `rsaPrivateKey` is YOUR PKCS8 p
+| `rsaPrivateKey` set to Safeheron's public key | `rsaPrivateKey` is YOUR PKCS8 private key |
+| `safeheronRsaPublicKey` set to your own public key | `safeheronRsaPublicKey` is the PLATFORM public key from Console |
+| Private key in PKCS1 format | Must be **PKCS8** (`openssl pkcs8 ...`) |
+
+---
+
+## Step 5 -- Your First API Request
+
+Below is a complete, runnable example: create a wallet, add ETH and USDT, then list accounts.
+
+```typescript
+import { AccountApi, SafeheronConfig } from '@safeheron/api-sdk';
+import { SafeheronError } from '@safeheron/api-sdk';
+import { readFileSync } from 'fs';
+import path from 'path';
+
+async function main() {
+  // -- Step 1: Build config --
+  const config: SafeheronConfig = {
+    baseUrl: 'https://api.safeheron.vip',
+    apiKey: '${SAFEHERON_API_KEY}',//todo Replace with the API Key you read from Safeheron Console
+    rsaPrivateKey: '${RSA_PRIVATE_KEY}', //todo Replace with the RSA private key you read from Vault/KMS
+    safeheronRsaPublicKey: '${SAFEHERON_PLATFORM_PUBLIC_KEY}',//todo Replace with
