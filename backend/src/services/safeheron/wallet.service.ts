@@ -125,7 +125,7 @@ export class SafeheronWalletService {
       accountName: `user-${params.userId}`,
       customerRefId: params.userId,
       accountTag: 'DEPOSIT',
-      hiddenOnUI: true,
+      hiddenOnUI: false,
       autoFuel: true,
       coinKeyList: params.coinKeyList ?? [],
     });
