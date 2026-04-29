@@ -279,6 +279,40 @@ app.get('/api/safeheron/test', requireAdminAuth, async (c) => {
 	}
 });
 
+// Safeheron 直连测试端点（Admin only）
+app.get('/api/safeheron/ping', requireAdminAuth, async (c) => {
+	try {
+		const { createSafeheronClient } = await import('./services/safeheron/client');
+		const client = createSafeheronClient(c.env as any);
+		const result = await client.post('/v1/account/list', { pageNumber: 1, pageSize: 5 }) as any;
+		return c.json({ ok: true, endpoint: '/v1/account/list', data: result });
+	} catch (error: any) {
+		return c.json({ ok: false, endpoint: '/v1/account/list', error: error.message }, 500);
+	}
+});
+
+app.get('/api/safeheron/wallets', requireAdminAuth, async (c) => {
+	try {
+		const { createSafeheronClient } = await import('./services/safeheron/client');
+		const client = createSafeheronClient(c.env as any);
+		const result = await client.post('/v1/account/list', { pageNumber: 1, pageSize: 20 }) as any;
+		return c.json({ ok: true, data: result });
+	} catch (error: any) {
+		return c.json({ ok: false, error: error.message }, 500);
+	}
+});
+
+app.get('/api/safeheron/transactions', requireAdminAuth, async (c) => {
+	try {
+		const { createSafeheronClient } = await import('./services/safeheron/client');
+		const client = createSafeheronClient(c.env as any);
+		const result = await client.post('/v1/transactions/list', { pageNumber: 1, pageSize: 10 }) as any;
+		return c.json({ ok: true, data: result });
+	} catch (error: any) {
+		return c.json({ ok: false, error: error.message }, 500);
+	}
+});
+
 // WebSocket routes
 app.route('/ws', createWebSocketRoutes());
 

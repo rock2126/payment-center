@@ -115,11 +115,12 @@ export class SafeheronWalletService {
    * POST /v1/account/list
    */
   async listWallets(walletType?: WalletType): Promise<SafeheronWallet[]> {
-    const data = await this.client.post<AccountListResponse[]>('/v1/account/list', {
+    const resp = await this.client.post<{ content?: AccountListResponse[] } | AccountListResponse[]>('/v1/account/list', {
       pageNumber: 1,
       pageSize: 50,
       ...(walletType ? { accountTag: walletType.toUpperCase() } : {}),
     });
+    const data: AccountListResponse[] = Array.isArray(resp) ? resp : ((resp as any)?.content ?? []);
     return (data ?? []).map(a => ({
       walletId: a.accountKey,
       walletName: a.accountName ?? a.accountKey,
