@@ -53,19 +53,19 @@ const DIRECT_SUPPORTED_CHAINS = new Set(['solana', 'tron', 'ethereum']);
 const CHAIN_TO_SAFEHERON: Record<string, { chainType: string; coin: (token: string) => string }> = {
   solana: {
     chainType: 'SOL',
-    coin: (token) => `SOL_${token.toUpperCase()}`,
+    coin: (token) => `${token.toUpperCase()}_SPLTOKEN_SOLANA_MAINNET`,
   },
   tron: {
     chainType: 'TRON',
-    coin: (token) => `TRON_${token.toUpperCase()}`,
+    coin: (token) => `${token.toUpperCase()}_TRC20`,
   },
   ethereum: {
     chainType: 'ETH',
-    coin: (token) => `ETH_${token.toUpperCase()}`,
+    coin: (token) => `${token.toUpperCase()}_ERC20`,
   },
   bsc: {
     chainType: 'BSC',
-    coin: (token) => `BSC_${token.toUpperCase()}`,
+    coin: (token) => `${token.toUpperCase()}_BEP20`,
   },
 };
 

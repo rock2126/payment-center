@@ -194,9 +194,9 @@ function getPrivyAuth(env: Env) {
 
 // Safeheron coin keys per chain (used when creating Vault Account)
 const CHAIN_COIN_KEYS: Record<string, string[]> = {
-  SOL:  ['SOL_USDC', 'SOL_USDT'],
-  ETH:  ['ETH_USDT', 'ETH_USDC'],
-  TRON: ['TRON_USDT', 'TRON_USDC'],
+  SOL:  ['USDC_SPLTOKEN_SOLANA_MAINNET', 'USDT_SPLTOKEN_SOLANA_MAINNET'],
+  ETH:  ['USDC_ERC20', 'USDT_ERC20'],
+  TRON: ['USDC_TRC20', 'USDT_TRC20'],
 };
 
 // ================================================================

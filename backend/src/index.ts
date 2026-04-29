@@ -313,6 +313,26 @@ app.get('/api/safeheron/transactions', requireAdminAuth, async (c) => {
 	}
 });
 
+// 查询 Safeheron 支持的所有 coin keys（Admin only）
+app.get('/api/safeheron/coins', requireAdminAuth, async (c) => {
+	try {
+		const { createSafeheronClient } = await import('./services/safeheron/client');
+		const client = createSafeheronClient(c.env as any);
+		const result = await client.post('/v1/coin/list', {}) as any;
+		const coins = Array.isArray(result) ? result : (result?.content ?? result);
+		const q = c.req.query('q')?.toUpperCase();
+		const filtered = (coins ?? []).filter((c: any) => {
+			const k = (c.coinKey || '').toUpperCase();
+			const n = (c.coinFullName || '').toUpperCase();
+			if (q) return k.includes(q) || n.includes(q);
+			return true;
+		}).slice(0, 200);
+		return c.json({ ok: true, total: (coins ?? []).length, returned: filtered.length, data: filtered });
+	} catch (error: any) {
+		return c.json({ ok: false, error: error.message }, 500);
+	}
+});
+
 // WebSocket routes
 app.route('/ws', createWebSocketRoutes());
 
