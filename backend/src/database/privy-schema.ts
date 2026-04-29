@@ -818,9 +818,9 @@ export const collectionTasks = sqliteTable("collection_tasks", {
   createdAt:      integer("created_at").notNull().$defaultFn(() => Date.now()),
   updatedAt:      integer("updated_at").notNull().$defaultFn(() => Date.now()),
 }, (t) => ({
-  idxTaskId:  index("idx_ct_task_id").on(t.taskId),
-  idxChain:   index("idx_ct_chain").on(t.chainId),
-  idxStatus:  index("idx_ct_status").on(t.status),
+  idxTaskId:  index("idx_ctask_task_id").on(t.taskId),
+  idxChain:   index("idx_ctask_chain").on(t.chainId),
+  idxStatus:  index("idx_ctask_status").on(t.status),
 }));
 
 export type CollectionTask    = typeof collectionTasks.$inferSelect;
