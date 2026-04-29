@@ -170,23 +170,29 @@ export async function handleDeposit(env: Env, event: DepositEvent): Promise<Depo
     let consolidationTxHash: string | undefined;
 
     if (route === 'direct') {
-      // 直接路径：Safeheron 签名归集到平台热钱包
+      // 直接路径：用用户的 Safeheron Vault Account 签名，归集到平台热钱包
       const txService = createTransactionService(env);
       const chainConfig = CHAIN_TO_SAFEHERON[event.fromChain];
-      const hotWalletId = (env as any).SAFEHERON_HOT_WALLET_ID;
       const hotWalletAddress = (env as any).SAFEHERON_HOT_WALLET_ADDRESS;
 
-      if (chainConfig && hotWalletId && hotWalletAddress && event.toAddress) {
+      // 从 KV 查出用户的 Safeheron Vault Account Key（由 deposit-address.ts 创建时写入）
+      const kvPrefix = event.fromChain === 'solana' ? 'solana'
+        : event.fromChain === 'tron' ? 'tron' : 'evm';
+      const userAccountKey = await env.KV?.get(`${kvPrefix}:wallet:trade-account:${event.userId}`);
+
+      if (chainConfig && userAccountKey && hotWalletAddress && event.toAddress) {
         const tx = await txService.consolidate({
           fromAddress: event.toAddress,
           coin: chainConfig.coin(event.fromToken),
           chainType: chainConfig.chainType,
           amount: event.amount,
-          hotWalletId,
+          hotWalletId: userAccountKey,   // 用户自己的 Vault Account 签名出金
           hotWalletAddress,
           note: `Deposit consolidation for user ${event.userId}`,
         });
         consolidationTxHash = tx.txHash;
+      } else {
+        console.warn(`[DepositRouter] direct consolidation skipped: userAccountKey=${userAccountKey}, toAddress=${event.toAddress}`);
       }
 
     } else if (route === 'swap') {
