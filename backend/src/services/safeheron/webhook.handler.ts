@@ -21,6 +21,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import { eq } from 'drizzle-orm';
 import { createSafeheronClient, type SafeheronWebhookBody, type CosignerV3Request } from './client';
 import { evaluateCosignerRequest } from './cosigner';
+import { handleDeposit } from '../deposit-router';
 import * as schema from '../../database/safeheron-schema';
 import type { Env } from '../../index';
 
@@ -201,11 +202,40 @@ app.post('/deposit', async (c) => {
     }
   }
 
-  // TODO: 根据 destinationAccountKey 查找用户，给用户账户加余额
-  // const user = await userDao.findByAccountKey(destinationAccountKey);
-  // if (user) await userBalanceService.credit(user.id, coinKey, txAmount, txKey);
+  // 触发自动归集：用户充值 Vault → 平台热钱包
+  // coinKey 格式：CHAIN_TOKEN (e.g. TRON_USDT, ETH_USDC, SOL_USDC)
+  const [chainRaw, tokenRaw] = coinKey.split('_');
+  const chainMap: Record<string, string> = {
+    TRON: 'tron', ETH: 'ethereum', SOL: 'solana', BSC: 'bsc', ARBITRUM: 'arbitrum',
+  };
+  const fromChain = chainMap[chainRaw?.toUpperCase() ?? ''];
+  const fromToken = tokenRaw?.toUpperCase() ?? '';
+  const destinationAddress = event.destinationAddress ?? (payload as any).eventDetail?.destinationAddress ?? '';
 
-  console.info(`[Safeheron] Deposit credited: ${txAmount} ${coinKey} to ${destinationAccountKey} txKey=${txKey}`);
+  if (fromChain && fromToken && destinationAccountKey && destinationAddress) {
+    // 异步触发，不阻塞 webhook 响应（Safeheron 要求快速响应）
+    const sweepPromise = handleDeposit(env, {
+      userId: destinationAccountKey,
+      fromChain: fromChain as any,
+      fromToken,
+      amount: txAmount,
+      txHash: txHash ?? txKey,
+      fromAddress: destinationAddress,
+      toAddress: destinationAddress,
+      preferredRoute: 'direct',
+    }).then((result) => {
+      console.info(`[Safeheron] Auto sweep ${result.status}: ${txAmount} ${coinKey} from ${destinationAccountKey}, route=${result.route}`);
+    }).catch((err) => {
+      console.error(`[Safeheron] Auto sweep failed for txKey=${txKey}:`, err);
+    });
+
+    // 在 Cloudflare Workers 中用 waitUntil 保证异步任务完成
+    c.executionCtx?.waitUntil(sweepPromise);
+  } else {
+    console.warn(`[Safeheron] Cannot determine sweep route: coinKey=${coinKey} destinationAccountKey=${destinationAccountKey}`);
+  }
+
+  console.info(`[Safeheron] Deposit received: ${txAmount} ${coinKey} to ${destinationAccountKey} txKey=${txKey}`);
   return c.json({ code: '200', message: 'SUCCESS' });
 });
 //

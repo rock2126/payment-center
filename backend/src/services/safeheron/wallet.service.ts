@@ -273,6 +273,37 @@ export class SafeheronWalletService {
     const balance = await this.getBalance(warmWalletId, 'SOL_MUSD');
     return balance?.availableBalance ?? '0';
   }
+
+  /**
+   * 查询指定币种当前区块高度（POST /v1/coin/block-height）
+   * 可用于判断链是否拥堵、交易确认进度
+   */
+  async getCoinBlockHeight(coinKey: string): Promise<{ coinKey: string; blockHeight: number }> {
+    const data = await this.client.post<{ coinKey: string; blockHeight: number }>(
+      '/v1/coin/block-height',
+      { coinKey },
+    );
+    return { coinKey: data.coinKey, blockHeight: data.blockHeight };
+  }
+
+  /**
+   * 查询当前处于维护状态的币种列表（POST /v1/coin/maintain/list）
+   * 维护中的币种充提均不可用，提现前应先确认
+   */
+  async listCoinMaintain(): Promise<
+    Array<{ coinKey: string; coinName: string; maintainType: string; estimatedEndTime?: number }>
+  > {
+    const data = await this.client.post<{
+      maintainList?: Array<Record<string, unknown>>;
+    }>('/v1/coin/maintain/list', {});
+
+    return ((data.maintainList ?? []) as Array<Record<string, unknown>>).map((item) => ({
+      coinKey: item['coinKey'] as string,
+      coinName: item['coinName'] as string,
+      maintainType: item['maintainType'] as string,
+      estimatedEndTime: item['estimatedEndTime'] as number | undefined,
+    }));
+  }
 }
 
 export function createWalletService(env: Env): SafeheronWalletService {
