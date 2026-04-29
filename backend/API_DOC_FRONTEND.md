@@ -1,6 +1,6 @@
 # Mullet Finance 后端 API 接口文档
 
-> **测试时间**: 2026-03-30（最新更新）
+> **测试时间**: 2026-04-29（最新更新）
 > **运行时**: Cloudflare Workers · Hono · Drizzle ORM · TypeScript
 > **数据库**: Cloudflare D1 `d1-cobo-database`（id: `92a1d8b6-70d2-4a1b-a0fb-c130295c7498`）
 > **Base URL**: `https://api.mulletfinance.xyz`
