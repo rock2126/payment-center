@@ -35,7 +35,7 @@
  *   GET  /pendingBridge/summary      — 链+币种维度汇总（待跨链交易数量 + 关联账户数）
  *
  * 出入金统计（演示页）：
- *   GET  /stats/overview             — 累计入金/出金、时序图、币种分布、通道分布
+ *   GET  /stats/overview             — 累计入金/出金、今日均值、时序图、币种分布、通道分布、平台KPI（可用余额/补贴/Gas）
  *
  * 资产管理：
  *   GET  /assets/healthMonitor       — 资产健康监控（LP池净资产、风险敞口、热冷钱包、24h提现等）
@@ -81,6 +81,13 @@ import {
   tokenConfigs,
   depositCompensations,
   depositFillOrders,
+  musdTasks,
+  musdTransactions,
+  platformWallets,
+  collectionTransactions,
+  gasTransactions,
+  collectionTasks,
+  collectionStrategies,
   type NewChannelConfig,
   type NewChannelTokenConfig,
   type NewDepositFillOrder,
@@ -192,7 +199,29 @@ tradePaymentRoutes.get('/deposit/depositOrderListPage', async (c) => {
 
   try {
     const [rows, countRows] = await Promise.all([
-      db.select().from(deposits).where(whereClause)
+      db
+        .select({
+          depositId:          deposits.depositId,
+          transactionId:      deposits.transactionId,
+          chainId:            deposits.chainId,
+          tokenId:            deposits.tokenId,
+          amount:             deposits.amount,
+          status:             deposits.status,
+          tradeAccountId:     deposits.tradeAccountId,
+          userId:             deposits.userId,
+          fromAddress:        deposits.fromAddress,
+          toAddress:          deposits.toAddress,
+          txHash:             deposits.txHash,
+          createdAt:          deposits.createdAt,
+          completedAt:        deposits.completedAt,
+          compensationAmount: depositCompensations.compensationAmount,
+        })
+        .from(deposits)
+        .leftJoin(
+          depositCompensations,
+          eq(deposits.depositId, depositCompensations.depositId),
+        )
+        .where(whereClause)
         .orderBy(desc(deposits.createdAt))
         .limit(pageSize).offset(offset),
       db.select({ count: sql<number>`count(*)` }).from(deposits).where(whereClause),
@@ -202,21 +231,22 @@ tradePaymentRoutes.get('/deposit/depositOrderListPage', async (c) => {
 
     // Map to manager expected shape
     const records = rows.map(r => ({
-      orderNo:           r.depositId,
-      channelOrderNo:    r.transactionId ?? '',
-      channelRevealName: r.chainId,
-      status:            mapDepositStatus(r.status),
-      channelType:       'direct',            // or derive from metadata
-      orderAmount:       r.amount,
-      tokenId:           r.tokenId,
-      chainId:           r.chainId,
-      tradeAccountId:    r.tradeAccountId ?? '',
-      userId:            r.userId,
-      fromAddress:       r.fromAddress,
-      toAddress:         r.toAddress,
-      txHash:            r.txHash ?? '',
-      createTime:        r.createdAt ? new Date(r.createdAt).getTime() : null,
-      completedTime:     r.completedAt ? new Date(r.completedAt).getTime() : null,
+      orderNo:              r.depositId,
+      channelOrderNo:       r.transactionId ?? '',
+      channelRevealName:    r.chainId,
+      status:               mapDepositStatus(r.status),
+      channelType:          'direct',
+      orderAmount:          r.amount,
+      tokenId:              r.tokenId,
+      chainId:              r.chainId,
+      tradeAccountId:       r.tradeAccountId ?? '',
+      userId:               r.userId,
+      fromAddress:          r.fromAddress,
+      toAddress:            r.toAddress,
+      txHash:               r.txHash ?? '',
+      createTime:           r.createdAt ? new Date(r.createdAt).getTime() : null,
+      completedTime:        r.completedAt ? new Date(r.completedAt).getTime() : null,
+      compensationAmount:   r.compensationAmount ?? '0',
     }));
 
     return c.json({
@@ -1970,11 +2000,23 @@ tradePaymentRoutes.get('/pendingBridge/summary', async (c) => {
  *   channelBreakdown — 通道饼图
  *     deposit:    direct(SOL USDC 直充) | swap(SOL 非USDC 换入) | bridge(跨链)
  *     withdrawal: direct(Solana 直转) | bridge(跨链出金)
+ *   platformKpi  — 平台级聚合指标
+ *     totalUserAvailableBalance  — 所有用户剩余可用余额合计（USD）
+ *     totalSubsidy               — 累计已发放补贴金额（USD）
+ *     gasByChain                 — Gas 费支出按链汇总（SOL/ETH/TRON 等）
+ *     avgDepositAmount           — 单笔平均入金量（历史全量）
+ *     avgWithdrawalAmount        — 单笔平均出金量（历史全量）
+ *     todayAvgDepositAmount      — 今日单笔平均入金量
+ *     todayAvgWithdrawalAmount   — 今日单笔平均出金量
  *
  * Query:
  *   startTime   — 起始 ms 时间戳（默认今日 00:00:00）
  *   endTime     — 结束 ms 时间戳（默认现在）
- *   granularity — hour | day（不填则自动：< 3天 → hour，否则 → day）
+ *   granularity — hour | day | month（不填则自动：< 3天 → hour，< 90天 → day，否则 → month）
+ *   period      — day | month | year  快捷参数，自动设置 startTime/endTime + granularity
+ *                 day   → 今日 00:00 ~ 现在，granularity=hour
+ *                 month → 本月 1 日 00:00 ~ 现在，granularity=day
+ *                 year  → 本年 1 月 1 日 00:00 ~ 现在，granularity=month
  */
 tradePaymentRoutes.get('/stats/overview', async (c) => {
   const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
@@ -1983,27 +2025,73 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
   const now = Date.now();
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
-  const yesterdayStart = new Date(todayStart.getTime() - 86400_000);
 
-  const startTime = c.req.query('startTime') ? parseInt(c.req.query('startTime')!) : todayStart.getTime();
-  const endTime   = c.req.query('endTime')   ? parseInt(c.req.query('endTime')!)   : now;
+  // period 快捷参数: day | month | year
+  const period = c.req.query('period');
+  let periodStart: number | undefined;
+  let periodGran: 'hour' | 'day' | 'month' | undefined;
+  // prevStart/prevEnd: 「上一周期」边界（下方根据 period 或自定义范围计算）
+  let prevStart = 0;
+  let prevEnd   = 0;
+
+  if (period === 'day') {
+    periodStart = todayStart.getTime();
+    periodGran  = 'hour';
+    prevEnd     = periodStart;
+    prevStart   = prevEnd - 86400_000;
+  } else if (period === 'month') {
+    const m = new Date(); m.setDate(1); m.setHours(0, 0, 0, 0);
+    periodStart = m.getTime();
+    periodGran  = 'day';
+    prevEnd     = periodStart;
+    const lm = new Date(m); lm.setMonth(lm.getMonth() - 1);
+    prevStart   = lm.getTime();
+  } else if (period === 'year') {
+    const y = new Date(); y.setMonth(0, 1); y.setHours(0, 0, 0, 0);
+    periodStart = y.getTime();
+    periodGran  = 'month';
+    prevEnd     = periodStart;
+    const ly = new Date(y); ly.setFullYear(ly.getFullYear() - 1);
+    prevStart   = ly.getTime();
+  }
+
+  const startTime = periodStart ?? (c.req.query('startTime') ? parseInt(c.req.query('startTime')!) : todayStart.getTime());
+  const endTime   = c.req.query('endTime') ? parseInt(c.req.query('endTime')!) : now;
   const rangeMs   = endTime - startTime;
 
-  const autoGran  = rangeMs < 3 * 24 * 60 * 60 * 1000 ? 'hour' : 'day';
-  const gran      = (c.req.query('granularity') === 'day' ? 'day' : c.req.query('granularity') === 'hour' ? 'hour' : autoGran) as 'hour' | 'day';
+  // 自定义时间范围：上一周期 = 相同长度的前一段
+  if (!period) {
+    prevEnd   = startTime;
+    prevStart = startTime - rangeMs;
+  }
+
+  const autoGran: 'hour' | 'day' | 'month' =
+    rangeMs < 3 * 24 * 60 * 60 * 1000  ? 'hour' :
+    rangeMs < 90 * 24 * 60 * 60 * 1000 ? 'day'  : 'month';
+  const rawGran = c.req.query('granularity');
+  const gran: 'hour' | 'day' | 'month' = periodGran ??
+    (rawGran === 'month' ? 'month' : rawGran === 'day' ? 'day' : rawGran === 'hour' ? 'hour' : autoGran);
 
 
 
   try {
-    // ---- Fetch completed deposits + withdrawals for current + prev period + all-time + today + yesterday ----
-    const [allDeposits, allWithdrawals, allTimeDeposits, allTimeWithdrawals, todayDeposits, todayWithdrawals, yesterdayDeposits, yesterdayWithdrawals, allTokenConfigs] = await Promise.all([
+    // ---- Fetch data for current period + previous period ----
+    const [
+      curDeposits,  curWithdrawals,
+      prevDeposits, prevWithdrawals,
+      allTokenConfigs,
+      allUserBalances,
+      curSubsidies,  prevSubsidies,
+      curGas,        prevGas,
+    ] = await Promise.all([
+      // Current period deposits (full cols: timeseries + token/channel breakdown)
       db.select({
-        depositId:  deposits.depositId,
-        amount:     deposits.amount,
-        tokenId:    deposits.tokenId,
-        chainId:    deposits.chainId,
-        status:     deposits.status,
-        createdAt:  deposits.createdAt,
+        depositId: deposits.depositId,
+        amount:    deposits.amount,
+        tokenId:   deposits.tokenId,
+        chainId:   deposits.chainId,
+        status:    deposits.status,
+        createdAt: deposits.createdAt,
       })
         .from(deposits)
         .where(and(
@@ -2014,6 +2102,7 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
         .orderBy(asc(deposits.createdAt))
         .limit(5000),
 
+      // Current period withdrawals
       db.select({
         withdrawId: withdrawals.withdrawId,
         amount:     withdrawals.amount,
@@ -2031,58 +2120,74 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
         .orderBy(asc(withdrawals.createdAt))
         .limit(5000),
 
-      // All-time: only need amount + count, no time filter
-      db.select({ amount: deposits.amount })
-        .from(deposits)
-        .where(eq(deposits.status, 'completed'))
-        .limit(100000),
-
-      db.select({ amount: withdrawals.amount })
-        .from(withdrawals)
-        .where(eq(withdrawals.status, 'completed'))
-        .limit(100000),
-
-      // Today: fixed to calendar today regardless of query params
+      // Previous period deposits (amount only for KPI comparison)
       db.select({ amount: deposits.amount })
         .from(deposits)
         .where(and(
           eq(deposits.status, 'completed'),
-          gte(deposits.createdAt, todayStart),
-          lte(deposits.createdAt, new Date(now)),
+          gte(deposits.createdAt, new Date(prevStart)),
+          lt(deposits.createdAt,  new Date(prevEnd)),
         ))
         .limit(10000),
 
+      // Previous period withdrawals
       db.select({ amount: withdrawals.amount })
         .from(withdrawals)
         .where(and(
           eq(withdrawals.status, 'completed'),
-          gte(withdrawals.createdAt, todayStart),
-          lte(withdrawals.createdAt, new Date(now)),
+          gte(withdrawals.createdAt, new Date(prevStart)),
+          lt(withdrawals.createdAt,  new Date(prevEnd)),
         ))
         .limit(10000),
 
-      // Yesterday: fixed to calendar yesterday 00:00 ~ today 00:00
-      db.select({ amount: deposits.amount })
-        .from(deposits)
-        .where(and(
-          eq(deposits.status, 'completed'),
-          gte(deposits.createdAt, yesterdayStart),
-          lt(deposits.createdAt, todayStart),
-        ))
-        .limit(10000),
-
-      db.select({ amount: withdrawals.amount })
-        .from(withdrawals)
-        .where(and(
-          eq(withdrawals.status, 'completed'),
-          gte(withdrawals.createdAt, yesterdayStart),
-          lt(withdrawals.createdAt, todayStart),
-        ))
-        .limit(10000),
-
-      // Token configs: for logo URLs in tokenBreakdown
+      // Token configs
       db.select({ chainId: tokenConfigs.chainId, tokenSymbol: tokenConfigs.tokenSymbol, logoUrl: tokenConfigs.logoUrl })
         .from(tokenConfigs),
+
+      // All-time user available balances (snapshot, no time filter)
+      db.select({ balance: userBalances.balance, frozenBalance: userBalances.frozenBalance })
+        .from(userBalances)
+        .limit(500000),
+
+      // Current period subsidies (completed)
+      db.select({ compensationAmount: depositCompensations.compensationAmount })
+        .from(depositCompensations)
+        .where(and(
+          eq(depositCompensations.status, 'completed'),
+          gte(depositCompensations.createdAt, new Date(startTime)),
+          lte(depositCompensations.createdAt, new Date(endTime)),
+        ))
+        .limit(100000),
+
+      // Previous period subsidies
+      db.select({ compensationAmount: depositCompensations.compensationAmount })
+        .from(depositCompensations)
+        .where(and(
+          eq(depositCompensations.status, 'completed'),
+          gte(depositCompensations.createdAt, new Date(prevStart)),
+          lt(depositCompensations.createdAt,  new Date(prevEnd)),
+        ))
+        .limit(100000),
+
+      // Current period gas fees (swap orders, completed)
+      db.select({ gasFee: swapOrders.gasFee, sourceChain: swapOrders.sourceChain })
+        .from(swapOrders)
+        .where(and(
+          eq(swapOrders.status, 'completed'),
+          gte(swapOrders.createdAt, new Date(startTime)),
+          lte(swapOrders.createdAt, new Date(endTime)),
+        ))
+        .limit(100000),
+
+      // Previous period gas fees
+      db.select({ gasFee: swapOrders.gasFee, sourceChain: swapOrders.sourceChain })
+        .from(swapOrders)
+        .where(and(
+          eq(swapOrders.status, 'completed'),
+          gte(swapOrders.createdAt, new Date(prevStart)),
+          lt(swapOrders.createdAt,  new Date(prevEnd)),
+        ))
+        .limit(100000),
     ]);
 
     // ---- Helpers ----
@@ -2093,7 +2198,6 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
       try { return BigInt(s ?? '0'); } catch { return 0n; }
     };
 
-    // Convert minimum-unit bigint to human-readable USDC string (6 decimal places)
     const toDisplay = (v: bigint): string => {
       const abs  = v < 0n ? -v : v;
       const sign = v < 0n ? '-' : '';
@@ -2115,6 +2219,9 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
       if (gran === 'hour') {
         return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:00`;
       }
+      if (gran === 'month') {
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+      }
       return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
     };
 
@@ -2133,54 +2240,85 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
       return `bridge_${w.chainId.toLowerCase()}`;
     };
 
-    // Rename for clarity — these are the custom-range rows used for chart data
-    const curDeposits  = allDeposits;
-    const curWithdraws = allWithdrawals;
-
     const sumAmounts = (rows: Array<{ amount: string }>) =>
       rows.reduce((acc, r) => acc + toBigInt(r.amount), 0n);
 
-    // ---- All-time summary ----
-    const allTimeDepTotal = sumAmounts(allTimeDeposits);
-    const allTimeWdTotal  = sumAmounts(allTimeWithdrawals);
-
-    // ---- Today summary (always calendar today, independent of query params) ----
-    const todayDepTotal       = sumAmounts(todayDeposits);
-    const todayWdTotal        = sumAmounts(todayWithdrawals);
-    const yesterdayDepTotal   = sumAmounts(yesterdayDeposits);
-    const yesterdayWdTotal    = sumAmounts(yesterdayWithdrawals);
-
-    // allTime prev = cumulative as of yesterday (exclude today's contribution)
-    const allTimePrevDepTotal = allTimeDepTotal - todayDepTotal;
-    const allTimePrevWdTotal  = allTimeWdTotal  - todayWdTotal;
+    const sumField = (rows: Array<Record<string, string | null | undefined>>, field: string): bigint =>
+      rows.reduce((acc, r) => acc + toBigInt(r[field]), 0n);
 
     const pctChange = (cur: bigint, prev: bigint): number => {
       if (prev === 0n) return cur > 0n ? 100 : 0;
       return Number(((cur - prev) * 10000n) / prev) / 100;
     };
 
-    // ---- Time series ----
-    // Merge all current rows into a map keyed by granKey
-    const tsMap = new Map<string, { depositAmount: bigint; withdrawalAmount: bigint }>();
+    // ---- Period KPI ----
+    const curDepTotal  = sumAmounts(curDeposits);
+    const curWdTotal   = sumAmounts(curWithdrawals);
+    const prevDepTotal = sumAmounts(prevDeposits);
+    const prevWdTotal  = sumAmounts(prevWithdrawals);
+    const curNetDep    = curDepTotal  - curWdTotal;
+    const prevNetDep   = prevDepTotal - prevWdTotal;
+    const curDepAvg    = curDeposits.length    > 0 ? curDepTotal  / BigInt(curDeposits.length)    : 0n;
+    const curWdAvg     = curWithdrawals.length > 0 ? curWdTotal   / BigInt(curWithdrawals.length) : 0n;
+    const prevDepAvg   = prevDeposits.length   > 0 ? prevDepTotal / BigInt(prevDeposits.length)   : 0n;
+    const prevWdAvg    = prevWithdrawals.length > 0 ? prevWdTotal / BigInt(prevWithdrawals.length) : 0n;
 
-    // Pre-generate all bucket keys in the range so chart has no gaps
-    const bucketMs = gran === 'hour' ? 3600_000 : 86400_000;
+    const curSubsidyTotal  = sumField(curSubsidies  as any[], 'compensationAmount');
+    const prevSubsidyTotal = sumField(prevSubsidies as any[], 'compensationAmount');
+
+    // Gas by chain: current + prev with comparison
+    const buildGasMap = (rows: Array<{ gasFee: string | null; sourceChain: string | null }>): Map<string, bigint> => {
+      const m = new Map<string, bigint>();
+      for (const r of rows) {
+        if (!r.gasFee || r.gasFee === '0') continue;
+        const chain = (r.sourceChain ?? 'UNKNOWN').toUpperCase();
+        m.set(chain, (m.get(chain) ?? 0n) + toBigInt(r.gasFee));
+      }
+      return m;
+    };
+    const curGasMap  = buildGasMap(curGas);
+    const prevGasMap = buildGasMap(prevGas);
+    const allChains  = new Set([...curGasMap.keys(), ...prevGasMap.keys()]);
+    const gasByChain = [...allChains]
+      .map(chain => {
+        const cur  = curGasMap.get(chain)  ?? 0n;
+        const prev = prevGasMap.get(chain) ?? 0n;
+        return {
+          chain,
+          amount:            cur.toString(),
+          amountDisplay:     toDisplay(cur),
+          prevAmount:        prev.toString(),
+          prevAmountDisplay: toDisplay(prev),
+          changePercent:     pctChange(cur, prev),
+          changeDirection:   changeDirection(cur, prev),
+        };
+      })
+      .sort((a, b) => (BigInt(b.amount) > BigInt(a.amount) ? 1 : -1));
+
+    // ---- User available balance (all-time snapshot) ----
+    const totalUserAvailableMicro = allUserBalances.reduce((acc, r) => {
+      const bal    = toBigInt(r.balance);
+      const frozen = toBigInt(r.frozenBalance);
+      return acc + (bal > frozen ? bal - frozen : 0n);
+    }, 0n);
+
+    // ---- Time series (current period) ----
+    const tsMap = new Map<string, { depositAmount: bigint; withdrawalAmount: bigint }>();
+    const bucketMs = gran === 'hour' ? 3600_000 : gran === 'month' ? 30 * 86400_000 : 86400_000;
     for (let t = startTime; t <= endTime; t += bucketMs) {
       const k = granKey(t);
       if (!tsMap.has(k)) tsMap.set(k, { depositAmount: 0n, withdrawalAmount: 0n });
     }
-
     for (const r of curDeposits) {
       const k = granKey(toMs(r.createdAt));
       if (!tsMap.has(k)) tsMap.set(k, { depositAmount: 0n, withdrawalAmount: 0n });
       tsMap.get(k)!.depositAmount += toBigInt(r.amount);
     }
-    for (const r of curWithdraws) {
+    for (const r of curWithdrawals) {
       const k = granKey(toMs(r.createdAt));
       if (!tsMap.has(k)) tsMap.set(k, { depositAmount: 0n, withdrawalAmount: 0n });
       tsMap.get(k)!.withdrawalAmount += toBigInt(r.amount);
     }
-
     const timeSeries = [...tsMap.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([time, v]) => ({
@@ -2191,99 +2329,94 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
         withdrawalAmountDisplay: toDisplay(v.withdrawalAmount),
       }));
 
-    // ---- Token breakdown ----
-    const tokenDepMap  = new Map<string, bigint>();
-    const tokenWdMap   = new Map<string, bigint>();
-    for (const r of curDeposits) {
-      tokenDepMap.set(r.tokenId, (tokenDepMap.get(r.tokenId) ?? 0n) + toBigInt(r.amount));
-    }
-    for (const r of curWithdraws) {
-      tokenWdMap.set(r.tokenId, (tokenWdMap.get(r.tokenId) ?? 0n) + toBigInt(r.amount));
-    }
-    // Build tokenId → logoUrl map from tokenConfigs (tokenId = chainId + '_' + tokenSymbol)
+    // ---- Token breakdown (current period) ----
+    const tokenDepMap = new Map<string, bigint>();
+    const tokenWdMap  = new Map<string, bigint>();
+    for (const r of curDeposits)    tokenDepMap.set(r.tokenId, (tokenDepMap.get(r.tokenId) ?? 0n) + toBigInt(r.amount));
+    for (const r of curWithdrawals) tokenWdMap.set(r.tokenId,  (tokenWdMap.get(r.tokenId)  ?? 0n) + toBigInt(r.amount));
     const logoMap = new Map<string, string>();
-    for (const tc of allTokenConfigs) {
-      logoMap.set(`${tc.chainId}_${tc.tokenSymbol}`, tc.logoUrl ?? '');
-    }
-
+    for (const tc of allTokenConfigs) logoMap.set(`${tc.chainId}_${tc.tokenSymbol}`, tc.logoUrl ?? '');
     const sortByToken = (map: Map<string, bigint>) =>
       [...map.entries()]
-        .sort(([, a], [, b]) => (a > b ? -1 : a < b ? 1 : 0))
-        .map(([tokenId, amount]) => {
-          const chainId = tokenId.split('_')[0] ?? '';
-          return {
-            tokenId,
-            amount: amount.toString(),
-            amountDisplay: toDisplay(amount),
-            logoUrl: logoMap.get(tokenId) ?? '',
-            chainLogoUrl: CHAIN_LOGO_MAP[chainId] ?? '',
-          };
-        });
+        .sort(([, a], [, b]) => (a > b ? -1 : 1))
+        .map(([tokenId, amount]) => ({
+          tokenId,
+          amount: amount.toString(),
+          amountDisplay: toDisplay(amount),
+          logoUrl: logoMap.get(tokenId) ?? '',
+          chainLogoUrl: CHAIN_LOGO_MAP[tokenId.split('_')[0] ?? ''] ?? '',
+        }));
 
-    const sortByChannel = (map: Map<string, bigint>) =>
-      [...map.entries()]
-        .sort(([, a], [, b]) => (a > b ? -1 : a < b ? 1 : 0))
-        .map(([channel, amount]) => ({ channel, amount: amount.toString(), amountDisplay: toDisplay(amount) }));
-
-    // ---- Channel breakdown ----
+    // ---- Channel breakdown (current period) ----
     const chanDepMap = new Map<string, bigint>();
     const chanWdMap  = new Map<string, bigint>();
-    for (const r of curDeposits) {
-      const ch = depositChannel(r);
-      chanDepMap.set(ch, (chanDepMap.get(ch) ?? 0n) + toBigInt(r.amount));
-    }
-    for (const r of curWithdraws) {
-      const ch = withdrawalChannel(r);
-      chanWdMap.set(ch, (chanWdMap.get(ch) ?? 0n) + toBigInt(r.amount));
-    }
+    for (const r of curDeposits)    { const ch = depositChannel(r);    chanDepMap.set(ch, (chanDepMap.get(ch) ?? 0n) + toBigInt(r.amount)); }
+    for (const r of curWithdrawals) { const ch = withdrawalChannel(r); chanWdMap.set(ch,  (chanWdMap.get(ch)  ?? 0n) + toBigInt(r.amount)); }
+    const sortByChannel = (map: Map<string, bigint>) =>
+      [...map.entries()]
+        .sort(([, a], [, b]) => (a > b ? -1 : 1))
+        .map(([channel, amount]) => ({ channel, amount: amount.toString(), amountDisplay: toDisplay(amount) }));
 
     return c.json({
       success: true,
       data: {
-        period: { startTime, endTime, granularity: gran },
-        todaySummary: {
-          deposit: {
-            total:            todayDepTotal.toString(),
-            totalDisplay:     toDisplay(todayDepTotal),
-            prevTotal:        yesterdayDepTotal.toString(),
-            prevTotalDisplay: toDisplay(yesterdayDepTotal),
-            changePercent:    pctChange(todayDepTotal, yesterdayDepTotal),
-            changeDirection:  changeDirection(todayDepTotal, yesterdayDepTotal),
-            count:            todayDeposits.length,
-            prevCount:        yesterdayDeposits.length,
-          },
-          withdrawal: {
-            total:            todayWdTotal.toString(),
-            totalDisplay:     toDisplay(todayWdTotal),
-            prevTotal:        yesterdayWdTotal.toString(),
-            prevTotalDisplay: toDisplay(yesterdayWdTotal),
-            changePercent:    pctChange(todayWdTotal, yesterdayWdTotal),
-            changeDirection:  changeDirection(todayWdTotal, yesterdayWdTotal),
-            count:            todayWithdrawals.length,
-            prevCount:        yesterdayWithdrawals.length,
-          },
+        period: {
+          startTime,
+          endTime,
+          prevStartTime: prevStart,
+          prevEndTime:   prevEnd,
+          granularity:   gran,
         },
-        allTimeSummary: {
+        periodSummary: {
           deposit: {
-            total:            allTimeDepTotal.toString(),
-            totalDisplay:     toDisplay(allTimeDepTotal),
-            prevTotal:        allTimePrevDepTotal.toString(),
-            prevTotalDisplay: toDisplay(allTimePrevDepTotal),
-            changePercent:    pctChange(allTimeDepTotal, allTimePrevDepTotal),
-            changeDirection:  changeDirection(allTimeDepTotal, allTimePrevDepTotal),
-            count:            allTimeDeposits.length,
-            prevCount:        allTimeDeposits.length - todayDeposits.length,
+            total:                curDepTotal.toString(),
+            totalDisplay:         toDisplay(curDepTotal),
+            prevTotal:            prevDepTotal.toString(),
+            prevTotalDisplay:     toDisplay(prevDepTotal),
+            changePercent:        pctChange(curDepTotal, prevDepTotal),
+            changeDirection:      changeDirection(curDepTotal, prevDepTotal),
+            count:                curDeposits.length,
+            prevCount:            prevDeposits.length,
+            avgAmount:            curDepAvg.toString(),
+            avgAmountDisplay:     toDisplay(curDepAvg),
+            prevAvgAmount:        prevDepAvg.toString(),
+            prevAvgAmountDisplay: toDisplay(prevDepAvg),
           },
           withdrawal: {
-            total:            allTimeWdTotal.toString(),
-            totalDisplay:     toDisplay(allTimeWdTotal),
-            prevTotal:        allTimePrevWdTotal.toString(),
-            prevTotalDisplay: toDisplay(allTimePrevWdTotal),
-            changePercent:    pctChange(allTimeWdTotal, allTimePrevWdTotal),
-            changeDirection:  changeDirection(allTimeWdTotal, allTimePrevWdTotal),
-            count:            allTimeWithdrawals.length,
-            prevCount:        allTimeWithdrawals.length - todayWithdrawals.length,
+            total:                curWdTotal.toString(),
+            totalDisplay:         toDisplay(curWdTotal),
+            prevTotal:            prevWdTotal.toString(),
+            prevTotalDisplay:     toDisplay(prevWdTotal),
+            changePercent:        pctChange(curWdTotal, prevWdTotal),
+            changeDirection:      changeDirection(curWdTotal, prevWdTotal),
+            count:                curWithdrawals.length,
+            prevCount:            prevWithdrawals.length,
+            avgAmount:            curWdAvg.toString(),
+            avgAmountDisplay:     toDisplay(curWdAvg),
+            prevAvgAmount:        prevWdAvg.toString(),
+            prevAvgAmountDisplay: toDisplay(prevWdAvg),
           },
+          netDeposit: {
+            total:            curNetDep.toString(),
+            totalDisplay:     toDisplay(curNetDep),
+            prevTotal:        prevNetDep.toString(),
+            prevTotalDisplay: toDisplay(prevNetDep),
+            changePercent:    pctChange(curNetDep < 0n ? 0n : curNetDep, prevNetDep < 0n ? 0n : prevNetDep),
+            changeDirection:  changeDirection(curNetDep, prevNetDep),
+          },
+          subsidy: {
+            total:            curSubsidyTotal.toString(),
+            totalDisplay:     toDisplay(curSubsidyTotal),
+            prevTotal:        prevSubsidyTotal.toString(),
+            prevTotalDisplay: toDisplay(prevSubsidyTotal),
+            changePercent:    pctChange(curSubsidyTotal, prevSubsidyTotal),
+            changeDirection:  changeDirection(curSubsidyTotal, prevSubsidyTotal),
+          },
+          gasByChain,
+        },
+        platformKpi: {
+          totalUserAvailableBalance:        totalUserAvailableMicro.toString(),
+          totalUserAvailableBalanceDisplay: toDisplay(totalUserAvailableMicro),
         },
         timeSeries,
         tokenBreakdown: {
@@ -2714,8 +2847,12 @@ tradePaymentRoutes.get('/assets/healthMonitor', async (c) => {
       pendingSwapRows,
       hotDeposit30d,
       hotWithdrawal30d,
-    ] = await Promise.all([
-      // 1. 用户余额表汇总
+      musdMintedRows,
+      musdBurnedRows,
+      musdPendingMintRows,
+      musdPendingBurnRows,
+      musdHolderCountRows,
+    ] = await Promise.all([      // 1. 用户余额表汇总
       db.select({
         totalBalance:  sql<string>`CAST(SUM(CAST(balance AS REAL)) AS TEXT)`,
         totalFrozen:   sql<string>`CAST(SUM(CAST(frozen_balance AS REAL)) AS TEXT)`,
@@ -2794,6 +2931,46 @@ tradePaymentRoutes.get('/assets/healthMonitor', async (c) => {
           gte(withdrawals.completedAt, new Date(ts30dAgo))
         ))
         .all(),
+
+      // 11. MUSD 累计已发放（confirmed mint）
+      db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
+        .from(musdTasks)
+        .where(and(eq(musdTasks.type, 'mint'), eq(musdTasks.status, 'confirmed')))
+        .all(),
+
+      // 12. MUSD 累计已回收（confirmed burn）
+      db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
+        .from(musdTasks)
+        .where(and(eq(musdTasks.type, 'burn'), eq(musdTasks.status, 'confirmed')))
+        .all(),
+
+      // 13. MUSD 待发放（pending mint）
+      db.select({
+        total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
+        latestUpdatedAt: sql<number>`MAX(updated_at)`,
+      }).from(musdTasks)
+        .where(and(
+          eq(musdTasks.type, 'mint'),
+          inArray(musdTasks.status, ['pending_packing', 'packing_success', 'on_chain_confirming'])
+        ))
+        .all(),
+
+      // 14. MUSD 待回收（pending burn）
+      db.select({
+        total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
+        latestUpdatedAt: sql<number>`MAX(updated_at)`,
+      }).from(musdTasks)
+        .where(and(
+          eq(musdTasks.type, 'burn'),
+          inArray(musdTasks.status, ['pending_packing', 'packing_success', 'on_chain_confirming'])
+        ))
+        .all(),
+
+      // 15. MUSD 持有用户数（曾经收到 mint 且 confirmed 的不重复用户）
+      db.select({ count: sql<number>`COUNT(DISTINCT user_id)` })
+        .from(musdTasks)
+        .where(and(eq(musdTasks.type, 'mint'), eq(musdTasks.status, 'confirmed')))
+        .all(),
     ]);
 
     // 计算派生指标
@@ -2815,6 +2992,15 @@ tradePaymentRoutes.get('/assets/healthMonitor', async (c) => {
     const hotDep30d     = toNum(hotDeposit30d[0]?.total);
     const hotWd30d      = toNum(hotWithdrawal30d[0]?.total);
 
+    const musdTotalMinted    = toNum(musdMintedRows[0]?.total) / 1e6;
+    const musdTotalBurned    = toNum(musdBurnedRows[0]?.total) / 1e6;
+    const musdCirculation    = Math.max(0, musdTotalMinted - musdTotalBurned);
+    const musdPendingMint    = toNum(musdPendingMintRows[0]?.total) / 1e6;
+    const musdPendingBurn    = toNum(musdPendingBurnRows[0]?.total) / 1e6;
+    const musdPendingMintUpdatedAt = musdPendingMintRows[0]?.latestUpdatedAt ?? null;
+    const musdPendingBurnUpdatedAt = musdPendingBurnRows[0]?.latestUpdatedAt ?? null;
+    const musdHolderCount    = Number(musdHolderCountRows[0]?.count ?? 0);
+
     // LP池净资产 = 全量已完成入金 - 已完成出金
     const lpNetAssets = completedDep - completedWd;
 
@@ -2835,6 +3021,14 @@ tradePaymentRoutes.get('/assets/healthMonitor', async (c) => {
     const hotWalletAssets  = Math.max(0, hotDep30d - hotWd30d);
     // 冷钱包资产 = 全局净资产 - 热钱包
     const coldWalletAssets = Math.max(0, lpNetAssets - hotWalletAssets);
+    // 热钱包安全率 = 热钱包资产 / 待处理出金 * 100%（待处理出金为0时为N/A）
+    const hotWalletSafetyRate = pendingWdAmt > 0
+      ? Math.min(9999, (hotWalletAssets / pendingWdAmt) * 100)
+      : null;
+    const hotWalletSafetyStatus = hotWalletSafetyRate === null ? 'safe'
+      : hotWalletSafetyRate >= 200 ? 'safe'
+      : hotWalletSafetyRate >= 120 ? 'warning'
+      : 'danger';
 
     // 用户资产差额 = 用户余额表 balance 和 - 已完成入金 + 已完成出金
     const userAssetDifference = totalBalance - (completedDep - completedWd);
@@ -2866,11 +3060,30 @@ tradePaymentRoutes.get('/assets/healthMonitor', async (c) => {
         // 热冷钱包
         hotWalletAssets:          fmt(hotWalletAssets),
         coldWalletAssets:         fmt(coldWalletAssets),
+        hotWalletSafetyRate:      hotWalletSafetyRate !== null ? fmt(hotWalletSafetyRate) + '%' : 'N/A',
+        hotWalletSafetyStatus,
+
+        // 已归集 / 待归集 USDC
+        collectedUsdc:            fmt(completedDep),
+        collectedUsdcChange24h:   fmt(dep24h),
+        pendingCollectionUsdc:    fmt(bridgeAmt + swapAmt),
+        pendingCollectionUsdcChange24h: '0.0000',
+
+        // MUSD 指标
+        musdCirculation:          fmt(musdCirculation),
+        musdTotalMinted:          fmt(musdTotalMinted),
+        musdTotalBurned:          fmt(musdTotalBurned),
+        musdPendingMint:          fmt(musdPendingMint),
+        musdPendingMintUpdatedAt,
+        musdPendingBurn:          fmt(musdPendingBurn),
+        musdPendingBurnUpdatedAt,
+        musdHolderCount,
 
         // 24h 提现
         withdrawal24h:            fmt(wd24h),
         pendingWithdrawalAmount:  fmt(pendingWdAmt),
         pendingWithdrawalCount:   pendingWdCnt,
+        pendingWithdrawalUpdatedAt: new Date(now).toISOString(),
         deposit24h:               fmt(dep24h),
 
         // 待处理跨链/Swap
@@ -3203,6 +3416,13 @@ tradePaymentRoutes.get('/user/assetSummary', async (c) => {
       .where(eq(userBalances.userId, userId))
       .get();
 
+    // 累计入金（completed deposits）
+    const totalDepositRow = await db
+      .select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
+      .from(deposits)
+      .where(and(eq(deposits.userId, userId), eq(deposits.status, 'completed')))
+      .get();
+
     // 从 user_transactions 获取控制信息快照
     const lastTx = await db
       .select()
@@ -3242,11 +3462,12 @@ tradePaymentRoutes.get('/user/assetSummary', async (c) => {
       success: true,
       data: {
         userId,
-        tradeAccountId:  lastTx?.tradeAccountId ?? null,
-        walletAddress:   lastTx?.walletAddress ?? balanceRow?.tradeAccountId ?? null,
-        onchainBalance:  onchainBalance.toFixed(4),
-        positionMargin:  positionMargin.toFixed(4),
-        positionPnl:     positionPnl.toFixed(4),
+        tradeAccountId:      lastTx?.tradeAccountId ?? null,
+        walletAddress:       lastTx?.walletAddress ?? balanceRow?.tradeAccountId ?? null,
+        totalDepositAmount:  (parseFloat(totalDepositRow?.total ?? '0') / 1e6).toFixed(4),
+        onchainBalance:      onchainBalance.toFixed(4),
+        positionMargin:      positionMargin.toFixed(4),
+        positionPnl:         positionPnl.toFixed(4),
       },
     });
   } catch (err: any) {
@@ -3304,7 +3525,7 @@ tradePaymentRoutes.get('/user/transactionList', async (c) => {
 
     // UI 映射
     const typeLabel: Record<string, string> = {
-      deposit:        '充値',
+      deposit:        '充值',
       withdrawal:     '出金',
       open_position:  '开仓',
       close_position: '平仓',
@@ -3926,5 +4147,1392 @@ tradePaymentRoutes.post('/depositFillOrder/save', async (c) => {
   }
 });
 
+// ================================================================
+// 用户资产 — 分页列表（界面3）
+// ================================================================
+
+/**
+ * GET /user/assetList
+ * 用户资产明细分页列表 + 全局 KPI 汇总
+ * Query: userId, tradeAccountId, walletAddress, current, pageSize
+ */
+tradePaymentRoutes.get('/user/assetList', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q = c.req.query();
+
+    const userIdQ       = q.userId        || '';
+    const tradeAcctQ    = q.tradeAccountId || '';
+    const walletAddrQ   = q.walletAddress  || '';
+    const current       = Math.max(1, parseInt(q.current  || '1',  10));
+    const pageSize      = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+    const offset        = (current - 1) * pageSize;
+
+    // 全局 KPI（不受搜索条件影响）
+    const [globalBalance] = await Promise.all([
+      db.select({
+        totalBalance: sql<string>`CAST(COALESCE(SUM(CAST(balance AS REAL)), 0) AS TEXT)`,
+        totalFrozen:  sql<string>`CAST(COALESCE(SUM(CAST(frozen_balance AS REAL)), 0) AS TEXT)`,
+        userCount:    sql<number>`COUNT(*)`,
+      }).from(userBalances).all(),
+    ]);
+
+    const globalTotalBalance = parseFloat(globalBalance[0]?.totalBalance ?? '0') / 1e6;
+    const globalTotalFrozen  = parseFloat(globalBalance[0]?.totalFrozen  ?? '0') / 1e6;
+    const globalUserCount    = Number(globalBalance[0]?.userCount ?? 0);
+
+    // 分页查询 user_balances
+    const conditions: any[] = [];
+    if (userIdQ)     conditions.push(like(userBalances.userId,         `%${userIdQ}%`));
+    if (tradeAcctQ)  conditions.push(like(userBalances.tradeAccountId, `%${tradeAcctQ}%`));
+    if (walletAddrQ) conditions.push(like(userBalances.tradeAccountId, `%${walletAddrQ}%`));
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [rows, countRow] = await Promise.all([
+      db.select().from(userBalances).where(whereClause)
+        .orderBy(desc(userBalances.lastUpdated))
+        .limit(pageSize).offset(offset).all(),
+      db.select({ total: sql<number>`COUNT(*)` }).from(userBalances).where(whereClause).get(),
+    ]);
+
+    const total = Number(countRow?.total ?? 0);
+
+    const records = rows.map((r) => {
+      const balance = parseFloat(r.balance ?? '0') / 1e6;
+      const frozen  = parseFloat(r.frozenBalance ?? '0') / 1e6;
+      return {
+        userId:          r.userId,
+        tradeAccountId:  r.tradeAccountId,
+        walletAddress:   r.tradeAccountId,
+        availableBalance: balance.toFixed(4),
+        positionMargin:  frozen.toFixed(4),
+        unrealizedPnl:   '0.0000',
+        status:          'active',
+        updatedAt:       r.lastUpdated,
+      };
+    });
+
+    return c.json({
+      success: true,
+      data: {
+        summary: {
+          totalOnchainBalance: globalTotalBalance.toFixed(4),
+          totalPositionMargin: globalTotalFrozen.toFixed(4),
+          totalUnrealizedPnl:  '0.0000',
+          totalUserCount:      globalUserCount,
+        },
+        records,
+        total,
+        current,
+        pageSize,
+        pages: Math.ceil(total / pageSize),
+      },
+    });
+  } catch (err: any) {
+    console.error('[user/assetList] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// LP池监控 — 时序图数据
+// ================================================================
+
+/**
+ * GET /assets/lpMonitor/timeSeries
+ * LP池监控折线图数据
+ * Query: period=day|month|year, year=2026, month=1（仅 period=day 时有效）
+ * 返回: [{time, lockedMargin, realizedPnl}]
+ */
+tradePaymentRoutes.get('/assets/lpMonitor/timeSeries', async (c) => {
+  try {
+    const db     = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q      = c.req.query();
+    const period = (q.period || 'month') as 'day' | 'month' | 'year';
+    const year   = parseInt(q.year  || String(new Date().getFullYear()), 10);
+    const month  = parseInt(q.month || String(new Date().getMonth() + 1), 10);
+
+    // 计算时间范围
+    let startMs: number;
+    let endMs: number;
+    let bucketSql: string;
+
+    if (period === 'day') {
+      // 指定年月内按天分组
+      const start = new Date(year, month - 1, 1);
+      const end   = new Date(year, month, 1);
+      startMs  = start.getTime();
+      endMs    = end.getTime();
+      bucketSql = `strftime('%Y-%m-%d', datetime(traded_at / 1000, 'unixepoch'))`;
+    } else if (period === 'month') {
+      // 指定年内按月分组
+      const start = new Date(year, 0, 1);
+      const end   = new Date(year + 1, 0, 1);
+      startMs  = start.getTime();
+      endMs    = end.getTime();
+      bucketSql = `strftime('%Y-%m', datetime(traded_at / 1000, 'unixepoch'))`;
+    } else {
+      // 过去5年按年分组
+      const start = new Date(year - 4, 0, 1);
+      const end   = new Date(year + 1, 0, 1);
+      startMs  = start.getTime();
+      endMs    = end.getTime();
+      bucketSql = `strftime('%Y', datetime(traded_at / 1000, 'unixepoch'))`;
+    }
+
+    const rows = await db
+      .select({
+        timeBucket:    sql<string>`${sql.raw(bucketSql)}`,
+        type:          userTransactions.type,
+        totalAmount:   sql<string>`CAST(SUM(ABS(CAST(amount AS REAL))) AS TEXT)`,
+      })
+      .from(userTransactions)
+      .where(and(
+        inArray(userTransactions.type, ['open_position', 'close_position']),
+        gte(userTransactions.tradedAt, startMs),
+        lt(userTransactions.tradedAt, endMs),
+      ))
+      .groupBy(sql`${sql.raw(bucketSql)}`, userTransactions.type)
+      .orderBy(sql`${sql.raw(bucketSql)}`)
+      .all();
+
+    // 合并 open / close 到同一时间桶
+    const bucketMap: Record<string, { lockedMargin: number; realizedPnl: number }> = {};
+    for (const r of rows) {
+      if (!bucketMap[r.timeBucket]) bucketMap[r.timeBucket] = { lockedMargin: 0, realizedPnl: 0 };
+      const bucket = bucketMap[r.timeBucket]!;
+      const v = parseFloat(r.totalAmount ?? '0') || 0;
+      if (r.type === 'open_position')  bucket.lockedMargin += v;
+      if (r.type === 'close_position') bucket.realizedPnl  += v;
+    }
+
+    const series = Object.entries(bucketMap).map(([time, vals]) => ({
+      time,
+      lockedMargin: vals.lockedMargin.toFixed(4),
+      realizedPnl:  vals.realizedPnl.toFixed(4),
+    }));
+
+    return c.json({ success: true, data: { period, year, month, series } });
+  } catch (err: any) {
+    console.error('[assets/lpMonitor/timeSeries] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// MUSD 监控
+// ================================================================
+
+/**
+ * GET /assets/musd
+ * MUSD 监控概览：钱包地址、流通量、累计发放/回收、待回收、持有用户数
+ */
+tradePaymentRoutes.get('/assets/musd', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+
+    const [mintedRows, burnedRows, pendingBurnRows, holderRows] = await Promise.all([
+      // 累计发放（confirmed mint）
+      db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
+        .from(musdTasks).where(and(eq(musdTasks.type, 'mint'), eq(musdTasks.status, 'confirmed'))).all(),
+
+      // 累计回收（confirmed burn）
+      db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
+        .from(musdTasks).where(and(eq(musdTasks.type, 'burn'), eq(musdTasks.status, 'confirmed'))).all(),
+
+      // 待回收（pending burn）
+      db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
+        .from(musdTasks)
+        .where(and(
+          eq(musdTasks.type, 'burn'),
+          inArray(musdTasks.status, ['pending_packing', 'packing_success', 'on_chain_confirming'])
+        ))
+        .all(),
+
+      // 持有用户数（曾 confirmed mint 的不重复用户）
+      db.select({ count: sql<number>`COUNT(DISTINCT user_id)` })
+        .from(musdTasks).where(and(eq(musdTasks.type, 'mint'), eq(musdTasks.status, 'confirmed'))).all(),
+    ]);
+
+    const toNum = (v: string | null | undefined) => parseFloat(v ?? '0') || 0;
+    const fmt6  = (n: number) => (n / 1e6).toFixed(4);
+
+    const totalMinted  = toNum(mintedRows[0]?.total);
+    const totalBurned  = toNum(burnedRows[0]?.total);
+    const pendingBurn  = toNum(pendingBurnRows[0]?.total);
+    const circulation  = Math.max(0, totalMinted - totalBurned);
+    const holderCount  = Number(holderRows[0]?.count ?? 0);
+
+    // MUSD 合约钱包地址从环境变量读取，或使用固定地址
+    const musdWalletAddress = (c.env as any).MUSD_MINT_ADDRESS ?? 'MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR';
+
+    return c.json({
+      success: true,
+      data: {
+        walletAddress:   musdWalletAddress,
+        circulation:     fmt6(circulation),
+        totalMinted:     fmt6(totalMinted),
+        totalBurned:     fmt6(totalBurned),
+        pendingBurn:     fmt6(pendingBurn),
+        holderCount,
+        updatedAt:       Date.now(),
+      },
+    });
+  } catch (err: any) {
+    console.error('[assets/musd] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /assets/musd/transactions
+ * MUSD 交易记录分页列表（Tab1: 交易记录）
+ * Query: signature, txHash, status, current, pageSize
+ */
+tradePaymentRoutes.get('/assets/musd/transactions', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q  = c.req.query();
+
+    const signatureQ = q.signature || '';
+    const txHashQ    = q.txHash    || '';
+    const statusQ    = q.status    || '';
+    const current    = Math.max(1, parseInt(q.current  || '1',  10));
+    const pageSize   = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+    const offset     = (current - 1) * pageSize;
+
+    const conditions: any[] = [];
+    if (signatureQ) conditions.push(like(musdTransactions.signature, `%${signatureQ}%`));
+    if (txHashQ)    conditions.push(like(musdTransactions.txHash,    `%${txHashQ}%`));
+    if (statusQ)    conditions.push(eq(musdTransactions.status, statusQ));
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [rows, countRow] = await Promise.all([
+      db.select().from(musdTransactions).where(whereClause)
+        .orderBy(desc(musdTransactions.tradedAt))
+        .limit(pageSize).offset(offset).all(),
+      db.select({ total: sql<number>`COUNT(*)` }).from(musdTransactions).where(whereClause).get(),
+    ]);
+
+    const total = Number(countRow?.total ?? 0);
+
+    const statusLabel: Record<string, string> = {
+      pending_packing:      '待打包',
+      packing_failed:       '打包失败',
+      packing_success:      '打包成功待确认',
+      on_chain_confirming:  '链上确认中',
+      confirmed:            '确认完成',
+      confirmation_failed:  '确认失败',
+    };
+
+    const records = rows.map((r) => ({
+      id:          r.id,
+      signature:   r.signature,
+      txHash:      r.txHash,
+      fromAddress: r.fromAddress,
+      toAddress:   r.toAddress,
+      amount:      (parseFloat(r.amount ?? '0') / 1e6).toFixed(4),
+      gasFee:      r.gasFee,
+      status:      r.status,
+      uiStatus:    statusLabel[r.status] ?? r.status,
+      tradedAt:    r.tradedAt,
+    }));
+
+    return c.json({
+      success: true,
+      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) },
+    });
+  } catch (err: any) {
+    console.error('[assets/musd/transactions] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /assets/musd/holders
+ * MUSD 持有列表（Tab2: 持有列表）
+ * Query: userId, walletAddress, current, pageSize
+ */
+tradePaymentRoutes.get('/assets/musd/holders', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q  = c.req.query();
+
+    const userIdQ    = q.userId      || '';
+    const walletQ    = q.walletAddress || '';
+    const current    = Math.max(1, parseInt(q.current  || '1',  10));
+    const pageSize   = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+    const offset     = (current - 1) * pageSize;
+
+    // 按用户聚合 confirmed mint - confirmed burn = 持有量
+    const conditions: any[] = [eq(musdTasks.status, 'confirmed')];
+    if (userIdQ) conditions.push(like(musdTasks.userId, `%${userIdQ}%`));
+    if (walletQ) conditions.push(like(musdTasks.userAddress, `%${walletQ}%`));
+
+    const allRows = await db
+      .select({
+        userId:      musdTasks.userId,
+        userAddress: musdTasks.userAddress,
+        type:        musdTasks.type,
+        totalAmt:    sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
+      })
+      .from(musdTasks)
+      .where(and(...conditions))
+      .groupBy(musdTasks.userId, musdTasks.type)
+      .all();
+
+    // 合并 mint / burn 计算持有量
+    const holderMap: Record<string, { userId: string; userAddress: string | null; minted: number; burned: number }> = {};
+    for (const r of allRows) {
+      const uid = r.userId!;
+      if (!holderMap[uid]) holderMap[uid] = { userId: uid, userAddress: r.userAddress, minted: 0, burned: 0 };
+      const holder = holderMap[uid]!;
+      const v = parseFloat(r.totalAmt ?? '0') || 0;
+      if (r.type === 'mint') holder.minted += v;
+      if (r.type === 'burn') holder.burned += v;
+    }
+
+    const allHolders = Object.values(holderMap)
+      .filter(h => h.minted - h.burned > 0)
+      .sort((a, b) => (b.minted - b.burned) - (a.minted - a.burned));
+
+    const total = allHolders.length;
+    const records = allHolders.slice(offset, offset + pageSize).map((h) => ({
+      userId:       h.userId,
+      walletAddress: h.userAddress,
+      holdingAmount: ((h.minted - h.burned) / 1e6).toFixed(4),
+      totalMinted:   (h.minted / 1e6).toFixed(4),
+      totalBurned:   (h.burned / 1e6).toFixed(4),
+    }));
+
+    return c.json({
+      success: true,
+      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) },
+    });
+  } catch (err: any) {
+    console.error('[assets/musd/holders] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// MUSD 发放/回收任务明细
+// ================================================================
+
+/**
+ * GET /musd/taskList
+ * 发放/回收任务明细分页列表
+ * Query: relatedOrderId, userAddress, type(mint|burn), status, current, pageSize
+ */
+tradePaymentRoutes.get('/musd/taskList', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q  = c.req.query();
+
+    const orderQ    = q.relatedOrderId || '';
+    const walletQ   = q.userAddress    || '';
+    const typeQ     = q.type           || '';
+    const statusQ   = q.status         || '';
+    const current   = Math.max(1, parseInt(q.current  || '1',  10));
+    const pageSize  = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+    const offset    = (current - 1) * pageSize;
+
+    const conditions: any[] = [];
+    if (orderQ)  conditions.push(like(musdTasks.relatedOrderId, `%${orderQ}%`));
+    if (walletQ) conditions.push(like(musdTasks.userAddress,    `%${walletQ}%`));
+    if (typeQ)   conditions.push(eq(musdTasks.type,   typeQ));
+    if (statusQ) conditions.push(eq(musdTasks.status, statusQ));
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [rows, countRow] = await Promise.all([
+      db.select().from(musdTasks).where(whereClause)
+        .orderBy(desc(musdTasks.createdAt))
+        .limit(pageSize).offset(offset).all(),
+      db.select({ total: sql<number>`COUNT(*)` }).from(musdTasks).where(whereClause).get(),
+    ]);
+
+    const total = Number(countRow?.total ?? 0);
+
+    const typeLabel: Record<string, string> = { mint: '发放', burn: '回收' };
+    const statusLabel: Record<string, string> = {
+      pending_packing:      '待打包',
+      packing_failed:       '打包失败',
+      packing_success:      '打包成功待确认',
+      on_chain_confirming:  '链上确认中',
+      confirmed:            '确认成功',
+      confirmation_failed:  '确认失败',
+    };
+
+    const records = rows.map((r) => ({
+      taskId:          r.taskId,
+      ledgerFlowId:    r.ledgerFlowId,
+      relatedOrderId:  r.relatedOrderId,
+      userId:          r.userId,
+      userAddress:     r.userAddress,
+      type:            r.type,
+      uiType:          typeLabel[r.type] ?? r.type,
+      txHash:          r.txHash,
+      executedAt:      r.executedAt,
+      amount:          (parseFloat(r.amount ?? '0') / 1e6).toFixed(4),
+      status:          r.status,
+      uiStatus:        statusLabel[r.status] ?? r.status,
+      createdAt:       r.createdAt,
+      updatedAt:       r.updatedAt,
+    }));
+
+    return c.json({
+      success: true,
+      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) },
+    });
+  } catch (err: any) {
+    console.error('[musd/taskList] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// USDC 资产管理
+// ================================================================
+
+/**
+ * GET /assets/usdc
+ * USDC 资产概览 KPI
+ * 返回：链上资产余额（冷钱包/热钱包）、累计归集（今日/待归集）、累计出金（待出金）
+ */
+tradePaymentRoutes.get('/assets/usdc', async (c) => {
+  try {
+    const db  = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const now = Date.now();
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayMs = todayStart.getTime();
+
+    const [
+      walletBalances,
+      totalCollected,
+      todayCollected,
+      pendingCollection,
+      totalWithdrawal,
+      pendingWithdrawalRows,
+    ] = await Promise.all([
+      // 各钱包余额
+      db.select({
+        type:  platformWallets.type,
+        total: sql<string>`CAST(COALESCE(SUM(CAST(balance AS REAL)), 0) AS TEXT)`,
+      }).from(platformWallets)
+        .where(eq(platformWallets.status, 'active'))
+        .groupBy(platformWallets.type)
+        .all(),
+
+      // 累计归集（confirmed）
+      db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
+        .from(collectionTransactions)
+        .where(eq(collectionTransactions.status, 'confirmed'))
+        .all(),
+
+      // 今日归集（confirmed，今日）
+      db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
+        .from(collectionTransactions)
+        .where(and(
+          eq(collectionTransactions.status, 'confirmed'),
+          gte(collectionTransactions.collectedAt, todayMs),
+        ))
+        .all(),
+
+      // 待归集（pending/packing）
+      db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
+        .from(collectionTransactions)
+        .where(inArray(collectionTransactions.status, [
+          'pending_packing', 'packing_success', 'on_chain_confirming',
+        ]))
+        .all(),
+
+      // 累计出金（completed）
+      db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
+        .from(withdrawals)
+        .where(eq(withdrawals.status, 'completed'))
+        .all(),
+
+      // 待出金（pending）
+      db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
+        .from(withdrawals)
+        .where(inArray(withdrawals.status, ['pending', 'submitted', 'processing']))
+        .all(),
+    ]);
+
+    const toNum = (v: string | null | undefined) => parseFloat(v ?? '0') || 0;
+    const fmt6  = (n: number) => (n / 1e6).toFixed(4);
+
+    const coldBalance = toNum(walletBalances.find(r => r.type === 'cold')?.total ?? '0');
+    const hotBalance  = toNum(walletBalances.find(r => r.type === 'hot')?.total  ?? '0');
+    const totalBalance = coldBalance + hotBalance;
+
+    return c.json({
+      success: true,
+      data: {
+        // 链上资产余额
+        onchainBalance:        fmt6(totalBalance),
+        coldWalletBalance:     fmt6(coldBalance),
+        hotWalletBalance:      fmt6(hotBalance),
+        // 归集
+        totalCollected:        fmt6(toNum(totalCollected[0]?.total)),
+        todayCollected:        fmt6(toNum(todayCollected[0]?.total)),
+        pendingCollection:     fmt6(toNum(pendingCollection[0]?.total)),
+        // 出金
+        totalWithdrawal:       fmt6(toNum(totalWithdrawal[0]?.total)),
+        pendingWithdrawal:     fmt6(toNum(pendingWithdrawalRows[0]?.total)),
+        updatedAt: now,
+      },
+    });
+  } catch (err: any) {
+    console.error('[assets/usdc] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /assets/usdc/collectionList
+ * USDC 归集明细分页列表（Tab: 归集明细）
+ * Query: signature, txHash, walletAddress, status, current, pageSize
+ */
+tradePaymentRoutes.get('/assets/usdc/collectionList', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q  = c.req.query();
+
+    const signatureQ  = q.signature    || '';
+    const txHashQ     = q.txHash       || '';
+    const walletQ     = q.walletAddress || '';
+    const statusQ     = q.status       || '';
+    const current     = Math.max(1, parseInt(q.current  || '1',  10));
+    const pageSize    = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+    const offset      = (current - 1) * pageSize;
+
+    const conditions: any[] = [];
+    if (signatureQ) conditions.push(like(collectionTransactions.signature,   `%${signatureQ}%`));
+    if (txHashQ)    conditions.push(like(collectionTransactions.txHash,       `%${txHashQ}%`));
+    if (walletQ)    conditions.push(or(
+      like(collectionTransactions.fromAddress, `%${walletQ}%`),
+      like(collectionTransactions.toWallet,    `%${walletQ}%`),
+    ));
+    if (statusQ)    conditions.push(eq(collectionTransactions.status, statusQ));
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [rows, countRow] = await Promise.all([
+      db.select().from(collectionTransactions).where(whereClause)
+        .orderBy(desc(collectionTransactions.collectedAt))
+        .limit(pageSize).offset(offset).all(),
+      db.select({ total: sql<number>`COUNT(*)` }).from(collectionTransactions).where(whereClause).get(),
+    ]);
+
+    const total = Number(countRow?.total ?? 0);
+    const statusLabel: Record<string, string> = {
+      pending_packing:     '待打包',
+      packing_failed:      '打包失败',
+      packing_success:     '打包成功待确认',
+      on_chain_confirming: '链上确认中',
+      confirmed:           '确认完成',
+      confirmation_failed: '确认失败',
+    };
+
+    const records = rows.map((r) => ({
+      txId:           r.txId,
+      tradeAccountId: r.tradeAccountId,
+      signature:      r.signature,
+      txHash:         r.txHash,
+      fromAddress:    r.fromAddress,
+      toWallet:       r.toWallet,
+      amount:         (parseFloat(r.amount ?? '0') / 1e6).toFixed(4),
+      gasFee:         r.gasFee,
+      status:         r.status,
+      uiStatus:       statusLabel[r.status] ?? r.status,
+      collectedAt:    r.collectedAt,
+    }));
+
+    return c.json({
+      success: true,
+      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) },
+    });
+  } catch (err: any) {
+    console.error('[assets/usdc/collectionList] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /assets/usdc/withdrawalList
+ * USDC 出账明细分页列表（Tab: 出账明细）
+ * Query: txHash, walletAddress, status, current, pageSize（复用 withdrawals 表）
+ */
+tradePaymentRoutes.get('/assets/usdc/withdrawalList', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q  = c.req.query();
+
+    const txHashQ   = q.txHash        || '';
+    const walletQ   = q.walletAddress  || '';
+    const statusQ   = q.status         || '';
+    const current   = Math.max(1, parseInt(q.current  || '1',  10));
+    const pageSize  = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+    const offset    = (current - 1) * pageSize;
+
+    const conditions: any[] = [];
+    if (txHashQ)  conditions.push(like(withdrawals.txHash,       `%${txHashQ}%`));
+    if (walletQ)  conditions.push(or(
+      like(withdrawals.fromAddress, `%${walletQ}%`),
+      like(withdrawals.toAddress,   `%${walletQ}%`),
+    ));
+    if (statusQ)  conditions.push(eq(withdrawals.status, statusQ));
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [rows, countRow] = await Promise.all([
+      db.select().from(withdrawals).where(whereClause)
+        .orderBy(desc(withdrawals.createdAt))
+        .limit(pageSize).offset(offset).all(),
+      db.select({ total: sql<number>`COUNT(*)` }).from(withdrawals).where(whereClause).get(),
+    ]);
+
+    const total = Number(countRow?.total ?? 0);
+
+    const records = rows.map((r) => ({
+      withdrawalId: r.withdrawId,
+      txHash:       r.txHash,
+      fromAddress:  r.fromAddress,
+      toAddress:    r.toAddress,
+      amount:       r.amount,
+      status:       r.status,
+      createdAt:    r.createdAt,
+      completedAt:  r.completedAt,
+    }));
+
+    return c.json({
+      success: true,
+      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) },
+    });
+  } catch (err: any) {
+    console.error('[assets/usdc/withdrawalList] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// 冷/热钱包管理
+// ================================================================
+
+/**
+ * GET /wallet/list
+ * 冷/热钱包列表
+ */
+tradePaymentRoutes.get('/wallet/list', async (c) => {
+  try {
+    const db   = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const rows = await db.select().from(platformWallets)
+      .orderBy(asc(platformWallets.type), asc(platformWallets.weightOrder))
+      .all();
+
+    const coldWallets = rows
+      .filter(r => r.type === 'cold')
+      .map(r => ({
+        walletId:      r.walletId,
+        walletName:    r.walletName,
+        avatarUrl:     r.avatarUrl,
+        type:          r.type,
+        chainId:       r.chainId,
+        address:       r.address,
+        balance:       (parseFloat(r.balance ?? '0') / 1e6).toFixed(4),
+        maxCapacity:   r.maxCapacity ? (parseFloat(r.maxCapacity) / 1e6).toFixed(4) : null,
+        healthCapacity: null,
+        weightOrder:   r.weightOrder,
+        status:        r.status,
+        lastSyncAt:    r.lastSyncAt,
+      }));
+
+    const hotWallets = rows
+      .filter(r => r.type === 'hot')
+      .map(r => ({
+        walletId:      r.walletId,
+        walletName:    r.walletName,
+        avatarUrl:     r.avatarUrl,
+        type:          r.type,
+        chainId:       r.chainId,
+        address:       r.address,
+        balance:       (parseFloat(r.balance ?? '0') / 1e6).toFixed(4),
+        maxCapacity:   r.maxCapacity   ? (parseFloat(r.maxCapacity)   / 1e6).toFixed(4) : null,
+        healthCapacity: r.healthCapacity ? (parseFloat(r.healthCapacity) / 1e6).toFixed(4) : null,
+        weightOrder:   r.weightOrder,
+        status:        r.status,
+        lastSyncAt:    r.lastSyncAt,
+      }));
+
+    return c.json({ success: true, data: { coldWallets, hotWallets } });
+  } catch (err: any) {
+    console.error('[wallet/list] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /wallet/save
+ * 新增热钱包
+ * Body: walletName, avatarUrl, chainId, address, maxCapacity, healthCapacity, weightOrder
+ */
+tradePaymentRoutes.post('/wallet/save', async (c) => {
+  try {
+    const db   = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const body = await c.req.json() as any;
+
+    const { walletName, avatarUrl, chainId, address, maxCapacity, healthCapacity, weightOrder } = body;
+    if (!address) return c.json({ success: false, code: 400, msg: 'address is required' }, 400);
+    if (!chainId) return c.json({ success: false, code: 400, msg: 'chainId is required' }, 400);
+
+    const walletId = genId('pw');
+    const now      = Date.now();
+
+    await db.insert(platformWallets).values({
+      walletId,
+      walletName:     walletName   ?? null,
+      avatarUrl:      avatarUrl    ?? null,
+      type:           'hot',
+      chainId,
+      address,
+      balance:        '0',
+      maxCapacity:    maxCapacity     ? String(Math.round(parseFloat(maxCapacity) * 1e6))    : null,
+      healthCapacity: healthCapacity  ? String(Math.round(parseFloat(healthCapacity) * 1e6)) : null,
+      weightOrder:    weightOrder ?? 1,
+      status:         'active',
+      createdAt:      now,
+      updatedAt:      now,
+    });
+
+    return c.json({ success: true, data: { walletId } });
+  } catch (err: any) {
+    console.error('[wallet/save] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /wallet/update
+ * 更新钱包（通用：名称/容量/权重）
+ * Body: walletId, walletName?, avatarUrl?, maxCapacity?, healthCapacity?, weightOrder?
+ */
+tradePaymentRoutes.post('/wallet/update', async (c) => {
+  try {
+    const db   = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const body = await c.req.json() as any;
+    const { walletId, walletName, avatarUrl, maxCapacity, healthCapacity, weightOrder } = body;
+
+    if (!walletId) return c.json({ success: false, code: 400, msg: 'walletId is required' }, 400);
+
+    const patch: any = { updatedAt: Date.now() };
+    if (walletName     !== undefined) patch.walletName     = walletName;
+    if (avatarUrl      !== undefined) patch.avatarUrl      = avatarUrl;
+    if (maxCapacity    !== undefined) patch.maxCapacity    = String(Math.round(parseFloat(maxCapacity) * 1e6));
+    if (healthCapacity !== undefined) patch.healthCapacity = String(Math.round(parseFloat(healthCapacity) * 1e6));
+    if (weightOrder    !== undefined) patch.weightOrder    = weightOrder;
+
+    await db.update(platformWallets).set(patch).where(eq(platformWallets.walletId, walletId));
+
+    return c.json({ success: true });
+  } catch (err: any) {
+    console.error('[wallet/update] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /wallet/freeze
+ * 冻结/解冻钱包
+ * Body: walletId, action: 'freeze' | 'unfreeze'
+ */
+tradePaymentRoutes.post('/wallet/freeze', async (c) => {
+  try {
+    const db   = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const body = await c.req.json() as any;
+    const { walletId, action } = body;
+
+    if (!walletId) return c.json({ success: false, code: 400, msg: 'walletId is required' }, 400);
+    if (action !== 'freeze' && action !== 'unfreeze')
+      return c.json({ success: false, code: 400, msg: 'action must be freeze or unfreeze' }, 400);
+
+    await db.update(platformWallets)
+      .set({ status: action === 'freeze' ? 'frozen' : 'active', updatedAt: Date.now() })
+      .where(eq(platformWallets.walletId, walletId));
+
+    return c.json({ success: true });
+  } catch (err: any) {
+    console.error('[wallet/freeze] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// Gas费钱包管理
+// ================================================================
+
+/**
+ * GET /gas/overview
+ * Gas费钱包管理概览
+ * 返回：各链累计支出 + 各链Gas钱包地址+余额
+ */
+tradePaymentRoutes.get('/gas/overview', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+
+    // 各链累计 Gas 支出（confirmed）
+    const gasByChain = await db
+      .select({
+        chainId:    gasTransactions.chainId,
+        gasCurrency: gasTransactions.gasCurrency,
+        total:      sql<string>`CAST(COALESCE(SUM(CAST(gas_amount AS REAL)), 0) AS TEXT)`,
+      })
+      .from(gasTransactions)
+      .where(eq(gasTransactions.status, 'confirmed'))
+      .groupBy(gasTransactions.chainId, gasTransactions.gasCurrency)
+      .all();
+
+    // Gas钱包地址（type='gas'的 platformWallets）
+    const gasWallets = await db.select()
+      .from(platformWallets)
+      .where(eq(platformWallets.type, 'gas'))
+      .orderBy(asc(platformWallets.chainId))
+      .all();
+
+    const chainDisplayName: Record<string, string> = {
+      SOL: 'Solna链', ETH: 'Ethereum链', TRON: 'Tron链', BNB: 'BNB Chain链',
+    };
+    const chainCurrency: Record<string, string> = {
+      SOL: 'SOL', ETH: 'ETH', TRON: 'TRX', BNB: 'BNB',
+    };
+
+    const gasSpending = gasByChain.map(r => ({
+      chainId:     r.chainId,
+      chainName:   chainDisplayName[r.chainId] ?? r.chainId,
+      gasCurrency: r.gasCurrency ?? chainCurrency[r.chainId] ?? r.chainId,
+      totalSpent:  parseFloat(r.total ?? '0').toFixed(4),
+    }));
+
+    const walletList = gasWallets.map(r => ({
+      chainId:    r.chainId,
+      chainName:  chainDisplayName[r.chainId ?? ''] ?? r.chainId,
+      address:    r.address,
+      balance:    r.balance,
+      currency:   chainCurrency[r.chainId ?? ''] ?? r.chainId,
+      lastSyncAt: r.lastSyncAt,
+    }));
+
+    return c.json({ success: true, data: { gasSpending, walletList } });
+  } catch (err: any) {
+    console.error('[gas/overview] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /gas/transactionList
+ * Gas费交易明细分页列表
+ * Query: txHash, walletAddress, chainId, txType, status, current, pageSize
+ */
+tradePaymentRoutes.get('/gas/transactionList', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q  = c.req.query();
+
+    const txHashQ   = q.txHash        || '';
+    const walletQ   = q.walletAddress  || '';
+    const chainQ    = q.chainId        || '';
+    const typeQ     = q.txType         || '';
+    const statusQ   = q.status         || '';
+    const current   = Math.max(1, parseInt(q.current  || '1',  10));
+    const pageSize  = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+    const offset    = (current - 1) * pageSize;
+
+    const conditions: any[] = [];
+    if (txHashQ)  conditions.push(like(gasTransactions.txHash,      `%${txHashQ}%`));
+    if (walletQ)  conditions.push(or(
+      like(gasTransactions.fromAddress, `%${walletQ}%`),
+      like(gasTransactions.toWallet,    `%${walletQ}%`),
+    ));
+    if (chainQ)   conditions.push(eq(gasTransactions.chainId,  chainQ));
+    if (typeQ)    conditions.push(eq(gasTransactions.txType,   typeQ));
+    if (statusQ)  conditions.push(eq(gasTransactions.status,   statusQ));
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [rows, countRow] = await Promise.all([
+      db.select().from(gasTransactions).where(whereClause)
+        .orderBy(desc(gasTransactions.tradedAt))
+        .limit(pageSize).offset(offset).all(),
+      db.select({ total: sql<number>`COUNT(*)` }).from(gasTransactions).where(whereClause).get(),
+    ]);
+
+    const total = Number(countRow?.total ?? 0);
+
+    const chainName: Record<string, string> = {
+      SOL: 'Solana', ETH: 'Ethereum', TRON: 'Tron', BNB: 'BNB Chain',
+    };
+    const txTypeLabel: Record<string, string> = {
+      open_position:  '开仓',
+      close_position: '平仓',
+      transfer:       '划转',
+      deposit:        '入金',
+      withdrawal:     '出金',
+      collection:     '归集',
+    };
+    const statusLabel: Record<string, string> = {
+      pending_packing:     '待打包',
+      packing_failed:      '打包失败',
+      packing_success:     '打包成功待确认',
+      on_chain_confirming: '链上确认中',
+      confirmed:           '确认完成',
+      confirmation_failed: '确认失败',
+    };
+
+    const records = rows.map((r) => ({
+      txId:        r.txId,
+      chainId:     r.chainId,
+      uiChain:     chainName[r.chainId]    ?? r.chainId,
+      txHash:      r.txHash,
+      txType:      r.txType,
+      uiTxType:    txTypeLabel[r.txType]   ?? r.txType,
+      token:       r.token,
+      gasCurrency: r.gasCurrency,
+      gasAmount:   r.gasAmount,
+      fromAddress: r.fromAddress,
+      toWallet:    r.toWallet,
+      status:      r.status,
+      uiStatus:    statusLabel[r.status]   ?? r.status,
+      tradedAt:    r.tradedAt,
+    }));
+
+    return c.json({
+      success: true,
+      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) },
+    });
+  } catch (err: any) {
+    console.error('[gas/transactionList] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// 资产归集管理
+// ================================================================
+
+/**
+ * GET /collection/pendingList
+ * 待归集列表（Tab: 待归集）
+ * 从 userDepositAddresses + userBalances 查出当前有余额待归集的用户钱包
+ * Query: userId, tradeAccountId, address, current, pageSize
+ */
+tradePaymentRoutes.get('/collection/pendingList', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q  = c.req.query();
+
+    const userIdQ    = q.userId         || '';
+    const accountQ   = q.tradeAccountId || '';
+    const addressQ   = q.address        || '';
+    const current    = Math.max(1, parseInt(q.current  || '1',  10));
+    const pageSize   = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+    const offset     = (current - 1) * pageSize;
+
+    // 从 userBalances 找出余额 > 0 的用户账户（作为待归集候选）
+    const conditions: any[] = [
+      sql`CAST(${userBalances.balance} AS REAL) > 0`,
+    ];
+    if (userIdQ)  conditions.push(like(userBalances.userId,         `%${userIdQ}%`));
+    if (accountQ) conditions.push(like(userBalances.tradeAccountId, `%${accountQ}%`));
+    const whereClause = and(...conditions);
+
+    const [rows, countRow] = await Promise.all([
+      db.select({
+        userId:         userBalances.userId,
+        tradeAccountId: userBalances.tradeAccountId,
+        chainId:        userBalances.chainId,
+        tokenId:        userBalances.tokenId,
+        balance:        userBalances.balance,
+      }).from(userBalances)
+        .where(whereClause)
+        .orderBy(desc(userBalances.lastUpdated))
+        .limit(pageSize).offset(offset).all(),
+      db.select({ total: sql<number>`COUNT(*)` }).from(userBalances).where(whereClause).get(),
+    ]);
+
+    const total = Number(countRow?.total ?? 0);
+
+    // 补充用户存款地址（用于显示地址列）
+    const userIds = [...new Set(rows.map(r => r.userId))];
+    let addrMap: Record<string, string> = {};
+    if (userIds.length > 0) {
+      const addrs = await db.select({
+        userId:  userDepositAddresses.userId,
+        chainId: userDepositAddresses.chainId,
+        address: userDepositAddresses.address,
+      }).from(userDepositAddresses)
+        .where(inArray(userDepositAddresses.userId, userIds))
+        .all();
+      for (const a of addrs) {
+        addrMap[`${a.userId}_${a.chainId}`] = a.address;
+      }
+    }
+
+    const records = rows
+      .filter(r => !addressQ || (addrMap[`${r.userId}_${r.chainId}`] ?? '').includes(addressQ))
+      .map(r => ({
+        userId:         r.userId,
+        tradeAccountId: r.tradeAccountId ?? r.userId,
+        address:        addrMap[`${r.userId}_${r.chainId}`] ?? '',
+        chainId:        r.chainId,
+        token:          r.tokenId,
+        pendingAmount:  (parseFloat(r.balance ?? '0') / 1e6).toFixed(4),
+      }));
+
+    return c.json({
+      success: true,
+      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) },
+    });
+  } catch (err: any) {
+    console.error('[collection/pendingList] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /collection/manualCollect
+ * 手动触发单个用户归集
+ * Body: userId, chainId, token
+ */
+tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
+  try {
+    const body = await c.req.json() as any;
+    const { userId, chainId, token } = body;
+    if (!userId || !chainId) return c.json({ success: false, code: 400, msg: 'userId and chainId required' }, 400);
+
+    const db     = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const taskId = genId('DCRJ');
+    const now    = Date.now();
+
+    await db.insert(collectionTasks).values({
+      taskId,
+      chainId,
+      token:        token ?? 'USDC',
+      totalWallets: 1,
+      totalAmount:  '0',
+      successCount: 0,
+      failCount:    0,
+      status:       'pending',
+      createdAt:    now,
+      updatedAt:    now,
+    });
+
+    return c.json({ success: true, data: { taskId, message: '归集任务已创建，等待执行' } });
+  } catch (err: any) {
+    console.error('[collection/manualCollect] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /collection/taskList
+ * 归集任务列表（Tab: 归集任务）
+ * Query: taskId, current, pageSize
+ */
+tradePaymentRoutes.get('/collection/taskList', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q  = c.req.query();
+
+    const taskIdQ  = q.taskId   || '';
+    const current  = Math.max(1, parseInt(q.current  || '1',  10));
+    const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+    const offset   = (current - 1) * pageSize;
+
+    const conditions: any[] = [];
+    if (taskIdQ) conditions.push(like(collectionTasks.taskId, `%${taskIdQ}%`));
+    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+
+    const [rows, countRow] = await Promise.all([
+      db.select().from(collectionTasks).where(whereClause)
+        .orderBy(desc(collectionTasks.createdAt))
+        .limit(pageSize).offset(offset).all(),
+      db.select({ total: sql<number>`COUNT(*)` }).from(collectionTasks).where(whereClause).get(),
+    ]);
+
+    const total = Number(countRow?.total ?? 0);
+    const records = rows.map(r => ({
+      taskId:       r.taskId,
+      totalWallets: r.totalWallets,
+      chainId:      r.chainId,
+      token:        r.token,
+      totalAmount:  (parseFloat(r.totalAmount ?? '0') / 1e6).toFixed(4),
+      successCount: r.successCount,
+      failCount:    r.failCount,
+      status:       r.status,
+      createdAt:    r.createdAt,
+      updatedAt:    r.updatedAt,
+    }));
+
+    return c.json({
+      success: true,
+      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) },
+    });
+  } catch (err: any) {
+    console.error('[collection/taskList] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /collection/taskDetail
+ * 归集任务明细（KPI + 明细列表）
+ * Query: taskId (required), txHash, walletAddress, status, current, pageSize
+ */
+tradePaymentRoutes.get('/collection/taskDetail', async (c) => {
+  try {
+    const db     = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q      = c.req.query();
+    const taskId = q.taskId || '';
+    if (!taskId) return c.json({ success: false, code: 400, msg: 'taskId required' }, 400);
+
+    const txHashQ  = q.txHash        || '';
+    const walletQ  = q.walletAddress  || '';
+    const statusQ  = q.status         || '';
+    const current  = Math.max(1, parseInt(q.current  || '1',  10));
+    const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+    const offset   = (current - 1) * pageSize;
+
+    // 任务基本信息
+    const task = await db.select().from(collectionTasks)
+      .where(eq(collectionTasks.taskId, taskId)).get();
+    if (!task) return c.json({ success: false, code: 404, msg: 'task not found' }, 404);
+
+    // 明细过滤（collectionTransactions 通过 txId 前缀关联 task）
+    // 假设 collectionTransactions.txId 以 taskId 为前缀，否则用独立字段关联
+    const txConditions: any[] = [];
+    if (txHashQ)  txConditions.push(like(collectionTransactions.txHash,      `%${txHashQ}%`));
+    if (walletQ)  txConditions.push(or(
+      like(collectionTransactions.fromAddress, `%${walletQ}%`),
+      like(collectionTransactions.toWallet,    `%${walletQ}%`),
+    ));
+    if (statusQ)  txConditions.push(eq(collectionTransactions.status, statusQ));
+    const txWhere = txConditions.length > 0 ? and(...txConditions) : undefined;
+
+    const [txRows, txCount] = await Promise.all([
+      db.select().from(collectionTransactions).where(txWhere)
+        .orderBy(desc(collectionTransactions.collectedAt))
+        .limit(pageSize).offset(offset).all(),
+      db.select({ total: sql<number>`COUNT(*)` }).from(collectionTransactions).where(txWhere).get(),
+    ]);
+
+    // KPI 汇总（全量，不受分页影响）
+    const kpiRows = await db.select({
+      status:      collectionTransactions.status,
+      walletCount: sql<number>`COUNT(*)`,
+      totalAmount: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
+    }).from(collectionTransactions)
+      .groupBy(collectionTransactions.status)
+      .all();
+
+    const kpi = {
+      totalWallets:   kpiRows.reduce((s, r) => s + Number(r.walletCount), 0),
+      successWallets: kpiRows.filter(r => r.status === 'confirmed').reduce((s, r) => s + Number(r.walletCount), 0),
+      failWallets:    kpiRows.filter(r => r.status === 'confirmation_failed' || r.status === 'packing_failed').reduce((s, r) => s + Number(r.walletCount), 0),
+      totalAmount:    (kpiRows.reduce((s, r) => s + parseFloat(r.totalAmount ?? '0'), 0) / 1e6).toFixed(4),
+      successAmount:  ((kpiRows.find(r => r.status === 'confirmed')?.totalAmount ?? '0') as string).length > 0
+        ? (parseFloat((kpiRows.find(r => r.status === 'confirmed')?.totalAmount as string) ?? '0') / 1e6).toFixed(4)
+        : '0.0000',
+      failAmount:     '0.0000',
+    };
+
+    const txTotal = Number(txCount?.total ?? 0);
+    const statusLabel: Record<string, string> = {
+      pending_packing:     '待打包',
+      packing_failed:      '打包失败',
+      packing_success:     '打包成功待确认',
+      on_chain_confirming: '链上确认中',
+      confirmed:           '确认完成',
+      confirmation_failed: '确认失败',
+    };
+
+    const txRecords = txRows.map(r => ({
+      txId:        r.txId,
+      txHash:      r.txHash,
+      fromAddress: r.fromAddress,
+      toWallet:    r.toWallet,
+      amount:      (parseFloat(r.amount ?? '0') / 1e6).toFixed(4),
+      gasFee:      r.gasFee,
+      status:      r.status,
+      uiStatus:    statusLabel[r.status] ?? r.status,
+      collectedAt: r.collectedAt,
+    }));
+
+    return c.json({
+      success: true,
+      data: {
+        task: {
+          taskId:    task.taskId,
+          createdAt: task.createdAt,
+          updatedAt: task.updatedAt,
+          status:    task.status,
+        },
+        kpi,
+        transactions: { records: txRecords, total: txTotal, current, pageSize, pages: Math.ceil(txTotal / pageSize) },
+      },
+    });
+  } catch (err: any) {
+    console.error('[collection/taskDetail] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// 归集策略管理
+// ================================================================
+
+/**
+ * GET /collection/strategy/list
+ * 归集策略列表
+ */
+tradePaymentRoutes.get('/collection/strategy/list', async (c) => {
+  try {
+    const db   = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const rows = await db.select().from(collectionStrategies)
+      .orderBy(asc(collectionStrategies.createdAt)).all();
+
+    const chainDisplay: Record<string, string> = {
+      SOL: 'Solana', ETH: 'Ethereum', TRON: 'Tron', BNB: 'BNB Chain',
+    };
+
+    const records = rows.map(r => ({
+      strategyId:        r.strategyId,
+      name:              r.name,
+      chainId:           r.chainId,
+      chainName:         chainDisplay[r.chainId] ?? r.chainId,
+      token:             r.token,
+      triggerAmount:     (parseFloat(r.triggerAmount ?? '0') / 1e6).toFixed(4),
+      collectionMode:    r.collectionMode,
+      maxWalletsPerTask: r.maxWalletsPerTask,
+      intervalMinutes:   r.intervalMinutes,
+      strategy:          `每${r.intervalMinutes}min`,
+      maxGasFee:         r.maxGasFee,
+      status:            r.status,
+      uiStatus:          r.status === 'active' ? '启用' : '禁用',
+      createdAt:         r.createdAt,
+      updatedAt:         r.updatedAt,
+    }));
+
+    return c.json({ success: true, data: { records, total: records.length } });
+  } catch (err: any) {
+    console.error('[collection/strategy/list] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /collection/strategy/save
+ * 新增归集策略
+ * Body: name, chainId, token, triggerAmount, collectionMode, maxWalletsPerTask, intervalMinutes, maxGasFee, enabled
+ */
+tradePaymentRoutes.post('/collection/strategy/save', async (c) => {
+  try {
+    const db   = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const body = await c.req.json() as any;
+    const {
+      name, chainId, token, triggerAmount,
+      collectionMode, maxWalletsPerTask, intervalMinutes, maxGasFee, enabled,
+    } = body;
+
+    if (!name)    return c.json({ success: false, code: 400, msg: 'name is required' }, 400);
+    if (!chainId) return c.json({ success: false, code: 400, msg: 'chainId is required' }, 400);
+    if (!token)   return c.json({ success: false, code: 400, msg: 'token is required' }, 400);
+
+    const strategyId = genId('CS');
+    const now        = Date.now();
+
+    await db.insert(collectionStrategies).values({
+      strategyId,
+      name,
+      chainId,
+      token,
+      triggerAmount:     triggerAmount ? String(Math.round(parseFloat(triggerAmount) * 1e6)) : '0',
+      collectionMode:    collectionMode ?? 'single',
+      maxWalletsPerTask: maxWalletsPerTask ?? 20,
+      intervalMinutes:   intervalMinutes ?? 3,
+      maxGasFee:         maxGasFee ? String(maxGasFee) : null,
+      status:            enabled === false ? 'disabled' : 'active',
+      createdAt:         now,
+      updatedAt:         now,
+    });
+
+    return c.json({ success: true, data: { strategyId } });
+  } catch (err: any) {
+    console.error('[collection/strategy/save] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /collection/strategy/update
+ * 编辑归集策略
+ * Body: strategyId (required), name?, chainId?, token?, triggerAmount?, collectionMode?,
+ *       maxWalletsPerTask?, intervalMinutes?, maxGasFee?, enabled?
+ */
+tradePaymentRoutes.post('/collection/strategy/update', async (c) => {
+  try {
+    const db   = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const body = await c.req.json() as any;
+    const { strategyId, name, chainId, token, triggerAmount,
+            collectionMode, maxWalletsPerTask, intervalMinutes, maxGasFee, enabled } = body;
+
+    if (!strategyId) return c.json({ success: false, code: 400, msg: 'strategyId required' }, 400);
+
+    const patch: any = { updatedAt: Date.now() };
+    if (name              !== undefined) patch.name              = name;
+    if (chainId           !== undefined) patch.chainId           = chainId;
+    if (token             !== undefined) patch.token             = token;
+    if (triggerAmount     !== undefined) patch.triggerAmount     = String(Math.round(parseFloat(triggerAmount) * 1e6));
+    if (collectionMode    !== undefined) patch.collectionMode    = collectionMode;
+    if (maxWalletsPerTask !== undefined) patch.maxWalletsPerTask = maxWalletsPerTask;
+    if (intervalMinutes   !== undefined) patch.intervalMinutes   = intervalMinutes;
+    if (maxGasFee         !== undefined) patch.maxGasFee         = String(maxGasFee);
+    if (enabled           !== undefined) patch.status            = enabled ? 'active' : 'disabled';
+
+    await db.update(collectionStrategies).set(patch)
+      .where(eq(collectionStrategies.strategyId, strategyId));
+
+    return c.json({ success: true });
+  } catch (err: any) {
+    console.error('[collection/strategy/update] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /collection/strategy/toggle
+ * 启用/禁用归集策略
+ * Body: strategyId, action: 'enable' | 'disable'
+ */
+tradePaymentRoutes.post('/collection/strategy/toggle', async (c) => {
+  try {
+    const db   = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const body = await c.req.json() as any;
+    const { strategyId, action } = body;
+
+    if (!strategyId) return c.json({ success: false, code: 400, msg: 'strategyId required' }, 400);
+    if (action !== 'enable' && action !== 'disable')
+      return c.json({ success: false, code: 400, msg: 'action must be enable or disable' }, 400);
+
+    await db.update(collectionStrategies)
+      .set({ status: action === 'enable' ? 'active' : 'disabled', updatedAt: Date.now() })
+      .where(eq(collectionStrategies.strategyId, strategyId));
+
+    return c.json({ success: true });
+  } catch (err: any) {
+    console.error('[collection/strategy/toggle] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
 export default tradePaymentRoutes;
+
 

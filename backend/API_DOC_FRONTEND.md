@@ -1846,76 +1846,100 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 ### GET /api/trade-payment/paymentApi/stats/overview
 
-**演示页：出入金统计总览（2026-03-03 新增）**
+**出入金统计总览（2026-04 重构）**
 
-返回累计入金/出金 KPI 卡片数据、时序图数据、币种分布、通道分布，用于演示标签页「总览」图表页面。
+返回当前周期的入金/出金 KPI 卡片数据（含与上一周期的环比对比）、时序图数据、币种分布、通道分布，以及平台实时 KPI，用于「出入金总览」统计页面。
 
 **查询参数**：
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
-| startTime | number | 统计起始时间（ms），不填默认近 7 天 |
-| endTime | number | 统计结束时间（ms） |
-| granularity | string | `hour` / `day` / `auto`（默认，<3天→按小时，否则→按天） |
+| period | string | 快捷周期：`day`（今日，粒度按小时）/ `month`（本月，粒度按天）/ `year`（今年，粒度按月）。与 `startTime`/`endTime` 互斥，优先于自定义范围。 |
+| startTime | number | 自定义起始时间（ms）。`period` 未传时有效，默认今日 00:00:00 |
+| endTime | number | 自定义结束时间（ms）。默认当前时刻 |
+| granularity | string | 强制指定时序粒度：`hour` / `day` / `month`。不传时自动推断（<3天→hour，<90天→day，否则→month） |
+
+> **上一周期规则**：`period=day` → 昨日同时段；`period=month` → 上月；`period=year` → 上一年；自定义范围 → 与当前时间段等长的前一段。
 
 **返回结构**：
+
+**返回结构示例**：
 
 ```json
 {
   "success": true,
   "data": {
     "period": {
-      "startTime": 1743350400000,
-      "endTime": 1743436800000,
+      "startTime": 1746460800000,
+      "endTime": 1746547199000,
+      "prevStartTime": 1746374400000,
+      "prevEndTime": 1746460800000,
       "granularity": "hour"
     },
-    "todaySummary": {
+    "periodSummary": {
       "deposit": {
         "total": "450000000",
         "totalDisplay": "450.000000",
         "prevTotal": "380000000",
         "prevTotalDisplay": "380.000000",
-        "changePercent": 18.4,
+        "changePercent": 18.42,
         "changeDirection": "up",
         "count": 56,
-        "prevCount": 49
+        "prevCount": 49,
+        "avgAmount": "8035714",
+        "avgAmountDisplay": "8.035714",
+        "prevAvgAmount": "7755102",
+        "prevAvgAmountDisplay": "7.755102"
       },
       "withdrawal": {
         "total": "320000000",
         "totalDisplay": "320.000000",
         "prevTotal": "410000000",
         "prevTotalDisplay": "410.000000",
-        "changePercent": -21.9,
+        "changePercent": -21.95,
         "changeDirection": "down",
         "count": 31,
-        "prevCount": 38
-      }
-    },
-    "allTimeSummary": {
-      "deposit": {
-        "total": "98765400000",
-        "totalDisplay": "98765.400000",
-        "prevTotal": "98315400000",
-        "prevTotalDisplay": "98315.400000",
-        "changePercent": 0.46,
-        "changeDirection": "up",
-        "count": 4821,
-        "prevCount": 4765
+        "prevCount": 38,
+        "avgAmount": "10322580",
+        "avgAmountDisplay": "10.322580",
+        "prevAvgAmount": "10789473",
+        "prevAvgAmountDisplay": "10.789473"
       },
-      "withdrawal": {
-        "total": "76543200000",
-        "totalDisplay": "76543.200000",
-        "prevTotal": "76223200000",
-        "prevTotalDisplay": "76223.200000",
-        "changePercent": 0.42,
-        "changeDirection": "up",
-        "count": 3107,
-        "prevCount": 3076
-      }
+      "netDeposit": {
+        "total": "130000000",
+        "totalDisplay": "130.000000",
+        "prevTotal": "-30000000",
+        "prevTotalDisplay": "-30.000000",
+        "changePercent": 100,
+        "changeDirection": "up"
+      },
+      "subsidy": {
+        "total": "5000000",
+        "totalDisplay": "5.000000",
+        "prevTotal": "3200000",
+        "prevTotalDisplay": "3.200000",
+        "changePercent": 56.25,
+        "changeDirection": "up"
+      },
+      "gasByChain": [
+        {
+          "chain": "SOL",
+          "amount": "1200000",
+          "amountDisplay": "1.200000",
+          "prevAmount": "980000",
+          "prevAmountDisplay": "0.980000",
+          "changePercent": 22.45,
+          "changeDirection": "up"
+        }
+      ]
+    },
+    "platformKpi": {
+      "totalUserAvailableBalance": "25000000000",
+      "totalUserAvailableBalanceDisplay": "25000.000000"
     },
     "timeSeries": [
       {
-        "time": "2026-03-30 00:00",
+        "time": "2026-04-29 00:00",
         "depositAmount": "45000000",
         "depositAmountDisplay": "45.000000",
         "withdrawalAmount": "32000000",
@@ -1923,17 +1947,12 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
       }
     ],
     "tokenBreakdown": {
-      "deposit":    [{ "tokenId": "SOL_USDC", "amount": "980000000", "amountDisplay": "980.000000", "logoUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", "chainLogoUrl": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png" }],
-      "withdrawal": [{ "tokenId": "SOL_USDC", "amount": "720000000", "amountDisplay": "720.000000", "logoUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", "chainLogoUrl": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png" }]
+      "deposit":    [{ "tokenId": "SOL_USDC", "amount": "450000000", "amountDisplay": "450.000000", "logoUrl": "https://...", "chainLogoUrl": "https://..." }],
+      "withdrawal": [{ "tokenId": "SOL_USDC", "amount": "320000000", "amountDisplay": "320.000000", "logoUrl": "https://...", "chainLogoUrl": "https://..." }]
     },
     "channelBreakdown": {
-      "deposit": [
-        { "channel": "direct",     "amount": "600000000", "amountDisplay": "600.000000" },
-        { "channel": "bridge_eth", "amount": "380000000", "amountDisplay": "380.000000" }
-      ],
-      "withdrawal": [
-        { "channel": "direct", "amount": "450000000", "amountDisplay": "450.000000" }
-      ]
+      "deposit":    [{ "channel": "direct", "amount": "280000000", "amountDisplay": "280.000000" }],
+      "withdrawal": [{ "channel": "direct", "amount": "320000000", "amountDisplay": "320.000000" }]
     }
   }
 }
@@ -1943,61 +1962,66 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 | 字段路径 | 类型 | 说明 |
 |---------|------|------|
-| `period.startTime` | number | 本次查询起始时间（ms），默认今日 00:00:00 |
-| `period.endTime` | number | 本次查询结束时间（ms），默认当前时刻 |
-| `period.granularity` | string | 时序图粒度：`hour`（按小时）/ `day`（按天） |
-| **todaySummary（今日，固定日历今日，不受查询参数影响）** | | |
-| `todaySummary.deposit.total` | string | 今日入金总额（最小单位） |
-| `todaySummary.deposit.totalDisplay` | string | 今日入金可读格式（直接展示） |
-| `todaySummary.deposit.prevTotal` | string | 昨日入金总额（最小单位） |
-| `todaySummary.deposit.prevTotalDisplay` | string | 昨日入金可读格式 |
-| `todaySummary.deposit.changePercent` | number \| null | 今日较昨日涨跌百分比 |
-| `todaySummary.deposit.changeDirection` | `"up"` \| `"down"` \| `"unchanged"` \| null | 今日较昨日涨跌方向 |
-| `todaySummary.deposit.count` | number | 今日入金笔数 |
-| `todaySummary.deposit.prevCount` | number | 昨日入金笔数 |
-| `todaySummary.withdrawal.*` | — | 同上，出金方向 |
-| **allTimeSummary（历史累计，prevTotal = 截至昨日的累计）** | | |
-| `allTimeSummary.deposit.total` | string | 历史全量入金总额（含今日，最小单位） |
-| `allTimeSummary.deposit.totalDisplay` | string | 历史累计入金可读格式（直接展示） |
-| `allTimeSummary.deposit.prevTotal` | string | 截至昨日的历史累计（= total − 今日入金，最小单位） |
-| `allTimeSummary.deposit.prevTotalDisplay` | string | 截至昨日累计可读格式 |
-| `allTimeSummary.deposit.changePercent` | number \| null | 今日新增占昨日累计的百分比（体现今日贡献度） |
-| `allTimeSummary.deposit.changeDirection` | `"up"` \| `"down"` \| `"unchanged"` \| null | 涨跌方向（通常为 `"up"` 或 `"unchanged"`） |
-| `allTimeSummary.deposit.count` | number | 历史累计入金总笔数 |
-| `allTimeSummary.deposit.prevCount` | number | 截至昨日的历史累计笔数（= count − 今日笔数） |
-| `allTimeSummary.withdrawal.*` | — | 同上，出金方向 |
-| **timeSeries（折线图数据）** | | |
-| `timeSeries[].time` | string | 时间点标签（`YYYY-MM-DD HH:mm` 按小时 / `YYYY-MM-DD` 按天） |
-| `timeSeries[].depositAmount` | string | 该时间粒度内入金金额（最小单位） |
-| `timeSeries[].depositAmountDisplay` | string | 入金金额可读格式（直接用于 Y 轴 / tooltip） |
-| `timeSeries[].withdrawalAmount` | string | 该时间粒度内出金金额（最小单位） |
-| `timeSeries[].withdrawalAmountDisplay` | string | 出金金额可读格式 |
-| **tokenBreakdown（币种横条图）** | | |
-| `tokenBreakdown.deposit[].tokenId` | string | 币种标识，如 `SOL_USDC` / `ETH_USDC` / `TRON_USDT` |
-| `tokenBreakdown.deposit[].amount` | string | 该币种入金总额（最小单位） |
-| `tokenBreakdown.deposit[].amountDisplay` | string | 该币种入金可读格式（直接展示在横条旁） |
-| `tokenBreakdown.deposit[].logoUrl` | string | Token 图标 URL（如 USDC logo；未配置时为空字符串） |
-| `tokenBreakdown.deposit[].chainLogoUrl` | string | 链图标 URL（如 Solana/ETH/ARB logo；用于与 Token 图标叠加显示；未知链时为空字符串） |
-| `tokenBreakdown.withdrawal[]*` | — | 出金方向，字段完全对称（含 `logoUrl` 和 `chainLogoUrl`） |
-| **channelBreakdown（通道饼图）** | | |
-| `channelBreakdown.deposit[].channel` | string | 通道标识：`direct`（Solana 直充）/ `swap`（SOL 非稳定币换入）/ `bridge_eth` / `bridge_tron` / `bridge_bsc` 等 |
-| `channelBreakdown.deposit[].amount` | string | 该通道入金总额（最小单位） |
-| `channelBreakdown.deposit[].amountDisplay` | string | 该通道入金可读格式（直接展示在饼图 tooltip） |
-| `channelBreakdown.withdrawal[]*` | — | 出金方向通道：`direct`（Solana 直转）/ `bridge_eth` 等 |
+| `period.startTime` / `period.endTime` | number | 当前周期时间范围（ms） |
+| `period.prevStartTime` / `period.prevEndTime` | number | 上一周期时间范围（ms） |
+| `period.granularity` | string | 时序图粒度：`hour` / `day` / `month` |
+| **periodSummary（当前周期数据，含与上一周期环比）** | | |
+| `periodSummary.deposit.total` | string | 当前周期入金总额（最小单位） |
+| `periodSummary.deposit.totalDisplay` | string | 入金总额可读格式（6 位小数，直接展示） |
+| `periodSummary.deposit.prevTotal` | string | 上一周期入金总额（最小单位） |
+| `periodSummary.deposit.prevTotalDisplay` | string | 上一周期入金总额可读格式 |
+| `periodSummary.deposit.changePercent` | number | 环比涨跌百分比（正数涨，负数跌） |
+| `periodSummary.deposit.changeDirection` | `"up"` \| `"down"` \| `"unchanged"` | 环比方向 |
+| `periodSummary.deposit.count` / `prevCount` | number | 当前/上一周期入金笔数 |
+| `periodSummary.deposit.avgAmount` / `avgAmountDisplay` | string | 当前周期单笔均值（最小单位 / 可读格式） |
+| `periodSummary.deposit.prevAvgAmount` / `prevAvgAmountDisplay` | string | 上一周期单笔均值 |
+| `periodSummary.withdrawal.*` | — | 同上，出金方向 |
+| `periodSummary.netDeposit.total` / `.prevTotal` | string | 当前/上一周期净入金（入金 − 出金，最小单位） |
+| `periodSummary.netDeposit.changePercent` / `.changeDirection` | — | 净入金环比 |
+| `periodSummary.subsidy.total` / `.prevTotal` | string | 当前/上一周期已发放补贴（depositCompensations completed，最小单位） |
+| `periodSummary.subsidy.changePercent` / `.changeDirection` | — | 补贴环比 |
+| `periodSummary.gasByChain[]` | array | Gas 费用按链汇总，含 `chain`、`amount`/`amountDisplay`、`prevAmount`/`prevAmountDisplay`、`changePercent`/`changeDirection` |
+| **platformKpi（全局快照，不受周期影响）** | | |
+| `platformKpi.totalUserAvailableBalance` | string | 所有用户当前可用余额合计（最小单位，= balance − frozenBalance 求和） |
+| `platformKpi.totalUserAvailableBalanceDisplay` | string | 可读格式（6 位小数） |
+| **timeSeries（折线图数据，仅当前周期）** | | |
+| `timeSeries[].time` | string | 时间标签（`YYYY-MM-DD HH:mm` 按小时 / `YYYY-MM-DD` 按天 / `YYYY-MM` 按月） |
+| `timeSeries[].depositAmount` / `depositAmountDisplay` | string | 该粒度内入金金额（最小单位 / 可读） |
+| `timeSeries[].withdrawalAmount` / `withdrawalAmountDisplay` | string | 该粒度内出金金额 |
+| **tokenBreakdown / channelBreakdown** | — | 同原来结构不变，仅含当前周期数据 |
 
 **前端 KPI 卡片取值对照**：
 
-| 页面卡片 | 取值字段 | 展示字段 | 涨跌方向 |
-|---------|---------|---------|---------|
-| 今日入金 | `todaySummary.deposit.totalDisplay` | 直接渲染 | `todaySummary.deposit.changeDirection` |
-| 今日出金 | `todaySummary.withdrawal.totalDisplay` | 直接渲染 | `todaySummary.withdrawal.changeDirection` |
-| 累计入金 | `allTimeSummary.deposit.totalDisplay` | 直接渲染 | `allTimeSummary.deposit.changeDirection` |
-| 累计出金 | `allTimeSummary.withdrawal.totalDisplay` | 直接渲染 | `allTimeSummary.withdrawal.changeDirection` |
-
-> `todaySummary` / `allTimeSummary` 不受 `startTime`/`endTime` 查询参数影响，始终固定为日历今日 vs 昨日。`summary` 反映当前所选时间段的数据（用于折线图上方的范围汇总）。
+| 页面卡片 | 取值字段 | 涨跌方向 |
+|---------|---------|---------|
+| 当前周期入金 | `periodSummary.deposit.totalDisplay` | `periodSummary.deposit.changeDirection` |
+| 当前周期出金 | `periodSummary.withdrawal.totalDisplay` | `periodSummary.withdrawal.changeDirection` |
+| 净入金 | `periodSummary.netDeposit.totalDisplay` | `periodSummary.netDeposit.changeDirection` |
+| 单笔平均入金 | `periodSummary.deposit.avgAmountDisplay` | — |
+| 单笔平均出金 | `periodSummary.withdrawal.avgAmountDisplay` | — |
+| 补贴金额 | `periodSummary.subsidy.totalDisplay` | `periodSummary.subsidy.changeDirection` |
+| 用户可用余额（全局） | `platformKpi.totalUserAvailableBalanceDisplay` | — |
 
 ---
 
+### GET /api/trade-payment/paymentApi/swapBridge/orderList
+
+**演示页：跨链 + Swap 交易明细统一列表（2026-03-03 新增）**
+
+将 `bridgeOrders` 和 `swapOrders` 统一合并后返回，用于演示标签页「跨链和Swap交易明细」页面。支持按通道(channel)、类型(orderType)、发起/接收地址、链网络、币种、txHash、时间范围过滤。
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+      "deposit": {
+        "total": "450000000",
+        "totalDisplay": "450.000000",
+        "prevTotal": "380000000",
+        "prevTotalDisplay": "380.000000",
+        "changePercent": 18.4,
+        "changeDirection": "up",
+        "count": 56,
 ### GET /api/trade-payment/paymentApi/swapBridge/orderList
 
 **演示页：跨链 + Swap 交易明细统一列表（2026-03-03 新增）**
@@ -2776,7 +2800,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 **资产健康监控（2026-03 新增）**
 
-返回平台资产健康状况的全景仪表盘数据，包含 LP 池净资产、风险敞口、链上资产分布、热冷钱包余额、24 小时出入金流水等 20+ 指标，用于「资产健康监控」页面。
+返回平台资产健康状况的全景仪表盘数据，用于「资产健康监控」页面。
 
 **无需参数**
 
@@ -2784,67 +2808,44 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 | 字段 | 说明 |
 |------|------|
-| `lpNetAssets` | LP 池净资产（USDC 最小单位） |
+| `lpNetAssets` | LP 池净资产 |
+| `lpNetAssetsChange24h` | LP 净资产 24h 变动量 |
 | `riskExposure` | 当前风险敞口 |
-| `riskCoverageRate` | 风险覆盖率（百分比字符串，如 "250.4%"） |
-| `riskStatus` | `safe`（安全）/ `warning`（警告）/ `danger`（危险） |
-| `onchainAssetTotal` | 链上资产总额 |
-| `lpOnchainAssetTotal` | LP 池链上资产总额 |
-| `userOnchainAssetTotal` | 用户链上资产总额 |
-| `userTotalAssets` | 用户链上总资产 |
-| `tradeAccountAssets` | 交易账户剩余总资产 |
-| `userPositionLockedMargin` | 当前用户持仓锁定保证金 |
-| `userAssetDifference` | 用户资产差额 |
+| `riskCoverageRate` | 风险覆盖率（如 `"250.4%"`） |
+| `riskStatus` | `safe` / `warning` / `danger` |
+| `onchainAssetTotal` | 链上资产总额（USDC） |
+| `collectedUsdc` | 已归集 USDC |
+| `collectedUsdcChange24h` | 已归集 24h 变动量 |
+| `pendingCollectionUsdc` | 待归集 USDC（待跨链 + 待Swap） |
+| `pendingCollectionUsdcChange24h` | 待归集 24h 变动量 |
 | `hotWalletAssets` | 热钱包资产 |
 | `coldWalletAssets` | 冷钱包资产 |
-| `withdrawal24h` | 24 小时已提现金额 |
+| `hotWalletSafetyRate` | 热钱包安全率（如 `"185.3%"` 或 `"N/A"`） |
+| `hotWalletSafetyStatus` | `safe` / `warning` / `danger` |
+| `musdCirculation` | MUSD 流通量 |
+| `musdTotalMinted` | 累计发放（MUSD） |
+| `musdTotalBurned` | 累计回收（MUSD） |
+| `musdPendingMint` | 待发放（MUSD） |
+| `musdPendingMintUpdatedAt` | 待发放最后更新时间（ms） |
+| `musdPendingBurn` | 待回收（MUSD） |
+| `musdPendingBurnUpdatedAt` | 待回收最后更新时间（ms） |
+| `musdHolderCount` | MUSD 持有用户数 |
+| `withdrawal24h` | 24h 已提现金额 |
 | `pendingWithdrawalAmount` | 待处理提现数额 |
 | `pendingWithdrawalCount` | 待处理提现笔数 |
-| `deposit24h` | 24 小时入金金额 |
+| `pendingWithdrawalUpdatedAt` | 待处理提现最后更新时间 |
+| `deposit24h` | 24h 入金金额 |
 | `pendingBridgeAmount` | 待跨链金额 |
-| `pendingBridgeCount` | 待跨链笔数 |
 | `pendingSwapAmount` | 待 Swap 金额 |
-| `pendingSwapCount` | 待 Swap 笔数 |
-| `updatedAt` | 数据更新时间（ms） |
-
-**示例响应**：
-```json
-{
-  "success": true,
-  "data": {
-    "lpNetAssets": "50000000000",
-    "riskExposure": "20000000000",
-    "riskCoverageRate": "250.4%",
-    "riskStatus": "safe",
-    "onchainAssetTotal": "75000000000",
-    "lpOnchainAssetTotal": "50000000000",
-    "userOnchainAssetTotal": "25000000000",
-    "userTotalAssets": "24800000000",
-    "tradeAccountAssets": "200000000",
-    "userPositionLockedMargin": "18000000000",
-    "userAssetDifference": "200000000",
-    "hotWalletAssets": "5000000000",
-    "coldWalletAssets": "45000000000",
-    "withdrawal24h": "1200000000",
-    "pendingWithdrawalAmount": "350000000",
-    "pendingWithdrawalCount": 12,
-    "deposit24h": "2800000000",
-    "pendingBridgeAmount": "500000000",
-    "pendingBridgeCount": 8,
-    "pendingSwapAmount": "150000000",
-    "pendingSwapCount": 3,
-    "updatedAt": 1767065966000
-  }
-}
-```
+| `updatedAt` | 数据更新时间（ISO 字符串） |
 
 ---
 
 ### GET /api/trade-payment/paymentApi/assets/lpMonitor
 
-**LP 池监控（2026-03 新增）**
+**LP 池监控**
 
-返回 LP 池的实时状态数据，包含 LP 总资产、链上余额、用户持仓保证金、未实现 PnL、保证金覆盖率和风险率，用于「LP 池监控」页面卡片。
+返回 LP 池实时状态数据，用于「LP 池监控」页面卡片区。
 
 **无需参数**
 
@@ -2852,45 +2853,245 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 | 字段 | 说明 |
 |------|------|
-| `lpTotalAssets` | LP 池总资产（USDC 最小单位） |
-| `lpTotalAssetsChange24h` | LP 总资产 24 小时变化量（正数增加，负数减少） |
+| `lpTotalAssets` | LP 池总资产 |
+| `lpTotalAssetsChange24h` | LP 总资产 24h 变化量 |
 | `lpOnchainBalance` | LP 池链上地址余额 |
-| `lpOnchainBalanceChange24h` | 链上余额 24 小时变化量 |
-| `userMargin` | 当前用户持仓保证金（所有活跃仓位） |
-| `userUnrealizedPnl` | 用户未平仓 PnL（正数盈利，负数亏损） |
-| `marginCoverageRate` | 保证金覆盖率（百分比字符串，如 "250.4%"） |
-| `marginCoverageStatus` | `safe`（安全）/ `warning`（警告）/ `danger`（危险） |
-| `riskRate` | 风险率（百分比字符串，如 "12.5%"） |
+| `lpOnchainBalanceChange24h` | 链上余额 24h 变化量 |
+| `userMargin` | 当前用户持仓保证金 |
+| `userUnrealizedPnl` | 用户未平仓 PnL |
+| `marginCoverageRate` | 保证金覆盖率（如 `"250.4%"`） |
+| `marginCoverageStatus` | `safe` / `warning` / `danger` |
+| `riskRate` | 风险率（如 `"12.5%"`） |
 | `riskStatus` | `safe` / `warning` / `danger` |
 | `updatedAt` | 数据更新时间（ms） |
 
-**状态阈值说明**：
-- 保证金覆盖率 ≥ 150% → `safe`；100%~150% → `warning`；< 100% → `danger`
-- 风险率 ≤ 30% → `safe`；30%~60% → `warning`；> 60% → `danger`
+---
 
-**示例响应**：
-```json
-{
-  "success": true,
-  "data": {
-    "lpTotalAssets": "50000000000",
-    "lpTotalAssetsChange24h": "1200000000",
-    "lpOnchainBalance": "48500000000",
-    "lpOnchainBalanceChange24h": "800000000",
-    "userMargin": "18000000000",
-    "userUnrealizedPnl": "-500000000",
-    "marginCoverageRate": "250.4%",
-    "marginCoverageStatus": "safe",
-    "riskRate": "12.5%",
-    "riskStatus": "safe",
-    "updatedAt": 1767065966000
-  }
-}
-```
+### GET /api/trade-payment/paymentApi/assets/lpMonitor/timeSeries
+
+**LP 池监控折线图时序数据**
+
+用于「LP 池监控」页面折线图（锁定保证金 + 实现PnL），支持日/月/年粒度。
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `period` | string | `day`（按天）/ `month`（按月）/ `year`（按年），默认 `month` |
+| `year` | number | 目标年份，默认当前年（`period=day` 时选月内天数，`period=month` 时选年内月份） |
+| `month` | number | 目标月份（仅 `period=day` 时有效），默认当前月 |
+
+**返回字段**：
+
+| 字段 | 说明 |
+|------|------|
+| `period` | 查询的粒度 |
+| `year` | 查询的年份 |
+| `month` | 查询的月份（仅 day 粒度） |
+| `series` | 数组，每项为 `{time, lockedMargin, realizedPnl}` |
+| `series[].time` | 时间标签，格式为 `YYYY-MM-DD` / `YYYY-MM` / `YYYY` |
+| `series[].lockedMargin` | 该时间桶内锁定保证金总量 |
+| `series[].realizedPnl` | 该时间桶内实现PnL总量 |
 
 ---
 
-## 六、存款监控 API
+### GET /api/trade-payment/paymentApi/user/assetList
+
+**用户资产明细分页列表（界面3）**
+
+返回全局 KPI 汇总 + 用户资产分页列表，用于「用户资产明细」页面。
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `userId` | string | 按用户ID模糊搜索 |
+| `tradeAccountId` | string | 按交易账户ID模糊搜索 |
+| `walletAddress` | string | 按钱包地址模糊搜索 |
+| `current` | number | 页码，默认 1 |
+| `pageSize` | number | 每页条数，默认 20，最大 100 |
+
+**返回字段**：
+
+| 字段 | 说明 |
+|------|------|
+| `summary.totalOnchainBalance` | 链上用户总余额 |
+| `summary.totalPositionMargin` | 用户占用保证金 |
+| `summary.totalUnrealizedPnl` | 未平仓PnL |
+| `summary.totalUserCount` | 用户总数 |
+| `records[].userId` | 用户ID |
+| `records[].tradeAccountId` | 交易账户ID |
+| `records[].walletAddress` | 钱包地址 |
+| `records[].availableBalance` | 可用余额 |
+| `records[].positionMargin` | 占用保证金 |
+| `records[].unrealizedPnl` | 未平仓PnL |
+| `records[].status` | 账户状态 |
+| `total` | 总记录数 |
+| `current` | 当前页 |
+| `pageSize` | 每页大小 |
+| `pages` | 总页数 |
+
+---
+
+### GET /api/trade-payment/paymentApi/user/assetSummary
+
+**用户资产信息卡（界面4 顶部）**
+
+**查询参数**：`userId`（必填）
+
+**返回字段**：
+
+| 字段 | 说明 |
+|------|------|
+| `userId` | 用户ID |
+| `tradeAccountId` | 交易账户ID |
+| `walletAddress` | 钱包地址 |
+| `totalDepositAmount` | 累计入金（USDC） |
+| `onchainBalance` | 可用余额 |
+| `positionMargin` | 持仓保证金 |
+| `positionPnl` | 持仓PnL |
+
+---
+
+### GET /api/trade-payment/paymentApi/user/transactionList
+
+**用户链上交易明细分页列表（界面4 列表）**
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `userId` | string | 必填 |
+| `orderId` | string | 按内部订单ID模糊搜索 |
+| `txHash` | string | 按TxHash模糊搜索 |
+| `type` | string | `deposit`（充值）/`withdrawal`（出金）/`open_position`（开仓）/`close_position`（平仓）/`transfer`（划转） |
+| `status` | string | `pending_packing`/`packing_failed`/`packing_success`/`on_chain_confirming`/`confirmed`/`confirmation_failed` |
+| `current` | number | 页码，默认 1 |
+| `pageSize` | number | 每页条数，默认 20 |
+
+**返回字段（每条记录）**：
+
+| 字段 | 说明 |
+|------|------|
+| `orderId` | 内部订单ID |
+| `txHash` | 链上TxHash |
+| `type` | 交易类型（英文） |
+| `uiType` | 交易类型（中文展示） |
+| `fromAddress` | 发起地址 |
+| `toAddress` | 接收地址 |
+| `amount` | 交易数量（带符号字符串） |
+| `status` | 状态（英文） |
+| `uiStatus` | 状态（中文展示） |
+| `tradedAt` | 交易时间（ms） |
+
+---
+
+### GET /api/trade-payment/paymentApi/assets/musd
+
+**MUSD 监控概览**
+
+返回 MUSD 合约地址、流通量、累计发放/回收量、待回收量、持有用户数，用于「MUSD监控」页面顶部 KPI。
+
+**无需参数**
+
+**返回字段**：
+
+| 字段 | 说明 |
+|------|------|
+| `walletAddress` | MUSD 合约/钱包地址 |
+| `circulation` | 流通量（MUSD） |
+| `totalMinted` | 累计发放量（MUSD） |
+| `totalBurned` | 累计回收量（MUSD） |
+| `pendingBurn` | 待回收量（MUSD） |
+| `holderCount` | 持有用户数 |
+| `updatedAt` | 更新时间（ms） |
+
+---
+
+### GET /api/trade-payment/paymentApi/assets/musd/transactions
+
+**MUSD 交易记录分页列表（Tab1: 交易记录）**
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `signature` | string | 按签名模糊搜索 |
+| `txHash` | string | 按TxHash模糊搜索 |
+| `status` | string | `pending_packing`/`packing_failed`/`packing_success`/`on_chain_confirming`/`confirmed`/`confirmation_failed` |
+| `current` | number | 页码，默认 1 |
+| `pageSize` | number | 每页条数，默认 20 |
+
+**返回字段（每条记录）**：
+
+| 字段 | 说明 |
+|------|------|
+| `signature` | Solana 交易签名（签名列） |
+| `txHash` | TxHash |
+| `fromAddress` | 发起地址 |
+| `toAddress` | 接收地址 |
+| `amount` | 交易数量（MUSD） |
+| `gasFee` | Gas费（SOL） |
+| `status` | 状态（英文） |
+| `uiStatus` | 状态（中文）：待打包/打包失败/打包成功待确认/链上确认中/确认完成/确认失败 |
+| `tradedAt` | 交易时间（ms） |
+
+---
+
+### GET /api/trade-payment/paymentApi/assets/musd/holders
+
+**MUSD 持有列表（Tab2: 持有列表）**
+
+**查询参数**：`userId`、`walletAddress`、`current`、`pageSize`
+
+**返回字段（每条记录）**：
+
+| 字段 | 说明 |
+|------|------|
+| `userId` | 用户ID |
+| `walletAddress` | 钱包地址 |
+| `holdingAmount` | 当前持有量（MUSD） |
+| `totalMinted` | 累计发放（MUSD） |
+| `totalBurned` | 累计回收（MUSD） |
+
+---
+
+### GET /api/trade-payment/paymentApi/musd/taskList
+
+**MUSD 发放/回收任务明细分页列表**
+
+用于「发放/回收任务明细」页面。
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `relatedOrderId` | string | 按关联出/入金单号模糊搜索 |
+| `userAddress` | string | 按用户地址模糊搜索 |
+| `type` | string | `mint`（发放）/ `burn`（回收） |
+| `status` | string | `pending_packing`/`packing_failed`/`packing_success`/`on_chain_confirming`/`confirmed`/`confirmation_failed` |
+| `current` | number | 页码，默认 1 |
+| `pageSize` | number | 每页条数，默认 20 |
+
+**返回字段（每条记录）**：
+
+| 字段 | 说明 |
+|------|------|
+| `taskId` | 任务ID |
+| `ledgerFlowId` | 关联流水单ID |
+| `relatedOrderId` | 关联出/入金单 |
+| `userId` | 用户ID |
+| `userAddress` | 用户地址 |
+| `type` | 类型（`mint` / `burn`） |
+| `uiType` | 类型中文（发放 / 回收） |
+| `txHash` | TxHash |
+| `executedAt` | 执行时间（ms） |
+| `amount` | 执行数量（MUSD） |
+| `status` | 状态（英文） |
+| `uiStatus` | 状态中文：待打包/打包失败/打包成功待确认/链上确认中/确认成功/确认失败 |
+| `createdAt` | 创建时间（ms） |
+
+
 
 前缀：`/api/deposit-monitor`，**无需认证**。
 
@@ -2929,6 +3130,459 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 手动触发扫链，检测新入金。
 
 **请求体**：`{ "chain": "SOL", "address": "BWeLyCoK..." }`
+
+---
+
+## 五.五、USDC资产 / 冷热钱包 / Gas费钱包 / 资产归集管理 API
+
+前缀：`/api/trade-payment/paymentApi`，需要 `X-API-Key` 认证。
+
+---
+
+### GET /api/trade-payment/paymentApi/assets/usdc
+
+**USDC 资产概览 KPI**
+
+返回链上资产余额（冷/热钱包分项）、累计归集（今日/待归集）、累计出金（待出金），用于「USDC资产」页面顶部 KPI 卡片。
+
+**无需参数**
+
+**返回字段**：
+
+| 字段 | 说明 |
+|------|------|
+| `onchainBalance` | 链上资产余额（USDC，冷+热） |
+| `coldWalletBalance` | 冷钱包存储（USDC） |
+| `hotWalletBalance` | 热钱包存储（USDC） |
+| `totalCollected` | 累计归集（USDC） |
+| `todayCollected` | 今日归集（USDC） |
+| `pendingCollection` | 待归集（USDC） |
+| `totalWithdrawal` | 累计出金（USDC） |
+| `pendingWithdrawal` | 待出金（USDC） |
+| `updatedAt` | 更新时间（ms） |
+
+---
+
+### GET /api/trade-payment/paymentApi/assets/usdc/collectionList
+
+**USDC 归集明细分页列表（Tab: 归集明细）**
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `signature` | string | 按签名模糊搜索 |
+| `txHash` | string | 按TxHash模糊搜索 |
+| `walletAddress` | string | 按钱包地址模糊搜索（发起/到账） |
+| `status` | string | `pending_packing`/`packing_failed`/`packing_success`/`on_chain_confirming`/`confirmed`/`confirmation_failed` |
+| `current` | number | 页码，默认 1 |
+| `pageSize` | number | 每页条数，默认 20 |
+
+**返回字段（每条记录）**：
+
+| 字段 | 说明 |
+|------|------|
+| `txId` | 内部交易ID |
+| `tradeAccountId` | 交易账户ID |
+| `signature` | Solana 签名 |
+| `txHash` | TxHash |
+| `fromAddress` | 发起地址 |
+| `toWallet` | 归集到账钱包 |
+| `amount` | 归集数量（USDC） |
+| `gasFee` | Gas费（SOL） |
+| `status` | 状态（英文） |
+| `uiStatus` | 状态中文：待打包/打包失败/打包成功待确认/链上确认中/确认完成/确认失败 |
+| `collectedAt` | 归集时间（ms） |
+
+---
+
+### GET /api/trade-payment/paymentApi/assets/usdc/withdrawalList
+
+**USDC 出账明细分页列表（Tab: 出账明细）**
+
+**查询参数**：`txHash`、`walletAddress`、`status`、`current`、`pageSize`
+
+**返回字段（每条记录）**：
+
+| 字段 | 说明 |
+|------|------|
+| `withdrawalId` | 出金订单ID |
+| `txHash` | TxHash |
+| `fromAddress` | 发起地址 |
+| `toAddress` | 接收地址 |
+| `amount` | 出金金额 |
+| `status` | 状态 |
+| `createdAt` | 创建时间 |
+| `completedAt` | 完成时间 |
+
+---
+
+### GET /api/trade-payment/paymentApi/wallet/list
+
+**冷/热钱包列表**
+
+返回所有已配置的冷钱包和热钱包，用于「冷/热钱包管理」页面。
+
+**无需参数**
+
+**返回结构**：
+
+```json
+{
+  "success": true,
+  "data": {
+    "coldWallets": [
+      {
+        "walletId": "pw_xxx",
+        "walletName": null,
+        "avatarUrl": null,
+        "type": "cold",
+        "chainId": "SOL",
+        "address": "3A4ACtFD...5ZvFvm7r",
+        "balance": "145414.3445",
+        "maxCapacity": "1000000.00",
+        "healthCapacity": null,
+        "weightOrder": 1,
+        "status": "active",
+        "lastSyncAt": 1767065966000
+      }
+    ],
+    "hotWallets": [
+      {
+        "walletId": "pw_yyy",
+        "walletName": "热钱包1",
+        "avatarUrl": "https://...",
+        "type": "hot",
+        "chainId": "SOL",
+        "address": "3A4ACtFD...5ZvFvm7r",
+        "balance": "145414.3445",
+        "maxCapacity": "1000000.00",
+        "healthCapacity": "500000.00",
+        "weightOrder": 1,
+        "status": "active",
+        "lastSyncAt": 1767065966000
+      }
+    ]
+  }
+}
+```
+
+---
+
+### POST /api/trade-payment/paymentApi/wallet/save
+
+**新增热钱包**
+
+**请求体**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `walletName` | string | 否 | 钱包名称 |
+| `avatarUrl` | string | 否 | 头像图片URL |
+| `chainId` | string | **是** | 链网络：`SOL`/`ETH`/`TRON`/`BNB` |
+| `address` | string | **是** | 钱包地址 |
+| `maxCapacity` | number | 否 | 最大存储量（USDC，如 `1000000`） |
+| `healthCapacity` | number | 否 | 健康存储量（USDC） |
+| `weightOrder` | number | 否 | 权重排序，默认 1 |
+
+**返回**：`{ "success": true, "data": { "walletId": "pw_xxx" } }`
+
+---
+
+### POST /api/trade-payment/paymentApi/wallet/update
+
+**更新钱包**
+
+**请求体**：`walletId`（必填）+ 任意可更新字段（`walletName`/`avatarUrl`/`maxCapacity`/`healthCapacity`/`weightOrder`）
+
+---
+
+### POST /api/trade-payment/paymentApi/wallet/freeze
+
+**冻结/解冻钱包**
+
+**请求体**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `walletId` | string | 钱包ID |
+| `action` | string | `freeze`（冻结）/ `unfreeze`（解冻） |
+
+---
+
+### GET /api/trade-payment/paymentApi/gas/overview
+
+**Gas费钱包管理概览**
+
+返回各链累计 Gas 支出 + 各链 Gas 钱包地址和余额，用于「Gas费钱包管理」页面顶部区域。
+
+**无需参数**
+
+**返回结构**：
+
+```json
+{
+  "success": true,
+  "data": {
+    "gasSpending": [
+      { "chainId": "SOL",  "chainName": "Solna链",      "gasCurrency": "SOL", "totalSpent": "71.5321" },
+      { "chainId": "ETH",  "chainName": "Ethereum链",    "gasCurrency": "ETH", "totalSpent": "1.5321" },
+      { "chainId": "TRON", "chainName": "Tron链",        "gasCurrency": "TRX", "totalSpent": "4171.5321" },
+      { "chainId": "BNB",  "chainName": "BNB Chain链",   "gasCurrency": "BNB", "totalSpent": "6232.5321" }
+    ],
+    "walletList": [
+      { "chainId": "SOL",  "chainName": "Solna链",    "address": "0x4f21...3dgew1", "balance": "31.34521", "currency": "SOL" },
+      { "chainId": "ETH",  "chainName": "Ethereum链", "address": "0x4f21...3dgew1", "balance": "31.34521", "currency": "ETH" },
+      { "chainId": "TRON", "chainName": "Tron链",     "address": "0x4f21...3dgew1", "balance": "31.34521", "currency": "TRX" },
+      { "chainId": "BNB",  "chainName": "BNB Chain链","address": "0x4f21...3dgew1", "balance": "1234.12341","currency": "BNB" }
+    ]
+  }
+}
+```
+
+---
+
+### GET /api/trade-payment/paymentApi/gas/transactionList
+
+**Gas费交易明细分页列表**
+
+用于「Gas费钱包管理」页面交易列表。
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `txHash` | string | 按TxHash模糊搜索 |
+| `walletAddress` | string | 按发起/到账钱包地址模糊搜索 |
+| `chainId` | string | 按链筛选：`SOL`/`ETH`/`TRON`/`BNB` |
+| `txType` | string | 交易类型：`open_position`/`close_position`/`transfer`/`deposit`/`withdrawal`/`collection` |
+| `status` | string | `pending_packing`/`packing_failed`/`packing_success`/`on_chain_confirming`/`confirmed`/`confirmation_failed` |
+| `current` | number | 页码，默认 1 |
+| `pageSize` | number | 每页条数，默认 20 |
+
+**返回字段（每条记录）**：
+
+| 字段 | 说明 |
+|------|------|
+| `txId` | 内部交易ID |
+| `chainId` | 链ID |
+| `uiChain` | 链名称（Solana/Ethereum/Tron/BNB Chain） |
+| `txHash` | TxHash |
+| `txType` | 交易类型（英文） |
+| `uiTxType` | 交易类型中文：开仓/平仓/划转/入金/出金/归集 |
+| `token` | 交易币种（MUSD/USDC/USDT） |
+| `gasCurrency` | Gas费币种（SOL/ETH/TRX/BNB） |
+| `gasAmount` | Gas费数量 |
+| `fromAddress` | 发起地址 |
+| `toWallet` | 到账钱包 |
+| `status` | 状态（英文） |
+| `uiStatus` | 状态中文 |
+| `tradedAt` | 交易时间（ms） |
+
+---
+
+## 五.六、资产归集管理 API
+
+前缀：`/api/trade-payment/paymentApi`，需要 `X-API-Key` 认证。
+
+---
+
+### GET /api/trade-payment/paymentApi/collection/pendingList
+
+**待归集列表（Tab: 待归集）**
+
+查询当前账户余额 > 0 的用户钱包，即待归集队列。
+
+**查询参数**：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `userId` | string | 按用户ID模糊搜索 |
+| `tradeAccountId` | string | 按交易账户ID模糊搜索 |
+| `address` | string | 按钱包地址模糊搜索 |
+| `current` | number | 页码，默认 1 |
+| `pageSize` | number | 每页条数，默认 20 |
+
+**返回字段（每条记录）**：
+
+| 字段 | 说明 |
+|------|------|
+| `userId` | 用户ID |
+| `tradeAccountId` | 交易账户ID |
+| `address` | 用户钱包地址 |
+| `chainId` | 链网络（SOL/ETH/TRON/BNB） |
+| `token` | 币种（USDC/USDT） |
+| `pendingAmount` | 待归集数量（USDC） |
+
+---
+
+### POST /api/trade-payment/paymentApi/collection/manualCollect
+
+**手动触发单个用户归集**
+
+**请求体**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `userId` | string | **是** | 用户ID |
+| `chainId` | string | **是** | 链网络 |
+| `token` | string | 否 | 币种，默认 `USDC` |
+
+**返回**：`{ "success": true, "data": { "taskId": "DCRJ_xxx", "message": "归集任务已创建，等待执行" } }`
+
+---
+
+### GET /api/trade-payment/paymentApi/collection/taskList
+
+**归集任务列表（Tab: 归集任务）**
+
+**查询参数**：`taskId`（模糊）、`current`、`pageSize`
+
+**返回字段（每条记录）**：
+
+| 字段 | 说明 |
+|------|------|
+| `taskId` | 归集任务ID（如 `DCRJ2026...`） |
+| `totalWallets` | 归集账户数 |
+| `chainId` | 链网络 |
+| `token` | 币种 |
+| `totalAmount` | 归集数量（USDC） |
+| `successCount` | 归集成功笔数 |
+| `failCount` | 失败笔数 |
+| `status` | 任务状态：`pending`/`running`/`completed`/`failed` |
+| `createdAt` | 任务生成时间（ms） |
+| `updatedAt` | 最后更新时间（ms） |
+
+---
+
+### GET /api/trade-payment/paymentApi/collection/taskDetail
+
+**归集任务明细**（点击「查看明细」进入的详情页）
+
+**查询参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `taskId` | string | **是** | 归集任务ID |
+| `txHash` | string | 否 | 按TxHash搜索 |
+| `walletAddress` | string | 否 | 按用户钱包地址搜索 |
+| `status` | string | 否 | 按状态筛选 |
+| `current` | number | 否 | 页码 |
+| `pageSize` | number | 否 | 每页条数 |
+
+**返回结构**：
+
+```json
+{
+  "success": true,
+  "data": {
+    "task": {
+      "taskId": "DCRJ202602280001345",
+      "createdAt": 1767065966000,
+      "updatedAt": 1767065966000,
+      "status": "completed"
+    },
+    "kpi": {
+      "totalWallets":   971,
+      "successWallets": 970,
+      "failWallets":    1,
+      "totalAmount":    "971.5321",
+      "successAmount":  "971.5321",
+      "failAmount":     "0.0000"
+    },
+    "transactions": {
+      "records": [
+        {
+          "txId": "ct_xxx",
+          "txHash": "3DFGSA33...4142SFG",
+          "fromAddress": "0x12345...345678",
+          "toWallet": "0x12345...345678",
+          "amount": "41.0000",
+          "gasFee": "0.00041",
+          "status": "confirmed",
+          "uiStatus": "确认完成",
+          "collectedAt": 1767065966000
+        }
+      ],
+      "total": 971,
+      "current": 1,
+      "pageSize": 20,
+      "pages": 49
+    }
+  }
+}
+```
+
+---
+
+### GET /api/trade-payment/paymentApi/collection/strategy/list
+
+**归集策略列表**
+
+**无需参数**
+
+**返回字段（每条记录）**：
+
+| 字段 | 说明 |
+|------|------|
+| `strategyId` | 策略ID |
+| `name` | 策略名称 |
+| `chainId` | 链网络 |
+| `chainName` | 链网络中文名（Solana/Ethereum/Tron/BNB Chain） |
+| `token` | 币种 |
+| `triggerAmount` | 触发归集余额（USDC） |
+| `collectionMode` | 归集方式：`single`（单笔）/`multi`（多笔） |
+| `maxWalletsPerTask` | 单次归集最大钱包数 |
+| `intervalMinutes` | 归集任务间隔（分钟） |
+| `strategy` | 策略显示（如 `每3min`） |
+| `maxGasFee` | Gas费最大可接受值 |
+| `status` | 状态：`active`/`disabled` |
+| `uiStatus` | 状态中文：启用/禁用 |
+| `createdAt` | 创建时间（ms） |
+| `updatedAt` | 最后更新时间（ms） |
+
+---
+
+### POST /api/trade-payment/paymentApi/collection/strategy/save
+
+**新增归集策略**
+
+**请求体**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `name` | string | **是** | 策略名称 |
+| `chainId` | string | **是** | 链网络：`SOL`/`ETH`/`TRON`/`BNB` |
+| `token` | string | **是** | 币种：`USDC`/`USDT`/`ETH`... |
+| `triggerAmount` | number | 否 | 余额触发归集阈值（USDC，如 `5`） |
+| `collectionMode` | string | 否 | `single`（单笔）/ `multi`（多笔），默认 `single` |
+| `maxWalletsPerTask` | number | 否 | 单次最大钱包数，默认 20 |
+| `intervalMinutes` | number | 否 | 归集间隔（分钟），默认 3 |
+| `maxGasFee` | number | 否 | Gas费最大可接受值 |
+| `enabled` | boolean | 否 | 是否启用，默认 `true` |
+
+**返回**：`{ "success": true, "data": { "strategyId": "CS_xxx" } }`
+
+---
+
+### POST /api/trade-payment/paymentApi/collection/strategy/update
+
+**编辑归集策略**
+
+**请求体**：`strategyId`（必填）+ 任意可更新字段（同 save 接口字段，均为可选）
+
+---
+
+### POST /api/trade-payment/paymentApi/collection/strategy/toggle
+
+**启用/禁用归集策略**
+
+**请求体**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `strategyId` | string | 策略ID |
+| `action` | string | `enable`（启用）/ `disable`（禁用） |
 
 ---
 

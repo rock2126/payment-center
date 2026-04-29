@@ -656,3 +656,199 @@ export const depositFillOrders = sqliteTable("deposit_fill_orders", {
 
 export type DepositFillOrder    = typeof depositFillOrders.$inferSelect;
 export type NewDepositFillOrder = typeof depositFillOrders.$inferInsert;
+
+// ============================================================
+// MUSD 任务表（发放/回收）
+// ============================================================
+export const musdTasks = sqliteTable("musd_tasks", {
+  id:             integer("id").primaryKey({ autoIncrement: true }),
+  taskId:         text("task_id").notNull().unique(),     // 内部任务ID
+  ledgerFlowId:   text("ledger_flow_id"),                 // 关联流水单ID
+  relatedOrderId: text("related_order_id"),               // 关联出/入金单ID
+  userId:         text("user_id"),                        // 用户ID
+  userAddress:    text("user_address"),                   // 用户地址
+  // type: mint（发放）| burn（回收）
+  type:           text("type").notNull(),
+  txHash:         text("tx_hash"),                        // 链上 TxHash
+  amount:         text("amount").notNull().default("0"),  // 执行数量（MUSD，6位精度整数字符串）
+  // status: pending_packing | packing_failed | packing_success | on_chain_confirming | confirmed | confirmation_failed
+  status:         text("status").notNull().default("pending_packing"),
+  executedAt:     integer("executed_at"),                 // 执行时间 ms
+  createdAt:      integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt:      integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => ({
+  idxTaskId:   index("idx_musd_task_id").on(t.taskId),
+  idxUser:     index("idx_musd_task_user").on(t.userId),
+  idxType:     index("idx_musd_task_type").on(t.type),
+  idxStatus:   index("idx_musd_task_status").on(t.status),
+  idxCreatedAt: index("idx_musd_task_created_at").on(t.createdAt),
+}));
+
+export type MusdTask    = typeof musdTasks.$inferSelect;
+export type NewMusdTask = typeof musdTasks.$inferInsert;
+
+// ============================================================
+// MUSD 链上交易记录（从链上同步）
+// ============================================================
+export const musdTransactions = sqliteTable("musd_transactions", {
+  id:          integer("id").primaryKey({ autoIncrement: true }),
+  signature:   text("signature").notNull().unique(),     // Solana 交易签名
+  txHash:      text("tx_hash"),                          // TxHash（与 signature 相同，兼容字段）
+  fromAddress: text("from_address"),                     // 发起地址
+  toAddress:   text("to_address"),                       // 接收地址
+  amount:      text("amount").notNull().default("0"),    // 交易数量（MUSD，6位精度整数字符串）
+  gasFee:      text("gas_fee"),                          // Gas费（SOL）
+  // status: pending_packing | packing_failed | packing_success | on_chain_confirming | confirmed | confirmation_failed
+  status:      text("status").notNull().default("pending_packing"),
+  tradedAt:    integer("traded_at"),                     // 交易时间 ms
+  createdAt:   integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt:   integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => ({
+  idxSignature: index("idx_musd_tx_signature").on(t.signature),
+  idxStatus:    index("idx_musd_tx_status").on(t.status),
+  idxTradedAt:  index("idx_musd_tx_traded_at").on(t.tradedAt),
+}));
+
+export type MusdTransaction    = typeof musdTransactions.$inferSelect;
+export type NewMusdTransaction = typeof musdTransactions.$inferInsert;
+
+// ============================================================
+// 平台钱包表（冷/热钱包管理）
+// ============================================================
+export const platformWallets = sqliteTable("platform_wallets", {
+  id:             integer("id").primaryKey({ autoIncrement: true }),
+  walletId:       text("wallet_id").notNull().unique(),   // 内部钱包ID
+  walletName:     text("wallet_name"),                    // 钱包名称
+  avatarUrl:      text("avatar_url"),                     // 头像图片URL
+  // type: cold（冷钱包）| hot（热钱包）
+  type:           text("type").notNull(),
+  chainId:        text("chain_id"),                       // SOL | ETH | TRON | BNB
+  address:        text("address").notNull(),              // 钱包地址
+  balance:        text("balance").notNull().default("0"), // 当前余额（USDC，6位精度字符串）
+  maxCapacity:    text("max_capacity"),                   // 最大存储量（USDC）
+  healthCapacity: text("health_capacity"),                // 健康存储量（USDC，热钱包专有）
+  weightOrder:    integer("weight_order").default(1),     // 权重排序
+  // status: active | frozen
+  status:         text("status").notNull().default("active"),
+  lastSyncAt:     integer("last_sync_at"),                // 余额最后同步时间 ms
+  createdAt:      integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt:      integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => ({
+  idxWalletId:  index("idx_pw_wallet_id").on(t.walletId),
+  idxType:      index("idx_pw_type").on(t.type),
+  idxChain:     index("idx_pw_chain").on(t.chainId),
+  idxStatus:    index("idx_pw_status").on(t.status),
+}));
+
+export type PlatformWallet    = typeof platformWallets.$inferSelect;
+export type NewPlatformWallet = typeof platformWallets.$inferInsert;
+
+// ============================================================
+// USDC 归集交易记录
+// ============================================================
+export const collectionTransactions = sqliteTable("collection_transactions", {
+  id:              integer("id").primaryKey({ autoIncrement: true }),
+  txId:            text("tx_id").notNull().unique(),       // 内部交易ID
+  tradeAccountId:  text("trade_account_id"),               // 交易账户ID
+  signature:       text("signature"),                      // Solana 签名
+  txHash:          text("tx_hash"),                        // TxHash
+  fromAddress:     text("from_address"),                   // 发起地址
+  toWallet:        text("to_wallet"),                      // 归集到账钱包地址
+  amount:          text("amount").notNull().default("0"),  // 归集数量（USDC，6位精度字符串）
+  gasFee:          text("gas_fee"),                        // Gas费（SOL）
+  // status: pending_packing | packing_failed | packing_success | on_chain_confirming | confirmed | confirmation_failed
+  status:          text("status").notNull().default("pending_packing"),
+  collectedAt:     integer("collected_at"),                // 归集时间 ms
+  createdAt:       integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt:       integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => ({
+  idxTxId:      index("idx_ct_tx_id").on(t.txId),
+  idxSignature: index("idx_ct_signature").on(t.signature),
+  idxTxHash:    index("idx_ct_tx_hash").on(t.txHash),
+  idxStatus:    index("idx_ct_status").on(t.status),
+  idxCollectedAt: index("idx_ct_collected_at").on(t.collectedAt),
+}));
+
+export type CollectionTransaction    = typeof collectionTransactions.$inferSelect;
+export type NewCollectionTransaction = typeof collectionTransactions.$inferInsert;
+
+// ============================================================
+// Gas费交易记录
+// ============================================================
+export const gasTransactions = sqliteTable("gas_transactions", {
+  id:             integer("id").primaryKey({ autoIncrement: true }),
+  txId:           text("tx_id").notNull().unique(),        // 内部交易ID
+  txHash:         text("tx_hash"),                         // TxHash
+  chainId:        text("chain_id").notNull(),              // SOL | ETH | TRON | BNB
+  // txType: open_position | close_position | transfer | deposit | withdrawal | collection（归集）
+  txType:         text("tx_type").notNull(),
+  token:          text("token"),                           // 交易币种（MUSD / USDC / USDT）
+  gasCurrency:    text("gas_currency"),                    // Gas费币种（SOL / ETH / TRX / BNB）
+  gasAmount:      text("gas_amount"),                      // Gas费数量
+  fromAddress:    text("from_address"),                    // 发起地址
+  toWallet:       text("to_wallet"),                       // 到账钱包
+  // status: pending_packing | packing_failed | packing_success | on_chain_confirming | confirmed | confirmation_failed
+  status:         text("status").notNull().default("pending_packing"),
+  tradedAt:       integer("traded_at"),                    // 交易时间 ms
+  createdAt:      integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt:      integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => ({
+  idxTxId:    index("idx_gt_tx_id").on(t.txId),
+  idxChain:   index("idx_gt_chain").on(t.chainId),
+  idxType:    index("idx_gt_type").on(t.txType),
+  idxStatus:  index("idx_gt_status").on(t.status),
+  idxTradedAt: index("idx_gt_traded_at").on(t.tradedAt),
+}));
+
+export type GasTransaction    = typeof gasTransactions.$inferSelect;
+export type NewGasTransaction = typeof gasTransactions.$inferInsert;
+
+// 归集任务表（每次批量归集产生一个任务）
+export const collectionTasks = sqliteTable("collection_tasks", {
+  id:             integer("id").primaryKey({ autoIncrement: true }),
+  taskId:         text("task_id").notNull().unique(),      // 归集任务ID，如 DCRJ2026...
+  chainId:        text("chain_id").notNull(),              // SOL | ETH | TRON | BNB
+  token:          text("token").notNull(),                 // USDC | USDT
+  totalWallets:   integer("total_wallets").notNull().default(0),    // 归集账户数
+  totalAmount:    text("total_amount").notNull().default("0"),       // 归集数量（微单位存储）
+  successCount:   integer("success_count").notNull().default(0),    // 归集成功笔数
+  failCount:      integer("fail_count").notNull().default(0),       // 失败笔数
+  // status: pending | running | completed | failed
+  status:         text("status").notNull().default("pending"),
+  createdAt:      integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt:      integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => ({
+  idxTaskId:  index("idx_ct_task_id").on(t.taskId),
+  idxChain:   index("idx_ct_chain").on(t.chainId),
+  idxStatus:  index("idx_ct_status").on(t.status),
+}));
+
+export type CollectionTask    = typeof collectionTasks.$inferSelect;
+export type NewCollectionTask = typeof collectionTasks.$inferInsert;
+
+// 归集策略表
+export const collectionStrategies = sqliteTable("collection_strategies", {
+  id:               integer("id").primaryKey({ autoIncrement: true }),
+  strategyId:       text("strategy_id").notNull().unique(),    // 内部策略ID
+  name:             text("name").notNull(),                    // 策略名称
+  chainId:          text("chain_id").notNull(),                // SOL | ETH | TRON | BNB
+  token:            text("token").notNull(),                   // USDC | USDT | ETH ...
+  // triggerAmount: 用户子钱包余额超过此值即触发归集（微单位存储）
+  triggerAmount:    text("trigger_amount").notNull(),
+  // collectionMode: single（单笔）| multi（多笔）
+  collectionMode:   text("collection_mode").notNull().default("single"),
+  maxWalletsPerTask: integer("max_wallets_per_task").notNull().default(20),  // 单次最大钱包数
+  intervalMinutes:  integer("interval_minutes").notNull().default(3),        // 归集任务间隔（min）
+  maxGasFee:        text("max_gas_fee"),                       // Gas费最大可接受值
+  // status: active（启用）| disabled（禁用）
+  status:           text("status").notNull().default("active"),
+  createdAt:        integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt:        integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => ({
+  idxStrategyId: index("idx_cs_strategy_id").on(t.strategyId),
+  idxChain:      index("idx_cs_chain").on(t.chainId),
+  idxStatus:     index("idx_cs_status").on(t.status),
+}));
+
+export type CollectionStrategy    = typeof collectionStrategies.$inferSelect;
+export type NewCollectionStrategy = typeof collectionStrategies.$inferInsert;
