@@ -178,7 +178,9 @@ export async function handleDeposit(env: Env, event: DepositEvent): Promise<Depo
       // 从 KV 查出用户的 Safeheron Vault Account Key（由 deposit-address.ts 创建时写入）
       const kvPrefix = event.fromChain === 'solana' ? 'solana'
         : event.fromChain === 'tron' ? 'tron' : 'evm';
-      const userAccountKey = await env.KV?.get(`${kvPrefix}:wallet:trade-account:${event.userId}`);
+      const userAccountKey =
+        (await env.KV?.get(`safeheron:${kvPrefix}:wallet:trade-account:${event.userId}`))
+        ?? (await env.KV?.get(`${kvPrefix}:wallet:trade-account:${event.userId}`));
 
       if (chainConfig && userAccountKey && hotWalletAddress && event.toAddress) {
         const tx = await txService.consolidate({
