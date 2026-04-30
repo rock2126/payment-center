@@ -567,7 +567,7 @@ depositAddressRoutes.get('/address', async (c) => {
     const chainIdRaw = c.req.query('chain');
     const chainId = chainIdRaw ? normalizeChainId(chainIdRaw) : null;
     const tradeAccountId = c.req.query('tradeAccountId');
-    const walletProvider = (c.req.query('walletProvider') || c.req.query('provider') || 'safeheron').toLowerCase();
+    const walletProvider = (c.req.query('walletProvider') || c.req.query('provider') || 'privy').toLowerCase();
 
     if (!tradeAccountId) {
       return c.json({ error: 'Missing required query param: tradeAccountId' }, 400);
