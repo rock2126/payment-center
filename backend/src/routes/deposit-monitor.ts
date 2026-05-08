@@ -23,7 +23,7 @@ import type { Env } from '../index';
 import { LiFiSwapService } from '../services/lifiSwapService';
 import { recordLedgerEvent, completeDeposit, reportChannelException } from '../services/ledger';
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
-import { transferMusdFromWarmVault } from '../services/musd';
+import { transferMusdFromWarmVault, sweepUsdcToLbLd } from '../services/musd';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -613,6 +613,16 @@ async function checkWalletDeposits(
                     } catch (compErr: any) {
                       console.error(`[DepositMonitor] ❌ Failed to record compensation:`, compErr.message);
                     }
+                  }
+                  // 🔥 MUSD 发放成功后，将等额 USDC 归集到 LB/LD 平台钱包
+                  if (env.LB_LD_WALLET_ADDRESS) {
+                    sweepUsdcToLbLd(env, mintAmount, privyUserId)
+                      .then((sweepSig: string) => {
+                        console.log(`[DepositMonitor] ✅ USDC swept to LB/LD: userId=${privyUserId} amount=${mintAmount.toString()} sig=${sweepSig}`);
+                      })
+                      .catch((sweepErr: any) => {
+                        console.error(`[DepositMonitor] ❌ USDC sweep FAILED (non-blocking): userId=${privyUserId} amount=${mintAmount.toString()} error=${sweepErr.message}`);
+                      });
                   }
                 })
                 .catch((err: any) => {

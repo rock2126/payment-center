@@ -903,3 +903,107 @@ export async function transferMusdToWarmVault(
   );
   return sig;
 }
+
+// ─── USDC 归集 ────────────────────────────────────────────────────────────────
+
+const USDC_MINT = new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
+
+function getUsdcAta(owner: PublicKey): PublicKey {
+  const [ata] = PublicKey.findProgramAddressSync(
+    [owner.toBuffer(), TOKEN_PROG.toBuffer(), USDC_MINT.toBuffer()],
+    ASSOCIATED_TOKEN_PROGRAM_ID,
+  );
+  return ata;
+}
+
+function buildCreateUsdcAtaIdempotentIx(
+  payer: PublicKey,
+  ata: PublicKey,
+  owner: PublicKey,
+): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: ASSOCIATED_TOKEN_PROGRAM_ID,
+    keys: [
+      { pubkey: payer,                    isSigner: true,  isWritable: true  },
+      { pubkey: ata,                      isSigner: false, isWritable: true  },
+      { pubkey: owner,                    isSigner: false, isWritable: false },
+      { pubkey: USDC_MINT,               isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: TOKEN_PROG,              isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from([1]),
+  });
+}
+
+/**
+ * 归集：将用户 Privy Solana 钱包的 USDC 全部转入 LB/LD 平台钱包（LB_LD_WALLET_ADDRESS）。
+ * 在 MUSD 发放完成后异步调用，不阻断入金主流程。
+ * 用户 Privy 钱包签名，SOLANA_FAUCET_PRIVATE_KEY 作为 fee payer。
+ *
+ * @param amount - USDC 微单位（如 10000000 = 10 USDC）
+ */
+export async function sweepUsdcToLbLd(
+  env: Env,
+  amount: bigint | string,
+  tradeAccountId: string,
+): Promise<string> {
+  const amountBn = BigInt(amount);
+  if (amountBn <= 0n) throw new Error('sweep amount must be > 0');
+
+  const lbLdAddress = (env as any).LB_LD_WALLET_ADDRESS as string | undefined;
+  if (!lbLdAddress) throw new Error('LB_LD_WALLET_ADDRESS not configured');
+
+  const userWallet = await getUserSolanaWallet(env, tradeAccountId);
+  if (!userWallet) {
+    throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
+  }
+
+  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for USDC sweep');
+  }
+  const bs58 = (await import('bs58')).default;
+  const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+
+  const connection = getConnection(env);
+  const userPk     = new PublicKey(userWallet.address);
+  const lbLdPk     = new PublicKey(lbLdAddress);
+  const userUsdcAta  = getUsdcAta(userPk);
+  const lbLdUsdcAta  = getUsdcAta(lbLdPk);
+
+  const tx = new Transaction();
+
+  // 确保 LB/LD 的 USDC ATA 存在（幂等，faucet 付 rent）
+  const lbLdAtaInfo = await connection.getAccountInfo(lbLdUsdcAta);
+  if (!lbLdAtaInfo) {
+    tx.add(buildCreateUsdcAtaIdempotentIx(faucetKeypair.publicKey, lbLdUsdcAta, lbLdPk));
+  }
+
+  tx.add(buildSplTransferIx(userUsdcAta, lbLdUsdcAta, userPk, amountBn));
+
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+  tx.recentBlockhash = blockhash;
+  tx.lastValidBlockHeight = lastValidBlockHeight;
+  tx.feePayer = faucetKeypair.publicKey;
+
+  // Privy 签名（用户作为 transfer authority，sign-only）
+  const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
+  const privy   = getPrivyClient(env);
+  const authCtx = getPrivyAuthContext(env);
+  const signResult = await privy.wallets().solana().signTransaction(
+    userWallet.walletId,
+    {
+      transaction: serialized,
+      authorization_context: authCtx,
+    },
+  );
+
+  const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
+  signedTx.partialSign(faucetKeypair);
+
+  const txHash = await connection.sendRawTransaction(signedTx.serialize(), {
+    skipPreflight: false,
+    preflightCommitment: 'confirmed',
+  });
+  console.log(`[USDC Sweep] user=${userWallet.address} → lbLd=${lbLdAddress} amount=${amountBn} txHash=${txHash}`);
+  return txHash;
+}
