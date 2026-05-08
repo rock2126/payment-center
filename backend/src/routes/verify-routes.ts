@@ -12,6 +12,7 @@ import { Hono } from 'hono';
 import { drizzle } from 'drizzle-orm/d1';
 import { eq, and, gte } from 'drizzle-orm';
 import { randomBytes, createHash } from 'crypto';
+import { Resend } from 'resend';
 import type { Env } from '../index';
 import {
   otpVerifications,
@@ -100,17 +101,41 @@ verifyRoutes.post('/send-otp', async (c) => {
 
   await db.insert(otpVerifications).values(newOtp);
 
-  // TODO: 接入真实邮件/短信发送服务
-  // await sendEmail({ to: email, subject: 'Your withdrawal code', body: `Your code: ${code}` });
-  // 注意：日志中不记录 OTP 明文，防止日志泄露敏感信息
+  // 发送邮件验证码（Resend）
+  if (email && c.env.RESEND_API_KEY) {
+    const resend = new Resend(c.env.RESEND_API_KEY);
+    const from = c.env.RESEND_FROM_EMAIL ?? 'noreply@mulletfinance.xyz';
+    const purposeLabel = purpose === 'withdrawal' ? '提现' : '验证';
+    try {
+      await resend.emails.send({
+        from,
+        to: email,
+        subject: `【Mullet】您的${purposeLabel}验证码`,
+        html: [
+          `<div style="font-family:sans-serif;max-width:480px;margin:0 auto">`,
+          `<h2 style="color:#1a1a1a">验证码</h2>`,
+          `<p>您正在进行 <strong>${purposeLabel}</strong> 操作，验证码为：</p>`,
+          `<div style="font-size:32px;font-weight:bold;letter-spacing:8px;color:#0070f3;padding:16px 0">${code}</div>`,
+          `<p style="color:#666;font-size:13px">验证码 10 分钟内有效，请勿泄露给他人。</p>`,
+          `<p style="color:#aaa;font-size:12px">如非本人操作，请忽略此邮件。</p>`,
+          `</div>`,
+        ].join(''),
+      });
+    } catch (emailErr) {
+      // 邮件发送失败不阻断流程，仅记录日志
+      console.error('[verify/send-otp] Resend email failed:', emailErr);
+    }
+  } else if (!c.env.RESEND_API_KEY) {
+    console.warn('[verify/send-otp] RESEND_API_KEY not configured, email not sent');
+  }
+  // 注意：日志中不记录 OTP 明文，防止日志泄露
   console.log(`[verify/send-otp] OTP issued for userId=${userId} (code not logged)`);
 
   return c.json({
     success: true,
     data: {
       otpId,
-      // In production, NEVER return the code in response
-      // For development: return code so devs can test without email
+      // 仅开发环境在响应中返回明文 code，便于调试
       ...(c.env.NODE_ENV === 'development' ? { code } : {}),
       expiresIn: OTP_TTL_MS / 1000,
       message: 'Verification code sent',

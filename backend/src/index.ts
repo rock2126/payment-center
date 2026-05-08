@@ -141,6 +141,10 @@ export interface Env {
     // Set via: wrangler secret put LIFI_API_KEYS
     LIFI_API_KEYS?: string;    // MUSD 铸币权限私钥（MINT_AUTHORITY = 4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w）
     MUSD_AUTHORITY_SECRET_KEY?: string; // JSON byte数组格式，运行: wrangler secret put MUSD_AUTHORITY_SECRET_KEY
+    // Resend email service (set via: wrangler secret put RESEND_API_KEY)
+    RESEND_API_KEY?: string;
+    // OTP 发件人地址（默认 noreply@yourdomain.com）
+    RESEND_FROM_EMAIL?: string;
 }
 
 // Export Durable Objects for wrangler
