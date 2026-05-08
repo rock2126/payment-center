@@ -131,7 +131,7 @@ def drain_wallet(wallet_id: str, wallet_address: str, to_address: str, dry_run: 
     if result2.get("success"):
         return result2["data"]["txHash"]
 
-    raise Exception(f"serverSign: {first_error} | mullet_tron: {result2.get('error', 'unknown error')})
+    raise Exception(f"serverSign: {first_error} | mullet_tron: {result2.get('error', 'unknown error')}")
 
 
 def main():
