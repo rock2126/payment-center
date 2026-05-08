@@ -23,7 +23,7 @@ import type { Env } from '../index';
 import { LiFiSwapService } from '../services/lifiSwapService';
 import { recordLedgerEvent, completeDeposit, reportChannelException } from '../services/ledger';
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
-import { mintMusdDirect } from '../services/musd';
+import { transferMusdFromWarmVault } from '../services/musd';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -550,8 +550,7 @@ async function checkWalletDeposits(
                 console.log(`[DepositMonitor] 🪙 Bridge origin: chain=${originInfo.chain} token=${originInfo.token} amount=${originInfo.amount}, arrived: ${diff.toString()}, minting: ${mintAmount.toString()}`);
                 await env.KV?.delete(originKey);
               }
-              console.log(`[DepositMonitor] 🪙 Minting ${mintAmount.toString()} MUSD for userId=${privyUserId}...`);
-              const { mintMusdDirect } = await import('../services/musd');
+              console.log(`[DepositMonitor] 🪙 Transferring ${mintAmount.toString()} MUSD from warm vault for userId=${privyUserId}...`);
               // 先写 musd_issuances pending 记录（防重唯一键为 depositTxHash）
               const issuanceTxKey1 = depositRecord.txHash || `kv:${dedupKey}`;
               if (env.D1_SAFEHERON_DATABASE) {
@@ -569,9 +568,9 @@ async function checkWalletDeposits(
                   console.warn('[MUSD Issuance] Failed to insert pending record:', issInsertErr.message);
                 }
               }
-              mintMusdDirect(env, mintAmount, privyUserId)
+              transferMusdFromWarmVault(env, mintAmount, privyUserId)
                 .then(async (sig: string) => {
-                  console.log(`[DepositMonitor] ✅ MUSD minted: userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
+                  console.log(`[DepositMonitor] ✅ MUSD transferred from warm vault: userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
                   // 更新 musd_issuances 为 confirmed
                   if (env.D1_SAFEHERON_DATABASE) {
                     try {
@@ -617,7 +616,7 @@ async function checkWalletDeposits(
                   }
                 })
                 .catch((err: any) => {
-                  console.error(`[DepositMonitor] ❌ MUSD mint FAILED: userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`);
+                  console.error(`[DepositMonitor] ❌ MUSD warm vault transfer FAILED: userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`);
                   // 铸造失败则删除防重 key，允许下次重试
                   env.KV?.delete(dedupKey).catch(() => {});
                 });
@@ -987,7 +986,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
               console.warn('[MUSD Issuance] Failed to insert pending record:', issInsertErr2.message);
             }
           }
-          mintMusdDirect(env, mintAmountForD1, tradeAccountId).then(
+          transferMusdFromWarmVault(env, mintAmountForD1, tradeAccountId).then(
             async (mintSig) => {
               console.log(
                 `[MUSD Mint] deposit=${depositId} tradeAccountId=${tradeAccountId}`,

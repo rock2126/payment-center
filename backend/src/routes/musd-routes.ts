@@ -223,9 +223,11 @@ musdRoutes.post('/warm-mint', async (c) => {
   if (!amount) {
     return c.json({ success: false, error: 'amount is required' }, 400);
   }
-  const warmWalletAddress = targetAddress ?? (c.env as any).SAFEHERON_WARM_WALLET_SOLANA_ADDRESS;
+  const warmWalletAddress = targetAddress
+    ?? (c.env as any).MUSD_WARM_VAULT_SOLANA_ADDRESS
+    ?? (c.env as any).SAFEHERON_WARM_WALLET_SOLANA_ADDRESS;
   if (!warmWalletAddress) {
-    return c.json({ success: false, error: 'SAFEHERON_WARM_WALLET_SOLANA_ADDRESS not configured and no targetAddress provided' }, 500);
+    return c.json({ success: false, error: 'MUSD_WARM_VAULT_SOLANA_ADDRESS not configured and no targetAddress provided' }, 500);
   }
   try {
     const sig = await mintMusdToAddress(c.env, BigInt(amount), warmWalletAddress);

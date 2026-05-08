@@ -98,7 +98,7 @@ import {
   getApprovalById,
 } from '../services/withdrawalApproval';
 import { withdrawalApprovals } from '../database/privy-schema';
-import { burnMusdDirect } from '../services/musd';
+import { transferMusdToWarmVault } from '../services/musd';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
@@ -1120,21 +1120,29 @@ tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
           .where(eq(withdrawals.withdrawId, approval.withdrawId))
           .limit(1);
 
-        // ── MUSD 销毁：先 burn 成功，才将状态改为 pending 放行 USDC 转出 ──
+        // ── MUSD 回流：先将用户 ATA 的 MUSD 转回温钱包，再将状态改为 pending 放行 USDC 转出 ──
         if (withdrawalRow?.chainId === 'SOL') {
           try {
-            const sig = await burnMusdDirect(c.env, withdrawalRow.amount, withdrawalRow.tradeAccountId ?? '');
+            const sig = await transferMusdToWarmVault(c.env, withdrawalRow.amount, withdrawalRow.tradeAccountId ?? '');
             console.log(
-              `[MUSD Burn] withdrawId=${approval.withdrawId}`,
+              `[MUSD Reclaim] withdrawId=${approval.withdrawId}`,
               `tradeAccountId=${withdrawalRow.tradeAccountId}`,
               `amount=${withdrawalRow.amount} sig=${sig}`,
             );
+            await db
+              .update(withdrawals)
+              .set({ musdReclaimStatus: 'confirmed' })
+              .where(eq(withdrawals.withdrawId, approval.withdrawId));
           } catch (burnErr: any) {
-            // 销毁失败，拒绝放行 USDC，等待人工介入
+            // 回流失败，拒绝放行 USDC，等待人工介入
             console.error(
-              `[MUSD Burn] FAILED withdrawId=${approval.withdrawId}:`,
+              `[MUSD Reclaim] FAILED withdrawId=${approval.withdrawId}:`,
               burnErr.message,
             );
+            await db
+              .update(withdrawals)
+              .set({ musdReclaimStatus: 'failed' })
+              .where(eq(withdrawals.withdrawId, approval.withdrawId));
             return c.json({ error: `MUSD burn failed, withdrawal blocked: ${burnErr.message}` }, 500);
           }
         }

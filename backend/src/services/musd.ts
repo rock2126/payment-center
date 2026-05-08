@@ -807,3 +807,99 @@ export async function mintMusdAfterDeposit(
   const mintSig = await mintMusd(env, tradeAccountId, rawAmount);
   return { initSig, mintSig };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 温钱包 SPL Transfer（入金转入 / 出金回流）
+// 温钱包持有预铸 MUSD 备付金，每次入金从温钱包 ATA → 用户 ATA（SPL Transfer），
+// 出金时用户 ATA → 温钱包 ATA（Privy 签名，不销毁）。
+// 温钱包密钥：MUSD_WARM_VAULT_KEY（JSON 字节数组），回落到 MUSD_AUTHORITY_SECRET_KEY。
+// 温钱包地址：MUSD_WARM_VAULT_SOLANA_ADDRESS（可选），未设时从密钥派生。
+// ─────────────────────────────────────────────────────────────────────────────
+
+function getWarmVaultKeypair(env: Env): Keypair {
+  const raw = env.MUSD_WARM_VAULT_KEY || env.MUSD_AUTHORITY_SECRET_KEY;
+  // 注意：MUSD_AUTHORITY_SECRET_KEY 对应的地址不是链上实际 mint authority（8UbHfAez...由 Ledger 持有）。
+  // 正常情况下应使用 MUSD_WARM_VAULT_KEY（温钱包，用于 SPL Transfer 备付金发放/回收）。
+  // MUSD_AUTHORITY_SECRET_KEY 仅作回落配置，生产环境必须单独设置 MUSD_WARM_VAULT_KEY。
+  if (!raw) throw new Error('MUSD_WARM_VAULT_KEY (or MUSD_AUTHORITY_SECRET_KEY) is not configured');
+  // 支持两种格式：base58 字符串 或 JSON 字节数组
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('[')) {
+    const bytes = JSON.parse(trimmed) as number[];
+    return Keypair.fromSecretKey(Uint8Array.from(bytes));
+  }
+  // base58 格式（与 SOLANA_FAUCET_PRIVATE_KEY 一致）
+  // bs58 is a CommonJS module; access the decode function directly
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const bs58mod = require('bs58') as { decode: (s: string) => Uint8Array };
+  return Keypair.fromSecretKey(bs58mod.decode(trimmed));
+}
+
+function getWarmVaultAddress(env: Env): PublicKey {
+  if (env.MUSD_WARM_VAULT_SOLANA_ADDRESS) {
+    return new PublicKey(env.MUSD_WARM_VAULT_SOLANA_ADDRESS);
+  }
+  return getWarmVaultKeypair(env).publicKey;
+}
+
+/**
+ * 入金：从温钱包 MUSD ATA 转入等额 MUSD 到用户 Privy 钱包 ATA。
+ * 温钱包持有预铸备付金，通过 SPL Transfer 发放，不铸造新 MUSD。
+ * 温钱包密钥签名并支付 fee。
+ */
+export async function transferMusdFromWarmVault(
+  env: Env,
+  amount: bigint | string,
+  tradeAccountId: string,
+): Promise<string> {
+  const amountBn = parseAmountToBigInt(amount);
+  if (amountBn <= 0n) throw new Error('transfer amount must be > 0');
+
+  const userWallet = await getUserSolanaWallet(env, tradeAccountId);
+  if (!userWallet) {
+    throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
+  }
+
+  const connection     = getConnection(env);
+  const warmVault      = getWarmVaultKeypair(env);
+  const warmVaultAddr  = getWarmVaultAddress(env);
+  const warmVaultAta   = getMusdAta(warmVaultAddr);
+  const userPk         = new PublicKey(userWallet.address);
+  const userAta        = getMusdAta(userPk);
+
+  const tx = new Transaction();
+
+  // 确保用户 ATA 存在（幂等，温钱包付 rent）
+  const ataInfo = await connection.getAccountInfo(userAta);
+  if (!ataInfo) {
+    tx.add(buildCreateAtaIdempotentIx(warmVault.publicKey, userAta, userPk));
+  }
+
+  tx.add(buildSplTransferIx(warmVaultAta, userAta, warmVault.publicKey, amountBn));
+
+  const sig = await sendAndWait(connection, tx, [warmVault]);
+  console.log(
+    `[MUSD Vault] transferFromWarmVault user=${userWallet.address} amount=${amountBn} sig=${sig}`,
+  );
+  return sig;
+}
+
+/**
+ * 出金回流：用户 Privy 钱包的 MUSD ATA → 温钱包 ATA。
+ * Privy 钱包签名（sign-only），SOLANA_FAUCET_PRIVATE_KEY 作为 fee payer。
+ * 不销毁 MUSD，MUSD 回到温钱包备付金。
+ *
+ * @param amount - 微单位整数（如 10000000 = 10 MUSD）
+ */
+export async function transferMusdToWarmVault(
+  env: Env,
+  amount: bigint | string,
+  tradeAccountId: string,
+): Promise<string> {
+  const warmVaultAddress = getWarmVaultAddress(env).toBase58();
+  const sig = await transferMusd(env, amount, tradeAccountId, warmVaultAddress);
+  console.log(
+    `[MUSD Vault] transferToWarmVault tradeAccountId=${tradeAccountId} amount=${amount} sig=${sig}`,
+  );
+  return sig;
+}

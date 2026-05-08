@@ -139,8 +139,17 @@ export interface Env {
 	TRADE_SERVICE_API_KEY?: string;
 	INTERNAL_API_KEY?: string;    // LiFi integrator API keys (comma-separated JSON array of {name,apiKey} objects)
     // Set via: wrangler secret put LIFI_API_KEYS
-    LIFI_API_KEYS?: string;    // MUSD 铸币权限私钥（MINT_AUTHORITY = 4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w）
-    MUSD_AUTHORITY_SECRET_KEY?: string; // JSON byte数组格式，运行: wrangler secret put MUSD_AUTHORITY_SECRET_KEY
+    LIFI_API_KEYS?: string;
+    // ⚠️  MUSD_AUTHORITY_SECRET_KEY — 此 key 对应的地址【不是】链上实际的 mint authority。
+    //     链上 mint authority = 8UbHfAezAciyHJpJDDHK5WV6ipngyf228HBxPzvhv54y（由团队 Ledger/多签持有）。
+    //     当前架构不需要此 key：入金/出金均通过温钱包 SPL Transfer 完成，不铸造也不销毁 MUSD。
+    //     仅在需要链上新铸 MUSD 时（一次性、紧急补仓）才需要实际 mint authority 私钥，
+    //     那种情况应由 Ledger 离线签名，不通过 Worker。
+    MUSD_AUTHORITY_SECRET_KEY?: string; // 预留字段，当前流程不使用
+    // MUSD 温钱包（持有预铸备付金，用于入金 SPL Transfer / 出金回流）
+    // 地址: 9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y
+    MUSD_WARM_VAULT_KEY?: string;              // base58 或 JSON byte数组，温钱包 Keypair；未设时回落到 MUSD_AUTHORITY_SECRET_KEY
+    MUSD_WARM_VAULT_SOLANA_ADDRESS?: string;   // 温钱包 Solana 地址（可选，未设时从 MUSD_WARM_VAULT_KEY 派生）
     // Resend email service (set via: wrangler secret put RESEND_API_KEY)
     RESEND_API_KEY?: string;
     // OTP 发件人地址（默认 noreply@yourdomain.com）
