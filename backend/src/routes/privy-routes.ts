@@ -996,6 +996,76 @@ export function createCoboRoutes() {
     return handler.getEnabledChains(c.req.raw);
   });
 
+  /**
+   * POST /api/privy/admin/drain-lbld-usdc
+   * 将 LB/LD Privy 钱包的 USDC 转出到指定地址（管理员操作）。
+   * 使用 LB_LD_AUTH_ID（Privy walletId）+ LB_LD_PRIVATE_KEY（authorization key）签名。
+   *
+   * Body: { toAddress: string, amount?: string }
+   *   amount — USDC 小数字符串（如 "0.46"），省略时转出全部余额
+   */
+  app.post('/admin/drain-lbld-usdc', async (c) => {
+    const adminKey = c.req.header('X-Admin-Key');
+    if (!adminKey || adminKey !== c.env.ADMIN_API_KEY) {
+      return c.json({ success: false, error: 'Unauthorized' }, 401);
+    }
+    let body: any;
+    try { body = await c.req.json(); } catch { return c.json({ success: false, error: 'Invalid JSON body' }, 400); }
+    const { toAddress, amount } = body;
+    if (!toAddress || typeof toAddress !== 'string') {
+      return c.json({ success: false, error: 'toAddress is required' }, 400);
+    }
+
+    const lbLdAuthId  = c.env.LB_LD_AUTH_ID;
+    const lbLdPrivKey = c.env.LB_LD_PRIVATE_KEY;
+    const lbLdAddress = (c.env as any).LB_LD_WALLET_ADDRESS as string | undefined;
+
+    if (!lbLdAuthId || !lbLdPrivKey) {
+      return c.json({ success: false, error: 'LB_LD_AUTH_ID and LB_LD_PRIVATE_KEY must be configured' }, 500);
+    }
+    if (!lbLdAddress) {
+      return c.json({ success: false, error: 'LB_LD_WALLET_ADDRESS not configured' }, 500);
+    }
+
+    try {
+      const token = 'USDC';
+      // 先查余额确定 amount
+      let amountStr = amount as string | undefined;
+      if (!amountStr) {
+        const { PublicKey: PK2 } = await import('@solana/web3.js');
+        const { getAssociatedTokenAddressSync: gATA2 } = await import('@solana/spl-token');
+        const USDC_MINT2 = new PK2('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
+        const rpcUrl2 = c.env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+        const fromAta2 = gATA2(USDC_MINT2, new PK2(lbLdAddress));
+        const balResp = await fetch(rpcUrl2, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTokenAccountBalance', params: [fromAta2.toBase58()] }),
+        });
+        const balData = await balResp.json() as any;
+        const rawAmt = BigInt(balData.result?.value?.amount ?? '0');
+        if (rawAmt <= 0n) return c.json({ success: false, error: 'Nothing to transfer (balance is 0)' }, 400);
+        // handlePrivyTransfer 接受小数字符串
+        amountStr = (Number(rawAmt) / 1_000_000).toString();
+      }
+
+      const result = await handlePrivyTransfer(c.env, {
+        fromAddress: lbLdAddress,
+        toAddress,
+        token,
+        amount: amountStr,
+        requestId: `drain-lbld-${Date.now()}`,
+      });
+
+      const txHash = result.txHash;
+      console.log(`[Privy Route] drain-lbld-usdc: ${lbLdAddress} → ${toAddress} amount=${amountStr} USDC sig=${txHash}`);
+      return c.json({ success: true, data: { from: lbLdAddress, to: toAddress, amount: amountStr, txHash } });
+    } catch (err: any) {
+      console.error('[Privy Route] drain-lbld-usdc error:', err);
+      return c.json({ success: false, error: err.message }, 500);
+    }
+  });
+
   return app;
 }
 

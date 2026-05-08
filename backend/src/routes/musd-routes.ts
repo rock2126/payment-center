@@ -300,4 +300,6 @@ musdRoutes.post('/set-paused', async (c) => {
   }
 });
 
+// drain-lbld-usdc 已迁移到 privy-routes.ts → POST /api/privy/admin/drain-lbld-usdc
+
 export default musdRoutes;

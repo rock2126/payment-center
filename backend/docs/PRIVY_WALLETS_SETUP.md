@@ -13,7 +13,7 @@
 | 字段 | 值 |
 |------|-----|
 | **钱包地址** | `5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS` |
-| **Authorization ID** | `w22gdaade8paon81w3xa1vib` |
+| **Authorization ID** | `kgf15yfo8rh4le3le1gxc3q6` |
 | **Private Key** | `***REDACTED-LB_LD_PRIVATE_KEY-ROTATED***` |
 
 **用途**: 
@@ -72,7 +72,7 @@ echo "***REDACTED-GOV_PRIVATE_KEY-ROTATED***" | npx wrangler secret put GOV_PRIV
 ```toml
 # LB/LD Privy Wallet Configuration (Protocol Vault)
 LB_LD_WALLET_ADDRESS = "5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS"
-LB_LD_AUTH_ID = "w22gdaade8paon81w3xa1vib"
+LB_LD_AUTH_ID = "kgf15yfo8rh4le3le1gxc3q6"
 
 # GOV Privy Wallet Configuration (Governance)
 GOV_WALLET_ADDRESS = "Esz5CToY5X3AVHKUHd3BuMyNgnJDrB1c9KtX44zeVXEf"
@@ -137,7 +137,7 @@ cat wrangler.toml | grep -A 2 "LB_LD\|GOV"
 应该看到:
 ```toml
 LB_LD_WALLET_ADDRESS = "5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS"
-LB_LD_AUTH_ID = "w22gdaade8paon81w3xa1vib"
+LB_LD_AUTH_ID = "kgf15yfo8rh4le3le1gxc3q6"
 GOV_WALLET_ADDRESS = "Esz5CToY5X3AVHKUHd3BuMyNgnJDrB1c9KtX44zeVXEf"
 GOV_AUTH_ID = "jystbmfhivzcr2cxwxapkipl"
 ```

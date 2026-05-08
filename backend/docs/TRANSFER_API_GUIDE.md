@@ -111,7 +111,7 @@
 ```toml
 # LB/LD Privy Wallet Configuration (Protocol Vault)
 LB_LD_WALLET_ADDRESS = "5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS"
-LB_LD_AUTH_ID = "w22gdaade8paon81w3xa1vib"
+LB_LD_AUTH_ID = "kgf15yfo8rh4le3le1gxc3q6"
 ```
 
 通过 Secrets 设置私钥:
@@ -144,7 +144,7 @@ PRIVY_APP_ID = "your-privy-app-id"
 
 # LB/LD Privy Wallet (Protocol Vault)
 LB_LD_WALLET_ADDRESS = "5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS"
-LB_LD_AUTH_ID = "w22gdaade8paon81w3xa1vib"
+LB_LD_AUTH_ID = "kgf15yfo8rh4le3le1gxc3q6"
 
 # Session Signer (for user wallets)
 SESSION_SIGNER_ID = "your-session-signer-id"
@@ -162,7 +162,7 @@ SOLANA_RPC_URL = "https://rpc.ankr.com/solana/your-key"
 | 字段 | 值 |
 |------|-----|
 | **钱包地址** | `5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS` |
-| **Authorization ID** | `w22gdaade8paon81w3xa1vib` |
+| **Authorization ID** | `kgf15yfo8rh4le3le1gxc3q6` |
 | **Private Key** | `***REDACTED-LB_LD_PRIVATE_KEY-ROTATED***` |
 
 **用途**: 协议金库、LD池管理、退款转账源地址
