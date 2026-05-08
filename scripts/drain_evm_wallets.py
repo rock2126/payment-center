@@ -110,6 +110,7 @@ def privy_send_eth_tx(wallet_id: str, chain_id: int,
     """
     body = {
         "method": "eth_sendTransaction",
+        "caip2":  f"eip155:{chain_id}",
         "params": {
             "transaction": {
                 "to":        to,
