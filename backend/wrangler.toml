@@ -88,6 +88,14 @@ WALLET_MONITOR_DEDUP = "false"
 # LB/LD 协议金库地址（Solana）
 LB_LD_WALLET_ADDRESS = "5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS"
 
+# 入金通道开关（"true" = 开，"false" = 关）
+# direct  : Solana USDC 直接到账 → MUSD 发放
+# swap    : Solana 非 USDC → Jupiter Swap → USDC → MUSD
+# debridge: EVM/TRON 跨链 → DeBridge → Solana USDC → MUSD
+DEPOSIT_DIRECT_ENABLED = "true"
+DEPOSIT_SWAP_ENABLED = "true"
+DEPOSIT_DEBRIDGE_ENABLED = "true"
+
 # TRON Transaction Sponsorship Configuration
 # Secrets configured via: wrangler secret put TRON_SPONSOR_PRIVATE_KEY
 # Secrets configured via: wrangler secret put TRON_FAUCET_PRIVATE_KEY

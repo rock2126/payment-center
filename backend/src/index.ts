@@ -94,6 +94,10 @@ export interface Env {
 	LB_LD_WALLET_ADDRESS?: string; // LB/LD pool wallet address
 	LB_LD_AUTH_ID?: string; // LB/LD authorization ID
 	LB_LD_PRIVATE_KEY?: string; // Set via: wrangler secret put LB_LD_PRIVATE_KEY
+	// 入金通道开关（"true" = 开，"false" 或未设 = 关；默认全部开）
+	DEPOSIT_DIRECT_ENABLED?: string;
+	DEPOSIT_SWAP_ENABLED?: string;
+	DEPOSIT_DEBRIDGE_ENABLED?: string;
 	// GOV Privy Wallet Configuration (Governance)
 	GOV_WALLET_ADDRESS?: string; // GOV wallet address
 	GOV_AUTH_ID?: string; // GOV authorization ID

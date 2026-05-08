@@ -1841,6 +1841,10 @@ export async function processPendingBridges(env: Env): Promise<{
   failed: number;
   skipped: number;
 }> {
+  if (env.DEPOSIT_DEBRIDGE_ENABLED === 'false') {
+    console.log('[AutoBridge] ⏸️ DEPOSIT_DEBRIDGE_ENABLED=false, skipping');
+    return { processed: 0, success: 0, failed: 0, skipped: 0 };
+  }
   console.log('[AutoBridge] Scanning Privy Server Wallets for auto-bridge...');
   
   let processed = 0;

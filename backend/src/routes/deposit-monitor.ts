@@ -518,7 +518,7 @@ async function checkWalletDeposits(
         }
 
         // 🔥 Solana USDC 到账 → 铸造等额 MUSD（包含跨链桥到账场景）
-        if (chain === 'solana' && symbol === 'USDC') {
+        if (chain === 'solana' && symbol === 'USDC' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
           try {
             // 防重: 以 txHash 为 key，7 天内不重复铸造
             const dedupKey = depositRecord.txHash
@@ -639,7 +639,7 @@ async function checkWalletDeposits(
         }
 
         // 🔥 Solana 非 USDC 自动 swap 成 USDC（调用 swap-withdrawal 路由）
-        if (chain === 'solana' && symbol !== 'USDC' && LiFiSwapService.needsSwap(symbol)) {
+        if (chain === 'solana' && symbol !== 'USDC' && LiFiSwapService.needsSwap(symbol) && env.DEPOSIT_SWAP_ENABLED !== 'false') {
           try {
             console.log(`[DepositMonitor] 🔄 Solana ${symbol} deposit detected, triggering auto-swap to USDC...`);
             
