@@ -43,7 +43,7 @@ export function createCoboRoutes() {
     if (!requiredKey) {
       return c.json({ success: false, error: 'Service unavailable (ADMIN_API_KEY not configured)' }, 503);
     }
-    const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+    const provided = c.req.header('X-API-Key') || c.req.header('X-Admin-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
     if (provided !== requiredKey) {
       return c.json({ success: false, error: 'Unauthorized' }, 401);
     }
