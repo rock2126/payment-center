@@ -997,6 +997,60 @@ export function createCoboRoutes() {
   });
 
   /**
+   * POST /api/v1/admin/drain-wallet-by-id
+   * 将指定用户 Privy 钱包的 USDC 转出到目标地址（管理员批量清仓用）。
+   * Body: { walletId: string, walletAddress: string, toAddress: string, amount?: string }
+   *   amount 省略时转出全部 USDC 余额
+   */
+  app.post('/admin/drain-wallet-by-id', async (c) => {
+    let body: any;
+    try { body = await c.req.json(); } catch { return c.json({ success: false, error: 'Invalid JSON body' }, 400); }
+    const { walletId, walletAddress, toAddress, amount, authPrivateKey } = body;
+    if (!walletId || !walletAddress || !toAddress) {
+      return c.json({ success: false, error: 'walletId, walletAddress, toAddress are required' }, 400);
+    }
+    const rpcUrl = c.env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+    try {
+      const { PublicKey: PK3 } = await import('@solana/web3.js');
+      const { getAssociatedTokenAddressSync: gATA3 } = await import('@solana/spl-token');
+      const USDC_MINT3 = new PK3('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
+      const fromPk3 = new PK3(walletAddress);
+      const fromAta3 = gATA3(USDC_MINT3, fromPk3);
+
+      let amountStr = amount as string | undefined;
+      if (!amountStr) {
+        const balResp = await fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTokenAccountBalance', params: [fromAta3.toBase58()] }),
+        });
+        const balData = await balResp.json() as any;
+        if (balData.error || !balData.result?.value?.amount) {
+          return c.json({ success: false, error: 'No USDC token account or balance is 0' }, 400);
+        }
+        const rawAmt = BigInt(balData.result.value.amount);
+        if (rawAmt <= 0n) return c.json({ success: false, error: 'Balance is 0' }, 400);
+        amountStr = (Number(rawAmt) / 1_000_000).toString();
+      }
+
+      const result = await handleUserPrivyTransfer(c.env, walletId, {
+        fromAddress: walletAddress,
+        toAddress,
+        token: 'USDC',
+        amount: amountStr,
+        requestId: `drain-${walletId}-${Date.now()}`,
+        authPrivateKey: authPrivateKey as string | undefined,
+      });
+
+      console.log(`[admin/drain-wallet-by-id] ${walletAddress} → ${toAddress} amount=${amountStr} USDC tx=${result.txHash}`);
+      return c.json({ success: true, data: { walletId, walletAddress, toAddress, amount: amountStr, txHash: result.txHash } });
+    } catch (err: any) {
+      console.error('[admin/drain-wallet-by-id] error:', err);
+      return c.json({ success: false, error: err.message }, 500);
+    }
+  });
+
+  /**
    * POST /api/privy/admin/drain-lbld-usdc
    * 将 LB/LD Privy 钱包的 USDC 转出到指定地址（管理员操作）。
    * 使用 LB_LD_AUTH_ID（Privy walletId）+ LB_LD_PRIVATE_KEY（authorization key）签名。
@@ -1319,9 +1373,10 @@ async function handleUserPrivyTransfer(
     memo?: string;
     burnAmountMicro?: string; // 若提供，则在同一笔 tx 中原子化 burn MUSD
     musdTransferAmountMicro?: string; // 若提供，则在同一笔 tx 中同时转 MUSD（划转场景）
+    authPrivateKey?: string; // 临时：直接传入 authorization 私钥（wallet-auth: 格式或纯 base64）
   }
 ): Promise<{ txHash: string; explorerUrl: string }> {
-  const { fromAddress, toAddress, amount, token, requestId, memo, burnAmountMicro, musdTransferAmountMicro } = params;
+  const { fromAddress, toAddress, amount, token, requestId, memo, burnAmountMicro, musdTransferAmountMicro, authPrivateKey } = params;
 
   console.log('[User Transfer] Starting transfer:', {
     walletId,
@@ -1527,13 +1582,18 @@ async function handleUserPrivyTransfer(
     appSecret: env.PRIVY_APP_SECRET || '',
   });
 
-  // Get authorization context for user wallet (SESSION_SIGNER)
-  const authContext = {
-    authorization_private_keys: [
-      env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
+  // Get authorization context for user wallet
+  // server-sign policy wallets: no authorization_private_keys needed (authorized by app secret)
+  // session-signer policy wallets: use SESSION_SIGNER_PRIVATE_KEY
+  // Resolve which private key to use for authorization
+  const resolvedAuthKey = authPrivateKey
+    ? (authPrivateKey.startsWith('wallet-auth:') ? authPrivateKey.substring('wallet-auth:'.length) : authPrivateKey)
+    : (env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
         ? env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
-        : env.SESSION_SIGNER_PRIVATE_KEY || '',
-    ],
+        : env.SESSION_SIGNER_PRIVATE_KEY || '');
+
+  const authContext = {
+    authorization_private_keys: [resolvedAuthKey],
   };
 
   // Sign via Privy (user wallet signs as the USDC transfer authority)
