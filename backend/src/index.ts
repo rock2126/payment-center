@@ -3,8 +3,6 @@ import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
 import { prettyJSON } from 'hono/pretty-json';
 import { timing } from 'hono/timing';
-// DISABLED: DEX routes cause startup timeout
-// import { createDexRoutes } from './dex/routes';
 import { D1Agent } from './mcp/routes';
 import { createDBRoutes } from './database/routes';
 // Lazy load heavy services to reduce Worker startup time
@@ -232,8 +230,6 @@ app.get('/api/my-ip', requireAdminAuth, async (c) => {
 
 
 // Mount sub-routes
-// DISABLED: DEX routes cause startup timeout due to GraphQL client initialization
-// app.route('/dex', createDexRoutes());
 app.route('/mcp', createDBRoutes());
 app.route('/api/neon', createNeonCommissionRoutes());
 app.route('/api/tron-wallet', tronWalletRoutes); // TRON wallet creation (Privy Tier 2)
