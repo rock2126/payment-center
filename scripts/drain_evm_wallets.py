@@ -79,8 +79,14 @@ def _load_p256_key(b64_pkcs8: str):
 def _canonical_json(obj) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
-# key1 对 /rpc 端点有权限，key0 对 /rpc 返回 401
-_RPC_KEY_IDX = 1
+# owner_id → authorization key 的映射
+# key[0] (index 0) 对应 fdfl30hvw9b8uybjukk3nawh（开发环境 session signer）
+# key[1] (index 1) 对应 gs9ozd6yembocb9av1h4d3kt（默认 session signer）
+OWNER_KEY_MAP: dict[str, int] = {
+    "fdfl30hvw9b8uybjukk3nawh": 0,
+    "gs9ozd6yembocb9av1h4d3kt": 1,
+}
+_DEFAULT_KEY_IDX = 1   # fallback
 
 def _privy_auth_sig_for_url(pkcs8_b64: str, wallet_id: str, endpoint: str, body: dict) -> str:
     url = f"{PRIVY_BASE_URL}/v1/wallets/{wallet_id}/{endpoint}"
@@ -103,9 +109,11 @@ def _privy_basic_headers() -> dict:
 
 def privy_send_eth_tx(wallet_id: str, chain_id: int,
                       to: str, value_wei: int, nonce: int,
-                      gas_limit: int, gas_price: int) -> str:
+                      gas_limit: int, gas_price: int,
+                      owner_id: str = "") -> str:
     """
     通过 Privy /rpc + eth_sendTransaction 广播 EVM 交易。
+    owner_id 用于选择正确的 authorization key。
     返回 tx hash。
     """
     body = {
@@ -122,8 +130,9 @@ def privy_send_eth_tx(wallet_id: str, chain_id: int,
             }
         },
     }
-    key_b64   = AUTHORIZATION_KEYS[_RPC_KEY_IDX]
-    auth_sig  = _privy_auth_sig_for_url(key_b64, wallet_id, "rpc", body)
+    key_idx  = OWNER_KEY_MAP.get(owner_id, _DEFAULT_KEY_IDX)
+    key_b64  = AUTHORIZATION_KEYS[key_idx]
+    auth_sig = _privy_auth_sig_for_url(key_b64, wallet_id, "rpc", body)
     resp = _session.post(
         f"{PRIVY_BASE_URL}/v1/wallets/{wallet_id}/rpc",
         headers={**_privy_basic_headers(), "privy-authorization-signature": auth_sig},
@@ -216,12 +225,16 @@ def scan_balances(wallets: list[dict], cfg: dict) -> list[tuple[dict, int]]:
 def drain_one(w: dict, bal_wei: int, to_addr: str, cfg: dict, dry_run: bool) -> dict:
     wallet_id = w["id"]
     from_addr = w["address"]
+    owner_id  = w.get("owner_id", "")
     rpc       = cfg["rpc"]
     chain_id  = cfg["chain_id"]
     symbol    = cfg["symbol"]
 
+    # BSC 最低 3 gwei，ETH 最低 2 gwei，防止 Privy 内部升调导致资金不足
+    min_gas_price = 3_000_000_000 if chain_id == 56 else 2_000_000_000
+
     try:
-        gas_price = get_gas_price(rpc, cfg["gas_headroom"])
+        gas_price = max(get_gas_price(rpc, cfg["gas_headroom"]), min_gas_price)
         fee       = GAS_LIMIT * gas_price
         send_wei  = bal_wei - fee
 
@@ -230,16 +243,17 @@ def drain_one(w: dict, bal_wei: int, to_addr: str, cfg: dict, dry_run: bool) -> 
             return {"address": from_addr, "status": "skipped", "reason": "balance < fee"}
 
         if dry_run:
-            log(f"  [DRY] {from_addr}  发送 {send_wei/1e18:.6f} {symbol}  gasPrice={gas_price/1e9:.2f} gwei")
+            log(f"  [DRY] {from_addr}  发送 {send_wei/1e18:.6f} {symbol}  gasPrice={gas_price/1e9:.2f} gwei  owner={owner_id}")
             return {"address": from_addr, "status": "dry_run", "send_wei": send_wei}
 
         nonce = get_nonce(rpc, from_addr)
 
-        # 由 Privy 签名并广播
+        # 由 Privy 签名并广播（根据 owner_id 选择正确的 key）
         tx_hash = privy_send_eth_tx(
             wallet_id=wallet_id, chain_id=chain_id,
             to=to_addr, value_wei=send_wei,
             nonce=nonce, gas_limit=GAS_LIMIT, gas_price=gas_price,
+            owner_id=owner_id,
         )
 
         log(f"  ✅ {from_addr}  {send_wei/1e18:.6f} {symbol}  tx: {tx_hash}")
