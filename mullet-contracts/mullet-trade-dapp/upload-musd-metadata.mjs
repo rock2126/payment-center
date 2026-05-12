@@ -105,7 +105,7 @@ async function main() {
   const output = {
     logo: { cid: logoCid, url: logoUrl },
     metadata: { cid: metaCid, url: metaUrl },
-    mintAddress: "MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR",
+    mintAddress: "MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd",
   };
 
   // 保存结果
@@ -118,7 +118,7 @@ async function main() {
   console.log("\n📋 下一步：注册 Token Metadata 到链上");
   console.log(`   spl-token create-metadata \\`);
   console.log(
-    `     MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR \\`
+    `     MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd \\`
   );
   console.log(`     --name "Mullet USD" \\`);
   console.log(`     --symbol "MUSD" \\`);
