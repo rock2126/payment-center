@@ -135,12 +135,12 @@ verify-routes /check-token → 无效 → 401
 **测试结果** ✅ HTTP 200：
 ```json
 {
-  "message": "Mullet Finance Backend API - Powered by Hono",
-  "status": "ok",
-  "timestamp": "2026-03-02T06:29:07.188Z",
-  "version": "2.0.0",
-  "framework": "hono",
-  "architecture": "cloudflare-workers"
+  "message": "Mullet Finance Backend API - Powered by Hono", // 系统欢迎消息
+  "status": "ok",                                            // 服务状态，ok 表示正常
+  "timestamp": "2026-03-02T06:29:07.188Z",                  // 服务器当前时间（ISO 8601 格式）
+  "version": "2.0.0",                                        // API 版本号
+  "framework": "hono",                                       // 后端框架名称
+  "architecture": "cloudflare-workers"                       // 运行架构（Cloudflare Workers 边缘计算）
 }
 ```
 
@@ -217,44 +217,44 @@ verify-routes /check-token → 无效 → 401
 **响应示例** ✅ HTTP 200：
 ```json
 {
-  "success": true,
-  "code": 200,
-  "msg": "ok",
+  "success": true,          // 请求是否成功
+  "code": 200,              // 业务状态码
+  "msg": "ok",             // 状态消息
   "data": {
     "data": [
       {
-        "id": 1,
-        "eventId": "evt_01J9XXXXXXXXXXXXXX",
-        "userId": "544459612",
-        "eventType": "deposit_completed",
-        "depositId": "DEP-1773167951073-4Hf3viT1",
-        "withdrawalId": null,
-        "bridgeOrderId": null,
-        "swapOrderId": null,
-        "chain": "solana",
-        "token": "USDC",
-        "amount": "100000000",
-        "amountDisplay": "100.000000",
-        "balanceBefore": "0",
-        "balanceAfter": "100000000",
-        "txHash": "5xNy...abc",
-        "metadata": null,
-        "createdAt": "2026-03-07T08:00:00.000Z",
-        "depositFromAddress": "0x862D...B22A",
-        "depositToAddress": "4Hf3vi...DkAc",
-        "depositTransactionId": "84456412614549845",
-        "depositStatus": "completed",
-        "withdrawalFromAddress": null,
-        "withdrawalToAddress": null,
-        "withdrawalTransactionId": null,
-        "withdrawalStatus": null
+        "id": 1,                                          // 自增主键
+        "eventId": "evt_01J9XXXXXXXXXXXXXX",              // 唯一事件 ID（UUID）
+        "userId": "544459612",                            // 用户 ID
+        "eventType": "deposit_completed",                 // 事件类型（见枚举表）
+        "depositId": "DEP-1773167951073-4Hf3viT1",       // 关联入金订单 ID
+        "withdrawalId": null,                             // 关联出金订单 ID（无则 null）
+        "bridgeOrderId": null,                            // 关联跨链订单 ID（无则 null）
+        "swapOrderId": null,                              // 关联 Swap 订单 ID（无则 null）
+        "chain": "solana",                               // 链名称（小写全称）
+        "token": "USDC",                                 // 代币符号
+        "amount": "100000000",                           // 事件涉及金额（最小单位，6 位精度）
+        "amountDisplay": "100.000000",                   // 人类可读金额（已除以 10^6）
+        "balanceBefore": "0",                            // 操作前余额快照（最小单位）
+        "balanceAfter": "100000000",                     // 操作后余额快照（最小单位）
+        "txHash": "5xNy...abc",                          // 链上交易哈希
+        "metadata": null,                                // 附加信息（JSON 字符串，如错误原因）
+        "createdAt": "2026-03-07T08:00:00.000Z",         // 事件创建时间（ISO 8601）
+        "depositFromAddress": "0x862D...B22A",           // 入金来源地址（转入方）
+        "depositToAddress": "4Hf3vi...DkAc",             // 入金收款地址（用户专属充值地址）
+        "depositTransactionId": "84456412614549845",     // 入金外部单号（Cobo 数字 ID）
+        "depositStatus": "completed",                    // 入金状态：pending/confirming/completed/failed
+        "withdrawalFromAddress": null,                   // 出金发出地址（非出金事件为 null）
+        "withdrawalToAddress": null,                     // 出金目标地址（非出金事件为 null）
+        "withdrawalTransactionId": null,                 // 出金外部单号（非出金事件为 null）
+        "withdrawalStatus": null                         // 出金状态（非出金事件为 null）
       }
     ],
     "pagination": {
-      "total": 1,
-      "limit": 50,
-      "offset": 0,
-      "hasMore": false
+      "total": 1,       // 总记录数
+      "limit": 50,      // 每页条数
+      "offset": 0,      // 分页偏移量
+      "hasMore": false  // 是否还有更多数据
     }
   }
 }
@@ -273,10 +273,10 @@ verify-routes /check-token → 无效 → 401
 {
   "success": true,
   "data": {
-    "userId": "test",
-    "tradeAccountId": null,
-    "balances": [],
-    "summary": {}
+    "userId": "test",         // 用户 ID
+    "tradeAccountId": null,   // 交易账户 ID（可选，null 表示未指定）
+    "balances": [],           // 各 token 余额列表（空数组表示无余额记录）
+    "summary": {}             // 出入金汇总统计（空对象表示无数据）
   }
 }
 ```
@@ -296,19 +296,19 @@ verify-routes /check-token → 无效 → 401
 {
   "success": true,
   "data": {
-    "id": "dep_xxx",
-    "type": "deposit",
-    "status": "completed",
-    "uiStatus": "completed",
-    "uiStatusLabel": "到账成功",
-    "timeline": [
-      { "step": "initiated",  "label": "发起存款",   "completed": true,  "active": false },
-      { "step": "confirming", "label": "网络确认中", "completed": true,  "active": false },
-      { "step": "completed",  "label": "存款到账",   "completed": false, "active": true }
+    "id": "dep_xxx",             // 入金订单 ID
+    "type": "deposit",           // 记录类型：deposit（入金）
+    "status": "completed",       // 内部状态：pending/confirming/completed/failed
+    "uiStatus": "completed",     // 前端展示状态
+    "uiStatusLabel": "到账成功",   // 前端展示状态中文标签
+    "timeline": [                // 进度时间轴（按步骤顺序）
+      { "step": "initiated",  "label": "发起存款",   "completed": true,  "active": false }, // 已完成步骤
+      { "step": "confirming", "label": "网络确认中", "completed": true,  "active": false }, // 已完成步骤
+      { "step": "completed",  "label": "存款到账",   "completed": false, "active": true }  // 当前激活步骤
     ],
-    "networkFee": null,
-    "amount": "10000000",
-    "tokenId": "SOL_USDC"
+    "networkFee": null,          // 链上 Gas 费（无 Gas 为 null）
+    "amount": "10000000",        // 入金金额（最小单位，USDC 6 位精度 = $10）
+    "tokenId": "SOL_USDC"        // 币种 ID
   }
 }
 ```
@@ -328,20 +328,25 @@ verify-routes /check-token → 无效 → 401
 {
   "success": true,
   "data": {
-    "id": "wd_xxx",
-    "uiStatus": "bridging",
-    "uiStatusLabel": "跨链桥接中",
-    "timeline": [
-      { "step": "initiated",  "label": "发起出金",   "completed": true,  "active": false },
-      { "step": "swapping",   "label": "Swap 中",    "completed": true,  "active": false },
-      { "step": "bridging",   "label": "跨链桥接中", "completed": false, "active": true },
-      { "step": "confirming", "label": "目标链确认", "completed": false, "active": false },
-      { "step": "completed",  "label": "出金成功",   "completed": false, "active": false }
+    "id": "wd_xxx",              // 出金订单 ID
+    "uiStatus": "bridging",      // 当前 UI 状态：bridging（跨链桥接中）
+    "uiStatusLabel": "跨链桥接中", // 当前状态中文描述
+    "timeline": [                // 出金进度时间轴
+      { "step": "initiated",  "label": "发起出金",   "completed": true,  "active": false }, // 已完成
+      { "step": "swapping",   "label": "Swap 中",    "completed": true,  "active": false }, // 已完成
+      { "step": "bridging",   "label": "跨链桥接中", "completed": false, "active": true },  // 当前步骤
+      { "step": "confirming", "label": "目标链确认", "completed": false, "active": false }, // 待完成
+      { "step": "completed",  "label": "出金成功",   "completed": false, "active": false }  // 待完成
     ],
-    "networkFee": "0.5",
-    "networkFeeToken": "USDC",
-    "bridgeOrder": { "orderId": "bridge_xxx", "status": "pending", "sourceChain": "SOL", "destinationChain": "ETH" },
-    "swapOrder": null
+    "networkFee": "0.5",         // 链上 Gas 费用金额
+    "networkFeeToken": "USDC",   // Gas 费用币种
+    "bridgeOrder": {             // 关联的跨链桥订单摘要（无 Bridge 则 null）
+      "orderId": "bridge_xxx",       // 跨链订单 ID
+      "status": "pending",           // 跨链状态
+      "sourceChain": "SOL",          // 源链
+      "destinationChain": "ETH"       // 目标链
+    },
+    "swapOrder": null            // 关联的 Swap 订单摘要（无 Swap 则 null）
   }
 }
 ```
@@ -380,17 +385,17 @@ verify-routes /check-token → 无效 → 401
 {
   "success": true,
   "data": {
-    "inputAmount": "100",
-    "chainId": "solana",
-    "networkFee": "0.000005",
-    "feeToken": "SOL",
-    "networkFeeUsdc": "0.001",
-    "serviceFeeRate": "0.01%",
-    "serviceFee": "0.010000",
-    "estimatedReceiveAmount": "99.99",
-    "estimatedTime": "< 10s",
-    "requiresApproval": false,
-    "approvalThreshold": "10000"
+    "inputAmount": "100",              // 用户输入的出金金额（USDC）
+    "chainId": "solana",               // 目标链名称
+    "networkFee": "0.000005",          // 链上 Gas 费（原生代币，此处为 SOL）
+    "feeToken": "SOL",                 // Gas 费代币符号
+    "networkFeeUsdc": "0.001",         // Gas 费折合 USDC（仅供展示，实际从原生代币钱包扣）
+    "serviceFeeRate": "0.01%",         // 平台服务费率
+    "serviceFee": "0.010000",          // 本次服务费金额（USDC，从出金金额中扣除）
+    "estimatedReceiveAmount": "99.99", // 预计到账 USDC 数量（= 出金额 - 服务费）
+    "estimatedTime": "< 10s",          // 预计到账时间描述
+    "requiresApproval": false,         // 是否需要人工审批（>= 10000 USDC 时为 true）
+    "approvalThreshold": "10000"       // 触发人工审批的门槛金额（USDC）
   }
 }
 ```
@@ -408,8 +413,8 @@ verify-routes /check-token → 无效 → 401
 **请求体**：
 ```json
 {
-  "userId": "114316641",
-  "purpose": "withdrawal"
+  "userId": "114316641",  // 用户 ID
+  "purpose": "withdrawal" // 验证用途，默认 withdrawal（出金）
 }
 ```
 
@@ -424,9 +429,9 @@ verify-routes /check-token → 无效 → 401
 {
   "success": true,
   "data": {
-    "otpId": "otp_1772521170385_ad6ed2f842eb",
-    "expiresIn": 600,
-    "message": "Verification code sent"
+    "otpId": "otp_1772521170385_ad6ed2f842eb", // OTP 会话 ID，需传入 confirm-otp
+    "expiresIn": 600,                           // 验证码有效期（秒，10 分钟）
+    "message": "Verification code sent"         // 提示消息
   }
 }
 ```
@@ -442,8 +447,8 @@ verify-routes /check-token → 无效 → 401
 **请求体**：
 ```json
 {
-  "otpId": "otp_1772521170385_ad6ed2f842eb",
-  "code": "123456"
+  "otpId": "otp_1772521170385_ad6ed2f842eb", // 由 /send-otp 返回的 OTP 会话 ID
+  "code": "123456"                            // 用户输入的 6 位验证码
 }
 ```
 
@@ -457,9 +462,9 @@ verify-routes /check-token → 无效 → 401
 {
   "success": true,
   "data": {
-    "verifyCode": "vt_xxxxxxxxxxxxxx",
-    "expiresIn": 1800,
-    "message": "Verification successful"
+    "verifyCode": "vt_xxxxxxxxxxxxxx", // 验证令牌，用于后续出金请求的 verifyCode 字段
+    "expiresIn": 1800,                 // 令牌有效期（秒，30 分钟）
+    "message": "Verification successful" // 验证成功提示
   }
 }
 ```
@@ -489,9 +494,10 @@ GET /api/verify/withdraw-message?address=BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWm
   "success": true,
   "data": {
     "message": "Mullet Finance\nAction: withdrawal\nAddress: BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH\nTimestamp: 1773399739",
-    "address": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
-    "timestamp": 1773399739,
-    "expiresIn": 300
+    // 标准签名消息模板，4 行用 \n 分隔，前端直接用此内容进行签名
+    "address": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH", // 签名地址（与请求参数一致）
+    "timestamp": 1773399739, // 消息内的 Unix 秒级时间戳
+    "expiresIn": 300         // 消息有效期（秒，5 分钟内必须完成签名）
   }
 }
 ```
@@ -577,11 +583,12 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 ```json
 {
-  "userId": "114316641",
-  "address": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
+  "userId": "114316641",                                                                  // 用户 ID
+  "address": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",                           // 验证的钱包地址
   "message": "Mullet Finance\nAction: withdrawal\nAddress: BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH\nTimestamp: 1738000000",
-  "signature": "<base58-encoded-sig>",
-  "chain": "SOL"
+  // 上方模板构造的签名原文
+  "signature": "<base58-encoded-sig>", // Solana: base58 编码的签名；EVM: 0x... hex 字符串
+  "chain": "SOL"                       // 链类型：SOL / ETH / BSC / ARB / BASE（不区分大小写）
 }
 ```
 
@@ -590,9 +597,9 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 {
   "success": true,
   "data": {
-    "verifyCode": "vt_xxxxxxxxxxxxxx",
-    "expiresIn": 1800,
-    "message": "Wallet ownership verified"
+    "verifyCode": "vt_xxxxxxxxxxxxxx", // 验证令牌，可直接传入出金请求的 verifyCode 字段
+    "expiresIn": 1800,                 // 令牌有效期（秒，30 分钟）
+    "message": "Wallet ownership verified" // 验证成功提示
   }
 }
 ```
@@ -675,27 +682,27 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "data": {
     "records": [
       {
-        "orderNo": "DEP-1767062988-BWeLyCoK",
-        "channelOrderNo": "",
-        "channelRevealName": "SOL",
-        "status": "SUCCESS",
-        "channelType": "direct",
-        "orderAmount": "9793579",
-        "tokenId": "SOL_USDC",
-        "chainId": "SOL",
-        "tradeAccountId": "114316641",
-        "userId": "114316641",
-        "fromAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
-        "toAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
-        "txHash": "4fbV68hgZei...",
-        "createTime": 1767065966000,
-        "completedTime": 1767065966000
+        "orderNo": "DEP-1767062988-BWeLyCoK",   // 入金订单 ID（depositId）
+        "channelOrderNo": "",                    // 通道订单 ID（Privy 直充为空）
+        "channelRevealName": "SOL",              // 链名称（chainId）
+        "status": "SUCCESS",                     // 展示状态：SUCCESS/FAIL/WAIT
+        "channelType": "direct",                 // 通道类型（目前固定为 direct）
+        "orderAmount": "9793579",                // 入金金额（USDC 最小单位）
+        "tokenId": "SOL_USDC",                  // 币种 ID
+        "chainId": "SOL",                       // 链网络
+        "tradeAccountId": "114316641",           // 交易账户 ID
+        "userId": "114316641",                  // 用户 ID
+        "fromAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH", // 入金发起地址
+        "toAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",   // 入金收款地址
+        "txHash": "4fbV68hgZei...",             // 链上交易哈希
+        "createTime": 1767065966000,             // 创建时间（毫秒时间戳）
+        "completedTime": 1767065966000           // 完成时间（毫秒时间戳）
       }
     ],
-    "total": 140,
-    "current": 1,
-    "pageSize": 20,
-    "pages": 7
+    "total": 140,     // 总记录数
+    "current": 1,     // 当前页码
+    "pageSize": 20,   // 每页条数
+    "pages": 7        // 总页数
   }
 }
 ```
@@ -713,22 +720,22 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 {
   "success": true,
   "data": {
-    "orderNo": "DEP-1767062988-BWeLyCoK",
-    "channelOrderNo": "",
-    "channelRevealName": "SOL",
-    "status": "SUCCESS",
-    "channelType": "direct",
-    "orderAmount": "9793579",
-    "tokenId": "SOL_USDC",
-    "chainId": "SOL",
-    "tradeAccountId": "114316641",
-    "userId": "114316641",
-    "fromAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
-    "toAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
-    "txHash": "4fbV68hgZei...",
-    "confirmations": 1,
-    "createTime": 1767065966000,
-    "completedTime": 1767065980000
+    "orderNo": "DEP-1767062988-BWeLyCoK",   // 入金订单 ID
+    "channelOrderNo": "",                    // 通道订单 ID
+    "channelRevealName": "SOL",              // 链名称
+    "status": "SUCCESS",                     // 状态：SUCCESS/FAIL/WAIT
+    "channelType": "direct",                 // 通道类型
+    "orderAmount": "9793579",                // 入金金额（USDC 最小单位）
+    "tokenId": "SOL_USDC",                  // 币种 ID
+    "chainId": "SOL",                       // 链网络
+    "tradeAccountId": "114316641",           // 交易账户 ID
+    "userId": "114316641",                  // 用户 ID
+    "fromAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH", // 入金发起地址
+    "toAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",   // 入金收款地址
+    "txHash": "4fbV68hgZei...",             // 链上交易哈希
+    "confirmations": 1,                      // 链上确认数
+    "createTime": 1767065966000,             // 创建时间（毫秒时间戳）
+    "completedTime": 1767065980000           // 完成时间（毫秒时间戳）
   }
 }
 ```
@@ -784,27 +791,27 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "data": {
     "records": [
       {
-        "approvalId": "approval_1767062988_abc123",
-        "orderNo": "wd_1767062988_def456",
-        "userId": "183565528",
-        "amount": "100000",
-        "tokenId": "SOL_USDC",
-        "chainId": "SOL",
-        "toAddress": "3NZAY8LGopr6PfWbkwk8biQztjfrhyN765d8Sa6gFvxs",
-        "tradeAccountId": "",
-        "status": "WAIT",
-        "approver": "",
-        "approverTime": null,
-        "approver2": "",
-        "approver2Time": null,
-        "reason": "",
-        "createTime": 1767065966000
+        "approvalId": "approval_1767062988_abc123", // 审批记录 ID
+        "orderNo": "wd_1767062988_def456",          // 关联的出金订单 ID
+        "userId": "183565528",                      // 用户 ID
+        "amount": "100000",                         // 出金金额（USDC 最小单位）
+        "tokenId": "SOL_USDC",                      // 币种 ID
+        "chainId": "SOL",                           // 链网络
+        "toAddress": "3NZAY8LGopr6PfWbkwk8biQztjfrhyN765d8Sa6gFvxs", // 用户出金目标地址
+        "tradeAccountId": "",                       // 交易账户 ID
+        "status": "WAIT",                           // 审批状态：WAIT/SUCCESS/REJECT
+        "approver": "",                             // 第一签审批人
+        "approverTime": null,                       // 第一签审批时间（ms）
+        "approver2": "",                            // 第二签审批人
+        "approver2Time": null,                      // 第二签审批时间（ms）
+        "reason": "",                               // 拒绝原因
+        "createTime": 1767065966000                 // 审批单创建时间（ms）
       }
     ],
-    "total": 5,
-    "current": 1,
-    "pageSize": 20,
-    "pages": 1
+    "total": 5,     // 总记录数
+    "current": 1,   // 当前页
+    "pageSize": 20, // 每页条数
+    "pages": 1      // 总页数
   }
 }
 ```
@@ -855,27 +862,27 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "data": {
     "records": [
       {
-        "orderNo": "d142ce86-1d2f-46f1-9f33-36d46d4a2410",
-        "account": "180063641",
-        "address": "3NZAY8LGopr6PfWbkwk8biQztjfrhyN765d8Sa6gFvxs",
-        "amount": "2",
-        "fee": "0",
-        "tokenId": "SOL_USDC",
-        "chainId": "SOL",
-        "tradeAccountId": "",
-        "status": "WAIT",
-        "txHash": "",
-        "riskStatus": "",
-        "approvedBy": "",
-        "rejectionReason": "",
-        "createTime": 1767065966000,
-        "completedTime": null
+        "orderNo": "d142ce86-1d2f-46f1-9f33-36d46d4a2410", // 出金订单 ID
+        "account": "180063641",                            // 用户 ID
+        "address": "3NZAY8LGopr6PfWbkwk8biQztjfrhyN765d8Sa6gFvxs", // 出金目标地址
+        "amount": "2",                                     // 出金金额（USDC 最小单位）
+        "fee": "0",                                        // 手续费（USDC 最小单位）
+        "tokenId": "SOL_USDC",                             // 币种 ID
+        "chainId": "SOL",                                  // 目标链网络
+        "tradeAccountId": "",                              // 交易账户 ID
+        "status": "WAIT",                                  // 状态：WAIT/RECEIPT/SUCCESS/FAIL
+        "txHash": "",                                      // 链上交易哈希（待处理时为空）
+        "riskStatus": "",                                  // 风控状态
+        "approvedBy": "",                                  // 审批人（大额出金审批通过后填入）
+        "rejectionReason": "",                             // 拒绝原因
+        "createTime": 1767065966000,                       // 创建时间（ms）
+        "completedTime": null                              // 完成时间（待处理为 null）
       }
     ],
-    "total": 27,
-    "current": 1,
-    "pageSize": 20,
-    "pages": 2
+    "total": 27,   // 总记录数
+    "current": 1,  // 当前页
+    "pageSize": 20,// 每页条数
+    "pages": 2     // 总页数
   }
 }
 ```
@@ -893,10 +900,10 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 **请求体**：
 ```json
 {
-  "orderNo": "approval_1767062988_abc123",
-  "action": "approve",
-  "reason": "金额合规，审批通过",
-  "approver": "admin1"
+  "orderNo": "approval_1767062988_abc123", // 审批单 ID（approval_xxx）或出金订单 ID
+  "action": "approve",                     // 审批操作：approve（通过）/ reject（拒绝）
+  "reason": "金额合规，审批通过",           // 审批原因或拒绝理由
+  "approver": "admin1"                     // 审批人标识（管理员用户名）
 }
 ```
 
@@ -912,10 +919,10 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 {
   "success": true,
   "data": {
-    "approvalId": "approval_1767062988_abc123",
-    "status": "APPROVE",
-    "canExecute": true,
-    "message": "审批通过，执行出金"
+    "approvalId": "approval_1767062988_abc123", // 审批单 ID
+    "status": "APPROVE",                        // 审批结果：APPROVE（通过）
+    "canExecute": true,                         // 是否允许执行出金
+    "message": "审批通过，执行出金"              // 审批结果描述
   }
 }
 ```
@@ -925,10 +932,10 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 {
   "success": true,
   "data": {
-    "approvalId": "approval_1767062988_abc123",
-    "status": "REJECT",
-    "canExecute": false,
-    "message": "审批人已拒绝，流程终止"
+    "approvalId": "approval_1767062988_abc123", // 审批单 ID
+    "status": "REJECT",                         // 审批结果：REJECT（已拒绝）
+    "canExecute": false,                        // 不允许执行出金
+    "message": "审批人已拒绝，流程终止"           // 拒绝结果描述
   }
 }
 ```
@@ -994,35 +1001,35 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "data": {
     "records": [
       {
-        "channelId": "debridge",
-        "channelName": "deBridge",
-        "sortOrder": 1,
-        "channelType": "Bridge",
-        "integrationMode": "API",
-        "officialUrl": "https://debridge.finance",
-        "feeType": "percent",
-        "feeRate": "0.1",
-        "markupEnabled": false,
-        "markupType": "percent",
-        "markupValue": "0",
-        "slippageMode": "auto",
-        "slippageValue": null,
-        "apiKey": null,
-        "supportsAtomic": true,
-        "supportsAutoRefund": true,
-        "supportsManualRecovery": false,
-        "orderValiditySeconds": 3600,
-        "timeoutCancelSeconds": 600,
-        "minAmount": "10",
-        "maxAmount": "0",
-        "isActive": true,
-        "updatedAt": 1767065966000
+        "channelId": "debridge",            // 通道商唯一 ID
+        "channelName": "deBridge",          // 通道商名称
+        "sortOrder": 1,                     // 权重排序（数字越小越优先）
+        "channelType": "Bridge",            // 通道类型：Bridge/Swap/Bridge+Swap
+        "integrationMode": "API",           // 集成模式：SDK/API/Widget
+        "officialUrl": "https://debridge.finance", // 官网文档地址
+        "feeType": "percent",               // 收费模式：percent（百分比）/fixed（固定）
+        "feeRate": "0.1",                   // 收费比率
+        "markupEnabled": false,             // 是否开启交易加价
+        "markupType": "percent",            // 加价模式：percent/fixed
+        "markupValue": "0",                 // 加价值
+        "slippageMode": "auto",             // 滑点模式：auto（自动）/fixed（固定）
+        "slippageValue": null,              // 固定滑点值（auto 模式下为 null）
+        "apiKey": null,                     // API Key（脏敏返回，后 4 位明文）
+        "supportsAtomic": true,             // 是否支持原子交易
+        "supportsAutoRefund": true,         // 是否支持自动回退
+        "supportsManualRecovery": false,    // 是否支持人工捂回
+        "orderValiditySeconds": 3600,       // 订单有效时长（秒）
+        "timeoutCancelSeconds": 600,        // 超时取消时限（秒）
+        "minAmount": "10",                  // 最小交易金额
+        "maxAmount": "0",                   // 最大交易金额（0 表示无上限）
+        "isActive": true,                   // 是否启用
+        "updatedAt": 1767065966000          // 最后更新时间（ms）
       }
     ],
-    "total": 5,
-    "current": 1,
-    "pageSize": 20,
-    "pages": 1
+    "total": 5,     // 总记录数
+    "current": 1,   // 当前页
+    "pageSize": 20, // 每页条数
+    "pages": 1      // 总页数
   }
 }
 ```
@@ -1073,27 +1080,27 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 **请求体示例**：
 ```json
 {
-  "channelId": "rango",
-  "channelName": "Rango Exchange",
-  "channelType": "Bridge+Swap",
-  "sortOrder": 2,
-  "integrationMode": "API",
-  "officialUrl": "https://rango.exchange",
-  "apiKey": "rng_api_key_xxx",
-  "feeType": "percent",
-  "feeRate": "0.15",
-  "markupEnabled": true,
-  "markupType": "percent",
-  "markupValue": "0.05",
-  "slippageMode": "fixed",
-  "slippageValue": "0.5",
-  "supportsAtomic": false,
-  "supportsAutoRefund": true,
-  "supportsManualRecovery": true,
-  "orderValiditySeconds": 7200,
-  "timeoutCancelSeconds": 900,
-  "minAmount": "5",
-  "maxAmount": "0"
+  "channelId": "rango",               // 通道商唯一 ID（英文，不可重复）
+  "channelName": "Rango Exchange",     // 通道商名称
+  "channelType": "Bridge+Swap",        // 通道类型：Bridge/Swap/Bridge+Swap
+  "sortOrder": 2,                      // 权重排序（越小越优先）
+  "integrationMode": "API",            // 集成模式
+  "officialUrl": "https://rango.exchange", // 官网地址
+  "apiKey": "rng_api_key_xxx",         // API Key（存入加密，返回时脏敏）
+  "feeType": "percent",               // 收费模式：percent（百分比）/fixed（固定金额）
+  "feeRate": "0.15",                  // 收费比率
+  "markupEnabled": true,              // 是否开启交易加价
+  "markupType": "percent",            // 加价模式
+  "markupValue": "0.05",              // 加价值
+  "slippageMode": "fixed",            // 滑点模式：fixed（固定滑点）
+  "slippageValue": "0.5",             // 固定滑点值（0.5%）
+  "supportsAtomic": false,            // 是否支持原子交易
+  "supportsAutoRefund": true,         // 是否支持自动回退
+  "supportsManualRecovery": true,     // 是否支持人工捂回
+  "orderValiditySeconds": 7200,       // 订单有效时长（秒）
+  "timeoutCancelSeconds": 900,        // 超时取消时限（秒）
+  "minAmount": "5",                   // 最小交易金额
+  "maxAmount": "0"                    // 最大交易金额（0 表示无上限）
 }
 ```
 
@@ -1155,17 +1162,17 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "success": true,
   "data": [
     {
-      "id": 1,
-      "channelId": "debridge",
-      "chainId": "ETH",
-      "tokenSymbol": "USDT",
-      "contractAddress": "0xdAC17F958D2ee523a2206206994597C13D831ec7",
-      "contractDecimals": 6,
-      "minDepositAmount": "10",
-      "sellEnabled": true,
-      "buyEnabled": true,
-      "createdAt": 1767065966000,
-      "updatedAt": 1767065966000
+      "id": 1,                              // 主键 ID
+      "channelId": "debridge",              // 通道商 ID
+      "chainId": "ETH",                     // 链网络
+      "tokenSymbol": "USDT",                // 币种符号
+      "contractAddress": "0xdAC17F958D2ee523a2206206994597C13D831ec7", // 合约地址
+      "contractDecimals": 6,                // 合约小数位
+      "minDepositAmount": "10",             // 最低入金数量
+      "sellEnabled": true,                  // 是否开启出售
+      "buyEnabled": true,                   // 是否开启购买
+      "createdAt": 1767065966000,           // 创建时间（ms）
+      "updatedAt": 1767065966000            // 最后更新时间（ms）
     }
   ]
 }
@@ -1192,14 +1199,14 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 ```json
 {
-  "channelId": "debridge",
-  "chainId": "TRON",
-  "tokenSymbol": "USDT",
-  "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
-  "contractDecimals": 6,
-  "minDepositAmount": "5",
-  "sellEnabled": true,
-  "buyEnabled": false
+  "channelId": "debridge",          // 通道商 ID
+  "chainId": "TRON",                // 链网络（支持全名或缩写）
+  "tokenSymbol": "USDT",            // 币种符号
+  "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", // 合约地址
+  "contractDecimals": 6,            // 合约小数位
+  "minDepositAmount": "5",          // 最低入金数量
+  "sellEnabled": true,              // 出售状态（true: 开启）
+  "buyEnabled": false               // 购买状态（false: 关闭）
 }
 ```
 
@@ -1217,12 +1224,12 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 ```json
 {
-  "id": 3,
-  "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
-  "contractDecimals": 6,
-  "minDepositAmount": "10",
-  "sellEnabled": true,
-  "buyEnabled": true
+  "id": 3,                           // 记录 ID（必填）
+  "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", // 合约地址
+  "contractDecimals": 6,             // 合约小数位
+  "minDepositAmount": "10",          // 最低入金数量
+  "sellEnabled": true,               // 出售状态
+  "buyEnabled": true                 // 购买状态
 }
 ```
 
@@ -1298,35 +1305,35 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "data": {
     "records": [
       {
-        "channelOrderId": "swap_xxx",
-        "ioOrderId": "dep_xxx",
-        "channel": "jupiter",
-        "type": "deposit",
-        "sourceTxHash": "4fbV68hg...",
-        "fromAddress": "BWeLyCoK...",
-        "fromChain": "SOL",
-        "fromToken": "SOL_BONK",
-        "fromAmount": "1000000",
-        "toAddress": "BWeLyCoK...",
-        "toChain": "SOL",
-        "toToken": "SOL_USDC",
-        "toAmount": "12500000",
-        "expectedAmount": "12480000",
-        "protocolFee": "5000",
-        "gasFee": "1000",
-        "slippage": "0.5",
-        "status": "completed",
-        "uiStatus": "completed",
-        "createdAt": 1767065966000,
-        "updatedAt": 1767065980000,
-        "orderKind": "swap"
+        "channelOrderId": "swap_xxx",          // 通道订单 ID
+        "ioOrderId": "dep_xxx",                // 关联入金/出金订单 ID
+        "channel": "jupiter",                  // 通道名称
+        "type": "deposit",                     // deposit（入金）/ withdrawal（出金）
+        "sourceTxHash": "4fbV68hg...",         // 发起链上 txHash
+        "fromAddress": "BWeLyCoK...",          // 发起地址
+        "fromChain": "SOL",                    // 发起链
+        "fromToken": "SOL_BONK",               // 发起币种
+        "fromAmount": "1000000",               // 发起金额
+        "toAddress": "BWeLyCoK...",            // 接收地址
+        "toChain": "SOL",                      // 接收链
+        "toToken": "SOL_USDC",                 // 接收币种
+        "toAmount": "12500000",                // 实际到账金额（null = 尚未完成）
+        "expectedAmount": "12480000",          // 预期到账金额
+        "protocolFee": "5000",                 // 协议费（Swap 订单有値）
+        "gasFee": "1000",                      // Gas 费（Swap 订单有値）
+        "slippage": "0.5",                     // 滑点（Swap 订单有値）
+        "status": "completed",                 // 原始状态
+        "uiStatus": "completed",              // UI 状态：completed/failed/exception/pending
+        "createdAt": 1767065966000,            // 创建时间（ms）
+        "updatedAt": 1767065980000,            // 最后更新时间（ms）
+        "orderKind": "swap"                    // swap（Swap 订单）/ bridge（跨链订单）
       }
     ],
-    "total": 1,
-    "current": 1,
-    "pageSize": 20,
-    "pages": 1,
-    "hasMore": false
+    "total": 1,     // 总记录数
+    "current": 1,   // 当前页
+    "pageSize": 20, // 每页条数
+    "pages": 1,     // 总页数
+    "hasMore": false // 是否还有更多数据
   }
 }
 ```
@@ -1437,33 +1444,38 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "data": {
     "records": [
       {
-        "orderNo": "DEP-1767xxx",
-        "channelOrderId": "swap_xxx",
-        "channel": "jupiter",
-        "route": "Swap",
-        "userId": "114316641",
-        "tradeAccountId": "ACC-xxx",
-        "fromAddress": "BWeLyCoK...",
-        "fromChain": "SOL",
-        "fromToken": "USDT",
-        "fromAmount": "10.000000",
+        "orderNo": "DEP-1767xxx",              // 入金订单 ID
+        "channelOrderId": "swap_xxx",          // 通道订单 ID（Privy 直充为 null）
+        "channel": "jupiter",                  // 通道名称
+        "route": "Swap",                        // 路由：Wallet（直充）/Bridge（跨链）/Swap
+        "userId": "114316641",                 // 用户 ID
+        "tradeAccountId": "ACC-xxx",           // 交易账户 ID
+        "fromAddress": "BWeLyCoK...",          // 用户发起地址
+        "fromChain": "SOL",                    // 发起链
+        "fromToken": "USDT",                   // 发起币种
+        "fromAmount": "10.000000",             // 用户原始发起金额（6 位小数）
         "txList": [
-          { "txHash": "4fbV68hg...", "fromAddress": "BWeLyCoK...", "toAddress": "DestAddr...", "network": "Solana" }
+          {
+            "txHash": "4fbV68hg...",           // 链上交易哈希
+            "fromAddress": "BWeLyCoK...",      // 发起地址
+            "toAddress": "DestAddr...",        // 接收地址
+            "network": "Solana"               // 链名称
+          }
         ],
-        "arrivedAmountUsdc": "9.980000",
-        "gasFee": "0.001000",
-        "gasFeeToken": "SOL",
-        "status": "completed",
-        "uiStatus": "SUCCESS",
-        "createdAt": 1767065966000,
-        "updatedAt": 1767065980000,
-        "completedAt": 1767065980000
+        "arrivedAmountUsdc": "9.980000",       // 实际到账 USDC（滑点后，6 位小数）
+        "gasFee": "0.001000",                  // Gas 费（仅 Swap 有値）
+        "gasFeeToken": "SOL",                  // Gas 费币种（仅 Swap 有値）
+        "status": "completed",                 // 原始状态字符串
+        "uiStatus": "SUCCESS",                // 前端展示状态：SUCCESS/FAIL/WAIT
+        "createdAt": 1767065966000,            // 创建时间（ms）
+        "updatedAt": 1767065980000,            // 最后更新时间（ms）
+        "completedAt": 1767065980000           // 完成时间（ms）
       }
     ],
-    "total": 1,
-    "current": 1,
-    "pageSize": 20,
-    "pages": 1
+    "total": 1,     // 总记录数
+    "current": 1,   // 当前页
+    "pageSize": 20, // 每页条数
+    "pages": 1      // 总页数
   }
 }
 ```
@@ -1475,34 +1487,44 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "data": {
     "records": [
       {
-        "orderNo": "DCRJ202602290001345",
-        "channelOrderId": "bridge_order_xxx",
-        "channel": "deBridge",
-        "route": "Bridge",
-        "userId": "User ID1233",
-        "tradeAccountId": "账户ID",
-        "fromAddress": "0x1234...5678",
-        "fromChain": "ETH",
-        "fromToken": "USDC",
-        "fromAmount": "200.340000",
+        "orderNo": "DCRJ202602290001345",       // 入金订单 ID
+        "channelOrderId": "bridge_order_xxx",  // 通道订单 ID
+        "channel": "deBridge",                 // 通道名称
+        "route": "Bridge",                      // 跨链路由
+        "userId": "User ID1233",               // 用户 ID
+        "tradeAccountId": "账户ID",           // 交易账户 ID
+        "fromAddress": "0x1234...5678",        // 用户发起地址（EVM）
+        "fromChain": "ETH",                    // 发起链
+        "fromToken": "USDC",                   // 发起币种
+        "fromAmount": "200.340000",            // 用户充値金额（6 位小数）
         "txList": [
-          { "txHash": "0xabc...", "fromAddress": "0x1234...5678", "toAddress": null, "network": "Ethereum" },
-          { "txHash": "SolTxHash...", "fromAddress": null, "toAddress": "SolWalletAddr...", "network": "Solana" }
+          {
+            "txHash": "0xabc...",             // 源链交易 txHash（ETH）
+            "fromAddress": "0x1234...5678",  // 源链发起地址
+            "toAddress": null,               // 源链 tx 接收方为 null
+            "network": "Ethereum"            // 源链名称
+          },
+          {
+            "txHash": "SolTxHash...",        // 目标链释放 tx（SOL）
+            "fromAddress": null,             // 目标链 tx 发起方为 null
+            "toAddress": "SolWalletAddr...", // 到账 Solana 地址
+            "network": "Solana"             // 目标链名称
+          }
         ],
-        "arrivedAmountUsdc": "198.900000",
-        "gasFee": null,
-        "gasFeeToken": null,
-        "status": "completed",
-        "uiStatus": "SUCCESS",
-        "createdAt": 1740844872000,
-        "updatedAt": 1740844900000,
-        "completedAt": 1740844900000
+        "arrivedAmountUsdc": "198.900000",    // 实际到账 USDC（跨链滑点后）
+        "gasFee": null,                        // Gas 费（Bridge 为 null）
+        "gasFeeToken": null,                   // Gas 费币种（Bridge 为 null）
+        "status": "completed",                // 原始状态
+        "uiStatus": "SUCCESS",               // 前端展示状态
+        "createdAt": 1740844872000,           // 创建时间（ms）
+        "updatedAt": 1740844900000,           // 最后更新时间（ms）
+        "completedAt": 1740844900000          // 完成时间（ms）
       }
     ],
-    "total": 1,
-    "current": 1,
-    "pageSize": 20,
-    "pages": 1
+    "total": 1,     // 总记录数
+    "current": 1,   // 当前页
+    "pageSize": 20, // 每页条数
+    "pages": 1      // 总页数
   }
 }
 ```
@@ -1624,65 +1646,64 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `createdAt` | number\|null | 时间戳（ms） |
 
 **返回示例**：
-
 ```json
 {
   "success": true,
   "data": {
     "records": [
       {
-        "orderNo": "DCRJ202602280001345",
-        "channelOrderId": "channel_order_id_001",
-        "channel": "deBridge",
-        "route": "Bridge",
-        "userId": "User ID1233",
-        "tradeAccountId": "1001",
-        "toAddress": "0x1234...5678",
-        "toChain": "ETH",
-        "toToken": "USDC",
-        "fromAmountUsdc": "200.340000",
-        "arrivedAmount": "199.850000",
-        "gasFeeUsdc": null,
-        "status": "completed",
-        "uiStatus": "已完成",
-        "riskStatus": null,
-        "createdAt": 1740844800000,
-        "updatedAt": 1740844900000,
-        "completedAt": 1740844900000,
+        "orderNo": "DCRJ202602280001345",        // 出金订单 ID
+        "channelOrderId": "channel_order_id_001",// 最新通道订单 ID
+        "channel": "deBridge",                   // 通道名称
+        "route": "Bridge",                        // 跨链路由
+        "userId": "User ID1233",                 // 用户 ID
+        "tradeAccountId": "1001",                // 交易账户 ID
+        "toAddress": "0x1234...5678",            // 接收地址
+        "toChain": "ETH",                        // 接收链
+        "toToken": "USDC",                       // 接收币种
+        "fromAmountUsdc": "200.340000",          // 用户发起出金 USDC（6 位小数）
+        "arrivedAmount": "199.850000",           // 实际到账金额（6 位小数）
+        "gasFeeUsdc": null,                      // Gas 费 USDC（Bridge 为 null）
+        "status": "completed",                   // 原始状态
+        "uiStatus": "已完成",                  // UI 展示状态（中文）
+        "riskStatus": null,                      // 风控状态
+        "createdAt": 1740844800000,              // 创建时间（ms）
+        "updatedAt": 1740844900000,              // 最后更新时间（ms）
+        "completedAt": 1740844900000,            // 完成时间（ms）
         "txList": [
           {
-            "txHash": "5xNy...abc",
-            "fromAddress": "HotWallet111...sol",
-            "toAddress": null,
-            "network": "Solana"
+            "txHash": "5xNy...abc",             // 源链 tx（热钱包→锁定合约，Solana）
+            "fromAddress": "HotWallet111...sol",// 热钱包地址
+            "toAddress": null,                  // 源链接收地址为 null
+            "network": "Solana"                // 源链名称
           },
           {
-            "txHash": "0xabc...def",
-            "fromAddress": null,
-            "toAddress": "0x1234...5678",
-            "network": "Ethereum"
+            "txHash": "0xabc...def",            // 目标链释放 tx（Ethereum）
+            "fromAddress": null,                // 目标链发起方为 null
+            "toAddress": "0x1234...5678",       // 用户目标地址
+            "network": "Ethereum"              // 目标链名称
           }
         ],
         "orders": [
           {
-            "orderId": "channel_order_id_001",
-            "type": "Bridge",
-            "channel": "deBridge",
-            "status": "fulfilled",
-            "fromAmount": "200.340000",
-            "toAmount": "199.850000",
-            "fromChain": "SOL",
-            "toChain": "ETH",
-            "gasFee": null,
-            "createdAt": 1740844800000
+            "orderId": "channel_order_id_001",  // 通道订单 ID
+            "type": "Bridge",                   // Bridge 或 Swap
+            "channel": "deBridge",              // 通道名称
+            "status": "fulfilled",              // 通道订单状态
+            "fromAmount": "200.340000",         // 发起金额（USDC 6 位）
+            "toAmount": "199.850000",           // 到达金额（USDC 6 位）
+            "fromChain": "SOL",                 // 发起链
+            "toChain": "ETH",                   // 目标链
+            "gasFee": null,                     // Gas 费（Bridge 为 null）
+            "createdAt": 1740844800000          // 创建时间（ms）
           }
         ]
       }
     ],
-    "total": 1,
-    "current": 1,
-    "pageSize": 20,
-    "pages": 1
+    "total": 1,     // 总记录数
+    "current": 1,   // 当前页
+    "pageSize": 20, // 每页条数
+    "pages": 1      // 总页数
   }
 }
 ```
@@ -1748,32 +1769,32 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "success": true,
   "data": {
     "channels": [
-      { "value": "privy",    "label": "Privy" },
+      { "value": "privy",    "label": "Privy" },    // 通道商 ID 及展示名
       { "value": "debridge", "label": "deBridge" },
       { "value": "jupiter",  "label": "Jup" },
       { "value": "rango",    "label": "Rango" }
     ],
     "chains": [
-      { "value": "SOL",  "label": "Solana",   "chainLogoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": true },
-      { "value": "ETH",  "label": "Ethereum", "chainLogoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": true },
-      { "value": "TRON", "label": "Tron",     "chainLogoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": false }
+      { "value": "SOL",  "label": "Solana",   "chainLogoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": true },  // 支持入金和出金
+      { "value": "ETH",  "label": "Ethereum", "chainLogoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": true },  // 支持入金和出金
+      { "value": "TRON", "label": "Tron",     "chainLogoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": false } // 仅支持入金
     ],
     "tokens": [
-      { "value": "USDC", "label": "USDC", "logoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": true },
-      { "value": "USDT", "label": "USDT", "logoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": false }
+      { "value": "USDC", "label": "USDC", "logoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": true },  // 支持入金和出金
+      { "value": "USDT", "label": "USDT", "logoUrl": "https://...", "depositEnabled": true, "withdrawalEnabled": false } // 仅支持入金
     ],
     "depositStatuses": [
-      { "value": "completed",  "label": "完成",    "uiStatus": "SUCCESS" },
-      { "value": "confirming", "label": "交易异常", "uiStatus": "WAIT" },
-      { "value": "failed",     "label": "失败",    "uiStatus": "FAIL" },
-      { "value": "pending",    "label": "待处理",   "uiStatus": "WAIT" }
+      { "value": "completed",  "label": "完成",    "uiStatus": "SUCCESS" }, // 入金成功
+      { "value": "confirming", "label": "交易异常", "uiStatus": "WAIT" },   // 链上确认中
+      { "value": "failed",     "label": "失败",    "uiStatus": "FAIL" },   // 入金失败
+      { "value": "pending",    "label": "待处理",   "uiStatus": "WAIT" }   // 待处理
     ],
     "withdrawalStatuses": [
-      { "value": "completed",  "label": "完成",    "uiStatus": "SUCCESS" },
-      { "value": "processing", "label": "交易异常", "uiStatus": "RECEIPT" },
-      { "value": "failed",     "label": "失败",    "uiStatus": "FAIL" },
-      { "value": "submitted",  "label": "已提交",   "uiStatus": "WAIT" },
-      { "value": "pending",    "label": "待审批",   "uiStatus": "WAIT" }
+      { "value": "completed",  "label": "完成",    "uiStatus": "SUCCESS" }, // 出金成功
+      { "value": "processing", "label": "交易异常", "uiStatus": "RECEIPT" },// 链上处理中
+      { "value": "failed",     "label": "失败",    "uiStatus": "FAIL" },   // 出金失败
+      { "value": "submitted",  "label": "已提交",   "uiStatus": "WAIT" },  // 已提交待处理
+      { "value": "pending",    "label": "待审批",   "uiStatus": "WAIT" }   // 待审批
     ]
   }
 }
@@ -1831,12 +1852,12 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "success": true,
   "data": [
     {
-      "chain": "ETH",
-      "token": "USDT",
-      "kind": "bridge",
-      "totalPendingAmount": "12500000000",
-      "totalPendingCount": 42,
-      "accountCount": 15
+      "chain": "ETH",                       // 链名称
+      "token": "USDT",                      // 币种符号
+      "kind": "bridge",                     // bridge（跨链）/ swap
+      "totalPendingAmount": "12500000000",  // 待处理总金额（USDC 最小单位）
+      "totalPendingCount": 42,              // 待处理总笔数
+      "accountCount": 15                    // 关联账户数
     }
   ]
 }
@@ -1870,89 +1891,89 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "success": true,
   "data": {
     "period": {
-      "startTime": 1746460800000,
-      "endTime": 1746547199000,
-      "prevStartTime": 1746374400000,
-      "prevEndTime": 1746460800000,
-      "granularity": "hour"
+      "startTime": 1746460800000,      // 当前周期开始时间（ms）
+      "endTime": 1746547199000,        // 当前周期结束时间（ms）
+      "prevStartTime": 1746374400000, // 上一周期开始时间（ms）
+      "prevEndTime": 1746460800000,   // 上一周期结束时间（ms）
+      "granularity": "hour"           // 时序图粒度：hour/day/month
     },
     "periodSummary": {
       "deposit": {
-        "total": "450000000",
-        "totalDisplay": "450.000000",
-        "prevTotal": "380000000",
-        "prevTotalDisplay": "380.000000",
-        "changePercent": 18.42,
-        "changeDirection": "up",
-        "count": 56,
-        "prevCount": 49,
-        "avgAmount": "8035714",
-        "avgAmountDisplay": "8.035714",
-        "prevAvgAmount": "7755102",
-        "prevAvgAmountDisplay": "7.755102"
+        "total": "450000000",                 // 入金总额（最小单位）
+        "totalDisplay": "450.000000",         // 入金总额（可读 6 位小数）
+        "prevTotal": "380000000",             // 上周期入金总额（最小单位）
+        "prevTotalDisplay": "380.000000",     // 上周期入金总额（可读）
+        "changePercent": 18.42,               // 环比涨跌百分比（正数涨，负数跌）
+        "changeDirection": "up",              // up/down/unchanged
+        "count": 56,                          // 当前周期入金笔数
+        "prevCount": 49,                      // 上周期入金笔数
+        "avgAmount": "8035714",               // 当前周期单笔均値（最小单位）
+        "avgAmountDisplay": "8.035714",       // 当前周期单笔均値（可读）
+        "prevAvgAmount": "7755102",           // 上周期单笔均値（最小单位）
+        "prevAvgAmountDisplay": "7.755102"    // 上周期单笔均値（可读）
       },
       "withdrawal": {
-        "total": "320000000",
-        "totalDisplay": "320.000000",
-        "prevTotal": "410000000",
-        "prevTotalDisplay": "410.000000",
-        "changePercent": -21.95,
-        "changeDirection": "down",
-        "count": 31,
-        "prevCount": 38,
-        "avgAmount": "10322580",
-        "avgAmountDisplay": "10.322580",
-        "prevAvgAmount": "10789473",
-        "prevAvgAmountDisplay": "10.789473"
+        "total": "320000000",                 // 出金总额（最小单位）
+        "totalDisplay": "320.000000",         // 出金总额（可读）
+        "prevTotal": "410000000",             // 上周期出金总额（最小单位）
+        "prevTotalDisplay": "410.000000",     // 上周期出金总额（可读）
+        "changePercent": -21.95,              // 环比涨跌百分比
+        "changeDirection": "down",            // 环比方向：down 表示下降
+        "count": 31,                          // 当前周期出金笔数
+        "prevCount": 38,                      // 上周期出金笔数
+        "avgAmount": "10322580",              // 当前周期单笔均値（最小单位）
+        "avgAmountDisplay": "10.322580",      // 当前周期单笔均値（可读）
+        "prevAvgAmount": "10789473",          // 上周期单笔均値（最小单位）
+        "prevAvgAmountDisplay": "10.789473"   // 上周期单笔均値（可读）
       },
       "netDeposit": {
-        "total": "130000000",
-        "totalDisplay": "130.000000",
-        "prevTotal": "-30000000",
-        "prevTotalDisplay": "-30.000000",
-        "changePercent": 100,
-        "changeDirection": "up"
+        "total": "130000000",               // 净入金（入金 − 出金，最小单位）
+        "totalDisplay": "130.000000",       // 净入金（可读）
+        "prevTotal": "-30000000",           // 上周期净入金（最小单位）
+        "prevTotalDisplay": "-30.000000",   // 上周期净入金（可读）
+        "changePercent": 100,               // 环比变动百分比
+        "changeDirection": "up"             // 环比方向
       },
       "subsidy": {
-        "total": "5000000",
-        "totalDisplay": "5.000000",
-        "prevTotal": "3200000",
-        "prevTotalDisplay": "3.200000",
-        "changePercent": 56.25,
-        "changeDirection": "up"
+        "total": "5000000",                 // 补贴金额（最小单位）
+        "totalDisplay": "5.000000",         // 补贴金额（可读）
+        "prevTotal": "3200000",             // 上周期补贴金额（最小单位）
+        "prevTotalDisplay": "3.200000",     // 上周期补贴金额（可读）
+        "changePercent": 56.25,             // 环比变化百分比
+        "changeDirection": "up"             // 环比方向
       },
       "gasByChain": [
         {
-          "chain": "SOL",
-          "amount": "1200000",
-          "amountDisplay": "1.200000",
-          "prevAmount": "980000",
-          "prevAmountDisplay": "0.980000",
-          "changePercent": 22.45,
-          "changeDirection": "up"
+          "chain": "SOL",                   // 链网络
+          "amount": "1200000",              // 当前周期 Gas 金额（最小单位）
+          "amountDisplay": "1.200000",      // 当前周期 Gas 金额（可读）
+          "prevAmount": "980000",           // 上周期 Gas 金额（最小单位）
+          "prevAmountDisplay": "0.980000",  // 上周期 Gas 金额（可读）
+          "changePercent": 22.45,           // 环比变动百分比
+          "changeDirection": "up"           // 环比方向
         }
       ]
     },
     "platformKpi": {
-      "totalUserAvailableBalance": "25000000000",
-      "totalUserAvailableBalanceDisplay": "25000.000000"
+      "totalUserAvailableBalance": "25000000000",             // 用户可用余额总量（最小单位）
+      "totalUserAvailableBalanceDisplay": "25000.000000"     // 用户可用余额总量（可读）
     },
     "timeSeries": [
       {
-        "time": "2026-04-29 00:00",
-        "depositAmount": "45000000",
-        "depositAmountDisplay": "45.000000",
-        "withdrawalAmount": "32000000",
-        "withdrawalAmountDisplay": "32.000000"
+        "time": "2026-04-29 00:00",               // 时间标签
+        "depositAmount": "45000000",              // 入金金额（最小单位）
+        "depositAmountDisplay": "45.000000",      // 入金金额（可读）
+        "withdrawalAmount": "32000000",           // 出金金额（最小单位）
+        "withdrawalAmountDisplay": "32.000000"    // 出金金额（可读）
       }
     ],
     "tokenBreakdown": {
-      "deposit":    [{ "tokenId": "SOL_USDC", "amount": "450000000", "amountDisplay": "450.000000", "logoUrl": "https://...", "chainLogoUrl": "https://..." }],
-      "withdrawal": [{ "tokenId": "SOL_USDC", "amount": "320000000", "amountDisplay": "320.000000", "logoUrl": "https://...", "chainLogoUrl": "https://..." }]
+      "deposit":    [{ "tokenId": "SOL_USDC", "amount": "450000000", "amountDisplay": "450.000000", "logoUrl": "https://...", "chainLogoUrl": "https://..." }],  // 入金币种分布
+      "withdrawal": [{ "tokenId": "SOL_USDC", "amount": "320000000", "amountDisplay": "320.000000", "logoUrl": "https://...", "chainLogoUrl": "https://..." }]   // 出金币种分布
     },
     "channelBreakdown": {
-      "deposit":    [{ "channel": "direct", "amount": "280000000", "amountDisplay": "280.000000" }],
-      "withdrawal": [{ "channel": "direct", "amount": "320000000", "amountDisplay": "320.000000" }]
+      "deposit":    [{ "channel": "direct", "amount": "280000000", "amountDisplay": "280.000000" }],  // 入金渠道分布
+      "withdrawal": [{ "channel": "direct", "amount": "320000000", "amountDisplay": "320.000000" }]   // 出金渠道分布
     }
   }
 }
@@ -2014,24 +2035,6 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
-      "deposit": {
-        "total": "450000000",
-        "totalDisplay": "450.000000",
-        "prevTotal": "380000000",
-        "prevTotalDisplay": "380.000000",
-        "changePercent": 18.4,
-        "changeDirection": "up",
-        "count": 56,
-### GET /api/trade-payment/paymentApi/swapBridge/orderList
-
-**演示页：跨链 + Swap 交易明细统一列表（2026-03-03 新增）**
-
-将 `bridgeOrders` 和 `swapOrders` 统一合并后返回，用于演示标签页「跨链和Swap交易明细」页面。支持按通道(channel)、类型(orderType)、发起/接收地址、链网络、币种、txHash、时间范围过滤。
-
-**查询参数**：
-
-| 参数 | 类型 | 说明 |
-|------|------|------|
 | linkedOrderId | string | 关联入金/出金订单 ID |
 | orderId | string | 通道订单 ID（精确） |
 | channel | string | `jupiter` / `lifi` / `raydium` / `debridge` |
@@ -2075,37 +2078,37 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "data": {
     "records": [
       {
-        "kind": "swap",
-        "linkedOrderId": "DEP-1767xxx",
-        "orderId": "swap_abc",
-        "channel": "jupiter",
-        "orderType": "deposit",
-        "sourceTxHash": "4fbV68hg...",
-        "txHash": "9xKpQ2mR...",
-        "fromAddress": "BWeLyCoK...",
-        "fromChain": "Solana",
-        "fromToken": "USDT",
-        "fromAmount": "10000000",
-        "toAddress": "BWeLyCoK...",
-        "toChain": "Solana",
-        "toToken": "USDC",
-        "arrivedAmount": "9980000",
-        "protocolFee": "5000",
-        "protocolFeeToken": "USDT",
-        "gasFee": "1000",
-        "gasFeeToken": "USDT",
-        "slippage": "0.5%",
-        "status": "completed",
-        "uiStatus": "交易成功",
-        "createdAt": 1767065966000,
-        "updatedAt": 1767065980000,
-        "completedAt": 1767065980000
+        "kind": "swap",                     // swap（Swap 订单）/ bridge（跨链订单）
+        "linkedOrderId": "DEP-1767xxx",    // 关联入金/出金订单 ID
+        "orderId": "swap_abc",             // 通道订单 ID
+        "channel": "jupiter",              // 通道名称
+        "orderType": "deposit",            // deposit/withdrawal
+        "sourceTxHash": "4fbV68hg...",     // 发起链 txHash
+        "txHash": "9xKpQ2mR...",           // 执行/目标链 txHash
+        "fromAddress": "BWeLyCoK...",      // 发起地址
+        "fromChain": "Solana",             // 发起链
+        "fromToken": "USDT",               // 发起币种
+        "fromAmount": "10000000",          // 发起金额
+        "toAddress": "BWeLyCoK...",        // 接收地址
+        "toChain": "Solana",               // 接收链
+        "toToken": "USDC",                 // 接收币种
+        "arrivedAmount": "9980000",        // 实际到账金额
+        "protocolFee": "5000",             // 协议费（Bridge 为 null）
+        "protocolFeeToken": "USDT",        // 协议费币种
+        "gasFee": "1000",                  // Gas 费（Bridge 为 null）
+        "gasFeeToken": "USDT",             // Gas 费币种
+        "slippage": "0.5%",               // 滑点百分比（Bridge 为 null）
+        "status": "completed",             // 原始状态
+        "uiStatus": "交易成功",            // UI 展示状态（中文）
+        "createdAt": 1767065966000,        // 创建时间（ms）
+        "updatedAt": 1767065980000,        // 最后更新时间（ms）
+        "completedAt": 1767065980000       // 完成时间（ms）
       }
     ],
-    "total": 41717,
-    "current": 1,
-    "pageSize": 20,
-    "pages": 2086
+    "total": 41717,  // 总记录数
+    "current": 1,    // 当前页
+    "pageSize": 20,  // 每页条数
+    "pages": 2086    // 总页数
   }
 }
 ```
@@ -2131,20 +2134,20 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "success": true,
   "data": [
     {
-      "id": 1,
-      "chainId": "ETH",
-      "tokenSymbol": "USDT",
-      "contractAddress": "0x5A98Fc23B...",
-      "contractDecimals": 18,
-      "displayDecimals": 4,
-      "minDepositAmount": "10",
-      "minWithdrawalAmount": "50",
-      "maxWithdrawalAmount": "100000",
-      "withdrawalFeeRate": "0.2",
-      "withdrawalEnabled": true,
-      "depositEnabled": true,
-      "createdAt": 1767065966000,
-      "updatedAt": 1767065966000
+      "id": 1,                              // 主键 ID
+      "chainId": "ETH",                     // 链网络
+      "tokenSymbol": "USDT",                // 币种符号
+      "contractAddress": "0x5A98Fc23B...", // 合约地址
+      "contractDecimals": 18,               // 合约小数位
+      "displayDecimals": 4,                 // 展示小数位
+      "minDepositAmount": "10",             // 入金最小金额
+      "minWithdrawalAmount": "50",          // 出金最小金额
+      "maxWithdrawalAmount": "100000",      // 出金最大金额
+      "withdrawalFeeRate": "0.2",           // 出金手续费率
+      "withdrawalEnabled": true,            // 是否开启出金
+      "depositEnabled": true,               // 是否开启入金
+      "createdAt": 1767065966000,           // 创建时间（ms）
+      "updatedAt": 1767065966000            // 最后更新时间（ms）
     }
   ]
 }
@@ -2169,17 +2172,17 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 **请求体**：
 ```json
 {
-  "chainId": "ETH",
-  "tokenSymbol": "DAI",
-  "contractAddress": "0x6B175474E89094C44Da98b954EedeAC495271d0F",
-  "contractDecimals": 18,
-  "displayDecimals": 4,
-  "minDepositAmount": "10",
-  "minWithdrawalAmount": "50",
-  "maxWithdrawalAmount": "100000",
-  "withdrawalFeeRate": "0.2",
-  "withdrawalEnabled": true,
-  "depositEnabled": true
+  "chainId": "ETH",                                             // 链网络
+  "tokenSymbol": "DAI",                                        // 币种符号
+  "contractAddress": "0x6B175474E89094C44Da98b954EedeAC495271d0F", // 合约地址
+  "contractDecimals": 18,                                       // 合约小数位
+  "displayDecimals": 4,                                         // 展示小数位
+  "minDepositAmount": "10",                                     // 入金最小金额
+  "minWithdrawalAmount": "50",                                  // 出金最小金额
+  "maxWithdrawalAmount": "100000",                              // 出金最大金额
+  "withdrawalFeeRate": "0.2",                                   // 出金手续费率
+  "withdrawalEnabled": true,                                    // 是否开启出金
+  "depositEnabled": true                                        // 是否开启入金
 }
 ```
 
@@ -2194,9 +2197,9 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 **请求体**：
 ```json
 {
-  "id": 3,
-  "minDepositAmount": "20",
-  "withdrawalFeeRate": "0.3"
+  "id": 3,                        // 记录 ID（必填）
+  "minDepositAmount": "20",       // 入金最小金额
+  "withdrawalFeeRate": "0.3"      // 出金手续费率
 }
 ```
 
@@ -2210,8 +2213,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 ```json
 { "id": 3, "type": "withdrawal", "enabled": false }
 ```
-
-`type`：`deposit`（控制入金开关）/ `withdrawal`（控制出金开关）
+// id: 记录 ID；type: deposit（入金开关）/ withdrawal（出金开关）；enabled: true（开启）/false（关闭）
 
 ---
 
@@ -2239,12 +2241,12 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 {
   "success": true,
   "data": {
-    "currentDifferenceAmount": "4597153210000",
-    "pendingBatchCount": 12,
-    "todayDepositTotal": "4597153210000",
-    "todayWithdrawalTotal": "4597153210000",
-    "todayAdjustmentTotal": "4597153210000",
-    "updatedAt": 1740697200000
+    "currentDifferenceAmount": "4597153210000",  // 当前差异金额（USDC 最小单位）
+    "pendingBatchCount": 12,                     // 未关闭批次数量
+    "todayDepositTotal": "4597153210000",        // 今日入金总额（USDC 最小单位）
+    "todayWithdrawalTotal": "4597153210000",     // 今日出金总额（USDC 最小单位）
+    "todayAdjustmentTotal": "4597153210000",     // 今日调账总额
+    "updatedAt": 1740697200000                   // 数据更新时间（ms）
   }
 }
 ```
@@ -2299,40 +2301,40 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "data": {
     "records": [
       {
-        "id": 1,
-        "batchNo": "20231001",
-        "type": "withdrawal",
-        "uiType": "出金",
-        "createdAt": 1740697200000,
-        "executedAt": 1740697200000,
-        "batchTxTotal": "1453335000000",
-        "onchainTxTotal": "1777459410000",
-        "difference": "324124410000",
-        "differenceCount": 14,
-        "status": "comparing",
-        "uiStatus": "帐目比对中",
-        "closedAt": null
+        "id": 1,                                // 对账批次 ID
+        "batchNo": "20231001",                  // 对账批次号
+        "type": "withdrawal",                  // 类型：deposit/withdrawal
+        "uiType": "出金",                      // UI 展示类型
+        "createdAt": 1740697200000,            // 生成时间（ms）
+        "executedAt": 1740697200000,           // 对账执行时间（ms）
+        "batchTxTotal": "1453335000000",       // 批次交易总额（USDC 最小单位）
+        "onchainTxTotal": "1777459410000",     // 链上交易总额（USDC 最小单位）
+        "difference": "324124410000",          // 差额（USDC 最小单位）
+        "differenceCount": 14,                 // 差异记录数
+        "status": "comparing",                 // 原始状态
+        "uiStatus": "帐目比对中",              // UI 展示状态
+        "closedAt": null                       // 关闭时间（尚未关闭为 null）
       },
       {
-        "id": 2,
-        "batchNo": "20231002",
-        "type": "deposit",
-        "uiType": "入金",
-        "createdAt": 1740610800000,
-        "executedAt": 1740610800000,
-        "batchTxTotal": "432434130000",
-        "onchainTxTotal": "473847740000",
-        "difference": "41413610000",
-        "differenceCount": 20,
-        "status": "difference_pending",
-        "uiStatus": "存在差异，等待处理",
-        "closedAt": null
+        "id": 2,                                // 对账批次 ID
+        "batchNo": "20231002",                  // 对账批次号
+        "type": "deposit",                     // 入金类型
+        "uiType": "入金",                      // UI 展示类型
+        "createdAt": 1740610800000,            // 生成时间（ms）
+        "executedAt": 1740610800000,           // 对账执行时间（ms）
+        "batchTxTotal": "432434130000",        // 批次入金总额
+        "onchainTxTotal": "473847740000",      // 链上入金总额
+        "difference": "41413610000",           // 差额
+        "differenceCount": 20,                 // 差异条数
+        "status": "difference_pending",        // 存在差异待处理
+        "uiStatus": "存在差异，等待处理",         // UI 展示状态
+        "closedAt": null                       // 关闭时间（尚未关闭为 null）
       }
     ],
-    "total": 12,
-    "current": 1,
-    "pageSize": 20,
-    "pages": 1
+    "total": 12,   // 总批次数
+    "current": 1,  // 当前页
+    "pageSize": 20,// 每页条数
+    "pages": 1     // 总页数
   }
 }
 ```
@@ -2363,12 +2365,12 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 {
   "success": true,
   "data": {
-    "userId": "ID234",
-    "tradeAccountId": "ACC-ID234",
-    "walletAddress": "0x12345...345678",
-    "onchainBalance": "13431.2345",
-    "positionMargin": "331.3413",
-    "positionPnl": "331.3413"
+    "userId": "ID234",                     // 用户 ID
+    "tradeAccountId": "ACC-ID234",         // 交易账户 ID
+    "walletAddress": "0x12345...345678",   // 链上钱包地址
+    "onchainBalance": "13431.2345",        // 链上余额（USDC，4 位小数）
+    "positionMargin": "331.3413",          // 持仓保证金（USDC）
+    "positionPnl": "331.3413"             // 持仓 PnL（正盈负亏）
   }
 }
 ```
@@ -2416,36 +2418,36 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "data": {
     "records": [
       {
-        "orderId": "ORDER001",
-        "txHash": "TxHash1",
-        "type": "open_position",
-        "uiType": "开仓",
-        "fromAddress": "0x12345...345678",
-        "toAddress": "0x4f21...3dgew1",
-        "amount": "-413.2341",
-        "status": "pending_packing",
-        "uiStatus": "待打包",
-        "tradedAt": 1730440500000,
-        "updatedAt": 1730440500000
+        "orderId": "ORDER001",              // 内部交易订单 ID
+        "txHash": "TxHash1",               // 链上 TxHash
+        "type": "open_position",           // 类型原始值
+        "uiType": "开仓",                  // UI 展示类型
+        "fromAddress": "0x12345...345678", // 发起地址
+        "toAddress": "0x4f21...3dgew1",   // 接收地址
+        "amount": "-413.2341",            // 交易金额（正数入账，负数出账）
+        "status": "pending_packing",       // 状态原始值
+        "uiStatus": "待打包",              // UI 展示状态
+        "tradedAt": 1730440500000,         // 交易时间（ms）
+        "updatedAt": 1730440500000         // 更新时间（ms）
       },
       {
-        "orderId": "ORDER003",
-        "txHash": "TxHash3",
-        "type": "deposit",
-        "uiType": "充値",
-        "fromAddress": "0x12345...345678",
-        "toAddress": "0x4f21...3dgew1",
-        "amount": "+3000.113",
-        "status": "on_chain_confirming",
-        "uiStatus": "链上确认中",
-        "tradedAt": 1735784520000,
-        "updatedAt": 1735784520000
+        "orderId": "ORDER003",             // 内部交易订单 ID
+        "txHash": "TxHash3",              // 链上 TxHash
+        "type": "deposit",                 // 充値类型
+        "uiType": "充値",                  // UI 展示类型
+        "fromAddress": "0x12345...345678", // 发起地址
+        "toAddress": "0x4f21...3dgew1",   // 接收地址
+        "amount": "+3000.113",            // 入账金额（正数）
+        "status": "on_chain_confirming",   // 链上确认中
+        "uiStatus": "链上确认中",          // UI 展示状态
+        "tradedAt": 1735784520000,         // 交易时间（ms）
+        "updatedAt": 1735784520000         // 更新时间（ms）
       }
     ],
-    "total": 12,
-    "current": 1,
-    "pageSize": 20,
-    "pages": 1
+    "total": 12,   // 总记录数
+    "current": 1,  // 当前页
+    "pageSize": 20,// 每页条数
+    "pages": 1     // 总页数
   }
 }
 ```
@@ -2504,42 +2506,41 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `updateTime` | number\|null | 更新时间戳（ms） |
 
 **返回示例**：
-
 ```json
 {
   "success": true,
   "data": {
     "records": [
       {
-        "id": 1,
-        "fillOrderNo": "DFO_1775193352098_094372cb",
-        "userOrderNo": null,
-        "tradeAccountId": "178271288",
-        "tradeAccountAddress": "2ux2XZivbeFySjuTDx52HVukhvwsThRNkPHcWwzpz8A1",
-        "channelOrderNo": null,
-        "channelName": null,
-        "channelType": null,
-        "orderAmount": null,
-        "baseOrderAmount": null,
-        "actualAmount": 100.5,
-        "receiptAmount": null,
-        "baseReceiptAmount": null,
-        "exchangeRate": null,
-        "symbol": "USDC",
-        "baseCurrency": "USD",
-        "txHash": "6mP7BK8UozMcwQAAgHHQMcEYK22ZavvGHYbi1xqop9U81CMiAH",
-        "isCollected": true,
-        "remark": "人工补录",
-        "voucherPicture": null,
-        "status": "WAIT_CALLBACK",
-        "createTime": 1775193352098,
-        "updateTime": 1775193352098
+        "id": 1,                                            // 记录 ID
+        "fillOrderNo": "DFO_1775193352098_094372cb",       // 补单号（系统生成）
+        "userOrderNo": null,                               // 关联入金订单号（旧版兼容）
+        "tradeAccountId": "178271288",                    // 交易账户 ID
+        "tradeAccountAddress": "2ux2XZivbeFySjuTDx52HVukhvwsThRNkPHcWwzpz8A1", // 交易账户入金地址
+        "channelOrderNo": null,                           // 渠道订单号
+        "channelName": null,                              // 渠道名称
+        "channelType": null,                              // 渠道类型
+        "orderAmount": null,                              // 订单法币金额
+        "baseOrderAmount": null,                          // 基准货币金额（USD）
+        "actualAmount": 100.5,                            // 实际入金金额（USDC）
+        "receiptAmount": null,                            // 到账金额
+        "baseReceiptAmount": null,                        // 到账金额（USD）
+        "exchangeRate": null,                             // 汇率
+        "symbol": "USDC",                                // 货币单位
+        "baseCurrency": "USD",                           // 基准货币
+        "txHash": "6mP7BK8UozMcwQAAgHHQMcEYK22ZavvGHYbi1xqop9U81CMiAH", // 链上 TxHash
+        "isCollected": true,                              // 是否已归集
+        "remark": "人工补录",                          // 备注
+        "voucherPicture": null,                           // 凭证图片 URL
+        "status": "WAIT_CALLBACK",                       // WAIT_CALLBACK（待回调）/RECEIPT（已到账）
+        "createTime": 1775193352098,                      // 创建时间（ms）
+        "updateTime": 1775193352098                       // 更新时间（ms）
       }
     ],
-    "total": 1,
-    "current": 1,
-    "pageSize": 20,
-    "pages": 1
+    "total": 1,     // 总记录数
+    "current": 1,   // 当前页
+    "pageSize": 20, // 每页条数
+    "pages": 1      // 总页数
   }
 }
 ```
@@ -2587,13 +2588,13 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 {
   "success": true,
   "data": {
-    "valid": true,
-    "depositId": "dep_abc123",
-    "toAddress": "4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w",
-    "amount": "100.000000",
-    "chainId": "SOL",
-    "tokenId": "SOL_USDC",
-    "status": "completed"
+    "valid": true,                              // true: 校验通过
+    "depositId": "dep_abc123",                 // 关联入金记录 ID
+    "toAddress": "4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w", // 入金目标地址
+    "amount": "100.000000",                    // 入金金额（USDC 6 位小数）
+    "chainId": "SOL",                          // 链网络
+    "tokenId": "SOL_USDC",                     // 币种 ID
+    "status": "completed"                      // 入金状态
   }
 }
 ```
@@ -2603,6 +2604,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 {
   "success": true,
   "data": { "valid": false, "reason": "WRONG_ACCOUNT", "msg": "该TxHash非交易账户地址所产生" }
+  // valid: false 表示校验不通过；reason: WRONG_ACCOUNT（账户不匹配）/NOT_IN_DB（系统未检测到）
 }
 ```
 
@@ -2633,9 +2635,9 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `voucherPicture` | string | 否 | 凭证图片文件名（多张逗号分隔） |
 
 **返回示例**：
-
 ```json
 { "success": true, "data": { "fillOrderNo": "DFO_1743600000000_a1b2c3" } }
+// fillOrderNo: 系统生成的补单号
 ```
 
 **错误示例**：
@@ -2691,14 +2693,14 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 {
   "success": true,
   "data": {
-    "totalCount": 128,
-    "completedCount": 120,
-    "pendingCount": 5,
-    "failedCount": 3,
-    "totalOriginalAmount": "125430.000000",
-    "totalActualReceivedAmount": "124876.123456",
-    "totalCompensationAmount": "553.876544",
-    "completedCompensationAmount": "520.100000"
+    "totalCount": 128,                             // 总记录条数
+    "completedCount": 120,                        // 已完成铸造条数
+    "pendingCount": 5,                            // 待处理条数
+    "failedCount": 3,                             // 失败条数
+    "totalOriginalAmount": "125430.000000",       // 原始金额合计（USDC 可读）
+    "totalActualReceivedAmount": "124876.123456", // 实际到账合计（USDC 可读）
+    "totalCompensationAmount": "553.876544",      // 总补贴差额合计（USDC 可读）
+    "completedCompensationAmount": "520.100000"   // 已完成补贴金额（USDC 可读）
   }
 }
 ```
@@ -2735,31 +2737,31 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "data": {
     "records": [
       {
-        "compensationId": "dc_bridge_ORDER123_1712345678901",
-        "userId": "123456",
-        "depositId": "DEP-1712345678-abcd1234",
-        "bridgeOrderId": "ORDER123",
-        "swapOrderId": null,
-        "sourceChain": "ETH",
-        "sourceToken": "USDT",
-        "originalTxHash": "0xabc123...",
-        "originalAmount": "1000.000000",
-        "actualReceivedAmount": "998.712345",
-        "compensationAmount": "1.287655",
-        "originalAmountRaw": "1000000000",
-        "actualReceivedAmountRaw": "998712345",
-        "compensationAmountRaw": "1287655",
-        "mintTxSignature": "5Kj7f...",
-        "status": "completed",
-        "errorMessage": null,
-        "createdAt": 1712345678000,
-        "updatedAt": 1712345679000
+        "compensationId": "dc_bridge_ORDER123_1712345678901", // 补贴记录唯一 ID
+        "userId": "123456",                                   // 用户 ID
+        "depositId": "DEP-1712345678-abcd1234",              // 关联入金记录 ID
+        "bridgeOrderId": "ORDER123",                         // 关联 Bridge 订单号
+        "swapOrderId": null,                                  // 关联 Swap 订单号
+        "sourceChain": "ETH",                               // 原始来源链
+        "sourceToken": "USDT",                              // 原始代币
+        "originalTxHash": "0xabc123...",                    // 初始交易链上 TxHash
+        "originalAmount": "1000.000000",                    // 原始金额（USDC）
+        "actualReceivedAmount": "998.712345",               // 实际到账金额（USDC）
+        "compensationAmount": "1.287655",                   // 补贴差额 = 原始 - 到账
+        "originalAmountRaw": "1000000000",                  // 原始金额微单位原始值
+        "actualReceivedAmountRaw": "998712345",             // 到账金额微单位原始值
+        "compensationAmountRaw": "1287655",                 // 补贴差额微单位原始值
+        "mintTxSignature": "5Kj7f...",                      // MUSD 铸造交易签名（Solana）
+        "status": "completed",                              // 状态：pending/completed/failed
+        "errorMessage": null,                               // 失败时的错误信息
+        "createdAt": 1712345678000,                         // 创建时间戳（ms）
+        "updatedAt": 1712345679000                          // 更新时间戳（ms）
       }
     ],
-    "total": 128,
-    "current": 1,
-    "pageSize": 20,
-    "pages": 7
+    "total": 128,       // 总条数
+    "current": 1,       // 当前页码
+    "pageSize": 20,     // 每页条数
+    "pages": 7          // 总页数
   }
 }
 ```
@@ -3233,34 +3235,34 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "data": {
     "coldWallets": [
       {
-        "walletId": "pw_xxx",
-        "walletName": null,
-        "avatarUrl": null,
-        "type": "cold",
-        "chainId": "SOL",
-        "address": "3A4ACtFD...5ZvFvm7r",
-        "balance": "145414.3445",
-        "maxCapacity": "1000000.00",
-        "healthCapacity": null,
-        "weightOrder": 1,
-        "status": "active",
-        "lastSyncAt": 1767065966000
+        "walletId": "pw_xxx",                   // 钱包 ID
+        "walletName": null,                      // 钱包名称
+        "avatarUrl": null,                       // 头像图片 URL
+        "type": "cold",                          // cold（冷钱包）/ hot（热钱包）
+        "chainId": "SOL",                        // 链网络
+        "address": "3A4ACtFD...5ZvFvm7r",        // 钱包地址
+        "balance": "145414.3445",                // 当前余额（USDC）
+        "maxCapacity": "1000000.00",             // 最大存储量（USDC）
+        "healthCapacity": null,                  // 健康存储量（USDC，冷钱包无此字段）
+        "weightOrder": 1,                        // 权重排序
+        "status": "active",                      // active（活跃）/ frozen（冻结）
+        "lastSyncAt": 1767065966000              // 余额最后同步时间（ms）
       }
     ],
     "hotWallets": [
       {
-        "walletId": "pw_yyy",
-        "walletName": "热钱包1",
-        "avatarUrl": "https://...",
-        "type": "hot",
-        "chainId": "SOL",
-        "address": "3A4ACtFD...5ZvFvm7r",
-        "balance": "145414.3445",
-        "maxCapacity": "1000000.00",
-        "healthCapacity": "500000.00",
-        "weightOrder": 1,
-        "status": "active",
-        "lastSyncAt": 1767065966000
+        "walletId": "pw_yyy",                   // 钱包 ID
+        "walletName": "热钱包1",                 // 钱包名称
+        "avatarUrl": "https://...",              // 头像图片 URL
+        "type": "hot",                           // 热钱包
+        "chainId": "SOL",                        // 链网络
+        "address": "3A4ACtFD...5ZvFvm7r",        // 钱包地址
+        "balance": "145414.3445",                // 当前余额（USDC）
+        "maxCapacity": "1000000.00",             // 最大存储量（USDC）
+        "healthCapacity": "500000.00",           // 健康存储量（USDC）
+        "weightOrder": 1,                        // 权重排序
+        "status": "active",                      // active（活跃）/ frozen（冻结）
+        "lastSyncAt": 1767065966000              // 余额最后同步时间（ms）
       }
     ]
   }
@@ -3325,16 +3327,16 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "success": true,
   "data": {
     "gasSpending": [
-      { "chainId": "SOL",  "chainName": "Solna链",      "gasCurrency": "SOL", "totalSpent": "71.5321" },
-      { "chainId": "ETH",  "chainName": "Ethereum链",    "gasCurrency": "ETH", "totalSpent": "1.5321" },
-      { "chainId": "TRON", "chainName": "Tron链",        "gasCurrency": "TRX", "totalSpent": "4171.5321" },
-      { "chainId": "BNB",  "chainName": "BNB Chain链",   "gasCurrency": "BNB", "totalSpent": "6232.5321" }
+      { "chainId": "SOL",  "chainName": "Solna链",      "gasCurrency": "SOL", "totalSpent": "71.5321" },   // SOL 链累计 Gas 支出
+      { "chainId": "ETH",  "chainName": "Ethereum链",    "gasCurrency": "ETH", "totalSpent": "1.5321" },    // ETH 链累计 Gas 支出
+      { "chainId": "TRON", "chainName": "Tron链",        "gasCurrency": "TRX", "totalSpent": "4171.5321" }, // TRON 链累计 Gas 支出
+      { "chainId": "BNB",  "chainName": "BNB Chain链",   "gasCurrency": "BNB", "totalSpent": "6232.5321" }  // BNB 链累计 Gas 支出
     ],
     "walletList": [
-      { "chainId": "SOL",  "chainName": "Solna链",    "address": "0x4f21...3dgew1", "balance": "31.34521", "currency": "SOL" },
-      { "chainId": "ETH",  "chainName": "Ethereum链", "address": "0x4f21...3dgew1", "balance": "31.34521", "currency": "ETH" },
-      { "chainId": "TRON", "chainName": "Tron链",     "address": "0x4f21...3dgew1", "balance": "31.34521", "currency": "TRX" },
-      { "chainId": "BNB",  "chainName": "BNB Chain链","address": "0x4f21...3dgew1", "balance": "1234.12341","currency": "BNB" }
+      { "chainId": "SOL",  "chainName": "Solna链",    "address": "0x4f21...3dgew1", "balance": "31.34521", "currency": "SOL" },   // SOL 链 Gas 钱包
+      { "chainId": "ETH",  "chainName": "Ethereum链", "address": "0x4f21...3dgew1", "balance": "31.34521", "currency": "ETH" },   // ETH 链 Gas 钱包
+      { "chainId": "TRON", "chainName": "Tron链",     "address": "0x4f21...3dgew1", "balance": "31.34521", "currency": "TRX" },   // TRON 链 Gas 钱包
+      { "chainId": "BNB",  "chainName": "BNB Chain链","address": "0x4f21...3dgew1", "balance": "1234.12341","currency": "BNB" }   // BNB 链 Gas 钱包
     ]
   }
 }
@@ -3477,37 +3479,37 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "success": true,
   "data": {
     "task": {
-      "taskId": "DCRJ202602280001345",
-      "createdAt": 1767065966000,
-      "updatedAt": 1767065966000,
-      "status": "completed"
+      "taskId": "DCRJ202602280001345",    // 归集任务 ID
+      "createdAt": 1767065966000,         // 任务创建时间（ms）
+      "updatedAt": 1767065966000,         // 最后更新时间（ms）
+      "status": "completed"               // 任务状态：pending/running/completed/failed
     },
     "kpi": {
-      "totalWallets":   971,
-      "successWallets": 970,
-      "failWallets":    1,
-      "totalAmount":    "971.5321",
-      "successAmount":  "971.5321",
-      "failAmount":     "0.0000"
+      "totalWallets":   971,              // 归集账户总数
+      "successWallets": 970,              // 归集成功账户数
+      "failWallets":    1,               // 归集失败账户数
+      "totalAmount":    "971.5321",      // 归集总金额（USDC）
+      "successAmount":  "971.5321",      // 归集成功金额（USDC）
+      "failAmount":     "0.0000"         // 归集失败金额（USDC）
     },
     "transactions": {
       "records": [
         {
-          "txId": "ct_xxx",
-          "txHash": "3DFGSA33...4142SFG",
-          "fromAddress": "0x12345...345678",
-          "toWallet": "0x12345...345678",
-          "amount": "41.0000",
-          "gasFee": "0.00041",
-          "status": "confirmed",
-          "uiStatus": "确认完成",
-          "collectedAt": 1767065966000
+          "txId": "ct_xxx",                       // 内部交易 ID
+          "txHash": "3DFGSA33...4142SFG",         // 链上 TxHash
+          "fromAddress": "0x12345...345678",      // 发起地址（用户钱包）
+          "toWallet": "0x12345...345678",         // 归集到账热钱包地址
+          "amount": "41.0000",                   // 归集金额（USDC）
+          "gasFee": "0.00041",                   // Gas 费
+          "status": "confirmed",                 // 状态原始值
+          "uiStatus": "确认完成",              // UI 展示状态
+          "collectedAt": 1767065966000           // 归集时间（ms）
         }
       ],
-      "total": 971,
-      "current": 1,
-      "pageSize": 20,
-      "pages": 49
+      "total": 971,   // 总记录数
+      "current": 1,   // 当前页
+      "pageSize": 20, // 每页条数
+      "pages": 49     // 总页数
     }
   }
 }
@@ -3624,61 +3626,61 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "success": true,
   "data": [
     {
-      "chainId": "solana",
-      "displayName": "Solana",
-      "shortName": "Solana",
-      "icon": "solana",
-      "iconUrl": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png",
-      "nativeToken": "SOL",
-      "minDeposit": "10",
-      "estimatedTime": "< 10s",
-      "requiresBridge": false,
+      "chainId": "solana",               // 链 ID：solana / ethereum / tron
+      "displayName": "Solana",           // 链展示名称
+      "shortName": "Solana",             // 链简称
+      "icon": "solana",                  // 图标 slug
+      "iconUrl": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png", // 链图标 URL
+      "nativeToken": "SOL",              // 原生代币
+      "minDeposit": "10",                // 该链最小充値（USD）
+      "estimatedTime": "< 10s",          // 预计到账时间
+      "requiresBridge": false,           // 是否需要跨链桥
       "supportedTokens": [
         {
-          "symbol": "USDC",
-          "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-          "decimals": 6,
-          "displayDecimals": 2,
-          "displayName": "USD Coin",
-          "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
-          "minDeposit": "10"
+          "symbol": "USDC",              // 币种符号
+          "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // 币种合约地址
+          "decimals": 6,                 // 合约小数位
+          "displayDecimals": 2,          // 前端展示小数位
+          "displayName": "USD Coin",     // 币种展示名称
+          "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", // 币种图标 URL
+          "minDeposit": "10"             // 该币种在该链最小充値
         },
         {
-          "symbol": "USDT",
-          "contractAddress": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
-          "decimals": 6,
-          "displayDecimals": 2,
-          "displayName": "Tether USD",
-          "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png",
-          "minDeposit": "10"
+          "symbol": "USDT",                  // 币种符号
+          "contractAddress": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // 币种合约地址
+          "decimals": 6,                     // 合约小数位
+          "displayDecimals": 2,              // 前端展示小数位
+          "displayName": "Tether USD",       // 币种展示名称
+          "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png", // 币种图标 URL
+          "minDeposit": "10"                 // 该币种在该链最小充値
         }
       ]
     },
     {
-      "chainId": "ethereum",
-      "displayName": "Ethereum",
-      "shortName": "ETH",
-      "icon": "ethereum",
-      "iconUrl": "https://assets.coingecko.com/coins/images/279/standard/ethereum.png",
-      "nativeToken": "ETH",
-      "minDeposit": "10",
-      "estimatedTime": "3-10 分钟",
-      "requiresBridge": true,
+      "chainId": "ethereum",               // 链 ID
+      "displayName": "Ethereum",           // 链展示名称
+      "shortName": "ETH",                  // 链简称
+      "icon": "ethereum",                  // 图标 slug
+      "iconUrl": "https://assets.coingecko.com/coins/images/279/standard/ethereum.png", // 链图标 URL
+      "nativeToken": "ETH",                // 原生代币
+      "minDeposit": "10",                  // 该链最小充値（USD）
+      "estimatedTime": "3-10 分钟",        // 预计到账时间
+      "requiresBridge": true,              // ETH 链需要跨链桥
       "supportedTokens": [
         { "symbol": "USDT", "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png", "decimals": 6, "displayDecimals": 2, "minDeposit": "10", "contractAddress": "0xdAC17F958D2ee523a2206206994597C13D831ec7", "displayName": "Tether USD" },
         { "symbol": "USDC", "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", "decimals": 6, "displayDecimals": 2, "minDeposit": "10", "contractAddress": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "displayName": "USD Coin" }
       ]
     },
     {
-      "chainId": "tron",
-      "displayName": "TRON",
-      "shortName": "TRON",
-      "icon": "tron",
-      "iconUrl": "https://assets.coingecko.com/coins/images/1094/standard/tron-logo.png",
-      "nativeToken": "TRX",
-      "minDeposit": "20",
-      "estimatedTime": "3-5 分钟",
-      "requiresBridge": true,
+      "chainId": "tron",                   // 链 ID
+      "displayName": "TRON",               // 链展示名称
+      "shortName": "TRON",                 // 链简称
+      "icon": "tron",                      // 图标 slug
+      "iconUrl": "https://assets.coingecko.com/coins/images/1094/standard/tron-logo.png", // 链图标 URL
+      "nativeToken": "TRX",                // 原生代币
+      "minDeposit": "20",                  // TRON 链最小充値 20 USD
+      "estimatedTime": "3-5 分钟",         // 预计到账时间
+      "requiresBridge": true,              // 是否需要跨链桥
       "supportedTokens": [
         { "symbol": "USDT", "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png", "decimals": 6, "displayDecimals": 2, "minDeposit": "20", "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "displayName": "Tether USD" },
         { "symbol": "USDC", "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", "decimals": 6, "displayDecimals": 2, "minDeposit": "20", "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "displayName": "USD Coin" }
@@ -3706,22 +3708,22 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
   "success": true,
   "data": [
     {
-      "symbol": "USDC",
-      "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-      "decimals": 6,
-      "displayDecimals": 2,
-      "displayName": "USD Coin",
-      "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
-      "supportedChains": ["solana", "ethereum", "tron"]
+      "symbol": "USDC",              // 币种符号
+      "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // 币种合约地址
+      "decimals": 6,                 // 合约小数位
+      "displayDecimals": 2,          // 前端展示小数位
+      "displayName": "USD Coin",     // 币种展示名称
+      "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", // 币种图标 URL
+      "supportedChains": ["solana", "ethereum", "tron"]  // 支持充値的链列表
     },
     {
-      "symbol": "USDT",
-      "contractAddress": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
-      "decimals": 6,
-      "displayDecimals": 2,
-      "displayName": "Tether USD",
-      "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png",
-      "supportedChains": ["solana", "ethereum", "tron"]
+      "symbol": "USDT",                  // 币种符号
+      "contractAddress": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", // 币种合约地址
+      "decimals": 6,                     // 合约小数位
+      "displayDecimals": 2,              // 前端展示小数位
+      "displayName": "Tether USD",       // 币种展示名称
+      "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png", // 币种图标 URL
+      "supportedChains": ["solana", "ethereum", "tron"]  // 支持充値的链列表
     }
   ]
 }
@@ -3732,8 +3734,8 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 {
   "success": true,
   "data": [
-    { "symbol": "USDT", "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "decimals": 6, "displayDecimals": 2, "displayName": "Tether USD", "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png", "minDeposit": "20" },
-    { "symbol": "USDC", "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "decimals": 6, "displayDecimals": 2, "displayName": "USD Coin", "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", "minDeposit": "20" }
+    { "symbol": "USDT", "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", "decimals": 6, "displayDecimals": 2, "displayName": "Tether USD", "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png", "minDeposit": "20" },  // TRON-USDT
+    { "symbol": "USDC", "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", "decimals": 6, "displayDecimals": 2, "displayName": "USD Coin", "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", "minDeposit": "20" }   // TRON-USDC
   ]
 }
 ```
@@ -3762,45 +3764,45 @@ Authorization: Bearer <Privy Access Token>
 {
   "success": true,
   "data": {
-    "chain": "tron",
-    "displayName": "TRON",
-    "shortName": "TRON",
-    "icon": "tron",
-    "iconUrl": "https://assets.coingecko.com/coins/images/1094/standard/tron-logo.png",
-    "address": "TYxxx...",
-    "walletId": "privy-wallet-xxx",
-    "walletCreated": true,
-    "justCreated": false,
-    "nativeToken": "TRX",
+    "chain": "tron",                 // 链 ID：solana / ethereum / tron
+    "displayName": "TRON",          // 链展示名称
+    "shortName": "TRON",            // 链简称
+    "icon": "tron",                  // 图标 slug
+    "iconUrl": "https://assets.coingecko.com/coins/images/1094/standard/tron-logo.png",  // 链图标 URL
+    "address": "TYxxx...",           // 用户充值地址
+    "walletId": "privy-wallet-xxx",  // Privy 钱包 ID
+    "walletCreated": true,           // true: 已有钱包
+    "justCreated": false,            // true: 本次新建；false: 使用已有钱包
+    "nativeToken": "TRX",            // 原生代币（用于 Gas）
     "supportedTokens": [
       {
-        "symbol": "USDT",
-        "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
-        "decimals": 6,
-        "displayDecimals": 2,
-        "displayName": "Tether USD",
-        "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png",
-        "minDeposit": "20"
+        "symbol": "USDT",                            // 币种符号
+        "contractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", // 合约地址
+        "decimals": 6,                               // 合约小数位
+        "displayDecimals": 2,                        // 前端展示小数位
+        "displayName": "Tether USD",                 // 展示名称
+        "iconUrl": "https://assets.coingecko.com/coins/images/325/standard/Tether.png", // 币种图标 URL
+        "minDeposit": "20"                           // 该币种最小充值（USD）
       },
       {
-        "symbol": "USDC",
-        "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8",
-        "decimals": 6,
-        "displayDecimals": 2,
-        "displayName": "USD Coin",
-        "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
-        "minDeposit": "20"
+        "symbol": "USDC",                            // 币种符号
+        "contractAddress": "TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", // 合约地址
+        "decimals": 6,                               // 合约小数位
+        "displayDecimals": 2,                        // 前端展示小数位
+        "displayName": "USD Coin",                   // 展示名称
+        "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", // 币种图标 URL
+        "minDeposit": "20"                           // 该币种最小充值（USD）
       }
     ],
-    "requiresBridge": true,
-    "minDeposit": "20",
-    "estimatedTime": "3-5 分钟",
+    "requiresBridge": true,          // 是否需要跨链桥（Solana 直转为 false）
+    "minDeposit": "20",              // 该地址最小充值金额（USD）
+    "estimatedTime": "3-5 分钟",   // 预计到账时间
     "tips": [
       "Mullet只支持Solana链的USDC，转入非Solana链USDC资产Mullet会进行跨链桥交易/Swap交易",
       "最低充值20 USD，低于20 USD不上账",
       "充值请勿转入不支持的币种，不支持的币种充值到该地址一律销毁处理",
       "跨链桥服务由多个桥服务商提供，Mullet会采用最优报价交易"
-    ]
+    ]  // 充值注意事项列表
   }
 }
 ```
@@ -3859,25 +3861,25 @@ Authorization: Bearer <Privy Access Token>
   "success": true,
   "data": [
     {
-      "chainId": "Solana",
-      "displayName": "Solana",
-      "shortName": "SOL",
-      "icon": "solana",
-      "iconUrl": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png",
-      "addressRegex": "^[1-9A-HJ-NP-Za-km-z]{32,44}$",
-      "addressPlaceholder": "请输入 Solana 地址",
-      "requiresBridge": false,
-      "estimatedTime": "< 10s",
-      "minWithdraw": "200",
+      "chainId": "Solana",           // 链 ID
+      "displayName": "Solana",       // 链展示名称
+      "shortName": "SOL",            // 链简称
+      "icon": "solana",              // 图标 slug
+      "iconUrl": "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png", // 链图标 URL
+      "addressRegex": "^[1-9A-HJ-NP-Za-km-z]{32,44}$", // 地址格式校验正则（前端用 new RegExp(value) 构造）
+      "addressPlaceholder": "请输入 Solana 地址",        // 地址输入框 placeholder
+      "requiresBridge": false,       // 是否需要跨链桥（Solana 直转为 false）
+      "estimatedTime": "< 10s",      // 预计到账时间
+      "minWithdraw": "200",          // 该链最低出金（USD）
       "supportedTokens": [
         {
-          "symbol": "USDC",
-          "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-          "decimals": 6,
-          "displayDecimals": 2,
-          "displayName": "USD Coin",
-          "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
-          "minWithdraw": "200"
+          "symbol": "USDC",          // 币种符号
+          "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // 合约地址
+          "decimals": 6,             // 合约小数位
+          "displayDecimals": 2,      // 前端展示小数位
+          "displayName": "USD Coin", // 展示名称
+          "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", // 币种图标 URL
+          "minWithdraw": "200"       // 该币种在该链的最低出金（USD）
         }
       ]
     }
@@ -3903,11 +3905,11 @@ Authorization: Bearer <Privy Access Token>
   "success": true,
   "data": [
     {
-      "symbol": "USDC",
-      "displayName": "USD Coin",
-      "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
-      "supportedChains": ["Solana"],
-      "minWithdraw": "200"
+      "symbol": "USDC",              // 币种符号
+      "displayName": "USD Coin",     // 展示名称
+      "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", // 币种图标 URL
+      "supportedChains": ["Solana"], // 支持出金的链列表
+      "minWithdraw": "200"           // 最小出金金额（USD）
     }
   ]
 }
@@ -3919,13 +3921,13 @@ Authorization: Bearer <Privy Access Token>
   "success": true,
   "data": [
     {
-      "symbol": "USDC",
-      "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-      "decimals": 6,
-      "displayDecimals": 2,
-      "displayName": "USD Coin",
-      "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png",
-      "minWithdraw": "200"
+      "symbol": "USDC",              // 币种符号
+      "contractAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // 合约地址
+      "decimals": 6,                 // 合约小数位
+      "displayDecimals": 2,          // 前端展示小数位
+      "displayName": "USD Coin",     // 展示名称
+      "iconUrl": "https://assets.coingecko.com/coins/images/6319/standard/usdc.png", // 币种图标 URL
+      "minWithdraw": "200"           // 该币种最小出金（USD）
     }
   ]
 }
@@ -3949,16 +3951,16 @@ Authorization: Bearer <Privy Access Token>
 
 为社交登录用户创建 Privy 托管 Solana 钱包（幂等）。
 
-**请求体**：`{ "tradeAccountId": "ACC-1767062988" }`
+**请求体**：`{ "tradeAccountId": "ACC-1767062988" }`  // 交易账户 ID
 
 **响应**：
 ```json
 {
   "success": true,
-  "address": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
-  "walletId": "privy-wallet-xxxxxxxxxx",
-  "chain": "solana",
-  "existing": false
+  "address": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH", // 创建成功的 Solana 地址
+  "walletId": "privy-wallet-xxxxxxxxxx",                  // Privy 钱包 ID
+  "chain": "solana",                                      // 链类型
+  "existing": false                                       // false: 新建；true: 已存在（幂等）
 }
 ```
 
@@ -3999,14 +4001,14 @@ Authorization: Bearer <Privy Access Token>
   "code": 200,
   "msg": "ok",
   "data": {
-    "address": "BWeLyCoK...",
-    "solPrice": 89.78,
-    "totalUsdValue": 197.50,
-    "insufficientBalance": false,
-    "gasBalance": { "token": "SOL", "amount": "0.200000000", "usdValue": 17.96 },
+    "address": "BWeLyCoK...",            // 查询的钱包地址
+    "solPrice": 89.78,                   // SOL 当前 USD 价格（来自 Binance）
+    "totalUsdValue": 197.50,             // 可提现 token 总估值（USDC + USDT，不含 SOL）
+    "insufficientBalance": false,        // 余额不足标志（总估值 < $10 时为 true）
+    "gasBalance": { "token": "SOL", "amount": "0.200000000", "usdValue": 17.96 }, // SOL Gas 余额（独立字段，不在 balances 中）
     "balances": [
-      { "symbol": "USDC", "usdValue": 125.50, "amount": "125.500000", "minAmount": "10" },
-      { "symbol": "USDT", "usdValue": 72.00,  "amount": "72.000000",  "minAmount": "10" }
+      { "symbol": "USDC", "usdValue": 125.50, "amount": "125.500000", "minAmount": "10" }, // USDC 余额
+      { "symbol": "USDT", "usdValue": 72.00,  "amount": "72.000000",  "minAmount": "10" }  // USDT 余额
     ]
   }
 }
@@ -4031,9 +4033,9 @@ Authorization: Bearer <Privy Access Token>
 **余额不足示例**（totalUsdValue < $10）：
 ```json
 {
-  "totalUsdValue": 3.50,
-  "insufficientBalance": true,
-  "insufficientBalanceMessage": "当前余额 $3.5 不足最低出金要求 $10"
+  "totalUsdValue": 3.50,                       // 当前余额折合 USD
+  "insufficientBalance": true,                 // 余额不足标志
+  "insufficientBalanceMessage": "当前余额 $3.5 不足最低出金要求 $10" // 前端提示文案
 }
 ```
 
@@ -4048,10 +4050,10 @@ Authorization: Bearer <Privy Access Token>
 **请求体**：
 ```json
 {
-  "tradeAccountId": "ACC-xxx",
-  "mode": "onchain",
-  "chain": "SOL",
-  "token": "USDC"
+  "tradeAccountId": "ACC-xxx",  // 交易账户 ID
+  "mode": "onchain",            // 充值模式：onchain（链上直充）/ bridge（跨链桥）/ onramp（法币购买）
+  "chain": "SOL",               // 目标链
+  "token": "USDC"               // 充值币种
 }
 ```
 
@@ -4093,23 +4095,23 @@ Authorization: Bearer <Privy Access Token>
 **方式一：verifyCode（OTP 令牌）**：
 ```json
 {
-  "tradeAccountId": "ACC-xxx",
-  "toAddress": "3NZAY8L...",
-  "token": "USDC",
-  "amount": "10000000",
-  "verifyCode": "a3f9bc..."
+  "tradeAccountId": "ACC-xxx",   // 交易账户 ID
+  "toAddress": "3NZAY8L...",     // 目标 Solana 地址
+  "token": "USDC",               // 转账币种
+  "amount": "10000000",          // 转账数量（最小单位，USC 6位精度）
+  "verifyCode": "a3f9bc..."      // OTP 安全令牌
 }
 ```
 
 **方式二：walletSignature（钱包签名）**：
 ```json
 {
-  "tradeAccountId": "ACC-xxx",
-  "toAddress": "3NZAY8L...",
-  "token": "USDC",
-  "amount": "10000000",
-  "withdrawMessage": "Mullet Finance\nAction: withdrawal\nAddress: 3NZAY8L...\nTimestamp: 1773399739",
-  "walletSignature": "5J3mBg..."
+  "tradeAccountId": "ACC-xxx",        // 交易账户 ID
+  "toAddress": "3NZAY8L...",           // 目标 Solana 地址
+  "token": "USDC",                     // 转账币种
+  "amount": "10000000",                // 转账数量（最小单位）
+  "withdrawMessage": "Mullet Finance\nAction: withdrawal\nAddress: 3NZAY8L...\nTimestamp: 1773399739", // 原始消息（从 /api/verify/withdraw-message 获取）
+  "walletSignature": "5J3mBg..."       // 钱包对消息的签名（Solana: base58 编码）
 }
 ```
 
@@ -4117,8 +4119,8 @@ Authorization: Bearer <Privy Access Token>
 ```json
 {
   "success": true,
-  "txHash": "4fbV68hgZei...",
-  "explorerUrl": "https://solscan.io/tx/4fbV68hgZei..."
+  "txHash": "4fbV68hgZei...",          // Solana 交易哈希
+  "explorerUrl": "https://solscan.io/tx/4fbV68hgZei..."  // 区块链浏览器链接
 }
 ```
 
@@ -4177,28 +4179,28 @@ Authorization: Bearer <Privy Access Token>
   "quote": {
     "estimation": {
       "srcChainTokenIn": {
-        "chainId": 7565164,
-        "symbol": "USDC",
-        "decimals": 6,
-        "amount": "50000000",
-        "approximateOperatingExpense": "931117",
-        "approximateUsdValue": 50
+        "chainId": 7565164,                          // 来源链 ID（Solana）
+        "symbol": "USDC",                            // 来源代币
+        "decimals": 6,                               // 精度
+        "amount": "50000000",                        // 来源数量（最小单位）
+        "approximateOperatingExpense": "931117",     // 预计运营费（最小单位）
+        "approximateUsdValue": 50                    // 来源 USD 价值
       },
       "dstChainTokenOut": {
-        "chainId": 1,
-        "symbol": "USDC",
-        "decimals": 6,
-        "amount": "49028891",
-        "recommendedAmount": "49028891",
-        "approximateUsdValue": 49.009122
+        "chainId": 1,                                // 目标链 ID（Ethereum）
+        "symbol": "USDC",                            // 目标代币
+        "decimals": 6,                               // 精度
+        "amount": "49028891",                        // 预计到账数量（最小单位）
+        "recommendedAmount": "49028891",             // 推荐数量
+        "approximateUsdValue": 49.009122             // 目标 USD 价值
       },
       "costsDetails": [
-        { "type": "DlnProtocolFee", "payload": { "feeAmount": "20000", "feeBps": "4" } },
-        { "type": "EstimatedOperatingExpenses", "payload": { "amountIn": "931117" } }
+        { "type": "DlnProtocolFee", "payload": { "feeAmount": "20000", "feeBps": "4" } },  // 协议费 0.04%
+        { "type": "EstimatedOperatingExpenses", "payload": { "amountIn": "931117" } }       // 运营费
       ]
     },
     "order": {
-      "approximateFulfillmentDelay": 21
+      "approximateFulfillmentDelay": 21  // 预计完成延迟（秒）
     }
   }
 }
@@ -4220,10 +4222,10 @@ Authorization: Bearer <Privy Access Token>
 **任务存在时响应**：
 ```json
 {
-  "taskId": "task_xxx",
-  "status": "completed",
-  "step1": { "txHash": "SOL tx hash", "status": "success" },
-  "step2": { "orderId": "deBridge orderId", "status": "Fulfilled" }
+  "taskId": "task_xxx",                   // 异步任务 ID
+  "status": "completed",                  // 任务状态：pending/step1_done/completed/failed
+  "step1": { "txHash": "SOL tx hash", "status": "success" },    // 第一跳状态（Solana → BSC）
+  "step2": { "orderId": "deBridge orderId", "status": "Fulfilled" }  // 第二跳状态（BSC → TRON）
 }
 ```
 
@@ -4248,11 +4250,11 @@ const poll = setInterval(async () => {
 **请求体**：
 ```json
 {
-  "tradeAccountId": "ACC-xxx",
-  "targetChain": "Ethereum",
-  "targetToken": "USDC",
-  "destinationAddress": "0x742d35Cc...",
-  "amount": "50000000"
+  "tradeAccountId": "ACC-xxx",             // 交易账户 ID
+  "targetChain": "Ethereum",              // 目标链：Ethereum / BSC / Arbitrum / Base / Tron
+  "targetToken": "USDC",                 // 目标币种
+  "destinationAddress": "0x742d35Cc...", // 收款地址
+  "amount": "50000000"                   // 出金数量（最小单位，USC 6位精度）
 }
 ```
 
@@ -4260,16 +4262,16 @@ const poll = setInterval(async () => {
 
 **响应（非 TRON）**：
 ```json
-{ "success": true, "txHash": "Solana tx hash", "orderId": "deBridge order ID" }
+{ "success": true, "txHash": "Solana tx hash", "orderId": "deBridge order ID" }  // txHash: Solana 交易哈希，orderId: deBridge 订单 ID
 ```
 
 **响应（TRON 两跳）**：
 ```json
 {
   "success": true,
-  "taskId": "task_xxx",
-  "step1": { "txHash": "SOL → BSC tx hash" },
-  "step2": { "orderId": "BSC → TRON deBridge orderId" }
+  "taskId": "task_xxx",                          // 异步任务 ID（前端轮询用）
+  "step1": { "txHash": "SOL → BSC tx hash" },   // 第一跳: Solana → BSC 交易哈希
+  "step2": { "orderId": "BSC → TRON deBridge orderId" } // 第二跳: BSC → TRON deBridge 订单 ID
 }
 ```
 
@@ -4285,9 +4287,10 @@ const poll = setInterval(async () => {
 
 创建 TRON 服务端钱包（幂等）。
 
-**请求体**：`{ "tradeAccountId": "ACC-xxx" }`
+**请求体**：`{ "tradeAccountId": "ACC-xxx" }`  // 交易账户 ID
 
 **响应**：`{ "address": "TYxxx...", "walletId": "privy-wallet-xxx", "chain": "tron", "existing": false }`
+// address: TRON 钉包地址，existing: false 表示新建
 
 **前端实现** ✅ `serverWalletService.ts`
 
@@ -4307,7 +4310,13 @@ const poll = setInterval(async () => {
 
 **请求体**：
 ```json
-{ "tradeAccountId": "ACC-xxx", "transaction": { "raw_data": {}, "raw_data_hex": "0a02..." } }
+{
+  "tradeAccountId": "ACC-xxx",   // 交易账户 ID
+  "transaction": {
+    "raw_data": {},              // TRON 交易原始数据对象
+    "raw_data_hex": "0a02..."    // 十六进制编码的原始数据
+  }
+}
 ```
 
 ---
@@ -4326,9 +4335,10 @@ Gas 赞助 + 签名一体（用户免 TRX 费用）。结构同 `/sign`。
 
 ### POST /api/server-wallet/create
 
-**请求体**：`{ "chain": "bsc", "tradeAccountId": "ACC-xxx" }`
+**请求体**：`{ "chain": "bsc", "tradeAccountId": "ACC-xxx" }`  // chain: EVM 公链名称
 
 **响应**：`{ "address": "0xabc...", "walletId": "...", "chain": "bsc", "chainType": "ethereum", "existing": false }`
+// address: EVM 地址，chainType: 底层钉包类型，existing: false 表示新建
 
 **前端实现** ✅ `serverWalletService.ts`（`createServerWallet`）
 
@@ -4353,12 +4363,12 @@ Gas 赞助 + 签名一体（用户免 TRX 费用）。结构同 `/sign`。
 {
   "success": true,
   "data": [
-    { "chainId": "ETH",  "chainName": "Ethereum", "tokens": ["USDT", "USDC", "ETH"] },
-    { "chainId": "TRON", "chainName": "TRON",      "tokens": ["USDT", "USDC"] },
-    { "chainId": "BSC",  "chainName": "BNB Chain", "tokens": ["USDT", "USDC"] },
-    { "chainId": "ARB",  "chainName": "Arbitrum",  "tokens": ["USDT", "USDC"] },
-    { "chainId": "BASE", "chainName": "Base",       "tokens": ["USDC"] },
-    { "chainId": "SOL",  "chainName": "Solana",    "tokens": ["USDT", "USDC"] }
+    { "chainId": "ETH",  "chainName": "Ethereum", "tokens": ["USDT", "USDC", "ETH"] },  // 以太坊主网
+    { "chainId": "TRON", "chainName": "TRON",      "tokens": ["USDT", "USDC"] },         // TRON 主网
+    { "chainId": "BSC",  "chainName": "BNB Chain", "tokens": ["USDT", "USDC"] },         // BNB Chain
+    { "chainId": "ARB",  "chainName": "Arbitrum",  "tokens": ["USDT", "USDC"] },         // Arbitrum
+    { "chainId": "BASE", "chainName": "Base",       "tokens": ["USDC"] },                // Base
+    { "chainId": "SOL",  "chainName": "Solana",    "tokens": ["USDT", "USDC"] }          // Solana
   ]
 }
 ```
@@ -4372,13 +4382,13 @@ Gas 赞助 + 签名一体（用户免 TRX 费用）。结构同 `/sign`。
 **请求体**：
 ```json
 {
-  "sourceChain": "ETH",
-  "sourceToken": "USDC",
-  "sourceAmount": "10000000",
-  "destinationChain": "SOL",
-  "destinationToken": "USDC",
-  "destinationAddress": "可选",
-  "sourceAddress": "可选"
+  "sourceChain": "ETH",                  // 来源链
+  "sourceToken": "USDC",                 // 来源币种
+  "sourceAmount": "10000000",            // 来源数量（最小单位）
+  "destinationChain": "SOL",             // 目标链
+  "destinationToken": "USDC",            // 目标币种
+  "destinationAddress": "可选",          // 目标收款地址（可选）
+  "sourceAddress": "可选"               // 来源付款地址（可选）
 }
 ```
 
@@ -4386,15 +4396,15 @@ Gas 赞助 + 签名一体（用户免 TRX 费用）。结构同 `/sign`。
 ```json
 {
   "success": true,
-  "code": 200,
+  "code": 200,  // HTTP 状态码
   "data": {
-    "estimatedFee": "7999",
-    "estimatedTime": 1,
-    "estimatedReceiveAmount": "9992001",
-    "feePercentage": 0.07,
-    "estimatedFeeUSD": "0.01",
-    "estimatedReceiveUSD": "9.99",
-    "estimatedTimeMinutes": 1
+    "estimatedFee": "7999",           // 手续费（最小单位）
+    "estimatedTime": 1,               // 预计过账时间（分钟）
+    "estimatedReceiveAmount": "9992001", // 预计到账数量（最小单位）
+    "feePercentage": 0.07,            // 手续费百分比
+    "estimatedFeeUSD": "0.01",        // 手续费（USD）
+    "estimatedReceiveUSD": "9.99",    // 预计到账（USD）
+    "estimatedTimeMinutes": 1         // 预计时间（分钟整数）
   }
 }
 ```
@@ -4447,12 +4457,12 @@ Jupiter / LiFi 询价（**无需认证**）。
 **请求体**：
 ```json
 {
-  "fromToken": "USDT",
-  "toToken": "USDC",
-  "amount": "1000000",
-  "fromAddress": "4Hf3viT19yqZydUBf9RBC1498N5nmZdxwDnnwRHcDkAc",
-  "slippageBps": 50,
-  "provider": "jupiter"
+  "fromToken": "USDT",       // 来源 Token 符号
+  "toToken": "USDC",         // 目标 Token 符号
+  "amount": "1000000",      // 发送数量（最小单位，USC 6 位精度）
+  "fromAddress": "4Hf3viT19yqZydUBf9RBC1498N5nmZdxwDnnwRHcDkAc", // 发起地址
+  "slippageBps": 50,         // 滑点 BPS（默认 50 = 0.5%）
+  "provider": "jupiter"     // jupiter（默认）或 lifi
 }
 ```
 
@@ -4472,19 +4482,19 @@ Jupiter / LiFi 询价（**无需认证**）。
   "success": true,
   "code": 200,
   "data": {
-    "fromToken": "USDT",
-    "toToken": "USDC",
-    "inputAmount": "1000000",
-    "expectedOutputAmount": "998012",
-    "minOutputAmount": "993022",
-    "priceImpactPct": "0.01",
-    "slippageBps": 50,
-    "slippagePercent": 0.5,
-    "tool": "jupiter",
-    "estimatedGasUSD": null,
-    "estimatedFeeUSD": null,
-    "serializedTx": null,
-    "jupiterQuote": { "...完整 Jupiter 原始响应..." }
+    "fromToken": "USDT",                              // 来源 Token
+    "toToken": "USDC",                                // 目标 Token
+    "inputAmount": "1000000",                         // 输入数量（最小单位）
+    "expectedOutputAmount": "998012",                 // 预期输出数量
+    "minOutputAmount": "993022",                      // 最小输出（考虑滑点）
+    "priceImpactPct": "0.01",                         // 价格影响（%）
+    "slippageBps": 50,                                // 滑点 BPS
+    "slippagePercent": 0.5,                           // 滑点百分比
+    "tool": "jupiter",                               // 使用的工具
+    "estimatedGasUSD": null,                          // 预计 Gas（USD）
+    "estimatedFeeUSD": null,                          // 预计手续费（USD）
+    "serializedTx": null,                             // 序列化交易（未传 fromAddress 时为 null）
+    "jupiterQuote": { "...完整 Jupiter 原始响应..." }  // Jupiter 原始报价数据
   }
 }
 ```
@@ -4511,13 +4521,13 @@ Jupiter / LiFi 询价（**无需认证**）。
 
 ```json
 {
-  "fromToken": "USDT",
-  "toToken": "USDC",
-  "amount": "1000000",
-  "fromAddress": "4Hf3viT19yqZydUBf9RBC1498N5nmZdxwDnnwRHcDkAc",
-  "toAddress": "目标接收地址（可选）",
-  "slippageBps": 50,
-  "provider": "jupiter"
+  "fromToken": "USDT",               // 来源 Token
+  "toToken": "USDC",                 // 目标 Token
+  "amount": "1000000",              // 数量（最小单位）
+  "fromAddress": "4Hf3viT19yqZydUBf9RBC1498N5nmZdxwDnnwRHcDkAc",  // 用户钉包地址
+  "toAddress": "目标接收地址（可选）", // 输出 Token 接收地址
+  "slippageBps": 50,                // 滑点 BPS
+  "provider": "jupiter"            // jupiter（默认）或 lifi
 }
 ```
 
@@ -4527,20 +4537,20 @@ Jupiter / LiFi 询价（**无需认证**）。
   "success": true,
   "code": 200,
   "data": {
-    "swapTransaction": "AQAAAAAAAAAAAAAAA...",
-    "fromToken": "USDT",
-    "toToken": "USDC",
-    "inputAmount": "1000000",
-    "expectedOutputAmount": "998012",
-    "minOutputAmount": "993022",
-    "priceImpactPct": "0.01",
-    "slippageBps": 50,
-    "slippagePercent": 0.5,
-    "tool": "jupiter",
-    "estimatedGasUSD": null,
-    "estimatedFeeUSD": null,
-    "provider": "jupiter",
-    "jupiterQuote": { "...原始 Jupiter quote..." }
+    "swapTransaction": "AQAAAAAAAAAAAAAAA...", // base64 编码的未签名 Solana 交易
+    "fromToken": "USDT",              // 来源 Token
+    "toToken": "USDC",                // 目标 Token
+    "inputAmount": "1000000",         // 输入数量（最小单位）
+    "expectedOutputAmount": "998012", // 预期输出数量
+    "minOutputAmount": "993022",      // 最小输出（考虑滑点）
+    "priceImpactPct": "0.01",         // 价格影响（%）
+    "slippageBps": 50,                // 滑点 BPS
+    "slippagePercent": 0.5,           // 滑点百分比
+    "tool": "jupiter",               // 使用的工具
+    "estimatedGasUSD": null,          // 预计 Gas（USD）
+    "estimatedFeeUSD": null,          // 预计手续费（USD）
+    "provider": "jupiter",           // 报价提供方
+    "jupiterQuote": { "…原始 Jupiter quote…" }   // Jupiter 原始报价数据
   }
 }
 ```
@@ -4587,12 +4597,12 @@ const signature = await provider.sendTransaction(tx, connection);
 
 ```json
 {
-  "userId": "user-xxx",
-  "walletId": "privy-wallet-xxx",
-  "walletAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",
-  "fromToken": "SOL",
-  "fromAmount": "1000000000",
-  "slippageBps": 50
+  "userId": "user-xxx",             // 用户 ID
+  "walletId": "privy-wallet-xxx",   // Privy 钉包 ID
+  "walletAddress": "BWeLyCoKgSLtatinXnJSTJhbuRwPJ9DMFF1WkWmPDqrH",  // Solana 钉包地址
+  "fromToken": "SOL",               // 来源 Token（不能是 USDC）
+  "fromAmount": "1000000000",       // 数量（最小单位，SOL 9 位精度）
+  "slippageBps": 50                 // 滑点 BPS（默认 50）
 }
 ```
 
@@ -4603,14 +4613,14 @@ const signature = await provider.sendTransaction(tx, connection);
   "code": 200,
   "msg": "Swap 入金已提交",
   "data": {
-    "orderId": "swap_abc123",
-    "fromToken": "SOL",
-    "toToken": "USDC",
-    "inputAmount": "1000000000",
-    "expectedOutputAmount": "89450000",
-    "minOutputAmount": "89003000",
-    "txHash": "4fbV68hg...",
-    "status": "submitted"
+    "orderId": "swap_abc123",          // Swap 订单 ID（可轮询状态）
+    "fromToken": "SOL",               // 来源 Token
+    "toToken": "USDC",                // 目标 Token
+    "inputAmount": "1000000000",      // 输入数量
+    "expectedOutputAmount": "89450000", // 预期输出 USDC
+    "minOutputAmount": "89003000",    // 最小输出
+    "txHash": "4fbV68hg...",          // Solana 交易哈希
+    "status": "submitted"             // 订单状态：submitted/completed/failed
   }
 }
 ```
@@ -4654,12 +4664,12 @@ Authorization: Bearer <Privy Access Token>
 
 ```json
 {
-  "accountId": "114316641",
-  "toToken": "SOL",
-  "usdcAmount": "10000000",
-  "destinationAddress": "3NZAY8LWEgnDSZwGn5kRuEmFXBCHV6yoPr...",
-  "verifyCode": "a3f9bc...（OTP 令牌，二选一）",
-  "slippageBps": 50
+  "accountId": "114316641",             // 交易账户 ID（tradeAccountId）
+  "toToken": "SOL",                      // 目标 Token（不能是 USDC）
+  "usdcAmount": "10000000",              // 扫减的 USDC 数量（最小单位）
+  "destinationAddress": "3NZAY8LWEgnDSZwGn5kRuEmFXBCHV6yoPr...", // 出金接收地址
+  "verifyCode": "a3f9bc...（OTP 令牌，二选一）", // OTP 安全令牌（二选一）
+  "slippageBps": 50                     // 滑点 BPS（默认 50）
 }
 ```
 
@@ -4670,16 +4680,16 @@ Authorization: Bearer <Privy Access Token>
   "code": 200,
   "msg": "Swap 出金已提交",
   "data": {
-    "orderId": "swap_def456",
-    "withdrawId": "wd_1k9z3m_abc123",
-    "fromToken": "USDC",
-    "toToken": "SOL",
-    "inputAmount": "10000000",
-    "expectedOutputAmount": "111500000000",
-    "minOutputAmount": "110942500000",
-    "txHash": "5gcW79ih...",
-    "status": "submitted",
-    "estimatedTimeSeconds": 30
+    "orderId": "swap_def456",            // Swap 订单 ID
+    "withdrawId": "wd_1k9z3m_abc123",   // 出金订单 ID
+    "fromToken": "USDC",               // 来源 Token
+    "toToken": "SOL",                  // 目标 Token
+    "inputAmount": "10000000",         // 输入 USDC 数量
+    "expectedOutputAmount": "111500000000", // 预期输出数量
+    "minOutputAmount": "110942500000", // 最小输出
+    "txHash": "5gcW79ih...",           // Solana 交易哈希
+    "status": "submitted",             // 订单状态
+    "estimatedTimeSeconds": 30         // 预计确认时间（秒）
   }
 }
 ```
@@ -4688,8 +4698,8 @@ Authorization: Bearer <Privy Access Token>
 ```json
 {
   "success": true,
-  "requiresApproval": true,
-  "approvalId": "approval_xxx",
+  "requiresApproval": true,   // 需要人工审批
+  "approvalId": "approval_xxx", // 审批单 ID
   "code": 202,
   "msg": "出金金额 10000000000 USDC 超过 10,000 USDC 限额，已提交人工审批"
 }
@@ -4770,13 +4780,13 @@ Authorization: Bearer <Privy Access Token>
   "success": true,
   "data": {
     "tvl": [
-      { "timestamp": 1741651200000, "value": 120000 },
+      { "timestamp": 1741651200000, "value": 120000 },   // TVL 时间点（ms）及 USD 值
       { "timestamp": 1741737600000, "value": 122500 }
     ],
     "apy": [
-      { "timestamp": 1741651200000, "value": 0.11 }
+      { "timestamp": 1741651200000, "value": 0.11 }   // APY 时间点（ms）及年化收益率
     ],
-    "days": 30
+    "days": 30  // 查询天数范围
   }
 }
 ```
@@ -4798,16 +4808,16 @@ Authorization: Bearer <Privy Access Token>
 {
   "success": true,
   "data": {
-    "walletAddress": "ABC...xyz",
-    "mlpBalance": 500.5,              // MXLP 余额（human-readable）
-    "mlpBalanceLamports": "500500000",
-    "positionValueUsdc": 625.625,     // 当前持仓价值（USDC）
-    "costPrice": 1.1,                 // 成本均价（USDC/MXLP）
-    "currentPrice": 1.25,
-    "earnings": 75.625,               // 总收益（USDC）
-    "totalInvested": 550,             // 总投入（USDC）
-    "pendingRedeemMlp": 0,            // 待审核赎回数量
-    "hasPendingRedeem": false
+    "walletAddress": "ABC...xyz",        // 用户钱包地址
+    "mlpBalance": 500.5,                 // MXLP 余额（human-readable）
+    "mlpBalanceLamports": "500500000",   // MXLP 余额（最小单位）
+    "positionValueUsdc": 625.625,        // 当前持仓价值（USDC）
+    "costPrice": 1.1,                    // 成本均价（USDC/MXLP）
+    "currentPrice": 1.25,               // 当前 MXLP 价格（USDC）
+    "earnings": 75.625,                  // 总收益（USDC）
+    "totalInvested": 550,                // 总投入（USDC）
+    "pendingRedeemMlp": 0,               // 待审核赎回数量
+    "hasPendingRedeem": false            // 是否有待处理赎回
   }
 }
 ```
@@ -4832,13 +4842,13 @@ Authorization: Bearer <Privy Access Token>
 {
   "success": true,
   "data": {
-    "usdcAmount": 100,
-    "mlpPrice": 1.25,
-    "expectedMlp": 80,         // 预期获得的 MXLP
-    "minMlp": 79.6,            // 考虑滑点后最少获得的 MXLP
-    "slippageBps": 50,
-    "pointsBalance": 150,      // 用户当前积分余额
-    "estimatedGasUsdc": 0.002
+    "usdcAmount": 100,              // 购买的 USDC 金额
+    "mlpPrice": 1.25,               // 当前 MXLP 价格
+    "expectedMlp": 80,              // 预期获得的 MXLP
+    "minMlp": 79.6,                 // 考虑滑点后最少获得的 MXLP
+    "slippageBps": 50,              // 滑点 BPS
+    "pointsBalance": 150,           // 用户当前积分余额
+    "estimatedGasUsdc": 0.002       // 预计 Gas 费（USDC）
   }
 }
 ```
@@ -4853,9 +4863,9 @@ Authorization: Bearer <Privy Access Token>
 **请求体**
 ```json
 {
-  "walletAddress": "ABC...xyz",
-  "usdcAmount": 100,
-  "slippageBps": 50
+  "walletAddress": "ABC...xyz",  // 用户 Solana 钉包地址
+  "usdcAmount": 100,             // 投入 USDC 数量
+  "slippageBps": 50              // 滑点 BPS
 }
 ```
 
@@ -4864,12 +4874,12 @@ Authorization: Bearer <Privy Access Token>
 {
   "success": true,
   "data": {
-    "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQAHDg==...",
-    "expectedMlp": 80,
-    "minMlp": 79.6,
-    "mlpPrice": 1.25,
-    "usdcAmount": 100,
-    "slippageBps": 50
+    "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQAHDG==...",  // base64 编码的未签名 Solana 交易
+    "expectedMlp": 80,            // 预期获得 MXLP
+    "minMlp": 79.6,               // 最少获得 MXLP(滑点保护)
+    "mlpPrice": 1.25,             // 当前 MXLP 价格
+    "usdcAmount": 100,            // 投入 USDC 数量
+    "slippageBps": 50             // 滑点 BPS
   }
 }
 ```
@@ -4885,12 +4895,18 @@ Authorization: Bearer <Privy Access Token>
 **请求体**
 ```json
 {
-  "walletAddress": "ABC...xyz",
+  "walletAddress": "ABC...xyz",  // 用户 Solana 钱包地址
   "signature": "5J7k...",      // Solana 交易签名
   "usdcAmount": 100,           // 实际支付 USDC（human-readable）
   "mlpAmount": 80,             // 实际获得 MXLP（human-readable）
-  "mlpPrice": 1.25,
-  "settlementType": "wallet",  // trading_account | wallet
+  "mlpPrice": 1.25,            // 成交价格（USDC/MXLP）
+  "settlementType": "wallet",  // 结算方式：trading_account | wallet
+  "pointsConsumed": 0          // 消耗的积分数量
+}
+  "usdcAmount": 100,           // 实际支付 USDC（human-readable）
+  "mlpAmount": 80,             // 实际获得 MXLP（human-readable）
+  "mlpPrice": 1.25,            // 成交价格（USDC/MXLP）
+  "settlementType": "wallet",  // 结算方式：trading_account | wallet
   "pointsConsumed": 0          // 消耗的积分数量
 }
 ```
@@ -4909,7 +4925,7 @@ Authorization: Bearer <Privy Access Token>
 **请求体**
 ```json
 {
-  "walletAddress": "ABC...xyz",  // 可选
+  "walletAddress": "ABC...xyz",  // 用户 Solana 钉包地址
   "mlpAmount": 50                // 赎回 MXLP 数量（human-readable）
 }
 ```
@@ -4919,14 +4935,14 @@ Authorization: Bearer <Privy Access Token>
 {
   "success": true,
   "data": {
-    "mlpAmount": 50,
-    "mlpPrice": 1.25,
-    "grossUsdc": 62.5,       // 赎回前总额
-    "feeUsdc": 0.1875,       // 手续费（0.3%）
-    "feeRate": 0.003,
-    "netUsdc": 62.3125,      // 实际到账 USDC
-    "priceImpact": 0.05,     // 价格影响（%）
-    "estimatedGasUsdc": 0.002
+    "mlpAmount": 50,          // 赎回 MXLP 数量
+    "mlpPrice": 1.25,         // 当前 MXLP 价格
+    "grossUsdc": 62.5,        // 赎回前总额（USDC）
+    "feeUsdc": 0.1875,        // 手续费（0.3%）
+    "feeRate": 0.003,         // 手续费率
+    "netUsdc": 62.3125,       // 实际到账 USDC
+    "priceImpact": 0.05,      // 价格影响（%）
+    "estimatedGasUsdc": 0.002 // 预计 Gas 费（USDC）
   }
 }
 ```
@@ -4941,8 +4957,8 @@ Authorization: Bearer <Privy Access Token>
 **请求体**
 ```json
 {
-  "walletAddress": "ABC...xyz",
-  "mlpAmount": 50
+  "walletAddress": "ABC...xyz",  // 用户 Solana 钉包地址
+  "mlpAmount": 50                // 赎回 MXLP 数量（human-readable）
 }
 ```
 
@@ -4951,11 +4967,11 @@ Authorization: Bearer <Privy Access Token>
 {
   "success": true,
   "data": {
-    "transaction": "AQAAAAA...",
-    "mlpAmount": 50,
-    "mlpPrice": 1.25,
-    "estimatedUsdc": 62.3125,
-    "feeUsdc": 0.1875
+    "transaction": "AQAAAAA...",    // base64 编码的未签名 Solana 交易
+    "mlpAmount": 50,               // 赎回 MXLP 数量
+    "mlpPrice": 1.25,              // 当前 MXLP 价格
+    "estimatedUsdc": 62.3125,      // 预计到账 USDC
+    "feeUsdc": 0.1875              // 手续费（USDC）
   }
 }
 ```
@@ -4970,10 +4986,10 @@ Authorization: Bearer <Privy Access Token>
 **请求体**
 ```json
 {
-  "walletAddress": "ABC...xyz",
-  "signature": "3Xk9...",
-  "mlpAmount": 50,
-  "mlpPrice": 1.25
+  "walletAddress": "ABC...xyz",  // 用户 Solana 钉包地址
+  "signature": "3Xk9...",       // Solana 交易签名
+  "mlpAmount": 50,              // 赎回 MXLP 数量
+  "mlpPrice": 1.25              // 当前 MXLP 价格
 }
 ```
 
@@ -4992,7 +5008,7 @@ Authorization: Bearer <Privy Access Token>
 **请求体**
 ```json
 {
-  "walletAddress": "ABC...xyz"
+  "walletAddress": "ABC...xyz"  // 用户 Solana 钱包地址
 }
 ```
 
@@ -5002,7 +5018,7 @@ Authorization: Bearer <Privy Access Token>
   "success": true,
   "data": {
     "success": true,
-    "signature": "7Ab3...",
+    "signature": "7Ab3...",  // Solana 交易签名
     "returnedMlp": 50  // 退回 MXLP 数量
   }
 }
@@ -5035,19 +5051,19 @@ Authorization: Bearer <Privy Access Token>
   "data": {
     "list": [
       {
-        "id": "abc123",
-        "txType": "subscribe",
-        "status": "confirmed",
-        "usdcAmount": 100,
-        "mlpAmount": 80,
-        "mlpPrice": 1.25,
-        "fee": null,
-        "signature": "5J7k...",
-        "settlementType": "wallet",
-        "createdAt": 1741737600000
+        "id": "abc123",                   // 记录唯一 ID
+        "txType": "subscribe",            // 交易类型：subscribe/redeem/cancel_redeem
+        "status": "confirmed",            // 状态：pending/confirmed/failed
+        "usdcAmount": 100,               // USDC 金额
+        "mlpAmount": 80,                 // MXLP 数量
+        "mlpPrice": 1.25,                // 成交价格
+        "fee": null,                     // 手续费
+        "signature": "5J7k...",          // Solana 交易签名
+        "settlementType": "wallet",      // 结算方式：wallet / trading_account
+        "createdAt": 1741737600000       // 创建时间戳（ms）
       }
     ],
-    "pagination": { "page": 1, "limit": 20, "total": 5, "totalPages": 1 }
+    "pagination": { "page": 1, "limit": 20, "total": 5, "totalPages": 1 }  // 分页信息
   }
 }
 ```
@@ -5069,13 +5085,13 @@ Authorization: Bearer <Privy Access Token>
 {
   "success": true,
   "data": {
-    "walletAddress": "ABC...xyz",
-    "balance": 150,              // 当前可用积分
-    "pendingPoints": 12,         // 可领取的持仓积分
-    "totalEarned": 200,
-    "totalSpent": 50,
-    "expireAt": 1749513600000,   // 积分过期时间（ms），null 表示永不过期
-    "lastCollectedAt": 1741737600000
+    "walletAddress": "ABC...xyz",          // 用户钱包地址
+    "balance": 150,                        // 当前可用积分
+    "pendingPoints": 12,                   // 可领取的持仓积分
+    "totalEarned": 200,                    // 累计获得积分
+    "totalSpent": 50,                      // 累计消耗积分
+    "expireAt": 1749513600000,             // 积分过期时间（ms），null 表示永不过期
+    "lastCollectedAt": 1741737600000       // 上次领取时间（ms）
   }
 }
 ```
@@ -5090,14 +5106,16 @@ Authorization: Bearer <Privy Access Token>
 
 **请求体**
 ```json
-{ "walletAddress": "ABC...xyz" }
+{
+  "walletAddress": "ABC...xyz"  // 用户 Solana 钉包地址
+}
 ```
 
 **响应示例**
 ```json
 {
   "success": true,
-  "data": { "success": true, "collected": 12, "balance": 162 }
+  "data": { "success": true, "collected": 12, "balance": 162 }  // collected: 本次领取积分, balance: 领取后余额
 }
 ```
 
@@ -5128,18 +5146,18 @@ Authorization: Bearer <Privy Access Token>
   "data": {
     "list": [
       {
-        "id": "xyz...",
-        "walletAddress": "ABC...xyz",
-        "type": "earn",
-        "amount": 12,
-        "source": "holding_reward",
-        "relatedTxId": null,
-        "description": "持仓 500.50 MXLP 领取积分",
-        "expireAt": 1749513600000,
-        "createdAt": 1741737600000
+        "id": "xyz...",                          // 记录唯一 ID
+        "walletAddress": "ABC...xyz",            // 用户钉包地址
+        "type": "earn",                         // 类型：earn（收入）/ spend（支出）
+        "amount": 12,                           // 积分数量
+        "source": "holding_reward",             // 积分来源
+        "relatedTxId": null,                    // 关联交易 ID
+        "description": "持仓 500.50 MXLP 领取积分", // 描述
+        "expireAt": 1749513600000,              // 积分过期时间（ms）
+        "createdAt": 1741737600000              // 创建时间（ms）
       }
     ],
-    "pagination": { "page": 1, "limit": 20, "total": 8, "totalPages": 1 }
+    "pagination": { "page": 1, "limit": 20, "total": 8, "totalPages": 1 }  // 分页信息
   }
 }
 ```

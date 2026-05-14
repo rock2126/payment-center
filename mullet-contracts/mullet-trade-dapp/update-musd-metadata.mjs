@@ -18,12 +18,12 @@ const LOGO_CID = "QmbGepxGb9QmECpURWuhAdr9zcFXHRpK6g55FqiSDBD7Zb";
 const RPC = "https://rpc.ankr.com/solana/99b28af9f6566185de240eaf7f60d5de93756d8e80efc98729a58afccf1b25c4";
 const WALLET_PATH = process.env.WALLET_PATH || `${process.env.HOME}/.config/solana/id.json`;
 
-// 更新后的 metadata JSON，image 使用 https:// 格式（兼容 Solscan/Birdeye 等索引器）
+// 更新后的 metadata JSON，image 使用 Pinata gateway（稳定，已 pin）
 const metadata = {
   name: "Mullet USD",
   symbol: "MUSD",
   description: "Mullet platform stablecoin, 1:1 pegged to USDC on Solana mainnet.",
-  image: `https://dweb.link/ipfs/${LOGO_CID}`,
+  image: `https://gateway.pinata.cloud/ipfs/${LOGO_CID}`,
   external_url: "https://mulletfinance.xyz",
   attributes: [
     { trait_type: "Type", value: "Stablecoin" },
@@ -56,7 +56,7 @@ if (!pinRes.ok) {
 }
 
 const { IpfsHash: newCID } = await pinRes.json();
-const newURI = `https://dweb.link/ipfs/${newCID}`;
+const newURI = `https://gateway.pinata.cloud/ipfs/${newCID}`;
 console.log("New metadata CID:", newCID);
 console.log("New URI:", newURI);
 
