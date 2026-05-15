@@ -7,6 +7,7 @@
  * GET /api/fund-flow/deposit/:depositId   — 入金订单详情
  * GET /api/fund-flow/withdrawal/:withdrawId — 出金订单详情
  * GET /api/fund-flow/withdraw-estimate    — 出金手续费预估
+ * GET /api/fund-flow/deposit-estimate     — 入金网络费预估（动态，Solana RPC）
  */
 
 import { Hono } from 'hono';
@@ -496,6 +497,140 @@ fundFlowRoutes.get('/withdraw-estimate', async (c) => {
       approvalThreshold: LARGE_WITHDRAWAL_THRESHOLD.toString(),
     },
   });
+});
+
+// ----------------------------------------------------------------
+// GET /deposit-estimate
+// 动态预估 Solana 直接入金（USDC/USDT）的网络费
+//
+// Query params:
+//   token       — USDC | USDT (default: USDC)
+//   toAddress   — 接收方 Solana 地址（可选；未传时按最坏情况计算，即需要创建 ATA）
+//
+// 返回：
+//   feeLamports       — 总费用（lamports）
+//   feeSol            — 总费用（SOL）
+//   feeUsdc           — 总费用（USDC 估算）
+//   needsAtaCreation  — 是否需要创建 Associated Token Account
+//   solPrice          — SOL 实时价格（USDC）
+// ----------------------------------------------------------------
+fundFlowRoutes.get('/deposit-estimate', async (c) => {
+  const env = c.env;
+  const token = (c.req.query('token') ?? 'USDC').toUpperCase();
+  const toAddress = c.req.query('toAddress') ?? null;
+
+  // Only Solana direct transfers supported for dynamic fee estimation
+  if (!['USDC', 'USDT'].includes(token)) {
+    return c.json({ success: false, error: 'Only USDC and USDT are supported' }, 400);
+  }
+
+  const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+  const mint = token === 'USDT' ? USDT_MINT : USDC_MINT;
+
+  // Solana RPC endpoint
+  const rpcUrl = env.SOLANA_RPC_URL ||
+    (env.ANKR_API_KEY ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}` : 'https://api.mainnet-beta.solana.com');
+
+  // Helper: Solana JSON-RPC call
+  const solanaRpc = async (method: string, params: unknown[]) => {
+    const res = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    return res.json() as Promise<any>;
+  };
+
+  try {
+    // 1. ATA rent exemption（SPL token account = 165 bytes）
+    const rentResp = await solanaRpc('getMinimumBalanceForRentExemption', [165]);
+    const ataRentLamports: number = rentResp?.result ?? 2_039_280;
+
+    // 2. Check if toAddress already has ATA for this mint (skip rent if exists)
+    let needsAtaCreation = true;
+    if (toAddress) {
+      try {
+        // Derive ATA address off-chain via findProgramAddressSync equivalent
+        // We use getTokenAccountsByOwner to check existence
+        const ataCheckResp = await solanaRpc('getTokenAccountsByOwner', [
+          toAddress,
+          { mint },
+          { encoding: 'jsonParsed' },
+        ]);
+        const accounts = ataCheckResp?.result?.value ?? [];
+        needsAtaCreation = accounts.length === 0;
+      } catch {
+        // If check fails, assume worst case
+        needsAtaCreation = true;
+      }
+    }
+
+    // 3. Base transaction fee: 5000 lamports per signature (1 sig for simple transfer)
+    const baseTxFeeLamports = 5_000;
+
+    // 4. Priority fee estimate (fetch recent prioritization fees for USDC-heavy accounts)
+    let priorityFeeLamports = 0;
+    try {
+      const prioResp = await solanaRpc('getRecentPrioritizationFees', [[]]);
+      const fees: { prioritizationFee: number }[] = prioResp?.result ?? [];
+      if (fees.length > 0) {
+        // Use 75th percentile to get reasonable estimate
+        const sorted = fees.map(f => f.prioritizationFee).sort((a, b) => a - b);
+        const p75idx = Math.floor(sorted.length * 0.75);
+        const microLamportsPerCU = sorted[p75idx] ?? 0;
+        // Typical SPL transfer: ~30,000 CU
+        priorityFeeLamports = Math.ceil((microLamportsPerCU * 30_000) / 1_000_000);
+      }
+    } catch {
+      // ignore, use 0
+    }
+
+    // 5. Total fee
+    const ataCost = needsAtaCreation ? ataRentLamports : 0;
+    const totalLamports = ataCost + baseTxFeeLamports + priorityFeeLamports;
+    const totalSol = totalLamports / 1e9;
+
+    // 6. SOL price (Binance → KV cache fallback)
+    let solPrice = 0;
+    try {
+      const cachedStr = await (env?.KV?.get('sol:price:usd').catch(() => null) ?? null);
+      const cached = cachedStr ? parseFloat(cachedStr) : 0;
+      const priceResult = await Promise.race([
+        fetch('https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDC').then(r => r.json() as Promise<any>),
+        new Promise<null>(resolve => setTimeout(() => resolve(null), 3000)),
+      ]).catch(() => null);
+      const fresh = (priceResult as any)?.price ? parseFloat((priceResult as any).price) : 0;
+      if (fresh > 0 && env?.KV) {
+        env.KV.put('sol:price:usd', String(fresh), { expirationTtl: 10 }).catch(() => {});
+      }
+      solPrice = fresh > 0 ? fresh : cached;
+    } catch { /* ignore */ }
+
+    const feeUsdc = solPrice > 0 ? (totalSol * solPrice).toFixed(4) : null;
+
+    return c.json({
+      success: true,
+      data: {
+        token,
+        chain: 'solana',
+        feeLamports: totalLamports,
+        feeSol: totalSol.toFixed(9),
+        feeToken: 'SOL',
+        feeUsdc,
+        solPrice: solPrice > 0 ? solPrice : null,
+        breakdown: {
+          ataRentLamports: ataCost,
+          baseTxFeeLamports,
+          priorityFeeLamports,
+        },
+        needsAtaCreation,
+        estimatedTime: '< 30s',
+      },
+    });
+  } catch (err: any) {
+    return c.json({ success: false, error: err?.message ?? 'Failed to estimate fee' }, 500);
+  }
 });
 
 export default fundFlowRoutes;
