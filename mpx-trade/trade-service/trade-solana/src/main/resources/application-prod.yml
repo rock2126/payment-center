@@ -3,9 +3,9 @@ spring:
   autoconfigure:
     exclude: org.springframework.boot.autoconfigure.amqp.RabbitAutoConfiguration
   datasource:
-    url: jdbc:mysql://172.31.34.192:3307/mullet?useUnicode=true&characterEncoding=UTF-8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
-    username: solana001
-    password: 8YpzeqfsHZbIdVy1
+    url: jdbc:mysql://172.31.40.199:3306/test_mullet?useSSL=false&useUnicode=true&characterEncoding=utf-8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&tinyInt1isBit=false&allowMultiQueries=true&serverTimezone=GMT%2B8&allowPublicKeyRetrieval=true
+    username: test001
+    password: 2nUoTxGI4N3C0crs
 
 # Solana RPC 配置 (Helius)
 solana:
