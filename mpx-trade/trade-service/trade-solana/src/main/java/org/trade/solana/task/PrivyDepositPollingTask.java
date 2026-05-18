@@ -57,11 +57,6 @@ public class PrivyDepositPollingTask {
 
             // 3. 分页获取待处理充值
             int totalProcessed = 0;
-            int totalSeen = 0;
-            // backend 每次有数据都会返回 nextCursor = 本批最后一条充值的 D1 createdAt 毫秒值
-            // 用它（而不是 System.currentTimeMillis()）更新 lastPollTime，
-            // 因为 backend 过滤条件是 createdAt > since，必须用充值自己的时间戳才能精准跳过
-            Long lastSeenCursor = null;
             Long currentSince = lastPollTime;
             
             do {
@@ -75,41 +70,29 @@ public class PrivyDepositPollingTask {
                     break;
                 }
 
-                // 记录本批 cursor（backend 只要有数据就会设置，与 hasMore 无关）
-                if (response.getNextCursor() != null) {
-                    try {
-                        lastSeenCursor = Long.parseLong(response.getNextCursor());
-                    } catch (NumberFormatException e) {
-                        log.warn("无法解析 nextCursor: {}", response.getNextCursor());
-                    }
-                }
-
                 // 4. 处理每笔充值
                 for (PrivyDepositsResponse.DepositRecord deposit : response.getDeposits()) {
-                    totalSeen++;
+                    // 🔥 只有真正处理的充值才计入 totalProcessed
                     if (processDeposit(deposit)) {
                         totalProcessed++;
                     }
                 }
 
-                // 有更多分页则继续，否则退出
-                if (Boolean.TRUE.equals(response.getHasMore()) && lastSeenCursor != null) {
-                    currentSince = lastSeenCursor;
+                // 检查是否有更多数据，使用 nextCursor 作为下一次的 since 值
+                if (Boolean.TRUE.equals(response.getHasMore()) && response.getNextCursor() != null) {
+                    try {
+                        currentSince = Long.parseLong(response.getNextCursor());
+                    } catch (NumberFormatException e) {
+                        log.warn("无法解析 nextCursor: {}", response.getNextCursor());
+                        break;
+                    }
                 } else {
                     break;
                 }
             } while (true);
 
             // 5. 更新轮询时间
-            // 只要 API 返回了数据（不管新处理还是已跳过）就推进 lastPollTime，避免死循环：
-            // 用 nextCursor（= 充值在 D1 里的真实 createdAt）作为新的 since，
-            // 下次查询 createdAt > lastSeenCursor，本次见过的充值全部排除在外。
-            if (totalSeen > 0 && lastSeenCursor != null) {
-                privyTransactionService.updateLastDepositPollTime(lastSeenCursor);
-                log.info("充值轮询完成: 新处理={} 笔, 已跳过={} 笔, 新lastPollTime={}",
-                    totalProcessed, totalSeen - totalProcessed, lastSeenCursor);
-            } else if (totalProcessed > 0) {
-                // 兜底：cursor 为 null 时（理论上不会发生）
+            if (totalProcessed > 0) {
                 privyTransactionService.updateLastDepositPollTime(System.currentTimeMillis());
                 log.info("充值轮询完成，处理了 {} 笔", totalProcessed);
             } else {
