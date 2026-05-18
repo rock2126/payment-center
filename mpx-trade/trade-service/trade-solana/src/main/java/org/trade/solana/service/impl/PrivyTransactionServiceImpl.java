@@ -6,10 +6,8 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import lombok.extern.slf4j.Slf4j;
 import org.springblade.common.constant.RedisKey;
 import org.springblade.core.redis.cache.BladeRedis;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.trade.solana.constant.TradeMqConstant;
 import org.trade.solana.entity.PrivyTransactionEntity;
 import org.trade.solana.enums.PrivyTransactionStatus;
 import org.trade.solana.enums.PrivyTransactionType;
@@ -24,9 +22,7 @@ import org.trade.solana.vo.privy.PrivyWithdrawResponse;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -41,9 +37,6 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
 
     @Autowired
     private BladeRedis bladeRedis;
-
-    @Autowired(required = false)
-    private RabbitTemplate rabbitTemplate;
 
     @Autowired
     private ICfWorkersApiService cfWorkersApiService;
@@ -154,25 +147,9 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
 
     @Override
     public void notifyDepositSuccess(PrivyTransactionEntity entity, String tradeAccountId) {
-        try {
-            // 充值回调格式（发到 queue.funds.deposit.callback）
-            Map<String, Object> message = new HashMap<>();
-            message.put("address", entity.getToAddress());     // 充值地址
-            message.put("amount", entity.getAmount());         // 充值金额
-            message.put("fee", entity.getFee());               // gas费
-            message.put("slot", entity.getSlot());             // 区块高度
-            message.put("signature", entity.getTxHash());      // 区块链浏览器查询Hash
-            message.put("tradeAccountId", tradeAccountId);     // 🔥 交易账户ID
-
-            rabbitTemplate.convertAndSend(
-                TradeMqConstant.FUNDS_DEPOSIT_EXCHANGE,
-                TradeMqConstant.FUNDS_DEPOSIT_ROUTING_KEY,
-                JSON.toJSONString(message)
-            );
-            log.info("发送充值回调通知: {}", JSON.toJSONString(message));
-        } catch (Exception e) {
-            log.error("发送充值回调通知失败: ", e);
-        }
+        // RabbitMQ 已废弃，跳过通知
+        log.info("[notifyDepositSuccess] 跳过 MQ 通知: tradeAccountId={}, address={}, amount={}",
+            tradeAccountId, entity.getToAddress(), entity.getAmount());
     }
 
     // ==================== 交易状态相关 ====================
@@ -193,57 +170,16 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
 
     @Override
     public void notifyTransactionSuccess(PrivyTransactionEntity entity) {
-        try {
-            Map<String, Object> message = new HashMap<>();
-            // 使用文档要求的参数格式（syncSolanaId 与请求配对）
-            message.put("syncSolanaId", entity.getSyncSolanaId());  // 标识ID（与请求配对）
-            message.put("status", true);                             // 成功
-            message.put("fee", entity.getFee());                     // gas费
-            message.put("slot", entity.getSlot());                   // 区块高度
-            message.put("signature", entity.getTxHash());            // 区块链浏览器查询Hash
-            
-            // 保留额外信息便于调试
-            message.put("tradeAccountId", entity.getTradeAccountId());
-            message.put("changeType", entity.getChangeType());
-            message.put("amount", entity.getAmount());
-
-            rabbitTemplate.convertAndSend(
-                TradeMqConstant.FUNDS_STATUS_EXCHANGE,
-                TradeMqConstant.FUNDS_STATUS_ROUTING_KEY,
-                JSON.toJSONString(message)
-            );
-            log.info("发送交易成功通知: {}", JSON.toJSONString(message));
-        } catch (Exception e) {
-            log.error("发送交易成功通知失败: ", e);
-        }
+        // RabbitMQ 已废弃，跳过通知
+        log.info("[notifyTransactionSuccess] 跳过 MQ 通知: syncSolanaId={}, tradeAccountId={}",
+            entity.getSyncSolanaId(), entity.getTradeAccountId());
     }
 
     @Override
     public void notifyTransactionFailed(PrivyTransactionEntity entity) {
-        try {
-            Map<String, Object> message = new HashMap<>();
-            // 使用文档要求的参数格式（syncSolanaId 与请求配对）
-            message.put("syncSolanaId", entity.getSyncSolanaId());    // 标识ID（与请求配对）
-            message.put("status", false);                              // 失败
-            message.put("fee", entity.getFee());                       // gas费
-            message.put("slot", entity.getSlot());                     // 区块高度
-            message.put("signature", entity.getTxHash());              // 区块链浏览器查询Hash
-            
-            // 保留额外信息
-            message.put("tradeAccountId", entity.getTradeAccountId());
-            message.put("changeType", entity.getChangeType());
-            message.put("amount", entity.getAmount());
-            message.put("failReason", entity.getFailReason());
-
-            rabbitTemplate.convertAndSend(
-                TradeMqConstant.FUNDS_STATUS_EXCHANGE,
-                TradeMqConstant.FUNDS_STATUS_ROUTING_KEY,
-                JSON.toJSONString(message)
-            );
-            log.info("发送交易失败通知: {}", JSON.toJSONString(message));
-        } catch (Exception e) {
-            log.error("发送交易失败通知失败: ", e);
-        }
+        // RabbitMQ 已废弃，跳过通知
+        log.info("[notifyTransactionFailed] 跳过 MQ 通知: syncSolanaId={}, tradeAccountId={}",
+            entity.getSyncSolanaId(), entity.getTradeAccountId());
     }
 
     // ==================== 重试相关 ====================

@@ -402,6 +402,84 @@ verify-routes /check-token → 无效 → 401
 
 ---
 
+### GET /api/fund-flow/deposit-estimate
+
+**动态**预估 Solana 直接入金（USDC / USDT）的链上网络费。通过 Solana RPC 实时查询 ATA 租金与优先费，比静态表格更准确。
+
+**查询参数**：
+
+| 参数 | 类型 | 必填 | 示例 |
+|------|------|------|------|
+| `token` | string | 否（默认 `USDC`） | `USDC` / `USDT` |
+| `toAddress` | string | 否 | 接收方 Solana 地址；传入后自动检测是否已有 ATA，有则省去租金 |
+
+**响应字段说明**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `token` | string | 入金代币（USDC / USDT） |
+| `chain` | string | 固定 `solana` |
+| `feeLamports` | number | 总费用（lamports） |
+| `feeSol` | string | 总费用（SOL，9位小数） |
+| `feeToken` | string | 固定 `SOL` |
+| `feeUsdc` | string \| null | 折合 USDC 金额（实时 SOL 价格，获取失败时为 `null`） |
+| `solPrice` | number \| null | 本次使用的 SOL/USDC 价格（Binance 实时，KV 缓存 10s） |
+| `breakdown.ataRentLamports` | number | ATA 账户租金（需要创建时 ≈ 2,039,280；已有则为 0） |
+| `breakdown.baseTxFeeLamports` | number | 基础交易签名费（固定 5,000） |
+| `breakdown.priorityFeeLamports` | number | 优先费（从 `getRecentPrioritizationFees` 75th 百分位计算） |
+| `needsAtaCreation` | boolean | 是否需要创建 Associated Token Account |
+| `estimatedTime` | string | 预计确认时间 |
+
+> ⚠️ `feeUsdc` 可能为 `null`（Binance 价格获取超时）。前端应做 fallback 处理，例如显示 `"< $0.01"`。
+
+**响应示例（新地址，需要创建 ATA）** ✅ HTTP 200：
+```json
+{
+  "success": true,
+  "data": {
+    "token": "USDC",
+    "chain": "solana",
+    "feeLamports": 2044280,
+    "feeSol": "0.002044280",
+    "feeToken": "SOL",
+    "feeUsdc": "0.1860",
+    "solPrice": 90.99,
+    "breakdown": {
+      "ataRentLamports": 2039280,
+      "baseTxFeeLamports": 5000,
+      "priorityFeeLamports": 0
+    },
+    "needsAtaCreation": true,
+    "estimatedTime": "< 30s"
+  }
+}
+```
+
+**响应示例（已有 ATA 的地址）** ✅ HTTP 200：
+```json
+{
+  "success": true,
+  "data": {
+    "token": "USDC",
+    "chain": "solana",
+    "feeLamports": 5000,
+    "feeSol": "0.000005000",
+    "feeToken": "SOL",
+    "feeUsdc": "0.0005",
+    "solPrice": 90.99,
+    "breakdown": {
+      "ataRentLamports": 0,
+      "baseTxFeeLamports": 5000,
+      "priorityFeeLamports": 0
+    },
+    "needsAtaCreation": false,
+    "estimatedTime": "< 30s"
+  }
+}
+```
+
+---
+
 ## 三、出金安全验证 API
 
 前缀：`/api/verify`，无需认证（wallet-sign 需 Bearer token）。
@@ -5283,6 +5361,7 @@ await fetch(`${API}/api/vault-mlp/redeem/cancel`, {
 | `POST /api/swap/build-tx` | 🔴 高 | 一次请求拿报价 + 未签名交易，前端签名广播，支持 `provider=jupiter`（默认）/`lifi`，支持 `toAddress` |
 | `GET/POST /api/swap/quote` | 🟡 中 | 出金/入金前询价（展示预期到账 + 费用），支持 `provider` 参数 |
 | `GET /api/fund-flow/withdraw-estimate` | 🟡 中 | 出金手续费预估 |
+| `GET /api/fund-flow/deposit-estimate` | 🟡 中 | 入金网络费动态预估（Solana RPC，含 ATA 检测） |
 | `POST /api/verify/send-otp` | 🟡 中 | 出金 OTP 安全验证 |
 | `POST /api/verify/confirm-otp` | 🟡 中 | OTP 确认 |
 | `GET /api/trade-payment/paymentApi/channel/orderPageList` | 🟡 中 | 管理后台通道订单列表（Swap + Bridge 合并） |
@@ -5315,6 +5394,7 @@ await fetch(`${API}/api/vault-mlp/redeem/cancel`, {
 | 4 | GET | `/api/fund-flow/deposit/:id` | 404 ✅ | 不存在时正确返回 Deposit not found |
 | 5 | GET | `/api/fund-flow/withdrawal/:id` | 404 ✅ | 不存在时正确返回 Withdrawal not found |
 | 6 | GET | `/api/fund-flow/withdraw-estimate` | 200 ✅ | 返回费用估算 |
+| 6b | GET | `/api/fund-flow/deposit-estimate` | 200 ✅ | 动态返回 Solana 入金网络费（含 ATA 租金检测） |
 | 7 | GET | `/api/verify/withdraw-message` | 200 ✅ | 返回出金签名消息模板（含 timestamp，5分钟有效） |
 | 8 | POST | `/api/verify/wallet-sign` | 400 ✅ | 缺少参数返回 400（无需 Bearer token） |
 | 9 | POST | `/api/verify/send-otp` | 200 ✅ | 正常发起 OTP，返回 otpId+expiresIn |
