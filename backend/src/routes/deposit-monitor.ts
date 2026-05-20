@@ -866,16 +866,55 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     };
     const chainId = chainIdMap[deposit.chain] || deposit.chain.toUpperCase();
 
+    // 🔥 Direct 模式：ETH/TRON 充值映射成 Solana 地址写入，供 Java Solana 扫描器发现并回调 trade-core
+    // trade-core 只认识用户的 Solana 地址，传 ETH/TRON 地址会报"地址不对应"
+    let effectiveChainId = chainId;
+    let effectiveToAddress = deposit.address;
+    let effectiveWalletId = walletId;
+    let effectiveTokenId = `${chainId}_${deposit.token}`;
+
+    const isNonSolanaChain = ['ETH', 'TRON', 'BSC', 'BASE', 'MATIC'].includes(chainId);
+    const isDirectMode = env.DEPOSIT_DEBRIDGE_ENABLED !== 'true';
+
+    if (isNonSolanaChain && isDirectMode) {
+      try {
+        const solanaRow = await db
+          .select({
+            address: coboSchema.userDepositAddresses.address,
+            walletId: coboSchema.userDepositAddresses.walletId,
+          })
+          .from(coboSchema.userDepositAddresses)
+          .where(and(
+            eq(coboSchema.userDepositAddresses.userId, tradeAccountId),
+            eq(coboSchema.userDepositAddresses.chainId, 'SOL'),
+            eq(coboSchema.userDepositAddresses.status, 'active')
+          ))
+          .limit(1);
+
+        if (solanaRow.length > 0 && solanaRow[0]?.address) {
+          effectiveChainId = 'SOL';
+          effectiveToAddress = solanaRow[0].address;
+          effectiveWalletId = solanaRow[0].walletId || walletId;
+          effectiveTokenId = `SOL_${deposit.token}`; // ETH_USDT → SOL_USDT, TRON_USDT → SOL_USDT
+          console.log(`[DepositMonitor] 🔄 Direct mode remap: ${deposit.chain} ${deposit.token} ${deposit.address.slice(0, 10)} → SOL ${solanaRow[0].address.slice(0, 10)} userId=${tradeAccountId}`);
+        } else {
+          console.warn(`[DepositMonitor] ⚠️ Direct mode: no active Solana address for userId=${tradeAccountId}, keeping original chain=${chainId}`);
+        }
+      } catch (remapErr: any) {
+        console.warn('[DepositMonitor] Failed to lookup Solana address for remap:', remapErr.message);
+      }
+    }
+
     // 🔥 用 onConflictDoUpdate 防止 transactionId UNIQUE 冲突（同一笔 txHash 重复检测时更新 userId）
     await db.insert(coboSchema.deposits).values({
       depositId,
       transactionId: deposit.txHash || null,
       userId: tradeAccountId,
-      walletId,
-      chainId,
-      tokenId: `${chainId}_${deposit.token}`, // 如 SOL_USDC
+      walletId: effectiveWalletId,
+      chainId: effectiveChainId,
+      tokenId: effectiveTokenId,
       fromAddress: 'external', // 外部充值
-      toAddress: deposit.address,
+      toAddress: effectiveToAddress,
       amount: deposit.rawAmount, // 原始金额（最小单位）
       txHash: deposit.txHash || null,
       status: 'completed',
