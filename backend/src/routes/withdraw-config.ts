@@ -101,10 +101,11 @@ const WITHDRAWAL_CHAIN_CONFIGS: WithdrawalChainConfig[] = [
  *       "chainId": "Solana",
  *       "displayName": "Solana",
  *       "iconUrl": "...",
- *       "minWithdraw": "200",      // 该链最低出金（取第一个 token 的 minWithdraw）
+ *       "minWithdraw": "10",
  *       "requiresBridge": false,
  *       "estimatedTime": "< 10s",
- *       "supportedTokens": [ { symbol, iconUrl, minWithdraw, ... } ]
+ *       "supportedTokens": [ { symbol, iconUrl, minWithdraw, ... } ],
+ *       "tips": [ "最低出金10 USD，低于10 USD不受理", "出金地址请仔细核对，转出至错误地址的资产无法找回", ... ]
  *     },
  *     ...
  *   ]
@@ -131,19 +132,32 @@ withdrawConfigRoutes.get('/supportedChains', (c) => {
     }));
   }
 
-  const data = chains.map((ch) => ({
-    chainId: ch.chainId,
-    displayName: ch.displayName,
-    shortName: ch.shortName,
-    icon: ch.icon,
-    iconUrl: ch.iconUrl,
-    addressRegex: ch.addressRegex,
-    addressPlaceholder: ch.addressPlaceholder,
-    requiresBridge: ch.requiresBridge,
-    estimatedTime: ch.estimatedTime,
-    minWithdraw: ch.supportedTokens[0]?.minWithdraw ?? '10',
-    supportedTokens: ch.supportedTokens.map(({ enabled: _e, ...t }) => t),
-  }));
+  const data = chains.map((ch) => {
+    const minWithdraw = ch.supportedTokens[0]?.minWithdraw ?? '10';
+    const tips: string[] = [
+      `最低出金${minWithdraw} USD，低于${minWithdraw} USD不受理`,
+      '出金地址请仔细核对，转出至错误地址的资产无法找回',
+      '请勿出金至合约地址或不支持的地址类型，否则资产将永久丢失',
+    ];
+    if (ch.requiresBridge) {
+      tips.push('出金跨链由多个桥服务商提供，Mullet会采用最优报价');
+    }
+
+    return {
+      chainId: ch.chainId,
+      displayName: ch.displayName,
+      shortName: ch.shortName,
+      icon: ch.icon,
+      iconUrl: ch.iconUrl,
+      addressRegex: ch.addressRegex,
+      addressPlaceholder: ch.addressPlaceholder,
+      requiresBridge: ch.requiresBridge,
+      estimatedTime: ch.estimatedTime,
+      minWithdraw,
+      supportedTokens: ch.supportedTokens.map(({ enabled: _e, ...t }) => t),
+      tips,
+    };
+  });
 
   return c.json({ success: true, data });
 });
