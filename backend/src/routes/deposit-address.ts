@@ -361,7 +361,10 @@ async function ensurePrivyChainWallet(
   const address = (await env.KV?.get(`${kvPrefix}:wallet:address:${walletId}`)) ?? '';
 
   if (address) {
-    const hotTtl = 3600;
+    // Direct mode (DEPOSIT_DEBRIDGE_ENABLED !== 'true'): use 24h TTL so deposits
+    // made hours after viewing the address page are still detected by the cron.
+    // DeBridge mode keeps 1h since bridges complete quickly.
+    const hotTtl = env.DEPOSIT_DEBRIDGE_ENABLED !== 'true' ? 86400 : 3600;
     if (kvPrefix === 'evm') {
       await Promise.all([
         env.KV?.put(`deposit:hot:ethereum:${address}`, '1', { expirationTtl: hotTtl }),
