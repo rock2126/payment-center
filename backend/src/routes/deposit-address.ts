@@ -124,7 +124,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
     nativeToken: 'ETH',
     minDeposit: '10',
     estimatedTime: '3-10 分钟',
-    requiresBridge: true,
+    requiresBridge: false,
     enabled: true,
     supportedTokens: [
       {
@@ -158,7 +158,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
     nativeToken: 'TRX',
     minDeposit: '20',
     estimatedTime: '3-5 分钟',
-    requiresBridge: true,
+    requiresBridge: false,
     enabled: true,
     supportedTokens: [
       {
