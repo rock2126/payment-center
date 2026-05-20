@@ -517,6 +517,68 @@ async function checkWalletDeposits(
           }
         }
 
+        // 🔥 Direct mode: EVM/TRON 入金 → 从 warm vault 转出等额 MUSD
+        if (['ethereum', 'bsc', 'tron'].includes(chain) && env.DEPOSIT_DEBRIDGE_ENABLED !== 'true') {
+          try {
+            const dedupKey = depositRecord.txHash
+              ? `musd:mint:dedup:${depositRecord.txHash}`
+              : `musd:mint:dedup:${walletAddress}:${diff.toString()}`;
+            const mintRecentKey = `musd:mint:recent:${walletAddress}`;
+            const [alreadyMinted, recentlyMintedByBridge] = await Promise.all([
+              env.KV?.get(dedupKey),
+              env.KV?.get(mintRecentKey),
+            ]);
+            if (alreadyMinted || recentlyMintedByBridge) {
+              console.log(`[DepositMonitor] ⏭️ MUSD already transferred for direct deposit, skipping: ${dedupKey}`);
+            } else if (privyUserId && privyUserId !== 'unknown') {
+              await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
+              const mintAmount = diff;
+              console.log(`[DepositMonitor] 🪙 Direct mode: transferring ${mintAmount.toString()} MUSD from warm vault for userId=${privyUserId} (${chain} ${symbol})...`);
+              const issuanceTxKey = depositRecord.txHash || `kv:${dedupKey}`;
+              if (env.D1_SAFEHERON_DATABASE) {
+                try {
+                  const { drizzle: drzlIss } = await import('drizzle-orm/d1');
+                  const issSchemaD = await import('../database/safeheron-schema');
+                  const issDbD = drzlIss(env.D1_SAFEHERON_DATABASE, { schema: issSchemaD });
+                  await issDbD.insert(issSchemaD.musdIssuances).values({
+                    userId: privyUserId,
+                    depositTxHash: issuanceTxKey,
+                    amount: (Number(mintAmount) / 1_000_000).toFixed(6),
+                    status: 'pending',
+                  }).onConflictDoNothing();
+                } catch (issInsertErrD: any) {
+                  console.warn('[MUSD Issuance] Failed to insert pending record (direct):', issInsertErrD.message);
+                }
+              }
+              transferMusdFromWarmVault(env, mintAmount, privyUserId)
+                .then(async (sig: string) => {
+                  console.log(`[DepositMonitor] ✅ MUSD transferred (direct): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
+                  if (env.D1_SAFEHERON_DATABASE) {
+                    try {
+                      const { drizzle: drzlUpdD } = await import('drizzle-orm/d1');
+                      const { eq: eqUpdD } = await import('drizzle-orm');
+                      const issSchemaUpdD = await import('../database/safeheron-schema');
+                      const updDbD = drzlUpdD(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUpdD });
+                      await updDbD.update(issSchemaUpdD.musdIssuances)
+                        .set({ musdTxHash: sig, status: 'confirmed', confirmedAt: new Date() })
+                        .where(eqUpdD(issSchemaUpdD.musdIssuances.depositTxHash, issuanceTxKey));
+                    } catch (issUpdErrD: any) {
+                      console.warn('[MUSD Issuance] Failed to update to confirmed (direct):', issUpdErrD.message);
+                    }
+                  }
+                })
+                .catch((err: any) => {
+                  console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`);
+                  env.KV?.delete(dedupKey).catch(() => {});
+                });
+            } else {
+              console.warn(`[DepositMonitor] ⚠️ MUSD transfer skipped (direct): unknown userId for ${walletAddress.slice(0, 12)}`);
+            }
+          } catch (mintErrD: any) {
+            console.error(`[DepositMonitor] ❌ MUSD direct transfer error:`, mintErrD.message);
+          }
+        }
+
         // 🔥 Solana USDC 到账 → 铸造等额 MUSD（包含跨链桥到账场景）
         if (chain === 'solana' && symbol === 'USDC' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
           try {
