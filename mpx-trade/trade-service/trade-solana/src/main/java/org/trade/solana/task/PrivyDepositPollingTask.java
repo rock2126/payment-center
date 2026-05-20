@@ -149,15 +149,17 @@ public class PrivyDepositPollingTask {
                 try {
                     if (tradeAccountId != null && !tradeAccountId.isEmpty()) {
                         Long accountId = Long.parseLong(tradeAccountId);
-                        // 将最小单位金额转换回人类可读格式（除以 10^decimals）
                         BigDecimal humanReadableAmount = deposit.getAmount();
+                        // 传入 coinKey（即 tokenId，如 SOL_USDC / ETH_USDT / TRON_USDT），供 trade-core 区分链/币种
+                        String coinKey = deposit.getToken(); // token 字段已是完整 coinKey
                         tradeCoreCallbackService.callbackWalletRecharge(
                             accountId,
                             deposit.getAddress(),
                             humanReadableAmount,
                             deposit.getTxHash(),
                             deposit.getFee(),
-                            deposit.getSlot()
+                            deposit.getSlot(),
+                            coinKey
                         );
                     }
                 } catch (Exception callbackEx) {

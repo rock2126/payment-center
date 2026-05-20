@@ -326,15 +326,21 @@ async function ensurePrivyChainWallet(
       env.KV?.put(`${kvPrefix}:wallet:by-address:${wallet.address}`, tradeAccountId),
     ]);
 
-    if (kvPrefix === 'solana' && env.D1_SAFEHERON_DATABASE) {
+    // Save address to D1 userDepositAddresses so Java polling can find it.
+    // SOL: always save. ETH/TRON: save when DEPOSIT_DEBRIDGE_ENABLED != 'true' (direct mode).
+    const shouldSaveToD1 =
+      kvPrefix === 'solana' ||
+      ((kvPrefix === 'evm' || kvPrefix === 'tron') && env.DEPOSIT_DEBRIDGE_ENABLED !== 'true');
+    if (shouldSaveToD1 && env.D1_SAFEHERON_DATABASE) {
       try {
         const { drizzle } = await import('drizzle-orm/d1');
         const coboSchema = await import('../database/privy-schema');
         const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema: coboSchema });
         const now = new Date();
+        const d1ChainId = kvPrefix === 'solana' ? 'SOL' : kvPrefix === 'tron' ? 'TRON' : 'ETH';
         await db.insert(coboSchema.userDepositAddresses).values({
           userId: String(tradeAccountId),
-          chainId: 'SOL',
+          chainId: d1ChainId,
           address: wallet.address,
           walletId: wallet.id,
           addressIndex: 0,
@@ -342,8 +348,9 @@ async function ensurePrivyChainWallet(
           createdAt: now,
           updatedAt: now,
         }).onConflictDoNothing();
+        console.log(`[DepositAddress] ✅ ${d1ChainId} address saved to D1`);
       } catch (dbErr: any) {
-        console.error('[DepositAddress] Failed to save Privy SOL address to D1:', dbErr.message);
+        console.error('[DepositAddress] Failed to save address to D1:', dbErr.message);
       }
     }
 
@@ -372,6 +379,27 @@ async function ensurePrivyChainWallet(
       ]);
     } else {
       await env.KV?.put(`deposit:hot:${kvPrefix}:${address}`, '1', { expirationTtl: hotTtl });
+    }
+
+    // For existing ETH/TRON wallets in direct mode: ensure address is saved in D1 too
+    if (!justCreated && (kvPrefix === 'evm' || kvPrefix === 'tron') && env.DEPOSIT_DEBRIDGE_ENABLED !== 'true' && env.D1_SAFEHERON_DATABASE) {
+      try {
+        const { drizzle } = await import('drizzle-orm/d1');
+        const coboSchema = await import('../database/privy-schema');
+        const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema: coboSchema });
+        const now = new Date();
+        const d1ChainId = kvPrefix === 'tron' ? 'TRON' : 'ETH';
+        await db.insert(coboSchema.userDepositAddresses).values({
+          userId: String(tradeAccountId),
+          chainId: d1ChainId,
+          address,
+          walletId: walletId!,
+          addressIndex: 0,
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        }).onConflictDoNothing();
+      } catch (_err: any) { /* silent - not critical */ }
     }
   }
 

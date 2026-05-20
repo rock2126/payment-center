@@ -626,6 +626,7 @@ export class TransactionService {
     address: string;
     amount: string;
     token: string;
+    chainId: string;
     status: string;
     txHash: string | null;
     fromAddress: string | null;
@@ -650,6 +651,7 @@ export class TransactionService {
           address: schema.deposits.toAddress,
           amount: schema.deposits.amount,
           token: schema.deposits.tokenId,
+          chainId: schema.deposits.chainId,
           status: schema.deposits.status,
           txHash: schema.deposits.txHash,
           fromAddress: schema.deposits.fromAddress,
@@ -723,6 +725,7 @@ export class TransactionService {
         address: r.address,
         amount: r.amount,
         token: r.token,
+        chainId: r.chainId,
         status: r.status,
         txHash: r.txHash,
         fromAddress: r.fromAddress,

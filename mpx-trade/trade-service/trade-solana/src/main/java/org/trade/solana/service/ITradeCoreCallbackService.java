@@ -59,4 +59,19 @@ public interface ITradeCoreCallbackService {
      */
     boolean callbackWalletRecharge(Long tradeAccountId, String address, BigDecimal amount, 
                                    String signature, BigDecimal fee, Long slot);
+
+    /**
+     * 回调钱包充值（多链版本，含 coinKey）
+     *
+     * @param tradeAccountId 交易账户ID
+     * @param address 钱包地址
+     * @param amount 充值金额
+     * @param signature 交易签名/txHash
+     * @param fee Gas费
+     * @param slot 区块高度
+     * @param coinKey 币种Key (e.g. SOL_USDC, ETH_USDT, TRON_USDT)
+     * @return 是否回调成功
+     */
+    boolean callbackWalletRecharge(Long tradeAccountId, String address, BigDecimal amount,
+                                   String signature, BigDecimal fee, Long slot, String coinKey);
 }

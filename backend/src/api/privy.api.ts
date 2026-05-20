@@ -434,7 +434,7 @@ export class CoboApiHandler {
         const fractionalPart = rawAmount % divisor;
         const humanReadableAmount = `${wholePart}.${fractionalPart.toString().padStart(decimals, '0')}`;
         
-        // 🔥 如果txHash为null，实时调用getSolanaDepositTransaction获取真实签名
+        // 🔥 如果txHash为null且是SOL，实时调用getSolanaDepositTransaction获取真实签名
         let txHash = d.txHash;
         if (!txHash && d.chainId === 'SOL') {
           try {
@@ -449,19 +449,22 @@ export class CoboApiHandler {
             };
             const tokenMint = tokenMintMap[tokenSymbol];
             
-            if (tokenMint && d.toAddress) {
-              txHash = await getSolanaDepositTransaction(rpcUrl, d.toAddress, tokenMint);
-              console.log(`[getPendingDeposits] 实时获取签名: ${txHash?.slice(0, 20)}... for deposit ${d.depositId}`);
+            if (tokenMint && d.address) {
+              txHash = await getSolanaDepositTransaction(rpcUrl, d.address, tokenMint);
+              console.log(`[getPendingDeposits] 实时获取签名: ${txHash?.slice(0, 20)}... for deposit ${d.id}`);
             }
           } catch (err) {
             console.error(`[getPendingDeposits] 获取签名失败:`, err);
           }
         }
         
+        // For SOL with no txHash: use a placeholder (Solana 64-char base58). For ETH/TRON: keep null, txHash IS in DB.
+        const finalTxHash = txHash || (d.chainId === 'SOL' ? '1111111111111111111111111111111111111111111111111111111111111111' : null);
+
         return {
           ...d,
           amount: humanReadableAmount,
-          txHash: txHash || '1111111111111111111111111111111111111111111111111111111111111111',  // Solana签名是64位Base58
+          txHash: finalTxHash,
         };
       }));
 

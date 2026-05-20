@@ -53,6 +53,12 @@ public class WalletRechargeDTO implements Serializable {
     private String signature;
 
     /**
+     * 币种Key (e.g. SOL_USDC, ETH_USDT, TRON_USDT)
+     * 用于区分多链充值类型
+     */
+    private String coinKey;
+
+    /**
      * 创建充值通知 DTO
      */
     public static WalletRechargeDTO of(Long tradeAccountId, String address, BigDecimal amount, 
@@ -64,6 +70,16 @@ public class WalletRechargeDTO implements Serializable {
         dto.setSignature(signature);
         dto.setFee(fee);
         dto.setSlot(slot);
+        return dto;
+    }
+
+    /**
+     * 创建多链充值通知 DTO（含 coinKey）
+     */
+    public static WalletRechargeDTO of(Long tradeAccountId, String address, BigDecimal amount,
+                                       String signature, BigDecimal fee, Long slot, String coinKey) {
+        WalletRechargeDTO dto = of(tradeAccountId, address, amount, signature, fee, slot);
+        dto.setCoinKey(coinKey);
         return dto;
     }
 }

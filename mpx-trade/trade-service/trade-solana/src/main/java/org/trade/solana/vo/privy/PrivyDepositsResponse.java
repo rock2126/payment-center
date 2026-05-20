@@ -121,5 +121,11 @@ public class PrivyDepositsResponse implements Serializable {
          * 区块高度 (slot)
          */
         private Long slot;
+
+        /**
+         * 链ID (SOL / ETH / TRON)
+         * token 字段已包含完整 coinKey (e.g. ETH_USDT)
+         */
+        private String chainId;
     }
 }
