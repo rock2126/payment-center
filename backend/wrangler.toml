@@ -94,7 +94,7 @@ LB_LD_WALLET_ADDRESS = "5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS"
 # debridge: EVM/TRON 跨链 → DeBridge → Solana USDC → MUSD
 DEPOSIT_DIRECT_ENABLED = "true"
 DEPOSIT_SWAP_ENABLED = "true"
-DEPOSIT_DEBRIDGE_ENABLED = "true"
+DEPOSIT_DEBRIDGE_ENABLED = "false"
 
 # TRON Transaction Sponsorship Configuration
 # Secrets configured via: wrangler secret put TRON_SPONSOR_PRIVATE_KEY
