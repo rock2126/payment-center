@@ -515,8 +515,8 @@ export default {
 				}
 				break;
 
-			case "0 3 * * *": // Daily at 3 AM - Wallet consolidation sweep
-				console.log("🏦 Running daily wallet sweep to LB/LD address...");
+			case "*/15 * * * *": // Every 15 minutes - Wallet consolidation sweep
+				console.log("🏦 Running wallet sweep to LB/LD address...");
 				try {
 					await runWalletSweep(env, ctx);
 					console.log("✅ Wallet sweep completed");
