@@ -610,8 +610,8 @@ app.get('/info', async (c) => {
 
     // APY：从 D1 读最新一条，没有则使用估算值
     let apy = 0.08; // 默认 8%
-    if (c.env.D1_DATABASE) {
-      const db = drizzle(c.env.D1_DATABASE);
+    if (c.env.D1_SAFEHERON_DATABASE) {
+      const db = drizzle(c.env.D1_SAFEHERON_DATABASE);
       const apyRow = await db.select()
         .from(marsApyData)
         .where(eq(marsApyData.protocol, 'mxlp'))
@@ -641,10 +641,10 @@ app.get('/historical', async (c) => {
   const days = parseInt(c.req.query('days') ?? '30', 10) || 30;
   const type = c.req.query('type') ?? 'both'; // tvl | price | both
 
-  if (!c.env.D1_DATABASE) {
+  if (!c.env.D1_SAFEHERON_DATABASE) {
     return c.json({ error: 'Database not available' }, 503);
   }
-  const db = drizzle(c.env.D1_DATABASE);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE);
   const since = Date.now() - days * 24 * 60 * 60 * 1000;
 
   const rows = await db.select()
@@ -696,8 +696,8 @@ app.get('/position', async (c) => {
     let earnings = 0;
     let pendingRedeem = 0;
 
-    if (c.env.D1_DATABASE) {
-      const db = drizzle(c.env.D1_DATABASE);
+    if (c.env.D1_SAFEHERON_DATABASE) {
+      const db = drizzle(c.env.D1_SAFEHERON_DATABASE);
       const txs = await db.select()
         .from(mlpVaultTransactions)
         .where(
@@ -769,8 +769,8 @@ app.post('/subscribe/quote', async (c) => {
 
     // 积分信息
     let pointsBalance = 0;
-    if (walletAddress && c.env.D1_DATABASE) {
-      const db = drizzle(c.env.D1_DATABASE);
+    if (walletAddress && c.env.D1_SAFEHERON_DATABASE) {
+      const db = drizzle(c.env.D1_SAFEHERON_DATABASE);
       const pts = await db.select().from(mlpPoints)
         .where(eq(mlpPoints.walletAddress, walletAddress)).limit(1);
       const [firstPts] = pts;
@@ -856,8 +856,8 @@ app.post('/subscribe/confirm', async (c) => {
     return c.json({ error: 'Wallet ownership verification failed' }, 403);
   }
 
-  if (!c.env.D1_DATABASE) return c.json({ error: 'Database not available' }, 503);
-  const db = drizzle(c.env.D1_DATABASE);
+  if (!c.env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database not available' }, 503);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE);
 
   const row = await db.insert(mlpVaultTransactions).values({
     walletAddress,
@@ -998,8 +998,8 @@ app.post('/redeem/confirm', async (c) => {
     return c.json({ error: 'Wallet ownership verification failed' }, 403);
   }
 
-  if (!c.env.D1_DATABASE) return c.json({ error: 'Database not available' }, 503);
-  const db = drizzle(c.env.D1_DATABASE);
+  if (!c.env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database not available' }, 503);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE);
 
   const row = await db.insert(mlpVaultTransactions).values({
     walletAddress,
@@ -1042,8 +1042,8 @@ app.post('/redeem/cancel', async (c) => {
     const signature = await executeRedeemAudit(c.env, walletAddress, false);
 
     // 记录取消操作
-    if (c.env.D1_DATABASE) {
-      const db = drizzle(c.env.D1_DATABASE);
+    if (c.env.D1_SAFEHERON_DATABASE) {
+      const db = drizzle(c.env.D1_SAFEHERON_DATABASE);
       await db.insert(mlpVaultTransactions).values({
         walletAddress,
         txType: 'cancel_redeem',
@@ -1085,9 +1085,9 @@ app.get('/transactions', async (c) => {
   const offset = (page - 1) * limit;
 
   if (!walletAddress) return c.json({ error: 'walletAddress required' }, 400);
-  if (!c.env.D1_DATABASE) return c.json({ error: 'Database not available' }, 503);
+  if (!c.env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database not available' }, 503);
 
-  const db = drizzle(c.env.D1_DATABASE);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE);
 
   const conditions = [eq(mlpVaultTransactions.walletAddress, walletAddress)];
   if (txType && ['subscribe', 'redeem', 'cancel_redeem'].includes(txType)) {
@@ -1129,9 +1129,9 @@ app.get('/transactions', async (c) => {
 app.get('/points', async (c) => {
   const walletAddress = c.req.query('walletAddress');
   if (!walletAddress) return c.json({ error: 'walletAddress required' }, 400);
-  if (!c.env.D1_DATABASE) return c.json({ error: 'Database not available' }, 503);
+  if (!c.env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database not available' }, 503);
 
-  const db = drizzle(c.env.D1_DATABASE);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE);
   const pts = await db.select().from(mlpPoints)
     .where(eq(mlpPoints.walletAddress, walletAddress)).limit(1);
 
@@ -1175,9 +1175,9 @@ app.post('/points/collect', async (c) => {
     return c.json({ error: 'Wallet ownership verification failed' }, 403);
   }
 
-  if (!c.env.D1_DATABASE) return c.json({ error: 'Database not available' }, 503);
+  if (!c.env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database not available' }, 503);
 
-  const db = drizzle(c.env.D1_DATABASE);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE);
 
   let mlpBalanceLamports = 0n;
   try {
@@ -1228,9 +1228,9 @@ app.get('/points/records', async (c) => {
   const offset = (page - 1) * limit;
 
   if (!walletAddress) return c.json({ error: 'walletAddress required' }, 400);
-  if (!c.env.D1_DATABASE) return c.json({ error: 'Database not available' }, 503);
+  if (!c.env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database not available' }, 503);
 
-  const db = drizzle(c.env.D1_DATABASE);
+  const db = drizzle(c.env.D1_SAFEHERON_DATABASE);
   const conditions = [eq(mlpPointsRecords.walletAddress, walletAddress)];
   if (type === 'earn' || type === 'spend') {
     conditions.push(eq(mlpPointsRecords.type, type));

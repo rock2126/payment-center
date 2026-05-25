@@ -47,7 +47,7 @@ import { D1KVAdapter } from './services/d1-kv-adapter';
 import { runWalletSweep } from './cron/wallet-sweep';
 
 export interface Env {
-	D1_DATABASE?: D1Database;
+	D1_SAFEHERON_DATABASE?: D1Database;
 	KV?: KVNamespace;
 	HYPERDRIVE?: Hyperdrive;
 	KEY: string;
@@ -110,7 +110,6 @@ export interface Env {
 	COBO_API_SECRET?: string;
 	COBO_WEBHOOK_PUBKEY?: string;
 	COBO_ENV?: string;
-	D1_SAFEHERON_DATABASE?: D1Database; // Safeheron D1 database
 	// Safeheron Configuration
 	SAFEHERON_API_KEY?: string;
 	SAFEHERON_RSA_PRIVATE_KEY?: string;   // PEM format RSA-2048 private key
@@ -174,8 +173,8 @@ const app = new Hono<{ Bindings: Env }>();
 // Global middleware
 // Replace Cloudflare KV with D1-backed adapter (cheaper: ~500x less for reads)
 app.use('*', async (c, next) => {
-	if (c.env.D1_DATABASE) {
-		(c.env as any).KV = new D1KVAdapter(c.env.D1_DATABASE);
+	if (c.env.D1_SAFEHERON_DATABASE) {
+		(c.env as any).KV = new D1KVAdapter(c.env.D1_SAFEHERON_DATABASE);
 	}
 	await next();
 });
@@ -428,8 +427,8 @@ export default {
 		const cronTimestamp = new Date(controller.scheduledTime).toISOString();
 
 		// Replace Cloudflare KV with D1-backed adapter
-		if (env.D1_DATABASE) {
-			(env as any).KV = new D1KVAdapter(env.D1_DATABASE);
+		if (env.D1_SAFEHERON_DATABASE) {
+			(env as any).KV = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
 		}
 
 		console.log(`🕐 Cron job triggered: ${controller.cron} at ${cronTimestamp}`);

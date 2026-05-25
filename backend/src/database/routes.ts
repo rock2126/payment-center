@@ -75,8 +75,8 @@ export function createDBRoutes() {
   app.get('/users', async (c) => {
     try {
       const env = c.env;
-      if (!env.D1_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
-      const db = drizzle(env.D1_DATABASE, { schema });
+      if (!env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
       const url = new URL(c.req.url);
       const page = Math.max(1, parseInt(url.searchParams.get("page") || "1"));
       const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get("limit") || "20")));
@@ -128,8 +128,8 @@ export function createDBRoutes() {
   app.post('/users', async (c) => {
     try {
       const env = c.env;
-      if (!env.D1_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
-      const db = drizzle(env.D1_DATABASE, { schema });
+      if (!env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
       const body = await c.req.json();
       const createData = createUserSchema.parse(body);
       const emailExists = await db.select().from(users).where(eq(users.email, createData.email)).limit(1);
@@ -166,8 +166,8 @@ export function createDBRoutes() {
   app.get('/users/:id', async (c) => {
     try {
       const env = c.env;
-      if (!env.D1_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
-      const db = drizzle(env.D1_DATABASE, { schema });
+      if (!env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
       const user = await db.select().from(users).where(eq(users.id, c.req.param('id'))).limit(1);
       if (user.length === 0 || !user[0]) return c.json({ error: "User not found" }, 404);
       return c.json({ success: true, data: user[0] });
@@ -178,8 +178,8 @@ export function createDBRoutes() {
   app.put('/users/:id', async (c) => {
     try {
       const env = c.env;
-      if (!env.D1_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
-      const db = drizzle(env.D1_DATABASE, { schema });
+      if (!env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
       const body = await c.req.json();
       const updateData = updateUserSchema.parse(body);
       const existingUser = await db.select().from(users).where(eq(users.id, c.req.param('id'))).limit(1);
@@ -218,8 +218,8 @@ export function createDBRoutes() {
   app.delete('/users/:id', async (c) => {
     try {
       const env = c.env;
-      if (!env.D1_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
-      const db = drizzle(env.D1_DATABASE, { schema });
+      if (!env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
       const existingUser = await db.select().from(users).where(eq(users.id, c.req.param('id'))).limit(1);
       if (existingUser.length === 0) return c.json({ error: "User not found" }, 404);
       await db.update(apiKeys).set({ status: 'revoked', updatedAt: new Date() }).where(eq(apiKeys.userId, c.req.param('id')));
@@ -234,8 +234,8 @@ export function createDBRoutes() {
   app.get('/api-keys', async (c) => {
     try {
       const env = c.env;
-      if (!env.D1_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
-      const db = drizzle(env.D1_DATABASE, { schema });
+      if (!env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
       const url = new URL(c.req.url);
       const page = Math.max(1, parseInt(url.searchParams.get("page") || "1"));
       const limit = Math.min(100, Math.max(1, parseInt(url.searchParams.get("limit") || "20")));
@@ -293,8 +293,8 @@ export function createDBRoutes() {
   app.post('/api-keys', async (c) => {
     try {
       const env = c.env;
-      if (!env.D1_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
-      const db = drizzle(env.D1_DATABASE, { schema });
+      if (!env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
       const body = await c.req.json();
       const createData = createApiKeySchema.parse(body);
       const userExists = await db.select().from(users).where(eq(users.id, createData.userId)).limit(1);
@@ -340,8 +340,8 @@ export function createDBRoutes() {
   app.get('/api-keys/:id', async (c) => {
     try {
       const env = c.env;
-      if (!env.D1_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
-      const db = drizzle(env.D1_DATABASE, { schema });
+      if (!env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
       const key = await db.select().from(apiKeys).where(eq(apiKeys.id, c.req.param('id'))).limit(1);
       if (key.length === 0 || !key[0]) return c.json({ error: "API key not found" }, 404);
       const keyData = key[0];
@@ -359,8 +359,8 @@ export function createDBRoutes() {
   app.put('/api-keys/:id', async (c) => {
     try {
       const env = c.env;
-      if (!env.D1_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
-      const db = drizzle(env.D1_DATABASE, { schema });
+      if (!env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
       const body = await c.req.json();
       const updateData = updateApiKeySchema.parse(body);
       const existingKey = await db.select().from(apiKeys).where(eq(apiKeys.id, c.req.param('id'))).limit(1);
@@ -393,8 +393,8 @@ export function createDBRoutes() {
   app.delete('/api-keys/:id', async (c) => {
     try {
       const env = c.env;
-      if (!env.D1_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
-      const db = drizzle(env.D1_DATABASE, { schema });
+      if (!env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
       const existingKey = await db.select().from(apiKeys).where(eq(apiKeys.id, c.req.param('id'))).limit(1);
       if (existingKey.length === 0) return c.json({ error: "API key not found" }, 404);
       await db.update(apiKeys).set({ status: 'revoked', updatedAt: new Date() }).where(eq(apiKeys.id, c.req.param('id')));
@@ -409,8 +409,8 @@ export function createDBRoutes() {
   app.get('/permissions', async (c) => {
     try {
       const env = c.env;
-      if (!env.D1_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
-      const db = drizzle(env.D1_DATABASE, { schema });
+      if (!env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
       const permissionsList = await db.select().from(permissions).limit(100);
       return c.json({ success: true, data: permissionsList });
     } catch (error) {
@@ -421,8 +421,8 @@ export function createDBRoutes() {
   app.get('/analytics', async (c) => {
     try {
       const env = c.env;
-      if (!env.D1_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
-      const db = drizzle(env.D1_DATABASE, { schema });
+      if (!env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
       const totalUsers = await db.select({ count: sql`count(*)` }).from(users);
       const activeUsers = await db.select({ count: sql`count(*)` }).from(users).where(eq(users.status, 'active'));
       const totalApiKeys = await db.select({ count: sql`count(*)` }).from(apiKeys);
@@ -469,8 +469,8 @@ export function createDBRoutes() {
   app.get('/applications', async (c) => {
     try {
       const env = c.env;
-      if (!env.D1_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
-      const db = drizzle(env.D1_DATABASE, { schema });
+      if (!env.D1_SAFEHERON_DATABASE) return c.json({ error: 'Database unavailable' }, 503);
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
       const applicationsList = await db.select().from(applications).limit(50);
       return c.json({ success: true, data: applicationsList });
     } catch (error) {

@@ -36,7 +36,7 @@ const DEBRIDGE_CHAIN_IDS: Record<string, number | undefined> = {
  */
 export async function processTronBridgeTasks(env: any) {
   console.log('[Tron Bridge Cron] Starting task processing...');
-  const kv = new D1KVAdapter(env.D1_DATABASE);
+  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
 
   try {
     // 获取待处理任务列表
@@ -84,7 +84,7 @@ export async function processTronBridgeTasks(env: any) {
  * @returns true 如果任务已完成，false 如果仍在等待
  */
 async function processTask(taskId: string, env: any, privyNode: any): Promise<boolean> {
-  const kv = new D1KVAdapter(env.D1_DATABASE);
+  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
   // 读取任务数据
   const taskDataJson = await kv.get(`bridge-task:${taskId}`);
   if (!taskDataJson) {

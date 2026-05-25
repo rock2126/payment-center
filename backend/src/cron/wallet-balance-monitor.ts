@@ -165,12 +165,12 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
     return;
   }
 
-  if (!env.D1_DATABASE) {
+  if (!env.D1_SAFEHERON_DATABASE) {
     await sendLarkMessage(message);
     return;
   }
 
-  const kv = new D1KVAdapter(env.D1_DATABASE);
+  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
 
   if (hasAlert) {
     // 告警：每条链单独去重，6 小时内不重复发
@@ -209,8 +209,8 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
  * 供 API endpoint 调用。
  */
 export async function resetWalletMonitorDedup(env: Env): Promise<{ cleared: string[] }> {
-  if (!env.D1_DATABASE) return { cleared: [] };
-  const kv = new D1KVAdapter(env.D1_DATABASE);
+  if (!env.D1_SAFEHERON_DATABASE) return { cleared: [] };
+  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
   const chains = ['ETH', 'BNB', 'TRX', 'SOL'];
   const cleared: string[] = [];
   for (const chain of chains) {
@@ -312,9 +312,9 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
 
   if (hasAlert) {
     await sendLarkMessage(message, LBLD_LARK_WEBHOOK_URL);
-  } else if (env.D1_DATABASE) {
+  } else if (env.D1_SAFEHERON_DATABASE) {
     const summaryKey = 'lbld-monitor:summary';
-    const kv = new D1KVAdapter(env.D1_DATABASE);
+    const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
     const lastSent = await kv.get(summaryKey);
     if (!lastSent) {
       await kv.put(summaryKey, '1', { expirationTtl: LBLD_SUMMARY_TTL });
@@ -327,8 +327,8 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
  * 清除 LB/LD 监控去重 KV key，下次 cron 立即重发 Lark 通知。
  */
 export async function resetLbLdMonitorDedup(env: Env): Promise<{ cleared: string[] }> {
-  if (!env.D1_DATABASE) return { cleared: [] };
-  const kv = new D1KVAdapter(env.D1_DATABASE);
+  if (!env.D1_SAFEHERON_DATABASE) return { cleared: [] };
+  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
   await kv.delete('lbld-monitor:summary');
   return { cleared: ['lbld-monitor:summary'] };
 }

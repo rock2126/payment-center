@@ -92,7 +92,7 @@ export async function validateApiKey(env: any, apiKey: string): Promise<ApiKeyVa
 
   try {
 	// Database lookup for production keys
-	if (!env.D1_DATABASE) {
+	if (!env.D1_SAFEHERON_DATABASE) {
 	  return { valid: false, error: 'Database not available' };
 	}
 
@@ -102,7 +102,7 @@ export async function validateApiKey(env: any, apiKey: string): Promise<ApiKeyVa
 	const keyHash = Array.from(new Uint8Array(keyBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
 
 	// Find API key by SHA-256 hash
-	const keyRecord = await env.D1_DATABASE.prepare(`
+	const keyRecord = await env.D1_SAFEHERON_DATABASE.prepare(`
 	  SELECT ak.*, u.id as user_id, u.email, u.status as user_status,
 			 ak.permissions
 	  FROM api_keys ak
@@ -196,10 +196,10 @@ export async function trackApiUsage(env: any, apiKeyId: string, endpoint: string
 	// In production, this would track usage statistics
 	console.log(`API Usage: ${apiKeyId} -> ${endpoint} at ${new Date().toISOString()}`);
 	try {
-		if (!env.D1_DATABASE) return;
+		if (!env.D1_SAFEHERON_DATABASE) return;
 
 		const id = nanoid();
-		await env.D1_DATABASE.prepare(`
+		await env.D1_SAFEHERON_DATABASE.prepare(`
 		INSERT INTO api_usage (id, api_key_id, user_id, endpoint, method, status_code, timestamp, date)
 		VALUES (?, ?, ?, ?, ?, 200, ?, ?)
 		`).bind(

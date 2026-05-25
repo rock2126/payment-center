@@ -210,7 +210,7 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
 
   const rpcUrl = (env as any).SOLANA_RPC_URL as string | undefined
     || `https://mainnet.helius-rpc.com/?api-key=${(env as any).HELIUS_API_KEY ?? ''}`;
-  const db = env.D1_DATABASE ? drizzle(env.D1_DATABASE) : null;
+  const db = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
   const wallets = await db.select({
@@ -276,9 +276,9 @@ const EVM_CHAINS: EvmChainConfig[] = [
     minGasWei:  BigInt(ETH_MIN_GAS),
     lbAddressKey: 'LB_LD_EVM_ADDRESS' as keyof Env,
   },
-  // BNB 钱包与 ETH 钱包共享同一 EVM 地址，在 D1 中以独立 chainId='BNB' 存储
+  // BNB 钱包与 ETH 钱包共享同一 EVM 地址，在 D1 中以独立 chainId='BSC_BNB' 存储
   {
-    chainId:    'BNB',
+    chainId:    'BSC_BNB',
     caip2:      'eip155:56',
     evmId:      56,
     rpcUrl:     (env) => `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}`,
@@ -291,7 +291,7 @@ const EVM_CHAINS: EvmChainConfig[] = [
 export async function sweepEvmNative(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
   const privy  = getPrivyClient(env);
   const auth   = getAuthContext(env);
-  const db     = env.D1_DATABASE ? drizzle(env.D1_DATABASE) : null;
+  const db     = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
   let swept = 0, skipped = 0, failed = 0;
@@ -373,7 +373,7 @@ export async function sweepTronNative(env: Env): Promise<{ swept: number; skippe
   const ankrKey = env.ANKR_API_KEY || '';
   const privy   = getPrivyClient(env);
   const auth    = getAuthContext(env);
-  const db      = env.D1_DATABASE ? drizzle(env.D1_DATABASE) : null;
+  const db      = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
   const wallets = await db.select({
@@ -495,7 +495,7 @@ const BSC_TOKENS: EvmToken[] = [
 export async function sweepEvmTokens(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
   const privy = getPrivyClient(env);
   const auth  = getAuthContext(env);
-  const db    = env.D1_DATABASE ? drizzle(env.D1_DATABASE) : null;
+  const db    = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
   const lbAddress = (env as any).LB_LD_EVM_ADDRESS as string | undefined;
@@ -506,7 +506,7 @@ export async function sweepEvmTokens(env: Env): Promise<{ swept: number; skipped
 
   const chainTokenMap = [
     { chainId: 'ETH', caip2: 'eip155:1',  evmId: 1,  rpcUrlFn: (e: Env) => `https://rpc.ankr.com/eth/${e.ANKR_API_KEY}`, tokens: ETH_TOKENS },
-    { chainId: 'BNB', caip2: 'eip155:56', evmId: 56, rpcUrlFn: (e: Env) => `https://rpc.ankr.com/bsc/${e.ANKR_API_KEY}`, tokens: BSC_TOKENS },
+    { chainId: 'BSC_BNB', caip2: 'eip155:56', evmId: 56, rpcUrlFn: (e: Env) => `https://rpc.ankr.com/bsc/${e.ANKR_API_KEY}`, tokens: BSC_TOKENS },
   ];
 
   let swept = 0, skipped = 0, failed = 0;
@@ -613,7 +613,7 @@ export async function sweepTronUsdt(env: Env): Promise<{ swept: number; skipped:
   const ankrKey  = env.ANKR_API_KEY || '';
   const privy    = getPrivyClient(env);
   const auth     = getAuthContext(env);
-  const db       = env.D1_DATABASE ? drizzle(env.D1_DATABASE) : null;
+  const db       = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
   const wallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address })

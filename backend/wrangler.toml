@@ -156,14 +156,7 @@ MULTI_SIGNER_ENABLED = "privy,kms"  # Options: privy, kms, or privy,kms
 [ai]
 binding = "AI"
 
-# ✅ Database configuration - Mars Database
-[[d1_databases]]
-binding = "D1_DATABASE"  # Matches env.D1_DATABASE in code
-database_name = "mars-liquid-database"
-database_id = "db7389fb-ea41-46d3-87aa-5d283618d113"
-migrations_dir = "drizzle"
-
-# ✅ Safeheron Database (enterprise wallet / signing / collection system)
+# ✅ Unified D1 Database — Safeheron + (migrated from mars-liquid-database)
 [[d1_databases]]
 binding = "D1_SAFEHERON_DATABASE"
 database_name = "d1-safeheron-database"
@@ -239,12 +232,6 @@ SOLANA_CLUSTER = "mainnet-beta"
 
 [env.development.ai]
 binding = "AI"
-
-[[env.development.d1_databases]]
-binding = "D1_DATABASE"
-database_name = "mars-liquid-database"
-database_id = "db7389fb-ea41-46d3-87aa-5d283618d113"
-migrations_dir = "drizzle"
 
 # KV removed — replaced by D1KVAdapter
 

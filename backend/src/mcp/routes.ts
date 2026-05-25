@@ -74,10 +74,10 @@ export class D1Agent extends McpAgent {
       "Returns the total number of registered users.",
       {},
       async () => {
-        if (!this.env.D1_DATABASE) {
+        if (!this.env.D1_SAFEHERON_DATABASE) {
           return { content: [{ type: "text", text: "Database unavailable" }] };
         }
-        const { results } = await this.env.D1_DATABASE.prepare(
+        const { results } = await this.env.D1_SAFEHERON_DATABASE.prepare(
           "SELECT COUNT(*) as userCount FROM users"
         ).all();
         const count = results[0]?.userCount ?? 0;
@@ -145,10 +145,10 @@ export class D1Agent extends McpAgent {
         console.log('User search params:', values);
 
         // Execute query using this.env
-        if (!this.env.D1_DATABASE) {
+        if (!this.env.D1_SAFEHERON_DATABASE) {
           return { content: [{ type: "text", text: "Database unavailable" }] };
         }
-        const { results } = await this.env.D1_DATABASE.prepare(sql)
+        const { results } = await this.env.D1_SAFEHERON_DATABASE.prepare(sql)
           .bind(...values)
           .all();
 

@@ -139,9 +139,9 @@ gateway.post('/withdraw', async (c) => {
 
   // 预先写入 withdrawals 记录（main D1），用于跟踪 MUSD 回收和出金状态
   let mainDb: ReturnType<typeof drizzle> | null = null;
-  if (c.env.D1_DATABASE) {
+  if (c.env.D1_SAFEHERON_DATABASE) {
     try {
-      mainDb = drizzle(c.env.D1_DATABASE, { schema: privySchema });
+      mainDb = drizzle(c.env.D1_SAFEHERON_DATABASE, { schema: privySchema });
       await (mainDb as any).insert(privySchema.withdrawals).values({
         withdrawId: withdrawalId,
         userId: body.userId,

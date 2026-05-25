@@ -580,7 +580,7 @@ async function logSponsorEvent(env: Env, event: {
     });
     
     // 方案2: 也可以存储到 D1 Database (长期分析)
-    // await env.D1_DATABASE?.prepare(
+    // await env.D1_SAFEHERON_DATABASE?.prepare(
     //   'INSERT INTO sponsor_events (type, user_id, data, created_at) VALUES (?, ?, ?, ?)'
     // ).bind(event.type, event.userId, JSON.stringify(event), new Date().toISOString()).run();
     
