@@ -233,6 +233,12 @@ SOLANA_CLUSTER = "mainnet-beta"
 [env.development.ai]
 binding = "AI"
 
+[[env.development.d1_databases]]
+binding = "D1_SAFEHERON_DATABASE"
+database_name = "d1-safeheron-database"
+database_id = "92a1d8b6-70d2-4a1b-a0fb-c130295c7498"
+migrations_dir = "drizzle/safeheron"
+
 # KV removed — replaced by D1KVAdapter
 
 [env.development.durable_objects]
