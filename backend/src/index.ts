@@ -44,6 +44,7 @@ import kmsRoutes from './routes/kms-routes';
 import vaultMlpRoutes from './routes/vault-mlp';
 import { responseWrapper } from './utils/response';
 import { D1KVAdapter } from './services/d1-kv-adapter';
+import { runWalletSweep } from './cron/wallet-sweep';
 
 export interface Env {
 	D1_DATABASE?: D1Database;
@@ -69,7 +70,7 @@ export interface Env {
 	PRIVY_APP_SECRET?: string; // Set via: wrangler secret put PRIVY_APP_SECRET
 	// Session Signer for server-side wallet access
 	SESSION_SIGNER_ID?: string; // Key Quorum ID from Privy Dashboard
-	SESSION_SIGNER_PRIVATE_KEY?: string; // P-256 private key (PEM format)
+	SESSION_SIGNER_PRIVATE_KEY?: string; // P-256 private key — quorum fdfl30hvw9b8uybjukk3nawh
 	// TRON Network Configuration
 	TRONGRID_API_KEY?: string;
 	ANKR_API_KEY?: string;
@@ -91,7 +92,9 @@ export interface Env {
 	// Privy Webhooks
 	PRIVY_WEBHOOK_SIGNING_KEY?: string; // Set via: wrangler secret put PRIVY_WEBHOOK_SIGNING_KEY
 	// LB/LD Privy Wallet Configuration (Protocol Vault)
-	LB_LD_WALLET_ADDRESS?: string; // LB/LD pool wallet address
+	LB_LD_WALLET_ADDRESS?: string; // LB/LD Solana pool wallet address
+	LB_LD_EVM_ADDRESS?: string;    // LB/LD EVM (ETH/BSC) sweep destination
+	LB_LD_TRON_ADDRESS?: string;   // LB/LD TRON sweep destination
 	LB_LD_AUTH_ID?: string; // LB/LD authorization ID
 	LB_LD_PRIVATE_KEY?: string; // Set via: wrangler secret put LB_LD_PRIVATE_KEY
 	// 入金通道开关（"true" = 开，"false" 或未设 = 关；默认全部开）
@@ -509,6 +512,16 @@ export default {
 					console.log("✅ LB/LD pool balance check completed");
 				} catch (error) {
 					console.error("❌ LB/LD pool balance check failed:", error);
+				}
+				break;
+
+			case "0 3 * * *": // Daily at 3 AM - Wallet consolidation sweep
+				console.log("🏦 Running daily wallet sweep to LB/LD address...");
+				try {
+					await runWalletSweep(env, ctx);
+					console.log("✅ Wallet sweep completed");
+				} catch (error) {
+					console.error("❌ Wallet sweep failed:", error);
 				}
 				break;
 

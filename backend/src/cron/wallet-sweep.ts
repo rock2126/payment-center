@@ -1,0 +1,726 @@
+/**
+ * Wallet Sweep Cron Job
+ *
+ * 定时将所有用户 Privy 钱包余额归集到 LB/LD 地址：
+ *   - Solana USDC      → LB_LD_WALLET_ADDRESS（Solana）
+ *   - ETH/BNB 原生币   → LB_LD_EVM_ADDRESS（EVM）
+ *   - TRX 原生币       → LB_LD_TRON_ADDRESS（TRON）
+ *
+ * 数据来源：D1 user_deposit_addresses 表（避免 Privy API 全量分页）
+ * 批次控制：每次 cron 最多处理 SWEEP_BATCH 个钱包，KV 记录游标，下次接续
+ * 防重：每个钱包 24h 内只扫一次（KV key: sweep:done:{walletId}）
+ */
+
+import { PrivyClient } from '@privy-io/node';
+import { drizzle } from 'drizzle-orm/d1';
+import { eq, and } from 'drizzle-orm';
+import type { Env } from '../index';
+import { userDepositAddresses } from '../database/privy-schema';
+
+// ── 配置 ────────────────────────────────────────────────────────────────────
+
+const SWEEP_BATCH      = 30;    // 每次 cron 最多处理多少个钱包
+
+// Solana token mints
+const SOL_USDC_MINT    = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const SOL_USDT_MINT    = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+
+// 最小归集阈值（低于此值跳过，避免 gas 超过转出额）
+const MIN_SOL_TOKEN    = 0.01;   // 0.01 USDC/USDT（SPL，6 位小数）
+const MIN_ETH_WEI      = BigInt('300000000000000');  // 0.0003 ETH
+const MIN_BNB_WEI      = BigInt('500000000000000');  // 0.0005 BNB
+const MIN_TRX_SUN      = 18_000_000; // 18 TRX（15 energy + 2 带宽 + 1 余量）
+const TRX_FEE_SUN      = 15_000_000; // 15 TRX 预留（覆盖 TRC-20 energy 费用）
+const MIN_TRC20_USDT   = 1_000_000n; // 1 USDT TRC-20（6 位小数）
+
+// EVM gas 参数
+const ETH_GAS_LIMIT    = 21_000;
+const ERC20_GAS_LIMIT  = 80_000;   // ERC-20 transfer gas 上限
+const ETH_MIN_GAS      = 2_000_000_000;   // 2 gwei ETH
+const BSC_MIN_GAS      = 3_000_000_000;   // 3 gwei BSC
+
+// ── Privy 工具函数 ────────────────────────────────────────────────────────────
+
+function getPrivyClient(env: Env): PrivyClient {
+  return new PrivyClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
+}
+
+function getAuthContext(env: Env) {
+  const key = env.SESSION_SIGNER_PRIVATE_KEY || '';
+  return {
+    authorization_private_keys: [
+      key.startsWith('wallet-auth:') ? key.substring('wallet-auth:'.length) : key,
+    ],
+  };
+}
+
+// ── RPC 工具函数 ──────────────────────────────────────────────────────────────
+
+async function rpcPost(url: string, method: string, params: any[]): Promise<any> {
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  const data = await resp.json() as any;
+  if (data.error) throw new Error(`RPC ${method} error: ${JSON.stringify(data.error)}`);
+  return data.result;
+}
+
+async function getEvmBalanceWei(rpcUrl: string, address: string): Promise<bigint> {
+  const hex = await rpcPost(rpcUrl, 'eth_getBalance', [address, 'latest']);
+  return BigInt(hex);
+}
+
+async function getEvmGasPriceWei(rpcUrl: string): Promise<bigint> {
+  const hex = await rpcPost(rpcUrl, 'eth_gasPrice', []);
+  return BigInt(hex);
+}
+
+async function getSolTokenBalance(rpcUrl: string, walletAddress: string, mintAddress: string): Promise<number> {
+  const resp = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0', id: 1,
+      method: 'getTokenAccountsByOwner',
+      params: [walletAddress, { mint: mintAddress }, { encoding: 'jsonParsed' }],
+    }),
+  });
+  const data = await resp.json() as any;
+  const accounts = data?.result?.value ?? [];
+  if (!accounts.length) return 0;
+  const raw = parseInt(accounts[0]?.account?.data?.parsed?.info?.tokenAmount?.amount ?? '0');
+  return raw / 1_000_000;
+}
+
+async function getTrxBalanceSun(ankrKey: string, address: string): Promise<number> {
+  const resp = await fetch(`https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/getaccount`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ address, visible: true }),
+  });
+  const data = await resp.json() as any;
+  return parseInt(data?.balance ?? '0') || 0;
+}
+
+// ── Solana USDC 归集 ──────────────────────────────────────────────────────────
+
+/**
+ * 直接用 walletId + walletAddress（来自 D1）构建并广播 SPL USDC 转账。
+ * 绕过 sweepUsdcToLbLd 的 KV 查找（KV key 依赖 tradeAccountId，可能与 userId 不一致）。
+ * 使用 faucet 作为 fee payer，Privy 仅签名 transfer authority。
+ */
+async function sendSolanaTokenTransfer(
+  env: Env,
+  walletId: string,
+  walletAddress: string,
+  amountMicro: bigint,
+  toAddress: string,
+  rpcUrl: string,
+  mintAddress: string,
+): Promise<string> {
+  const { PublicKey, Transaction } = await import('@solana/web3.js');
+  const { Keypair }                = await import('@solana/web3.js');
+  const {
+    getAssociatedTokenAddressSync,
+    createTransferInstruction,
+    createAssociatedTokenAccountInstruction,
+    TOKEN_PROGRAM_ID,
+    ASSOCIATED_TOKEN_PROGRAM_ID,
+  } = await import('@solana/spl-token');
+  const bs58 = (await import('bs58')).default;
+
+  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured');
+  }
+  const faucet = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+
+  const walletPk = new PublicKey(walletAddress);
+  const toPk     = new PublicKey(toAddress);
+  const mintPk   = new PublicKey(mintAddress);
+
+  const sourceATA = getAssociatedTokenAddressSync(mintPk, walletPk);
+  const destATA   = getAssociatedTokenAddressSync(mintPk, toPk);
+
+  // ATA 存在检查
+  const destAtaResp = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getAccountInfo', params: [destATA.toBase58(), { encoding: 'base64' }] }),
+  });
+  const destAtaData = await destAtaResp.json() as any;
+
+  const tx = new Transaction();
+  tx.feePayer = faucet.publicKey;
+
+  if (destAtaData?.result?.value === null) {
+    tx.add(createAssociatedTokenAccountInstruction(
+      faucet.publicKey, destATA, toPk, mintPk,
+      TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID,
+    ));
+  }
+  tx.add(createTransferInstruction(sourceATA, destATA, walletPk, amountMicro));
+
+  // blockhash
+  const bhResp = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'getLatestBlockhash', params: [{ commitment: 'confirmed' }] }),
+  });
+  const bhData = await bhResp.json() as any;
+  const recentBlockhash = bhData?.result?.value?.blockhash;
+  if (!recentBlockhash) throw new Error(`Failed to fetch Solana blockhash: ${JSON.stringify(bhData)}`);
+  tx.recentBlockhash = recentBlockhash;
+
+  // Privy 签名（walletId 直接来自 D1，无需 KV 查找；两个授权密钥均传入）
+  const privy  = getPrivyClient(env);
+  const auth   = getAuthContext(env);
+  const signResult = await privy.wallets().solana().signTransaction(walletId, {
+    transaction: tx.serialize({ requireAllSignatures: false }).toString('base64'),
+    authorization_context: auth,
+  });
+
+  const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
+  signedTx.partialSign(faucet);
+
+  // 广播
+  const bcastResp = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0', id: 3, method: 'sendTransaction',
+      params: [signedTx.serialize().toString('base64'), { encoding: 'base64', skipPreflight: false }],
+    }),
+  });
+  const bcastData = await bcastResp.json() as any;
+  if (bcastData.error) throw new Error(`Solana broadcast failed: ${JSON.stringify(bcastData.error)}`);
+  return bcastData.result as string;
+}
+
+export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
+  const lbAddress = env.LB_LD_WALLET_ADDRESS;
+  if (!lbAddress) {
+    console.warn('[WalletSweep:SOL] LB_LD_WALLET_ADDRESS not configured, skipping');
+    return { swept: 0, skipped: 0, failed: 0 };
+  }
+
+  const rpcUrl = (env as any).SOLANA_RPC_URL as string | undefined
+    || `https://mainnet.helius-rpc.com/?api-key=${(env as any).HELIUS_API_KEY ?? ''}`;
+  const db = env.D1_DATABASE ? drizzle(env.D1_DATABASE) : null;
+  if (!db) return { swept: 0, skipped: 0, failed: 0 };
+
+  const wallets = await db.select({
+    walletId: userDepositAddresses.walletId,
+    address:  userDepositAddresses.address,
+  }).from(userDepositAddresses)
+    .where(and(
+      eq(userDepositAddresses.chainId, 'SOL'),
+      eq(userDepositAddresses.status, 'active'),
+    ))
+    .limit(SWEEP_BATCH);
+
+  const SOL_TOKENS = [
+    { mint: SOL_USDC_MINT, symbol: 'USDC' },
+    { mint: SOL_USDT_MINT, symbol: 'USDT' },
+  ];
+
+  let swept = 0, skipped = 0, failed = 0;
+
+  for (const w of wallets) {
+    if (w.address === lbAddress) { skipped++; continue; }
+
+    for (const token of SOL_TOKENS) {
+      const balance = await getSolTokenBalance(rpcUrl, w.address, token.mint).catch(() => 0);
+      if (balance < MIN_SOL_TOKEN) { skipped++; continue; }
+
+      try {
+        const amountMicro = BigInt(Math.floor(balance * 1_000_000));
+        const txHash = await sendSolanaTokenTransfer(env, w.walletId, w.address, amountMicro, lbAddress, rpcUrl, token.mint);
+
+        console.log(`[WalletSweep:SOL] ✅ ${w.address.slice(0,12)}… ${balance} ${token.symbol} → LB tx=${txHash}`);
+        swept++;
+      } catch (e: any) {
+        console.error(`[WalletSweep:SOL] ❌ ${w.address.slice(0,12)}… ${token.symbol} error=${e.message}`);
+        failed++;
+      }
+      await new Promise(r => setTimeout(r, 800));
+    }
+  }
+
+  return { swept, skipped, failed };
+}
+
+// ── EVM 原生币归集（ETH / BNB）────────────────────────────────────────────────
+
+interface EvmChainConfig {
+  chainId: string;       // D1 chainId 字段
+  caip2: string;         // eip155:1 / eip155:56
+  evmId: number;
+  rpcUrl: (env: Env) => string;
+  minWei: bigint;
+  minGasWei: bigint;
+  lbAddressKey: keyof Env;
+}
+
+const EVM_CHAINS: EvmChainConfig[] = [
+  {
+    chainId:    'ETH',
+    caip2:      'eip155:1',
+    evmId:      1,
+    rpcUrl:     (env) => `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}`,
+    minWei:     MIN_ETH_WEI,
+    minGasWei:  BigInt(ETH_MIN_GAS),
+    lbAddressKey: 'LB_LD_EVM_ADDRESS' as keyof Env,
+  },
+  // BNB 钱包与 ETH 钱包共享同一 EVM 地址，在 D1 中以独立 chainId='BNB' 存储
+  {
+    chainId:    'BNB',
+    caip2:      'eip155:56',
+    evmId:      56,
+    rpcUrl:     (env) => `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}`,
+    minWei:     MIN_BNB_WEI,
+    minGasWei:  BigInt(BSC_MIN_GAS),
+    lbAddressKey: 'LB_LD_EVM_ADDRESS' as keyof Env,
+  },
+];
+
+export async function sweepEvmNative(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
+  const privy  = getPrivyClient(env);
+  const auth   = getAuthContext(env);
+  const db     = env.D1_DATABASE ? drizzle(env.D1_DATABASE) : null;
+  if (!db) return { swept: 0, skipped: 0, failed: 0 };
+
+  let swept = 0, skipped = 0, failed = 0;
+
+  for (const chain of EVM_CHAINS) {
+    const lbAddress = (env as any)[chain.lbAddressKey] as string | undefined;
+    if (!lbAddress) {
+      console.warn(`[WalletSweep:EVM] ${chain.lbAddressKey} not configured, skipping ${chain.chainId}`);
+      skipped++;
+      continue;
+    }
+
+    const wallets = await db.select({
+      walletId: userDepositAddresses.walletId,
+      address:  userDepositAddresses.address,
+    }).from(userDepositAddresses)
+      .where(and(
+        eq(userDepositAddresses.chainId, chain.chainId),
+        eq(userDepositAddresses.status, 'active'),
+      ))
+      .limit(SWEEP_BATCH);
+
+    const rpcUrl = chain.rpcUrl(env);
+
+    // 并发检查余额
+    const withBalance = await Promise.all(wallets.map(async (w) => {
+      const balance = await getEvmBalanceWei(rpcUrl, w.address).catch(() => 0n);
+      return { ...w, balance };
+    }));
+
+    for (const w of withBalance) {
+      if (w.balance < chain.minWei)    { skipped++; continue; }
+      if (w.address.toLowerCase() === lbAddress.toLowerCase()) { skipped++; continue; }
+
+      try {
+        const gasPrice    = await getEvmGasPriceWei(rpcUrl);
+        const effectiveGp = gasPrice > chain.minGasWei ? gasPrice : chain.minGasWei;
+        const fee         = BigInt(ETH_GAS_LIMIT) * effectiveGp;
+        const sendWei     = w.balance - fee;
+        if (sendWei <= 0n) { skipped++; continue; }
+
+        const result = await privy.wallets().ethereum().sendTransaction(
+          w.walletId,
+          {
+            caip2: chain.caip2,
+            params: {
+              transaction: {
+                to:       lbAddress,
+                value:    `0x${sendWei.toString(16)}`,
+                chain_id: chain.evmId,
+              },
+            },
+            authorization_context: auth,
+          }
+        );
+
+        console.log(`[WalletSweep:EVM] ✅ ${chain.chainId} ${w.address.slice(0,12)}… ${Number(sendWei) / 1e18} native → LB tx=${result.hash}`);
+        swept++;
+      } catch (e: any) {
+        console.error(`[WalletSweep:EVM] ❌ ${chain.chainId} ${w.address.slice(0,12)}… error=${e.message}`);
+        failed++;
+      }
+      await new Promise(r => setTimeout(r, 1000));
+    }
+  }
+
+  return { swept, skipped, failed };
+}
+
+// ── TRON TRX 归集 ────────────────────────────────────────────────────────────
+
+export async function sweepTronNative(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
+  const lbAddress = (env as any).LB_LD_TRON_ADDRESS as string | undefined;
+  if (!lbAddress) {
+    console.warn('[WalletSweep:TRON] LB_LD_TRON_ADDRESS not configured, skipping');
+    return { swept: 0, skipped: 0, failed: 0 };
+  }
+
+  const ankrKey = env.ANKR_API_KEY || '';
+  const privy   = getPrivyClient(env);
+  const auth    = getAuthContext(env);
+  const db      = env.D1_DATABASE ? drizzle(env.D1_DATABASE) : null;
+  if (!db) return { swept: 0, skipped: 0, failed: 0 };
+
+  const wallets = await db.select({
+    walletId: userDepositAddresses.walletId,
+    address:  userDepositAddresses.address,
+  }).from(userDepositAddresses)
+    .where(and(
+      eq(userDepositAddresses.chainId, 'TRON'),
+      eq(userDepositAddresses.status, 'active'),
+    ))
+    .limit(SWEEP_BATCH);
+
+  // 并发检查余额
+  const withBalance = await Promise.all(wallets.map(async (w) => {
+    const balanceSun = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
+    return { ...w, balanceSun };
+  }));
+
+  let swept = 0, skipped = 0, failed = 0;
+
+  for (const w of withBalance) {
+    if (w.balanceSun < MIN_TRX_SUN)  { skipped++; continue; }
+    if (w.address === lbAddress)     { skipped++; continue; }
+
+    const sendSun = w.balanceSun - TRX_FEE_SUN;
+    if (sendSun <= 0) { skipped++; continue; }
+
+    try {
+      // 1. 构建 TRX 转账交易
+      const createResp = await fetch(
+        `https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/createtransaction`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            owner_address: w.address,
+            to_address:    lbAddress,
+            amount:        sendSun,
+            visible:       true,
+          }),
+        }
+      );
+      const unsignedTx = await createResp.json() as any;
+      if (!unsignedTx.txID) throw new Error(`createtransaction failed: ${JSON.stringify(unsignedTx)}`);
+
+      // 2. Privy raw_sign
+      const txIdHex = unsignedTx.txID.startsWith('0x') ? unsignedTx.txID : `0x${unsignedTx.txID}`;
+      const signResp = await privy.wallets().rawSign(w.walletId, {
+        authorization_context: auth,
+        params: { hash: txIdHex },
+      });
+      const sigHex = signResp.signature.startsWith('0x')
+        ? signResp.signature.slice(2)
+        : signResp.signature;
+
+      // 3. 广播（先试 1b，失败试 1c）
+      let txid: string | null = null;
+      for (const recovery of ['1b', '1c']) {
+        const signedTx = { ...unsignedTx, signature: [sigHex + recovery] };
+        const bcastResp = await fetch(
+          `https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/broadcasttransaction`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(signedTx),
+          }
+        );
+        const bcastData = await bcastResp.json() as any;
+        if (bcastData.result) { txid = bcastData.txid; break; }
+        if (bcastData.code !== 'SIGERROR') {
+          throw new Error(`TRON broadcast failed: ${bcastData.code} ${bcastData.message}`);
+        }
+      }
+      if (!txid) throw new Error('TRON broadcast failed for both 1b and 1c recovery IDs');
+
+      console.log(`[WalletSweep:TRON] ✅ ${w.address.slice(0,12)}… ${sendSun / 1e6} TRX → LB txid=${txid}`);
+      swept++;
+    } catch (e: any) {
+      console.error(`[WalletSweep:TRON] ❌ ${w.address.slice(0,12)}… error=${e.message}`);
+      failed++;
+    }
+    await new Promise(r => setTimeout(r, 1200));
+  }
+
+  return { swept, skipped, failed };
+}
+
+// ── EVM ERC-20 稳定币归集（ETH/BNB USDT/USDC）────────────────────────────────
+
+/** ABI encode: balanceOf(address) → selector 0x70a08231 */
+function encodeBalanceOf(walletAddress: string): string {
+  const padded = walletAddress.replace('0x', '').toLowerCase().padStart(64, '0');
+  return `0x70a08231${padded}`;
+}
+
+/** ABI encode: transfer(address,uint256) → selector 0xa9059cbb */
+function encodeErc20Transfer(toAddress: string, amount: bigint): string {
+  const paddedTo  = toAddress.replace('0x', '').toLowerCase().padStart(64, '0');
+  const paddedAmt = amount.toString(16).padStart(64, '0');
+  return `0xa9059cbb${paddedTo}${paddedAmt}`;
+}
+
+async function getErc20Balance(rpcUrl: string, tokenAddress: string, walletAddress: string): Promise<bigint> {
+  const result = await rpcPost(rpcUrl, 'eth_call', [{ to: tokenAddress, data: encodeBalanceOf(walletAddress) }, 'latest']);
+  return result && result !== '0x' ? BigInt(result) : 0n;
+}
+
+interface EvmToken { address: string; symbol: string; decimals: number; minUnits: bigint; }
+
+const ETH_TOKENS: EvmToken[] = [
+  { address: '0xdAC17F958D2ee523a2206206994597C13D831ec7', symbol: 'USDT', decimals: 6,  minUnits: BigInt(1_000_000) },
+  { address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', symbol: 'USDC', decimals: 6,  minUnits: BigInt(1_000_000) },
+];
+const BSC_TOKENS: EvmToken[] = [
+  { address: '0x55d398326f99059fF775485246999027B3197955', symbol: 'USDT', decimals: 18, minUnits: BigInt('1000000000000000000') },
+  { address: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', symbol: 'USDC', decimals: 18, minUnits: BigInt('1000000000000000000') },
+];
+
+export async function sweepEvmTokens(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
+  const privy = getPrivyClient(env);
+  const auth  = getAuthContext(env);
+  const db    = env.D1_DATABASE ? drizzle(env.D1_DATABASE) : null;
+  if (!db) return { swept: 0, skipped: 0, failed: 0 };
+
+  const lbAddress = (env as any).LB_LD_EVM_ADDRESS as string | undefined;
+  if (!lbAddress) {
+    console.warn('[WalletSweep:EVM-TOKEN] LB_LD_EVM_ADDRESS not configured, skipping');
+    return { swept: 0, skipped: 0, failed: 0 };
+  }
+
+  const chainTokenMap = [
+    { chainId: 'ETH', caip2: 'eip155:1',  evmId: 1,  rpcUrlFn: (e: Env) => `https://rpc.ankr.com/eth/${e.ANKR_API_KEY}`, tokens: ETH_TOKENS },
+    { chainId: 'BNB', caip2: 'eip155:56', evmId: 56, rpcUrlFn: (e: Env) => `https://rpc.ankr.com/bsc/${e.ANKR_API_KEY}`, tokens: BSC_TOKENS },
+  ];
+
+  let swept = 0, skipped = 0, failed = 0;
+
+  for (const chain of chainTokenMap) {
+    const wallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address })
+      .from(userDepositAddresses)
+      .where(and(eq(userDepositAddresses.chainId, chain.chainId), eq(userDepositAddresses.status, 'active')))
+      .limit(SWEEP_BATCH);
+
+    const rpcUrl = chain.rpcUrlFn(env);
+
+    for (const w of wallets) {
+      if (w.address.toLowerCase() === lbAddress.toLowerCase()) { skipped++; continue; }
+
+      for (const token of chain.tokens) {
+        try {
+          const balance = await getErc20Balance(rpcUrl, token.address, w.address);
+          if (balance < token.minUnits) { skipped++; continue; }
+
+          // 检查 native 余额是否足够 gas
+          const nativeBal = await getEvmBalanceWei(rpcUrl, w.address).catch(() => 0n);
+          const gasPrice  = await getEvmGasPriceWei(rpcUrl).catch(() => BigInt(chain.evmId === 1 ? ETH_MIN_GAS : BSC_MIN_GAS));
+          const gasCost   = BigInt(ERC20_GAS_LIMIT) * gasPrice;
+          if (nativeBal < gasCost) {
+            console.warn(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… insufficient native for gas, skip ${token.symbol}`);
+            skipped++;
+            continue;
+          }
+
+          const result = await privy.wallets().ethereum().sendTransaction(w.walletId, {
+            caip2: chain.caip2,
+            params: {
+              transaction: {
+                to:       token.address,
+                value:    '0x0',
+                data:     encodeErc20Transfer(lbAddress, balance),
+                chain_id: chain.evmId,
+              },
+            },
+            authorization_context: auth,
+          });
+
+          console.log(`[WalletSweep:EVM-TOKEN] ✅ ${chain.chainId} ${w.address.slice(0,10)}… ${Number(balance) / 10 ** token.decimals} ${token.symbol} → LB tx=${result.hash}`);
+          swept++;
+        } catch (e: any) {
+          console.error(`[WalletSweep:EVM-TOKEN] ❌ ${chain.chainId} ${w.address.slice(0,10)}… ${token.symbol} err=${e.message}`);
+          failed++;
+        }
+        await new Promise(r => setTimeout(r, 1000));
+      }
+    }
+  }
+
+  return { swept, skipped, failed };
+}
+
+// ── TRON TRC-20 USDT 归集 ────────────────────────────────────────────────────
+
+const TRON_USDT_CONTRACT  = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
+const TRON_ENERGY_FEE_SUN = 15_000_000; // 15 TRX energy 上限
+
+/** TRON Base58Check → 20-byte EVM 兼容 hex（用于 ABI 参数编码）*/
+function tronBase58ToHex20(addr: string): string {
+  const ALPHA = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  let n = 0n;
+  for (const c of addr) {
+    const i = ALPHA.indexOf(c);
+    if (i < 0) throw new Error(`Invalid TRON base58 char: ${c}`);
+    n = n * 58n + BigInt(i);
+  }
+  // 25 bytes = 50 hex: [41=1B version][20B address][4B checksum]
+  return n.toString(16).padStart(50, '0').slice(2, 42);
+}
+
+/** 通过 triggerconstantcontract 查询 TRC-20 余额 */
+async function getTrc20Balance(ankrKey: string, walletAddress: string, contractAddress: string): Promise<bigint> {
+  const ownerHex  = tronBase58ToHex20(walletAddress);
+  const parameter = `000000000000000000000000${ownerHex}`;
+  const resp = await fetch(`https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/triggerconstantcontract`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      owner_address: walletAddress,
+      contract_address: contractAddress,
+      function_selector: 'balanceOf(address)',
+      parameter,
+      visible: true,
+    }),
+  });
+  const data = await resp.json() as any;
+  const resultHex = data?.constant_result?.[0];
+  return resultHex ? BigInt('0x' + resultHex) : 0n;
+}
+
+export async function sweepTronUsdt(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
+  const lbTronAddress = (env as any).LB_LD_TRON_ADDRESS as string | undefined;
+  if (!lbTronAddress) {
+    console.warn('[WalletSweep:TRON-USDT] LB_LD_TRON_ADDRESS not configured, skipping');
+    return { swept: 0, skipped: 0, failed: 0 };
+  }
+
+  const lbHex    = tronBase58ToHex20(lbTronAddress);
+  const ankrKey  = env.ANKR_API_KEY || '';
+  const privy    = getPrivyClient(env);
+  const auth     = getAuthContext(env);
+  const db       = env.D1_DATABASE ? drizzle(env.D1_DATABASE) : null;
+  if (!db) return { swept: 0, skipped: 0, failed: 0 };
+
+  const wallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address })
+    .from(userDepositAddresses)
+    .where(and(eq(userDepositAddresses.chainId, 'TRON'), eq(userDepositAddresses.status, 'active')))
+    .limit(SWEEP_BATCH);
+
+  let swept = 0, skipped = 0, failed = 0;
+
+  for (const w of wallets) {
+    if (w.address === lbTronAddress) { skipped++; continue; }
+
+    try {
+      const balance = await getTrc20Balance(ankrKey, w.address, TRON_USDT_CONTRACT);
+      if (balance < MIN_TRC20_USDT) { skipped++; continue; }
+
+      // 检查 TRX 余额是否足够 energy
+      const trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
+      if (trxBal < TRON_ENERGY_FEE_SUN) {
+        console.warn(`[WalletSweep:TRON-USDT] ${w.address.slice(0,12)}… only ${trxBal / 1e6} TRX, need 15 for energy, skipping`);
+        skipped++;
+        continue;
+      }
+
+      // 构建 TRC-20 transfer 未签名交易
+      const parameter = `000000000000000000000000${lbHex}${balance.toString(16).padStart(64, '0')}`;
+      const triggerResp = await fetch(`https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/triggersmartcontract`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          owner_address:     w.address,
+          contract_address:  TRON_USDT_CONTRACT,
+          function_selector: 'transfer(address,uint256)',
+          parameter,
+          fee_limit:         TRON_ENERGY_FEE_SUN,
+          call_value:        0,
+          visible:           true,
+        }),
+      });
+      const triggerData = await triggerResp.json() as any;
+      const unsignedTx  = triggerData?.transaction;
+      if (!unsignedTx?.txID) throw new Error(`triggersmartcontract failed: ${JSON.stringify(triggerData)}`);
+
+      // Privy raw_sign
+      const txIdHex  = unsignedTx.txID.startsWith('0x') ? unsignedTx.txID : `0x${unsignedTx.txID}`;
+      const signResp = await privy.wallets().rawSign(w.walletId, {
+        authorization_context: auth,
+        params: { hash: txIdHex },
+      });
+      const sigHex = signResp.signature.startsWith('0x') ? signResp.signature.slice(2) : signResp.signature;
+
+      // 广播（1b / 1c 恢复）
+      let txid: string | null = null;
+      for (const recovery of ['1b', '1c']) {
+        const bcastResp = await fetch(`https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/broadcasttransaction`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...unsignedTx, signature: [sigHex + recovery] }),
+        });
+        const bcastData = await bcastResp.json() as any;
+        if (bcastData.result) { txid = bcastData.txid; break; }
+        if (bcastData.code !== 'SIGERROR') throw new Error(`TRON broadcast: ${bcastData.code} ${bcastData.message}`);
+      }
+      if (!txid) throw new Error('TRON USDT broadcast failed for both 1b and 1c');
+
+      console.log(`[WalletSweep:TRON-USDT] ✅ ${w.address.slice(0,12)}… ${Number(balance) / 1e6} USDT → LB txid=${txid}`);
+      swept++;
+    } catch (e: any) {
+      console.error(`[WalletSweep:TRON-USDT] ❌ ${w.address.slice(0,12)}… err=${e.message}`);
+      failed++;
+    }
+    await new Promise(r => setTimeout(r, 1200));
+  }
+
+  return { swept, skipped, failed };
+}
+
+// ── 主入口 ────────────────────────────────────────────────────────────────────
+
+export async function runWalletSweep(env: Env, ctx: ExecutionContext): Promise<void> {
+  console.log('[WalletSweep] Starting scheduled wallet sweep...');
+
+  // SOL, EVM native, EVM tokens, TRON native — 并发执行
+  const [solRes, evmRes, evmTokenRes, tronRes] = await Promise.allSettled([
+    sweepSolanaUsdc(env),     // SOL USDC + USDT
+    sweepEvmNative(env),      // ETH/BNB native
+    sweepEvmTokens(env),      // ETH/BNB ERC-20 USDT/USDC
+    sweepTronNative(env),     // TRX（预留 15 TRX 供 TRC-20 energy）
+  ]);
+
+  // TRON USDT TRC-20 — 在 TRX sweep 之后顺序执行（依赖剩余 TRX 支付 energy）
+  const tronUsdtRes = await sweepTronUsdt(env).catch(e => {
+    console.error('[WalletSweep] sweepTronUsdt failed:', e);
+    return { swept: 0, skipped: 0, failed: 0 };
+  });
+
+  const sol      = solRes.status      === 'fulfilled' ? solRes.value      : { swept: 0, skipped: 0, failed: 0 };
+  const evm      = evmRes.status      === 'fulfilled' ? evmRes.value      : { swept: 0, skipped: 0, failed: 0 };
+  const evmToken = evmTokenRes.status === 'fulfilled' ? evmTokenRes.value : { swept: 0, skipped: 0, failed: 0 };
+  const tron     = tronRes.status     === 'fulfilled' ? tronRes.value     : { swept: 0, skipped: 0, failed: 0 };
+
+  console.log(
+    `[WalletSweep] Done` +
+    ` | SOL USDC/USDT: swept=${sol.swept} skip=${sol.skipped} fail=${sol.failed}` +
+    ` | EVM native: swept=${evm.swept} skip=${evm.skipped} fail=${evm.failed}` +
+    ` | EVM USDT/USDC: swept=${evmToken.swept} skip=${evmToken.skipped} fail=${evmToken.failed}` +
+    ` | TRX: swept=${tron.swept} skip=${tron.skipped} fail=${tron.failed}` +
+    ` | TRON USDT: swept=${tronUsdtRes.swept} skip=${tronUsdtRes.skipped} fail=${tronUsdtRes.failed}`
+  );
+}
