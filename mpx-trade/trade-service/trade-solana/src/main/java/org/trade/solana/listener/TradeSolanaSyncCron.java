@@ -420,14 +420,25 @@ public class TradeSolanaSyncCron {
                 String signature = response.getPrivyTransactionId();
                 txEntity.setPrivyTransactionId(signature);
                 txEntity.setStatus(PrivyTransactionStatus.SUBMITTED);
-                privyTransactionService.updateById(txEntity);
+                try {
+                    privyTransactionService.updateById(txEntity);
+                } catch (Exception dbEx) {
+                    // 转账已成功上链，即使 DB 更新失败也必须返回 signature
+                    // 确保调用方设置 sentCooldown，防止再次重试
+                    log.error("【严重】转账已上链但 DB 更新失败，需人工核查! syncId={}, changeType={}, signature={}",
+                        entity.getId(), changeType, signature, dbEx);
+                }
                 log.info("转账（含 Memo）提交成功: syncId={}, changeType={}, signature={}", entity.getId(), changeType, signature);
                 return signature;
             } else {
                 String err = response != null ? response.getError() : "Unknown error";
                 txEntity.setStatus(PrivyTransactionStatus.RETRY);
                 txEntity.setFailReason(err);
-                privyTransactionService.updateById(txEntity);
+                try {
+                    privyTransactionService.updateById(txEntity);
+                } catch (Exception dbEx) {
+                    log.error("转账失败且 DB 更新异常: syncId={}, changeType={}", entity.getId(), changeType, dbEx);
+                }
                 log.error("转账提交失败: syncId={}, changeType={}, error={}", entity.getId(), changeType, err);
                 return null;
             }

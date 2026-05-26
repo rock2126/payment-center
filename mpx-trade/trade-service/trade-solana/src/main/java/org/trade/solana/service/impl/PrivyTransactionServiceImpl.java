@@ -213,22 +213,11 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
                 }
             } else if (entity.getType() == PrivyTransactionType.TRANSFER_CONSUME 
                     || entity.getType() == PrivyTransactionType.TRANSFER_REFUND) {
-                // 重试转账（amount 在表里可能存为负数，取绝对值传给 backend）
-                java.math.BigDecimal transferAmount = entity.getAmount() != null
-                    ? entity.getAmount().abs() : java.math.BigDecimal.ZERO;
-                PrivyTransferRequest request = new PrivyTransferRequest();
-                request.setTradeAccountId(entity.getTradeAccountId());
-                request.setFromAddress(entity.getFromAddress());
-                request.setToAddress(entity.getToAddress());
-                request.setAmount(transferAmount);
-                request.setChangeType(entity.getChangeType());
-                request.setRequestId(entity.getRequestId());
-
-                PrivyTransferResponse response = cfWorkersApiService.transfer(request);
-                if (response != null && response.getSuccess()) {
-                    entity.setStatus(PrivyTransactionStatus.PENDING);
-                    entity.setPrivyTransactionId(response.getPrivyTransactionId());
-                }
+                // TRANSFER_REFUND（返佣/赠金/退款）由 TradeSolanaSyncCron 统一管理重试，此处跳过
+                // 避免两个 cron 同时调用 backend 导致重复转账（vault drain）
+                log.warn("[retryTransaction] 跳过 {} 类型重试，由 TradeSolanaSyncCron 管理: id={}",
+                    entity.getType(), entity.getId());
+                return false;
             }
 
             entity.setUpdatedAt(System.currentTimeMillis());
