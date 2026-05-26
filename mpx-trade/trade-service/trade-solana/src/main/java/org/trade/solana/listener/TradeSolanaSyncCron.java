@@ -189,7 +189,8 @@ public class TradeSolanaSyncCron {
                 }
                 PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(entity.getId());
                 // 复用 refund 通道：fromAddress 为空时 executeTransferWithMemo 会自动填充协议金库地址
-                String signature = executeTransferWithMemo(entity, 4, existing);
+                // COMMISSION/GIFT 使用 MUSD 代币进行转账
+                String signature = executeTransferWithMemo(entity, 4, existing, "MUSD");
                 if (signature == null) {
                     log.error("返佣/赠金失败: id={}, type={}", entity.getId(), entity.getType());
                     return false;
@@ -228,7 +229,7 @@ public class TradeSolanaSyncCron {
                 }
 
                 PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(entity.getId());
-                String signature = executeTransferWithMemo(entity, changeType, existing);
+                String signature = executeTransferWithMemo(entity, changeType, existing, "SOL_USDC");
                 if (signature == null) {
                     log.error("转账失败: id={}, changeType={}", entity.getId(), changeType);
                     return false;
@@ -366,7 +367,7 @@ public class TradeSolanaSyncCron {
      * backend /api/v1/transfer 接口已将 Memo 指令合并进同一笔 Solana 交易，
      * 返回的 privyTransactionId 即为链上 signature。
      */
-    private String executeTransferWithMemo(TradeSolanaSyncEntity entity, int changeType, PrivyTransactionEntity existing) {
+    private String executeTransferWithMemo(TradeSolanaSyncEntity entity, int changeType, PrivyTransactionEntity existing, String token) {
         try {
             String toAddress = entity.getToAddress();
             if (changeType == 3 && (toAddress == null || toAddress.isEmpty())) {
@@ -408,6 +409,7 @@ public class TradeSolanaSyncCron {
             request.setAmount(transferAmount);
             request.setChangeType(changeType);
             request.setRequestId(txEntity.getRequestId());
+            request.setToken(token);
             // 将业务 Memo 合并进转账交易（backend 在同一笔 Solana 交易中附加 Memo 指令）
             String memoParam = entity.getMemoParam();
             if (memoParam != null && !memoParam.isEmpty()) {
