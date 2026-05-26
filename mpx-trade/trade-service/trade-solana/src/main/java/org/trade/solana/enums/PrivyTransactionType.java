@@ -14,6 +14,7 @@ public enum PrivyTransactionType {
     WITHDRAW("WITHDRAW", "提现"),
     TRANSFER_CONSUME("TRANSFER_CONSUME", "转账-消费"),
     TRANSFER_REFUND("TRANSFER_REFUND", "转账-退款"),
+    TRANSFER_COMMISSION("TRANSFER_COMMISSION", "转账-返佣/赠金"),
     MEMO("MEMO", "Memo上链");
 
     @EnumValue
@@ -45,6 +46,8 @@ public enum PrivyTransactionType {
                 return TRANSFER_CONSUME;
             case 4:
                 return TRANSFER_REFUND;
+            case 6:
+                return TRANSFER_COMMISSION;
             default:
                 return null;
         }

@@ -212,8 +212,9 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
                     entity.setPrivyTransactionId(response.getPrivyTransactionId());
                 }
             } else if (entity.getType() == PrivyTransactionType.TRANSFER_CONSUME 
-                    || entity.getType() == PrivyTransactionType.TRANSFER_REFUND) {
-                // TRANSFER_REFUND（返佣/赠金/退款）由 TradeSolanaSyncCron 统一管理重试，此处跳过
+                    || entity.getType() == PrivyTransactionType.TRANSFER_REFUND
+                    || entity.getType() == PrivyTransactionType.TRANSFER_COMMISSION) {
+                // TRANSFER_REFUND/COMMISSION（返佣/赠金/退款）由 TradeSolanaSyncCron 统一管理重试，此处跳过
                 // 避免两个 cron 同时调用 backend 导致重复转账（vault drain）
                 log.warn("[retryTransaction] 跳过 {} 类型重试，由 TradeSolanaSyncCron 管理: id={}",
                     entity.getType(), entity.getId());
@@ -275,7 +276,9 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setSyncSolanaId(syncSolanaId);
         entity.setTradeAccountId(tradeAccountId);
-        entity.setType(changeType == 3 ? PrivyTransactionType.TRANSFER_CONSUME : PrivyTransactionType.TRANSFER_REFUND);
+        entity.setType(changeType == 3 ? PrivyTransactionType.TRANSFER_CONSUME
+                : (changeType == 6 ? PrivyTransactionType.TRANSFER_COMMISSION
+                : PrivyTransactionType.TRANSFER_REFUND));
         entity.setChangeType(changeType);
         entity.setFromAddress(fromAddress);
         entity.setToAddress(toAddress);

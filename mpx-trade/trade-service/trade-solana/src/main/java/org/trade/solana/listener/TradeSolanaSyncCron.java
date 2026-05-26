@@ -189,8 +189,8 @@ public class TradeSolanaSyncCron {
                 }
                 PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(entity.getId());
                 // 复用 refund 通道：fromAddress 为空时 executeTransferWithMemo 会自动填充协议金库地址
-                // COMMISSION/GIFT 使用 MUSD 代币进行转账
-                String signature = executeTransferWithMemo(entity, 4, existing, "MUSD");
+                // COMMISSION/GIFT 使用 MUSD 代币进行转账，changeType=6 跳过 backend mintMusdDirect
+                String signature = executeTransferWithMemo(entity, 6, existing, "MUSD");
                 if (signature == null) {
                     log.error("返佣/赠金失败: id={}, type={}", entity.getId(), entity.getType());
                     return false;
@@ -401,6 +401,8 @@ public class TradeSolanaSyncCron {
                     entity.getId(), entity.getTradeAccountId(),
                     finalFromAddress, finalToAddress,
                     transferAmount, changeType, null, null);
+            // 确保 DB 记录的 token 与实际转账一致（createTransferTransaction 默认写 USDC）
+            txEntity.setToken(token);
 
             PrivyTransferRequest request = new PrivyTransferRequest();
             request.setTradeAccountId(entity.getTradeAccountId());
