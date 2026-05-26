@@ -23,22 +23,11 @@ public class PrivyTransferResponse implements Serializable {
     private String error;
 
     /**
-     * 链上交易哈希（backend /api/v1/transfer 直接返回顶层字段）
-     */
-    private String txHash;
-
-    /**
-     * 响应数据（兼容旧版嵌套结构）
+     * 响应数据
      */
     private TransferData data;
 
-    /**
-     * 获取 Privy 交易ID（优先取顶层 txHash，兜底取 data.privyTransactionId）
-     */
     public String getPrivyTransactionId() {
-        if (txHash != null && !txHash.isEmpty()) {
-            return txHash;
-        }
         return data != null ? data.getPrivyTransactionId() : null;
     }
 
