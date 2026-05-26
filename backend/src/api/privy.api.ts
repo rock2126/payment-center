@@ -346,9 +346,9 @@ export class CoboApiHandler {
         );
       }
 
-      if (changeType && ![3, 4].includes(changeType)) {
+      if (changeType && ![3, 4, 5, 6].includes(changeType)) {
         return new Response(
-          JSON.stringify({ error: "Invalid changeType. Must be 3 (consume) or 4 (refund)" }),
+          JSON.stringify({ error: "Invalid changeType. Must be 3 (consume), 4 (refund), 5 (transfer), or 6 (commission/gift)" }),
           { status: 400, headers: { "Content-Type": "application/json" } }
         );
       }

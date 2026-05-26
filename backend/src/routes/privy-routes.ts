@@ -18,7 +18,7 @@ import {
   getTokenAddress,
   DEBRIDGE_CHAIN_IDS,
 } from '../services/debridgeService';
-import { burnMusdDirect, mintMusdDirect, buildMusdBurnIx } from '../services/musd';
+import { buildMusdBurnIx } from '../services/musd';
 import { freezeBalance, deductFrozenBalance, unfreezeBalance } from '../services/ledger';
 
 // Initialize Privy Node client (for wallets)
@@ -463,12 +463,6 @@ export function createCoboRoutes() {
           requestId,
           memo,
         });
-
-        // 退款(4)：平台钱包转回用户 → 铸造等额 MUSD
-        if (changeType === 4 && tradeAccountId) {
-          const mintSig = await mintMusdDirect(c.env, amount!, String(tradeAccountId));
-          console.log(`[MUSD Mint] refund requestId=${requestId} tradeAccountId=${tradeAccountId} amount=${amount} sig=${mintSig}`);
-        }
 
         return c.json({
           success: true,

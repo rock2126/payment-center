@@ -229,7 +229,8 @@ public class TradeSolanaSyncCron {
                 }
 
                 PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(entity.getId());
-                String signature = executeTransferWithMemo(entity, changeType, existing, "SOL_USDC");
+                // 退款使用 MUSD 直接转账，backend 不再 mint（vault 持有 MUSD，直接发给用户）
+                String signature = executeTransferWithMemo(entity, changeType, existing, "MUSD");
                 if (signature == null) {
                     log.error("转账失败: id={}, changeType={}", entity.getId(), changeType);
                     return false;
