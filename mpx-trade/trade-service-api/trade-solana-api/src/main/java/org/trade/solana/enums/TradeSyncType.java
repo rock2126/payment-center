@@ -12,6 +12,8 @@ import lombok.Getter;
  * - 20: 修改保证金
  * - 30: 账户资金划转
  * - 40: 出金
+ * - 50: 返佣（金额为正，协议金库 → toAddress）
+ * - 60: 赠金（金额为正，协议金库 → toAddress）
  */
 @Getter
 @AllArgsConstructor
@@ -27,7 +29,13 @@ public enum TradeSyncType {
     ACCOUNT_TRANSFER("30", "账户资金划转"),
     
     /** 出金 */
-    WITHDRAW("40", "出金");
+    WITHDRAW("40", "出金"),
+
+    /** 返佣（协议金库 → toAddress，金额为正） */
+    COMMISSION("50", "返佣"),
+
+    /** 赠金（协议金库 → toAddress，金额为正） */
+    GIFT("60", "赠金");
 
     /** 编码 */
     @EnumValue

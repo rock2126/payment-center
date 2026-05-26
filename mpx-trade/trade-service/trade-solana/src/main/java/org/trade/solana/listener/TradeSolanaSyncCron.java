@@ -179,6 +179,29 @@ public class TradeSolanaSyncCron {
                 return true;
             }
 
+            // ── COMMISSION / GIFT：返佣/赠金，协议金库 → toAddress（金额为正） ──
+            if ((TradeSyncType.COMMISSION.equals(entity.getType()) || TradeSyncType.GIFT.equals(entity.getType()))
+                    && needsFundTransfer(entity)) {
+                String toAddr = entity.getToAddress();
+                if (toAddr == null || toAddr.isEmpty()) {
+                    log.error("返佣/赠金缺少到账地址: id={}, type={}", entity.getId(), entity.getType());
+                    return false;
+                }
+                PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(entity.getId());
+                // 复用 refund 通道：fromAddress 为空时 executeTransferWithMemo 会自动填充协议金库地址
+                String signature = executeTransferWithMemo(entity, 4, existing);
+                if (signature == null) {
+                    log.error("返佣/赠金失败: id={}, type={}", entity.getId(), entity.getType());
+                    return false;
+                }
+                sentCooldown.put(entity.getId(), System.currentTimeMillis());
+                log.info("返佣/赠金（含 Memo）上链成功: id={}, type={}, tradeAccountId={}, toAddress={}, signature={}",
+                    entity.getId(), entity.getType(), entity.getTradeAccountId(), toAddr, signature);
+                tradeCoreCallbackService.callbackMemoSent(
+                    entity.getId(), signature, entity.getTradeAccountId());
+                return true;
+            }
+
             // ── ACCOUNT_TRANSFER：转账 + Memo 合并为一笔交易 ─────────────
             if (TradeSyncType.ACCOUNT_TRANSFER.equals(entity.getType()) && needsFundTransfer(entity)) {
                 String protocolVault = cfWorkersApiConfig.getProtocolVaultAddress();
@@ -263,6 +286,10 @@ public class TradeSolanaSyncCron {
         }
         if (TradeSyncType.WITHDRAW.equals(entity.getType())) {
             return entity.getFromAddress() != null && !entity.getFromAddress().isEmpty();
+        }
+        // 返佣/赠金：金额为正，必须存在到账地址
+        if (TradeSyncType.COMMISSION.equals(entity.getType()) || TradeSyncType.GIFT.equals(entity.getType())) {
+            return entity.getToAddress() != null && !entity.getToAddress().isEmpty();
         }
         // 消费/退款：无论 fromAddress 是否为空，资金转移都是必须的
         return TradeSyncType.ACCOUNT_TRANSFER.equals(entity.getType());
@@ -463,7 +490,9 @@ public class TradeSolanaSyncCron {
                         // ❌ 交易失败
                         String errorMsg = transaction.getMeta().getErr().toString();
                         boolean isWithdraw = TradeSyncType.WITHDRAW.equals(entity.getType());
-                        boolean isTransfer = TradeSyncType.ACCOUNT_TRANSFER.equals(entity.getType());
+                        boolean isTransfer = TradeSyncType.ACCOUNT_TRANSFER.equals(entity.getType())
+                                || TradeSyncType.COMMISSION.equals(entity.getType())
+                                || TradeSyncType.GIFT.equals(entity.getType());
                         tradeSolanaSyncService.updateFailed(entity.getId(), errorMsg, isWithdraw);
                         
                         // 出金失败 → 回调 trade-core 退款
