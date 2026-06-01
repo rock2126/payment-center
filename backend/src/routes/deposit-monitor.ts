@@ -47,6 +47,18 @@ const TOKEN_CONFIG = {
   },
 };
 
+// 区块确认数标准（PRD §6.1）
+// Solana: 12 区块 · EVM: 15 区块 · Tron: 20 区块
+const REQUIRED_CONFIRMATIONS: Record<string, number> = {
+  solana: 12,
+  ethereum: 15,
+  bsc: 15,
+  base: 15,
+  polygon: 15,
+  arbitrum: 15,
+  tron: 20,
+};
+
 // RPC 配置
 const getRpcUrl = (chain: string, env: Env) => {
   const ankrKey = env.ANKR_API_KEY;
@@ -169,7 +181,7 @@ async function checkSolanaTokenBalance(
       params: [
         walletAddress,
         { mint: mintAddress },
-        { encoding: 'jsonParsed' },
+        { encoding: 'jsonParsed', commitment: 'finalized' },
       ],
     }),
   });
@@ -980,8 +992,8 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       amount: deposit.rawAmount, // 原始金额（最小单位）
       txHash: deposit.txHash || null,
       status: 'completed',
-      confirmations: 1,
-      requiredConfirmations: 1,
+      confirmations: REQUIRED_CONFIRMATIONS[deposit.chain] ?? 1,
+      requiredConfirmations: REQUIRED_CONFIRMATIONS[deposit.chain] ?? 1,
       createdAt: now,
       updatedAt: now,
       completedAt: now,
