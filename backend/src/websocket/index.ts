@@ -297,36 +297,64 @@ interface WebSocketEnv extends Env {
 }
 
 /**
+ * Shard 数量：连接均匀分布到多个 DO 实例，降低单实例内存压力。
+ * 广播时并发 fan-out 到所有 shard，确保全量覆盖。
+ */
+const SHARD_COUNT = 10;
+
+/** 获取指定 shard 的 DO stub */
+function getShardStub(env: WebSocketEnv, shard: number) {
+  const id = env.WEBSOCKET_DO.idFromName(`shard-${shard}`);
+  return env.WEBSOCKET_DO.get(id);
+}
+
+/** 并发向所有 shard 发送内部请求 */
+async function fanOutToAllShards(
+  env: WebSocketEnv,
+  path: string,
+  init?: RequestInit
+): Promise<Response[]> {
+  return Promise.all(
+    Array.from({ length: SHARD_COUNT }, (_, i) =>
+      getShardStub(env, i).fetch(new Request(`https://internal${path}`, init))
+    )
+  );
+}
+
+/**
  * WebSocket 路由
  */
 export function createWebSocketRoutes() {
   const app = new Hono<{ Bindings: WebSocketEnv }>();
 
-  // WebSocket 升级端点
+  // WebSocket 升级端点：随机分配到一个 shard
   app.get('/connect', async (c) => {
     const upgradeHeader = c.req.header('Upgrade');
     if (upgradeHeader !== 'websocket') {
       return c.json({ error: 'Expected WebSocket upgrade' }, 426);
     }
 
-    // 获取 Durable Object 实例（使用固定 ID 实现单例）
-    const id = c.env.WEBSOCKET_DO.idFromName('global');
-    const stub = c.env.WEBSOCKET_DO.get(id);
-    
-    // 转发请求到 Durable Object
+    const shard = Math.floor(Math.random() * SHARD_COUNT);
+    const stub = getShardStub(c.env, shard);
     return stub.fetch(c.req.raw);
   });
 
-  // 获取 WebSocket 状态
+  // 获取 WebSocket 状态：聚合所有 shard 数据
   app.get('/status', async (c) => {
-    const id = c.env.WEBSOCKET_DO.idFromName('global');
-    const stub = c.env.WEBSOCKET_DO.get(id);
-    
-    const response = await stub.fetch(new Request('https://internal/status'));
-    return response;
+    const responses = await fanOutToAllShards(c.env, '/status');
+    let totalConnections = 0;
+    const channels: Record<string, number> = {};
+    for (const res of responses) {
+      const data = await res.json() as { connections: number; channels: Record<string, number> };
+      totalConnections += data.connections ?? 0;
+      for (const [ch, cnt] of Object.entries(data.channels ?? {})) {
+        channels[ch] = (channels[ch] ?? 0) + cnt;
+      }
+    }
+    return c.json({ connections: totalConnections, channels, shards: SHARD_COUNT });
   });
 
-  // 发送广播消息（内部 API，需要 ADMIN_API_KEY 认证）
+  // 发送广播消息（内部 API，需要 ADMIN_API_KEY 认证）：fan-out 到所有 shard
   app.post('/broadcast', async (c) => {
     // 认证：只允许内部服务调用
     const adminKey = (c.env as any).ADMIN_API_KEY as string | undefined;
@@ -348,40 +376,34 @@ export function createWebSocketRoutes() {
 
     const body = await c.req.json();
     const { channel, message } = body;
-    
+
     if (!channel || !message) {
       return c.json({ error: 'channel and message required' }, 400);
     }
 
-    const id = c.env.WEBSOCKET_DO.idFromName('global');
-    const stub = c.env.WEBSOCKET_DO.get(id);
-    
-    const response = await stub.fetch(new Request('https://internal/broadcast', {
+    await fanOutToAllShards(c.env, '/broadcast', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ channel, message })
-    }));
-    
-    return response;
+    });
+
+    return c.json({ success: true });
   });
 
   return app;
 }
 
 /**
- * 辅助函数：从其他服务发送 WebSocket 广播
+ * 辅助函数：从其他服务发送 WebSocket 广播（fan-out 到所有 shard）
  */
 export async function sendWebSocketBroadcast(
   env: WebSocketEnv,
   channel: string,
   message: Omit<WSMessage, 'timestamp'>
 ) {
-  const id = env.WEBSOCKET_DO.idFromName('global');
-  const stub = env.WEBSOCKET_DO.get(id);
-  
-  await stub.fetch(new Request('https://internal/broadcast', {
+  await fanOutToAllShards(env, '/broadcast', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ channel, message })
-  }));
+  });
 }
