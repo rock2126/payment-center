@@ -1,5 +1,9 @@
 import * as nacl from "tweetnacl";
 
+// TODO(tech-debt): Cobo WaaS 2.0 正在被 Safeheron 替代。
+// 目前仍活跃使用：充値/提现（privy-routes.ts）、跨链桥接执行（debridge-bridge.ts）。
+// 迁移计划：将这两个场景切换到 Safeheron Transaction API 后删除此目录。
+
 export interface CoboHttpConfig {
   apiKey: string;
   apiSecret: string;

@@ -8,6 +8,8 @@ import * as schema from "../database/privy-schema";
 
 /**
  * Cobo API 路由处理器
+ * TODO(tech-debt): 这里封装的充値/提现逻辑应切换到 Safeheron。
+ * 参考 src/services/safeheron/ 中已实现的 wallet.service 和 transaction.service。
  */
 export class CoboApiHandler {
   private httpClient: CoboHttpClient;
