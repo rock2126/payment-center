@@ -174,11 +174,12 @@ migrations_dir = "drizzle/safeheron"
 # ✅ Durable Objects Configuration
 [durable_objects]
 bindings = [
-  { name = "MCP_OBJECT", class_name = "D1Agent" }
+  { name = "MCP_OBJECT", class_name = "D1Agent" },
+  { name = "WEBSOCKET_DO", class_name = "WebSocketDO" }
   # { name = "SUBSTREAMS_INDEXER_CONTAINER", class_name = "SubstreamsIndexerContainer" }  # Disabled
 ]
 
-# Note: Migrations removed - Durable Objects already exist in production
+# Note: v1 and v2 migrations already applied in production
 # [[migrations]]
 #  tag = "v1"
 #  new_classes = ["D1Agent"]
@@ -186,6 +187,10 @@ bindings = [
 # [[migrations]]
 #  tag = "v2"
 #  new_sqlite_classes = ["SubstreamsIndexerContainer"]
+
+[[migrations]]
+  tag = "v3"
+  new_classes = ["WebSocketDO"]
 
 # ❌ Cloudflare Containers Configuration - DISABLED
 # Substreams Indexer runs as a containerized Durable Object
@@ -242,7 +247,8 @@ migrations_dir = "drizzle/safeheron"
 
 [env.development.durable_objects]
 bindings = [
-  { name = "MCP_OBJECT", class_name = "D1Agent" }
+  { name = "MCP_OBJECT", class_name = "D1Agent" },
+  { name = "WEBSOCKET_DO", class_name = "WebSocketDO" }
 ]
 
 # ✅ Production environment configuration

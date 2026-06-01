@@ -135,7 +135,10 @@ export class WebSocketDO {
           
         case 'subscribe':
           if (data.channel) {
-            this.subscribe(ws, data.channel);
+            const alreadySubscribed = this.sessions.get(ws)?.has(data.channel) ?? false;
+            if (!alreadySubscribed) {
+              this.subscribe(ws, data.channel);
+            }
             ws.send(JSON.stringify({
               type: 'subscribed',
               channel: data.channel,
@@ -323,8 +326,26 @@ export function createWebSocketRoutes() {
     return response;
   });
 
-  // 发送广播消息（内部 API）
+  // 发送广播消息（内部 API，需要 ADMIN_API_KEY 认证）
   app.post('/broadcast', async (c) => {
+    // 认证：只允许内部服务调用
+    const adminKey = (c.env as any).ADMIN_API_KEY as string | undefined;
+    if (adminKey) {
+      const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+      const enc = (s: string) => new TextEncoder().encode(s);
+      let authorized = false;
+      try {
+        const a = enc(provided ?? '');
+        const b = enc(adminKey);
+        if (a.length === b.length) {
+          authorized = !!(crypto.subtle as any).timingSafeEqual(a, b);
+        }
+      } catch { authorized = false; }
+      if (!authorized) {
+        return c.json({ error: 'Unauthorized' }, 401);
+      }
+    }
+
     const body = await c.req.json();
     const { channel, message } = body;
     
