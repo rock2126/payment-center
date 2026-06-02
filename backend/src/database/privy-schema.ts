@@ -44,6 +44,8 @@ export const userDepositAddresses = sqliteTable("user_deposit_addresses", {
   address: text("address").notNull(), // 用户专属充值地址
   walletId: text("wallet_id").notNull(), // Foreign key to cobo_wallets
   addressIndex: integer("address_index"), // HD钱包派生索引
+  // sign_provider: 用户子地址签名方，V2.0 固定为 privy（Safeheron 不托管用户地址 §4.1）
+  signProvider: text("sign_provider").notNull().default("privy"),
   status: text("status").default("active"), // active, inactive
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
@@ -376,10 +378,12 @@ export const withdrawalApprovals = sqliteTable("withdrawal_approvals", {
   approver1: text("approver_1"),
   approver1At: integer("approver_1_at", { mode: "timestamp_ms" }),
   approver1Action: text("approver_1_action"),            // approve | reject
+  approver1Ip: text("approver_1_ip"),                    // 操作人 IP（§6.2 审批留痕）
   // 审批人2
   approver2: text("approver_2"),
   approver2At: integer("approver_2_at", { mode: "timestamp_ms" }),
   approver2Action: text("approver_2_action"),
+  approver2Ip: text("approver_2_ip"),                    // 操作人 IP（§6.2 审批留痕）
   reason: text("reason"),                                // 拒绝原因
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
@@ -518,6 +522,7 @@ export const reconciliationBatches = sqliteTable("reconciliation_batches", {
   differenceCount:  integer("difference_count").notNull().default(0),// 差额笔数
   // comparing | difference_pending | auto_fixing | closed
   status:           text("status").notNull().default("comparing"),
+  details:          text("details"),                                // 三方对账差异明细 JSON（§7.6）
   closedAt:         integer("closed_at"),                            // ms timestamp
   createdAt:        integer("created_at").notNull().$defaultFn(() => Date.now()),
   updatedAt:        integer("updated_at").notNull().$defaultFn(() => Date.now()),
@@ -720,13 +725,26 @@ export const platformWallets = sqliteTable("platform_wallets", {
   walletId:       text("wallet_id").notNull().unique(),   // 内部钱包ID
   walletName:     text("wallet_name"),                    // 钱包名称
   avatarUrl:      text("avatar_url"),                     // 头像图片URL
-  // type: cold（冷钱包）| hot（热钱包）
+  // type（V2.0 六大平台钱包）:
+  //   usdc_cold     — USDC 冷钱包（储备存储）
+  //   usdc_hot      — USDC 热钱包（出金调度）
+  //   musd_manager  — MUSD 管理钱包（入金发放 + 出金回收）
+  //   musd_ld       — LD 交易结算钱包（盈亏/手续费/库存费）
+  //   musd_agent    — 代理商返佣钱包
+  //   musd_activity — 活动支出钱包
+  // 兼容旧值：cold → usdc_cold、hot → usdc_hot
   type:           text("type").notNull(),
-  chainId:        text("chain_id"),                       // SOL | ETH | TRON | BNB
+  // safeheronWalletId: 对应 Safeheron Vault Account 的 accountKey（平台钱包全部由 Safeheron 托管签名）
+  safeheronWalletId: text("safeheron_wallet_id"),
+  // coinKey: 该钱包持有/操作的主币种 Safeheron coinKey，如 SOL_USDC | SOL_MUSD
+  coinKey:        text("coin_key"),
+  // walletPurpose: 人类可读用途说明（§3 钱包规范）
+  walletPurpose:  text("wallet_purpose"),
+  chainId:        text("chain_id"),                       // 固定 SOL（六大钱包仅部署于 Solana）
   address:        text("address").notNull(),              // 钱包地址
-  balance:        text("balance").notNull().default("0"), // 当前余额（USDC，6位精度字符串）
-  maxCapacity:    text("max_capacity"),                   // 最大存储量（USDC）
-  healthCapacity: text("health_capacity"),                // 健康存储量（USDC，热钱包专有）
+  balance:        text("balance").notNull().default("0"), // 当前余额（6位精度字符串）
+  maxCapacity:    text("max_capacity"),                   // 最大存储量
+  healthCapacity: text("health_capacity"),                // 健康存储量（热钱包预警阈值）
   weightOrder:    integer("weight_order").default(1),     // 权重排序
   // status: active | frozen
   status:         text("status").notNull().default("active"),
@@ -852,3 +870,49 @@ export const collectionStrategies = sqliteTable("collection_strategies", {
 
 export type CollectionStrategy    = typeof collectionStrategies.$inferSelect;
 export type NewCollectionStrategy = typeof collectionStrategies.$inferInsert;
+
+// ============================================================
+// 统一链上任务日志（编排/审计层，§5 状态机 + §8.3 chain_task_log）
+// 不替代各业务表自身状态，作为所有链上动作的统一溯源 + 重试 + 回滚载体。
+// 数值状态机: 0 pending | 1 processing | 2 confirmed | 3 failed | 4 manual_review
+// ============================================================
+export const chainTaskLog = sqliteTable("chain_task_log", {
+  id:           integer("id").primaryKey({ autoIncrement: true }),
+  taskNo:       text("task_no").notNull().unique(),          // 唯一任务编号 CTL...
+  userId:       text("user_id"),                             // 用户UID，可空（归集/结算可能无 user）
+  // task_type: collection(归集)|bridge(跨链)|issue(发币)|recycle(回收)|settle(结算)|rebate(返佣)|activity(活动)
+  taskType:     text("task_type").notNull(),
+  signProvider: text("sign_provider").notNull(),             // privy | safeheron
+  fromAddr:     text("from_addr"),
+  toAddr:       text("to_addr"),
+  amount:       text("amount").notNull().default("0"),       // 最小单位字符串
+  currency:     text("currency").notNull(),                  // USDC | MUSD
+  txHash:       text("tx_hash"),
+  status:       integer("status").notNull().default(0),      // 数值状态机 0..4
+  retryCount:   integer("retry_count").notNull().default(0),
+  nextRetryAt:  integer("next_retry_at"),                    // ms，下次重试时间（status=3 时设置）
+  lastError:    text("last_error"),
+  abnormal:     integer("abnormal", { mode: "boolean" }).notNull().default(false), // 3 次失败后置 true
+  rolledBack:   integer("rolled_back", { mode: "boolean" }).notNull().default(false),
+  refTable:     text("ref_table"),                           // 关联业务表
+  refId:        text("ref_id"),                              // 关联业务键
+  tokenId:      text("token_id"),                            // 回滚 unfreeze 用
+  chainId:      text("chain_id"),                            // SOL | ETH | TRON | BNB
+  metadata:     text("metadata"),                            // JSON：重试派发所需原始参数
+  createdAt:    integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt:    integer("updated_at").notNull().$defaultFn(() => Date.now()),
+  confirmedAt:  integer("confirmed_at"),
+}, (t) => ({
+  idxTaskNo:    index("idx_ctl_task_no").on(t.taskNo),
+  idxUser:      index("idx_ctl_user").on(t.userId),
+  idxType:      index("idx_ctl_type").on(t.taskType),
+  idxStatus:    index("idx_ctl_status").on(t.status),
+  idxProvider:  index("idx_ctl_provider").on(t.signProvider),
+  idxTxHash:    index("idx_ctl_tx_hash").on(t.txHash),
+  // 重试 sweep 热路径：status=3 AND retry_count<3 AND next_retry_at<=now
+  idxRetry:     index("idx_ctl_retry").on(t.status, t.retryCount, t.nextRetryAt),
+  idxRef:       index("idx_ctl_ref").on(t.refTable, t.refId),
+}));
+
+export type ChainTask    = typeof chainTaskLog.$inferSelect;
+export type NewChainTask = typeof chainTaskLog.$inferInsert;

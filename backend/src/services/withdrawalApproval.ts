@@ -93,6 +93,7 @@ export interface ProcessApprovalParams {
   approver: string;      // 审批人 ID（如后台用户名）
   action: 'approve' | 'reject';
   reason?: string;
+  approverIp?: string;   // 操作人 IP（§6.2 审批留痕）
   db: ReturnType<typeof drizzle>;
 }
 
@@ -109,7 +110,7 @@ export interface ProcessApprovalResult {
 export async function processApproval(
   params: ProcessApprovalParams
 ): Promise<ProcessApprovalResult> {
-  const { approvalId, approver, action, reason, db } = params;
+  const { approvalId, approver, action, reason, approverIp, db } = params;
 
   // 查询审批单
   const rows = await db
@@ -139,6 +140,7 @@ export async function processApproval(
           approver1: approver,
           approver1At: now,
           approver1Action: 'reject',
+          approver1Ip: approverIp ?? null,
           status: 'REJECT',
           reason: reason ?? '审批人拒绝',
           updatedAt: now,
@@ -154,6 +156,7 @@ export async function processApproval(
           approver1: approver,
           approver1At: now,
           approver1Action: 'approve',
+          approver1Ip: approverIp ?? null,
           status: 'APPROVE',
           updatedAt: now,
         })

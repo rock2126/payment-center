@@ -42,9 +42,15 @@ import * as coboDatabaseSchema from './database/privy-schema';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import kmsRoutes from './routes/kms-routes';
 import vaultMlpRoutes from './routes/vault-mlp';
+import platformWalletAdminRoutes from './routes/platform-wallet-admin';
+import settlementRoutes from './routes/settlement';
+import rebateRoutes from './routes/rebate';
+import activityRewardRoutes from './routes/activity-reward';
 import { responseWrapper } from './utils/response';
 import { D1KVAdapter } from './services/d1-kv-adapter';
 import { runWalletSweep } from './cron/wallet-sweep';
+import { processTaskRetries } from './cron/task-retry';
+import { runThreeWayReconciliation } from './cron/reconciliation';
 
 export interface Env {
 	D1_SAFEHERON_DATABASE?: D1Database;
@@ -124,6 +130,13 @@ export interface Env {
 	SAFEHERON_HOT_WALLET_ADDRESS_ETH?: string;
 	SAFEHERON_WARM_WALLET_ID?: string;
 	SAFEHERON_WARM_WALLET_SOLANA_ADDRESS?: string;
+	// 六大平台钱包 Safeheron walletId（DB platform_wallets 未落库时的兜底；§3）
+	SAFEHERON_USDC_COLD_WALLET_ID?: string;
+	SAFEHERON_USDC_HOT_WALLET_ID?: string;
+	SAFEHERON_MUSD_MANAGER_WALLET_ID?: string;
+	SAFEHERON_MUSD_LD_WALLET_ID?: string;
+	SAFEHERON_MUSD_AGENT_WALLET_ID?: string;
+	SAFEHERON_MUSD_ACTIVITY_WALLET_ID?: string;
 	SAFEHERON_COSIGNER_PUBLIC_KEY?: string;    // Co-Signer 二进制程序的 RSA 公钥（PEM），用于验证 V3 回调签名
 	SAFEHERON_CALLBACK_PRIVATE_KEY?: string;   // 回调服务 RSA 私钥（PEM），用于签名 Co-Signer V3 响应（默认使用 SAFEHERON_RSA_PRIVATE_KEY）
 	// WebSocket Durable Object
@@ -280,6 +293,14 @@ adminMusdApp.use('*', requireAdminAuth);
 adminMusdApp.route('/', musdRoutes);
 app.route('/admin/musd', adminMusdApp);
 app.route('/api/v1/gateway', gatewayRoutes); // 第三方合作伙伴出入金 API
+app.route('/api/settlement', settlementRoutes); // 交易平仓结算（§4.4，Java 交易服务调用）
+app.route('/api/rebate', rebateRoutes); // 代理商返佣批量发放（§4.6）
+app.route('/api/activity-reward', activityRewardRoutes); // 平台活动奖励发放（§4.7）
+// 六大平台钱包初始化与监控（§3 / §7.1）— 加 requireAdminAuth
+const platformWalletApp = new Hono<{ Bindings: Env }>();
+platformWalletApp.use('*', requireAdminAuth);
+platformWalletApp.route('/', platformWalletAdminRoutes);
+app.route('/admin/platform-wallets', platformWalletApp);
 app.route('/webhook/safeheron', safeheronWebhookHandler); // Safeheron 交易回调 & Co-Signer
 
 // Safeheron API 连通性测试（Admin only）
@@ -481,6 +502,15 @@ export default {
 				} catch (error) {
 					console.error("❌ Swap order processing failed:", error);
 				}
+
+				// 🔁 统一任务 3 阶梯重试（§5.2）
+				console.log("🔁 Processing task retries...");
+				try {
+					const retryResult = await processTaskRetries(env);
+					console.log(`✅ Task retry: scanned ${retryResult.scanned}, retried ${retryResult.retried}, failed ${retryResult.failed}`);
+				} catch (error) {
+					console.error("❌ Task retry failed:", error);
+				}
 					break;
 				
 			// case "*/2 * * * *": // Every 2 minutes - Tron bridge processing
@@ -521,6 +551,26 @@ export default {
 					console.log("✅ Wallet sweep completed");
 				} catch (error) {
 					console.error("❌ Wallet sweep failed:", error);
+				}
+				break;
+
+			case "*/30 * * * *": // Every 30 min - 三方对账（窗口 1 小时，重叠避免漏单 §7.6）
+				console.log("🧾 Running three-way reconciliation...");
+				try {
+					const recon = await runThreeWayReconciliation(env, 3_600_000);
+					console.log(`✅ Reconciliation: batch=${recon.batchNo} diff=${recon.difference} count=${recon.differenceCount} status=${recon.status}`);
+				} catch (error) {
+					console.error("❌ Reconciliation failed:", error);
+				}
+				break;
+
+			case "0 3 * * *": // Daily 03:00 - 全天对账兜底
+				console.log("🧾 Running daily full reconciliation...");
+				try {
+					const reconDaily = await runThreeWayReconciliation(env, 86_400_000);
+					console.log(`✅ Daily reconciliation: batch=${reconDaily.batchNo} diff=${reconDaily.difference} count=${reconDaily.differenceCount} status=${reconDaily.status}`);
+				} catch (error) {
+					console.error("❌ Daily reconciliation failed:", error);
 				}
 				break;
 

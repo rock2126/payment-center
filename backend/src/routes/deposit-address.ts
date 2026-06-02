@@ -14,7 +14,6 @@ import { Hono } from 'hono';
 import { isPrivyAuthError } from '../utils/privy-error';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient as PrivyNodeClient } from '@privy-io/node';
-import { SafeheronWalletService } from '../services/safeheron/wallet.service';
 import type { Env } from '../index';
 
 const depositAddressRoutes = new Hono<{ Bindings: Env }>();
@@ -200,103 +199,8 @@ function getPrivyNode(env: Env) {
   });
 }
 
-// Safeheron coin keys per chain (used when creating Vault Account)
-const CHAIN_COIN_KEYS: Record<string, string[]> = {
-  SOL:  ['USDC_SPLTOKEN_SOLANA_MAINNET', 'USDT_SPLTOKEN_SOLANA_MAINNET'],
-  ETH:  ['USDC_ERC20', 'USDT_ERC20'],
-  TRON: ['USDC_TRC20', 'USDT_TRC20'],
-};
-
-// ================================================================
-// 核心辅助 1：确保用户的 Safeheron Vault Account 存在（一次创建，包含所有链）
-// 该函数对同一 userId 是幂等的：customerRefId=userId 让 Safeheron 不会重复创建。
-// ================================================================
-async function ensureSafeheronAccount(
-  env: Env,
-  tradeAccountId: string,
-): Promise<{ accountKey: string; justCreated: boolean }> {
-  const cacheKey = `safeheron:account:trade-account:${tradeAccountId}`;
-
-  // 1. KV 缓存命中
-  const cached = await env.KV?.get(cacheKey);
-  if (cached) return { accountKey: cached, justCreated: false };
-
-  // 2. 创建 Vault Account（包含所有链的代币）
-  const allCoins = Object.values(CHAIN_COIN_KEYS).flat();
-  const walletService = new SafeheronWalletService(env);
-  const wallet = await walletService.createUserWallet({
-    userId: tradeAccountId,
-    coinKeyList: allCoins,
-  });
-  const accountKey = wallet.walletId;
-  console.log(`[DepositAddress] Created Safeheron Vault Account: ${accountKey} for user ${tradeAccountId}`);
-
-  // 3. 获取各链地址
-  const addresses = await walletService.addCoinsAndGetAddresses({
-    walletId: accountKey,
-    coinKeyList: allCoins,
-  });
-
-  // 4. 写入 accountKey 缓存
-  await env.KV?.put(cacheKey, accountKey);
-
-  // 5. 为每条链写入地址映射
-  for (const [cid, coins] of Object.entries(CHAIN_COIN_KEYS)) {
-    const chainCfg = CHAIN_CONFIGS.find(c => c.chainId === cid);
-    if (!chainCfg) continue;
-    const addr = addresses.find(a => coins.includes(a.coin))?.address;
-    if (!addr) continue;
-
-    await Promise.all([
-      // Safeheron 专用 key，避免覆盖 Privy 映射
-      env.KV?.put(`safeheron:${chainCfg.kvPrefix}:wallet:trade-account:${tradeAccountId}`, accountKey),
-      env.KV?.put(`safeheron:${chainCfg.kvPrefix}:wallet:address:${accountKey}`, addr),
-      // 反向查询（webhook 用）
-      env.KV?.put(`safeheron:address:by-address:${addr}`, tradeAccountId),
-    ]);
-
-    // SOL 额外写 D1 userDepositAddresses（Java 服务轮询用）
-    if (cid === 'SOL' && env.D1_SAFEHERON_DATABASE) {
-      try {
-        const { drizzle } = await import('drizzle-orm/d1');
-        const coboSchema = await import('../database/privy-schema');
-        const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema: coboSchema });
-        const now = new Date();
-        await db.insert(coboSchema.userDepositAddresses).values({
-          userId: String(tradeAccountId),
-          chainId: 'SOL',
-          address: addr,
-          walletId: accountKey,
-          addressIndex: 0,
-          status: 'active',
-          createdAt: now,
-          updatedAt: now,
-        }).onConflictDoNothing();
-        console.log('[DepositAddress] ✅ SOL address saved to D1');
-      } catch (dbErr: any) {
-        console.error('[DepositAddress] ⚠️ Failed to save SOL to D1:', dbErr.message);
-      }
-    }
-  }
-
-  return { accountKey, justCreated: true };
-}
-
-// ================================================================
-// 核心辅助 2：返回某条链的地址（必须先调 ensureSafeheronAccount）
-// ================================================================
-async function ensureSafeheronChainWallet(
-  env: Env,
-  cfg: ChainConfig,
-  tradeAccountId: string,
-  accountKey: string,
-  justCreated: boolean,
-): Promise<{ walletId: string; address: string; justCreated: boolean }> {
-  const { kvPrefix } = cfg;
-  const address = (await env.KV?.get(`safeheron:${kvPrefix}:wallet:address:${accountKey}`)) ?? '';
-
-  return { walletId: accountKey, address, justCreated };
-}
+// V2.0（§4.1）：用户地址只能由 Privy 托管。原 Safeheron 用户 Vault Account
+// 创建路径（ensureSafeheronAccount / ensureSafeheronChainWallet）已移除。
 
 async function ensurePrivyChainWallet(
   env: Env,
@@ -603,8 +507,14 @@ depositAddressRoutes.get('/address', async (c) => {
     if (!tradeAccountId) {
       return c.json({ error: 'Missing required query param: tradeAccountId' }, 400);
     }
-    if (!['safeheron', 'privy'].includes(walletProvider)) {
-      return c.json({ error: 'walletProvider must be safeheron or privy' }, 400);
+    // V2.0 红线（§4.1）：用户子地址只能由 Privy 托管，Safeheron 不创建/不触碰用户地址。
+    if (walletProvider === 'safeheron') {
+      return c.json({
+        error: 'walletProvider=safeheron 已废弃：V2.0 双托管架构下用户地址只能由 Privy 托管（§4.1）。请使用 walletProvider=privy。',
+      }, 400);
+    }
+    if (walletProvider !== 'privy') {
+      return c.json({ error: 'walletProvider must be privy' }, 400);
     }
 
     // 如果指定了链，校验是否支持
@@ -616,18 +526,11 @@ depositAddressRoutes.get('/address', async (c) => {
     }
 
     const enabledChains = CHAIN_CONFIGS.filter(cfg => cfg.enabled);
-    let walletResults: PromiseSettledResult<{ walletId: string; address: string; justCreated: boolean }>[];
-
-    if (walletProvider === 'safeheron') {
-      const { accountKey, justCreated } = await ensureSafeheronAccount(c.env, tradeAccountId);
-      walletResults = await Promise.allSettled(
-        enabledChains.map(cfg => ensureSafeheronChainWallet(c.env, cfg, tradeAccountId, accountKey, justCreated))
-      );
-    } else {
-      walletResults = await Promise.allSettled(
+    // V2.0：用户三链子地址一律由 Privy 托管生成（§4.1）
+    const walletResults: PromiseSettledResult<{ walletId: string; address: string; justCreated: boolean }>[] =
+      await Promise.allSettled(
         enabledChains.map(cfg => ensurePrivyChainWallet(c.env, cfg, tradeAccountId))
       );
-    }
 
     // 组装每条链结果
     const chainDataList = walletResults.map((result, i) => {

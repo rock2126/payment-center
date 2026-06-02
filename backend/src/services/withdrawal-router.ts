@@ -231,21 +231,29 @@ export async function executeWithdrawal(env: Env, params: WithdrawalParams): Pro
 }
 
 /**
- * MUSD 回收：用户 Solana 地址 → 温钱包 Vault（SPL Transfer）
- * 使用 Privy 服务端钱包签名（用户钱包由 Privy 托管）
+ * MUSD 回收：用户 Solana 地址(Privy 签名) → MUSD 管理钱包（§4.5 / §2.3）
+ * 目标优先 musd_manager 平台钱包地址，未配置则回落 SAFEHERON_WARM_WALLET_SOLANA_ADDRESS。
+ * 用户钱包由 Privy 托管，转出由 Privy 签名（§2.3 出金 MUSD 回收 = Privy）。
  */
 async function reclaimMusd(
   env: Env,
   params: { userSolanaAddress: string; amount: string; userId: string },
 ): Promise<string> {
   const { transferMusd } = await import('./musd');
+  const { getPlatformWallet, PlatformWalletType, assertUserAddressSigner } = await import('./platform-wallet');
 
-  const warmVaultAddress = (env as any).SAFEHERON_WARM_WALLET_SOLANA_ADDRESS;
-  if (!warmVaultAddress) throw new Error('SAFEHERON_WARM_WALLET_SOLANA_ADDRESS not configured');
+  // 红线：用户子地址转出必须 Privy 签名
+  assertUserAddressSigner('privy', '出金 MUSD 回收');
 
-  // MUSD 回收：用户 ATA → 温钱包 ATA（SPL Transfer，Privy 签名）
+  // 目标：MUSD 管理钱包（回落温钱包）
+  const manager = await getPlatformWallet(env, PlatformWalletType.MUSD_MANAGER);
+  const destAddress = manager?.address ?? (env as any).SAFEHERON_WARM_WALLET_SOLANA_ADDRESS;
+  if (!destAddress) {
+    throw new Error('MUSD 回收目标未配置：musd_manager 钱包与 SAFEHERON_WARM_WALLET_SOLANA_ADDRESS 均缺失');
+  }
+
   // amount 单位为 microunits（与链上一致，6 位精度）
   const amountMicro = BigInt(Math.round(parseFloat(params.amount) * 1_000_000));
-  const txHash = await transferMusd(env, amountMicro, params.userId, warmVaultAddress);
+  const txHash = await transferMusd(env, amountMicro, params.userId, destAddress);
   return txHash;
 }

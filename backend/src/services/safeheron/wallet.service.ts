@@ -110,31 +110,18 @@ export class SafeheronWalletService {
   }
 
   /**
-   * 为每个业务用户创建独立钱包（1用户:1钱包模式）
-   *
-   * POST /v1/account/create
-   * - accountTag: DEPOSIT（自动归集所需）
-   * - hiddenOnUI: true（不在 Console/App 显示）
-   * - customerRefId: userId（幂等 key，同一 userId 重复调用返回同一钱包）
+   * @deprecated V2.0 红线（§4.1）：Safeheron 不创建/不托管用户地址，用户三链子地址
+   * 一律由 Privy MPC 托管（见 routes/deposit-address.ts:ensurePrivyChainWallet）。
+   * 本方法仅保留以兼容历史引用，调用即抛错，防止越权创建用户侧钱包。
    */
-  async createUserWallet(params: {
+  async createUserWallet(_params: {
     userId: string;
-    coinKeyList?: string[];  // 初始代币，如 ["USDT(ERC20)_ETHEREUM_USDT", "TRON_USDT"]
+    coinKeyList?: string[];
   }): Promise<SafeheronWallet> {
-    const data = await this.client.post<AccountCreateResponse>('/v1/account/create', {
-      accountName: `user-${params.userId}`,
-      customerRefId: params.userId,
-      accountTag: 'DEPOSIT',
-      hiddenOnUI: false,
-      autoFuel: true,
-      coinKeyList: params.coinKeyList ?? [],
-    });
-    return {
-      walletId: data.accountKey,
-      walletName: `user-${params.userId}`,
-      walletType: 'user',
-      status: 'active',
-    };
+    throw new Error(
+      '[SignerGuard] Safeheron.createUserWallet 已废弃：V2.0 双托管架构下用户地址只能由 Privy 托管（§4.1）。' +
+      'Safeheron 仅管理六大平台钱包，不得创建用户子地址。',
+    );
   }
 
   /**

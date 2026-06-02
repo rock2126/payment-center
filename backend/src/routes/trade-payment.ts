@@ -98,7 +98,7 @@ import {
   getApprovalById,
 } from '../services/withdrawalApproval';
 import { withdrawalApprovals } from '../database/privy-schema';
-import { transferMusdToWarmVault } from '../services/musd';
+import { recoverMusdFromUser } from '../services/deposit-issuance';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
@@ -1105,6 +1105,7 @@ tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
       approver,
       action,
       reason,
+      approverIp: c.req.header('CF-Connecting-IP') || c.req.header('X-Forwarded-For') || undefined,
       db,
     });
 
@@ -1120,10 +1121,10 @@ tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
           .where(eq(withdrawals.withdrawId, approval.withdrawId))
           .limit(1);
 
-        // ── MUSD 回流：先将用户 ATA 的 MUSD 转回温钱包，再将状态改为 pending 放行 USDC 转出 ──
+        // ── MUSD 回收：用户 ATA 的 MUSD 回收至 MUSD 管理钱包（§4.5，回落温钱包），再放行 USDC 转出 ──
         if (withdrawalRow?.chainId === 'SOL') {
           try {
-            const sig = await transferMusdToWarmVault(c.env, withdrawalRow.amount, withdrawalRow.tradeAccountId ?? '');
+            const { txHash: sig } = await recoverMusdFromUser(c.env, withdrawalRow.amount, withdrawalRow.tradeAccountId ?? '');
             console.log(
               `[MUSD Reclaim] withdrawId=${approval.withdrawId}`,
               `tradeAccountId=${withdrawalRow.tradeAccountId}`,

@@ -356,9 +356,14 @@ export function createWebSocketRoutes() {
 
   // 发送广播消息（内部 API，需要 ADMIN_API_KEY 认证）：fan-out 到所有 shard
   app.post('/broadcast', async (c) => {
-    // 认证：只允许内部服务调用
+    // 认证：只允许内部服务调用。Fail-closed —— 未配置 ADMIN_API_KEY 时一律拒绝，
+    // 避免广播端点在缺少密钥时变成开放的消息注入面。
     const adminKey = (c.env as any).ADMIN_API_KEY as string | undefined;
-    if (adminKey) {
+    if (!adminKey) {
+      console.error('[ws] /broadcast rejected: ADMIN_API_KEY is not configured');
+      return c.json({ error: 'Service unavailable (ADMIN_API_KEY not configured)' }, 503);
+    }
+    {
       const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
       const enc = (s: string) => new TextEncoder().encode(s);
       let authorized = false;

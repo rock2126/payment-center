@@ -148,7 +148,7 @@ function buildCreateAtaIdempotentIx(
 }
 
 /** 从 KV 查询用户的 Privy Solana 钱包地址和 walletId */
-async function getUserSolanaWallet(
+export async function getUserSolanaWallet(
   env: Env,
   tradeAccountId: string,
 ): Promise<{ address: string; walletId: string } | null> {
@@ -947,11 +947,29 @@ export async function sweepUsdcToLbLd(
   amount: bigint | string,
   tradeAccountId: string,
 ): Promise<string> {
-  const amountBn = BigInt(amount);
-  if (amountBn <= 0n) throw new Error('sweep amount must be > 0');
-
   const lbLdAddress = (env as any).LB_LD_WALLET_ADDRESS as string | undefined;
   if (!lbLdAddress) throw new Error('LB_LD_WALLET_ADDRESS not configured');
+  return sweepUsdcToAddress(env, amount, tradeAccountId, lbLdAddress);
+}
+
+/**
+ * 归集（通用）：将用户 Privy Solana 钱包的 USDC 转入指定目标地址。
+ * 用户 Privy 钱包签名（sign-only，§2.3 用户子地址转出 = Privy），faucet 作为 fee payer。
+ *
+ * V2.0：入金归集目标应为 Safeheron USDC 冷钱包地址；调用方通过 platform-wallet.ts 解析。
+ *
+ * @param amount    USDC 微单位（6 位精度）
+ * @param destAddress 目标 Solana 地址
+ */
+export async function sweepUsdcToAddress(
+  env: Env,
+  amount: bigint | string,
+  tradeAccountId: string,
+  destAddress: string,
+): Promise<string> {
+  const amountBn = BigInt(amount);
+  if (amountBn <= 0n) throw new Error('sweep amount must be > 0');
+  if (!destAddress) throw new Error('sweep destination address is empty');
 
   const userWallet = await getUserSolanaWallet(env, tradeAccountId);
   if (!userWallet) {
@@ -966,19 +984,19 @@ export async function sweepUsdcToLbLd(
 
   const connection = getConnection(env);
   const userPk     = new PublicKey(userWallet.address);
-  const lbLdPk     = new PublicKey(lbLdAddress);
+  const destPk     = new PublicKey(destAddress);
   const userUsdcAta  = getUsdcAta(userPk);
-  const lbLdUsdcAta  = getUsdcAta(lbLdPk);
+  const destUsdcAta  = getUsdcAta(destPk);
 
   const tx = new Transaction();
 
-  // 确保 LB/LD 的 USDC ATA 存在（幂等，faucet 付 rent）
-  const lbLdAtaInfo = await connection.getAccountInfo(lbLdUsdcAta);
-  if (!lbLdAtaInfo) {
-    tx.add(buildCreateUsdcAtaIdempotentIx(faucetKeypair.publicKey, lbLdUsdcAta, lbLdPk));
+  // 确保目标 USDC ATA 存在（幂等，faucet 付 rent）
+  const destAtaInfo = await connection.getAccountInfo(destUsdcAta);
+  if (!destAtaInfo) {
+    tx.add(buildCreateUsdcAtaIdempotentIx(faucetKeypair.publicKey, destUsdcAta, destPk));
   }
 
-  tx.add(buildSplTransferIx(userUsdcAta, lbLdUsdcAta, userPk, amountBn));
+  tx.add(buildSplTransferIx(userUsdcAta, destUsdcAta, userPk, amountBn));
 
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
   tx.recentBlockhash = blockhash;
@@ -1004,6 +1022,6 @@ export async function sweepUsdcToLbLd(
     skipPreflight: false,
     preflightCommitment: 'confirmed',
   });
-  console.log(`[USDC Sweep] user=${userWallet.address} → lbLd=${lbLdAddress} amount=${amountBn} txHash=${txHash}`);
+  console.log(`[USDC Sweep] user=${userWallet.address} → dest=${destAddress} amount=${amountBn} txHash=${txHash}`);
   return txHash;
 }

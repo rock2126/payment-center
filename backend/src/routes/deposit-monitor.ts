@@ -23,7 +23,7 @@ import type { Env } from '../index';
 import { LiFiSwapService } from '../services/lifiSwapService';
 import { recordLedgerEvent, completeDeposit, reportChannelException } from '../services/ledger';
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
-import { transferMusdFromWarmVault, sweepUsdcToLbLd } from '../services/musd';
+import { issueMusdToUser, consolidateUsdc } from '../services/deposit-issuance';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -562,9 +562,9 @@ async function checkWalletDeposits(
                   console.warn('[MUSD Issuance] Failed to insert pending record (direct):', issInsertErrD.message);
                 }
               }
-              transferMusdFromWarmVault(env, mintAmount, privyUserId)
-                .then(async (sig: string) => {
-                  console.log(`[DepositMonitor] ✅ MUSD transferred (direct): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
+              issueMusdToUser(env, mintAmount, privyUserId)
+                .then(async ({ txHash: sig, signer }) => {
+                  console.log(`[DepositMonitor] ✅ MUSD issued (direct, ${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
                   if (env.D1_SAFEHERON_DATABASE) {
                     try {
                       const { drizzle: drzlUpdD } = await import('drizzle-orm/d1');
@@ -642,9 +642,9 @@ async function checkWalletDeposits(
                   console.warn('[MUSD Issuance] Failed to insert pending record:', issInsertErr.message);
                 }
               }
-              transferMusdFromWarmVault(env, mintAmount, privyUserId)
-                .then(async (sig: string) => {
-                  console.log(`[DepositMonitor] ✅ MUSD transferred from warm vault: userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
+              issueMusdToUser(env, mintAmount, privyUserId)
+                .then(async ({ txHash: sig, signer }) => {
+                  console.log(`[DepositMonitor] ✅ MUSD issued (${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
                   // 更新 musd_issuances 为 confirmed
                   if (env.D1_SAFEHERON_DATABASE) {
                     try {
@@ -688,16 +688,16 @@ async function checkWalletDeposits(
                       console.error(`[DepositMonitor] ❌ Failed to record compensation:`, compErr.message);
                     }
                   }
-                  // 🔥 MUSD 发放成功后，将等额 USDC 归集到 LB/LD 平台钱包
-                  if (env.LB_LD_WALLET_ADDRESS) {
-                    sweepUsdcToLbLd(env, mintAmount, privyUserId)
-                      .then((sweepSig: string) => {
-                        console.log(`[DepositMonitor] ✅ USDC swept to LB/LD: userId=${privyUserId} amount=${mintAmount.toString()} sig=${sweepSig}`);
-                      })
-                      .catch((sweepErr: any) => {
-                        console.error(`[DepositMonitor] ❌ USDC sweep FAILED (non-blocking): userId=${privyUserId} amount=${mintAmount.toString()} error=${sweepErr.message}`);
-                      });
-                  }
+                  // 🔥 MUSD 发放成功后，归集等额 USDC 至冷钱包（§4.2，回落 LB/LD）
+                  consolidateUsdc(env, mintAmount, privyUserId)
+                    .then((res) => {
+                      if (res) {
+                        console.log(`[DepositMonitor] ✅ USDC consolidated → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${mintAmount.toString()} txHash=${res.txHash}`);
+                      }
+                    })
+                    .catch((sweepErr: any) => {
+                      console.error(`[DepositMonitor] ❌ USDC consolidation FAILED (non-blocking): userId=${privyUserId} amount=${mintAmount.toString()} error=${sweepErr.message}`);
+                    });
                 })
                 .catch((err: any) => {
                   console.error(`[DepositMonitor] ❌ MUSD warm vault transfer FAILED: userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`);
@@ -1109,10 +1109,10 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
               console.warn('[MUSD Issuance] Failed to insert pending record:', issInsertErr2.message);
             }
           }
-          transferMusdFromWarmVault(env, mintAmountForD1, tradeAccountId).then(
-            async (mintSig) => {
+          issueMusdToUser(env, mintAmountForD1, tradeAccountId).then(
+            async ({ txHash: mintSig, signer }) => {
               console.log(
-                `[MUSD Mint] deposit=${depositId} tradeAccountId=${tradeAccountId}`,
+                `[MUSD Mint] (${signer}) deposit=${depositId} tradeAccountId=${tradeAccountId}`,
                 `amount=${mintAmountForD1.toString()} sig=${mintSig}`,
               );
               // 更新 musd_issuances 为 confirmed
