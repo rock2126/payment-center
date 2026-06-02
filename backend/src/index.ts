@@ -28,7 +28,7 @@ import depositMonitorRoutes, { scanAllWalletDeposits } from './routes/deposit-mo
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
-import { checkFaucetWalletBalances, checkLbLdPoolBalances } from './cron/wallet-balance-monitor';
+import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth } from './cron/wallet-balance-monitor';
 import swapWithdrawalRoutes, { processSwapOrders, processDepositAutoSwaps } from './routes/swap-withdrawal';
 import fundFlowRoutes from './routes/fund-flow';
 import verifyRoutes from './routes/verify-routes';
@@ -43,6 +43,7 @@ import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import kmsRoutes from './routes/kms-routes';
 import vaultMlpRoutes from './routes/vault-mlp';
 import platformWalletAdminRoutes from './routes/platform-wallet-admin';
+import taskLogRoutes from './routes/task-log';
 import settlementRoutes from './routes/settlement';
 import rebateRoutes from './routes/rebate';
 import activityRewardRoutes from './routes/activity-reward';
@@ -152,6 +153,8 @@ export interface Env {
 	MULTI_SIGNER_ENABLED?: string; // Enabled signers: 'privy', 'kms', or 'privy,kms'
 	// Admin API Key (管理后台接口鉴权)
 	ADMIN_API_KEY?: string; // Set via: wrangler secret put ADMIN_API_KEY
+	// 大额出金审批阈值（USDC，默认 10000，§6.2 可配）
+	LARGE_WITHDRAWAL_THRESHOLD_USDC?: string;
 	// CORS allowed origins (comma-separated)
 	ALLOWED_ORIGINS?: string;
 	// Java trade service auth key (set via: wrangler secret put TRADE_SERVICE_API_KEY)
@@ -301,6 +304,11 @@ const platformWalletApp = new Hono<{ Bindings: Env }>();
 platformWalletApp.use('*', requireAdminAuth);
 platformWalletApp.route('/', platformWalletAdminRoutes);
 app.route('/admin/platform-wallets', platformWalletApp);
+// 任务日志溯源（§7.7）— Admin 鉴权
+const taskLogApp = new Hono<{ Bindings: Env }>();
+taskLogApp.use('*', requireAdminAuth);
+taskLogApp.route('/', taskLogRoutes);
+app.route('/admin/task-log', taskLogApp);
 app.route('/webhook/safeheron', safeheronWebhookHandler); // Safeheron 交易回调 & Co-Signer
 
 // Safeheron API 连通性测试（Admin only）
@@ -541,6 +549,15 @@ export default {
 					console.log("✅ LB/LD pool balance check completed");
 				} catch (error) {
 					console.error("❌ LB/LD pool balance check failed:", error);
+				}
+
+				// 🏦 平台钱包健康度监控（USDC 热钱包补仓预警 §6.1）
+				console.log("🏦 Checking platform wallet health...");
+				try {
+					await checkPlatformWalletHealth(env);
+					console.log("✅ Platform wallet health check completed");
+				} catch (error) {
+					console.error("❌ Platform wallet health check failed:", error);
 				}
 				break;
 

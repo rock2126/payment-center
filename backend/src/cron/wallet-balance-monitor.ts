@@ -332,3 +332,35 @@ export async function resetLbLdMonitorDedup(env: Env): Promise<{ cleared: string
   await kv.delete('lbld-monitor:summary');
   return { cleared: ['lbld-monitor:summary'] };
 }
+
+/**
+ * 平台钱包健康度监控（§6.1）：检查 USDC 热钱包余额是否低于 healthCapacity 预警阈值，
+ * 低于则 Lark 告警，提示人工从冷钱包审批补仓（/admin/platform-wallets/cold-to-hot）。
+ */
+export async function checkPlatformWalletHealth(env: Env): Promise<void> {
+  if (!env.D1_SAFEHERON_DATABASE) return;
+  try {
+    const { listPlatformWallets } = await import('../services/platform-wallet');
+    const { createWalletService } = await import('../services/safeheron/wallet.service');
+    const wallets = await listPlatformWallets(env);
+    const hot = wallets.find((w) => w.type === 'usdc_hot');
+    if (!hot || !hot.healthCapacity || !hot.safeheronWalletId || !hot.coinKey) return;
+
+    const svc = createWalletService(env);
+    let balance = parseFloat(hot.balance || '0');
+    try {
+      const bal = await svc.getBalance(hot.safeheronWalletId, hot.coinKey);
+      if (bal) balance = parseFloat(bal.availableBalance);
+    } catch { /* 用 DB 余额兜底 */ }
+
+    const threshold = parseFloat(hot.healthCapacity);
+    if (!isNaN(threshold) && threshold > 0 && balance < threshold) {
+      await sendLarkMessage(
+        `⚠️ [平台钱包预警] USDC 热钱包余额 ${balance} 低于健康阈值 ${threshold}\n` +
+        `地址: ${hot.address}\n请人工从冷钱包审批补仓：POST /admin/platform-wallets/cold-to-hot`,
+      );
+    }
+  } catch (err) {
+    console.error('[PlatformWalletHealth] check failed:', err);
+  }
+}

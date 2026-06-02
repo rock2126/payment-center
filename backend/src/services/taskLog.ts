@@ -63,6 +63,7 @@ export interface CreateTaskParams {
   toAddr?: string;
   amount: string;
   currency: 'USDC' | 'MUSD';
+  txHash?: string;
   refTable?: string;
   refId?: string;
   tokenId?: string;
@@ -83,6 +84,7 @@ export async function createTask(db: DB, p: CreateTaskParams): Promise<string> {
     toAddr: p.toAddr ?? null,
     amount: p.amount,
     currency: p.currency,
+    txHash: p.txHash ?? null,
     status: TaskStatus.PENDING,
     retryCount: 0,
     refTable: p.refTable ?? null,
@@ -154,6 +156,19 @@ export async function markFailed(db: DB, taskNo: string, error: string): Promise
       updatedAt: now,
     }).where(eq(chainTaskLog.taskNo, taskNo));
   }
+}
+
+/**
+ * 记录失败但不进入共享重试队列（status=3, next_retry_at=null）。
+ * 用于自身已有重试机制的流程（如入金 cron 每分钟重扫 + KV 去重），仅做审计留痕。
+ */
+export async function markFailedFinal(db: DB, taskNo: string, error: string): Promise<void> {
+  await db.update(chainTaskLog).set({
+    status: TaskStatus.FAILED,
+    lastError: error,
+    nextRetryAt: null,
+    updatedAt: Date.now(),
+  }).where(eq(chainTaskLog.taskNo, taskNo));
 }
 
 /** 重试 sweep 专用：置 processing 并 retryCount++（重派前调用） */

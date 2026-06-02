@@ -166,6 +166,7 @@ export async function executeWithdrawal(env: Env, params: WithdrawalParams): Pro
         userSolanaAddress: params.userSolanaAddress,
         amount: params.amount,
         userId: params.userId,
+        withdrawalId: params.withdrawalId,
       });
     }
 
@@ -237,7 +238,7 @@ export async function executeWithdrawal(env: Env, params: WithdrawalParams): Pro
  */
 async function reclaimMusd(
   env: Env,
-  params: { userSolanaAddress: string; amount: string; userId: string },
+  params: { userSolanaAddress: string; amount: string; userId: string; withdrawalId?: string },
 ): Promise<string> {
   const { transferMusd } = await import('./musd');
   const { getPlatformWallet, PlatformWalletType, assertUserAddressSigner } = await import('./platform-wallet');
@@ -254,6 +255,41 @@ async function reclaimMusd(
 
   // amount 单位为 microunits（与链上一致，6 位精度）
   const amountMicro = BigInt(Math.round(parseFloat(params.amount) * 1_000_000));
-  const txHash = await transferMusd(env, amountMicro, params.userId, destAddress);
-  return txHash;
+
+  // §5.1/§7.7：回收写统一任务日志（审计；失败不进共享重试队列，由出金流程自身兜底解冻）
+  let taskNo: string | null = null;
+  if (env.D1_SAFEHERON_DATABASE) {
+    try {
+      const { drizzle: drzlR } = await import('drizzle-orm/d1');
+      const { createTask } = await import('./taskLog');
+      taskNo = await createTask(drzlR(env.D1_SAFEHERON_DATABASE), {
+        taskType: 'recycle', signProvider: 'privy', userId: params.userId,
+        amount: amountMicro.toString(), currency: 'MUSD', chainId: 'SOL',
+        fromAddr: params.userSolanaAddress, toAddr: destAddress,
+        refTable: 'withdrawals', refId: params.withdrawalId, tokenId: 'SOL_MUSD',
+        metadata: { kind: 'withdrawal_reclaim', tradeAccountId: params.userId, withdrawalId: params.withdrawalId },
+      });
+    } catch { /* ignore */ }
+  }
+
+  try {
+    const txHash = await transferMusd(env, amountMicro, params.userId, destAddress);
+    if (taskNo && env.D1_SAFEHERON_DATABASE) {
+      try {
+        const { drizzle: drzlR2 } = await import('drizzle-orm/d1');
+        const { markConfirmed } = await import('./taskLog');
+        await markConfirmed(drzlR2(env.D1_SAFEHERON_DATABASE), taskNo, txHash);
+      } catch { /* ignore */ }
+    }
+    return txHash;
+  } catch (err: any) {
+    if (taskNo && env.D1_SAFEHERON_DATABASE) {
+      try {
+        const { drizzle: drzlR3 } = await import('drizzle-orm/d1');
+        const { markFailedFinal } = await import('./taskLog');
+        await markFailedFinal(drzlR3(env.D1_SAFEHERON_DATABASE), taskNo, err.message);
+      } catch { /* ignore */ }
+    }
+    throw err;
+  }
 }

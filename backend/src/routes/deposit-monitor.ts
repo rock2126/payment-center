@@ -24,6 +24,7 @@ import { LiFiSwapService } from '../services/lifiSwapService';
 import { recordLedgerEvent, completeDeposit, reportChannelException } from '../services/ledger';
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
 import { issueMusdToUser, consolidateUsdc } from '../services/deposit-issuance';
+import { createTask, markConfirmed, markFailedFinal } from '../services/taskLog';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -642,66 +643,107 @@ async function checkWalletDeposits(
                   console.warn('[MUSD Issuance] Failed to insert pending record:', issInsertErr.message);
                 }
               }
-              issueMusdToUser(env, mintAmount, privyUserId)
-                .then(async ({ txHash: sig, signer }) => {
-                  console.log(`[DepositMonitor] ✅ MUSD issued (${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
-                  // 更新 musd_issuances 为 confirmed
-                  if (env.D1_SAFEHERON_DATABASE) {
-                    try {
-                      const { drizzle: drzlUpd1 } = await import('drizzle-orm/d1');
-                      const { eq: eqUpd1 } = await import('drizzle-orm');
-                      const issSchemaUpd1 = await import('../database/safeheron-schema');
-                      const updDb1 = drzlUpd1(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUpd1 });
-                      await updDb1.update(issSchemaUpd1.musdIssuances)
-                        .set({ musdTxHash: sig, status: 'confirmed', confirmedAt: new Date() })
-                        .where(eqUpd1(issSchemaUpd1.musdIssuances.depositTxHash, issuanceTxKey1));
-                    } catch (issUpdErr: any) {
-                      console.warn('[MUSD Issuance] Failed to update to confirmed:', issUpdErr.message);
-                    }
+              // §4.2 顺序：先归集 USDC 至冷钱包，确认成功后再发放 MUSD（§5.3 归集失败不发 MUSD）。
+              // 用 consolDoneKey 标记归集完成，保证重试时不重复归集、也不丢失用户资产。
+              const consolDoneKey = `consol:done:${issuanceTxKey1}`;
+
+              // 发放 MUSD（归集成功后调用）
+              const doIssueMusd = async () => {
+                const { txHash: sig, signer } = await issueMusdToUser(env, mintAmount, privyUserId);
+                console.log(`[DepositMonitor] ✅ MUSD issued (${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
+                // 更新 musd_issuances 为 confirmed
+                if (env.D1_SAFEHERON_DATABASE) {
+                  try {
+                    const { drizzle: drzlUpd1 } = await import('drizzle-orm/d1');
+                    const { eq: eqUpd1 } = await import('drizzle-orm');
+                    const issSchemaUpd1 = await import('../database/safeheron-schema');
+                    const updDb1 = drzlUpd1(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUpd1 });
+                    await updDb1.update(issSchemaUpd1.musdIssuances)
+                      .set({ musdTxHash: sig, status: 'confirmed', confirmedAt: new Date() })
+                      .where(eqUpd1(issSchemaUpd1.musdIssuances.depositTxHash, issuanceTxKey1));
+                  } catch (issUpdErr: any) {
+                    console.warn('[MUSD Issuance] Failed to update to confirmed:', issUpdErr.message);
                   }
-                  // 🔥 有补偿金额时写入 depositCompensations
-                  const compensationAmt = mintAmount - diff;
-                  if (compensationAmt > 0n && env.D1_SAFEHERON_DATABASE) {
-                    try {
-                      const { drizzle: drzl } = await import('drizzle-orm/d1');
-                      const sch = await import('../database/privy-schema');
-                      const compDb = drzl(env.D1_SAFEHERON_DATABASE, { schema: sch });
-                      await compDb.insert(sch.depositCompensations).values({
-                        compensationId:       `dc_autobr_${depositRecord.txHash || Date.now()}_${walletAddress.slice(0, 8)}`,
-                        userId:               privyUserId,
-                        depositId:            null,
-                        bridgeOrderId:        null,
-                        swapOrderId:          null,
-                        sourceChain:          originInfo?.chain || 'evm',
-                        sourceToken:          originInfo?.token || 'USDT',
-                        originalTxHash:       depositRecord.txHash || null,
-                        originalAmount:       mintAmount.toString(),
-                        actualReceivedAmount: diff.toString(),
-                        compensationAmount:   compensationAmt.toString(),
-                        mintTxSignature:      sig,
-                        status:               'completed',
-                        createdAt:            new Date(),
-                        updatedAt:            new Date(),
-                      }).onConflictDoNothing();
-                      console.log(`[DepositMonitor] 📝 Compensation recorded: ${compensationAmt.toString()} for userId=${privyUserId}`);
-                    } catch (compErr: any) {
-                      console.error(`[DepositMonitor] ❌ Failed to record compensation:`, compErr.message);
-                    }
+                }
+                // 有补偿金额时写入 depositCompensations
+                const compensationAmt = mintAmount - diff;
+                if (compensationAmt > 0n && env.D1_SAFEHERON_DATABASE) {
+                  try {
+                    const { drizzle: drzl } = await import('drizzle-orm/d1');
+                    const sch = await import('../database/privy-schema');
+                    const compDb = drzl(env.D1_SAFEHERON_DATABASE, { schema: sch });
+                    await compDb.insert(sch.depositCompensations).values({
+                      compensationId:       `dc_autobr_${depositRecord.txHash || Date.now()}_${walletAddress.slice(0, 8)}`,
+                      userId:               privyUserId,
+                      depositId:            null,
+                      bridgeOrderId:        null,
+                      swapOrderId:          null,
+                      sourceChain:          originInfo?.chain || 'evm',
+                      sourceToken:          originInfo?.token || 'USDT',
+                      originalTxHash:       depositRecord.txHash || null,
+                      originalAmount:       mintAmount.toString(),
+                      actualReceivedAmount: diff.toString(),
+                      compensationAmount:   compensationAmt.toString(),
+                      mintTxSignature:      sig,
+                      status:               'completed',
+                      createdAt:            new Date(),
+                      updatedAt:            new Date(),
+                    }).onConflictDoNothing();
+                    console.log(`[DepositMonitor] 📝 Compensation recorded: ${compensationAmt.toString()} for userId=${privyUserId}`);
+                  } catch (compErr: any) {
+                    console.error(`[DepositMonitor] ❌ Failed to record compensation:`, compErr.message);
                   }
-                  // 🔥 MUSD 发放成功后，归集等额 USDC 至冷钱包（§4.2，回落 LB/LD）
-                  consolidateUsdc(env, mintAmount, privyUserId)
-                    .then((res) => {
-                      if (res) {
-                        console.log(`[DepositMonitor] ✅ USDC consolidated → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${mintAmount.toString()} txHash=${res.txHash}`);
-                      }
-                    })
-                    .catch((sweepErr: any) => {
-                      console.error(`[DepositMonitor] ❌ USDC consolidation FAILED (non-blocking): userId=${privyUserId} amount=${mintAmount.toString()} error=${sweepErr.message}`);
-                    });
+                }
+              };
+
+              // §5.1/§7.7：入金归集+发币写统一任务日志（审计溯源；失败用 no-retry，
+              // 因入金 cron 每分钟重扫 + KV 去重已有自身重试机制）
+              let depositTaskNo: string | null = null;
+              if (env.D1_SAFEHERON_DATABASE) {
+                try {
+                  const { drizzle: drzlT } = await import('drizzle-orm/d1');
+                  const tdb = drzlT(env.D1_SAFEHERON_DATABASE);
+                  depositTaskNo = await createTask(tdb, {
+                    taskType: 'issue', signProvider: 'safeheron', userId: privyUserId,
+                    amount: mintAmount.toString(), currency: 'MUSD', chainId: 'SOL',
+                    toAddr: walletAddress, refTable: 'musd_issuances', refId: issuanceTxKey1,
+                    txHash: issuanceTxKey1,
+                    metadata: { kind: 'deposit_issue', tradeAccountId: privyUserId, amount: mintAmount.toString(), consolidateAmount: diff.toString() },
+                  });
+                } catch { /* 任务日志失败不阻断入金 */ }
+              }
+
+              const alreadyConsolidated = await env.KV?.get(consolDoneKey);
+              const issuePipeline = alreadyConsolidated
+                // 归集上一轮已完成（仅 MUSD 发放失败重试到此）→ 直接补发 MUSD
+                ? doIssueMusd()
+                // 标准路径：先归集实际到账 USDC（diff），成功后发放 MUSD
+                : consolidateUsdc(env, diff, privyUserId).then(async (res) => {
+                    await env.KV?.put(consolDoneKey, '1', { expirationTtl: 86400 * 7 });
+                    if (res) {
+                      console.log(`[DepositMonitor] ✅ USDC consolidated → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${diff.toString()} txHash=${res.txHash}`);
+                    }
+                    await doIssueMusd();
+                  });
+
+              issuePipeline
+                .then(async () => {
+                  if (depositTaskNo && env.D1_SAFEHERON_DATABASE) {
+                    try {
+                      const { drizzle: drzlT2 } = await import('drizzle-orm/d1');
+                      await markConfirmed(drzlT2(env.D1_SAFEHERON_DATABASE), depositTaskNo, issuanceTxKey1);
+                    } catch { /* ignore */ }
+                  }
                 })
-                .catch((err: any) => {
-                  console.error(`[DepositMonitor] ❌ MUSD warm vault transfer FAILED: userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`);
-                  // 铸造失败则删除防重 key，允许下次重试
+                .catch(async (err: any) => {
+                  console.error(`[DepositMonitor] ❌ 入金归集/发币失败: userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`);
+                  if (depositTaskNo && env.D1_SAFEHERON_DATABASE) {
+                    try {
+                      const { drizzle: drzlT3 } = await import('drizzle-orm/d1');
+                      await markFailedFinal(drzlT3(env.D1_SAFEHERON_DATABASE), depositTaskNo, err.message);
+                    } catch { /* ignore */ }
+                  }
+                  // 失败删除防重 key，允许下次重试（consolDoneKey 保证不重复归集）
                   env.KV?.delete(dedupKey).catch(() => {});
                 });
             } else {

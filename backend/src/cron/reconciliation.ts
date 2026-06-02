@@ -33,6 +33,42 @@ function genBatchNo(now: number): string {
   return `REC${d}${rand}`;
 }
 
+/**
+ * 批量核验 Solana 交易签名是否已链上确认（Privy 侧真·链上验证，§7.6）。
+ * 用 getSignatureStatuses（单次最多 256 个），返回已确认/最终化的签名集合。
+ */
+async function verifySolanaSignatures(env: Env, signatures: string[]): Promise<Set<string>> {
+  const confirmed = new Set<string>();
+  if (signatures.length === 0) return confirmed;
+  const rpcUrl = (env as any).SOLANA_RPC_URL
+    || `https://mainnet.helius-rpc.com/?api-key=${(env as any).HELIUS_API_KEY ?? ''}`;
+  // 分批 256
+  for (let i = 0; i < signatures.length; i += 256) {
+    const batch = signatures.slice(i, i + 256);
+    try {
+      const resp = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 1, method: 'getSignatureStatuses',
+          params: [batch, { searchTransactionHistory: true }],
+        }),
+      });
+      const data = await resp.json() as { result?: { value?: Array<{ confirmationStatus?: string; err?: unknown } | null> } };
+      const values = data.result?.value ?? [];
+      batch.forEach((sig, idx) => {
+        const v = values[idx];
+        if (v && !v.err && (v.confirmationStatus === 'confirmed' || v.confirmationStatus === 'finalized')) {
+          confirmed.add(sig);
+        }
+      });
+    } catch (e) {
+      console.error('[Reconciliation] getSignatureStatuses failed:', e);
+    }
+  }
+  return confirmed;
+}
+
 /** 拉取 Safeheron 窗口内 COMPLETED 交易，按 txHash 聚合金额（最小单位） */
 async function collectSafeheron(env: Env, from: number, to: number): Promise<Map<string, bigint>> {
   const svc = createTransactionService(env);
@@ -86,6 +122,12 @@ export async function runThreeWayReconciliation(
     console.error('[Reconciliation] Safeheron listTransactions failed:', err.message);
   }
 
+  // 2.5) Privy 侧真·链上核验：收集 privy 任务的 txHash，批量查 Solana 确认状态
+  const privySigs = ledgerRows
+    .filter(r => r.signProvider === 'privy' && r.txHash)
+    .map(r => r.txHash as string);
+  const privyConfirmedOnchain = await verifySolanaSignatures(env, privySigs);
+
   // 3) 逐笔比对
   const diffs: Diff[] = [];
   let batchTotal = 0n, onchainTotal = 0n, diffTotal = 0n;
@@ -107,9 +149,13 @@ export async function runThreeWayReconciliation(
         diffTotal += (expected > actual ? expected - actual : actual - expected);
       }
     } else {
-      // Privy 类：confirmed 必须带 txHash，否则视为缺失
+      // Privy 类：真·链上核验——账本标记 confirmed 的任务，其 txHash 必须在 Solana 链上确认
       if (!row.txHash) {
         diffs.push({ taskNo: row.taskNo, txHash: null, signProvider: row.signProvider, expected: expected.toString(), actual: 'NO_TXHASH', reason: 'missing_onchain' });
+        diffTotal += expected;
+      } else if (!privyConfirmedOnchain.has(row.txHash)) {
+        // 账本说成功，但链上查不到该签名 → 真实差异（账实不符）
+        diffs.push({ taskNo: row.taskNo, txHash: row.txHash, signProvider: row.signProvider, expected: expected.toString(), actual: 'NOT_ON_CHAIN', reason: 'missing_onchain' });
         diffTotal += expected;
       } else {
         onchainTotal += expected;

@@ -18,11 +18,13 @@
 
 import { Hono } from 'hono';
 import { drizzle } from 'drizzle-orm/d1';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { createSafeheronClient, type SafeheronWebhookBody, type CosignerV3Request } from './client';
 import { evaluateCosignerRequest } from './cosigner';
 import { handleDeposit } from '../deposit-router';
 import * as schema from '../../database/safeheron-schema';
+import { chainTaskLog } from '../../database/privy-schema';
+import { markConfirmed, markFailed, TaskStatus } from '../taskLog';
 import type { Env } from '../../index';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -81,13 +83,36 @@ app.post('/transaction', async (c) => {
     return c.json({ code: '200', message: 'SUCCESS' });
   }
 
-  // 3. 更新 D1
+  // 3. 更新 D1（safeheron_transactions）
   if (env.D1_SAFEHERON_DATABASE) {
     const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
     await db
       .update(schema.safeheronTransactions)
       .set({ status: internalStatus, txHash: txHash ?? null, updatedAt: new Date() })
       .where(eq(schema.safeheronTransactions.txKey, txKey));
+  }
+
+  // 3.5 联动统一任务日志 chain_task_log（§5.1 状态机闭环）
+  //     平台钱包(Safeheron)发放任务在创建时以 customerRefId / Safeheron txKey 标识，
+  //     chain_task_log.tx_hash 存的即该标识；终态时反查并翻 confirmed / failed。
+  if (env.D1_SAFEHERON_DATABASE && (internalStatus === 'success' || internalStatus === 'failed' || internalStatus === 'rejected')) {
+    try {
+      const tdb = drizzle(env.D1_SAFEHERON_DATABASE);
+      const candidates = [detail.txKey, detail.customerRefId, txKey, txHash].filter(Boolean) as string[];
+      if (candidates.length > 0) {
+        const rows = await tdb.select().from(chainTaskLog).where(inArray(chainTaskLog.txHash, candidates)).limit(5);
+        for (const row of rows) {
+          if (row.status === TaskStatus.CONFIRMED) continue; // 已确认不回滚
+          if (internalStatus === 'success') {
+            await markConfirmed(tdb, row.taskNo, txHash ?? row.txHash ?? undefined);
+          } else {
+            await markFailed(tdb, row.taskNo, `Safeheron ${safeheronStatus}`);
+          }
+        }
+      }
+    } catch (e) {
+      console.error('[Safeheron] chain_task_log sync failed:', e);
+    }
   }
 
   // 4. 告警（失败场景）

@@ -924,8 +924,8 @@ app.post('/withdraw', async (c) => {
     const receiveAddress = destinationAddress;
 
     // 🔒 大额出金审批
-    const { checkApprovalRequired, createApprovalRequest } = await import('../services/withdrawalApproval');
-    if (checkApprovalRequired(usdcAmount)) {
+    const { checkApprovalRequired, createApprovalRequest, resolveLargeThreshold } = await import('../services/withdrawalApproval');
+    if (checkApprovalRequired(usdcAmount, resolveLargeThreshold(c.env as any))) {
       const draftWithdrawId = `wd_pending_${Date.now().toString(36)}`;
       const approval = await createApprovalRequest({
         withdrawId: draftWithdrawId,

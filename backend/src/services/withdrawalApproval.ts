@@ -18,8 +18,15 @@ import {
   type NewWithdrawalApproval,
 } from '../database/privy-schema';
 
-// 大额审批阈值（USDC，6 位精度）
+// 大额审批阈值（USDC）——默认 10000，可由 env.LARGE_WITHDRAWAL_THRESHOLD_USDC 覆盖（§6.2 阈值可配）
 export const LARGE_WITHDRAWAL_THRESHOLD_USDC = 10_000;
+
+/** 解析大额审批阈值（USDC）：env 优先，回落默认值 */
+export function resolveLargeThreshold(env?: { LARGE_WITHDRAWAL_THRESHOLD_USDC?: string }): number {
+  const raw = env?.LARGE_WITHDRAWAL_THRESHOLD_USDC;
+  const n = raw ? parseFloat(raw) : NaN;
+  return !isNaN(n) && n > 0 ? n : LARGE_WITHDRAWAL_THRESHOLD_USDC;
+}
 
 /** 生成 ID */
 function genId(prefix: string): string {
@@ -48,9 +55,9 @@ export interface ApprovalResult {
  * 判断是否需要审批
  * amount 为最小单位（USDC 6位精度，1 USDC = 1_000_000）
  */
-export function checkApprovalRequired(amount: string): boolean {
+export function checkApprovalRequired(amount: string, thresholdUsdc: number = LARGE_WITHDRAWAL_THRESHOLD_USDC): boolean {
   const numUsdc = parseFloat(amount) / 1_000_000;
-  return !isNaN(numUsdc) && numUsdc >= LARGE_WITHDRAWAL_THRESHOLD_USDC;
+  return !isNaN(numUsdc) && numUsdc >= thresholdUsdc;
 }
 
 /**

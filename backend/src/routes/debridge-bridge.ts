@@ -443,8 +443,8 @@ app.post('/withdraw', async (c: Context) => {
     }
 
     // 🔒 大额出金审批
-    const { checkApprovalRequired, createApprovalRequest } = await import('../services/withdrawalApproval');
-    if (checkApprovalRequired(amount)) {
+    const { checkApprovalRequired, createApprovalRequest, resolveLargeThreshold } = await import('../services/withdrawalApproval');
+    if (checkApprovalRequired(amount, resolveLargeThreshold(c.env as any))) {
       const debridgeApprovalDb = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
       const draftWithdrawId = `wd_bridge_pending_${Date.now().toString(36)}`;
       const approval = await createApprovalRequest({
