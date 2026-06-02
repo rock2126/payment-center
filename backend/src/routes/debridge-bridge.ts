@@ -44,7 +44,7 @@ import {
   deductFrozenBalance,
   reportChannelException,
 } from '../services/ledger';
-import { transferMusdFromWarmVault } from '../services/musd';
+import { issueMusdToUser } from '../services/deposit-issuance';
 import {
   checkAndIncrementBridgeLimit,
   checkAndIncrementWithdrawLimit,
@@ -1374,9 +1374,9 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
                 );
                 const actualAmountBn    = BigInt(actualAmount);
                 const compensationAmount = mintAmount > actualAmountBn ? mintAmount - actualAmountBn : 0n;
-                transferMusdFromWarmVault(env, mintAmount, localOrder.userId).then(async (sig) => {
+                issueMusdToUser(env, mintAmount, localOrder.userId).then(async ({ txHash: sig, signer }) => {
                   console.log(
-                    `[MUSD Vault] DeBridge orderId=${orderId} userId=${localOrder.userId}`,
+                    `[MUSD Issuance] (${signer}) DeBridge orderId=${orderId} userId=${localOrder.userId}`,
                     `original=${mintAmount} actual=${actualAmount} compensation=${compensationAmount} sig=${sig}`,
                   );
                   // 写入补入金记录

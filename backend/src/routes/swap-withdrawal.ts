@@ -37,7 +37,7 @@ import {
   reportChannelException,
   getAvailableBalance,
 } from '../services/ledger';
-import { transferMusdFromWarmVault } from '../services/musd';
+import { issueMusdToUser } from '../services/deposit-issuance';
 import {
   checkAndIncrementSwapLimit,
   checkAndIncrementWithdrawLimit,
@@ -1249,9 +1249,9 @@ async function confirmSwapDeposit(params: {
       const mintAmountSwap      = BigInt(fromAmount);
       const actualAmountSwapBn  = BigInt(actualAmount);
       const compensationSwap    = mintAmountSwap > actualAmountSwapBn ? mintAmountSwap - actualAmountSwapBn : 0n;
-      transferMusdFromWarmVault(env, mintAmountSwap, userId).then(async (sig) => {
+      issueMusdToUser(env, mintAmountSwap, userId).then(async ({ txHash: sig, signer }) => {
         console.log(
-          `[MUSD Vault] SwapDeposit orderId=${orderId} userId=${userId}`,
+          `[MUSD Issuance] (${signer}) SwapDeposit orderId=${orderId} userId=${userId}`,
           `original=${mintAmountSwap} actual=${actualAmount} compensation=${compensationSwap} sig=${sig}`,
         );
         if (compensationSwap > 0n) {
@@ -1435,9 +1435,9 @@ export async function processSwapOrders(
           const mintAmountSync      = BigInt(order.sourceAmount);
           const depositAmountBn     = BigInt(depositAmount);
           const compensationSync    = mintAmountSync > depositAmountBn ? mintAmountSync - depositAmountBn : 0n;
-          transferMusdFromWarmVault(env, mintAmountSync, order.userId).then(async (sig) => {
+          issueMusdToUser(env, mintAmountSync, order.userId).then(async ({ txHash: sig, signer }) => {
             console.log(
-              `[MUSD Vault] SyncSwapDeposit orderId=${order.orderId} userId=${order.userId}`,
+              `[MUSD Issuance] (${signer}) SyncSwapDeposit orderId=${order.orderId} userId=${order.userId}`,
               `original=${mintAmountSync} actual=${depositAmount} compensation=${compensationSync} sig=${sig}`,
             );
             if (compensationSync > 0n) {
