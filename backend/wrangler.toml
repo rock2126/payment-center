@@ -98,9 +98,9 @@ LB_LD_TRON_ADDRESS = "TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj"
 # direct  : Solana USDC 直接到账 → MUSD 发放
 # swap    : Solana 非 USDC → Jupiter Swap → USDC → MUSD
 # debridge: EVM/TRON 跨链 → DeBridge → Solana USDC → MUSD
-DEPOSIT_DIRECT_ENABLED = "true"
+DEPOSIT_DIRECT_ENABLED = "true"   # MUSD 铸造总闸：Solana USDC 到账（含跨链终点）→ 发 MUSD，必须开
 DEPOSIT_SWAP_ENABLED = "true"
-DEPOSIT_DEBRIDGE_ENABLED = "false"
+DEPOSIT_DEBRIDGE_ENABLED = "true"  # true=EVM/TRON 走真·DeBridge 跨链；false=温钱包直接发币捷径(已禁用)
 
 # TRON Transaction Sponsorship Configuration
 # Secrets configured via: wrangler secret put TRON_SPONSOR_PRIVATE_KEY
