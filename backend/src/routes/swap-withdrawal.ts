@@ -1199,6 +1199,14 @@ async function confirmSwapDeposit(params: {
 }): Promise<void> {
   const { orderId, userId, txHash, fromToken, fromAmount, expectedOutputAmount, depositId, db, env } = params;
 
+  // 🛡️ 防双发：swap 把 USDC 换回用户同一钱包（toAddress=fromAddress），下一轮 deposit-monitor
+  // 会把这笔 USDC 当作新入金再发一次 MUSD。本流程已会发币（issueMusdToUser），故在 USDC 到账前
+  // 就按 swap txHash 写入 deposit-monitor 的去重键（getSolanaDepositTransaction 返回的正是该 swap
+  // 签名），无竞态、且只匹配本笔 swap，不会误伤同钱包的其它真实 USDC 入金。仅当会发币（有 depositId）时写。
+  if (depositId && txHash) {
+    try { await env.KV?.put(`musd:mint:dedup:${txHash}`, '1', { expirationTtl: 86400 * 7 }); } catch { /* KV 不可用不阻断 */ }
+  }
+
   try {
     const confirmed = await confirmSolanaTransaction(env, txHash, 40);
 
@@ -1762,6 +1770,12 @@ export async function processDepositAutoSwaps(
         });
         result.failed++;
         continue;
+      }
+
+      // 🛡️ 防双发：广播拿到 txHash 后立即写 deposit-monitor 去重键（此时 USDC 尚未上链，无竞态）。
+      // 本路径由 processSwapOrders 在后续 tick 才发币，与 deposit-monitor 扫描相隔数分钟，必须在广播这一刻写。
+      if (depositId && txHash) {
+        try { await env.KV?.put(`musd:mint:dedup:${txHash}`, '1', { expirationTtl: 86400 * 7 }); } catch { /* KV 不可用不阻断 */ }
       }
 
       // 4d. Mark submitted — processSwapOrders() will confirm on next tick(s)
