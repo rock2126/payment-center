@@ -123,7 +123,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
     nativeToken: 'ETH',
     minDeposit: '10',
     estimatedTime: '3-10 分钟',
-    requiresBridge: false,
+    requiresBridge: true,
     enabled: true,
     supportedTokens: [
       {
@@ -157,7 +157,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
     nativeToken: 'TRX',
     minDeposit: '20',
     estimatedTime: '3-5 分钟',
-    requiresBridge: false,
+    requiresBridge: true,
     enabled: true,
     supportedTokens: [
       {
@@ -265,10 +265,9 @@ async function ensurePrivyChainWallet(
   const address = (await env.KV?.get(`${kvPrefix}:wallet:address:${walletId}`)) ?? '';
 
   if (address) {
-    // Direct mode (DEPOSIT_DEBRIDGE_ENABLED !== 'true'): use 24h TTL so deposits
-    // made hours after viewing the address page are still detected by the cron.
-    // DeBridge mode keeps 1h since bridges complete quickly.
-    const hotTtl = env.DEPOSIT_DEBRIDGE_ENABLED !== 'true' ? 86400 : 3600;
+    // 统一 24h TTL：用户查看充值页后数小时才打款的入金，cron 仍会主动扫描到。
+    // （DeBridge 桥本身很快，但用户的打款窗口不一定，故不缩短为 1h，避免晚到入金落入零余额冷却而延迟检测）
+    const hotTtl = 86400;
     if (kvPrefix === 'evm') {
       await Promise.all([
         env.KV?.put(`deposit:hot:ethereum:${address}`, '1', { expirationTtl: hotTtl }),
