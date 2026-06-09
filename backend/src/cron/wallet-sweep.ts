@@ -80,23 +80,6 @@ async function getEvmGasPriceWei(rpcUrl: string): Promise<bigint> {
   return BigInt(hex);
 }
 
-async function getSolTokenBalance(rpcUrl: string, walletAddress: string, mintAddress: string): Promise<number> {
-  const resp = await fetch(rpcUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0', id: 1,
-      method: 'getTokenAccountsByOwner',
-      params: [walletAddress, { mint: mintAddress }, { encoding: 'jsonParsed' }],
-    }),
-  });
-  const data = await resp.json() as any;
-  const accounts = data?.result?.value ?? [];
-  if (!accounts.length) return 0;
-  const raw = parseInt(accounts[0]?.account?.data?.parsed?.info?.tokenAmount?.amount ?? '0');
-  return raw / 1_000_000;
-}
-
 async function getTrxBalanceSun(ankrKey: string, address: string): Promise<number> {
   const resp = await fetch(`https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/getaccount`, {
     method: 'POST',
@@ -219,6 +202,10 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
   const db = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
+  // 全量高效扫描：每轮扫「所有」活跃 SOL 地址，一轮内完成全部归集。
+  // 关键提效——不再每地址单独发 2 次 RPC，而是本地推导各 (地址×USDC/USDT) 的 ATA，
+  // 再用 getMultipleAccounts 一次查 100 个账户余额：余额查询从 2N 次降到 ⌈2N/100⌉ 次。
+  // 随后只对「有余额」的地址并行归集（绝大多数空地址零归集开销）。
   const wallets = await db.select({
     walletId: userDepositAddresses.walletId,
     address:  userDepositAddresses.address,
@@ -227,35 +214,77 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
       eq(userDepositAddresses.chainId, 'SOL'),
       eq(userDepositAddresses.status, 'active'),
     ))
-    .limit(SWEEP_BATCH);
+    .limit(10000); // 安全上限
 
+  const destAddress = lbAddress; // 已确认非空
   const SOL_TOKENS = [
     { mint: SOL_USDC_MINT, symbol: 'USDC' },
     { mint: SOL_USDT_MINT, symbol: 'USDT' },
   ];
+  if (!wallets.length) return { swept: 0, skipped: 0, failed: 0 };
 
-  let swept = 0, skipped = 0, failed = 0;
+  const { PublicKey } = await import('@solana/web3.js');
+  const { getAssociatedTokenAddressSync } = await import('@solana/spl-token');
 
+  // 1) 本地推导所有 (钱包 × 代币) 的 ATA（纯计算，零 RPC）
+  type SweepEntry = { walletId: string; address: string; symbol: string; mint: string; ata: string };
+  const entries: SweepEntry[] = [];
   for (const w of wallets) {
-    if (w.address === lbAddress) { skipped++; continue; }
-
+    if (w.address === destAddress) continue;
     for (const token of SOL_TOKENS) {
-      const balance = await getSolTokenBalance(rpcUrl, w.address, token.mint).catch(() => 0);
-      if (balance < MIN_SOL_TOKEN) { skipped++; continue; }
-
       try {
-        const amountMicro = BigInt(Math.floor(balance * 1_000_000));
-        const txHash = await sendSolanaTokenTransfer(env, w.walletId, w.address, amountMicro, lbAddress, rpcUrl, token.mint);
-
-        console.log(`[WalletSweep:SOL] ✅ ${w.address.slice(0,12)}… ${balance} ${token.symbol} → LB tx=${txHash}`);
-        swept++;
-      } catch (e: any) {
-        console.error(`[WalletSweep:SOL] ❌ ${w.address.slice(0,12)}… ${token.symbol} error=${e.message}`);
-        failed++;
-      }
-      await new Promise(r => setTimeout(r, 800));
+        const ata = getAssociatedTokenAddressSync(new PublicKey(token.mint), new PublicKey(w.address));
+        entries.push({ walletId: w.walletId, address: w.address, symbol: token.symbol, mint: token.mint, ata: ata.toBase58() });
+      } catch { /* 非法/off-curve 地址跳过 */ }
     }
   }
+
+  // 2) getMultipleAccounts 批量查余额（每次最多 100 个账户）
+  const balanceByAta = new Map<string, number>();
+  for (let i = 0; i < entries.length; i += 100) {
+    const chunk = entries.slice(i, i + 100);
+    try {
+      const resp = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 1, method: 'getMultipleAccounts',
+          params: [chunk.map(e => e.ata), { encoding: 'jsonParsed' }],
+        }),
+      });
+      const data = await resp.json() as any;
+      const vals = data?.result?.value ?? [];
+      chunk.forEach((e, idx) => {
+        const amt = vals[idx]?.data?.parsed?.info?.tokenAmount?.amount;
+        if (amt) balanceByAta.set(e.ata, parseInt(amt) / 1_000_000);
+      });
+    } catch (e: any) {
+      console.error(`[WalletSweep:SOL] getMultipleAccounts chunk@${i} error=${e.message}`);
+    }
+  }
+
+  // 3) 只对有余额（≥阈值）的并行归集
+  const funded = entries.filter(e => (balanceByAta.get(e.ata) ?? 0) >= MIN_SOL_TOKEN);
+  let swept = 0, failed = 0;
+  const skipped = entries.length - funded.length;
+
+  const CONCURRENCY = 10;
+  for (let i = 0; i < funded.length; i += CONCURRENCY) {
+    await Promise.all(funded.slice(i, i + CONCURRENCY).map(async (e) => {
+      const balance = balanceByAta.get(e.ata)!;
+      try {
+        const amountMicro = BigInt(Math.floor(balance * 1_000_000));
+        const txHash = await sendSolanaTokenTransfer(env, e.walletId, e.address, amountMicro, destAddress, rpcUrl, e.mint);
+        console.log(`[WalletSweep:SOL] ✅ ${e.address.slice(0,12)}… ${balance} ${e.symbol} → tx=${txHash}`);
+        swept++;
+      } catch (err: any) {
+        console.error(`[WalletSweep:SOL] ❌ ${e.address.slice(0,12)}… ${e.symbol} error=${err.message}`);
+        failed++;
+      }
+    }));
+  }
+
+  console.log(`[WalletSweep:SOL] scan-all done: wallets=${wallets.length} accounts=${entries.length} funded=${funded.length} swept=${swept} skipped=${skipped} failed=${failed}`);
 
   return { swept, skipped, failed };
 }

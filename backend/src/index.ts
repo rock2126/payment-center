@@ -561,7 +561,7 @@ export default {
 				}
 				break;
 
-			case "*/15 * * * *": // Every 15 minutes - Wallet consolidation sweep
+			case "*/5 * * * *": // Every 5 minutes - Wallet consolidation sweep (全量并行扫描)
 				console.log("🏦 Running wallet sweep to LB/LD address...");
 				try {
 					await runWalletSweep(env, ctx);

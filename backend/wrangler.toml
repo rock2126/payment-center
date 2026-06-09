@@ -35,7 +35,7 @@ crons = [
   "*/1 * * * *",    # Every 1 minute - Deposit scan, auto-bridge, swap orders, task retries (§5.2)
   "*/10 * * * *",   # Every 10 minutes - Faucet wallet balance monitoring + Lark alerts
   "0 2 * * 7",      # Every Sunday at 2 AM - Weekly cleanup (0 = Sunday)
-  "*/15 * * * *",   # Every 15 minutes - Wallet consolidation sweep to cold wallet
+  "*/5 * * * *",    # Every 5 minutes - Wallet consolidation sweep to cold wallet (全量并行扫描)
   "*/30 * * * *",   # Every 30 minutes - Three-way reconciliation (§7.6)
   "0 3 * * *"       # Daily 03:00 - Full-day reconciliation safety net (§7.6)
 ]
