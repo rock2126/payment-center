@@ -37,7 +37,6 @@ import {
   reportChannelException,
   getAvailableBalance,
 } from '../services/ledger';
-import { issueMusdToUser } from '../services/deposit-issuance';
 import {
   checkAndIncrementSwapLimit,
   checkAndIncrementWithdrawLimit,
@@ -809,6 +808,16 @@ app.post('/deposit', async (c) => {
       .set({ status: 'submitted', txHash, updatedAt: new Date() })
       .where(eq(schema.swapOrders.orderId, orderId));
 
+    // 🔑 记录原始入金额，供 deposit-monitor 在「换出的 USDC 到账」时按原始额铸造 MUSD（补偿 Swap 滑点）。
+    // 在 USDC 到账前写入，无竞态；复用 bridge:origin:sol 键（deposit-monitor Path A/B 读取后删除）。
+    try {
+      await c.env.KV?.put(
+        `bridge:origin:sol:${walletAddress}`,
+        JSON.stringify({ amount: fromAmount, chain: 'SOL', token: fromToken.toUpperCase() }),
+        { expirationTtl: 7200 },
+      );
+    } catch { /* KV 不可用不阻断 */ }
+
     // 异步确认（不阻断返回）
     c.executionCtx?.waitUntil?.(
       confirmSwapDeposit({ orderId, userId, walletId, walletAddress, txHash, fromToken: fromToken.toUpperCase(), fromAmount, expectedOutputAmount: quote.outAmount, depositId, db, env: c.env })
@@ -1232,58 +1241,10 @@ async function confirmSwapDeposit(params: {
     const walletAddress = params.walletAddress;
     await updatePendingSwapSummary({ userId, walletAddress, token: fromToken, amount: fromAmount, delta: -1, db: dbInstance });
 
-    // 若关联了入金单，触发入金完成
-    if (depositId) {
-      const { completeDeposit } = await import('../services/ledger');
-      await completeDeposit({
-        userId,
-        depositId,
-        tokenId: 'SOL_USDC',
-        chainId: 'SOL',
-        amount: actualAmount,
-        txHash,
-        swapOrderId: orderId,
-        db: dbInstance,
-      });
-      // 从温钱包转入 MUSD：按初始入金 fromAmount（Solana USDT/TOKEN，6 dec = MUSD 6 dec），补贴 Swap 滑点
-      const mintAmountSwap      = BigInt(fromAmount);
-      const actualAmountSwapBn  = BigInt(actualAmount);
-      const compensationSwap    = mintAmountSwap > actualAmountSwapBn ? mintAmountSwap - actualAmountSwapBn : 0n;
-      issueMusdToUser(env, mintAmountSwap, userId).then(async ({ txHash: sig, signer }) => {
-        console.log(
-          `[MUSD Issuance] (${signer}) SwapDeposit orderId=${orderId} userId=${userId}`,
-          `original=${mintAmountSwap} actual=${actualAmount} compensation=${compensationSwap} sig=${sig}`,
-        );
-        if (compensationSwap > 0n) {
-          try {
-            const compDb = drizzle(env.D1_SAFEHERON_DATABASE!, { schema });
-            await compDb.insert(schema.depositCompensations).values({
-              compensationId:       `dc_swap_${orderId}_${Date.now()}`,
-              userId,
-              depositId:            depositId ?? null,
-              bridgeOrderId:        null,
-              swapOrderId:          orderId,
-              sourceChain:          'SOL',
-              sourceToken:          fromToken,
-              originalTxHash:       txHash ?? null,
-              originalAmount:       mintAmountSwap.toString(),
-              actualReceivedAmount: actualAmount,
-              compensationAmount:   compensationSwap.toString(),
-              mintTxSignature:      sig,
-              status:               'completed',
-              createdAt:            new Date(),
-              updatedAt:            new Date(),
-            }).onConflictDoNothing();
-          } catch (compErr: any) {
-            console.error(`[Compensation] Failed to record swap compensation orderId=${orderId}:`, compErr.message);
-          }
-        }
-      }).catch((err: any) => {
-        console.error(`[MUSD Mint] FAILED SwapDeposit orderId=${orderId}:`, err.message);
-      });
-    }
-
-    console.log(`[SwapDeposit] ✅ Confirmed: orderId=${orderId} txHash=${txHash.slice(0, 16)}...`);
+    // 入金发币 + completeDeposit 改由 deposit-monitor 在「换出的 USDC 到账」时单点处理，
+    // swap 流程只负责换币，不再发 MUSD（避免与 deposit-monitor 双发）。
+    // 原始入金额已在广播时写入 bridge:origin:sol:<wallet>，deposit-monitor 据此按原始额铸造并补偿滑点。
+    console.log(`[SwapDeposit] ✅ Confirmed (swap only, MUSD issued by deposit-monitor on USDC arrival): orderId=${orderId} txHash=${txHash.slice(0, 16)}...`);
   } catch (err: any) {
     console.error(`[SwapDeposit] ❌ Confirm failed: orderId=${orderId}`, err.message);
   }
@@ -1418,55 +1379,11 @@ export async function processSwapOrders(
         }
 
         // 入金：完成入金
+        // 入金发币 + completeDeposit 改由 deposit-monitor 在「换出的 USDC 到账」时单点处理。
+        // swap 流程只负责换币；原始入金额已在广播时写入 bridge:origin:sol:<wallet>，
+        // deposit-monitor 据此按原始额铸造 MUSD 并补偿滑点。此处不再发币，避免双发。
         if (order.type === 'deposit' && order.depositId) {
-          const { completeDeposit } = await import('../services/ledger');
-          const depositAmount = order.expectedAmount ?? order.sourceAmount;
-          await completeDeposit({
-            userId: order.userId,
-            depositId: order.depositId,
-            tokenId: 'SOL_USDC',
-            chainId: 'SOL',
-            amount: depositAmount,
-            txHash: order.txHash,
-            swapOrderId: order.orderId,
-            db,
-          });
-          // 从温钱包转入 MUSD：按初始入金 sourceAmount（Solana TOKEN，6 dec），补贴 Swap 滑点
-          const mintAmountSync      = BigInt(order.sourceAmount);
-          const depositAmountBn     = BigInt(depositAmount);
-          const compensationSync    = mintAmountSync > depositAmountBn ? mintAmountSync - depositAmountBn : 0n;
-          issueMusdToUser(env, mintAmountSync, order.userId).then(async ({ txHash: sig, signer }) => {
-            console.log(
-              `[MUSD Issuance] (${signer}) SyncSwapDeposit orderId=${order.orderId} userId=${order.userId}`,
-              `original=${mintAmountSync} actual=${depositAmount} compensation=${compensationSync} sig=${sig}`,
-            );
-            if (compensationSync > 0n) {
-              try {
-                const compDb = drizzle(env.D1_SAFEHERON_DATABASE!, { schema });
-                await compDb.insert(schema.depositCompensations).values({
-                  compensationId:       `dc_swapsync_${order.orderId}_${Date.now()}`,
-                  userId:               order.userId,
-                  depositId:            order.depositId ?? null,
-                  bridgeOrderId:        null,
-                  swapOrderId:          order.orderId,
-                  sourceChain:          'SOL',
-                  sourceToken:          order.sourceToken,
-                  originalTxHash:       order.txHash ?? null,
-                  originalAmount:       mintAmountSync.toString(),
-                  actualReceivedAmount: depositAmount,
-                  compensationAmount:   compensationSync.toString(),
-                  mintTxSignature:      sig,
-                  status:               'completed',
-                  createdAt:            new Date(),
-                  updatedAt:            new Date(),
-                }).onConflictDoNothing();
-              } catch (compErr: any) {
-                console.error(`[Compensation] Failed to record swapsync compensation orderId=${order.orderId}:`, compErr.message);
-              }
-            }
-          }).catch((err: any) => {
-            console.error(`[MUSD Mint] FAILED SyncSwapDeposit orderId=${order.orderId}:`, err.message);
-          });
+          console.log(`[SyncSwapDeposit] ✅ Swap completed (MUSD issued by deposit-monitor on USDC arrival): orderId=${order.orderId}`);
         }
 
         result.completed++;
@@ -1768,6 +1685,15 @@ export async function processDepositAutoSwaps(
       await db.update(schema.swapOrders)
         .set({ status: 'submitted', txHash, updatedAt: new Date() })
         .where(eq(schema.swapOrders.orderId, orderId));
+
+      // 🔑 记录原始入金额，供 deposit-monitor 在「换出的 USDC 到账」时按原始额铸造 MUSD（补偿 Swap 滑点）。
+      try {
+        await env.KV?.put(
+          `bridge:origin:sol:${walletAddress}`,
+          JSON.stringify({ amount: fromAmount, chain: 'SOL', token: fromTokenSymbol }),
+          { expirationTtl: 7200 },
+        );
+      } catch { /* KV 不可用不阻断 */ }
 
       console.log(`[DepositAutoSwap] ✅ Submitted orderId=${orderId} txHash=${txHash.slice(0, 16)}...`);
       result.submitted++;

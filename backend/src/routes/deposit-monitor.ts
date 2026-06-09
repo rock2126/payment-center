@@ -1013,7 +1013,13 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       }
     }
 
+    // 🔥 Solana 非 USDC（USDT/SOL 等）是 swap 中间态：换成 USDC 后由 deposit-monitor 在「USDC 到账」时
+    // 统一写入 deposits 表并发币+通知。此处不写入，避免「USDT 入金」与「USDC 到账」两次通知
+    // （通知由 Java 后端轮询 deposits 表触发）。审计仍记 Ledger 事件。
+    const isSolanaSwapIntermediate = chainId === 'SOL' && deposit.token !== 'USDC';
+
     // 🔥 用 onConflictDoUpdate 防止 transactionId UNIQUE 冲突（同一笔 txHash 重复检测时更新 userId）
+    if (!isSolanaSwapIntermediate) {
     await db.insert(coboSchema.deposits).values({
       depositId,
       transactionId: deposit.txHash || null,
@@ -1056,6 +1062,9 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
         console.log(`[DepositMonitor] depositId corrected: ${depositId} → ${actualDeposit[0].depositId}`);
         depositId = actualDeposit[0].depositId;
       }
+    }
+    } else {
+      console.log(`[DepositMonitor] ⏭️ Solana 非USDC(${deposit.token}) 为 swap 中间态，跳过写入 deposits 表（换成 USDC 后再统一记账+通知）`);
     }
 
     // ==================== Ledger 集成 ====================
