@@ -536,12 +536,8 @@ async function checkWalletDeposits(
             const dedupKey = depositRecord.txHash
               ? `musd:mint:dedup:${depositRecord.txHash}`
               : `musd:mint:dedup:${walletAddress}:${diff.toString()}`;
-            const mintRecentKey = `musd:mint:recent:${walletAddress}`;
-            const [alreadyMinted, recentlyMintedByBridge] = await Promise.all([
-              env.KV?.get(dedupKey),
-              env.KV?.get(mintRecentKey),
-            ]);
-            if (alreadyMinted || recentlyMintedByBridge) {
+            const alreadyMinted = await env.KV?.get(dedupKey);
+            if (alreadyMinted) {
               console.log(`[DepositMonitor] ⏭️ MUSD already transferred for direct deposit, skipping: ${dedupKey}`);
             } else if (privyUserId && privyUserId !== 'unknown') {
               await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
@@ -599,14 +595,10 @@ async function checkWalletDeposits(
             const dedupKey = depositRecord.txHash
               ? `musd:mint:dedup:${depositRecord.txHash}`
               : `musd:mint:dedup:${walletAddress}:${diff.toString()}`;
-            // 同时检查 auto-bridge cron 是否在 5 分钟内已经铸造过（防止双重铸造）
-            const mintRecentKey = `musd:mint:recent:${walletAddress}`;
-            const [alreadyMinted, recentlyMintedByBridge] = await Promise.all([
-              env.KV?.get(dedupKey),
-              env.KV?.get(mintRecentKey),
-            ]);
-            if (alreadyMinted || recentlyMintedByBridge) {
-              console.log(`[DepositMonitor] ⏭️ MUSD already minted for this deposit, skipping: ${recentlyMintedByBridge ? 'auto-bridge earlier' : dedupKey}`);
+            // 防重命中：swap 流程在广播时已写入 musd:mint:dedup:<txHash>，拦截 swap 产出 USDC 的重复铸造
+            const alreadyMinted = await env.KV?.get(dedupKey);
+            if (alreadyMinted) {
+              console.log(`[DepositMonitor] ⏭️ MUSD already minted for this deposit, skipping: ${dedupKey}`);
             } else if (privyUserId && privyUserId !== 'unknown') {
               // 写防重 key（先写防重，再铸造，避免 Worker 超时导致重复入队）
               await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
