@@ -29,9 +29,13 @@ public class TradeSolanaSyncServiceImpl extends ServiceImpl<TradeSolanaSyncMappe
 
     @Override
     public List<TradeSolanaSyncEntity> getPendingRecords(int limit) {
+        // 每个 tradeAccountId 只取 ID 最小的一条（账号内串行 + 账号间并行）
+        // 避免少数账号积压大量记录把 limit 配额占满、导致其他账号（含出金）永远排不上
         QueryWrapper<TradeSolanaSyncEntity> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq("status", TradeSyncStatus.INIT_CREATE.getCode());
-        queryWrapper.orderByAsc("id");  // 按ID升序，确保顺序处理
+        queryWrapper.inSql("id",
+            "SELECT MIN(id) FROM trade_solana_sync WHERE status = '" + TradeSyncStatus.INIT_CREATE.getCode() + "' GROUP BY trade_account_id");
+        queryWrapper.orderByAsc("id");
         queryWrapper.last("LIMIT " + limit);
         return list(queryWrapper);
     }

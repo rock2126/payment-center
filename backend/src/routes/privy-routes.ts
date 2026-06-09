@@ -264,6 +264,42 @@ export function createCoboRoutes() {
 
       if (isLbLdWallet) {
         console.log('[Withdraw] Using LB/LD Privy wallet');
+
+        // Step 1: 回收用户 MUSD（用户 Privy 钱包 → MUSD 管理钱包）
+        // tradeAccountId 对应的用户 Privy 钱包里持有 MUSD，需先回收再出 USDC
+        // 不做 burn，而是 transfer 回平台，保留 MUSD 供后续复用
+        if (tradeAccountId) {
+          const userWalletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+          const userWalletAddress = userWalletId ? await c.env.KV?.get(`solana:wallet:address:${userWalletId}`) : null;
+          if (userWalletId && userWalletAddress) {
+            try {
+              const amountMicroStr = String(Math.round(parseFloat(amount!) * 1_000_000));
+              // MUSD 管理钱包：优先 musd_manager，回落 LB/LD 金库自身
+              const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
+              const manager = await getPlatformWallet(c.env, PlatformWalletType.MUSD_MANAGER);
+              const musdDest = manager?.address ?? (c.env as any).LB_LD_WALLET_ADDRESS;
+              if (musdDest) {
+                // 用 SESSION_SIGNER 授权，从用户钱包把 MUSD 转回平台（回收，非 burn）
+                await handleUserPrivyTransfer(c.env, userWalletId, {
+                  fromAddress: userWalletAddress,
+                  toAddress: musdDest,
+                  amount,
+                  token: 'MUSD',
+                  requestId: `${requestId}-musd-reclaim`,
+                  memo: `musd_reclaim:withdraw:${requestId}`,
+                  musdTransferAmountMicro: undefined,
+                });
+                console.log('[Withdraw:LbLd] MUSD reclaimed from user wallet:', { userWalletAddress, amount, musdDest });
+              }
+            } catch (reclaimErr: any) {
+              // 回收失败：阻止出金，防止 MUSD 和 USDC 双花
+              console.error('[Withdraw:LbLd] MUSD reclaim failed, blocking withdrawal:', reclaimErr.message);
+              return c.json({ success: false, error: `MUSD reclaim failed, withdrawal blocked: ${reclaimErr.message}` }, 500);
+            }
+          }
+        }
+
+        // Step 2: 从 LB/LD 金库转 USDC 到用户外部地址
         const result = await handlePrivyTransfer(c.env, {
           fromAddress,
           toAddress,
