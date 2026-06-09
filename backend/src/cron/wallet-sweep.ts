@@ -137,51 +137,62 @@ async function sendSolanaTokenTransfer(
   });
   const destAtaData = await destAtaResp.json() as any;
 
-  const tx = new Transaction();
-  tx.feePayer = faucet.publicKey;
+  const needCreateAta = destAtaData?.result?.value === null;
 
-  if (destAtaData?.result?.value === null) {
-    tx.add(createAssociatedTokenAccountInstruction(
-      faucet.publicKey, destATA, toPk, mintPk,
-      TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID,
-    ));
+  const privy = getPrivyClient(env);
+  const auth  = getAuthContext(env);
+
+  // 重试 3 次：每次取新的 finalized blockhash（各节点均已知，规避 preflight 节点滞后导致的 BlockhashNotFound）
+  // → 重新构建+签名 → skipPreflight 广播（跳过会因节点滞后误报 BlockhashNotFound 的 preflight 模拟）。
+  // 归集幂等：若某笔实际未落账，余额仍在，下一轮 */5 会重新扫到并再次归集，故 skipPreflight 安全。
+  let lastErr = '';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const bhResp = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'getLatestBlockhash', params: [{ commitment: 'finalized' }] }),
+    });
+    const bhData = await bhResp.json() as any;
+    const recentBlockhash = bhData?.result?.value?.blockhash;
+    if (!recentBlockhash) {
+      lastErr = `blockhash fetch failed: ${JSON.stringify(bhData)}`;
+      await new Promise(r => setTimeout(r, 400));
+      continue;
+    }
+
+    const tx = new Transaction();
+    tx.feePayer = faucet.publicKey;
+    tx.recentBlockhash = recentBlockhash;
+    if (needCreateAta) {
+      tx.add(createAssociatedTokenAccountInstruction(
+        faucet.publicKey, destATA, toPk, mintPk,
+        TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID,
+      ));
+    }
+    tx.add(createTransferInstruction(sourceATA, destATA, walletPk, amountMicro));
+
+    // Privy 签名（用户子地址）+ faucet 付费签名
+    const signResult = await privy.wallets().solana().signTransaction(walletId, {
+      transaction: tx.serialize({ requireAllSignatures: false }).toString('base64'),
+      authorization_context: auth,
+    });
+    const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
+    signedTx.partialSign(faucet);
+
+    const bcastResp = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 3, method: 'sendTransaction',
+        params: [signedTx.serialize().toString('base64'), { encoding: 'base64', skipPreflight: true, maxRetries: 3 }],
+      }),
+    });
+    const bcastData = await bcastResp.json() as any;
+    if (!bcastData.error) return bcastData.result as string;
+    lastErr = JSON.stringify(bcastData.error);
+    await new Promise(r => setTimeout(r, 400));
   }
-  tx.add(createTransferInstruction(sourceATA, destATA, walletPk, amountMicro));
-
-  // blockhash
-  const bhResp = await fetch(rpcUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'getLatestBlockhash', params: [{ commitment: 'confirmed' }] }),
-  });
-  const bhData = await bhResp.json() as any;
-  const recentBlockhash = bhData?.result?.value?.blockhash;
-  if (!recentBlockhash) throw new Error(`Failed to fetch Solana blockhash: ${JSON.stringify(bhData)}`);
-  tx.recentBlockhash = recentBlockhash;
-
-  // Privy 签名（walletId 直接来自 D1，无需 KV 查找；两个授权密钥均传入）
-  const privy  = getPrivyClient(env);
-  const auth   = getAuthContext(env);
-  const signResult = await privy.wallets().solana().signTransaction(walletId, {
-    transaction: tx.serialize({ requireAllSignatures: false }).toString('base64'),
-    authorization_context: auth,
-  });
-
-  const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
-  signedTx.partialSign(faucet);
-
-  // 广播
-  const bcastResp = await fetch(rpcUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0', id: 3, method: 'sendTransaction',
-      params: [signedTx.serialize().toString('base64'), { encoding: 'base64', skipPreflight: false }],
-    }),
-  });
-  const bcastData = await bcastResp.json() as any;
-  if (bcastData.error) throw new Error(`Solana broadcast failed: ${JSON.stringify(bcastData.error)}`);
-  return bcastData.result as string;
+  throw new Error(`Solana broadcast failed after 3 attempts: ${lastErr}`);
 }
 
 export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
@@ -268,7 +279,7 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
   let swept = 0, failed = 0;
   const skipped = entries.length - funded.length;
 
-  const CONCURRENCY = 10;
+  const CONCURRENCY = 5;
   for (let i = 0; i < funded.length; i += CONCURRENCY) {
     await Promise.all(funded.slice(i, i + CONCURRENCY).map(async (e) => {
       const balance = balanceByAta.get(e.ata)!;
