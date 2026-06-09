@@ -1013,13 +1013,17 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       }
     }
 
-    // 🔥 Solana 非 USDC（USDT/SOL 等）是 swap 中间态：换成 USDC 后由 deposit-monitor 在「USDC 到账」时
-    // 统一写入 deposits 表并发币+通知。此处不写入，避免「USDT 入金」与「USDC 到账」两次通知
-    // （通知由 Java 后端轮询 deposits 表触发）。审计仍记 Ledger 事件。
-    const isSolanaSwapIntermediate = chainId === 'SOL' && deposit.token !== 'USDC';
+    // 🔥 中间态入金不写 deposits 表，避免「源链入金」与「USDC 到账」两次通知
+    // （通知由 Java 后端轮询 deposits 表触发）。两类中间态最终都以 SOL_USDC 到账时统一写表+发币+通知：
+    //   1) Solana 非 USDC（USDT/SOL 等）→ swap 换成 USDC
+    //   2) 非 Solana 链（ETH/TRON 等）且 DeBridge 开启 → 跨链桥到 Solana USDC
+    // 审计仍记 Ledger 事件。注：DeBridge 关闭时(direct 模式)ETH/TRON 为最终入账，仍需写表。
+    const isConversionIntermediate =
+      (chainId === 'SOL' && deposit.token !== 'USDC') ||
+      (chainId !== 'SOL' && env.DEPOSIT_DEBRIDGE_ENABLED === 'true');
 
     // 🔥 用 onConflictDoUpdate 防止 transactionId UNIQUE 冲突（同一笔 txHash 重复检测时更新 userId）
-    if (!isSolanaSwapIntermediate) {
+    if (!isConversionIntermediate) {
     await db.insert(coboSchema.deposits).values({
       depositId,
       transactionId: deposit.txHash || null,
@@ -1064,7 +1068,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       }
     }
     } else {
-      console.log(`[DepositMonitor] ⏭️ Solana 非USDC(${deposit.token}) 为 swap 中间态，跳过写入 deposits 表（换成 USDC 后再统一记账+通知）`);
+      console.log(`[DepositMonitor] ⏭️ ${chainId} ${deposit.token} 为转换中间态(swap/bridge)，跳过写入 deposits 表（最终以 SOL_USDC 到账时统一记账+通知+发币）`);
     }
 
     // ==================== Ledger 集成 ====================

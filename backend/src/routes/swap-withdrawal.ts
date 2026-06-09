@@ -25,7 +25,7 @@ import { Hono } from 'hono';
 import { PublicKey } from '@solana/web3.js';
 import { getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and, desc, sql, not, inArray } from 'drizzle-orm';
+import { eq, and, desc, sql, inArray } from 'drizzle-orm';
 import { PrivyClient } from '@privy-io/node';
 import type { AuthorizationContext } from '@privy-io/node';
 import * as schema from '../database/privy-schema';
@@ -1530,98 +1530,81 @@ export async function processDepositAutoSwaps(
   const result = { scanned: 0, submitted: 0, skipped: 0, failed: 0 };
 
   try {
-    // 1. Find completed Solana non-USDC deposits (limit 20 per tick)
-    const candidates = await db
+    // 1. 兜底重试：deposit-monitor 的 inline swap 触发若失败，swapOrder 会卡在 pending_signature/signed
+    //    或被标 failed。swapOrder 才是「需要 swap」的持久真相（Solana 非USDC 中间态不再写 deposits 表，
+    //    故不能再扫 deposits）。这里把卡住/失败的订单重新驱动一次（重新报价 + 广播）。
+    //    仅重试：type=deposit、状态∈{pending_signature,signed,failed}、retryCount<3、创建于 3 分钟前~24h 内
+    //    （3 分钟下限避开正在处理中的 inline swap，防止重复广播）。
+    const stuckOrders = await db
       .select()
-      .from(schema.deposits)
+      .from(schema.swapOrders)
       .where(
         and(
-          eq(schema.deposits.chainId, 'SOL'),
-          eq(schema.deposits.status, 'completed'),
-          // Exclude USDC — token_id format: 'SOL_USDC'
-          not(eq(schema.deposits.tokenId, 'SOL_USDC')),
+          eq(schema.swapOrders.type, 'deposit'),
+          inArray(schema.swapOrders.status, ['pending_signature', 'signed', 'failed']),
         ),
       )
-      .orderBy(schema.deposits.createdAt)
-      .limit(20);
+      .orderBy(schema.swapOrders.createdAt)
+      .limit(50);
+
+    const nowTs = Date.now();
+    const candidates = stuckOrders.filter((o) => {
+      const age = o.createdAt ? nowTs - new Date(o.createdAt).getTime() : 0;
+      return (o.retryCount ?? 0) < 3 && age > 3 * 60_000 && age < 24 * 60 * 60_000;
+    });
 
     if (!candidates.length) return result;
     result.scanned = candidates.length;
 
-    // 2. Filter out deposits that already have a live swap order
-    const depositIds = candidates.map(d => d.depositId);
-    const existingSwaps = await db
-      .select({ depositId: schema.swapOrders.depositId })
+    // 2. 排除同钱包+同币已有「在途/已完成」订单的（已有一次成功尝试，勿重复触发）
+    const liveSiblings = await db
+      .select({ sourceAddress: schema.swapOrders.sourceAddress, sourceToken: schema.swapOrders.sourceToken })
       .from(schema.swapOrders)
-      .where(
-        and(
-          inArray(schema.swapOrders.depositId, depositIds),
-          not(eq(schema.swapOrders.status, 'failed')),
-        ),
-      );
-    const swappedIds = new Set(existingSwaps.map(r => r.depositId).filter(Boolean));
+      .where(and(
+        eq(schema.swapOrders.type, 'deposit'),
+        inArray(schema.swapOrders.status, ['submitted', 'completed']),
+      ));
+    const liveSet = new Set(liveSiblings.map((s) => `${s.sourceAddress}|${s.sourceToken}`));
 
-    // 3. Process each eligible deposit
-    for (const deposit of candidates) {
-      if (swappedIds.has(deposit.depositId)) {
-        result.skipped++;
-        continue;
-      }
+    // 3. 逐单重试（复用现有 swapOrder，不新建）
+    for (const order of candidates) {
+      const fromTokenSymbol = order.sourceToken;
+      const walletAddress = order.sourceAddress;
+      if (!walletAddress) { result.skipped++; continue; }
+      if (liveSet.has(`${walletAddress}|${fromTokenSymbol}`)) { result.skipped++; continue; }
 
-      // tokenId format: 'SOL_USDT' → fromToken = 'USDT'
-      const fromTokenSymbol = deposit.tokenId.split('_').slice(1).join('_');
       const fromTokenInfo = getTokenInfo(fromTokenSymbol);
-      if (!fromTokenInfo) {
-        console.warn(`[DepositAutoSwap] Unknown token ${deposit.tokenId} for deposit ${deposit.depositId}, skipping`);
-        result.skipped++;
-        continue;
-      }
-      if (fromTokenSymbol === 'USDC') {
+      if (!fromTokenInfo || fromTokenSymbol === 'USDC') { result.skipped++; continue; }
+
+      // walletId 不在 swapOrders 中，从 userDepositAddresses 反查（SOL active 子地址）
+      const wrow = await db
+        .select({ walletId: schema.userDepositAddresses.walletId })
+        .from(schema.userDepositAddresses)
+        .where(and(
+          eq(schema.userDepositAddresses.address, walletAddress),
+          eq(schema.userDepositAddresses.chainId, 'SOL'),
+        ))
+        .limit(1);
+      const walletId = wrow[0]?.walletId;
+      if (!walletId) {
+        console.warn(`[DepositAutoSwap:retry] no walletId for ${walletAddress.slice(0, 8)}..., skip orderId=${order.orderId}`);
         result.skipped++;
         continue;
       }
 
-      const orderId = generateOrderId();
+      const orderId = order.orderId;
       const now = Date.now();
       const USDC = SOLANA_TOKENS['USDC']!;
-      const fromAmount = deposit.amount; // already in smallest unit from Cobo
-      const userId = deposit.userId;
-      const walletId = deposit.walletId;
-      const walletAddress = deposit.toAddress;
-      const depositId = deposit.depositId;
+      const fromAmount = order.sourceAmount;
+      const userId = order.userId;
+      const depositId = order.depositId ?? undefined;
 
-      console.log(`[DepositAutoSwap] Swapping deposit ${depositId}: ${fromAmount} ${fromTokenSymbol} → USDC wallet=${walletAddress.slice(0, 8)}...`);
+      // 增重试计数并回到 pending_signature（下方 4b/4c/4d 会推进状态）
+      await db.update(schema.swapOrders)
+        .set({ retryCount: (order.retryCount ?? 0) + 1, status: 'pending_signature', lastError: null, updatedAt: new Date() })
+        .where(eq(schema.swapOrders.orderId, orderId));
 
-      // 4a. Create swap order in pending_signature
-      await db.insert(schema.swapOrders).values({
-        orderId,
-        userId,
-        type: 'deposit',
-        sourceChain: 'SOL',
-        sourceToken: fromTokenSymbol,
-        sourceAmount: fromAmount,
-        sourceAddress: walletAddress,
-        destinationChain: 'SOL',
-        destinationToken: 'USDC',
-        destinationAddress: walletAddress,
-        slippage: '0.5',
-        swapTool: 'lifi',
-        status: 'pending_signature',
-        depositId,
-        createdAt: new Date(now),
-        updatedAt: new Date(now),
-      });
-
-      await recordLedgerEvent({
-        userId,
-        eventType: 'deposit_swap_started',
-        swapOrderId: orderId,
-        depositId,
-        chain: 'SOL',
-        token: fromTokenSymbol,
-        amount: fromAmount,
-        db,
-      });
+      console.log(`[DepositAutoSwap:retry] re-attempt orderId=${orderId} ${fromAmount} ${fromTokenSymbol} wallet=${walletAddress.slice(0, 8)}... retry=${(order.retryCount ?? 0) + 1}`);
 
       // 4b. LiFi quote (returns serialized tx in one call)
       let lifiResult: Awaited<ReturnType<typeof getLiFiDepositQuote>>;
