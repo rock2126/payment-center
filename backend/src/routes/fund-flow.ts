@@ -474,12 +474,13 @@ fundFlowRoutes.get('/withdraw-estimate', async (c) => {
   const fee = feeTable[chainId.toUpperCase()] ?? { networkFee: '0', feeToken: 'UNKNOWN', estimatedTime: 'unknown', networkFeeUsdc: '0' };
 
   const amountNum = parseFloat(amount);
-  const LARGE_WITHDRAWAL_THRESHOLD = 10000; // USDC
+  const { SERVICE_FEE_RATE_DISPLAY, calcServiceFee } = await import('../config/payment-limits');
+  const { resolveLargeThreshold } = await import('../services/withdrawalApproval');
+  const LARGE_WITHDRAWAL_THRESHOLD = resolveLargeThreshold(c.env as any); // USDC，env 可覆盖
 
-  // 平台服务费：0.01%，从出金 USDC 金额中扣除
-  const SERVICE_FEE_RATE = 0.0001;
-  const serviceFee = (amountNum * SERVICE_FEE_RATE).toFixed(6);
-  const serviceFeeRate = '0.01%';
+  // 平台服务费：0.01%，从出金 USDC 金额中扣除（与实际出金执行口径一致）
+  const serviceFee = calcServiceFee(amountNum).toFixed(6);
+  const serviceFeeRate = SERVICE_FEE_RATE_DISPLAY;
 
   // estimatedReceiveAmount: 扣除服务费后的到账金额（Gas 由原生代币支付，不从 USDC 中扣除）
   const estimatedReceiveAmount = (amountNum - parseFloat(serviceFee)).toFixed(2);

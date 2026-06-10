@@ -987,6 +987,19 @@ app.post('/withdraw', async (c) => {
       return c.json({ success: false, code: 400, msg: `可用余额不足: 可用 ${availableUsdc} USDC，需要 ${neededUsdc} USDC` }, 400);
     }
 
+    // 💵 出金最低额 + 服务费（与 /api/solana-wallet/transfer 口径一致；usdcAmount 为 6 位微单位）
+    const { getMinWithdrawUsd, SERVICE_FEE_RATE } = await import('../config/payment-limits');
+    const usdcMicro = BigInt(usdcAmount);
+    const minWithdrawMicro = BigInt(Math.round(getMinWithdrawUsd('SOL') * 1_000_000));
+    if (usdcMicro < minWithdrawMicro) {
+      return c.json({ success: false, code: 400, msg: `出金金额低于最低限额 ${getMinWithdrawUsd('SOL')} USDC` }, 400);
+    }
+    // 服务费 0.01% 从到账额扣除：账面冻结/扣全额，仅按净额 swap，fee（USDC）留在出金热钱包
+    const feeDivisor = BigInt(Math.round(1 / SERVICE_FEE_RATE)); // 0.0001 → 10000
+    const feeMicro = usdcMicro / feeDivisor;
+    const swapInputMicro = (usdcMicro - feeMicro).toString();
+    console.log('[SwapWithdraw] Service fee:', { usdcAmount, feeMicro: feeMicro.toString(), swapInputMicro });
+
     // 创建出金记录
     const withdrawId = `wd_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 8)}`;
     await db.insert(schema.withdrawals).values({
@@ -1058,7 +1071,7 @@ app.post('/withdraw', async (c) => {
     // asLegacyTransaction + maxAccounts：与下方 legacy 签名一致，避免 Privy preflight ALT 问题与超大交易。
     let quote: any;
     try {
-      quote = await getJupiterQuote({ inputMint: from.mint, outputMint: to.mint, amount: usdcAmount, slippageBps, asLegacyTransaction: true, maxAccounts: 20 });
+      quote = await getJupiterQuote({ inputMint: from.mint, outputMint: to.mint, amount: swapInputMicro, slippageBps, asLegacyTransaction: true, maxAccounts: 20 });
     } catch (qErr: any) {
       // 解冻余额
       await unfreezeBalance({ userId, tokenId: 'SOL_USDC', amount: usdcAmount, db });

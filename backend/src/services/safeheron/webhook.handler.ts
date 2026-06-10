@@ -188,6 +188,16 @@ app.post('/deposit', async (c) => {
     return c.json({ code: '200', message: 'SUCCESS' });
   }
 
+  // 入金最低额（按链）：低于阈值不上账、不归集（稳定币按 1:1 视作 USD）
+  // coinKey 格式：CHAIN_TOKEN（如 SOL_USDC / TRON_USDT）
+  const { getMinDepositUsd } = await import('../../config/payment-limits');
+  const depositChain = coinKey.split('_')[0] ?? '';
+  const minDepositUsd = getMinDepositUsd(depositChain);
+  if (parseFloat(txAmount) < minDepositUsd) {
+    console.info(`[Safeheron] Deposit below minimum, not credited: ${txAmount} ${coinKey} < ${minDepositUsd} USD txKey=${txKey}`);
+    return c.json({ code: '200', message: 'SUCCESS' });
+  }
+
   // 写入 D1（幂等：已存在则更新状态）
   if (env.D1_SAFEHERON_DATABASE) {
     const db = (await import('drizzle-orm/d1')).drizzle(env.D1_SAFEHERON_DATABASE, {

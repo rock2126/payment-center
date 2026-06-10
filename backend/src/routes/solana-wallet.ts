@@ -1020,6 +1020,17 @@ app.post('/transfer', async (c) => {
       return c.json({ error: 'Missing required fields: tradeAccountId, toAddress, token, amount' }, 400);
     }
 
+    // 💵 出金最低额校验（SOL 链，稳定币按 1:1 视作 USD）
+    const { getMinWithdrawUsd, calcServiceFee } = await import('../config/payment-limits');
+    const amountNum = parseFloat(amount);
+    if (!(amountNum > 0)) {
+      return c.json({ success: false, error: '出金金额无效' }, 400);
+    }
+    const minWithdrawUsd = getMinWithdrawUsd('SOL');
+    if (amountNum < minWithdrawUsd) {
+      return c.json({ success: false, error: `出金金额低于最低限额 ${minWithdrawUsd} ${token}` }, 400);
+    }
+
     // 🔒 出金安全验证：verifyCode（OTP令牌）和 walletSignature 必须提供其中之一
     if (!verifyCode && !walletSignature) {
       return c.json({ success: false, error: '出金需要安全验证：请提供 verifyCode（OTP令牌）或 walletSignature（钱包签名）' }, 401);
@@ -1145,15 +1156,23 @@ app.post('/transfer', async (c) => {
     // Add transfer instruction
     // amount is a human-readable decimal (e.g. "0.5"), must be converted to
     // the token's smallest unit before passing to createTransferInstruction.
+    //
+    // 💸 服务费 0.01%：从到账额扣除——链上转 (amount − fee) 给收款人，账面扣全额 amount，
+    //    差额（fee）留在出金热钱包（即源钱包）。
     const tokenDecimals = TOKEN_DECIMALS_MAP[token] ?? 6;
-    const amountInSmallestUnit = BigInt(Math.round(parseFloat(amount) * 10 ** tokenDecimals));
+    const serviceFee = calcServiceFee(amountNum);
+    const netAmount = amountNum - serviceFee;
+    const amountInSmallestUnit = BigInt(Math.round(amountNum * 10 ** tokenDecimals));      // 用户支出全额（账面）
+    const netAmountInSmallestUnit = BigInt(Math.round(netAmount * 10 ** tokenDecimals));   // 链上到账额（扣费后）
+
+    console.log('[Solana Transfer] Service fee:', { amount: amountNum, serviceFee, netAmount });
 
     instructions.push(
       createTransferInstruction(
-        sourceATA,       // source
-        destinationATA,  // destination
-        walletPubkey,    // owner
-        amountInSmallestUnit
+        sourceATA,                 // source
+        destinationATA,            // destination
+        walletPubkey,              // owner
+        netAmountInSmallestUnit    // 收款人到账额 = amount − serviceFee
       )
     );
 
