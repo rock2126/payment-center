@@ -143,13 +143,18 @@ export async function getJupiterQuote(params: {
 
 /**
  * 通过 Jupiter 获取 Swap 交易
+ *
+ * asLegacyTransaction: 强制使用 legacy 交易（不含 Address Lookup Tables）。
+ * Privy 的 preflight simulation 无法加载 ALT，versioned tx 会报 AccountNotFound。
+ * 对 Privy server-wallet 签名的场景必须传 true。
  */
 export async function getJupiterSwapTx(params: {
   quoteResponse: any;
   userPublicKey: string;
   destinationTokenAccount?: string;
+  asLegacyTransaction?: boolean;
 }): Promise<{ swapTransaction: string }> {
-  const { quoteResponse, userPublicKey, destinationTokenAccount } = params;
+  const { quoteResponse, userPublicKey, destinationTokenAccount, asLegacyTransaction = false } = params;
 
   const body: any = {
     quoteResponse,
@@ -157,6 +162,7 @@ export async function getJupiterSwapTx(params: {
     wrapAndUnwrapSol: true,
     computeUnitPriceMicroLamports: 'auto',
     dynamicComputeUnitLimit: true,
+    asLegacyTransaction,
   };
   if (destinationTokenAccount) {
     body.destinationTokenAccount = destinationTokenAccount;
@@ -788,7 +794,9 @@ app.post('/deposit', async (c) => {
     // 获取 Swap 交易并签名
     let txHash: string;
     try {
-      const swapTxData = await getJupiterSwapTx({ quoteResponse: quote, userPublicKey: walletAddress });
+      // asLegacyTransaction: true — Privy preflight simulation 不加载 ALT，
+      // versioned tx 会报 AccountNotFound；legacy tx 可正常 simulate 并广播。
+      const swapTxData = await getJupiterSwapTx({ quoteResponse: quote, userPublicKey: walletAddress, asLegacyTransaction: true });
       txHash = await signAndSendSolanaWithPrivy({ serializedTransaction: swapTxData.swapTransaction, walletId, env: c.env });
     } catch (txErr: any) {
       await db.update(schema.swapOrders)
