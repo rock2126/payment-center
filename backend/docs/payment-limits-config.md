@@ -76,43 +76,50 @@
 
 ## 四、归集触发阈值（按链 / 币种）
 
-来源：[wallet-sweep.ts:22-40](../src/cron/wallet-sweep.ts#L22-L40) —— 每 5 分钟 cron（`*/5 * * * *`）全量扫描
+来源：[wallet-sweep.ts](../src/cron/wallet-sweep.ts) —— 每 5 分钟 cron（`*/5 * * * *`）
 
-| 链 | 币种 | 触发阈值 | 常量 |
+> ⚠️ **当前策略：归集只收 Solana USDC。** orchestrator `runWalletSweep`
+> （[wallet-sweep.ts:743](../src/cron/wallet-sweep.ts#L743)）现在**只调用 `sweepSolanaUsdc`**，
+> EVM native / EVM tokens / TRON native / TRON USDT 四个归集已屏蔽（函数保留未删）。
+> 非 Solana 链的入金资金改由 **auto-bridge（debridge）路径**搬运，不再走 sweep，避免与桥接重复/吞币。
+
+| 链 | 币种 | 状态 | 触发阈值 / 常量 |
 |---|---|---|---|
-| Solana | USDC | 0.01 USDC | `MIN_SOL_TOKEN = 0.01` |
-| Solana | USDT | **不归集**（须先 swap 成 USDC） | — |
-| Ethereum | 原生 ETH | 0.0003 ETH | `MIN_ETH_WEI` |
-| Ethereum | USDT (ERC-20) | 1 USDT | `minUnits = 1_000_000`（[L533-536](../src/cron/wallet-sweep.ts#L533-L536)） |
-| Ethereum | USDC (ERC-20) | 1 USDC | 同上 |
-| BSC | 原生 BNB | 0.0005 BNB | `MIN_BNB_WEI` |
-| BSC | USDT (BEP-20) | 1 USDT | `minUnits = 1e18`（18 位） |
-| BSC | USDC (BEP-20) | 1 USDC | 同上（18 位） |
-| TRON | 原生 TRX | 18 TRX | `MIN_TRX_SUN`（15 energy + 2 带宽 + 1 余量） |
-| TRON | USDT (TRC-20) | 1 USDT | `MIN_TRC20_USDT` |
+| Solana | USDC | ✅ 归集中 | 0.01 USDC（`MIN_SOL_TOKEN = 0.01`） |
+| Solana | USDT | ❌ 不归集 | 须先 swap 成 USDC |
+| Ethereum/BSC | 原生币 + USDT/USDC | ⛔ 已屏蔽 | 由 auto-bridge 处理（见第五节） |
+| TRON | TRX + USDT | ⛔ 已屏蔽 | 由 auto-bridge 处理（见第五节） |
 
-### Gas 预留
-- **TRON**：归集前预留 `TRX_FEE_SUN = 15 TRX` 覆盖 TRC-20 energy。
-- **EVM**：动态扣 `gasPrice × gasLimit`，最低 gas 价 ETH 2 gwei / BSC 3 gwei；`ETH_GAS_LIMIT = 21000`、`ERC20_GAS_LIMIT = 80000`。
-- **Solana**：用 faucet 账户代付，用户钱包不留 gas。
-
-### 归集目标地址
+### 归集目标地址（仅 Solana USDC 生效）
 来源：[wrangler.toml:91-97](../wrangler.toml#L91-L97)
 
 | 链 | 目标地址 | 说明 |
 |---|---|---|
 | Solana (USDC) | `5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS` | 若配置了 USDC 冷钱包则优先冷钱包（[wallet-sweep.ts:199-209](../src/cron/wallet-sweep.ts#L199-L209)） |
-| EVM (ETH/BSC) | `0x1871eaaa7c53194bde15d2948867e86143c8c820` | 原生币 + ERC-20 USDT/USDC |
-| TRON | `TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj` | TRX + TRC-20 USDT |
+| ~~EVM (ETH/BSC)~~ | `0x1871eaaa7c53194bde15d2948867e86143c8c820` | 已屏蔽（常量保留） |
+| ~~TRON~~ | `TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj` | 已屏蔽（常量保留） |
 
 ### 批量控制
-- `SWEEP_BATCH = 30`（每次 cron 最多处理钱包数），并发 `CONCURRENCY = 5`。
-
-> ⚠️ **最近改动**（commit `0bcdbee`）：Solana 归集**只收 USDC**；USDT 必须先经 deposit-monitor swap 成 USDC，避免 USDT 进金库（USDT 不能用于 MUSD 结算）。
+- `SWEEP_BATCH = 30`（每次 cron 最多处理钱包数），并发 `CONCURRENCY = 5`（仅 Solana）。
 
 ---
 
-## 五、跨链桥接最低额
+## 五、跨链桥接最低额 / 入金桥接闸门
+
+### 入金 → 自动桥接闸门（auto-bridge，主入金通道）
+
+非 Solana 链的入金由 `processPendingBridges` 扫钱包余额后发起 debridge。✅ **已按入金最低额设闸门**：低于阈值**不桥接，资金留在用户充值地址**（不设零余额冷却，用户充够后下次 cron 即桥）。
+
+| 链 | 桥接闸门 | 精度 | 位置 |
+|---|---|---|---|
+| Ethereum/BSC/Base/Polygon | **$10** | ETH 6 位 / BSC 18 位 | [auto-bridge.ts:1975](../src/routes/auto-bridge.ts#L1975)，取自 `getMinDepositUsd(chain)` |
+| TRON | **$20** | 6 位 | [auto-bridge.ts:2101](../src/routes/auto-bridge.ts#L2101)，`TRON_MIN_BRIDGE_AMOUNT` 取自 `getMinDepositUsd('TRON')` |
+| （<闸门但 ≥1 USDC） | 不桥接、不设冷却 | — | 钱留充值地址 |
+| （<1 USDC dust） | 不桥接、设 24h 冷却 | — | `MIN_BRIDGE_AMOUNT = 1 USDC` |
+
+> 历史问题：此前 EVM/TRON 桥接只认 `MIN_BRIDGE_AMOUNT = 1 USDC` 扁平阈值，导致 <$20 的 TRON、<$10 的 ETH 入金也会触发 debridge（展示用最低额从未被执行）。现已修复。
+
+### 其他桥接路径最低额
 
 | 场景 | 阈值 | 位置 |
 |---|---|---|

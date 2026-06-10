@@ -11,11 +11,16 @@
 
 export const DEFAULT_MIN_DEPOSIT_USD = 10;
 
+// 键同时覆盖两套链名写法：deposit-address 的 chainId（SOL/ETH/TRON）
+// 与 auto-bridge 的链名（ethereum/bsc/base/polygon，经 getMinDepositUsd 大写匹配）。
 export const MIN_DEPOSIT_USD: Record<string, number> = {
   SOL: 10,
   ETH: 10,
-  TRON: 20,
+  ETHEREUM: 10,
   BSC: 10,
+  BASE: 10,
+  POLYGON: 10,
+  TRON: 20,
 };
 
 /** 取某条链的入金最低额（USD）。未配置的链回落默认值。 */

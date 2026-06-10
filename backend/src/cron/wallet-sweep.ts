@@ -743,31 +743,16 @@ export async function sweepTronUsdt(env: Env): Promise<{ swept: number; skipped:
 export async function runWalletSweep(env: Env, ctx: ExecutionContext): Promise<void> {
   console.log('[WalletSweep] Starting scheduled wallet sweep...');
 
-  // SOL, EVM native, EVM tokens, TRON native — 并发执行
-  const [solRes, evmRes, evmTokenRes, tronRes] = await Promise.allSettled([
-    sweepSolanaUsdc(env),     // SOL USDC + USDT
-    sweepEvmNative(env),      // ETH/BNB native
-    sweepEvmTokens(env),      // ETH/BNB ERC-20 USDT/USDC
-    sweepTronNative(env),     // TRX（预留 15 TRX 供 TRC-20 energy）
-  ]);
-
-  // TRON USDT TRC-20 — 在 TRX sweep 之后顺序执行（依赖剩余 TRX 支付 energy）
-  const tronUsdtRes = await sweepTronUsdt(env).catch(e => {
-    console.error('[WalletSweep] sweepTronUsdt failed:', e);
+  // ⚠️ 仅归集 Solana USDC。EVM native / EVM tokens / TRON native / TRON USDT 归集已屏蔽——
+  //    其他链的资金由 auto-bridge（debridge）路径处理，不走 sweep，避免与桥接重复搬运/吞币。
+  //    如需恢复，重新调用对应 sweepXxx(env) 即可（函数保留未删）。
+  const sol = await sweepSolanaUsdc(env).catch(e => {
+    console.error('[WalletSweep] sweepSolanaUsdc failed:', e);
     return { swept: 0, skipped: 0, failed: 0 };
   });
 
-  const sol      = solRes.status      === 'fulfilled' ? solRes.value      : { swept: 0, skipped: 0, failed: 0 };
-  const evm      = evmRes.status      === 'fulfilled' ? evmRes.value      : { swept: 0, skipped: 0, failed: 0 };
-  const evmToken = evmTokenRes.status === 'fulfilled' ? evmTokenRes.value : { swept: 0, skipped: 0, failed: 0 };
-  const tron     = tronRes.status     === 'fulfilled' ? tronRes.value     : { swept: 0, skipped: 0, failed: 0 };
-
   console.log(
-    `[WalletSweep] Done` +
-    ` | SOL USDC/USDT: swept=${sol.swept} skip=${sol.skipped} fail=${sol.failed}` +
-    ` | EVM native: swept=${evm.swept} skip=${evm.skipped} fail=${evm.failed}` +
-    ` | EVM USDT/USDC: swept=${evmToken.swept} skip=${evmToken.skipped} fail=${evmToken.failed}` +
-    ` | TRX: swept=${tron.swept} skip=${tron.skipped} fail=${tron.failed}` +
-    ` | TRON USDT: swept=${tronUsdtRes.swept} skip=${tronUsdtRes.skipped} fail=${tronUsdtRes.failed}`
+    `[WalletSweep] Done (Solana USDC only)` +
+    ` | SOL USDC: swept=${sol.swept} skip=${sol.skipped} fail=${sol.failed}`
   );
 }

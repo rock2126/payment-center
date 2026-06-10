@@ -15,6 +15,7 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient, type AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
+import { getMinDepositUsd } from '../config/payment-limits';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -1819,6 +1820,8 @@ async function checkTronBalance(
 // 最小桥接金额（1 USDC/USDT，按最小精度）
 const MIN_BRIDGE_AMOUNT = BigInt(1_000_000); // 1 USDC (6 decimals)
 const MIN_BRIDGE_AMOUNT_18 = BigInt('1000000000000000000'); // 1 USDC (18 decimals for BSC)
+// TRON 入金最低额闸门：低于此值不桥接，资金留在用户充值地址（TRON USDT/USDC 均 6 位精度）
+const TRON_MIN_BRIDGE_AMOUNT = BigInt(Math.round(getMinDepositUsd('TRON') * 1_000_000)); // $20
 
 // EVM 链列表（所有 EVM 链共享同一个地址）
 const EVM_CHAINS = ['ethereum', 'bsc', 'base', 'polygon'];
@@ -1968,7 +1971,19 @@ export async function processPendingBridges(env: Env): Promise<{
               skipped++;
               continue;
             }
-            
+
+            // 💵 EVM 入金最低额闸门：有余额但低于阈值（ETH/BSC = $10）→ 不桥接，资金留在用户充值地址。
+            // 不设零余额冷却，下次 cron 继续扫；用户充够后即可桥接。ETH 6 位 / BSC 18 位精度分别换算。
+            const evmMinUsd = getMinDepositUsd(chain);
+            const evmMinBridge = tokenConfig.decimals === 18
+              ? BigInt(evmMinUsd) * (10n ** 18n)
+              : BigInt(Math.round(evmMinUsd * 1_000_000));
+            if (balance < evmMinBridge) {
+              console.log(`[AutoBridge] ⏸️ ${chain} ${token} balance ${balance.toString()} below $${evmMinUsd} min, skip bridging — funds stay in deposit address ${evmAddress}`);
+              skipped++;
+              continue;
+            }
+
             if (balance >= minAmount) {
               console.log(`[AutoBridge] 🎯 Found ${chain} ${token} balance: ${balance.toString()} for ${evmAddress}`);
               
@@ -2097,7 +2112,15 @@ export async function processPendingBridges(env: Env): Promise<{
             skipped++;
             continue;
           }
-          
+
+          // 💵 TRON 入金最低额闸门（$20）：有余额但低于阈值 → 不桥接，资金留在用户充值地址。
+          // 不设零余额冷却，下次 cron 继续扫；用户充够 $20 后即可桥接。
+          if (balance < TRON_MIN_BRIDGE_AMOUNT) {
+            console.log(`[AutoBridge] ⏸️ TRON ${token} balance ${balance.toString()} below $${getMinDepositUsd('TRON')} min, skip bridging — funds stay in deposit address ${tronAddress}`);
+            skipped++;
+            continue;
+          }
+
           if (balance >= MIN_BRIDGE_AMOUNT) {
             console.log(`[AutoBridge] 🎯 Found TRON ${token} balance: ${balance.toString()} for ${tronAddress}`);
             
