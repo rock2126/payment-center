@@ -99,7 +99,8 @@ export interface Env {
 	// Privy Webhooks
 	PRIVY_WEBHOOK_SIGNING_KEY?: string; // Set via: wrangler secret put PRIVY_WEBHOOK_SIGNING_KEY
 	// LB/LD Privy Wallet Configuration (Protocol Vault)
-	LB_LD_WALLET_ADDRESS?: string; // LB/LD Solana pool wallet address
+	LB_LD_WALLET_ADDRESS?: string; // LB/LD Solana pool wallet address (USDC)
+	MUSD_WALLET_ADDRESS?: string; // MUSD treasury wallet address (defaults to 9GCW... in monitor)
 	LB_LD_EVM_ADDRESS?: string;    // LB/LD EVM (ETH/BSC) sweep destination
 	LB_LD_TRON_ADDRESS?: string;   // LB/LD TRON sweep destination
 	LB_LD_AUTH_ID?: string; // LB/LD authorization ID

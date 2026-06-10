@@ -228,6 +228,9 @@ const MUSD_MINT_ADDRESS = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
 const USDC_MINT_ADDRESS = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const TOKEN_DECIMALS = 6;
 
+/** MUSD 托管钱包地址（与 USDC 池地址不同，可用 env.MUSD_WALLET_ADDRESS 覆盖） */
+const MUSD_WALLET_ADDRESS_DEFAULT = '9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y';
+
 /** 告警阈值 */
 const LBLD_THRESHOLDS = {
   usdc: 1000,   // 1,000 USDC
@@ -266,19 +269,21 @@ async function getSplTokenBalance(
 }
 
 export async function checkLbLdPoolBalances(env: Env): Promise<void> {
-  const lbLdAddress = env.LB_LD_WALLET_ADDRESS;
-  if (!lbLdAddress) {
+  const usdcAddress = env.LB_LD_WALLET_ADDRESS;
+  if (!usdcAddress) {
     console.warn('[LbLdMonitor] LB_LD_WALLET_ADDRESS not configured, skipping');
     return;
   }
+  // MUSD 托管在独立钱包（treasury），与 USDC 池地址不同
+  const musdAddress = env.MUSD_WALLET_ADDRESS || MUSD_WALLET_ADDRESS_DEFAULT;
 
   const rpcUrl =
     env.SOLANA_RPC_URL ??
     (env.ANKR_API_KEY ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}` : 'https://api.mainnet-beta.solana.com');
 
   const [usdcResult, musdResult] = await Promise.allSettled([
-    getSplTokenBalance(rpcUrl, lbLdAddress, USDC_MINT_ADDRESS),
-    getSplTokenBalance(rpcUrl, lbLdAddress, MUSD_MINT_ADDRESS),
+    getSplTokenBalance(rpcUrl, usdcAddress, USDC_MINT_ADDRESS),
+    getSplTokenBalance(rpcUrl, musdAddress, MUSD_MINT_ADDRESS),
   ]);
 
   const usdcBalance = usdcResult.status === 'fulfilled' ? usdcResult.value : null;
@@ -293,20 +298,20 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 
   const usdcLine = usdcError
-    ? `❌ USDC: 查询失败 — ${usdcError}`
+    ? `❌ USDC: 查询失败 — ${usdcError}\n   地址: ${usdcAddress}`
     : usdcBelow
-      ? `🚨 USDC: ${usdcBalance!.toFixed(2)}  ⚠️ 低于 ${LBLD_THRESHOLDS.usdc} USDC`
-      : `✅ USDC: ${usdcBalance!.toFixed(2)} USDC`;
+      ? `🚨 USDC: ${usdcBalance!.toFixed(2)}  ⚠️ 低于 ${LBLD_THRESHOLDS.usdc} USDC\n   地址: ${usdcAddress}`
+      : `✅ USDC: ${usdcBalance!.toFixed(2)} USDC\n   地址: ${usdcAddress}`;
 
   const musdLine = musdError
-    ? `❌ MUSD: 查询失败 — ${musdError}`
+    ? `❌ MUSD: 查询失败 — ${musdError}\n   地址: ${musdAddress}`
     : musdBelow
-      ? `🚨 MUSD: ${musdBalance!.toFixed(2)}  ⚠️ 低于 ${LBLD_THRESHOLDS.musd} MUSD`
-      : `✅ MUSD: ${musdBalance!.toFixed(2)} MUSD`;
+      ? `🚨 MUSD: ${musdBalance!.toFixed(2)}  ⚠️ 低于 ${LBLD_THRESHOLDS.musd} MUSD\n   地址: ${musdAddress}`
+      : `✅ MUSD: ${musdBalance!.toFixed(2)} MUSD\n   地址: ${musdAddress}`;
 
   const header = hasAlert ? '🚨【LB/LD 池余额告警】' : '💰【LB/LD 池余额巡检】';
   const footer = hasAlert ? '\n————————————————\n⚠️ LB/LD 协议金库余额不足，请及时处理！\n————————————————' : '';
-  const message = [header, timestamp, `地址: ${lbLdAddress}`, '', usdcLine, musdLine, footer].join('\n');
+  const message = [header, timestamp, '', usdcLine, musdLine, footer].join('\n');
 
   console.log(`[LbLdMonitor] ${message}`);
 
