@@ -228,9 +228,10 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
     .limit(10000); // 安全上限
 
   const destAddress = lbAddress; // 已确认非空
+  // ⚠️ 仅归集 USDC。Solana USDT 不直接归集——必须先由 deposit-monitor 自动 swap 成 USDC，
+  // 否则会绕过 swap 把 USDT 扫进金库（USDT 不可用于 MUSD 结算）。
   const SOL_TOKENS = [
     { mint: SOL_USDC_MINT, symbol: 'USDC' },
-    { mint: SOL_USDT_MINT, symbol: 'USDT' },
   ];
   if (!wallets.length) return { swept: 0, skipped: 0, failed: 0 };
 
