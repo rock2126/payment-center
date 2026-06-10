@@ -125,8 +125,10 @@ export async function getJupiterQuote(params: {
   outputMint: string;
   amount: string;
   slippageBps?: number;  // 默认 50 = 0.5%
+  asLegacyTransaction?: boolean;  // 限制路由为 legacy 兼容（账户更少）
+  maxAccounts?: number;           // 限制路由账户数，控制交易体积
 }): Promise<any> {
-  const { inputMint, outputMint, amount, slippageBps = 50 } = params;
+  const { inputMint, outputMint, amount, slippageBps = 50, asLegacyTransaction = false, maxAccounts } = params;
 
   const url = new URL(`${JUPITER_API_URL}/quote`);
   url.searchParams.set('inputMint', inputMint);
@@ -134,7 +136,10 @@ export async function getJupiterQuote(params: {
   url.searchParams.set('amount', amount);
   url.searchParams.set('slippageBps', String(slippageBps));
   url.searchParams.set('onlyDirectRoutes', 'false');
-  url.searchParams.set('asLegacyTransaction', 'false');
+  url.searchParams.set('asLegacyTransaction', asLegacyTransaction ? 'true' : 'false');
+  if (maxAccounts && maxAccounts > 0) {
+    url.searchParams.set('maxAccounts', String(maxAccounts));
+  }
 
   const resp = await fetch(url.toString());
   if (!resp.ok) throw new Error(`Jupiter quote failed: ${resp.status}`);
@@ -765,9 +770,11 @@ app.post('/deposit', async (c) => {
     await updatePendingSwapSummary({ userId, walletAddress, token: fromToken.toUpperCase(), amount: fromAmount, delta: 1, db });
 
     // 获取 Jupiter 报价
+    // asLegacyTransaction + maxAccounts：与下方 legacy 签名一致，限制路由账户数，
+    // 避免 legacy tx 超过 1232 字节（USDT/USDC 稳定币对直连路由足够）。
     let quote: any;
     try {
-      quote = await getJupiterQuote({ inputMint: from.mint, outputMint: to.mint, amount: fromAmount, slippageBps });
+      quote = await getJupiterQuote({ inputMint: from.mint, outputMint: to.mint, amount: fromAmount, slippageBps, asLegacyTransaction: true, maxAccounts: 20 });
     } catch (qErr: any) {
       await db.update(schema.swapOrders)
         .set({ status: 'failed', lastError: qErr.message, updatedAt: new Date() })
@@ -1048,9 +1055,10 @@ app.post('/withdraw', async (c) => {
       .where(eq(schema.withdrawals.withdrawId, withdrawId));
 
     // 获取 Jupiter 报价
+    // asLegacyTransaction + maxAccounts：与下方 legacy 签名一致，避免 Privy preflight ALT 问题与超大交易。
     let quote: any;
     try {
-      quote = await getJupiterQuote({ inputMint: from.mint, outputMint: to.mint, amount: usdcAmount, slippageBps });
+      quote = await getJupiterQuote({ inputMint: from.mint, outputMint: to.mint, amount: usdcAmount, slippageBps, asLegacyTransaction: true, maxAccounts: 20 });
     } catch (qErr: any) {
       // 解冻余额
       await unfreezeBalance({ userId, tokenId: 'SOL_USDC', amount: usdcAmount, db });
@@ -1085,6 +1093,7 @@ app.post('/withdraw', async (c) => {
       const swapTxData = await getJupiterSwapTx({
         quoteResponse: quote,
         userPublicKey: walletAddress,
+        asLegacyTransaction: true,
         ...(destinationTokenAccount ? { destinationTokenAccount } : {}),
       });
       txHash = await signAndSendSolanaWithPrivy({ serializedTransaction: swapTxData.swapTransaction, walletId, env: c.env });
