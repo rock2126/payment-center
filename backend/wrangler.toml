@@ -87,8 +87,10 @@ SESSION_SIGNER_ID = "gs9ozd6yembocb9av1h4d3kt"
 # Wallet balance monitor dedup: 'true'=出现重复告警6小时内不重发, 'false'=每次都发
 WALLET_MONITOR_DEDUP = "false"
 
-# LB/LD 协议金库地址（Solana）
+# LB/LD 协议金库地址（Solana）— USDC 余额监控
 LB_LD_WALLET_ADDRESS = "5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS"
+# MUSD 托管钱包地址（Solana）— MUSD 余额监控（与 USDC 池地址不同）
+MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
 # LB/LD 协议金库地址（EVM: ETH/BSC）— 自动归集 ETH/BNB 原生币 & ERC-20 USDT/USDC
 LB_LD_EVM_ADDRESS = "0x1871eaaa7c53194bde15d2948867e86143c8c820"
 # LB/LD 协议金库地址（TRON）— 自动归集 TRX & TRC-20 USDT
