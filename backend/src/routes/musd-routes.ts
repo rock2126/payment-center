@@ -15,6 +15,7 @@
 
 import { Hono } from 'hono';
 import type { Env } from '../index';
+import { completeDeposit } from '../services/ledger';
 import {
   initMusdConfig,
   initMusdAccount,
@@ -177,6 +178,88 @@ musdRoutes.post('/mint-by-address', async (c) => {
   } catch (err: any) {
     console.error('[MUSD Route] mint-by-address error:', err);
     return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /api/musd/manual-credit
+ * 补单：对「链上 USDC 已到账并归集、但漏入账」的用户一次性补发 —— 发 MUSD + 上账 + 审计。
+ * 复用 mintMusdDirect（链上发币）+ completeDeposit（user_balances 上账 + ledger 事件）+ musd_issuances 审计。
+ *
+ * 幂等：以 refTxHash（建议填链上到账 tx）为唯一键。
+ *   - 已 confirmed → 直接返回 alreadyDone，不重复发/记。
+ *   - 占位存在但未 confirmed（上次部分失败）→ 返回 409，需人工核查后处理，绝不自动重发（防双铸）。
+ *
+ * Body: { tradeAccountId, amount (6位微单位,如"21400000"=21.4), refTxHash, tokenId?=SOL_USDC, chainId?=SOL, note? }
+ */
+musdRoutes.post('/manual-credit', async (c) => {
+  if (!requireAdminKey(c.env, c.req)) {
+    return c.json({ success: false, error: 'Unauthorized' }, 401);
+  }
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ success: false, error: 'Invalid JSON body' }, 400); }
+  const { tradeAccountId, amount, refTxHash } = body;
+  const tokenId = body.tokenId || 'SOL_USDC';
+  const chainId = body.chainId || 'SOL';
+  const note = body.note || 'manual-credit remediation';
+  if (!tradeAccountId || !amount || !refTxHash) {
+    return c.json({ success: false, error: 'tradeAccountId, amount, refTxHash are required' }, 400);
+  }
+  let amountBn: bigint;
+  try { amountBn = BigInt(amount); } catch { return c.json({ success: false, error: 'amount must be integer microunits' }, 400); }
+  if (amountBn <= 0n) return c.json({ success: false, error: 'amount must be > 0' }, 400);
+  if (!c.env.D1_SAFEHERON_DATABASE) return c.json({ success: false, error: 'D1 not configured' }, 503);
+
+  const { drizzle } = await import('drizzle-orm/d1');
+  const { eq } = await import('drizzle-orm');
+  const issSchema = await import('../database/safeheron-schema');
+  const issDb = drizzle(c.env.D1_SAFEHERON_DATABASE, { schema: issSchema });
+
+  // 幂等检查
+  const existing = await issDb.select().from(issSchema.musdIssuances)
+    .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash)).limit(1);
+  const existingRow = existing[0];
+  if (existingRow && existingRow.status === 'confirmed') {
+    return c.json({ success: true, alreadyDone: true, data: { tradeAccountId, amount, refTxHash, musdTxHash: existingRow.musdTxHash } });
+  }
+  const dedupKey = `musd:manual-credit:${refTxHash}`;
+  const inflight = await c.env.KV?.get(dedupKey);
+  if (inflight || existing.length > 0) {
+    // 占位/pending 已存在但未 confirmed —— 上次可能部分失败，禁止自动重发，转人工
+    return c.json({ success: false, error: 'manual-credit in progress or previously failed for this refTxHash; needs manual review (do NOT re-run blindly to avoid double-mint)' }, 409);
+  }
+  await c.env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 30 });
+  await issDb.insert(issSchema.musdIssuances).values({
+    userId: tradeAccountId,
+    depositTxHash: refTxHash,
+    amount: (Number(amountBn) / 1_000_000).toFixed(6),
+    status: 'pending',
+  }).onConflictDoNothing();
+
+  let sig: string | null = null;
+  try {
+    // 1) 链上发币（最难逆操作，先做；失败则未上账，安全）
+    sig = await mintMusdDirect(c.env, amountBn, tradeAccountId);
+    // 立刻落 musdTxHash，保证即使后续上账失败也有据可查、不会被误判为"未铸造"
+    await issDb.update(issSchema.musdIssuances)
+      .set({ musdTxHash: sig })
+      .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash));
+
+    // 2) 上账 + ledger（updateUserBalance → user_balances；deposit_completed + trading_enabled 事件）
+    const ledgerDb = drizzle(c.env.D1_SAFEHERON_DATABASE);
+    await completeDeposit({ userId: tradeAccountId, tokenId, chainId, amount: String(amount), txHash: refTxHash, db: ledgerDb });
+
+    // 3) 审计 → confirmed
+    await issDb.update(issSchema.musdIssuances)
+      .set({ status: 'confirmed', confirmedAt: new Date() })
+      .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash));
+
+    console.log(`[MUSD ManualCredit] ✅ user=${tradeAccountId} amount=${amount} ${tokenId} musdTx=${sig} ref=${refTxHash} note=${note}`);
+    return c.json({ success: true, data: { tradeAccountId, amount, tokenId, chainId, musdTxHash: sig, refTxHash } });
+  } catch (err: any) {
+    // ⚠️ 不删除 dedup 占位：mint 可能已成功，盲目重试会双铸。保留现场转人工。
+    console.error(`[MUSD ManualCredit] ❌ partial failure user=${tradeAccountId} ref=${refTxHash} mintSig=${sig ?? 'none'}:`, err.message);
+    return c.json({ success: false, error: err.message, mintSig: sig, hint: 'mint may have succeeded; inspect musd_issuances + user_balances before any retry' }, 500);
   }
 });
 
