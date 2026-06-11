@@ -406,7 +406,7 @@ async function getPrivyWalletIdByAddress(env: Env, walletAddress: string): Promi
 /**
  * 检查单个钱包的所有代币余额
  */
-async function checkWalletDeposits(
+export async function checkWalletDeposits(
   env: Env,
   chain: string,
   walletAddress: string,

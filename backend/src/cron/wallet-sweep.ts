@@ -16,6 +16,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import { eq, and } from 'drizzle-orm';
 import type { Env } from '../index';
 import { userDepositAddresses } from '../database/privy-schema';
+import { checkWalletDeposits } from '../routes/deposit-monitor';
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
 
@@ -220,6 +221,7 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
   const wallets = await db.select({
     walletId: userDepositAddresses.walletId,
     address:  userDepositAddresses.address,
+    userId:   userDepositAddresses.userId,
   }).from(userDepositAddresses)
     .where(and(
       eq(userDepositAddresses.chainId, 'SOL'),
@@ -239,14 +241,14 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
   const { getAssociatedTokenAddressSync } = await import('@solana/spl-token');
 
   // 1) 本地推导所有 (钱包 × 代币) 的 ATA（纯计算，零 RPC）
-  type SweepEntry = { walletId: string; address: string; symbol: string; mint: string; ata: string };
+  type SweepEntry = { walletId: string; address: string; userId: string; symbol: string; mint: string; ata: string };
   const entries: SweepEntry[] = [];
   for (const w of wallets) {
     if (w.address === destAddress) continue;
     for (const token of SOL_TOKENS) {
       try {
         const ata = getAssociatedTokenAddressSync(new PublicKey(token.mint), new PublicKey(w.address));
-        entries.push({ walletId: w.walletId, address: w.address, symbol: token.symbol, mint: token.mint, ata: ata.toBase58() });
+        entries.push({ walletId: w.walletId, address: w.address, userId: w.userId, symbol: token.symbol, mint: token.mint, ata: ata.toBase58() });
       } catch { /* 非法/off-curve 地址跳过 */ }
     }
   }
@@ -275,7 +277,16 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
     }
   }
 
-  // 3) 只对有余额（≥阈值）的并行归集
+  // 3) 只对有余额（≥阈值）的地址走「入账管线」而非盲转。
+  //
+  // ⚠️ 竞态修复（§ deposit-pipeline-pitfalls）：旧实现直接 sendSolanaTokenTransfer 把 USDC 扫进金库，
+  // 与 deposit-monitor 的入账检测无协调。检测只扫「hot」地址（deposit:hot: TTL 仅 1h），而归集扫「全部」
+  // 活跃地址 —— 当桥接到账晚于 hot TTL 过期、或检测尚未轮询时，归集会抢先把币扫走 → 用户拿不到 MUSD、
+  // 业务不上账，但币已进池（静默吞单）。
+  //
+  // 现改为：对有余额地址直接调 checkWalletDeposits（绕过 hot 门），由它「先发 MUSD 再归集」（consolidateUsdc
+  // 把币转入同一金库地址）。幂等由 musd:mint:dedup / consol:done KV key 保证；归集失败则币留在用户地址
+  //（安全，下轮重试），绝不会出现「未入账先扫走」。
   const funded = entries.filter(e => (balanceByAta.get(e.ata) ?? 0) >= MIN_SOL_TOKEN);
   let swept = 0, failed = 0;
   const skipped = entries.length - funded.length;
@@ -284,10 +295,14 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
   for (let i = 0; i < funded.length; i += CONCURRENCY) {
     await Promise.all(funded.slice(i, i + CONCURRENCY).map(async (e) => {
       const balance = balanceByAta.get(e.ata)!;
+      if (!e.userId || e.userId === 'unknown') {
+        console.warn(`[WalletSweep:SOL] ⏭️ ${e.address.slice(0,12)}… ${balance} ${e.symbol} 无 userId，跳过入账（避免未上账扫走）`);
+        return;
+      }
       try {
-        const amountMicro = BigInt(Math.floor(balance * 1_000_000));
-        const txHash = await sendSolanaTokenTransfer(env, e.walletId, e.address, amountMicro, destAddress, rpcUrl, e.mint);
-        console.log(`[WalletSweep:SOL] ✅ ${e.address.slice(0,12)}… ${balance} ${e.symbol} → tx=${txHash}`);
+        // 走入账管线：检测余额 → 发 MUSD → 归集到金库（consolidateUsdc）。幂等。
+        const detected = await checkWalletDeposits(env, 'solana', e.address, e.userId);
+        console.log(`[WalletSweep:SOL] ✅ ${e.address.slice(0,12)}… ${balance} ${e.symbol} 已入账管线 detected=${detected.length}`);
         swept++;
       } catch (err: any) {
         console.error(`[WalletSweep:SOL] ❌ ${e.address.slice(0,12)}… ${e.symbol} error=${err.message}`);
@@ -296,7 +311,7 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
     }));
   }
 
-  console.log(`[WalletSweep:SOL] scan-all done: wallets=${wallets.length} accounts=${entries.length} funded=${funded.length} swept=${swept} skipped=${skipped} failed=${failed}`);
+  console.log(`[WalletSweep:SOL] scan-all done: wallets=${wallets.length} accounts=${entries.length} funded=${funded.length} credited=${swept} skipped=${skipped} failed=${failed}`);
 
   return { swept, skipped, failed };
 }
