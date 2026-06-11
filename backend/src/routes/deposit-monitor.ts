@@ -1270,10 +1270,14 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     // 4. 非 Solana 链：风控检查 + 记录待 Bridge 汇总
     if (isNonSolana) {
       // 风控：检查 Bridge 日限额
+      // ⚠️ 限额配置为 6 位精度（USDC），但 deposit.rawAmount 是代币原生精度
+      //（EVM USDT/USDC 为 18 位），直接传会让 1.9e19 > 1e11 恒成立 → 误判"金额已达上限"。
+      // 用人类可读 deposit.amount 归一到 6 位微单位再传。
+      const bridgeAmount6 = BigInt(Math.round(Number(deposit.amount) * 1_000_000)).toString();
       try {
         const riskCheck = await checkAndIncrementBridgeLimit({
           userId: tradeAccountId,
-          amount: deposit.rawAmount,
+          amount: bridgeAmount6,
           db,
         });
         if (!riskCheck.allowed) {
