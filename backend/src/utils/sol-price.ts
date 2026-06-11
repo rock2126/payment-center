@@ -24,7 +24,7 @@ export async function getSolPriceUsd(env: Env): Promise<number> {
       .then((r) => r.json() as Promise<any>)
       .then((d) => Number(d?.[SOL_MINT]?.usdPrice) || 0)
       .catch(() => 0),
-    new Promise<number>((resolve) => setTimeout(() => resolve(0), 3000)),
+    new Promise<number>((resolve) => setTimeout(() => resolve(0), 1500)),
   ]).catch(() => 0);
 
   if (fresh > 0) {

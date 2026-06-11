@@ -854,42 +854,38 @@ app.get('/balance', async (c) => {
     const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
     const TOKEN_DECIMALS = 6;
 
+    // ⚡ 性能/稳定性：本地推导 USDC/USDT 的 ATA，单次 getMultipleAccounts 一把查
+    //（钱包系统账户 → SOL lamports；两个 ATA → token 余额）。
+    // 取代旧的 getBalance + 2×getTokenAccountsByOwner —— 后者是重查询，Ankr 上慢且易抖、触发重试再叠延迟。
+    const { PublicKey } = await import('@solana/web3.js');
+    const { getAssociatedTokenAddressSync } = await import('@solana/spl-token');
+    const ownerPk = new PublicKey(walletAddress);
+    const usdcAta = getAssociatedTokenAddressSync(new PublicKey(USDC_MINT), ownerPk, true).toBase58();
+    const usdtAta = getAssociatedTokenAddressSync(new PublicKey(USDT_MINT), ownerPk, true).toBase58();
+
     const rpcRequests = [
-      { jsonrpc: '2.0', id: 1, method: 'getBalance', params: [walletAddress] },
-      { jsonrpc: '2.0', id: 2, method: 'getTokenAccountsByOwner', params: [walletAddress, { mint: USDC_MINT }, { encoding: 'jsonParsed' }] },
-      { jsonrpc: '2.0', id: 3, method: 'getTokenAccountsByOwner', params: [walletAddress, { mint: USDT_MINT }, { encoding: 'jsonParsed' }] },
+      { jsonrpc: '2.0', id: 1, method: 'getMultipleAccounts', params: [[walletAddress, usdcAta, usdtAta], { encoding: 'jsonParsed' }] },
     ];
 
-    // 批量 RPC（带重试，整批失败抛错）+ SOL 价格（Jupiter）并发
+    // 单次 RPC（带重试）+ SOL 价格（Jupiter，KV 缓存）并发
     const [batchMap, solPrice] = await Promise.all([
       batchRpcWithRetry(rpcUrl, rpcRequests),
       getSolPriceUsd(c.env),
     ]);
 
-    const solBalanceResult = batchMap.get(1) ?? {};
-    const usdcResult       = batchMap.get(2) ?? {};
-    const usdtResult       = batchMap.get(3) ?? {};
+    const accounts = batchMap.get(1)?.result?.value ?? [];
+    const tokenAmount = (acc: any): string => acc?.data?.parsed?.info?.tokenAmount?.amount ?? '0';
 
-    // SOL
-    const solLamports: number = solBalanceResult.result?.value || 0;
+    // SOL（钱包系统账户的 lamports）
+    const solLamports: number = accounts[0]?.lamports ?? 0;
     const solAmount = solLamports / 1e9;
     const solFormatted = solAmount.toFixed(9);
     const solUsdValue = parseFloat((solAmount * solPrice).toFixed(2));
 
-    // USDC
-    let usdcRaw = '0';
-    if (usdcResult.result?.value?.length > 0) {
-      usdcRaw = usdcResult.result.value[0].account.data.parsed.info.tokenAmount.amount;
-    }
-    const usdcAmount = Number(usdcRaw) / Math.pow(10, TOKEN_DECIMALS);
+    // USDC / USDT（ATA 不存在则为 0）
+    const usdcAmount = Number(tokenAmount(accounts[1])) / Math.pow(10, TOKEN_DECIMALS);
     const usdcFormatted = usdcAmount.toFixed(TOKEN_DECIMALS);
-
-    // USDT
-    let usdtRaw = '0';
-    if (usdtResult.result?.value?.length > 0) {
-      usdtRaw = usdtResult.result.value[0].account.data.parsed.info.tokenAmount.amount;
-    }
-    const usdtAmount = Number(usdtRaw) / Math.pow(10, TOKEN_DECIMALS);
+    const usdtAmount = Number(tokenAmount(accounts[2])) / Math.pow(10, TOKEN_DECIMALS);
     const usdtFormatted = usdtAmount.toFixed(TOKEN_DECIMALS);
 
     // 总 USD 估值：只计 supportedTokens（USDC + USDT），SOL 为 gas 代币不计入
