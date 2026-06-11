@@ -16,6 +16,7 @@
 import { Hono } from 'hono';
 import type { Env } from '../index';
 import { completeDeposit } from '../services/ledger';
+import { issueMusdToUser } from '../services/deposit-issuance';
 import {
   initMusdConfig,
   initMusdAccount,
@@ -215,20 +216,28 @@ musdRoutes.post('/manual-credit', async (c) => {
   const issSchema = await import('../database/safeheron-schema');
   const issDb = drizzle(c.env.D1_SAFEHERON_DATABASE, { schema: issSchema });
 
-  // 幂等检查
+  // 幂等（以 musd_issuances 行状态为准，重试安全）：
+  //  - status=confirmed                  → 已完成，直接返回
+  //  - 有 musdTxHash 但未 confirmed       → 已发币、上账未完成 → 转人工（防双发）
+  //  - 无行 / pending 且 musdTxHash 为空  → 没发过币 → 可安全（重）试
   const existing = await issDb.select().from(issSchema.musdIssuances)
     .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash)).limit(1);
   const existingRow = existing[0];
-  if (existingRow && existingRow.status === 'confirmed') {
+  if (existingRow?.status === 'confirmed') {
     return c.json({ success: true, alreadyDone: true, data: { tradeAccountId, amount, refTxHash, musdTxHash: existingRow.musdTxHash } });
   }
-  const dedupKey = `musd:manual-credit:${refTxHash}`;
-  const inflight = await c.env.KV?.get(dedupKey);
-  if (inflight || existing.length > 0) {
-    // 占位/pending 已存在但未 confirmed —— 上次可能部分失败，禁止自动重发，转人工
-    return c.json({ success: false, error: 'manual-credit in progress or previously failed for this refTxHash; needs manual review (do NOT re-run blindly to avoid double-mint)' }, 409);
+  if (existingRow?.musdTxHash) {
+    return c.json({ success: false, error: 'MUSD already issued but crediting incomplete; needs manual review (do NOT re-run to avoid double-issue)', musdTxHash: existingRow.musdTxHash }, 409);
   }
-  await c.env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 30 });
+
+  // 短并发锁（120s）：仅防同一 ref 并发双发；瞬时失败后自动过期，可直接重试
+  const lockKey = `musd:mc:lock:${refTxHash}`;
+  if (await c.env.KV?.get(lockKey)) {
+    return c.json({ success: false, error: 'manual-credit in progress for this refTxHash; retry in ~2min' }, 429);
+  }
+  await c.env.KV?.put(lockKey, '1', { expirationTtl: 120 });
+
+  // 落 pending（唯一键 depositTxHash，重试不会重复插）
   await issDb.insert(issSchema.musdIssuances).values({
     userId: tradeAccountId,
     depositTxHash: refTxHash,
@@ -238,9 +247,11 @@ musdRoutes.post('/manual-credit', async (c) => {
 
   let sig: string | null = null;
   try {
-    // 1) 链上发币（最难逆操作，先做；失败则未上账，安全）
-    sig = await mintMusdDirect(c.env, amountBn, tradeAccountId);
-    // 立刻落 musdTxHash，保证即使后续上账失败也有据可查、不会被误判为"未铸造"
+    // 1) 发放 MUSD —— 走规范入金发放路径 issueMusdToUser（Safeheron musd_manager，回落温钱包 SPL 转账）。
+    //    与正常入金一致；不走 mintMusdDirect（mint authority 路径曾遇 RPC "Blockhash not found"）。
+    const issued = await issueMusdToUser(c.env, amountBn, tradeAccountId);
+    sig = issued.txHash;
+    // 立刻落 musdTxHash：即使后续上账失败，下次也会命中 409 转人工，绝不重复发币
     await issDb.update(issSchema.musdIssuances)
       .set({ musdTxHash: sig })
       .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash));
@@ -254,12 +265,14 @@ musdRoutes.post('/manual-credit', async (c) => {
       .set({ status: 'confirmed', confirmedAt: new Date() })
       .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash));
 
-    console.log(`[MUSD ManualCredit] ✅ user=${tradeAccountId} amount=${amount} ${tokenId} musdTx=${sig} ref=${refTxHash} note=${note}`);
-    return c.json({ success: true, data: { tradeAccountId, amount, tokenId, chainId, musdTxHash: sig, refTxHash } });
+    await c.env.KV?.delete(lockKey);
+    console.log(`[MUSD ManualCredit] ✅ user=${tradeAccountId} amount=${amount} ${tokenId} signer=${issued.signer} tx=${sig} ref=${refTxHash} note=${note}`);
+    return c.json({ success: true, data: { tradeAccountId, amount, tokenId, chainId, musdTxHash: sig, signer: issued.signer, refTxHash } });
   } catch (err: any) {
-    // ⚠️ 不删除 dedup 占位：mint 可能已成功，盲目重试会双铸。保留现场转人工。
-    console.error(`[MUSD ManualCredit] ❌ partial failure user=${tradeAccountId} ref=${refTxHash} mintSig=${sig ?? 'none'}:`, err.message);
-    return c.json({ success: false, error: err.message, mintSig: sig, hint: 'mint may have succeeded; inspect musd_issuances + user_balances before any retry' }, 500);
+    // 释放锁以便重试。若已发币（sig 非空），musdTxHash 已落库 → 下次命中 409 转人工，不会重复发。
+    await c.env.KV?.delete(lockKey);
+    console.error(`[MUSD ManualCredit] ❌ user=${tradeAccountId} ref=${refTxHash} sig=${sig ?? 'none'}:`, err.message);
+    return c.json({ success: false, error: err.message, musdTxHash: sig, hint: sig ? 'MUSD issued but crediting failed; inspect before retry' : 'issuance failed before sending; safe to retry' }, 500);
   }
 });
 
