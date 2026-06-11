@@ -33,39 +33,48 @@ const app = new Hono<{ Bindings: Env }>();
  * 注：getBalance 对 0 SOL、getTokenAccountsByOwner 对无 token 账户都返回 success（value 为 0 / 空数组），
  * 不会产生 error，因此「任一子请求 error」可安全判定为整批失败并重试。
  */
-async function batchRpcWithRetry(
-  rpcUrl: string,
+/** 可用的 Solana RPC 端点（去重）。单一端点（尤其 Ankr 共享节点）偶发慢/挂，故多端点竞速。 */
+function solanaRpcEndpoints(env: Env): string[] {
+  const urls: string[] = [];
+  if (env.HELIUS_API_KEY) urls.push(`https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`);
+  if (env.SOLANA_RPC_URL) urls.push(env.SOLANA_RPC_URL);
+  if (env.ANKR_API_KEY) urls.push(`https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`);
+  urls.push('https://api.mainnet-beta.solana.com');
+  return [...new Set(urls)];
+}
+
+/**
+ * 多端点竞速 JSON-RPC：并发打所有端点，取「第一个有效成功」。
+ * 单端点慢/挂/限流都不影响——延迟 = 最快健康端点，且每端点带超时中断。
+ * 全部失败才抛错（由上层返回错误，不静默降级成全 0）。
+ */
+async function racedRpc(
+  rpcUrls: string[],
   requests: any[],
-  attempts = 3,
-  perAttemptTimeoutMs = 5000,
+  timeoutMs = 4000,
 ): Promise<Map<number, any>> {
-  let lastErr: unknown;
-  for (let i = 0; i < attempts; i++) {
-    try {
-      // ⏱️ 每次尝试加超时中断：RPC/网络偶发挂起连接时，fetch 无超时会阻塞数十~上百秒
-      //（曾观测到单次 154s）。超时即中断重试，把最坏延迟压到 ≈ attempts × timeout。
-      const res = await fetch(rpcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(requests),
-        signal: AbortSignal.timeout(perAttemptTimeoutMs),
-      });
-      if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
-      const data = (await res.json()) as any[];
-      if (!Array.isArray(data) || data.length !== requests.length) {
-        throw new Error('malformed batch RPC response');
-      }
-      const errored = data.find((d) => d?.error);
-      if (errored) throw new Error(errored.error?.message || 'RPC error');
-      const map = new Map<number, any>();
-      data.forEach((d) => map.set(d.id, d));
-      return map;
-    } catch (err) {
-      lastErr = err;
-      if (i < attempts - 1) await new Promise((r) => setTimeout(r, 200 * (i + 1)));
-    }
+  const once = async (url: string): Promise<Map<number, any>> => {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(requests),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as any[];
+    if (!Array.isArray(data) || data.length !== requests.length) throw new Error('malformed response');
+    const errored = data.find((d) => d?.error);
+    if (errored) throw new Error(errored.error?.message || 'RPC error');
+    const map = new Map<number, any>();
+    data.forEach((d) => map.set(d.id, d));
+    return map;
+  };
+  try {
+    return await Promise.any(rpcUrls.map(once));
+  } catch (e: any) {
+    const errs = Array.isArray(e?.errors) ? e.errors.map((x: any) => x?.message).join('; ') : String(e);
+    throw new Error(`all RPC endpoints failed: ${errs}`);
   }
-  throw lastErr instanceof Error ? lastErr : new Error('batch RPC failed');
 }
 
 // Initialize Privy server-auth client (for token verification)
@@ -850,8 +859,15 @@ app.get('/balance', async (c) => {
       walletAddress = solanaWallet.address;
     }
 
-    // 获取 RPC URL
-    const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
+    // ⚡ 短缓存（5s）：余额接口常被前端高频轮询，缓存命中直接返回，既快又避免反复打 RPC。
+    const cacheKey = `bal:v1:${walletAddress}`;
+    const cached = await c.env.KV?.get(cacheKey).catch(() => null);
+    if (cached) {
+      try { return c.json(JSON.parse(cached)); } catch { /* 缓存损坏则照常计算 */ }
+    }
+
+    // 多端点 RPC（竞速取最快成功）
+    const rpcUrls = solanaRpcEndpoints(c.env);
 
     // Mint 地址 (Solana mainnet)
     const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -871,9 +887,9 @@ app.get('/balance', async (c) => {
       { jsonrpc: '2.0', id: 1, method: 'getMultipleAccounts', params: [[walletAddress, usdcAta, usdtAta], { encoding: 'jsonParsed' }] },
     ];
 
-    // 单次 RPC（带重试）+ SOL 价格（Jupiter，KV 缓存）并发
+    // 多端点竞速 RPC + SOL 价格（Jupiter，KV 缓存）并发
     const [batchMap, solPrice] = await Promise.all([
-      batchRpcWithRetry(rpcUrl, rpcRequests),
+      racedRpc(rpcUrls, rpcRequests),
       getSolPriceUsd(c.env),
     ]);
 
@@ -906,7 +922,7 @@ app.get('/balance', async (c) => {
       USDT: '10',
     };
 
-    return c.json({
+    const payload = {
       success: true,
       data: {
         address: walletAddress,
@@ -921,7 +937,12 @@ app.get('/balance', async (c) => {
           { symbol: 'USDT', usdValue: parseFloat(usdtAmount.toFixed(2)), amount: usdtFormatted, minAmount: MIN_AMOUNTS.USDT },
         ],
       },
-    });
+    };
+    // 写入 5s 短缓存（best-effort，不阻断响应）
+    c.executionCtx?.waitUntil?.(
+      (c.env.KV?.put(cacheKey, JSON.stringify(payload), { expirationTtl: 5 }) ?? Promise.resolve()).catch(() => {})
+    );
+    return c.json(payload);
 
   } catch (error: any) {
     console.error('[Balance] Failed:', error);
