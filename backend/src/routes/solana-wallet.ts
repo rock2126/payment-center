@@ -33,10 +33,13 @@ const app = new Hono<{ Bindings: Env }>();
  * 注：getBalance 对 0 SOL、getTokenAccountsByOwner 对无 token 账户都返回 success（value 为 0 / 空数组），
  * 不会产生 error，因此「任一子请求 error」可安全判定为整批失败并重试。
  */
-/** 可用的 Solana RPC 端点（去重）。单一端点（尤其 Ankr 共享节点）偶发慢/挂，故多端点竞速。 */
+/**
+ * 可用的 Solana RPC 端点（去重，按可靠性排序）。
+ * 注：Helius key 已失效(401)，public(mainnet-beta) 高频会限流，故主用 Ankr、public 仅作回退。
+ * 顺序回退而非并行竞速 —— 避免每次冷请求同时轰炸多端点把 public 限流打爆、引发全端点失败。
+ */
 function solanaRpcEndpoints(env: Env): string[] {
   const urls: string[] = [];
-  if (env.HELIUS_API_KEY) urls.push(`https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`);
   if (env.SOLANA_RPC_URL) urls.push(env.SOLANA_RPC_URL);
   if (env.ANKR_API_KEY) urls.push(`https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`);
   urls.push('https://api.mainnet-beta.solana.com');
@@ -44,37 +47,36 @@ function solanaRpcEndpoints(env: Env): string[] {
 }
 
 /**
- * 多端点竞速 JSON-RPC：并发打所有端点，取「第一个有效成功」。
- * 单端点慢/挂/限流都不影响——延迟 = 最快健康端点，且每端点带超时中断。
- * 全部失败才抛错（由上层返回错误，不静默降级成全 0）。
+ * 顺序回退 JSON-RPC：依次尝试各端点（每个带超时中断），返回第一个有效成功。
+ * 正常仅打 1 个端点（Ankr），失败/超时才回退下一个，不放大负载。全部失败才抛错。
  */
-async function racedRpc(
+async function rpcSequential(
   rpcUrls: string[],
   requests: any[],
   timeoutMs = 4000,
 ): Promise<Map<number, any>> {
-  const once = async (url: string): Promise<Map<number, any>> => {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requests),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as any[];
-    if (!Array.isArray(data) || data.length !== requests.length) throw new Error('malformed response');
-    const errored = data.find((d) => d?.error);
-    if (errored) throw new Error(errored.error?.message || 'RPC error');
-    const map = new Map<number, any>();
-    data.forEach((d) => map.set(d.id, d));
-    return map;
-  };
-  try {
-    return await Promise.any(rpcUrls.map(once));
-  } catch (e: any) {
-    const errs = Array.isArray(e?.errors) ? e.errors.map((x: any) => x?.message).join('; ') : String(e);
-    throw new Error(`all RPC endpoints failed: ${errs}`);
+  let lastErr: unknown;
+  for (const url of rpcUrls) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requests),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as any[];
+      if (!Array.isArray(data) || data.length !== requests.length) throw new Error('malformed response');
+      const errored = data.find((d) => d?.error);
+      if (errored) throw new Error(errored.error?.message || 'RPC error');
+      const map = new Map<number, any>();
+      data.forEach((d) => map.set(d.id, d));
+      return map;
+    } catch (err) {
+      lastErr = err;
+    }
   }
+  throw lastErr instanceof Error ? lastErr : new Error('all RPC endpoints failed');
 }
 
 // Initialize Privy server-auth client (for token verification)
@@ -859,14 +861,19 @@ app.get('/balance', async (c) => {
       walletAddress = solanaWallet.address;
     }
 
-    // ⚡ 短缓存（5s）：余额接口常被前端高频轮询，缓存命中直接返回，既快又避免反复打 RPC。
-    const cacheKey = `bal:v1:${walletAddress}`;
-    const cached = await c.env.KV?.get(cacheKey).catch(() => null);
-    if (cached) {
-      try { return c.json(JSON.parse(cached)); } catch { /* 缓存损坏则照常计算 */ }
+    // ⚡ 缓存（存 {payload, ts}，TTL 120s）：
+    //   - 新鲜命中(<5s)：直接返回，吸收前端高频轮询。
+    //   - RPC 失败时：降级返回陈旧值(≤120s)，杜绝 500 级联（失败不缓存会导致持续冷打→雪崩）。
+    const cacheKey = `bal:v2:${walletAddress}`;
+    let cachedObj: any = null;
+    const cachedRaw = await c.env.KV?.get(cacheKey).catch(() => null);
+    if (cachedRaw) { try { cachedObj = JSON.parse(cachedRaw); } catch { /* 损坏忽略 */ } }
+    const nowMs = Date.now();
+    if (cachedObj?.ts && nowMs - cachedObj.ts < 5000 && cachedObj.payload) {
+      return c.json(cachedObj.payload);
     }
 
-    // 多端点 RPC（竞速取最快成功）
+    // RPC 端点（顺序回退，不并行轰炸）
     const rpcUrls = solanaRpcEndpoints(c.env);
 
     // Mint 地址 (Solana mainnet)
@@ -887,11 +894,21 @@ app.get('/balance', async (c) => {
       { jsonrpc: '2.0', id: 1, method: 'getMultipleAccounts', params: [[walletAddress, usdcAta, usdtAta], { encoding: 'jsonParsed' }] },
     ];
 
-    // 多端点竞速 RPC + SOL 价格（Jupiter，KV 缓存）并发
-    const [batchMap, solPrice] = await Promise.all([
-      racedRpc(rpcUrls, rpcRequests),
-      getSolPriceUsd(c.env),
-    ]);
+    // 顺序回退 RPC + SOL 价格（Jupiter，KV 缓存）并发；RPC 全失败则降级返回陈旧缓存
+    let rpcResult: [Map<number, any>, number];
+    try {
+      rpcResult = await Promise.all([
+        rpcSequential(rpcUrls, rpcRequests),
+        getSolPriceUsd(c.env),
+      ]);
+    } catch (rpcErr: any) {
+      if (cachedObj?.payload) {
+        console.warn(`[Balance] RPC 失败，返回陈旧缓存 ${walletAddress}: ${rpcErr?.message}`);
+        return c.json({ ...cachedObj.payload, data: { ...cachedObj.payload.data, stale: true } });
+      }
+      throw rpcErr;
+    }
+    const [batchMap, solPrice] = rpcResult;
 
     const accounts = batchMap.get(1)?.result?.value ?? [];
     const tokenAmount = (acc: any): string => acc?.data?.parsed?.info?.tokenAmount?.amount ?? '0';
@@ -938,9 +955,10 @@ app.get('/balance', async (c) => {
         ],
       },
     };
-    // 写入 5s 短缓存（best-effort，不阻断响应）
+    // 写入缓存 {payload, ts}，TTL 120s（best-effort，不阻断响应）。
+    // 新鲜窗口 5s 由 ts 控制；保留到 120s 供 RPC 失败时降级兜底。
     c.executionCtx?.waitUntil?.(
-      (c.env.KV?.put(cacheKey, JSON.stringify(payload), { expirationTtl: 5 }) ?? Promise.resolve()).catch(() => {})
+      (c.env.KV?.put(cacheKey, JSON.stringify({ payload, ts: nowMs }), { expirationTtl: 120 }) ?? Promise.resolve()).catch(() => {})
     );
     return c.json(payload);
 
