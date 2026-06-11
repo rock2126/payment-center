@@ -256,18 +256,45 @@ musdRoutes.post('/manual-credit', async (c) => {
       .set({ musdTxHash: sig })
       .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash));
 
-    // 2) 上账 + ledger（updateUserBalance → user_balances；deposit_completed + trading_enabled 事件）
-    const ledgerDb = drizzle(c.env.D1_SAFEHERON_DATABASE);
-    await completeDeposit({ userId: tradeAccountId, tokenId, chainId, amount: String(amount), txHash: refTxHash, db: ledgerDb });
+    // 2) 建 deposits 行 —— Java(trade-core) 靠轮询 getPendingDeposits（读 deposits 表）上账，
+    //    缺这行业务侧永不上账。⚠️ 必须在发币成功后建，避免"上账无背书"。
+    //    createdAt 用当前时间（必须 > Java lastPollTime 才会被轮询到）；depositId 由 refTxHash 派生以幂等。
+    const { getUserSolanaWallet } = await import('../services/musd');
+    const privySchema = await import('../database/privy-schema');
+    const uw = await getUserSolanaWallet(c.env, tradeAccountId);
+    if (!uw) throw new Error(`No Privy Solana wallet for tradeAccountId=${tradeAccountId}`);
+    const depositId = `DEP-MANUAL-${refTxHash.slice(0, 16)}`;
+    const depDb = drizzle(c.env.D1_SAFEHERON_DATABASE, { schema: privySchema });
+    const nowDt = new Date();
+    await depDb.insert(privySchema.deposits).values({
+      depositId,
+      transactionId: refTxHash,
+      userId: tradeAccountId,
+      walletId: uw.walletId,
+      chainId, tokenId,
+      fromAddress: 'external',
+      toAddress: uw.address,
+      amount: String(amount),
+      txHash: refTxHash,
+      status: 'pending',
+      confirmations: 12,
+      requiredConfirmations: 12,
+      createdAt: nowDt,
+      updatedAt: nowDt,
+    }).onConflictDoNothing();
 
-    // 3) 审计 → confirmed
+    // 3) 上账 + ledger（completeDeposit：deposits.status=completed + updateUserBalance → user_balances + deposit_completed/trading_enabled 事件）
+    const ledgerDb = drizzle(c.env.D1_SAFEHERON_DATABASE);
+    await completeDeposit({ userId: tradeAccountId, depositId, tokenId, chainId, amount: String(amount), txHash: refTxHash, db: ledgerDb });
+
+    // 4) 审计 → confirmed
     await issDb.update(issSchema.musdIssuances)
       .set({ status: 'confirmed', confirmedAt: new Date() })
       .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash));
 
     await c.env.KV?.delete(lockKey);
-    console.log(`[MUSD ManualCredit] ✅ user=${tradeAccountId} amount=${amount} ${tokenId} signer=${issued.signer} tx=${sig} ref=${refTxHash} note=${note}`);
-    return c.json({ success: true, data: { tradeAccountId, amount, tokenId, chainId, musdTxHash: sig, signer: issued.signer, refTxHash } });
+    console.log(`[MUSD ManualCredit] ✅ user=${tradeAccountId} amount=${amount} ${tokenId} signer=${issued.signer} tx=${sig} deposit=${depositId} ref=${refTxHash} note=${note}`);
+    return c.json({ success: true, data: { tradeAccountId, amount, tokenId, chainId, musdTxHash: sig, signer: issued.signer, depositId, refTxHash } });
   } catch (err: any) {
     // 释放锁以便重试。若已发币（sig 非空），musdTxHash 已落库 → 下次命中 409 转人工，不会重复发。
     await c.env.KV?.delete(lockKey);

@@ -714,6 +714,11 @@ export async function checkWalletDeposits(
                     await env.KV?.put(consolDoneKey, '1', { expirationTtl: 86400 * 7 });
                     if (res) {
                       console.log(`[DepositMonitor] ✅ USDC consolidated → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${diff.toString()} txHash=${res.txHash}`);
+                      // 🔧 归集成功后把余额基准重置回 post-归集值（= previousBalance），避免 KV 高水位：
+                      // 否则归集把 diff 转走后链上余额降回 previousBalance，而 KV 停在 current（line 493），
+                      // 导致下一笔「小于上一笔」的入金 current<KV 被漏检。仅在归集成功时重置，避免链上仍有
+                      // 资金却被误判已入账（重复检测有 musd:mint:dedup 兜底，不会双发）。
+                      await env.KV?.put(balanceKey, previousBalance);
                     }
                     await doIssueMusd();
                   });
