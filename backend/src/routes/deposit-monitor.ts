@@ -589,7 +589,24 @@ export async function checkWalletDeposits(
             // 防重命中：swap 流程在广播时已写入 musd:mint:dedup:<txHash>，拦截 swap 产出 USDC 的重复铸造
             const alreadyMinted = await env.KV?.get(dedupKey);
             if (alreadyMinted) {
-              console.log(`[DepositMonitor] ⏭️ MUSD already minted for this deposit, skipping: ${dedupKey}`);
+              // MUSD 已发放；但仍需确认 USDC 是否归集——否则残留 USDC 会永远卡在用户子地址。
+              // （历史 bug：deBridge 完成回调铸了 MUSD 但不归集，此分支又跳过归集 → USDC 孤儿）
+              const consolDoneKeyR = `consol:done:${depositRecord.txHash || `kv:${dedupKey}`}`;
+              if (privyUserId && privyUserId !== 'unknown' && !(await env.KV?.get(consolDoneKeyR))) {
+                try {
+                  const cres = await consolidateUsdc(env, diff, privyUserId);
+                  if (cres) {
+                    await env.KV?.put(consolDoneKeyR, '1', { expirationTtl: 86400 * 7 });
+                    console.log(`[DepositMonitor] ✅ 残留 USDC 已归集 → ${cres.destType}(${cres.destAddress}): userId=${privyUserId} amount=${diff.toString()} txHash=${cres.txHash}`);
+                  }
+                  await env.KV?.put(balanceKey, previousBalance); // 成功→链上已降回；未动→下轮重试
+                } catch (cre: any) {
+                  await env.KV?.put(balanceKey, previousBalance); // 归集失败，下轮重试
+                  console.error(`[DepositMonitor] ❌ 残留 USDC 归集失败，下轮重试: ${cre.message}`);
+                }
+              } else {
+                console.log(`[DepositMonitor] ⏭️ MUSD 已发放且已归集，skip: ${dedupKey}`);
+              }
             } else if (privyUserId && privyUserId !== 'unknown') {
               // 写防重 key（先写防重，再铸造，避免 Worker 超时导致重复入队）
               await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
@@ -697,22 +714,29 @@ export async function checkWalletDeposits(
               }
 
               const alreadyConsolidated = await env.KV?.get(consolDoneKey);
-              const issuePipeline = alreadyConsolidated
-                // 归集上一轮已完成（仅 MUSD 发放失败重试到此）→ 直接补发 MUSD
-                ? doIssueMusd()
-                // 标准路径：先归集实际到账 USDC（diff），成功后发放 MUSD
-                : consolidateUsdc(env, diff, privyUserId).then(async (res) => {
+              // 顺序（用户优先）：先发 MUSD 给用户，成功后再归集 USDC。
+              // 归集失败不影响用户已得 MUSD —— USDC 留在平台托管的用户子地址（安全），
+              // 回退基线让下轮 cron 重新检测并重试归集（musd:mint:dedup 防 MUSD 双发）。
+              const issuePipeline = doIssueMusd().then(async () => {
+                if (alreadyConsolidated) {
+                  // 之前已归集（仅 MUSD 重试到此）→ 链上 USDC 已转走，基线回退到 post-归集值
+                  await env.KV?.put(balanceKey, previousBalance);
+                  return;
+                }
+                try {
+                  const res = await consolidateUsdc(env, diff, privyUserId);
+                  if (res) {
                     await env.KV?.put(consolDoneKey, '1', { expirationTtl: 86400 * 7 });
-                    if (res) {
-                      console.log(`[DepositMonitor] ✅ USDC consolidated → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${diff.toString()} txHash=${res.txHash}`);
-                      // 🔧 归集成功后把余额基准重置回 post-归集值（= previousBalance），避免 KV 高水位：
-                      // 否则归集把 diff 转走后链上余额降回 previousBalance，而 KV 停在 current（line 493），
-                      // 导致下一笔「小于上一笔」的入金 current<KV 被漏检。仅在归集成功时重置，避免链上仍有
-                      // 资金却被误判已入账（重复检测有 musd:mint:dedup 兜底，不会双发）。
-                      await env.KV?.put(balanceKey, previousBalance);
-                    }
-                    await doIssueMusd();
-                  });
+                    console.log(`[DepositMonitor] ✅ USDC consolidated → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${diff.toString()} txHash=${res.txHash}`);
+                  }
+                  // 🔧 回退基线到 post-归集值（=previousBalance），避免 KV 高水位漏检：
+                  // 成功→链上已降回 previousBalance；未执行/失败→保留 USDC，下轮重新检测重试归集。
+                  await env.KV?.put(balanceKey, previousBalance);
+                } catch (consolErr: any) {
+                  await env.KV?.put(balanceKey, previousBalance); // 归集失败，回退基线下轮重试
+                  console.error(`[DepositMonitor] ❌ 归集失败(MUSD 已发放)，USDC 留用户子地址下轮重试: ${consolErr.message}`);
+                }
+              });
 
               issuePipeline
                 .then(async () => {
