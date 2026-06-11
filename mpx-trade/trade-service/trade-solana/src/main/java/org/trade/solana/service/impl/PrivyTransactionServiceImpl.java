@@ -192,9 +192,21 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
         return this.list(queryWrapper);
     }
 
+    /** 重试次数上限：超过则标记 FAILED 终态，防止"毒丸"交易（如余额不足、永不可能成功）无限重试拖垮调度线程 */
+    private static final int MAX_RETRY_COUNT = 10;
+
     @Override
     public boolean retryTransaction(PrivyTransactionEntity entity) {
         try {
+            Integer rc = entity.getRetryCount();
+            if (rc != null && rc >= MAX_RETRY_COUNT) {
+                entity.setStatus(PrivyTransactionStatus.FAILED);
+                entity.setUpdatedAt(System.currentTimeMillis());
+                this.updateById(entity);
+                log.warn("[retryTransaction] 交易 id={} 重试达上限 {}，标记 FAILED 终态、停止重试", entity.getId(), MAX_RETRY_COUNT);
+                try { notifyTransactionFailed(entity); } catch (Exception ne) { log.error("[retryTransaction] notifyTransactionFailed 异常: ", ne); }
+                return false;
+            }
             entity.setRetryCount(entity.getRetryCount() + 1);
 
             if (entity.getType() == PrivyTransactionType.WITHDRAW) {

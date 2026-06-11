@@ -29,7 +29,13 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
 
     @PostConstruct
     public void init() {
-        this.restTemplate = new RestTemplate();
+        // 必须设超时：裸 new RestTemplate() 无超时，远端 hang 会无限阻塞调用线程，
+        // 进而拖垮单线程 @Scheduled 调度器（pollDeposits 等全部停摆，充值不上账）。
+        org.springframework.http.client.SimpleClientHttpRequestFactory factory =
+                new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(10_000);  // 连接超时 10s
+        factory.setReadTimeout(60_000);     // 读超时 60s
+        this.restTemplate = new RestTemplate(factory);
     }
 
     /**
