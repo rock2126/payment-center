@@ -484,8 +484,19 @@ export function createCoboRoutes() {
         }
         const reqId = providedRequestId || `GIFT-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
         const txKey = `gift_${reqId.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
+        // 幂等：以 requestId 去重，防 Java 重试双发。Safeheron 路径另有 txKey 兜底；
+        // 温钱包回落路径无 provider 幂等，故此 KV 去重为主要防线（叠加 Java 自身的 SUBMITTED 幂等）。
+        const dedupKey = `gift:payout:${reqId}`;
+        const prior = await c.env.KV?.get(dedupKey);
+        if (prior) {
+          return c.json({
+            success: true,
+            data: { requestId: reqId, privyTransactionId: prior, coboTransactionId: prior, status: 'confirmed', message: `${bt} already paid (idempotent)` },
+          });
+        }
         try {
           const r = await payoutMusdFromPlatform(c.env, walletType, String(tradeAccountId), amount, memo || `${bt} payout ${reqId}`, txKey);
+          await c.env.KV?.put(dedupKey, r.txHash, { expirationTtl: 86400 * 30 });
           console.log(`[Transfer] changeType=6 ${bt} → ${walletType}: user=${tradeAccountId} amount=${amount} tx=${r.txHash} reqId=${reqId}`);
           return c.json({
             success: true,

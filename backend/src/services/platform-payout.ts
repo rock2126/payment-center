@@ -17,7 +17,7 @@ import {
   assertPlatformWalletSigner,
   assertUserAddressSigner,
 } from './platform-wallet';
-import { transferMusd, getUserSolanaWallet } from './musd';
+import { transferMusd, getUserSolanaWallet, transferMusdFromWarmVault } from './musd';
 import { createTransactionService } from './safeheron/transaction.service';
 
 /** 微单位(6 位精度) bigint → Safeheron 人类可读金额字符串 */
@@ -61,7 +61,12 @@ export async function payoutMusdFromPlatform(
   const walletId = wallet?.safeheronWalletId ?? wallet?.walletId;
   const fromAddress = wallet?.address;
   if (!walletId || !fromAddress) {
-    throw new Error(`平台钱包 ${walletType} 未配置（walletId/address 缺失），请先初始化 /admin/platform-wallets/init`);
+    // 专属平台钱包(musd_agent/musd_activity)尚未 provision → 回落温钱包发放 MUSD
+    //（与入金 issueMusdToUser 的 warm_vault_fallback 一致；待钱包初始化后自动切回 Safeheron 分账路径）。
+    console.warn(`[Payout] 平台钱包 ${walletType} 未配置，回落温钱包 MUSD 发放：tradeAccountId=${tradeAccountId} amount=${baseUnits}`);
+    const sig = await transferMusdFromWarmVault(env, baseUnits, tradeAccountId);
+    const u = await getUserSolanaWallet(env, tradeAccountId);
+    return { txHash: sig, walletType, toAddress: u?.address ?? '' };
   }
 
   const user = await getUserSolanaWallet(env, tradeAccountId);
