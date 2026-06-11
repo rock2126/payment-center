@@ -362,3 +362,58 @@ export async function checkPlatformWalletHealth(env: Env): Promise<void> {
     console.error('[PlatformWalletHealth] check failed:', err);
   }
 }
+
+// ── TronSave 能量租赁预付余额监控 ──────────────────────────────────────────────
+// TronSave 是预付费：租能量从内部余额扣（约 4.4 TRX/笔）。余额耗尽则 TRC-20 归集/桥接
+// 因无能量而失败。低于阈值时 Lark 告警，提示往 depositAddress 充 TRX。
+
+const TRONSAVE_API_URL_DEFAULT = 'https://api.tronsave.io';
+const TRONSAVE_MIN_TRX_DEFAULT = 50; // 约 11 笔租约缓冲
+
+export async function checkTronSaveBalance(env: Env): Promise<void> {
+  const apiKey = (env as any).TRONSAVE_API_KEY;
+  if (!apiKey) return; // 未接入则跳过
+
+  const baseUrl = (env as any).TRONSAVE_API_URL || TRONSAVE_API_URL_DEFAULT;
+  const minTrx = parseFloat((env as any).TRONSAVE_MIN_TRX ?? '') || TRONSAVE_MIN_TRX_DEFAULT;
+
+  let balanceTrx: number;
+  let depositAddress = '';
+  try {
+    const res = await fetch(`${baseUrl}/v2/user-info`, { headers: { apikey: apiKey } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const body = await res.json() as { error?: boolean; data?: { balance?: string; depositAddress?: string } };
+    if (body.error || !body.data) throw new Error('no data');
+    balanceTrx = Number(body.data.balance ?? '0') / 1_000_000; // SUN → TRX
+    depositAddress = body.data.depositAddress ?? '';
+  } catch (err) {
+    console.error('[TronSaveMonitor] balance query failed:', err);
+    return; // 查询失败不告警，仅日志（避免误报）
+  }
+
+  console.log(`[TronSaveMonitor] TronSave 内部余额: ${balanceTrx.toFixed(2)} TRX (阈值 ${minTrx})`);
+  if (balanceTrx >= minTrx) return;
+
+  // 去重：6 小时内只告警一次
+  if (env.D1_SAFEHERON_DATABASE) {
+    const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
+    const dedupKey = 'tronsave-monitor:low-balance';
+    if (await kv.get(dedupKey)) {
+      console.log('[TronSaveMonitor] Alert deduped.');
+      return;
+    }
+    await kv.put(dedupKey, '1', { expirationTtl: ALERT_DEDUP_TTL });
+  }
+
+  const message = [
+    '🚨【TronSave 能量预付余额告警】',
+    new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC',
+    `🚨 余额: ${balanceTrx.toFixed(2)} TRX  ⚠️ 低于 ${minTrx} TRX`,
+    depositAddress ? `充值地址: ${depositAddress}` : '',
+    '————————————————',
+    '⚡ TRON 能量租赁预付余额不足，请尽快充值，否则 TRC-20 归集/桥接将因缺能量失败！',
+    '————————————————',
+  ].filter(Boolean).join('\n');
+
+  await sendLarkMessage(message);
+}

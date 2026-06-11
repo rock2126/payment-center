@@ -105,12 +105,17 @@ export async function getRentalQuote(
       console.error(`[TronSave] estimate failed: ${res.status} ${await res.text()}`);
       return null;
     }
-    const data = await res.json() as {
-      unitPrice?: number;
-      durationSec?: number;
-      estimateTrx?: number;       // SUN
-      availableResource?: number;
+    // TronSave 响应统一信封：{ error, message, data }
+    const body = await res.json() as {
+      error?: boolean;
+      message?: string;
+      data?: { unitPrice?: number; durationSec?: number; estimateTrx?: number; availableResource?: number };
     };
+    if (body.error || !body.data) {
+      console.error(`[TronSave] estimate error: ${body.message ?? 'no data'}`);
+      return null;
+    }
+    const data = body.data;
     const costTRX = ((data.estimateTrx ?? 0) / SUN_PER_TRX).toFixed(6);
     return {
       energyAmount,
@@ -182,10 +187,12 @@ export async function rentEnergy(params: RentEnergyParams): Promise<RentalResult
     throw new Error(`[TronSave] buy-resource failed: ${res.status} ${await res.text()}`);
   }
 
-  const data = await res.json() as { orderId?: string };
-  if (!data.orderId) {
-    throw new Error(`[TronSave] buy-resource returned no orderId: ${JSON.stringify(data)}`);
+  // 信封：{ error, message, data: { orderId } }
+  const body = await res.json() as { error?: boolean; message?: string; data?: { orderId?: string } };
+  if (body.error || !body.data?.orderId) {
+    throw new Error(`[TronSave] buy-resource failed: ${body.message ?? JSON.stringify(body)}`);
   }
+  const orderId = body.data.orderId;
 
   // 写入 D1 记录
   if (env.D1_SAFEHERON_DATABASE) {
@@ -198,7 +205,7 @@ export async function rentEnergy(params: RentEnergyParams): Promise<RentalResult
         durationHours,
         costTrx: quote?.costTRX,
         provider: 'tronsave',
-        rentalTxHash: data.orderId,   // TronSave 以 orderId 标识，后续可经 /v2/order 查交付
+        rentalTxHash: orderId,   // TronSave 以 orderId 标识，后续可经 /v2/order 查交付
         expiresAt,
         status: 'active',
         createdAt: new Date(),
@@ -210,7 +217,7 @@ export async function rentEnergy(params: RentEnergyParams): Promise<RentalResult
   }
 
   return {
-    orderId: data.orderId,
+    orderId,
     energyGranted: energyAmount,
     provider: 'tronsave',
   };
@@ -238,14 +245,16 @@ export async function getEnergyOrderStatus(env: Env, orderId: string): Promise<E
       console.error(`[TronSave] get order failed: ${res.status}`);
       return null;
     }
-    const data = await res.json() as {
-      id?: string;
-      resourceAmount?: number;
-      fulfilledPercent?: number;
-      remainAmount?: number;
-      payoutAmount?: number;
-      durationSec?: number;
+    const body = await res.json() as {
+      error?: boolean;
+      message?: string;
+      data?: { id?: string; resourceAmount?: number; fulfilledPercent?: number; remainAmount?: number; payoutAmount?: number; durationSec?: number };
     };
+    if (body.error || !body.data) {
+      console.error(`[TronSave] get order error: ${body.message ?? 'no data'}`);
+      return null;
+    }
+    const data = body.data;
     return {
       orderId: data.id ?? orderId,
       resourceAmount: data.resourceAmount ?? 0,

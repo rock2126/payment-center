@@ -28,7 +28,7 @@ import depositMonitorRoutes, { scanAllWalletDeposits } from './routes/deposit-mo
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
-import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth } from './cron/wallet-balance-monitor';
+import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance } from './cron/wallet-balance-monitor';
 import swapWithdrawalRoutes, { processSwapOrders, processDepositAutoSwaps } from './routes/swap-withdrawal';
 import fundFlowRoutes from './routes/fund-flow';
 import verifyRoutes from './routes/verify-routes';
@@ -84,6 +84,8 @@ export interface Env {
 	// TRON Energy Rental (TronSave)
 	TRONSAVE_API_KEY?: string; // Set via: wrangler secret put TRONSAVE_API_KEY
 	TRONSAVE_API_URL?: string; // Optional override, default https://api.tronsave.io (testnet: https://api-dev.tronsave.io)
+	TRONSAVE_MIN_TRX?: string; // TronSave 内部余额告警阈值(TRX), 默认 50
+	TRON_ENERGY_FALLBACK_TRX?: string; // 租赁失败时降级发给地址的 TRX 数量, 默认 30
 	TRX_PRICE_USD?: string;    // Optional TRX/USD estimate for rental cost alerts (default 0.12)
 	// TRON Transaction Sponsorship
 	TRON_SPONSOR_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_SPONSOR_PRIVATE_KEY (TRON energy/bandwidth sponsorship)
@@ -563,6 +565,15 @@ export default {
 					console.log("✅ Platform wallet health check completed");
 				} catch (error) {
 					console.error("❌ Platform wallet health check failed:", error);
+				}
+
+				// ⚡ TronSave 能量租赁预付余额监控
+				console.log("⚡ Checking TronSave energy balance...");
+				try {
+					await checkTronSaveBalance(env);
+					console.log("✅ TronSave balance check completed");
+				} catch (error) {
+					console.error("❌ TronSave balance check failed:", error);
 				}
 				break;
 

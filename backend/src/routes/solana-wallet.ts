@@ -53,7 +53,7 @@ function solanaRpcEndpoints(env: Env): string[] {
 async function rpcSequential(
   rpcUrls: string[],
   requests: any[],
-  timeoutMs = 4000,
+  timeoutMs = 6000,
 ): Promise<Map<number, any>> {
   let lastErr: unknown;
   for (const url of rpcUrls) {
@@ -869,7 +869,7 @@ app.get('/balance', async (c) => {
     const cachedRaw = await c.env.KV?.get(cacheKey).catch(() => null);
     if (cachedRaw) { try { cachedObj = JSON.parse(cachedRaw); } catch { /* 损坏忽略 */ } }
     const nowMs = Date.now();
-    if (cachedObj?.ts && nowMs - cachedObj.ts < 5000 && cachedObj.payload) {
+    if (cachedObj?.ts && nowMs - cachedObj.ts < 12000 && cachedObj.payload) {
       return c.json(cachedObj.payload);
     }
 

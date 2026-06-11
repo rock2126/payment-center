@@ -200,6 +200,26 @@ export async function ensureEnergyForCollection(
     console.error('[TronEnergy] Rental failed, falling back to TRX transfer:', e);
   }
 
-  // 降级：直接发 TRX（Gas Station）
-  return { action: 'trx_sent' };
+  // 降级：第三方租赁失败 → 用平台 sponsor 钱包直接发 TRX 给该地址，
+  // 让其自行烧 TRX 完成 TRC-20 归集/桥接（比租赁贵，仅作兜底）。
+  const sponsorKey = env.TRON_SPONSOR_PRIVATE_KEY;
+  if (!sponsorKey) {
+    console.error('[TronEnergy] TRON_SPONSOR_PRIVATE_KEY 未配置，无法降级发 TRX');
+    return { action: 'none' };
+  }
+  try {
+    const { TronWeb } = await import('tronweb');
+    const fallbackTrx = parseFloat((env as any).TRON_ENERGY_FALLBACK_TRX ?? '') || 30;
+    const fullHost = env.ANKR_API_KEY
+      ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}`
+      : 'https://api.trongrid.io';
+    const tronWeb = new TronWeb({ fullHost, privateKey: sponsorKey });
+    const tx = await tronWeb.trx.sendTransaction(userAddress, Math.round(fallbackTrx * 1_000_000));
+    const txHash = (tx as any)?.txid || (tx as any)?.transaction?.txID || '';
+    console.log(`[TronEnergy] Fallback: sent ${fallbackTrx} TRX to ${userAddress}, tx=${txHash}`);
+    return { action: 'trx_sent', txHash };
+  } catch (e) {
+    console.error('[TronEnergy] Fallback TRX transfer failed:', e);
+    return { action: 'none' };
+  }
 }
