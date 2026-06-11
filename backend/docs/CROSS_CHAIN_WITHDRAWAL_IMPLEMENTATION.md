@@ -11,6 +11,7 @@
 创建了新的路由文件：`/Users/jong-un/mullet-projects/backend/src/routes/solana-wallet-bridge.ts`
 
 **核心功能：**
+
 - ✅ `/api/solana-wallet-bridge/withdraw` - 跨链出金 API
 - ✅ `/api/solana-wallet-bridge/quote` - 桥接报价查询
 - ✅ 集成 deBridge API 获取桥接交易数据
@@ -19,6 +20,7 @@
 - ✅ 支持 6 条主要区块链网络
 
 **技术亮点：**
+
 - 🔐 使用 Privy Server Wallet（服务器托管钱包）
 - 💰 Gas 费用由平台赞助（用户无需持有 SOL）
 - ⚡ 桥接时间：2-10分钟（Tron 5-15分钟）
@@ -38,6 +40,7 @@ app.route('/api/solana-wallet-bridge', solanaWalletBridgeRoutes);
 修改了 `/Users/jong-un/mullet-projects/mullet-frontend/src/components/Web/DepositWithdrawModal/WithdrawModal.tsx`
 
 **变更内容：**
+
 - 🔄 从调用 `/api/debridge/withdraw`（Cobo专用）改为 `/api/solana-wallet-bridge/withdraw`（Privy专用）
 - ✨ 保持了原有的用户界面和交互逻辑
 - ✅ 链选择、代币选择、地址验证全部保留
@@ -163,6 +166,7 @@ curl -X POST https://api.mulletfinance.xyz/api/solana-wallet-bridge/withdraw \
 ### 3. Gas Sponsorship
 
 所有通过 Privy Server Wallet 的交易都自动启用 Gas Sponsorship：
+
 - ✅ 用户无需持有 SOL 即可完成交易
 - ✅ 所有网络费用由平台承担
 - ✅ 提升用户体验（零摩擦）
@@ -194,6 +198,7 @@ curl -X POST https://api.mulletfinance.xyz/api/solana-wallet-bridge/withdraw \
 ## 🧪 测试建议
 
 ### 测试案例
+
 1. ✅ Solana → Ethereum ($10 USDC)
 2. ✅ Solana → BSC ($10 USDC)  
 3. ✅ Solana → Arbitrum ($10 USDC)
@@ -202,6 +207,7 @@ curl -X POST https://api.mulletfinance.xyz/api/solana-wallet-bridge/withdraw \
 6. ⚠️ Solana → Tron ($20 USDT) - 需要两步桥接
 
 ### 错误场景测试
+
 - [ ] 金额小于最小值
 - [ ] 无效的目标地址
 - [ ] 钱包余额不足
@@ -210,16 +216,19 @@ curl -X POST https://api.mulletfinance.xyz/api/solana-wallet-bridge/withdraw \
 ## 📈 下一步优化
 
 ### P0 - 必须完成
+
 - [ ] 添加订单状态查询 API
 - [ ] 实现失败重试机制
 - [ ] 监控和告警系统
 
 ### P1 - 用户体验
+
 - [ ] 实时到账通知（WebSocket）
 - [ ] 桥接进度可视化
 - [ ] 预估到账时间动态更新
 
 ### P2 - 高级功能
+
 - [ ] Tron 两步桥接自动化
 - [ ] 动态路由选择（最优费用）
 - [ ] 批量出金支持

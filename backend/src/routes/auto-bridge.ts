@@ -216,7 +216,8 @@ async function getTronNativeBalance(address: string): Promise<bigint> {
 async function autoSponsorTronWallet(
   address: string,
   tradeAccountId: string,
-  env: Env
+  env: Env,
+  targetTrxOverride?: number, // 指定目标余额(TRX)；不传则用 TRON_INITIAL_FUNDING(默认40)
 ): Promise<{
   success: boolean;
   txHash?: string;
@@ -244,7 +245,8 @@ async function autoSponsorTronWallet(
 
   try {
     const faucetPrivateKey = env.TRON_OKX_FAUCET_PRIVATE_KEY;
-    const targetAmount = parseFloat(env.TRON_INITIAL_FUNDING || '40'); // 目标余额：40 TRX
+    // 目标余额：调用方可覆盖（租到能量时只需少量带宽费），否则回落 TRON_INITIAL_FUNDING(默认40)
+    const targetAmount = targetTrxOverride ?? parseFloat(env.TRON_INITIAL_FUNDING || '40');
 
     if (!faucetPrivateKey) {
       console.error(`[AutoSponsor:TRON] Faucet private key not configured`);
@@ -1379,7 +1381,7 @@ async function executeTronBridge(
     let energyReady = false;
     try {
       const { ensureEnergyForCollection } = await import('../services/tron-energy.service');
-      const bridgeEnergy = parseInt(env.TRON_BRIDGE_ENERGY ?? '', 10) || 200000; // approve(~32k)+下单(~130k)+余量
+      const bridgeEnergy = parseInt(env.TRON_BRIDGE_ENERGY ?? '', 10) || 330000; // 实测 approve(~100k)+下单(~209k)≈309k，+7% 余量
       const er = await ensureEnergyForCollection(walletAddress, env, bridgeEnergy);
       energyReady = er.action === 'rented' || er.action === 'none';
       console.log(`[AutoBridge:TRON] ⚡ energy: ${er.action} (target ${bridgeEnergy}, orderId=${er.txHash ?? 'none'})`);
@@ -1409,7 +1411,8 @@ async function executeTronBridge(
           throw new Error('Cannot find tradeAccountId for TRON wallet');
         }
         
-        const sponsorResult = await autoSponsorTronWallet(walletAddress, tradeAccountId, env);
+        // 传入目标余额：租到能量时只补到少量(15)，否则 40
+        const sponsorResult = await autoSponsorTronWallet(walletAddress, tradeAccountId, env, parseFloat(fundingAmount));
         if (sponsorResult.success) {
           console.log(`[AutoBridge:TRON] ✅ Auto-sponsor success! TxHash: ${sponsorResult.txHash}`);
           
