@@ -413,6 +413,11 @@ public class TradeSolanaSyncCron {
             request.setChangeType(changeType);
             request.setRequestId(txEntity.getRequestId());
             request.setToken(token);
+            // changeType=6（返佣/赠金）：平台钱包发放，无 fromAddress；传 bizType 让后端选源钱包
+            // （commission→MUSD_AGENT，gift→MUSD_ACTIVITY）。
+            if (changeType == 6) {
+                request.setBizType(TradeSyncType.GIFT.equals(entity.getType()) ? "gift" : "commission");
+            }
             // 将业务 Memo 合并进转账交易（backend 在同一笔 Solana 交易中附加 Memo 指令）
             String memoParam = entity.getMemoParam();
             if (memoParam != null && !memoParam.isEmpty()) {

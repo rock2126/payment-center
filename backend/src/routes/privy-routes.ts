@@ -451,6 +451,7 @@ export function createCoboRoutes() {
         memo?: string;
         token?: string;
         chainId?: string;
+        bizType?: string;   // changeType=6 专用：commission(返佣)→MUSD_AGENT，gift(赠金)→MUSD_ACTIVITY
       };
 
       const {
@@ -462,8 +463,39 @@ export function createCoboRoutes() {
         requestId: providedRequestId,
         memo,
         token = "USDC",
-        chainId = "SOL"
+        chainId = "SOL",
+        bizType,
       } = body;
+
+      // ── changeType=6（返佣 COMMISSION / 赠金 GIFT）：平台钱包 Safeheron 发放 MUSD，无需 fromAddress ──
+      // 由 bizType 选源钱包；幂等键由 requestId 派生传给 Safeheron createTransaction，防 Java 重试双发。
+      if (changeType === 6) {
+        const { payoutMusdFromPlatform } = await import('../services/platform-payout');
+        const { PlatformWalletType } = await import('../services/platform-wallet');
+        const bt = String(bizType || '').toLowerCase();
+        const walletType = (bt === 'gift' || bt === 'activity') ? PlatformWalletType.MUSD_ACTIVITY
+          : (bt === 'commission' || bt === 'rebate' || bt === 'agent') ? PlatformWalletType.MUSD_AGENT
+          : null;
+        if (!walletType) {
+          return c.json({ success: false, error: "changeType=6 requires bizType: 'commission' or 'gift'" }, 400);
+        }
+        if (!tradeAccountId || !amount) {
+          return c.json({ success: false, error: "changeType=6 requires tradeAccountId and amount" }, 400);
+        }
+        const reqId = providedRequestId || `GIFT-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+        const txKey = `gift_${reqId.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
+        try {
+          const r = await payoutMusdFromPlatform(c.env, walletType, String(tradeAccountId), amount, memo || `${bt} payout ${reqId}`, txKey);
+          console.log(`[Transfer] changeType=6 ${bt} → ${walletType}: user=${tradeAccountId} amount=${amount} tx=${r.txHash} reqId=${reqId}`);
+          return c.json({
+            success: true,
+            data: { requestId: reqId, privyTransactionId: r.txHash, coboTransactionId: r.txHash, status: 'confirmed', message: `${bt} payout submitted` },
+          });
+        } catch (err: any) {
+          console.error(`[Transfer] changeType=6 ${bt} payout failed: user=${tradeAccountId} reqId=${reqId}: ${err.message}`);
+          return c.json({ success: false, error: err.message }, 500);
+        }
+      }
 
       if (!fromAddress || !toAddress || !amount) {
         return c.json({

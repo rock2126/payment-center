@@ -49,6 +49,7 @@ export async function payoutMusdFromPlatform(
   tradeAccountId: string,
   amount: bigint | string,
   note?: string,
+  txKey?: string,   // 幂等键：同 txKey 重复调用直接返回已有交易（防 Java 重试双发）
 ): Promise<PayoutResult> {
   const baseUnits = normalizeToBaseUnits(amount);
   if (baseUnits <= 0n) throw new Error('payout amount must be > 0');
@@ -68,6 +69,7 @@ export async function payoutMusdFromPlatform(
 
   const txService = createTransactionService(env);
   const tx = await txService.createTransaction({
+    ...(txKey ? { txKey } : {}),
     walletId,
     fromAddress,
     toAddress: user.address,

@@ -45,9 +45,15 @@ public class PrivyTransferRequest implements Serializable {
     private String requestId;
 
     /**
-     * 变更类型：3-消费，4-退款，5-划转
+     * 变更类型：3-消费，4-退款，5-划转，6-返佣/赠金
      */
     private Integer changeType;
+
+    /**
+     * 业务子类型（changeType=6 时必填）：commission(返佣) / gift(赠金)。
+     * 后端据此选平台源钱包（commission→MUSD_AGENT，gift→MUSD_ACTIVITY）。
+     */
+    private String bizType;
 
     /**
      * 备注
