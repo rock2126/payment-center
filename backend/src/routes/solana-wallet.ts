@@ -37,14 +37,18 @@ async function batchRpcWithRetry(
   rpcUrl: string,
   requests: any[],
   attempts = 3,
+  perAttemptTimeoutMs = 5000,
 ): Promise<Map<number, any>> {
   let lastErr: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
+      // ⏱️ 每次尝试加超时中断：RPC/网络偶发挂起连接时，fetch 无超时会阻塞数十~上百秒
+      //（曾观测到单次 154s）。超时即中断重试，把最坏延迟压到 ≈ attempts × timeout。
       const res = await fetch(rpcUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(requests),
+        signal: AbortSignal.timeout(perAttemptTimeoutMs),
       });
       if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
       const data = (await res.json()) as any[];
