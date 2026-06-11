@@ -875,6 +875,36 @@ export async function checkWalletDeposits(
             console.error(`[DepositMonitor] ❌ Auto-swap error:`, swapError.message);
           }
         }
+
+        // 🔥 Solana USDC 残留兜底归集（解耦于 delta 检测）：
+        // 用户子地址的 USDC 应在入金处理后归零；若上一轮「铸了 MUSD 但没归集」
+        //（旧代码 alreadyMinted 分支跳过 / 归集失败 / 进程中断），KV 基线会卡在高水位，
+        // delta 门 (current>previous) 永远进不去 → USDC 永久孤儿。这里以「链上余额>0」为准
+        // 把残留全额扫到金库，自愈这类卡单、也兜底未来任何归集缺口。
+        // 安全性：①不铸 MUSD（铸币由 delta 路径 + musd:mint:dedup 负责，此处只搬 USDC）；
+        //        ②不写 deposits/ledger（避免重复记账）；③进入 else 分支意味着该余额在更早一轮
+        //          已被 delta 门检测并入账过（已铸 MUSD），不会出现「未上账先扫走」的竞态吞单；
+        //        ④不改 balanceKey，以链上余额为唯一真相（成功→下轮 current=0 自动跳过；失败→保留重试）。
+        if (chain === 'solana' && symbol === 'USDC' && currentBigInt > 0n
+            && privyUserId && privyUserId !== 'unknown'
+            && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
+          // 短锁防与 delta 路径的后台异步归集竞态（避免同一笔残留被重复广播）
+          const residualLockKey = `consol:residual:solana:USDC:${walletAddress}`;
+          if (await env.KV?.get(residualLockKey)) {
+            console.log(`[DepositMonitor] ⏭️ 残留 USDC 归集冷却中，skip: ${walletAddress.slice(0, 12)}…`);
+          } else {
+            await env.KV?.put(residualLockKey, '1', { expirationTtl: 180 });
+            try {
+              console.log(`[DepositMonitor] 🧹 检测到未归集残留 USDC ${balanceResult.formatted}，兜底归集 userId=${privyUserId}...`);
+              const res = await consolidateUsdc(env, currentBigInt, privyUserId);
+              if (res) {
+                console.log(`[DepositMonitor] ✅ 残留 USDC 兜底归集 → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${currentBigInt} txHash=${res.txHash}`);
+              }
+            } catch (residualErr: any) {
+              console.error(`[DepositMonitor] ❌ 残留 USDC 兜底归集失败，下轮重试: ${residualErr.message}`);
+            }
+          }
+        }
       }
 
     } catch (error) {
