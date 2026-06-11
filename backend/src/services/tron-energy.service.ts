@@ -176,25 +176,30 @@ export async function undelegateEnergy(
 export async function ensureEnergyForCollection(
   userAddress: string,
   env: Env,
+  energyAmount: number = TRC20_TRANSFER_ENERGY,
 ): Promise<{ action: 'none' | 'rented' | 'trx_sent'; txHash?: string }> {
   const status = await checkEnergy(userAddress, env);
 
-  if (status.hasEnough) {
+  // 已有足够能量（覆盖目标额度）→ 不处理
+  if (status.energy >= energyAmount) {
     return { action: 'none' };
   }
+
+  // 只租缺口部分，避免对已有能量重复付费
+  const need = energyAmount - status.energy;
 
   // 动态 import 避免循环依赖
   const { rentEnergy } = await import('./tron-energy-rental');
 
   try {
-    // 向第三方（TronSave）租赁 Energy，租期 1 小时足够覆盖一次 TRC-20 归集/桥接
+    // 向第三方（TronSave）租赁 Energy，租期 1 小时足够覆盖一次 approve + 桥接/归集
     const result = await rentEnergy({
       toAddress: userAddress,
-      energyAmount: TRC20_TRANSFER_ENERGY,
+      energyAmount: need,
       durationHours: 1,
       env,
     });
-    console.log(`[TronEnergy] Rented ${TRC20_TRANSFER_ENERGY} energy for ${userAddress} via ${result.provider}, orderId=${result.orderId}`);
+    console.log(`[TronEnergy] Rented ${need} energy for ${userAddress} via ${result.provider}, orderId=${result.orderId}`);
     return { action: 'rented', txHash: result.orderId };
   } catch (e) {
     console.error('[TronEnergy] Rental failed, falling back to TRX transfer:', e);

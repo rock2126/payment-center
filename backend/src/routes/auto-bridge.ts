@@ -1374,12 +1374,29 @@ async function executeTronBridge(
     console.log(`[AutoBridge:TRON] TRON wallet: ${walletAddress}`);
     console.log(`[AutoBridge:TRON] BSC recipient: ${evmWalletAddress}`);
     
-    // 🔥 检查 TRX 余额（用于gas费）
+    // ⚡ 桥接前租能量：covers approve + deBridge 下单两笔合约调用，大幅降低 TRX 燃烧。
+    //    只有过了 $20 桥接闸门、确定要桥的入金才走到这里 → 不浪费。
+    let energyReady = false;
+    try {
+      const { ensureEnergyForCollection } = await import('../services/tron-energy.service');
+      const bridgeEnergy = parseInt(env.TRON_BRIDGE_ENERGY ?? '', 10) || 200000; // approve(~32k)+下单(~130k)+余量
+      const er = await ensureEnergyForCollection(walletAddress, env, bridgeEnergy);
+      energyReady = er.action === 'rented' || er.action === 'none';
+      console.log(`[AutoBridge:TRON] ⚡ energy: ${er.action} (target ${bridgeEnergy}, orderId=${er.txHash ?? 'none'})`);
+    } catch (e: any) {
+      console.warn(`[AutoBridge:TRON] ⚡ energy ensure failed (will rely on TRX burn): ${e.message}`);
+    }
+
+    // 🔥 检查 TRX 余额（带宽 + gas）。
+    //    租到能量 → 只需少量 TRX 覆盖带宽（TRON_BRIDGE_MIN_TRX，默认 15）；
+    //    租赁失败 → 回落全额 TRX 燃烧（TRON_INITIAL_FUNDING，默认 40）。
     let trxBalance = await getTronNativeBalance(walletAddress);
-    const fundingAmount = env.TRON_INITIAL_FUNDING || '40';
-    const requiredTrx = BigInt(parseFloat(fundingAmount) * 1_000_000); // 从环境变量读取，单位：TRX
-    
-    console.log(`[AutoBridge:TRON] TRX balance: ${trxBalance} sun, required: ${requiredTrx} sun`);
+    const fundingAmount = energyReady
+      ? (env.TRON_BRIDGE_MIN_TRX || '15')
+      : (env.TRON_INITIAL_FUNDING || '40');
+    const requiredTrx = BigInt(Math.round(parseFloat(fundingAmount) * 1_000_000)); // 单位：TRX → SUN
+
+    console.log(`[AutoBridge:TRON] TRX balance: ${trxBalance} sun, required: ${requiredTrx} sun (energyReady=${energyReady})`);
     
     if (trxBalance < requiredTrx) {
       console.log(`[AutoBridge:TRON] 💰 Insufficient TRX, attempting auto-sponsor...`);
