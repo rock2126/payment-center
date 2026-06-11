@@ -184,22 +184,18 @@ export async function ensureEnergyForCollection(
   }
 
   // 动态 import 避免循环依赖
-  const { getRentalQuote, rentEnergy } = await import('./tron-energy-rental');
+  const { rentEnergy } = await import('./tron-energy-rental');
 
   try {
-    // 尝试租赁 Energy
-    const quotes = await getRentalQuote(TRC20_TRANSFER_ENERGY, 1);
-    if (quotes.length > 0) {
-      const best = quotes[0]!;
-      const result = await rentEnergy({
-        toAddress: userAddress,
-        energyAmount: TRC20_TRANSFER_ENERGY,
-        durationHours: 1,
-        provider: best.provider,
-        env,
-      });
-      return { action: 'rented', txHash: result.txHash };
-    }
+    // 向第三方（TronSave）租赁 Energy，租期 1 小时足够覆盖一次 TRC-20 归集/桥接
+    const result = await rentEnergy({
+      toAddress: userAddress,
+      energyAmount: TRC20_TRANSFER_ENERGY,
+      durationHours: 1,
+      env,
+    });
+    console.log(`[TronEnergy] Rented ${TRC20_TRANSFER_ENERGY} energy for ${userAddress} via ${result.provider}, orderId=${result.orderId}`);
+    return { action: 'rented', txHash: result.orderId };
   } catch (e) {
     console.error('[TronEnergy] Rental failed, falling back to TRX transfer:', e);
   }

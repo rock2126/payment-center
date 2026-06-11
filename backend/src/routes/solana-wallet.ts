@@ -20,8 +20,49 @@ import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
 import { isPrivyAuthError } from '../utils/privy-error';
+import { getSolPriceUsd } from '../utils/sol-price';
 
 const app = new Hono<{ Bindings: Env }>();
+
+/**
+ * 批量 JSON-RPC，带重试 + 退避。
+ *
+ * 整批失败（HTTP 错误 / 响应非数组 / 长度不符 / 任一子请求返回 error）会重试；
+ * 重试用尽后抛错，由上层返回错误 —— 不再把网关 "Proxy error" 静默降级成「全 0 余额 + HTTP 200」。
+ *
+ * 注：getBalance 对 0 SOL、getTokenAccountsByOwner 对无 token 账户都返回 success（value 为 0 / 空数组），
+ * 不会产生 error，因此「任一子请求 error」可安全判定为整批失败并重试。
+ */
+async function batchRpcWithRetry(
+  rpcUrl: string,
+  requests: any[],
+  attempts = 3,
+): Promise<Map<number, any>> {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(requests),
+      });
+      if (!res.ok) throw new Error(`RPC HTTP ${res.status}`);
+      const data = (await res.json()) as any[];
+      if (!Array.isArray(data) || data.length !== requests.length) {
+        throw new Error('malformed batch RPC response');
+      }
+      const errored = data.find((d) => d?.error);
+      if (errored) throw new Error(errored.error?.message || 'RPC error');
+      const map = new Map<number, any>();
+      data.forEach((d) => map.set(d.id, d));
+      return map;
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts - 1) await new Promise((r) => setTimeout(r, 200 * (i + 1)));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('batch RPC failed');
+}
 
 // Initialize Privy server-auth client (for token verification)
 function getPrivyServerAuthClient(env: Env) {
@@ -819,33 +860,11 @@ app.get('/balance', async (c) => {
       { jsonrpc: '2.0', id: 3, method: 'getTokenAccountsByOwner', params: [walletAddress, { mint: USDT_MINT }, { encoding: 'jsonParsed' }] },
     ];
 
-    // SOL 价格：先读 KV 缓存，并发刷新 Binance（3s 超时），失败用缓存兜底
-    const cachedPriceStr = await c.env.KV?.get('sol:price:usd').catch(() => null);
-    const cachedPrice = cachedPriceStr ? parseFloat(cachedPriceStr) : 0;
-
-    const [batchResults, solPriceResult] = await Promise.all([
-      // Helius batch RPC（3 个请求合并为 1 次）
-      fetch(rpcUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rpcRequests) })
-        .then(r => r.json() as Promise<any[]>)
-        .catch(() => [] as any[]),
-
-      // Binance SOL 价格，3s 超时降级到 null
-      Promise.race([
-        fetch('https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDC').then(r => r.json() as Promise<any>),
-        new Promise<null>(resolve => setTimeout(() => resolve(null), 3000)),
-      ]).catch(() => null),
+    // 批量 RPC（带重试，整批失败抛错）+ SOL 价格（Jupiter）并发
+    const [batchMap, solPrice] = await Promise.all([
+      batchRpcWithRetry(rpcUrl, rpcRequests),
+      getSolPriceUsd(c.env),
     ]);
-
-    const batchMap = new Map<number, any>();
-    if (Array.isArray(batchResults)) batchResults.forEach((r: any) => batchMap.set(r.id, r));
-
-    // 异步写回 KV 价格缓存（TTL 2分钟，不阻断响应）
-    const freshPrice = (solPriceResult as any)?.price ? parseFloat((solPriceResult as any).price) : 0;
-    if (freshPrice > 0) {
-      c.executionCtx?.waitUntil?.(
-        c.env.KV?.put('sol:price:usd', String(freshPrice), { expirationTtl: 120 }).catch(() => {})
-      );
-    }
 
     const solBalanceResult = batchMap.get(1) ?? {};
     const usdcResult       = batchMap.get(2) ?? {};
@@ -855,8 +874,6 @@ app.get('/balance', async (c) => {
     const solLamports: number = solBalanceResult.result?.value || 0;
     const solAmount = solLamports / 1e9;
     const solFormatted = solAmount.toFixed(9);
-    // 优先 Binance 实时价，超时则用 KV 缓存价
-    const solPrice: number = freshPrice > 0 ? freshPrice : cachedPrice;
     const solUsdValue = parseFloat((solAmount * solPrice).toFixed(2));
 
     // USDC

@@ -81,6 +81,10 @@ export interface Env {
 	// TRON Network Configuration
 	TRONGRID_API_KEY?: string;
 	ANKR_API_KEY?: string;
+	// TRON Energy Rental (TronSave)
+	TRONSAVE_API_KEY?: string; // Set via: wrangler secret put TRONSAVE_API_KEY
+	TRONSAVE_API_URL?: string; // Optional override, default https://api.tronsave.io (testnet: https://api-dev.tronsave.io)
+	TRX_PRICE_USD?: string;    // Optional TRX/USD estimate for rental cost alerts (default 0.12)
 	// TRON Transaction Sponsorship
 	TRON_SPONSOR_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_SPONSOR_PRIVATE_KEY (TRON energy/bandwidth sponsorship)
 	TRON_OKX_FAUCET_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_OKX_FAUCET_PRIVATE_KEY

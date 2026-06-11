@@ -226,7 +226,6 @@ export async function resetWalletMonitorDedup(env: Env): Promise<{ cleared: stri
 
 const MUSD_MINT_ADDRESS = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
 const USDC_MINT_ADDRESS = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
-const TOKEN_DECIMALS = 6;
 
 /** MUSD 托管钱包地址（与 USDC 池地址不同，可用 env.MUSD_WALLET_ADDRESS 覆盖） */
 const MUSD_WALLET_ADDRESS_DEFAULT = '9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y';
@@ -245,27 +244,21 @@ async function getSplTokenBalance(
   walletAddress: string,
   mintAddress: string,
 ): Promise<number> {
-  const res = await fetch(rpcUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'getTokenAccountsByOwner',
-      params: [
-        walletAddress,
-        { mint: mintAddress },
-        { encoding: 'jsonParsed' },
-      ],
-    }),
-  });
-  const data = await res.json() as any;
-  if (data.error) throw new Error(data.error.message || 'RPC error');
-  if (data.result?.value?.length > 0) {
-    const raw = data.result.value[0].account.data.parsed.info.tokenAmount.amount as string;
-    return Number(raw) / Math.pow(10, TOKEN_DECIMALS);
+  const { Connection, PublicKey } = await import('@solana/web3.js');
+  const { getAssociatedTokenAddressSync } = await import('@solana/spl-token');
+  const connection = new Connection(rpcUrl);
+  // 直接推导 ATA 后用 getTokenAccountBalance 单账户直读，避免 getTokenAccountsByOwner
+  // 这类重查询在 RPC 网关层偶发超时 → "Proxy error"（USDC/MUSD 均为经典 SPL Token）。
+  const ata = getAssociatedTokenAddressSync(new PublicKey(mintAddress), new PublicKey(walletAddress));
+  try {
+    const res = await connection.getTokenAccountBalance(ata);
+    return Number(res.value.uiAmountString ?? res.value.uiAmount ?? 0);
+  } catch (err) {
+    // ATA 不存在（钱包从未持有该 token）→ 余额视为 0；其它错误（含网关故障）向上抛出告警
+    const msg = String((err as Error)?.message ?? err);
+    if (msg.includes('could not find account') || msg.includes('Invalid param')) return 0;
+    throw err;
   }
-  return 0;
 }
 
 export async function checkLbLdPoolBalances(env: Env): Promise<void> {

@@ -1,145 +1,72 @@
 /**
- * Tron Energy Rental Service
+ * Tron Energy Rental Service —— TronSave
  *
- * 对接第三方 Energy 租赁平台：
- *   - TronEnergy.io  (provider: 'tronergy')
- *   - just.network   (provider: 'justnetwork')
+ * 第三方能量租赁商：TronSave（https://tronsave.io）
+ *   - 估价  POST /v2/estimate-buy-resource
+ *   - 下单  POST /v2/buy-resource
+ *   - 查单  GET  /v2/order/{orderId}
+ *   - 鉴权  请求头 `apikey: <TRONSAVE_API_KEY>`
  *
- * 提供双轨并行询价，自动选择最优报价。
- *
+ * 文档：https://docs.tronsave.io/developers/api-reference
  * 数据库：tron_energy_rentals（safeheron D1）
+ *
+ * 单位说明：
+ *   - resourceAmount：能量数量（无量纲，如 65000）
+ *   - durationSec   ：租期（秒）
+ *   - 金额          ：SUN（1 TRX = 1_000_000 SUN）
  */
 
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../database/safeheron-schema';
 import type { Env } from '../index';
 
-export type EnergyProvider = 'tronergy' | 'justnetwork';
+export type EnergyProvider = 'tronsave';
+
+/** 价格档位：FAST 撮合快、价高；MEDIUM 均衡；SLOW 便宜但可能慢 */
+export type UnitPriceTier = 'FAST' | 'MEDIUM' | 'SLOW';
 
 export interface RentalQuote {
   energyAmount: number;
-  durationHours: number;
-  costTRX: string;
+  durationSec: number;
+  costTRX: string;     // 预估总价（TRX）
   costUSD: string;
+  unitPriceSun: number;        // 单位能量价（SUN）
+  availableResource: number;   // 市场当前可租能量
   provider: EnergyProvider;
 }
 
 export interface RentEnergyParams {
   toAddress: string;
   energyAmount: number;
-  durationHours: 1 | 3 | 24;
-  provider?: EnergyProvider;
+  durationHours: number;
+  unitPrice?: UnitPriceTier;
   env: Env;
 }
 
 export interface RentalResult {
-  txHash: string;
+  orderId: string;
   energyGranted: number;
   provider: EnergyProvider;
 }
 
-// TRX/USD price estimate (replace with real oracle if needed)
-const TRX_PRICE_USD = 0.12;
+const DEFAULT_BASE_URL = 'https://api.tronsave.io';
+const DEFAULT_UNIT_PRICE: UnitPriceTier = 'MEDIUM';
+const SUN_PER_TRX = 1_000_000;
 
-// ─────────────────────────────────────────────────────────────────────────────
-// TronEnergy.io API
-// ─────────────────────────────────────────────────────────────────────────────
-async function quoteTronergy(energyAmount: number, durationHours: number): Promise<RentalQuote | null> {
-  try {
-    const res = await fetch(
-      `https://api.tronyield.com/v1/energy/price?energy=${energyAmount}&duration=${durationHours}h`,
-      { headers: { 'Content-Type': 'application/json' } },
-    );
-    if (!res.ok) return null;
-    const data = await res.json() as { price_trx?: number };
-    const costTRX = (data.price_trx ?? 0).toFixed(6);
-    return {
-      energyAmount,
-      durationHours,
-      costTRX,
-      costUSD: (parseFloat(costTRX) * TRX_PRICE_USD).toFixed(4),
-      provider: 'tronergy',
-    };
-  } catch {
-    return null;
-  }
+function getBaseUrl(env: Env): string {
+  return (env as any).TRONSAVE_API_URL || DEFAULT_BASE_URL;
 }
 
-async function rentFromTronergy(params: RentEnergyParams): Promise<RentalResult> {
-  const res = await fetch('https://api.tronyield.com/v1/energy/delegate', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${(params.env as any).TRONERGY_API_KEY ?? ''}`,
-    },
-    body: JSON.stringify({
-      receiver: params.toAddress,
-      energy: params.energyAmount,
-      duration: `${params.durationHours}h`,
-    }),
-  });
+function getTrxPriceUsd(env: Env): number {
+  const raw = (env as any).TRX_PRICE_USD;
+  const n = raw ? parseFloat(raw) : NaN;
+  return !isNaN(n) && n > 0 ? n : 0.12; // 兜底估值
+}
 
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`[TronEnergy] TronEnergy.io rental failed: ${res.status} ${text}`);
-  }
-
-  const data = await res.json() as { txId?: string; energy?: number };
+function authHeaders(env: Env): Record<string, string> {
   return {
-    txHash: data.txId ?? '',
-    energyGranted: data.energy ?? params.energyAmount,
-    provider: 'tronergy',
-  };
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// just.network API
-// ─────────────────────────────────────────────────────────────────────────────
-async function quoteJustNetwork(energyAmount: number, durationHours: number): Promise<RentalQuote | null> {
-  try {
-    const res = await fetch(
-      `https://api.just.network/v1/energy/quote?amount=${energyAmount}&duration=${durationHours}`,
-      { headers: { 'Content-Type': 'application/json' } },
-    );
-    if (!res.ok) return null;
-    const data = await res.json() as { cost_trx?: number };
-    const costTRX = (data.cost_trx ?? 0).toFixed(6);
-    return {
-      energyAmount,
-      durationHours,
-      costTRX,
-      costUSD: (parseFloat(costTRX) * TRX_PRICE_USD).toFixed(4),
-      provider: 'justnetwork',
-    };
-  } catch {
-    return null;
-  }
-}
-
-async function rentFromJustNetwork(params: RentEnergyParams): Promise<RentalResult> {
-  const res = await fetch('https://api.just.network/v1/energy/rent', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Api-Key': (params.env as any).JUST_NETWORK_API_KEY ?? '',
-    },
-    body: JSON.stringify({
-      to: params.toAddress,
-      amount: params.energyAmount,
-      duration: params.durationHours,
-    }),
-  });
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`[TronEnergy] just.network rental failed: ${res.status} ${text}`);
-  }
-
-  const data = await res.json() as { hash?: string; granted?: number };
-  return {
-    txHash: data.hash ?? '',
-    energyGranted: data.granted ?? params.energyAmount,
-    provider: 'justnetwork',
+    'Content-Type': 'application/json',
+    apikey: (env as any).TRONSAVE_API_KEY ?? '',
   };
 }
 
@@ -148,38 +75,79 @@ async function rentFromJustNetwork(params: RentEnergyParams): Promise<RentalResu
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * 获取租赁报价（并行询价，按价格排序）
+ * 估价：返回 TronSave 当前租赁报价（失败返回 null，不抛错以便上层降级）。
  */
 export async function getRentalQuote(
+  env: Env,
   energyAmount: number,
   durationHours: number,
-): Promise<RentalQuote[]> {
-  const [troneergy, justnet] = await Promise.all([
-    quoteTronergy(energyAmount, durationHours),
-    quoteJustNetwork(energyAmount, durationHours),
-  ]);
-
-  return [troneergy, justnet]
-    .filter((q): q is RentalQuote => q !== null)
-    .sort((a, b) => parseFloat(a.costTRX) - parseFloat(b.costTRX));
+  receiver: string,
+  unitPrice: UnitPriceTier = DEFAULT_UNIT_PRICE,
+): Promise<RentalQuote | null> {
+  if (!(env as any).TRONSAVE_API_KEY) {
+    console.warn('[TronSave] TRONSAVE_API_KEY not configured, skip quote');
+    return null;
+  }
+  const durationSec = Math.round(durationHours * 3600);
+  try {
+    const res = await fetch(`${getBaseUrl(env)}/v2/estimate-buy-resource`, {
+      method: 'POST',
+      headers: authHeaders(env),
+      body: JSON.stringify({
+        receiver,
+        resourceType: 'ENERGY',
+        resourceAmount: energyAmount,
+        durationSec,
+        unitPrice,
+      }),
+    });
+    if (!res.ok) {
+      console.error(`[TronSave] estimate failed: ${res.status} ${await res.text()}`);
+      return null;
+    }
+    const data = await res.json() as {
+      unitPrice?: number;
+      durationSec?: number;
+      estimateTrx?: number;       // SUN
+      availableResource?: number;
+    };
+    const costTRX = ((data.estimateTrx ?? 0) / SUN_PER_TRX).toFixed(6);
+    return {
+      energyAmount,
+      durationSec: data.durationSec ?? durationSec,
+      costTRX,
+      costUSD: (parseFloat(costTRX) * getTrxPriceUsd(env)).toFixed(4),
+      unitPriceSun: data.unitPrice ?? 0,
+      availableResource: data.availableResource ?? 0,
+      provider: 'tronsave',
+    };
+  } catch (e: any) {
+    console.error('[TronSave] estimate error:', e.message);
+    return null;
+  }
 }
 
 /**
- * 执行 Energy 租赁
+ * 执行 Energy 租赁：估价 → 下单 → 写 D1。
  *
- * 大额告警：单次租赁费用 > $50 时记录警告
+ * 大额告警：单次租赁费用 > $50 时记录警告并发 Lark。
+ * @throws 下单失败时抛错，由上层（ensureEnergyForCollection）捕获降级。
  */
 export async function rentEnergy(params: RentEnergyParams): Promise<RentalResult> {
-  const env = params.env;
+  const { env, toAddress, energyAmount, durationHours } = params;
+  const unitPrice = params.unitPrice ?? DEFAULT_UNIT_PRICE;
 
-  // 大额检查
-  const quotes = await getRentalQuote(params.energyAmount, params.durationHours);
-  const selectedProvider = params.provider ?? quotes[0]?.provider ?? 'tronergy';
-  const quote = quotes.find(q => q.provider === selectedProvider) ?? quotes[0];
+  if (!(env as any).TRONSAVE_API_KEY) {
+    throw new Error('[TronSave] TRONSAVE_API_KEY not configured');
+  }
+
+  const durationSec = Math.round(durationHours * 3600);
+
+  // 估价（用于大额告警 + D1 成本记录；失败不阻断下单）
+  const quote = await getRentalQuote(env, energyAmount, durationHours, toAddress, unitPrice);
 
   if (quote && parseFloat(quote.costUSD) > 50) {
-    console.warn(`[TronEnergy] Large rental: $${quote.costUSD} for ${params.energyAmount} energy`);
-    // 触发 Lark 告警
+    console.warn(`[TronSave] Large rental: $${quote.costUSD} for ${energyAmount} energy → ${toAddress}`);
     const webhookUrl = (env as any).LARK_WEBHOOK_URL;
     if (webhookUrl) {
       await fetch(webhookUrl, {
@@ -187,36 +155,107 @@ export async function rentEnergy(params: RentEnergyParams): Promise<RentalResult
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           msg_type: 'text',
-          content: { text: `⚠️ [Tron Energy] Large rental: $${quote.costUSD} for ${params.energyAmount} energy to ${params.toAddress}` },
+          content: { text: `⚠️ [Tron Energy] Large rental: $${quote.costUSD} for ${energyAmount} energy to ${toAddress}` },
         }),
       }).catch(() => {});
     }
   }
 
-  // 执行租赁
-  let result: RentalResult;
-  if (selectedProvider === 'justnetwork') {
-    result = await rentFromJustNetwork(params);
-  } else {
-    result = await rentFromTronergy(params);
+  // 下单
+  const res = await fetch(`${getBaseUrl(env)}/v2/buy-resource`, {
+    method: 'POST',
+    headers: authHeaders(env),
+    body: JSON.stringify({
+      receiver: toAddress,
+      resourceType: 'ENERGY',
+      resourceAmount: energyAmount,
+      durationSec,
+      unitPrice,
+      options: {
+        allowPartialFill: true,                  // 市场流动性不足时按可成交量部分成交
+        preventDuplicateIncompleteOrders: true,  // 同地址已有未完成订单时不重复下单
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`[TronSave] buy-resource failed: ${res.status} ${await res.text()}`);
+  }
+
+  const data = await res.json() as { orderId?: string };
+  if (!data.orderId) {
+    throw new Error(`[TronSave] buy-resource returned no orderId: ${JSON.stringify(data)}`);
   }
 
   // 写入 D1 记录
   if (env.D1_SAFEHERON_DATABASE) {
-    const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
-    const expiresAt = new Date(Date.now() + params.durationHours * 3_600_000);
-    await db.insert(schema.tronEnergyRentals).values({
-      targetAddress: params.toAddress,
-      energyAmount: params.energyAmount,
-      durationHours: params.durationHours,
-      costTrx: quote?.costTRX,
-      provider: selectedProvider,
-      rentalTxHash: result.txHash,
-      expiresAt,
-      status: 'active',
-      createdAt: new Date(),
-    });
+    try {
+      const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
+      const expiresAt = new Date(Date.now() + durationSec * 1000);
+      await db.insert(schema.tronEnergyRentals).values({
+        targetAddress: toAddress,
+        energyAmount,
+        durationHours,
+        costTrx: quote?.costTRX,
+        provider: 'tronsave',
+        rentalTxHash: data.orderId,   // TronSave 以 orderId 标识，后续可经 /v2/order 查交付
+        expiresAt,
+        status: 'active',
+        createdAt: new Date(),
+      });
+    } catch (dbErr: any) {
+      // D1 记录失败不影响租赁结果
+      console.error('[TronSave] failed to record rental in D1:', dbErr.message);
+    }
   }
 
-  return result;
+  return {
+    orderId: data.orderId,
+    energyGranted: energyAmount,
+    provider: 'tronsave',
+  };
+}
+
+export interface EnergyOrderStatus {
+  orderId: string;
+  resourceAmount: number;
+  fulfilledPercent: number;   // 100=全部成交，1-99=部分，0=待成交
+  remainAmount: number;
+  payoutAmountSun: number;
+  durationSec: number;
+}
+
+/**
+ * 查询订单交付状态（GET /v2/order/{orderId}）。
+ */
+export async function getEnergyOrderStatus(env: Env, orderId: string): Promise<EnergyOrderStatus | null> {
+  try {
+    const res = await fetch(`${getBaseUrl(env)}/v2/order/${orderId}`, {
+      method: 'GET',
+      headers: authHeaders(env),
+    });
+    if (!res.ok) {
+      console.error(`[TronSave] get order failed: ${res.status}`);
+      return null;
+    }
+    const data = await res.json() as {
+      id?: string;
+      resourceAmount?: number;
+      fulfilledPercent?: number;
+      remainAmount?: number;
+      payoutAmount?: number;
+      durationSec?: number;
+    };
+    return {
+      orderId: data.id ?? orderId,
+      resourceAmount: data.resourceAmount ?? 0,
+      fulfilledPercent: data.fulfilledPercent ?? 0,
+      remainAmount: data.remainAmount ?? 0,
+      payoutAmountSun: data.payoutAmount ?? 0,
+      durationSec: data.durationSec ?? 0,
+    };
+  } catch (e: any) {
+    console.error('[TronSave] get order error:', e.message);
+    return null;
+  }
 }

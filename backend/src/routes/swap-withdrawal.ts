@@ -30,6 +30,7 @@ import { PrivyClient } from '@privy-io/node';
 import type { AuthorizationContext } from '@privy-io/node';
 import * as schema from '../database/privy-schema';
 import type { Env } from '../index';
+import { getSolPriceUsd } from '../utils/sol-price';
 import {
   freezeBalance,
   deductFrozenBalance,
@@ -520,22 +521,10 @@ async function _jupiterQuote(params: {
   const toAmountMin = jupQuote.otherAmountThreshold ?? '0';
   const priceImpact = jupQuote.priceImpactPct ?? null;
 
-  // Fetch SOL price via Binance（same as solana-wallet.ts）, fall back to KV cache
+  // Fetch SOL price (Jupiter, shared helper), fall back to KV cache
   let solPriceUSD = 0;
   try {
-    const cachedPriceStr = await (env?.KV?.get('sol:price:usd').catch(() => null) ?? null);
-    const cachedPrice = cachedPriceStr ? parseFloat(cachedPriceStr) : 0;
-
-    const solPriceResult = await Promise.race([
-      fetch('https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDC').then(r => r.json() as Promise<any>),
-      new Promise<null>(resolve => setTimeout(() => resolve(null), 3000)),
-    ]).catch(() => null);
-
-    const freshPrice = (solPriceResult as any)?.price ? parseFloat((solPriceResult as any).price) : 0;
-    if (freshPrice > 0 && env?.KV) {
-      env.KV!.put('sol:price:usd', String(freshPrice), { expirationTtl: 10 }).catch(() => {});
-    }
-    solPriceUSD = freshPrice > 0 ? freshPrice : cachedPrice;
+    solPriceUSD = await getSolPriceUsd(env);
   } catch { /* ignore, fees will be null */ }
 
   // Jupiter fees: totalFeeAndDeposits covers sig fee + ATA deposits (lamports)
