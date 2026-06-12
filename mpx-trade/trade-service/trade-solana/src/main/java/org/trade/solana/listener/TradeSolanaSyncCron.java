@@ -319,15 +319,20 @@ public class TradeSolanaSyncCron {
                 ? entity.getAmount().abs()
                 : java.math.BigDecimal.ZERO;
 
+            // 出金统一从 LB/LD 协议金库出 USDC：用户子地址只持 MUSD（入金已归集，无 USDC），
+            // 从子地址转 USDC 必然 insufficient funds(0x1)。改走金库后，Worker 的金库出金分支
+            // 会先按 tradeAccountId 回收用户 MUSD（→MUSD管理钱包，回收失败则 block 防双花），再从金库付 USDC。
+            String withdrawFromAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+
             PrivyTransactionEntity txEntity = (existing != null) ? existing
                 : privyTransactionService.createWithdrawTransaction(
                     syncId, entity.getTradeAccountId(),
-                    entity.getFromAddress(), entity.getToAddress(),
+                    withdrawFromAddress, entity.getToAddress(),
                     withdrawAmount, null, null);
 
             PrivyWithdrawRequest request = new PrivyWithdrawRequest();
             request.setTradeAccountId(entity.getTradeAccountId());
-            request.setFromAddress(entity.getFromAddress());
+            request.setFromAddress(withdrawFromAddress);
             request.setToAddress(entity.getToAddress());
             request.setAmount(withdrawAmount);
             request.setRequestId(txEntity.getRequestId());
