@@ -174,7 +174,7 @@ public class SolanajClientImpl implements ISolanajClient {
 	@Override
 	@PreAuth("permitAll()")
 	@PostMapping(API_PREFIX + "/createWallet")
-	public R<CreateWalletResultVO> createWallet(@RequestHeader("Blade-Requested-With") String bladeRequestedWith, 
+	public R<CreateWalletResultVO> createWallet(@RequestHeader(value = "Blade-Requested-With", required = false) String bladeRequestedWith,
 			@RequestBody CreateWalletVO createWalletVO) {
 		try {
 			Long tradeAccountId = createWalletVO.getTradeAccountId();

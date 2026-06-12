@@ -77,7 +77,7 @@ public interface ISolanajClient {
 	 * @return 创建结果（包含钱包地址）
 	 */
 	@PostMapping(API_PREFIX + "/createWallet")
-	R<CreateWalletResultVO> createWallet(@RequestHeader("Blade-Requested-With") String bladeRequestedWith, @RequestBody CreateWalletVO createWalletVO);
+	R<CreateWalletResultVO> createWallet(@RequestHeader(value = "Blade-Requested-With", required = false) String bladeRequestedWith, @RequestBody CreateWalletVO createWalletVO);
 
 	/**
 	 * 提现（changeType=2）
