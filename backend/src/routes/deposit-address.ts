@@ -169,15 +169,6 @@ const CHAIN_CONFIGS: ChainConfig[] = [
         iconUrl: 'https://s2.coinmarketcap.com/static/img/coins/64x64/825.png',
         minDeposit: '20',
       },
-      {
-        symbol: 'USDC',
-        contractAddress: 'TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8',
-        decimals: 6,
-        displayDecimals: 2,
-        displayName: 'USD Coin',
-        iconUrl: 'https://assets.coingecko.com/coins/images/6319/standard/usdc.png',
-        minDeposit: '20',
-      },
     ],
   },
 ];
