@@ -33,3 +33,4 @@ logs/
 kora*
 Server-Access.md
 mullet-solana.pem
+.gstack/

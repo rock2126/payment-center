@@ -458,7 +458,7 @@ depositAddressRoutes.get('/supportedTokens', async (c) => {
  *     "estimatedTime": "3-5 分钟",
  *     "tips": [
  *       "Mullet只支持Solana链的USDC，转入非Solana链USDC资产Mullet会进行跨链桥交易/Swap交易",
- *       "最低充值5 USD，低于5 USD不上账"
+ *       "最低累计转入5 USD，低于5 USD不上账"
  *     ]
  *   }
  * }
@@ -529,7 +529,7 @@ depositAddressRoutes.get('/address', async (c) => {
       if (cfg.requiresBridge) {
         tips.push('Mullet只支持Solana链的USDC，转入非Solana链USDC资产Mullet会进行跨链桥交易/Swap交易');
       }
-      tips.push(`最低充值${cfg.minDeposit} USD，低于${cfg.minDeposit} USD不上账`);
+      tips.push(`最低累计转入${cfg.minDeposit} USD，低于${cfg.minDeposit} USD不上账`);
       tips.push('充值请勿转入不支持的币种，不支持的币种充值到该地址一律销毁处理');
       if (cfg.requiresBridge) {
         tips.push('跨链桥服务由多个桥服务商提供，Mullet会采用最优报价交易');
