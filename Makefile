@@ -164,8 +164,21 @@ upload: ## 仅上传 JAR 到远程服务器（不编译、不重启）
 	@echo "$(YELLOW)>>> 上传 JAR 到远程服务器...$(NC)"
 	@chmod 600 $(REMOTE_KEY)
 	@test -f $(JAR_SRC) || (echo "$(RED)❌ JAR 不存在，请先执行 make solana$(NC)" && exit 1)
-	@$(SCP_CMD) $(JAR_SRC) $(REMOTE_HOST):$(JAR_REMOTE)
-	@echo "$(GREEN)✅ JAR 上传完成$(NC)"
+	@LOCAL_MD5=$$(md5 -q $(JAR_SRC)); \
+	LOCAL_SIZE=$$(wc -c < $(JAR_SRC) | tr -d ' '); \
+	echo "  本地 JAR: $$LOCAL_SIZE 字节, MD5=$$LOCAL_MD5"; \
+	echo "$(YELLOW)  上传中（传到临时文件，校验后再替换）...$(NC)"; \
+	$(SCP_CMD) $(JAR_SRC) $(REMOTE_HOST):$(JAR_REMOTE).tmp; \
+	REMOTE_MD5=$$($(SSH_CMD) $(REMOTE_HOST) "md5sum $(JAR_REMOTE).tmp | awk '{print \$$1}'"); \
+	REMOTE_SIZE=$$($(SSH_CMD) $(REMOTE_HOST) "wc -c < $(JAR_REMOTE).tmp | tr -d ' '"); \
+	echo "  远程 JAR: $$REMOTE_SIZE 字节, MD5=$$REMOTE_MD5"; \
+	if [ "$$LOCAL_MD5" != "$$REMOTE_MD5" ] || [ "$$LOCAL_SIZE" != "$$REMOTE_SIZE" ]; then \
+		$(SSH_CMD) $(REMOTE_HOST) "rm -f $(JAR_REMOTE).tmp"; \
+		echo "$(RED)❌ MD5 校验失败！本地=$$LOCAL_MD5 远程=$$REMOTE_MD5$(NC)"; \
+		exit 1; \
+	fi; \
+	$(SSH_CMD) $(REMOTE_HOST) "mv $(JAR_REMOTE).tmp $(JAR_REMOTE)"; \
+	echo "$(GREEN)✅ JAR 完整上传并校验通过（$$LOCAL_SIZE 字节）$(NC)"
 
 restart: ## 重启远程 trade-solana 容器
 	@echo "$(YELLOW)>>> 重启远程 trade-solana 容器...$(NC)"

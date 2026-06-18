@@ -508,6 +508,17 @@ export function createCoboRoutes() {
         }
       }
 
+      // TRADE_RECORD 成交记录：fromAddress(changeType=3,用户→LB) 或 toAddress(changeType=4,LB→用户)
+      // 为空时，从 tradeAccountId 解析用户 Solana 钱包地址（entity 不填地址，由 backend 查 KV 补全）
+      if (tradeAccountId && (!fromAddress || !toAddress)) {
+        const _wid = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+        const _userAddr = _wid ? await c.env.KV?.get(`solana:wallet:address:${_wid}`) : null;
+        if (_userAddr) {
+          if (!fromAddress && changeType === 3) fromAddress = _userAddr;
+          if (!toAddress && changeType === 4) toAddress = _userAddr;
+        }
+      }
+
       if (!fromAddress || !toAddress || !amount) {
         return c.json({
           success: false,
@@ -587,6 +598,29 @@ export function createCoboRoutes() {
                 coboTransactionId: result.txHash,
                 status: 'confirmed',
                 message: 'Transfer submitted',
+                explorerUrl: result.explorerUrl,
+              },
+            });
+          }
+
+          // 纯 MUSD 转账（TRADE_RECORD 成交记录 user→LB）：直接转，无需冻结 USDC 账本也无需 burn
+          if (token === 'MUSD') {
+            const result = await handleUserPrivyTransfer(c.env, walletId!, {
+              fromAddress,
+              toAddress,
+              amount,
+              token: 'MUSD',
+              requestId,
+              memo,
+            });
+            return c.json({
+              success: true,
+              data: {
+                requestId,
+                privyTransactionId: result.txHash,
+                coboTransactionId: result.txHash,
+                status: 'confirmed',
+                message: 'MUSD transfer submitted',
                 explorerUrl: result.explorerUrl,
               },
             });

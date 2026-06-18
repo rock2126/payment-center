@@ -405,7 +405,10 @@ public class TradeSolanaSyncCron {
             if (changeType == 3 && (toAddress == null || toAddress.isEmpty())) {
                 toAddress = cfWorkersApiConfig.getProtocolVaultAddress();
             }
-            if (toAddress == null || toAddress.isEmpty()) {
+            // changeType=4（退款/盈利发放）且 tradeAccountId 存在时，toAddress 可为空——
+            // backend 会通过 tradeAccountId 自动解析用户 Solana 钱包地址
+            if ((toAddress == null || toAddress.isEmpty())
+                    && !(changeType == 4 && entity.getTradeAccountId() != null)) {
                 log.error("转账目标地址为空: syncId={}, changeType={}", entity.getId(), changeType);
                 return null;
             }
