@@ -59,7 +59,9 @@ public class PrivyDepositPollingTask {
             int totalProcessed = 0;
             int totalSeen = 0;
             Long currentSince = lastPollTime;
-            Long lastSeenCursor = null;  // 最后一批中最后一笔 deposit 的 createdAt（来自 nextCursor）
+            // 游标只前进：初始化为 lastPollTime，防止 D1 中 TEXT 存储的 created_at 导致倒退
+            // D1 bug：TEXT 类型 created_at 在 SQLite 中恒大于任意整数，但读出来是旧时间戳
+            long lastSeenCursor = lastPollTime;
 
             do {
                 log.info("🔍 调用 getPendingDeposits, since={}, addresses.size={}", currentSince, addresses.size());
@@ -80,31 +82,34 @@ public class PrivyDepositPollingTask {
                     }
                 }
 
-                // 记录本批最后一笔 deposit 的 createdAt（来自 nextCursor，backend 始终返回此字段）
+                // 游标只前进：忽略比当前 lastSeenCursor 更早的 nextCursor
                 if (response.getNextCursor() != null) {
                     try {
-                        lastSeenCursor = Long.parseLong(response.getNextCursor());
+                        long parsedCursor = Long.parseLong(response.getNextCursor());
+                        if (parsedCursor > lastSeenCursor) {
+                            lastSeenCursor = parsedCursor;
+                        } else {
+                            log.warn("⚠️ nextCursor({}) ≤ lastSeenCursor({})，跳过（D1 TEXT 时间戳 bug）", parsedCursor, lastSeenCursor);
+                        }
                     } catch (NumberFormatException e) {
                         log.warn("无法解析 nextCursor: {}", response.getNextCursor());
                     }
                 }
 
-                // 继续下一页（hasMore=true 时）
-                if (Boolean.TRUE.equals(response.getHasMore()) && lastSeenCursor != null) {
+                // 继续下一页（hasMore=true 且游标已推进时）
+                if (Boolean.TRUE.equals(response.getHasMore()) && lastSeenCursor > currentSince) {
                     currentSince = lastSeenCursor;
                 } else {
                     break;
                 }
             } while (true);
 
-            // 5. 更新轮询时间：用最后一笔 deposit 的 createdAt（nextCursor）作为新的 lastPollTime
-            //    backend 查询条件是 createdAt > since（严格大于），使用 nextCursor 可精确推进：
-            //    - 当前这批 deposit 下次不会重复返回
-            //    - createdAt > nextCursor 的新 deposit 下次会被捕获
-            //    - 不会跳过 nextCursor 到 System.currentTimeMillis() 之间可能的新 deposit
-            if (totalSeen > 0 && lastSeenCursor != null) {
-                privyTransactionService.updateLastDepositPollTime(lastSeenCursor);
-                log.info("充值轮询完成，处理了 {}/{} 笔（新/总），lastPollTime 推进到 {}", totalProcessed, totalSeen, lastSeenCursor);
+            // 5. 更新轮询时间：游标推进了用游标，否则用当前时间
+            //    backend 查询条件是 createdAt > since（严格大于）
+            if (totalSeen > 0) {
+                long newPollTime = lastSeenCursor > lastPollTime ? lastSeenCursor : System.currentTimeMillis();
+                privyTransactionService.updateLastDepositPollTime(newPollTime);
+                log.info("充值轮询完成，处理了 {}/{} 笔（新/总），lastPollTime 推进到 {}", totalProcessed, totalSeen, newPollTime);
             } else {
                 log.debug("没有待处理的充值");
             }
@@ -127,7 +132,7 @@ public class PrivyDepositPollingTask {
             
             // 检查是否已处理
             if (uniqueId != null && privyTransactionService.isDepositProcessed(uniqueId)) {
-                log.debug("充值已处理，跳过: {}", uniqueId);
+                log.info("充值已处理，跳过: id={}, createdAt={}", uniqueId, deposit.getCreatedAt());
                 return false;  // 🔥 已处理，返回 false
             }
 
