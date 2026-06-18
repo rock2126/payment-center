@@ -383,7 +383,7 @@ public class TradeSolanaSyncCron {
             } else {
                 String err = response != null ? response.getError() : "Unknown error";
                 txEntity.setStatus(PrivyTransactionStatus.RETRY);
-                txEntity.setFailReason(err);
+                txEntity.setFailReason(err != null && err.length() > 500 ? err.substring(0, 500) : err);
                 privyTransactionService.updateById(txEntity);
                 log.error("提现提交失败: syncId={}, error={}", syncId, err);
                 return null;
@@ -477,7 +477,7 @@ public class TradeSolanaSyncCron {
             } else {
                 String err = response != null ? response.getError() : "Unknown error";
                 txEntity.setStatus(PrivyTransactionStatus.RETRY);
-                txEntity.setFailReason(err);
+                txEntity.setFailReason(err != null && err.length() > 500 ? err.substring(0, 500) : err);
                 try {
                     privyTransactionService.updateById(txEntity);
                 } catch (Exception dbEx) {

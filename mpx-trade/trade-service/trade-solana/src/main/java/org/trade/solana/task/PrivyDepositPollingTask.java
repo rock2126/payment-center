@@ -57,12 +57,13 @@ public class PrivyDepositPollingTask {
 
             // 3. 分页获取待处理充值
             int totalProcessed = 0;
+            int totalSeen = 0;
             Long currentSince = lastPollTime;
-            
+
             do {
                 log.info("🔍 调用 getPendingDeposits, since={}, addresses.size={}", currentSince, addresses.size());
                 PrivyDepositsResponse response = cfWorkersApiService.getPendingDeposits(addresses, currentSince, 100);
-                log.info("📥 API 响应: success={}, deposits.size={}", 
+                log.info("📥 API 响应: success={}, deposits.size={}",
                     response != null ? response.getSuccess() : "null",
                     response != null && response.getDeposits() != null ? response.getDeposits().size() : 0);
                 if (response == null || !response.getSuccess() || response.getDeposits() == null || response.getDeposits().isEmpty()) {
@@ -72,7 +73,7 @@ public class PrivyDepositPollingTask {
 
                 // 4. 处理每笔充值
                 for (PrivyDepositsResponse.DepositRecord deposit : response.getDeposits()) {
-                    // 🔥 只有真正处理的充值才计入 totalProcessed
+                    totalSeen++;
                     if (processDeposit(deposit)) {
                         totalProcessed++;
                     }
@@ -91,10 +92,10 @@ public class PrivyDepositPollingTask {
                 }
             } while (true);
 
-            // 5. 更新轮询时间
-            if (totalProcessed > 0) {
+            // 5. 更新轮询时间：有新处理或有跳过（已处理）的充值，都推进时间戳，防止同一笔重复轮询
+            if (totalSeen > 0) {
                 privyTransactionService.updateLastDepositPollTime(System.currentTimeMillis());
-                log.info("充值轮询完成，处理了 {} 笔", totalProcessed);
+                log.info("充值轮询完成，处理了 {}/{} 笔（新/总）", totalProcessed, totalSeen);
             } else {
                 log.debug("没有待处理的充值");
             }
