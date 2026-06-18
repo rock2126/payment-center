@@ -277,8 +277,8 @@ export class SafeheronClient {
     this.apiKey = env.SAFEHERON_API_KEY ?? '';
     this.privateKeyPem = env.SAFEHERON_RSA_PRIVATE_KEY ?? '';
     this.platformPublicKeyPem = env.SAFEHERON_PLATFORM_PUBLIC_KEY ?? '';
-    this.cosignerPublicKeyPem = (env as any).SAFEHERON_COSIGNER_PUBLIC_KEY ?? '';
-    this.callbackPrivateKeyPem = (env as any).SAFEHERON_CALLBACK_PRIVATE_KEY ?? this.privateKeyPem;
+    this.cosignerPublicKeyPem = env.SAFEHERON_COSIGNER_PUBLIC_KEY ?? '';
+    this.callbackPrivateKeyPem = env.SAFEHERON_CALLBACK_PRIVATE_KEY ?? this.privateKeyPem;
     this.baseUrl = env.SAFEHERON_API_BASE_URL ?? 'https://api.safeheron.vip';
 
     if (!this.apiKey || !this.privateKeyPem || !this.platformPublicKeyPem) {

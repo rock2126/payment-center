@@ -131,7 +131,6 @@ export interface Env {
 	SAFEHERON_RSA_PRIVATE_KEY?: string;   // PEM format RSA-2048 private key
 	SAFEHERON_PLATFORM_PUBLIC_KEY?: string; // Safeheron platform public key
 	SAFEHERON_API_BASE_URL?: string;
-	SAFEHERON_COSIGNER_CALLBACK_SECRET?: string;
 	SAFEHERON_HOT_WALLET_ID?: string;
 	SAFEHERON_HOT_WALLET_ADDRESS?: string;
 	SAFEHERON_HOT_WALLET_ID_TRON?: string;

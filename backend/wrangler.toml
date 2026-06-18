@@ -117,9 +117,10 @@ COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"  # vault_user
 
 # ⚠️ Safeheron MPC Wallet Configuration — set via secrets:
 # wrangler secret put SAFEHERON_API_KEY
-# wrangler secret put SAFEHERON_RSA_PRIVATE_KEY
-# wrangler secret put SAFEHERON_PLATFORM_PUBLIC_KEY
-# wrangler secret put SAFEHERON_COSIGNER_CALLBACK_SECRET
+# wrangler secret put SAFEHERON_RSA_PRIVATE_KEY       # 我方私钥：API 签名 + Webhook 解密
+# wrangler secret put SAFEHERON_PLATFORM_PUBLIC_KEY    # Safeheron 平台公钥：验 API/Webhook 签名
+# wrangler secret put SAFEHERON_COSIGNER_PUBLIC_KEY    # Co-Signer 程序公钥：验 Co-Signer 回调签名
+# wrangler secret put SAFEHERON_CALLBACK_PRIVATE_KEY   # 回调响应签名私钥（缺省回退到 SAFEHERON_RSA_PRIVATE_KEY）
 SAFEHERON_API_BASE_URL = "https://safeheron.mulletfinance.xyz"
 # ⚠️ Safeheron Hot/Warm Wallet Addresses — set via secrets:
 # wrangler secret put SAFEHERON_HOT_WALLET_ID
