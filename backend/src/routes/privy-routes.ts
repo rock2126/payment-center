@@ -542,8 +542,29 @@ export function createCoboRoutes() {
       const isLbLdWallet = lbLdWalletAddress && fromAddress.toLowerCase() === lbLdWalletAddress.toLowerCase();
 
       if (isLbLdWallet) {
+        // 幂等：requestId 去重，防 Java RETRY 重复广播。
+        // 此路径自行 sendTransaction（无 provider 幂等），若广播成功但响应丢失，
+        // Java 会标 RETRY 再发一次，缺去重则会重复转账。仅广播成功后写入 KV，
+        // simulation failed（未上链）不写入，故失败重试不被误挡。
+        const lbDedupKey = `lbtransfer:${requestId}`;
+        const lbPrior = await c.env.KV?.get(lbDedupKey);
+        if (lbPrior) {
+          console.log(`[Transfer] LB/LD idempotent hit: requestId=${requestId} tx=${lbPrior}`);
+          return c.json({
+            success: true,
+            data: {
+              requestId,
+              privyTransactionId: lbPrior,
+              coboTransactionId: lbPrior,
+              status: "confirmed",
+              message: "Transfer already submitted (idempotent)",
+              explorerUrl: `https://solscan.io/tx/${lbPrior}`,
+            },
+          });
+        }
+
         console.log('[Transfer] Using LB/LD Privy wallet for transfer');
-        
+
         // 使用 Privy SDK 进行 SPL Token 转账
         const result = await handlePrivyTransfer(c.env, {
           fromAddress,
@@ -553,6 +574,9 @@ export function createCoboRoutes() {
           requestId,
           memo,
         });
+
+        // 广播成功后写入幂等键（30 天 TTL，与 changeType=6 一致）
+        await c.env.KV?.put(lbDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
 
         return c.json({
           success: true,
@@ -576,6 +600,27 @@ export function createCoboRoutes() {
         if (walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase()) {
           console.log('[Transfer] Using user Privy wallet for transfer');
 
+          // 幂等：requestId 去重，防 Java RETRY 重复执行。
+          // 此分支含 D1 账本副作用（freeze/burn/transfer/deduct/insert withdrawals），
+          // 重复执行不仅重复转账还会重复冻结扣款，故检查放在 freeze 之前。
+          // 仅各子分支全部副作用成功后写入 KV，失败重试不被误挡。
+          const userDedupKey = `usertransfer:${requestId}`;
+          const userPrior = await c.env.KV?.get(userDedupKey);
+          if (userPrior) {
+            console.log(`[Transfer] user wallet idempotent hit: requestId=${requestId} tx=${userPrior}`);
+            return c.json({
+              success: true,
+              data: {
+                requestId,
+                privyTransactionId: userPrior,
+                coboTransactionId: userPrior,
+                status: "confirmed",
+                message: "Transfer already submitted (idempotent)",
+                explorerUrl: `https://solscan.io/tx/${userPrior}`,
+              },
+            });
+          }
+
           // 划转(5)：仅转 USDC，MUSD 由目标侧 PrivyDepositPollingTask 检测入账后自动 mint
           // 源侧同步 burn 等额 MUSD，保持 MUSD 与 USDC 一一对应
           if (changeType === 5) {
@@ -590,6 +635,7 @@ export function createCoboRoutes() {
               memo,
               burnAmountMicro: transferAmountMicro,
             });
+            await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
             return c.json({
               success: true,
               data: {
@@ -613,6 +659,7 @@ export function createCoboRoutes() {
               requestId,
               memo,
             });
+            await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
             return c.json({
               success: true,
               data: {
@@ -687,6 +734,9 @@ export function createCoboRoutes() {
                 completedAt: new Date(),
               }).onConflictDoNothing();
             }
+
+            // 账本副作用全部完成后写幂等键
+            await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
 
             return c.json({
               success: true,
