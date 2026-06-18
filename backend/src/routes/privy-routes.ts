@@ -456,8 +456,6 @@ export function createCoboRoutes() {
 
       const {
         tradeAccountId,
-        fromAddress,
-        toAddress,
         amount,
         changeType,
         requestId: providedRequestId,
@@ -466,6 +464,8 @@ export function createCoboRoutes() {
         chainId = "SOL",
         bizType,
       } = body;
+      let fromAddress = body.fromAddress;
+      let toAddress = body.toAddress;
 
       // ── changeType=6（返佣 COMMISSION / 赠金 GIFT）：平台钱包 Safeheron 发放 MUSD，无需 fromAddress ──
       // 由 bizType 选源钱包；幂等键由 requestId 派生传给 Safeheron createTransaction，防 Java 重试双发。
