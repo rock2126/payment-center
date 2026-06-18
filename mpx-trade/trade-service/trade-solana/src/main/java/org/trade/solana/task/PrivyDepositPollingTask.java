@@ -59,6 +59,7 @@ public class PrivyDepositPollingTask {
             int totalProcessed = 0;
             int totalSeen = 0;
             Long currentSince = lastPollTime;
+            Long lastSeenCursor = null;  // 最后一批中最后一笔 deposit 的 createdAt（来自 nextCursor）
 
             do {
                 log.info("🔍 调用 getPendingDeposits, since={}, addresses.size={}", currentSince, addresses.size());
@@ -79,23 +80,31 @@ public class PrivyDepositPollingTask {
                     }
                 }
 
-                // 检查是否有更多数据，使用 nextCursor 作为下一次的 since 值
-                if (Boolean.TRUE.equals(response.getHasMore()) && response.getNextCursor() != null) {
+                // 记录本批最后一笔 deposit 的 createdAt（来自 nextCursor，backend 始终返回此字段）
+                if (response.getNextCursor() != null) {
                     try {
-                        currentSince = Long.parseLong(response.getNextCursor());
+                        lastSeenCursor = Long.parseLong(response.getNextCursor());
                     } catch (NumberFormatException e) {
                         log.warn("无法解析 nextCursor: {}", response.getNextCursor());
-                        break;
                     }
+                }
+
+                // 继续下一页（hasMore=true 时）
+                if (Boolean.TRUE.equals(response.getHasMore()) && lastSeenCursor != null) {
+                    currentSince = lastSeenCursor;
                 } else {
                     break;
                 }
             } while (true);
 
-            // 5. 更新轮询时间：有新处理或有跳过（已处理）的充值，都推进时间戳，防止同一笔重复轮询
-            if (totalSeen > 0) {
-                privyTransactionService.updateLastDepositPollTime(System.currentTimeMillis());
-                log.info("充值轮询完成，处理了 {}/{} 笔（新/总）", totalProcessed, totalSeen);
+            // 5. 更新轮询时间：用最后一笔 deposit 的 createdAt（nextCursor）作为新的 lastPollTime
+            //    backend 查询条件是 createdAt > since（严格大于），使用 nextCursor 可精确推进：
+            //    - 当前这批 deposit 下次不会重复返回
+            //    - createdAt > nextCursor 的新 deposit 下次会被捕获
+            //    - 不会跳过 nextCursor 到 System.currentTimeMillis() 之间可能的新 deposit
+            if (totalSeen > 0 && lastSeenCursor != null) {
+                privyTransactionService.updateLastDepositPollTime(lastSeenCursor);
+                log.info("充值轮询完成，处理了 {}/{} 笔（新/总），lastPollTime 推进到 {}", totalProcessed, totalSeen, lastSeenCursor);
             } else {
                 log.debug("没有待处理的充值");
             }
