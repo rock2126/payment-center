@@ -179,6 +179,26 @@ public class TradeSolanaSyncCron {
                 return true;
             }
 
+            // ── TRADE_RECORD：成交记录，根据 amount 正负转移 MUSD ──────────
+            // amount > 0: LB（协议金库）→ 用户（盈利）changeType=4
+            // amount < 0: 用户 → LB（协议金库）（亏损）changeType=3
+            if (TradeSyncType.TRADE_RECORD.equals(entity.getType()) && needsFundTransfer(entity)) {
+                BigDecimal tradeAmount = entity.getAmount();
+                int changeType = tradeAmount.compareTo(BigDecimal.ZERO) > 0 ? 4 : 3;
+                PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(entity.getId());
+                String signature = executeTransferWithMemo(entity, changeType, existing, "MUSD");
+                if (signature == null) {
+                    log.error("成交记录 MUSD 转账失败: id={}, changeType={}", entity.getId(), changeType);
+                    return false;
+                }
+                sentCooldown.put(entity.getId(), System.currentTimeMillis());
+                log.info("成交记录（含 Memo）上链成功: id={}, tradeAccountId={}, amount={}, changeType={}, signature={}",
+                    entity.getId(), entity.getTradeAccountId(), tradeAmount, changeType, signature);
+                tradeCoreCallbackService.callbackMemoSent(
+                    entity.getId(), signature, entity.getTradeAccountId());
+                return true;
+            }
+
             // ── COMMISSION / GIFT：返佣/赠金，协议金库 → toAddress（金额为正） ──
             if ((TradeSyncType.COMMISSION.equals(entity.getType()) || TradeSyncType.GIFT.equals(entity.getType()))
                     && needsFundTransfer(entity)) {
@@ -279,7 +299,9 @@ public class TradeSolanaSyncCron {
      *
      * - WITHDRAW（出金）：fromAddress 非空且 amount 非零
      * - ACCOUNT_TRANSFER（消费/退款）：amount 非零即必须执行（fromAddress 可为空，backend 按 tradeAccountId 查钱包）
-     * - 其他类型（成交记录、修改保证金等）：无需资金转移
+     * - TRADE_RECORD（成交记录）：amount 非零时需要 MUSD 转移（正=LB→用户，负=用户→LB）
+     * - COMMISSION/GIFT（返佣/赠金）：金额为正，必须存在到账地址
+     * - 其他类型（修改保证金等）：无需资金转移
      */
     private boolean needsFundTransfer(TradeSolanaSyncEntity entity) {
         if (entity.getAmount() == null
@@ -292,6 +314,10 @@ public class TradeSolanaSyncCron {
         // 返佣/赠金：金额为正，必须存在到账地址
         if (TradeSyncType.COMMISSION.equals(entity.getType()) || TradeSyncType.GIFT.equals(entity.getType())) {
             return entity.getToAddress() != null && !entity.getToAddress().isEmpty();
+        }
+        // 成交记录：amount 非零即需要 MUSD 转移
+        if (TradeSyncType.TRADE_RECORD.equals(entity.getType())) {
+            return true;
         }
         // 消费/退款：无论 fromAddress 是否为空，资金转移都是必须的
         return TradeSyncType.ACCOUNT_TRANSFER.equals(entity.getType());
@@ -518,7 +544,8 @@ public class TradeSolanaSyncCron {
                         boolean isWithdraw = TradeSyncType.WITHDRAW.equals(entity.getType());
                         boolean isTransfer = TradeSyncType.ACCOUNT_TRANSFER.equals(entity.getType())
                                 || TradeSyncType.COMMISSION.equals(entity.getType())
-                                || TradeSyncType.GIFT.equals(entity.getType());
+                                || TradeSyncType.GIFT.equals(entity.getType())
+                                || TradeSyncType.TRADE_RECORD.equals(entity.getType());
                         tradeSolanaSyncService.updateFailed(entity.getId(), errorMsg, isWithdraw);
                         
                         // 出金失败 → 回调 trade-core 退款
