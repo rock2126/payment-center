@@ -415,7 +415,9 @@ public class TradeSolanaSyncCron {
 
             final String finalToAddress = toAddress;
             String fromAddress = entity.getFromAddress();
-            if (changeType == 4 && (fromAddress == null || fromAddress.isEmpty())) {
+            // changeType=4（LB→用户，盈利发放/退款）：from 始终是协议金库，忽略 sync 记录里的地址
+            // trade-core 可能将用户地址写入 from_address，但实际资金来自 LB
+            if (changeType == 4) {
                 fromAddress = cfWorkersApiConfig.getProtocolVaultAddress();
             }
             final String finalFromAddress = fromAddress;
