@@ -19,7 +19,7 @@ import {
 const PYUSD_VAULT_ADDRESS = 'A2wsxhA7pF4B2UKVfXocb6TAAP9ipfPJam6oMKgDE5BK';
 
 // Solana RPC URL - 使用 Helius 提高速度
-const RPC_URL = process.env.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374';
+const RPC_URL = process.env.SOLANA_RPC_URL || 'https://rpc.ankr.com/solana/a8014bfeff7b3e631ad8f683830a986d7ff84d6e098e1357fd375fc8a4efe321';
 
 async function testKaminoSDK() {
   console.log('🚀 开始测试 Kamino SDK...\n');

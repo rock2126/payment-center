@@ -15,8 +15,8 @@ declare namespace Cloudflare {
 		JUPITER_API_BASE_URL: "https://api.jup.ag/ultra";
 		JUPITER_LITE_API_BASE_URL: "https://lite-api.jup.ag";
 		JUPITER_LEND_API_BASE_URL: "https://dev.jup.ag";
-		SOLANA_RPC_URL: "https://rpc.ankr.com/solana/0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374";
-		SOLANA_DEVNET_RPC_URL: "https://rpc.ankr.com/solana_devnet/0935b8711b527426dac2e2431d0b1ed85200be5d7034988fda8c718e3caa4374";
+		SOLANA_RPC_URL: "https://rpc.ankr.com/solana/a8014bfeff7b3e631ad8f683830a986d7ff84d6e098e1357fd375fc8a4efe321";
+		SOLANA_DEVNET_RPC_URL: "https://rpc.ankr.com/solana_devnet/a8014bfeff7b3e631ad8f683830a986d7ff84d6e098e1357fd375fc8a4efe321";
 		SOLANA_CLUSTER: "mainnet-beta";
 		BSC_MAINNET_RPC_URL: "https://bsc-mainnet.infura.io/v3/402b910bd7e24d2a866ac48ab3741e75";
 		BSC_TESTNET_RPC_URL: "https://bsc-testnet.infura.io/v3/402b910bd7e24d2a866ac48ab3741e75";

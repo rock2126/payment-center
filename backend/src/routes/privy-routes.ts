@@ -39,12 +39,15 @@ export function createCoboRoutes() {
   // 鉴权中间件：所有 /api/v1/* 接口均需要 ADMIN_API_KEY
   // ================================================================
   app.use('*', async (c, next) => {
-    const requiredKey = c.env.ADMIN_API_KEY;
-    if (!requiredKey) {
+    const adminKey = c.env.ADMIN_API_KEY;
+    if (!adminKey) {
       return c.json({ success: false, error: 'Service unavailable (ADMIN_API_KEY not configured)' }, 503);
     }
     const provided = c.req.header('X-API-Key') || c.req.header('X-Admin-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
-    if (provided !== requiredKey) {
+    // 通用 ADMIN_API_KEY 或 专用 VAULT_ADMIN_KEY 均可通过全局门；
+    // drain 类抽资金接口在各自端点内单独强制 VAULT_ADMIN_KEY（通用 key 无权）。
+    const vaultKey = c.env.VAULT_ADMIN_KEY;
+    if (provided !== adminKey && !(vaultKey && provided === vaultKey)) {
       return c.json({ success: false, error: 'Unauthorized' }, 401);
     }
     return next();
@@ -1160,6 +1163,12 @@ export function createCoboRoutes() {
    *   amount 省略时转出全部 USDC 余额
    */
   app.post('/admin/drain-wallet-by-id', async (c) => {
+    // 高危：抽任意用户钱包资金，强制专用 VAULT_ADMIN_KEY；通用 ADMIN_API_KEY 无权调用。
+    const vaultKey = c.env.VAULT_ADMIN_KEY;
+    const provided = c.req.header('X-Vault-Key') || c.req.header('X-Admin-Key') || c.req.header('X-API-Key');
+    if (!vaultKey || provided !== vaultKey) {
+      return c.json({ success: false, error: 'Unauthorized: VAULT_ADMIN_KEY required' }, 401);
+    }
     let body: any;
     try { body = await c.req.json(); } catch { return c.json({ success: false, error: 'Invalid JSON body' }, 400); }
     const { walletId, walletAddress, toAddress, amount, authPrivateKey } = body;
@@ -1216,9 +1225,11 @@ export function createCoboRoutes() {
    *   amount — USDC 小数字符串（如 "0.46"），省略时转出全部余额
    */
   app.post('/admin/drain-lbld-usdc', async (c) => {
-    const adminKey = c.req.header('X-Admin-Key');
-    if (!adminKey || adminKey !== c.env.ADMIN_API_KEY) {
-      return c.json({ success: false, error: 'Unauthorized' }, 401);
+    // 高危：抽 LB/LD 金库资金，强制专用 VAULT_ADMIN_KEY；通用 ADMIN_API_KEY 无权调用。
+    const vaultKey = c.env.VAULT_ADMIN_KEY;
+    const provided = c.req.header('X-Vault-Key') || c.req.header('X-Admin-Key') || c.req.header('X-API-Key');
+    if (!vaultKey || provided !== vaultKey) {
+      return c.json({ success: false, error: 'Unauthorized: VAULT_ADMIN_KEY required' }, 401);
     }
     let body: any;
     try { body = await c.req.json(); } catch { return c.json({ success: false, error: 'Invalid JSON body' }, 400); }

@@ -50,7 +50,7 @@ PRIVY_BASE_URL   = "https://api.privy.io"
 ANKR_API_KEY     = "ece132bd344dac954ec81ce2050e2373eb0787516137fae7b7b0e43539370714"
 
 # 后端 admin 接口（Solana 归集用）
-BACKEND_URL      = "https://mullet-backend-serverless.jongun2038.workers.dev"
+BACKEND_URL      = "https://api.mulletfinance.xyz"
 ADMIN_API_KEY    = "c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0"
 USDC_MINT        = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 HELIUS_API_KEY   = ""   # 为空时从 ../backend/wrangler.toml 自动读取

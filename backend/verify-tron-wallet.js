@@ -2,7 +2,7 @@ async function verifyWallet() {
   const { TronWeb } = await import('tronweb');
 
   const privateKey = '36df18a1cabde896b2c0cc02359e9c7e6d11cd4e9f36418519e5ae1fe6c1e1d7';
-  const ankrApiKey = 'ece132bd344dac954ec81ce2050e2373eb0787516137fae7b7b0e43539370714';
+  const ankrApiKey = 'a8014bfeff7b3e631ad8f683830a986d7ff84d6e098e1357fd375fc8a4efe321';
 
   const tronWeb = new TronWeb({
     fullHost: 'https://api.trongrid.io',

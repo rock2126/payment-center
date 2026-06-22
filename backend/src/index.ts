@@ -161,6 +161,8 @@ export interface Env {
 	MULTI_SIGNER_ENABLED?: string; // Enabled signers: 'privy', 'kms', or 'privy,kms'
 	// Admin API Key (管理后台接口鉴权)
 	ADMIN_API_KEY?: string; // Set via: wrangler secret put ADMIN_API_KEY
+	// 专用金库管理 Key（仅 drain 类抽资金接口，与通用 ADMIN_API_KEY 隔离，不分发给 Java/docker）
+	VAULT_ADMIN_KEY?: string; // Set via: wrangler secret put VAULT_ADMIN_KEY
 	// 大额出金审批阈值（USDC，默认 10000，§6.2 可配）
 	LARGE_WITHDRAWAL_THRESHOLD_USDC?: string;
 	// CORS allowed origins (comma-separated)
