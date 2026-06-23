@@ -19,6 +19,9 @@ target/
 # VS Code
 .vscode/
 
+# Obsidian
+.obsidian/
+
 # macOS
 .DS_Store
 

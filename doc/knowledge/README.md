@@ -19,12 +19,34 @@ doc/knowledge/
 │   ├── wallet-creation-flow.md  # 创建钱包完整流程（SOL/ETH/TRON 三路径）
 │   ├── privy-active-wallets-cache-bug.md  # 充值轮询 Redis 缓存漏扫 Bug
 │   ├── deposit-flow.md          # 入金端到端（Worker → Java → trade-core）
-│   └── withdrawal-flow.md       # 出金端到端
+│   ├── worker-deposit-detection-issuance.md  # Worker 检测/MUSD/归集专项
+│   └── withdrawal-flow.md       # 出金端到端（含 ASCII 各方交互图）
 ├── backend/
 │   └── worker-overview.md       # Cloudflare Worker 业务域与 Cron
 └── frontend/
     └── client-overview.md       # mullet-frontend / mullet-manager 职责
 ```
+
+## 如何在 Obsidian 中打开
+
+**Vault 根目录必须是 `doc/knowledge/` 本身**，不要打开其子目录或 `doc/mullet-wallet/`。
+
+1. Obsidian → **打开文件夹作为仓库**（Open folder as vault）
+2. 选择路径：`<本仓库根目录>/doc/knowledge/`
+3. 从 `README.md` 或左侧文件树进入 `system/`、`wallet/` 等子目录
+4. 文内 `[[wallet/deposit-flow]]` 等双链链接以 `doc/knowledge/` 为根解析
+
+> **之前打不开的原因**：`.obsidian` 误建在 `doc/knowledge/mullet-wallet/` 子目录（只有默认欢迎页），实际文档在上一级 `doc/knowledge/`。已修正为在正确位置初始化 vault。
+
+### 常见问题
+
+| 现象 | 原因 | 处理 |
+|------|------|------|
+| 只能看到「欢迎.md」 | 打开了 `mullet-wallet` 子目录 | 改开 `doc/knowledge/` |
+| 双链显示红色/未解析 | vault 根目录不对 | 确认根目录含 `wallet/`、`trade/` 文件夹 |
+| Mermaid 图不渲染 | 需阅读模式 | 切换到阅读视图（默认支持 mermaid 代码块） |
+
+---
 
 ## 如何接入 LLM Wiki
 
@@ -40,8 +62,9 @@ doc/knowledge/
 | Feign 协议 | [[trade/solana-integration]]（外部） | [[trade/trade-core-integration]] |
 | 上链队列 | 写入 `trade_solana_sync` | [[trade/trade-solana-sync]] 消费 |
 | 充值回调 | 接收 `walletRecharge` | [[wallet/deposit-flow]] 发起回调 |
+| Worker 检测/发币/归集 | — | [[wallet/worker-deposit-detection-issuance]] |
 | 创建钱包 | 开户 Feign createWallet（SOL） | [[wallet/wallet-creation-flow]] |
-| 出金 | 审核通过后写 sync 表 | [[wallet/withdrawal-flow]] 执行链上 |
+| 出金 | 写 sync 表 | [[wallet/withdrawal-flow]] 执行 + recordStatusReturn |
 | 已知 Bug | — | [[wallet/privy-active-wallets-cache-bug]] |
 
 ## 内容来源

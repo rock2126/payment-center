@@ -31,36 +31,205 @@ Mullet 用户充值地址由 **Privy Server Wallet（Mode 2）** 托管，按链
 
 ---
 
-## 总览图
+## 参与方说明
+
+| 参与方 | 角色 | 说明 |
+|--------|------|------|
+| **用户** | 触发方 | 开户由运营/系统触发；ETH/TRON 在用户打开充值页时懒创建 |
+| **mullet-frontend** | 前端 | 充值页调 Worker；旧路径直连 `api.mulletfinance.xyz` |
+| **trade-core** | 业务账本（外部 bladex） | 开户 `accountCreate`；回填 `trade_account.pda_token_address` |
+| **trade-solana** | Java 链上服务 | Feign 对端；SOL 开户后写 Redis 增量缓存 |
+| **backend Worker** | Cloudflare Worker（TypeScript） | 钱包创建路由、KV/D1 持久化；**不经过 Java 的 API 均在此** |
+| **Privy** | MPC 托管方 | Mode 2 Server Wallet；`wallets().create({ chain_type })` |
+| **Worker KV** | 路由映射 | `solana:` / `evm:` / `tron:` 前缀，按 tradeAccountId 索引 |
+| **Worker D1** | 充值地址全量表 | `userDepositAddresses`；Java 轮询 `GET /api/v1/addresses/all` |
+| **MySQL** | trade-core 库 | SOL canonical 地址 `pda_token_address` |
+| **Java Redis** | 增量缓存 | `privy:active:wallets`（5min TTL）；仅 SOL 开户路径写入 |
+
+---
+
+## 总览：三路径与参与方
+
+```mermaid
+flowchart LR
+    subgraph 触发方
+        U[用户]
+        TC[trade-core<br/>accountCreate]
+    end
+
+    subgraph 中间层
+        FE[mullet-frontend]
+        JAVA[trade-solana<br/>Feign]
+    end
+
+    subgraph 执行层
+        WK[backend Worker]
+        PRIVY[Privy<br/>Server Wallet]
+    end
+
+    subgraph 持久化
+        MYSQL[(MySQL<br/>pda_token_address)]
+        KV[(Worker KV)]
+        D1[(Worker D1<br/>userDepositAddresses)]
+        REDIS[(Java Redis<br/>active wallets)]
+    end
+
+    TC -->|路径① SOL 开户| JAVA
+    JAVA -->|POST /api/v1/wallet/create| WK
+    JAVA --> REDIS
+    TC --> MYSQL
+
+    U --> FE
+    FE -->|路径② 推荐<br/>GET /api/deposit/address| WK
+    FE -->|路径③ 旧路径<br/>POST tron/server-wallet/create| WK
+
+    WK --> PRIVY
+    WK --> KV
+    WK --> D1
+```
+
+| 路径 | 触发方 | 中间层 | Worker 入口 | 典型场景 |
+|------|--------|--------|-------------|----------|
+| **① SOL 开户** | trade-core | trade-solana (Feign) | `POST /api/v1/wallet/create` | 开户同步建 SOL 钱包 |
+| **② 充值页懒创建** | 用户 → 前端 | 无 | `GET /api/deposit/address` | ETH/TRON/SOL 并行 ensure |
+| **③ 前端旧路径** | 用户 → 前端 | 无 | `POST /api/tron-wallet/create` 等 | 登录预加载 / 旧 UI |
+
+---
+
+## 路径① SOL 开户（Feign 时序）
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant TC as trade-core<br/>(业务账本)
+    participant JAVA as trade-solana<br/>(Java)
+    participant WK as backend Worker
+    participant PRIVY as Privy
+    participant MYSQL as MySQL<br/>(trade_account)
+    participant KV as Worker KV
+    participant D1 as Worker D1
+    participant REDIS as Java Redis
+
+    Note over TC: accountCreate<br/>is_simulate=false<br/>is_solana_sync=true
+
+    TC->>JAVA: Feign ISolanajClient.createWallet
+    JAVA->>JAVA: SolanajClientImpl.createWallet
+    JAVA->>WK: POST /api/v1/wallet/create<br/>(内网 Feign，无用户 Token)
+    WK->>PRIVY: wallets().create({ chain_type: 'solana' })
+    PRIVY-->>WK: walletId + address
+    WK->>KV: solana:wallet:trade-account:{id}
+    WK->>D1: userDepositAddresses (chainId=SOL)
+    WK-->>JAVA: 返回地址
+    JAVA->>REDIS: addWalletToCache(address)
+    JAVA-->>TC: 返回地址
+    TC->>MYSQL: 回填 pda_token_address
+```
+
+---
+
+## 路径② 充值页懒创建（推荐，时序）
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant FE as mullet-frontend
+    participant WK as backend Worker
+    participant PRIVY as Privy
+    participant KV as Worker KV
+    participant D1 as Worker D1
+
+    U->>FE: 打开充值弹窗 / 选链
+    FE->>WK: GET /api/deposit/address<br/>?tradeAccountId=&chain=ETH|TRON|SOL<br/>Authorization: Privy Bearer
+
+    Note over WK: 对 SOL/ETH/TRON 并行 ensurePrivyChainWallet
+
+    loop 每条启用链
+        WK->>KV: 查 solana:/evm:/tron:wallet:*
+        alt KV 无记录
+            WK->>PRIVY: wallets().create({ chain_type })
+            PRIVY-->>WK: walletId + address
+            WK->>KV: 写入映射
+            WK->>D1: userDepositAddresses
+        else KV 已有（如 SOL 开户已建）
+            WK->>WK: 复用，不重复创建
+        end
+    end
+
+    WK-->>FE: 单链地址 或 三链数组
+    FE-->>U: 展示充值地址
+```
+
+> **注意**：此路径不写 MySQL、不写 Java Redis；SOL 若路径①已建则直接复用 KV。
+
+---
+
+## 路径③ 前端旧路径（时序）
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant U as 用户
+    participant FE as mullet-frontend
+    participant WK as backend Worker
+    participant PRIVY as Privy
+    participant KV as Worker KV
+
+    Note over FE: serverWalletService /<br/>tronWalletService<br/>登录预加载 / 旧 UI
+
+    alt TRON
+        FE->>WK: POST /api/tron-wallet/create<br/>Privy Bearer
+        WK->>PRIVY: wallets().create({ chain_type: 'tron' })
+        PRIVY-->>WK: address
+        WK->>KV: tron:wallet:*
+        Note over WK,D1: ⚠️ 不写 D1 userDepositAddresses
+    else ETH / EVM
+        FE->>WK: POST /api/server-wallet/create<br/>{ chain, tradeAccountId }
+        WK->>PRIVY: wallets().create({ chain_type: 'ethereum' })
+        PRIVY-->>WK: address
+        WK->>KV: evm:wallet:*（多 EVM 链共用）
+        Note over WK,D1: ⚠️ 不写 D1
+    else SOL（前端旧入口，非开户）
+        FE->>WK: POST /api/solana-wallet/create
+        Note over WK: 开户应走路径① Feign，非此接口
+    end
+
+    WK-->>FE: 地址
+    FE-->>U: 展示 / 缓存
+```
+
+---
+
+## 持久化写入对比
 
 ```mermaid
 flowchart TB
-    subgraph Core["trade-core（外部，开户）"]
-        AC[accountCreate]
+    subgraph 路径
+        P1[① SOL 开户 Feign]
+        P2[② GET /api/deposit/address]
+        P3[③ POST tron/server-wallet/create]
     end
 
-    subgraph Java["trade-solana（Java）"]
-        SW[SolanajClientImpl.createWallet]
-        CWA[CfWorkersApiServiceImpl.createWallet]
+    subgraph 存储
+        MYSQL[(MySQL<br/>pda_token_address)]
+        KV[(Worker KV)]
+        D1[(Worker D1)]
+        REDIS[(Java Redis)]
+        PRIVY[(Privy<br/>链上真相)]
     end
 
-    subgraph FE["mullet-frontend"]
-        DEP[getDepositAddress / useDepositAddress]
-        SWS[serverWalletService / tronWalletService]
-    end
+    P1 --> MYSQL
+    P1 --> KV
+    P1 --> D1
+    P1 --> REDIS
+    P1 --> PRIVY
 
-    subgraph WK["backend Worker"]
-        V1["POST /api/v1/wallet/create"]
-        DA["GET /api/deposit/address"]
-        TW["POST /api/tron-wallet/create"]
-        EW["POST /api/server-wallet/create"]
-        PRIVY[Privy SDK wallets.create]
-    end
+    P2 --> KV
+    P2 --> D1
+    P2 --> PRIVY
 
-    AC -->|Feign| SW --> CWA --> V1 --> PRIVY
-    DEP --> DA --> PRIVY
-    SWS --> TW --> PRIVY
-    SWS --> EW --> PRIVY
+    P3 --> KV
+    P3 --> PRIVY
 ```
 
 ---
