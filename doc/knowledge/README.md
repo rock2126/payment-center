@@ -11,7 +11,8 @@
 doc/knowledge/
 ├── system/
 │   ├── overview.md              # 业务线总览与仓库模块地图
-│   └── architecture.md          # 四层架构、部署、存储分布
+│   ├── architecture.md          # 四层架构、部署、存储分布
+│   └── service-topology.md      # 服务进程清单、拓扑图、进程间交互
 ├── trade/
 │   ├── trade-core-integration.md  # 与 trade-core 双向 Feign 协议（本仓库视角）
 │   └── trade-solana-sync.md       # trade_solana_sync 队列消费与上链 Cron
