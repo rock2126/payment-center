@@ -232,7 +232,7 @@ index.ts cron */1          deposit-monitor           KV / RPC          Safeheron
 | T4 | trade-solana | `PrivyDepositPollingTask.pollDeposits` | 拉活跃地址 + 游标，HTTP 调 Worker |
 | T5 | trade-solana | `processDeposit` | 幂等 → `trade_privy_transaction` → `callbackWalletRecharge` |
 | T6 | trade-core（外部） | `POST /feign/client/solana/wallet-recharge` | 业务余额 +amount，`trade_money_transfer` DEPOSIT |
-| T7 | Worker | `cron/wallet-sweep.ts` `*/5` | 兜底归集子地址残留 Solana USDC |
+| T7 | Worker | `cron/wallet-sweep.ts` `*/5` | 兜底：全量扫 D1 活跃 SOL 地址，有余额则 `checkWalletDeposits`（非盲扫）；策略见 [[wallet/worker-deposit-detection-issuance#钱包归集策略（总览）]] |
 
 ---
 

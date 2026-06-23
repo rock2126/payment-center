@@ -28,7 +28,7 @@ sources:
 1. **检测余额增量** — RPC 查 Token 余额，对比 KV 基线 `current > previous`
 2. **按链/币种分支** — Solana USDC 直处理 / Swap / DeBridge / Direct 温钱包
 3. **发放等额 MUSD** — `issueMusdToUser`（Safeheron `musd_manager` 或温钱包 SPL Transfer）
-4. **归集 USDC** — `consolidateUsdc`（Privy 签，子地址 USDC → 冷钱包/池子）
+4. **归集 USDC** — `consolidateUsdc`（Privy 签，子地址 USDC → 冷钱包/池子）；策略详见下文 [[#钱包归集策略（总览）]]
 
 > 完整端到端（含 Java 轮询、`wallet-recharge`）见 [[wallet/deposit-flow]]。
 
@@ -219,6 +219,93 @@ MUSD 可能在两处被触发，靠 **`musd:mint:dedup:{txHash}`** 防双发：
 - Value：`{ amount, chain, token }`（原始 6 位精度 micro units）
 
 `checkWalletDeposits` / `saveDepositToD1` 读取后：`mintAmount = max(origin.amount, arrived)`，差额记入 `depositCompensations`。
+
+---
+
+## 钱包归集策略（总览）
+
+用户充值后，平台要把 **Privy 子地址上的 Solana USDC** 收到平台金库（Safeheron 冷钱包或 LB/LD 池子）。归集不是单独 cron「盲扫转账」，而是嵌在入金管线里、与 **MUSD 发放** 协调执行。
+
+### 归集什么、归到哪里
+
+| 维度 | 策略 |
+|------|------|
+| **资产** | 仅 **Solana USDC**（SPL）。Solana USDT 必须先 swap 成 USDC，**禁止**直接 sweep USDT |
+| **来源** | 用户 **Privy Solana 子地址** USDC ATA |
+| **目标（优先）** | `PlatformWalletType.USDC_COLD`（Safeheron USDC 冷钱包） |
+| **目标（回落）** | `LB_LD_WALLET_ADDRESS`（协议金库，6 钱包未就绪时的现网行为） |
+| **签名** | **Privy** 签 transfer authority（用户子地址转出）；**faucet**（`SOLANA_FAUCET_PRIVATE_KEY`）付 gas / 创建目标 ATA rent |
+| **链上动作** | SPL Token Transfer（`sweepUsdcToAddress`，`musd.ts` L964–1027） |
+
+非 Solana 链（ETH / BSC / TRON）**不做**用户子地址 → 金库的链上归集；资金经 **DeBridge 跨链** 或 **Direct 温钱包直发 MUSD**，最终在 Solana USDC 到账后走同一套 `consolidateUsdc`（需求文档 V2.0 §4.2「无中间归集」）。
+
+### 何时触发（四条路径）
+
+```
+                    ┌──────────────────────────────────────┐
+                    │     用户子地址 Solana USDC 有余额      │
+                    └───────────────────┬──────────────────┘
+                                        │
+     ┌──────────────────────────────────┼──────────────────────────────────┐
+     ▼                                  ▼                                  ▼
+ [路径 1] 主路径                   [路径 2] dedup 补归集              [路径 3] 残留兜底
+ cron */1 热钱包 / delta           MUSD 已发、归集未完成              无新 delta 但链上 USDC>0
+ checkWalletDeposits              alreadyMinted 分支                  else 分支 L879–907
+     │                                  │                                  │
+     └──────────────────┬───────────────┴───────────────┬──────────────────┘
+                        ▼                               ▼
+              issueMusdToUser → consolidateUsdc   仅 consolidateUsdc（不发 MUSD）
+                        │
+     [路径 4] wallet-sweep cron */5 ──► 全量扫 D1 活跃 SOL 地址
+              有余额且 userId 已知 ──► checkWalletDeposits（绕过 hot 门，走路径 1/2/3）
+```
+
+| 路径 | 触发 | 文件 | 归集金额 | 是否发 MUSD |
+|------|------|------|----------|-------------|
+| **1 主路径** | `current > previous`（Solana USDC delta） | `deposit-monitor.ts` L583–767 | 本笔 `diff` | ✅ 先发 MUSD，成功后再归集 |
+| **2 dedup 补归集** | `musd:mint:dedup` 已存在但 `consol:done` 未写 | 同上 L591–606 | 本笔 `diff` | ❌ 只补归集 |
+| **3 残留兜底** | 无 delta，链上 USDC > 0（KV 高水位卡单） | 同上 L879–907 | **链上全额** `currentBigInt` | ❌ 只归集，不写 deposits |
+| **4 cron 兜底** | `*/5 * * * *`，D1 全量活跃 SOL 地址 | `cron/wallet-sweep.ts` | 由 `checkWalletDeposits` 决定 | 走路径 1–3，**不盲转** |
+
+**路径 4 的设计变更（重要）**：旧版 sweep 直接 `sendSolanaTokenTransfer` 把 USDC 扫进金库，会与 `deposit-monitor`（只扫 `deposit:hot` TTL ~30min）竞态，导致「币已进池、MUSD 未发、业务未上账」。现改为对有余额地址调用 **`checkWalletDeposits`**，保证 **先入账管线（发 MUSD + 写 D1）再归集**。
+
+### 执行顺序与失败策略
+
+**实际顺序（用户优先）**：`issueMusdToUser` 成功 → `consolidateUsdc`（`deposit-monitor.ts` L716–738）。
+
+| 步骤结果 | 行为 |
+|----------|------|
+| MUSD 失败 | 删 `musd:mint:dedup`，下轮重试；USDC 留子地址 |
+| MUSD 成功、归集失败 | MUSD 已给用户；KV 基线回退 `previousBalance`，下轮重试归集；USDC 留子地址（安全） |
+| 归集成功 | 写 `consol:done:{txHash}`（7d）；基线回退 post-归集值 |
+
+这与需求文档 V2.0 注释块（L646「先归集再发 MUSD」）**不一致**——以 L716–738 实现为准。
+
+### `wallet-sweep` Cron 策略
+
+**文件**：`backend/src/cron/wallet-sweep.ts` → `runWalletSweep`（`index.ts` cron `*/5 * * * *`）
+
+| 项 | 值 |
+|----|-----|
+| **当前启用范围** | **仅 Solana USDC**（EVM native / ERC-20 / TRON 归集函数保留但 **未调用**，避免与 DeBridge 重复搬运） |
+| **地址来源** | D1 `userDepositAddresses`（`chainId=SOL`, `status=active`，上限 10k） |
+| **余额扫描** | 本地推导各地址 USDC ATA → `getMultipleAccounts` 批量查（每批 100） |
+| **最小阈值** | `MIN_SOL_TOKEN = 0.01` USDC（低于跳过，避免 gas 超过转出额） |
+| **并行度** | `CONCURRENCY = 5` |
+| **无 userId** | 跳过（`userId === 'unknown'` 时不入账，防未上账扫走） |
+| **归集目标** | 与 `consolidateUsdc` 相同：`usdc_cold` → `LB_LD_WALLET_ADDRESS` |
+
+文件头注释仍提到 `sweep:done:{walletId}` 24h 防重与 `SWEEP_BATCH` 批次游标——**Solana 主路径已不再使用**（改为全量扫描 + 走入账管线）；EVM/TRON sweep 函数内仍保留旧逻辑。
+
+### 幂等 Key
+
+| Key | 用途 |
+|-----|------|
+| `consol:done:{txHash}` | 本笔充值归集已完成，防重复广播 |
+| `consol:residual:solana:USDC:{addr}` | 残留兜底 180s 短锁，防与主路径异步竞态 |
+| `musd:mint:dedup:{txHash}` | MUSD 已发；路径 2 在此命中后补归集 |
+
+失败重试：`cron/task-retry.ts` 可重试 `consolidateUsdc`（与 `issueMusdToUser` 并列）。
 
 ---
 
