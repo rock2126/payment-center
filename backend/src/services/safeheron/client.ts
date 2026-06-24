@@ -373,18 +373,25 @@ export class SafeheronClient {
   async verifyAndDecryptWebhook(
     webhookBody: SafeheronWebhookBody,
   ): Promise<{ valid: boolean; payload?: unknown }> {
+    let step = 'import-verify-key';
     try {
       const verifyKey = await importRsaVerifyKey(this.webhookPublicKeyPem);
+      step = 'verify-sig';
       const verifyContent = `bizContent=${webhookBody.bizContent}&key=${webhookBody.key}&timestamp=${webhookBody.timestamp}`;
       const valid = await rsaVerify(verifyKey, webhookBody.sig, verifyContent);
-      if (!valid) return { valid: false };
-
+      if (!valid) {
+        console.warn('[Safeheron] Webhook sig invalid (step: verify-sig)');
+        return { valid: false };
+      }
+      step = 'import-decrypt-key';
       const decryptKey = await importRsaDecryptKey(this.privateKeyPem);
+      step = 'decrypt-aes-key';
       const { aesKey, iv } = await rsaDecryptKeyAndIv(webhookBody.key, decryptKey);
+      step = 'aes-decrypt';
       const plaintext = await aesDecrypt(webhookBody.bizContent, aesKey, iv);
       return { valid: true, payload: JSON.parse(plaintext) };
     } catch (e) {
-      console.error('[Safeheron] Webhook verify/decrypt error:', e);
+      console.error(`[Safeheron] Webhook verify/decrypt error at step=${step}:`, e);
       return { valid: false };
     }
   }
