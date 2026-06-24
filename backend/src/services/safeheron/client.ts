@@ -8,7 +8,8 @@
  *
  * 依赖环境变量：
  *   SAFEHERON_API_KEY               — Safeheron Console 生成的 API Key
- *   SAFEHERON_RSA_PRIVATE_KEY       — 后端持有的 RSA 私钥（PEM，4096-bit），用于 API 请求签名和 Webhook 解密
+ *   SAFEHERON_RSA_PRIVATE_KEY          — 后端持有的 RSA 私钥（PEM），用于 API 请求签名
+ *   SAFEHERON_WEBHOOK_RSA_PRIVATE_KEY  — Webhook AES 解密私钥（PEM，可选，默认复用 SAFEHERON_RSA_PRIVATE_KEY）
  *   SAFEHERON_PLATFORM_PUBLIC_KEY   — Safeheron 平台公钥（PEM），用于加密 AES 密钥 & 验签 API 响应
  *   SAFEHERON_WEBHOOK_PUBLIC_KEY    — Safeheron Webhook 验签公钥（可选，默认复用 SAFEHERON_PLATFORM_PUBLIC_KEY）
  *   SAFEHERON_COSIGNER_PUBLIC_KEY   — Co-Signer 二进制程序的 RSA 公钥（PEM），用于验证 Co-Signer 回调
@@ -269,6 +270,7 @@ export interface TransactionApprovalDetail {
 export class SafeheronClient {
   private readonly apiKey: string;
   private readonly privateKeyPem: string;
+  private readonly webhookDecryptKeyPem: string;
   private readonly platformPublicKeyPem: string;
   private readonly webhookPublicKeyPem: string;
   private readonly cosignerPublicKeyPem: string;
@@ -278,6 +280,7 @@ export class SafeheronClient {
   constructor(env: Env) {
     this.apiKey = env.SAFEHERON_API_KEY ?? '';
     this.privateKeyPem = env.SAFEHERON_RSA_PRIVATE_KEY ?? '';
+    this.webhookDecryptKeyPem = env.SAFEHERON_WEBHOOK_RSA_PRIVATE_KEY ?? this.privateKeyPem;
     this.platformPublicKeyPem = env.SAFEHERON_PLATFORM_PUBLIC_KEY ?? '';
     this.webhookPublicKeyPem = env.SAFEHERON_WEBHOOK_PUBLIC_KEY ?? this.platformPublicKeyPem;
     this.cosignerPublicKeyPem = env.SAFEHERON_COSIGNER_PUBLIC_KEY ?? '';
@@ -384,7 +387,7 @@ export class SafeheronClient {
         return { valid: false };
       }
       step = 'import-decrypt-key';
-      const decryptKey = await importRsaDecryptKey(this.privateKeyPem);
+      const decryptKey = await importRsaDecryptKey(this.webhookDecryptKeyPem);
       step = 'decrypt-aes-key';
       const { aesKey, iv } = await rsaDecryptKeyAndIv(webhookBody.key, decryptKey);
       step = 'aes-decrypt';

@@ -129,9 +129,10 @@ export interface Env {
 	COBO_ENV?: string;
 	// Safeheron Configuration
 	SAFEHERON_API_KEY?: string;
-	SAFEHERON_RSA_PRIVATE_KEY?: string;   // PEM format RSA-2048 private key
-	SAFEHERON_PLATFORM_PUBLIC_KEY?: string; // Safeheron platform public key (API request encryption + response verification)
-	SAFEHERON_WEBHOOK_PUBLIC_KEY?: string;  // Safeheron webhook signing public key (if different from SAFEHERON_PLATFORM_PUBLIC_KEY)
+	SAFEHERON_RSA_PRIVATE_KEY?: string;          // PEM RSA private key for API request signing
+	SAFEHERON_WEBHOOK_RSA_PRIVATE_KEY?: string;  // PEM RSA private key for webhook AES decryption (if different from SAFEHERON_RSA_PRIVATE_KEY)
+	SAFEHERON_PLATFORM_PUBLIC_KEY?: string;      // Safeheron platform public key (API request encryption + response verification)
+	SAFEHERON_WEBHOOK_PUBLIC_KEY?: string;       // Safeheron webhook signing public key (if different from SAFEHERON_PLATFORM_PUBLIC_KEY)
 	SAFEHERON_API_BASE_URL?: string;
 	SAFEHERON_HOT_WALLET_ID?: string;
 	SAFEHERON_HOT_WALLET_ADDRESS?: string;
