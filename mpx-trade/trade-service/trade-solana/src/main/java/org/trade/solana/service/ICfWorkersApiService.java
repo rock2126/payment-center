@@ -64,6 +64,16 @@ public interface ICfWorkersApiService {
     PrivyTransactionStatusResponse getTransactionStatus(String requestId);
 
     /**
+     * 查询 Safeheron 出金状态（GET /api/v1/withdraw/status?requestId=xxx）
+     * 当 privyTransactionId 是 Safeheron 内部 key（非 Solana 88位签名）时使用，
+     * 拿到 txHash 后可进行正常 Solana RPC 确认。
+     *
+     * @param requestId 出金业务请求 ID（与发起提现时的 requestId 一致）
+     * @return 出金状态，data.txHash 在 Safeheron 完成并广播后由 webhook 回填
+     */
+    PrivyWithdrawStatusResponse getWithdrawStatus(String requestId);
+
+    /**
      * 查询充值记录（轮询用）
      * @param address 钱包地址
      * @param lastId 上次查询的最后一条记录ID（分页用）

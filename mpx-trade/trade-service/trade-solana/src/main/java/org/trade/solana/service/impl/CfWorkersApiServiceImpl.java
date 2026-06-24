@@ -249,6 +249,35 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     }
 
     @Override
+    public PrivyWithdrawStatusResponse getWithdrawStatus(String requestId) {
+        String url = buildUrl("/api/v1/withdraw/status") + "?requestId=" + requestId;
+        log.debug("查询 Safeheron 出金状态: requestId={}", requestId);
+        try {
+            HttpEntity<Void> entity = new HttpEntity<>(buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                PrivyWithdrawStatusResponse result = JSON.parseObject(response.getBody(), PrivyWithdrawStatusResponse.class);
+                log.debug("Safeheron 出金状态响应: requestId={}, status={}, txHash={}",
+                        requestId,
+                        result.getData() != null ? result.getData().getStatus() : null,
+                        result.getData() != null ? result.getData().getTxHash() : null);
+                return result;
+            }
+            log.warn("Safeheron 出金状态查询失败，HTTP={}: requestId={}", response.getStatusCode(), requestId);
+            PrivyWithdrawStatusResponse err = new PrivyWithdrawStatusResponse();
+            err.setOk(false);
+            err.setError("HTTP " + response.getStatusCode());
+            return err;
+        } catch (Exception e) {
+            log.warn("Safeheron 出金状态查询异常: requestId={}, error={}", requestId, e.getMessage());
+            PrivyWithdrawStatusResponse err = new PrivyWithdrawStatusResponse();
+            err.setOk(false);
+            err.setError(e.getMessage());
+            return err;
+        }
+    }
+
+    @Override
     public PrivyDepositsResponse getDeposits(String address, String lastId, Integer limit) {
         StringBuilder urlBuilder = new StringBuilder(buildUrl("/api/v1/deposit/history"));
         urlBuilder.append("?address=").append(address);

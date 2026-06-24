@@ -365,6 +365,9 @@ public class TradeSolanaSyncCron {
             request.setIsSwap(entity.getIsSwap());
             request.setSwapChain(entity.getSwapChain());
             request.setSwapChainToken(entity.getSwapChainToken());
+            // 多链出金：从 toAddress 格式 + swapChainToken 推断目标链并设置 token 字段，
+            // 供 Safeheron 出金路径正确选择热钱包和 coinKey（默认 SOL_USDC）
+            request.setToken(resolveWithdrawToken(entity.getToAddress(), entity.getSwapChainToken()));
             // 将业务 Memo 合并进提现交易（backend 在同一笔 Solana 交易中附加 Memo 指令）
             String memoParam = entity.getMemoParam();
             if (memoParam != null && !memoParam.isEmpty()) {
@@ -521,6 +524,19 @@ public class TradeSolanaSyncCron {
                     String signature = entity.getSignature();
                     if (signature == null || signature.isEmpty()) {
                         continue;
+                    }
+
+                    // Safeheron 出金：privyTransactionId 是 Safeheron 内部 key（非 Solana 88位base58签名）
+                    // 需向 Worker 查询真实链上 txHash，获得后替换 signature 再走正常确认路径
+                    if (!isSolanaSignature(signature)) {
+                        String txHash = fetchSafeheronWithdrawTxHash(entity.getId(), signature);
+                        if (txHash == null) {
+                            continue; // 未完成，继续等待
+                        }
+                        entity.setSignature(txHash);
+                        tradeSolanaSyncService.updateById(entity);
+                        signature = txHash;
+                        log.info("Safeheron 出金获得 txHash: syncId={}, txHash={}", entity.getId(), txHash);
                     }
 
                     // 查询链上交易
@@ -780,5 +796,80 @@ public class TradeSolanaSyncCron {
         } catch (Exception e) {
             log.error("更新关联业务表 signature 失败: correlation={}, signature={}", correlation, signature, e);
         }
+    }
+
+    /**
+     * 从 toAddress 格式推断提现目标链，结合 swapChainToken 组成 Worker token 字段。
+     *
+     * 地址格式规则（可靠区分三链）：
+     *   ETH  : "0x" 开头 + 40 hex 字符
+     *   Tron : "T" 开头 + 33 位 base58 字符（总长 34）
+     *   Solana: 其他（base58，无固定前缀）
+     *
+     * 对应 Worker token 格式（chainId_tokenSymbol）：
+     *   ETH  → "ETH_USDT" / "ETH_USDC"
+     *   Tron → "TRON_USDT" / "TRON_USDC"
+     *   Solana → "SOL_USDC"（默认）
+     */
+    private static String resolveWithdrawToken(String toAddress, String swapChainToken) {
+        String tokenSymbol = (swapChainToken != null && !swapChainToken.isEmpty())
+                ? swapChainToken.toUpperCase()
+                : "USDC";
+
+        if (toAddress != null) {
+            if (toAddress.startsWith("0x") && toAddress.length() == 42) {
+                // EVM（ETH/BSC）地址
+                return "ETH_" + tokenSymbol;
+            }
+            if (toAddress.startsWith("T") && toAddress.length() == 34) {
+                // Tron 地址
+                return "TRON_" + tokenSymbol;
+            }
+        }
+        // 默认 Solana
+        return "SOL_" + tokenSymbol;
+    }
+
+    /**
+     * 判断字符串是否为合法的 Solana 交易签名（64字节 base58 编码，固定 88 字符）。
+     * Safeheron 内部 txKey（如 txsoqxh3b83181580...）长度远小于 88，可靠区分。
+     */
+    private static boolean isSolanaSignature(String s) {
+        return s != null && s.length() == 88;
+    }
+
+    /**
+     * 向 Worker 查询 Safeheron 出金的真实链上 txHash。
+     * 仅在 Safeheron 完成 MPC 签名并广播后，Worker webhook 才会回填 txHash。
+     *
+     * @param syncId    trade_solana_sync 主键（用于日志）
+     * @param sfTxKey   Safeheron 内部 txKey（privyTransactionId 字段值）
+     * @return 真实链上 txHash（Solana 88位/ETH 0x开头），未完成时返回 null
+     */
+    private String fetchSafeheronWithdrawTxHash(Long syncId, String sfTxKey) {
+        // 从 PrivyTransactionEntity 取 requestId（与发起提现时的 requestId 一致）
+        PrivyTransactionEntity ptx = privyTransactionService.getBySyncSolanaId(syncId);
+        if (ptx == null || ptx.getRequestId() == null || ptx.getRequestId().isEmpty()) {
+            log.debug("Safeheron 出金等待: syncId={}, sfTxKey={}, PrivyTransactionEntity 或 requestId 未找到",
+                    syncId, sfTxKey);
+            return null;
+        }
+        try {
+            org.trade.solana.vo.privy.PrivyWithdrawStatusResponse status =
+                    cfWorkersApiService.getWithdrawStatus(ptx.getRequestId());
+            if (status != null && status.isSuccess()) {
+                String txHash = status.getTxHash();
+                if (txHash != null && !txHash.isEmpty()) {
+                    return txHash;
+                }
+            }
+            log.debug("Safeheron 出金 txHash 未就绪: syncId={}, requestId={}, status={}",
+                    syncId, ptx.getRequestId(),
+                    status != null && status.getData() != null ? status.getData().getStatus() : "unknown");
+        } catch (Exception e) {
+            log.warn("查询 Safeheron 出金状态失败: syncId={}, requestId={}, error={}",
+                    syncId, ptx.getRequestId(), e.getMessage());
+        }
+        return null;
     }
 }
