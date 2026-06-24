@@ -142,7 +142,26 @@ app.post('/transaction', async (c) => {
     }
   }
 
-  // 4. 告警（失败场景）
+  // 4. 出金完成 → 主动回调 Java trade-core（提供实际 txHash，解除 confirmedTransaction() 轮询卡死）
+  // txKey 格式：withdraw:{requestId}（privy-routes.ts 中设置的幂等 key）
+  // Java 侧需实现：POST {JAVA_CALLBACK_BASE_URL}/api/privy/withdraw/callback
+  //   Body: { requestId, txHash, status }  Header: X-Api-Key: {JAVA_CALLBACK_SECRET}
+  if (internalStatus === 'success' && txHash && txKey.startsWith('withdraw:')) {
+    const javaCallbackBase = (env as any).JAVA_CALLBACK_BASE_URL as string | undefined;
+    const javaSecret = (env as any).JAVA_CALLBACK_SECRET as string | undefined;
+    if (javaCallbackBase && javaSecret) {
+      const withdrawRequestId = txKey.slice('withdraw:'.length);
+      fetch(`${javaCallbackBase}/api/privy/withdraw/callback`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Api-Key': javaSecret },
+        body: JSON.stringify({ requestId: withdrawRequestId, txHash, status: 'confirmed' }),
+      })
+        .then((r) => console.log(`[Safeheron] Java withdraw callback ${withdrawRequestId}: HTTP ${r.status}`))
+        .catch((e) => console.error(`[Safeheron] Java withdraw callback failed for ${withdrawRequestId}: ${e.message}`));
+    }
+  }
+
+  // 5. 告警（失败场景）
   if (internalStatus === 'failed' || internalStatus === 'rejected') {
     const webhookUrl = (env as any).LARK_WEBHOOK_URL;
     if (webhookUrl) {

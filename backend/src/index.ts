@@ -134,6 +134,7 @@ export interface Env {
 	SAFEHERON_PLATFORM_PUBLIC_KEY?: string;      // Safeheron platform public key (API request encryption + response verification)
 	SAFEHERON_WEBHOOK_PUBLIC_KEY?: string;       // Safeheron webhook signing public key (if different from SAFEHERON_PLATFORM_PUBLIC_KEY)
 	SAFEHERON_API_BASE_URL?: string;
+	WITHDRAWAL_PROVIDER?: string;        // 'privy' (default) | 'safeheron' — controls Step 2 chain-out in /api/v1/withdraw
 	SAFEHERON_HOT_WALLET_ID?: string;
 	SAFEHERON_HOT_WALLET_ADDRESS?: string;
 	SAFEHERON_HOT_WALLET_ID_TRON?: string;
@@ -172,6 +173,9 @@ export interface Env {
 	ALLOWED_ORIGINS?: string;
 	// Java trade service auth key (set via: wrangler secret put TRADE_SERVICE_API_KEY)
 	TRADE_SERVICE_API_KEY?: string;
+	// Java trade-core callback（Safeheron 出金完成后主动推送真实 txHash）
+	JAVA_CALLBACK_BASE_URL?: string;  // e.g. https://trade-core.internal
+	JAVA_CALLBACK_SECRET?: string;    // X-Api-Key 发送给 Java 的鉴权 secret
 	INTERNAL_API_KEY?: string;    // LiFi integrator API keys (comma-separated JSON array of {name,apiKey} objects)
     // Set via: wrangler secret put LIFI_API_KEYS
     LIFI_API_KEYS?: string;

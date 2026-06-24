@@ -302,7 +302,79 @@ export function createCoboRoutes() {
           }
         }
 
-        // Step 2: 从 LB/LD 金库转 USDC 到用户外部地址
+        // Step 2: 出 USDC 到用户外部地址
+        // WITHDRAWAL_PROVIDER=safeheron → Safeheron MPC 热钱包出金（异步，webhook/轮询回调状态）
+        // WITHDRAWAL_PROVIDER=privy (默认) → Privy LB/LD 钱包出金（同步）
+        const withdrawalProvider = (c.env as any).WITHDRAWAL_PROVIDER ?? 'privy';
+
+        if (withdrawalProvider === 'safeheron') {
+          // 多链 coinKey 映射（与 withdrawal-router.ts 保持一致）
+          const SF_COIN_KEY: Record<string, Record<string, string>> = {
+            solana:   { USDC: 'USDC_SPLTOKEN_SOLANA_MAINNET', USDT: 'USDT_SPLTOKEN_SOLANA_MAINNET', SOL: 'SOL_SOLANA_MAINNET' },
+            ethereum: { USDC: 'USDC_ERC20', USDT: 'USDT_ERC20', ETH: 'ETH' },
+            tron:     { USDC: 'USDC_TRC20', USDT: 'USDT_TRC20', TRX: 'TRX' },
+            bsc:      { USDC: 'USDC_BEP20_BINANCE_SMART_CHAIN_MAINNET', USDT: 'USDT_BEP20', BNB: 'BNB' },
+          };
+          const SF_CHAIN_TYPE: Record<string, string> = {
+            solana: 'SOL', ethereum: 'ETH', tron: 'TRON', bsc: 'BSC',
+          };
+          // 按链选热钱包环境变量名（SOL 不带后缀，其他用 _ETH / _TRON / _BSC）
+          const SF_WALLET_KEYS: Record<string, [string, string]> = {
+            solana:   ['SAFEHERON_HOT_WALLET_ID', 'SAFEHERON_HOT_WALLET_ADDRESS'],
+            ethereum: ['SAFEHERON_HOT_WALLET_ID_ETH', 'SAFEHERON_HOT_WALLET_ADDRESS_ETH'],
+            tron:     ['SAFEHERON_HOT_WALLET_ID_TRON', 'SAFEHERON_HOT_WALLET_ADDRESS_TRON'],
+            bsc:      ['SAFEHERON_HOT_WALLET_ID_BSC', 'SAFEHERON_HOT_WALLET_ADDRESS_BSC'],
+          };
+          // 推断目标链：优先 chainId，其次 token 前缀（"ETH_USDT" → "ETH"）
+          const CHAIN_ALIAS: Record<string, string> = {
+            SOL: 'solana', SOLANA: 'solana',
+            ETH: 'ethereum', ETHEREUM: 'ethereum',
+            TRON: 'tron', TRX: 'tron',
+            BSC: 'bsc', BNB: 'bsc',
+          };
+          const tokenPrefix = token.includes('_') ? token.split('_')[0]!.toUpperCase() : '';
+          const detectedChain = CHAIN_ALIAS[chainId.toUpperCase()] ?? CHAIN_ALIAS[tokenPrefix] ?? 'solana';
+
+          const coinKey = SF_COIN_KEY[detectedChain]?.[tokenSymbol.toUpperCase()] ?? 'USDC_SPLTOKEN_SOLANA_MAINNET';
+          const chainType = SF_CHAIN_TYPE[detectedChain] ?? 'SOL';
+
+          const [walletIdKey, walletAddrKey] = SF_WALLET_KEYS[detectedChain] ?? ['SAFEHERON_HOT_WALLET_ID', 'SAFEHERON_HOT_WALLET_ADDRESS'];
+          const envAny = c.env as any;
+          const hotWalletId: string | undefined = envAny[walletIdKey];
+          const hotWalletAddress: string | undefined = envAny[walletAddrKey];
+
+          if (!hotWalletId || !hotWalletAddress) {
+            return c.json({ success: false, error: `Safeheron hot wallet not configured for chain: ${detectedChain} (${walletIdKey} / ${walletAddrKey})` }, 500);
+          }
+
+          const { createTransactionService } = await import('../services/safeheron/transaction.service');
+          const txService = createTransactionService(c.env as any);
+          const sfResult = await txService.withdraw({
+            hotWalletId,
+            hotWalletAddress,
+            toAddress: toAddress!,
+            coin: coinKey,
+            chainType,
+            amount: amount!,
+            idempotencyKey: `withdraw:${requestId}`,
+          });
+
+          console.log('[Withdraw:Safeheron] Submitted:', { requestId, txKey: sfResult.txKey, toAddress, amount, coinKey, chainType, detectedChain });
+
+          return c.json({
+            success: true,
+            data: {
+              requestId,
+              privyTransactionId: sfResult.txKey,
+              coboTransactionId: sfResult.txKey,
+              status: 'submitted',
+              provider: 'safeheron',
+              message: 'Safeheron withdrawal submitted, pending MPC signing',
+            },
+          });
+        }
+
+        // Privy 默认路径
         const result = await handlePrivyTransfer(c.env, {
           fromAddress,
           toAddress,
@@ -1286,6 +1358,55 @@ export function createCoboRoutes() {
       console.error('[Privy Route] drain-lbld-usdc error:', err);
       return c.json({ success: false, error: err.message }, 500);
     }
+  });
+
+  // GET /api/v1/withdraw/status?requestId=xxx
+  // Java 查询 Safeheron 出金状态（当 privyTransactionId 不是 Solana txHash 时，Java 可轮询此接口获取实际 txHash）
+  // Auth: TRADE_SERVICE_API_KEY 或 ADMIN_API_KEY
+  app.get('/withdraw/status', async (c) => {
+    const requestId = c.req.query('requestId');
+    if (!requestId) return c.json({ ok: false, error: 'requestId is required' }, 400);
+
+    const auth = c.req.header('X-Api-Key') ?? c.req.header('Authorization')?.replace('Bearer ', '');
+    const envAny = c.env as any;
+    if (auth !== envAny.TRADE_SERVICE_API_KEY && auth !== envAny.ADMIN_API_KEY) {
+      return c.json({ ok: false, error: 'Unauthorized' }, 401);
+    }
+
+    if (!c.env.D1_SAFEHERON_DATABASE) {
+      return c.json({ ok: false, error: 'D1_SAFEHERON_DATABASE not configured' }, 500);
+    }
+
+    const { drizzle: drzl } = await import('drizzle-orm/d1');
+    const { eq: deq } = await import('drizzle-orm');
+    const sfSchema = await import('../database/safeheron-schema');
+    const db = drzl(c.env.D1_SAFEHERON_DATABASE, { schema: sfSchema });
+    const txKey = `withdraw:${requestId}`;
+
+    const rows = await db
+      .select()
+      .from(sfSchema.safeheronTransactions)
+      .where(deq(sfSchema.safeheronTransactions.txKey, txKey))
+      .limit(1);
+
+    if (rows.length === 0) {
+      return c.json({ ok: false, error: 'Withdrawal not found', requestId }, 404);
+    }
+    const row = rows[0]!;
+    return c.json({
+      ok: true,
+      data: {
+        requestId,
+        txKey: row.txKey,
+        safeheronTxId: row.safeheronTxId,
+        txHash: row.txHash,          // Solana/ETH/Tron 实际交易 hash（Safeheron 完成后更新）
+        status: row.status,          // pending | processing | broadcasting | success | failed | rejected
+        toAddress: row.toAddress,
+        amount: row.amount,
+        coin: row.coin,
+        chainType: row.chainType,
+      },
+    });
   });
 
   return app;
