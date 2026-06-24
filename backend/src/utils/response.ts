@@ -42,6 +42,12 @@ export function error(c: Context, msg = 'Internal server error', code = 500) {
 export const responseWrapper: MiddlewareHandler = async (c, next) => {
   await next();
 
+  // ⚠️ Safeheron 回调/Webhook 必须返回「原样」响应体（如 Co-Signer 响应
+  // {code,message,timestamp,bizContent,version,sig}）。Safeheron 端会按响应字段重建
+  // 验签原文，若被本 wrapper 注入 success/msg/data 等字段会导致验签失败（误报公私钥不匹配）。
+  // 故 /webhook/safeheron/* 一律跳过包装。
+  if (c.req.path.startsWith('/webhook/safeheron')) return;
+
   const res = c.res;
   const contentType = res.headers.get('content-type');
 
