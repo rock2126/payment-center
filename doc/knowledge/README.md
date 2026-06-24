@@ -12,7 +12,8 @@ doc/knowledge/
 ├── system/
 │   ├── overview.md              # 业务线总览与仓库模块地图
 │   ├── architecture.md          # 四层架构、部署、存储分布
-│   └── service-topology.md      # 服务进程清单、拓扑图、进程间交互
+│   ├── service-topology.md      # 服务进程清单、拓扑图、进程间交互
+│   └── external-services-overview.md  # 第三方+内部服务全景（除 Privy/RPC/Safeheron）
 ├── trade/
 │   ├── trade-core-integration.md  # 与 trade-core 双向 Feign 协议（本仓库视角）
 │   └── trade-solana-sync.md       # trade_solana_sync 队列消费与上链 Cron
@@ -26,7 +27,8 @@ doc/knowledge/
 ├── backend/
 │   ├── worker-overview.md       # Cloudflare Worker 业务域与 Cron
 │   ├── safeheron-api-reference.md  # Safeheron 官方 API + Webhook/Co-Signer + Admin 端点
-│   └── privy-api-reference.md      # Privy /api/v1 对接 + Webhook 事件 + Java 映射
+│   ├── privy-api-reference.md      # Privy /api/v1 对接 + Webhook 事件 + Java 映射
+│   └── chain-rpc-reference.md      # Solana / EVM / TRON 链 RPC 方法清单与调用位置
 └── frontend/
     └── client-overview.md       # mullet-frontend / mullet-manager 职责
 ```
@@ -63,6 +65,7 @@ doc/knowledge/
 
 | 主题 | trade-core 侧（bladex） | 本仓库侧 |
 |------|------------------------|---------|
+| 服务全景 | — | [[system/external-services-overview]] |
 | Feign 协议 | [[trade/solana-integration]]（外部） | [[trade/trade-core-integration]] |
 | 上链队列 | 写入 `trade_solana_sync` | [[trade/trade-solana-sync]] 消费 |
 | 充值回调 | 接收 `walletRecharge` | [[wallet/deposit-flow]] 发起回调 |
@@ -72,6 +75,7 @@ doc/knowledge/
 | 出金 | 写 sync 表 | [[wallet/withdrawal-flow]] 执行 + recordStatusReturn |
 | Safeheron API | — | [[backend/safeheron-api-reference]] |
 | Privy API | — | [[backend/privy-api-reference]] |
+| 链 RPC 方法 | — | [[backend/chain-rpc-reference]] |
 | 已知 Bug | — | [[wallet/privy-active-wallets-cache-bug]] |
 
 ## 内容来源

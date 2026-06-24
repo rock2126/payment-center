@@ -200,3 +200,5 @@
 | Solana 用户 Server Wallet（MUSD/USDC 账本） | [[backend/privy-api-reference|Privy]] |
 | 平台热/温/Gas 钱包链上操作 | Safeheron |
 | Solana 用户出金 burn MUSD + 转 USDC | Privy 签名 |
+
+> 全平台服务清单：[[system/external-services-overview]]

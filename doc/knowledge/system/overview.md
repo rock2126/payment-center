@@ -83,6 +83,7 @@ flowchart TB
 
 ## 相关链接
 
+- [[system/external-services-overview]] — **第三方与内部服务全景（Jupiter/deBridge/trade-core/Cloudflare 等）**
 - [[system/service-topology]] — **服务进程数量、职责与交互拓扑图**
 - [[system/architecture]] — 部署拓扑与存储
 - [[trade/trade-core-integration]] — Feign 协议（本仓库视角）

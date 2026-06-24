@@ -325,3 +325,11 @@ deposit:hot:solana:{address} → 热钱包标记（充值监控加速）
 | 用户 Solana 出金（burn + transfer） | Privy 签名 |
 | 平台 MUSD 返佣/赠金发放 | Safeheron 温钱包 |
 | 充值地址归集到热钱包 | Safeheron sweep |
+
+---
+
+## 相关链接
+
+- [[system/external-services-overview]] — 全平台第三方与内部服务全景
+- [[backend/safeheron-api-reference]] · [[backend/chain-rpc-reference]]
+- [[wallet/deposit-withdrawal-sequence]]
