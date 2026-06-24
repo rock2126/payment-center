@@ -6,7 +6,7 @@
  *   GET /api/withdraw/supportedChains   — 支持的出金链列表（含展示配置）
  *   GET /api/withdraw/supportedTokens   — 支持的出金币种列表
  *
- * 支持出金链：Solana
+ * 支持出金链：Solana · Ethereum · Tron
  * 支持出金币种：USDC · USDT
  */
 
@@ -77,6 +77,74 @@ const WITHDRAWAL_CHAIN_CONFIGS: WithdrawalChainConfig[] = [
         displayDecimals: 2,
         displayName: 'USD Coin',
         iconUrl: 'https://assets.coingecko.com/coins/images/6319/standard/usdc.png',
+        minWithdraw: '10',
+        enabled: true,
+      },
+      {
+        symbol: 'USDT',
+        contractAddress: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+        decimals: 6,
+        displayDecimals: 2,
+        displayName: 'Tether USD',
+        iconUrl: 'https://assets.coingecko.com/coins/images/325/standard/Tether.png',
+        minWithdraw: '10',
+        enabled: true,
+      },
+    ],
+  },
+  {
+    chainId: 'Ethereum',
+    displayName: 'Ethereum',
+    shortName: 'ETH',
+    icon: 'ethereum',
+    iconUrl: 'https://assets.coingecko.com/coins/images/279/standard/ethereum.png',
+    addressRegex: '^0x[0-9a-fA-F]{40}$',
+    addressPlaceholder: '请输入 Ethereum 地址 (0x...)',
+    requiresBridge: false,
+    estimatedTime: '~5 mins',
+    enabled: true,
+    supportedTokens: [
+      {
+        symbol: 'USDC',
+        contractAddress: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+        decimals: 6,
+        displayDecimals: 2,
+        displayName: 'USD Coin',
+        iconUrl: 'https://assets.coingecko.com/coins/images/6319/standard/usdc.png',
+        minWithdraw: '20',
+        enabled: true,
+      },
+      {
+        symbol: 'USDT',
+        contractAddress: '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+        decimals: 6,
+        displayDecimals: 2,
+        displayName: 'Tether USD',
+        iconUrl: 'https://assets.coingecko.com/coins/images/325/standard/Tether.png',
+        minWithdraw: '20',
+        enabled: true,
+      },
+    ],
+  },
+  {
+    chainId: 'Tron',
+    displayName: 'Tron',
+    shortName: 'TRX',
+    icon: 'tron',
+    iconUrl: 'https://assets.coingecko.com/coins/images/1094/standard/tron-logo.png',
+    addressRegex: '^T[1-9A-HJ-NP-Za-km-z]{33}$',
+    addressPlaceholder: '请输入 Tron 地址 (T...)',
+    requiresBridge: false,
+    estimatedTime: '~3 mins',
+    enabled: true,
+    supportedTokens: [
+      {
+        symbol: 'USDT',
+        contractAddress: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+        decimals: 6,
+        displayDecimals: 2,
+        displayName: 'Tether USD',
+        iconUrl: 'https://assets.coingecko.com/coins/images/325/standard/Tether.png',
         minWithdraw: '10',
         enabled: true,
       },

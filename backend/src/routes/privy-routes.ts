@@ -1413,6 +1413,45 @@ export function createCoboRoutes() {
     });
   });
 
+  // GET /safeheron/accounts — 列出所有 Safeheron 账户及各链地址（用于配置热钱包 secrets）
+  app.get('/safeheron/accounts', async (c) => {
+    const auth = c.req.header('X-Api-Key') ?? c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+    const envAny = c.env as any;
+    if (auth !== envAny.TRADE_SERVICE_API_KEY && auth !== envAny.ADMIN_API_KEY) {
+      return c.json({ ok: false, error: 'Unauthorized' }, 401);
+    }
+
+    try {
+      const { createWalletService } = await import('../services/safeheron/wallet.service');
+      const walletSvc = createWalletService(c.env as any);
+
+      const accounts = await walletSvc.listWallets();
+
+      // 对每个账户查询各链地址（创建或幂等返回已有地址）
+      const TARGET_COINS = [
+        { coin: 'USDC_SPLTOKEN_SOLANA_MAINNET', chainType: 'SOL', label: 'Solana USDC' },
+        { coin: 'USDT_SPLTOKEN_SOLANA_MAINNET', chainType: 'SOL', label: 'Solana USDT' },
+        { coin: 'USDC_ERC20',                   chainType: 'ETH', label: 'ETH USDC' },
+        { coin: 'USDT_ERC20',                   chainType: 'ETH', label: 'ETH USDT' },
+        { coin: 'USDT_TRC20',                   chainType: 'TRON', label: 'TRON USDT' },
+      ];
+      const enriched = await Promise.all(accounts.map(async (a) => {
+        const addresses: Array<{ label: string; coin: string; address: string }> = [];
+        for (const t of TARGET_COINS) {
+          try {
+            const r = await walletSvc.getOrCreateAddress({ walletId: a.walletId, chainType: t.chainType, coin: t.coin });
+            if (r.address) addresses.push({ label: t.label, coin: t.coin, address: r.address });
+          } catch { /* coin 未激活则跳过 */ }
+        }
+        return { walletId: a.walletId, walletName: a.walletName, walletType: a.walletType, addresses };
+      }));
+
+      return c.json({ ok: true, data: enriched });
+    } catch (err: any) {
+      return c.json({ ok: false, error: err.message }, 500);
+    }
+  });
+
   return app;
 }
 
