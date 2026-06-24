@@ -92,7 +92,7 @@ export class SafeheronTransactionService {
     if (this.db) {
       await this.db.insert(schema.safeheronTransactions).values({
         txKey,
-        safeheronTxId: '',
+        safeheronTxId: null,
         walletId: params.walletId,
         walletType: 'hot',
         fromAddress: params.fromAddress,
@@ -116,6 +116,7 @@ export class SafeheronTransactionService {
       txAmount: params.amount,
       customerRefId: txKey,
       note: params.note ?? 'Platform transfer',
+      txFeeLevel: 'MIDDLE',
       failOnContract: false,
       failOnAml: true,
     });
