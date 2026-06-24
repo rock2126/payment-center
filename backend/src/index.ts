@@ -382,6 +382,17 @@ app.get('/api/safeheron/transactions', requireAdminAuth, async (c) => {
 	}
 });
 
+// 手动触发轮询器（Admin only）
+app.post('/api/safeheron/poll', requireAdminAuth, async (c) => {
+	try {
+		const { pollPendingSafeheronTxs } = await import('./cron/safeheron-tx-poller');
+		const result = await pollPendingSafeheronTxs(c.env as any);
+		return c.json({ ok: true, data: result });
+	} catch (error: any) {
+		return c.json({ ok: false, error: error.message }, 500);
+	}
+});
+
 // 查询 Safeheron 支持的所有 coin keys（Admin only）
 app.get('/api/safeheron/coins', requireAdminAuth, async (c) => {
 	try {
