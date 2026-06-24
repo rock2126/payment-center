@@ -35,12 +35,14 @@ const app = new Hono<{ Bindings: Env }>();
  */
 /**
  * 可用的 Solana RPC 端点（去重，按可靠性排序）。
- * 注：Helius key 已失效(401)，public(mainnet-beta) 高频会限流，故主用 Ankr、public 仅作回退。
+ * 注：主用 Helius（付费额度，对 Worker 出口 IP 稳定）；Ankr 已对 Worker IP 返回 403、
+ * public(mainnet-beta) 对 Worker IP 也常 403，故二者仅作回退。
  * 顺序回退而非并行竞速 —— 避免每次冷请求同时轰炸多端点把 public 限流打爆、引发全端点失败。
  */
 function solanaRpcEndpoints(env: Env): string[] {
   const urls: string[] = [];
   if (env.SOLANA_RPC_URL) urls.push(env.SOLANA_RPC_URL);
+  if (env.HELIUS_API_KEY) urls.push(`https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`);
   if (env.ANKR_API_KEY) urls.push(`https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`);
   urls.push('https://api.mainnet-beta.solana.com');
   return [...new Set(urls)];
