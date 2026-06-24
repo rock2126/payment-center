@@ -325,12 +325,10 @@ app.post('/deposit', async (c) => {
 app.post('/cosigner', async (c) => {
   const env = c.env;
   const request = await c.req.json<CosignerV3Request>();
-  console.log('[Cosigner DEBUG] inbound:', JSON.stringify({ bizContent: request.bizContent, timestamp: (request as any).timestamp, version: (request as any).version, sig: (request as any).sig?.slice(0, 24) + '...', keys: Object.keys(request) }));
 
   // 1. 验签（RSA-PSS-SHA256）+ 解码 bizContent（Base64(JSON)，非 AES 加密）
   const client = createSafeheronClient(env);
   const { valid, bizContent } = await client.verifyCosignerCallback(request);
-  console.log('[Cosigner DEBUG] inbound verify valid =', valid);
   if (!valid || !bizContent) {
     // 即使验签失败也必须返回拒绝响应，不能返回 4xx（否则 Co-Signer 会重试）
     const rejectResponse = await client.buildCosignerResponse(
@@ -355,36 +353,7 @@ app.post('/cosigner', async (c) => {
 
   // 4. 构建并返回签名响应（RSA-PSS-SHA256）
   const response = await client.buildCosignerResponse(approvalId, result.decision);
-  console.log('[Cosigner DEBUG] response:', JSON.stringify({ ...response, sig: response.sig?.slice(0, 24) + '...' }));
   return c.json(response);
-});
-
-// 临时诊断：导出回调签名私钥对应的公钥 SHA256，用于核对与控制台配置是否一致
-app.get('/_debug/callback-key', async (c) => {
-  const env = c.env as any;
-  const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
-  if (!env.ADMIN_API_KEY || provided !== env.ADMIN_API_KEY) return c.json({ error: 'Unauthorized' }, 401);
-  async function pubInfo(pem?: string) {
-    if (!pem) return null;
-    try {
-      const b64 = pem.replace(/-----BEGIN[\s\S]*?-----/, '').replace(/-----END[\s\S]*?-----/, '').replace(/\s+/g, '');
-      const der = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
-      const priv = await crypto.subtle.importKey('pkcs8', der.buffer, { name: 'RSA-PSS', hash: 'SHA-256' }, true, ['sign']);
-      const jwk = await crypto.subtle.exportKey('jwk', priv) as JsonWebKey;
-      const pub = await crypto.subtle.importKey('jwk', { kty: 'RSA', n: jwk.n, e: jwk.e }, { name: 'RSA-PSS', hash: 'SHA-256' }, true, ['verify']);
-      const spki = new Uint8Array(await crypto.subtle.exportKey('spki', pub));
-      let bin = ''; spki.forEach((b) => (bin += String.fromCharCode(b)));
-      const b64spki = btoa(bin);
-      const pemOut = `-----BEGIN PUBLIC KEY-----\n${b64spki.match(/.{1,64}/g)!.join('\n')}\n-----END PUBLIC KEY-----\n`;
-      const sha = async (s: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
-      return { shaPemNl: await sha(pemOut), shaPemNoNl: await sha(pemOut.replace(/\n$/, '')), head: b64spki.slice(0, 40) };
-    } catch (e: any) { return { error: e.message }; }
-  }
-  return c.json({
-    callbackKey: await pubInfo(env.SAFEHERON_CALLBACK_PRIVATE_KEY),
-    rsaKey: await pubInfo(env.SAFEHERON_RSA_PRIVATE_KEY),
-    target: 'e2ea5e3517b3c1041aa4ab39369711c6a3094c09a8ff77385061eaa07ade150f',
-  });
 });
 
 export default app;
