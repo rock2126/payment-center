@@ -20,10 +20,13 @@ doc/knowledge/
 │   ├── wallet-creation-flow.md  # 创建钱包完整流程（SOL/ETH/TRON 三路径）
 │   ├── privy-active-wallets-cache-bug.md  # 充值轮询 Redis 缓存漏扫 Bug
 │   ├── deposit-flow.md          # 入金端到端（Worker → Java → trade-core）
+│   ├── deposit-withdrawal-sequence.md  # 入金+出金合并时序图（ASCII + Mermaid）
 │   ├── worker-deposit-detection-issuance.md  # Worker 检测/MUSD/归集专项
 │   └── withdrawal-flow.md       # 出金端到端（含 ASCII 各方交互图）
 ├── backend/
-│   └── worker-overview.md       # Cloudflare Worker 业务域与 Cron
+│   ├── worker-overview.md       # Cloudflare Worker 业务域与 Cron
+│   ├── safeheron-api-reference.md  # Safeheron 官方 API + Webhook/Co-Signer + Admin 端点
+│   └── privy-api-reference.md      # Privy /api/v1 对接 + Webhook 事件 + Java 映射
 └── frontend/
     └── client-overview.md       # mullet-frontend / mullet-manager 职责
 ```
@@ -63,9 +66,12 @@ doc/knowledge/
 | Feign 协议 | [[trade/solana-integration]]（外部） | [[trade/trade-core-integration]] |
 | 上链队列 | 写入 `trade_solana_sync` | [[trade/trade-solana-sync]] 消费 |
 | 充值回调 | 接收 `walletRecharge` | [[wallet/deposit-flow]] 发起回调 |
+| 入金+出金时序 | — | [[wallet/deposit-withdrawal-sequence]] |
 | Worker 检测/发币/归集 | — | [[wallet/worker-deposit-detection-issuance]] |
 | 创建钱包 | 开户 Feign createWallet（SOL） | [[wallet/wallet-creation-flow]] |
 | 出金 | 写 sync 表 | [[wallet/withdrawal-flow]] 执行 + recordStatusReturn |
+| Safeheron API | — | [[backend/safeheron-api-reference]] |
+| Privy API | — | [[backend/privy-api-reference]] |
 | 已知 Bug | — | [[wallet/privy-active-wallets-cache-bug]] |
 
 ## 内容来源

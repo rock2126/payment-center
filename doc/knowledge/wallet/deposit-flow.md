@@ -533,6 +533,7 @@ Feign Client 注册名：`AppNameConstant.TRADE_CORE`（Nacos 服务发现）。
 
 ## 相关链接
 
+- [[wallet/deposit-withdrawal-sequence]] — 入金+出金合并时序图
 - [[wallet/worker-deposit-detection-issuance]] — Worker 检测余额、分支、MUSD 发放、USDC 归集（源码级）
 - [[wallet/wallet-creation-flow]] — Privy 子地址创建与 `userDepositAddresses` 写入
 - [[wallet/privy-active-wallets-cache-bug]] — 活跃地址 Redis 缓存导致漏扫

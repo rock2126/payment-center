@@ -121,6 +121,8 @@ KV：余额基线、防重 dedup、分布式锁、热钱包标记、桥接 pendi
 
 ## 相关链接
 
+- [[backend/safeheron-api-reference]] — Safeheron 官方 API + Webhook/Co-Signer 清单
+- [[backend/privy-api-reference]] — Privy /api/v1 接口 + Webhook 事件 + Java 映射
 - [[wallet/deposit-flow]] — 入金 Worker 段
 - [[wallet/withdrawal-flow]] — 出金 Worker 段
 - [[system/architecture]] — 部署与 D1 分布

@@ -106,6 +106,7 @@ sequenceDiagram
 
 ## 相关链接
 
+- [[wallet/deposit-withdrawal-sequence]] — 入金+出金合并时序图
 - [[trade/trade-solana-sync]] — WITHDRAW 类型 Cron 处理
 - [[trade/trade-core-integration]] — recordStatusReturn 语义
 - [[backend/worker-overview]] — 出金/桥接 Cron
