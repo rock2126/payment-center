@@ -325,7 +325,8 @@ export function createCoboRoutes() {
             tron:     ['SAFEHERON_HOT_WALLET_ID_TRON', 'SAFEHERON_HOT_WALLET_ADDRESS_TRON'],
             bsc:      ['SAFEHERON_HOT_WALLET_ID_BSC', 'SAFEHERON_HOT_WALLET_ADDRESS_BSC'],
           };
-          // 推断目标链：优先 chainId，其次 token 前缀（"ETH_USDT" → "ETH"）
+          // 推断目标链：token 前缀（如 "ETH" from "ETH_USDT"）优先于 chainId
+          // 注意：chainId 有默认值 "SOL"，?? 不会跳过非空字符串，必须先判 tokenPrefix
           const CHAIN_ALIAS: Record<string, string> = {
             SOL: 'solana', SOLANA: 'solana',
             ETH: 'ethereum', ETHEREUM: 'ethereum',
@@ -333,7 +334,10 @@ export function createCoboRoutes() {
             BSC: 'bsc', BNB: 'bsc',
           };
           const tokenPrefix = token.includes('_') ? token.split('_')[0]!.toUpperCase() : '';
-          const detectedChain = CHAIN_ALIAS[chainId.toUpperCase()] ?? CHAIN_ALIAS[tokenPrefix] ?? 'solana';
+          const detectedChain =
+            (tokenPrefix ? CHAIN_ALIAS[tokenPrefix] : undefined) ??
+            CHAIN_ALIAS[chainId.toUpperCase()] ??
+            'solana';
 
           const coinKey = SF_COIN_KEY[detectedChain]?.[tokenSymbol.toUpperCase()] ?? 'USDC_SPLTOKEN_SOLANA_MAINNET';
           const chainType = SF_CHAIN_TYPE[detectedChain] ?? 'SOL';

@@ -365,9 +365,9 @@ public class TradeSolanaSyncCron {
             request.setIsSwap(entity.getIsSwap());
             request.setSwapChain(entity.getSwapChain());
             request.setSwapChainToken(entity.getSwapChainToken());
-            // 多链出金：从 toAddress 格式 + swapChainToken 推断目标链并设置 token 字段，
-            // 供 Safeheron 出金路径正确选择热钱包和 coinKey（默认 SOL_USDC）
-            request.setToken(resolveWithdrawToken(entity.getToAddress(), entity.getSwapChainToken()));
+            // 多链出金：组合 swapChain（链）+ swapChainToken（币种）生成 token 字段，
+            // isSwap=0 直提时从 toAddress 格式推断链，供 Safeheron 出金路径正确选择热钱包和 coinKey
+            request.setToken(resolveWithdrawToken(entity.getToAddress(), entity.getSwapChain(), entity.getSwapChainToken()));
             // 将业务 Memo 合并进提现交易（backend 在同一笔 Solana 交易中附加 Memo 指令）
             String memoParam = entity.getMemoParam();
             if (memoParam != null && !memoParam.isEmpty()) {
@@ -799,35 +799,37 @@ public class TradeSolanaSyncCron {
     }
 
     /**
-     * 从 toAddress 格式推断提现目标链，结合 swapChainToken 组成 Worker token 字段。
+     * 组合目标链 + 币种，生成 Worker token 字段（格式: chainId_tokenSymbol）。
      *
-     * 地址格式规则（可靠区分三链）：
-     *   ETH  : "0x" 开头 + 40 hex 字符
-     *   Tron : "T" 开头 + 33 位 base58 字符（总长 34）
-     *   Solana: 其他（base58，无固定前缀）
-     *
-     * 对应 Worker token 格式（chainId_tokenSymbol）：
-     *   ETH  → "ETH_USDT" / "ETH_USDC"
-     *   Tron → "TRON_USDT" / "TRON_USDC"
-     *   Solana → "SOL_USDC"（默认）
+     * 优先级：
+     *   1. isSwap=1 路径：swapChain 字段明确标注目标链（ETH / TRON / BSC），
+     *      swapChainToken 标注目标币种（USDT / USDC）→ 直接拼接。
+     *   2. isSwap=0 直提路径：swapChain/swapChainToken 均为 null，
+     *      从 toAddress 地址格式推断链，默认 USDC。
+     *      - ETH  : "0x" + 40 hex（共 42 位）
+     *      - Tron : "T" 开头，共 34 位
+     *      - Solana: 其他
      */
-    private static String resolveWithdrawToken(String toAddress, String swapChainToken) {
-        String tokenSymbol = (swapChainToken != null && !swapChainToken.isEmpty())
-                ? swapChainToken.toUpperCase()
-                : "USDC";
+    private static String resolveWithdrawToken(String toAddress, String swapChain, String swapChainToken) {
+        // isSwap=1：swapChain 有值（ETH / TRON / BSC / SOL 等），直接用
+        if (swapChain != null && !swapChain.isEmpty()) {
+            String chainPrefix = swapChain.toUpperCase();
+            String tokenSymbol = (swapChainToken != null && !swapChainToken.isEmpty())
+                    ? swapChainToken.toUpperCase()
+                    : "USDC";
+            return chainPrefix + "_" + tokenSymbol;
+        }
 
+        // isSwap=0 直提：从 toAddress 格式推断链（默认 USDC）
         if (toAddress != null) {
             if (toAddress.startsWith("0x") && toAddress.length() == 42) {
-                // EVM（ETH/BSC）地址
-                return "ETH_" + tokenSymbol;
+                return "ETH_USDC";
             }
             if (toAddress.startsWith("T") && toAddress.length() == 34) {
-                // Tron 地址
-                return "TRON_" + tokenSymbol;
+                return "TRON_USDT"; // Tron 直提通常是 USDT
             }
         }
-        // 默认 Solana
-        return "SOL_" + tokenSymbol;
+        return "SOL_USDC"; // 默认 Solana USDC
     }
 
     /**
