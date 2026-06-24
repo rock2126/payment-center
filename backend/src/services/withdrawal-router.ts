@@ -54,11 +54,18 @@ function getHotWalletConfig(env: Env, chain: string): { walletId: string; addres
   return { walletId, address };
 }
 
+const SAFEHERON_COIN_KEY: Record<string, Record<string, string>> = {
+  solana: { USDC: 'USDC_SPLTOKEN_SOLANA_MAINNET', USDT: 'USDT_SPLTOKEN_SOLANA_MAINNET' },
+  ethereum: { USDC: 'USDC_ERC20', USDT: 'USDT_ERC20', ETH: 'ETH' },
+  tron: { USDC: 'USDC_TRC20', USDT: 'USDT_TRC20', TRX: 'TRX' },
+  bsc: { USDC: 'USDC_BEP20_BINANCE_SMART_CHAIN_MAINNET', USDT: 'USDT_BEP20', BNB: 'BNB' },
+};
+
 const CHAIN_TO_COIN: Record<string, (token: string) => string> = {
-  solana: (t) => `SOL_${t.toUpperCase()}`,
-  tron: (t) => `TRON_${t.toUpperCase()}`,
-  ethereum: (t) => `ETH_${t.toUpperCase()}`,
-  bsc: (t) => `BSC_${t.toUpperCase()}`,
+  solana: (t) => SAFEHERON_COIN_KEY.solana[t.toUpperCase()] ?? `USDC_SPLTOKEN_SOLANA_MAINNET`,
+  tron: (t) => SAFEHERON_COIN_KEY.tron[t.toUpperCase()] ?? `USDT_TRC20`,
+  ethereum: (t) => SAFEHERON_COIN_KEY.ethereum[t.toUpperCase()] ?? `USDC_ERC20`,
+  bsc: (t) => SAFEHERON_COIN_KEY.bsc[t.toUpperCase()] ?? `USDC_BEP20_BINANCE_SMART_CHAIN_MAINNET`,
 };
 
 const CHAIN_TYPE: Record<string, string> = {
