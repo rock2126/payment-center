@@ -129,10 +129,16 @@ export function createCoboRoutes() {
 
       const requestId = providedRequestId || `WD-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 
-      // ── SWAP / Bridge 出金 ──────────────────────────────────────────
+      // 出金通道：safeheron 优先级最高。设为 safeheron 时【无视 isSwap】，
+      // 所有出金一律走下方 Safeheron 多链原生热钱包出金（绕过 Jupiter/DeBridge），
+      // 由 Safeheron 在目标链上直接转出对应币种（USDC/USDT），不再跨链桥/换币。
+      const withdrawalProvider = (c.env as any).WITHDRAWAL_PROVIDER ?? 'privy';
+
+      // ── SWAP / Bridge 出金（仅 privy 通道）────────────────────────────
       // isSwap=1 时：swapChain=SOL → Jupiter Swap（Solana 同链换币）
       //             swapChain=ETH/TRON/BSC/ARB → DeBridge 跨链桥接
-      if (isSwap === 1 || isSwap === true) {
+      // ⚠️ WITHDRAWAL_PROVIDER=safeheron 时跳过此块（无视 isSwap），改走 Safeheron 原生多链出金。
+      if ((isSwap === 1 || isSwap === true) && withdrawalProvider !== 'safeheron') {
         if (!tradeAccountId || !swapChainToken) {
           return c.json({
             success: false,
@@ -302,11 +308,10 @@ export function createCoboRoutes() {
           }
         }
 
-        // Step 2: 出 USDC 到用户外部地址
+        // Step 2: 出金到用户外部地址
         // WITHDRAWAL_PROVIDER=safeheron → Safeheron MPC 热钱包出金（异步，webhook/轮询回调状态）
         // WITHDRAWAL_PROVIDER=privy (默认) → Privy LB/LD 钱包出金（同步）
-        const withdrawalProvider = (c.env as any).WITHDRAWAL_PROVIDER ?? 'privy';
-
+        // （withdrawalProvider 已在函数顶部解析，此处直接复用）
         if (withdrawalProvider === 'safeheron') {
           // 多链 coinKey 映射（与 withdrawal-router.ts 保持一致）
           const SF_COIN_KEY: Record<string, Record<string, string>> = {
@@ -333,13 +338,17 @@ export function createCoboRoutes() {
             TRON: 'tron', TRX: 'tron',
             BSC: 'bsc', BNB: 'bsc',
           };
+          // 链推断优先级：swapChain（多链出金显式指定）> token 前缀（如 "TRON" from "TRON_USDT"）> chainId
           const tokenPrefix = token.includes('_') ? token.split('_')[0]!.toUpperCase() : '';
           const detectedChain =
+            (swapChain ? CHAIN_ALIAS[swapChain.toUpperCase()] : undefined) ??
             (tokenPrefix ? CHAIN_ALIAS[tokenPrefix] : undefined) ??
             CHAIN_ALIAS[chainId.toUpperCase()] ??
             'solana';
 
-          const coinKey = SF_COIN_KEY[detectedChain]?.[tokenSymbol.toUpperCase()] ?? 'USDC_SPLTOKEN_SOLANA_MAINNET';
+          // 币种优先级：swapChainToken（显式）> token 尾段（tokenSymbol）
+          const sfTokenSymbol = (swapChainToken || tokenSymbol).toUpperCase();
+          const coinKey = SF_COIN_KEY[detectedChain]?.[sfTokenSymbol] ?? 'USDC_SPLTOKEN_SOLANA_MAINNET';
           const chainType = SF_CHAIN_TYPE[detectedChain] ?? 'SOL';
 
           const [walletIdKey, walletAddrKey] = SF_WALLET_KEYS[detectedChain] ?? ['SAFEHERON_HOT_WALLET_ID', 'SAFEHERON_HOT_WALLET_ADDRESS'];
