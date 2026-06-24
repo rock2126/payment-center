@@ -9,6 +9,7 @@
 API Co-Signer 是 Safeheron 的自动签名服务，替代人工审批。v2.x 相比 v1.x 只需 **1 个 RSA 密钥对**，由 Co-Signer 程序自己生成并用 KMS 加密存储。
 
 **关键端口：**
+
 - `9999`：外部 HTTP（`/check` status endpoint）
 - `8888`：内部 HTTP（`export-public-key`、`callback-sync` 等 CLI 调用）
 

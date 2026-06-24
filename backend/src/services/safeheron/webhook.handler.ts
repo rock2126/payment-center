@@ -79,17 +79,44 @@ app.post('/transaction', async (c) => {
   const internalStatus = STATUS_MAP[safeheronStatus] ?? 'processing';
 
   if (!txKey) {
-    console.warn('[Safeheron] Webhook missing txKey', JSON.stringify(payload));
+    // 安全事件（NO_MATCHING_TRANSACTION_POLICY / ILLEGAL_IP_REQUEST / GAS_BALANCE_WARNING / AML_KYT_ALERT）无 txKey
+    const eventType = event.eventType ?? '';
+    const SECURITY_EVENTS = new Set(['NO_MATCHING_TRANSACTION_POLICY', 'ILLEGAL_IP_REQUEST', 'GAS_BALANCE_WARNING', 'AML_KYT_ALERT']);
+    if (SECURITY_EVENTS.has(eventType)) {
+      console.error(`[Safeheron] Security event received: ${eventType}`, JSON.stringify(payload));
+      const webhookUrl = (env as any).LARK_WEBHOOK_URL;
+      if (webhookUrl) {
+        await fetch(webhookUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            msg_type: 'text',
+            content: { text: `🚨 [Safeheron] ${eventType}: ${JSON.stringify(payload).slice(0, 300)}` },
+          }),
+        }).catch(() => {});
+      }
+    } else {
+      console.warn('[Safeheron] Webhook missing txKey', JSON.stringify(payload));
+    }
     return c.json({ code: '200', message: 'SUCCESS' });
   }
 
-  // 3. 更新 D1（safeheron_transactions）
+  // 3. 更新 D1（safeheron_transactions）— 终态保护：已 success/failed/rejected 不回滚
+  const TERMINAL_STATUSES = new Set(['success', 'failed', 'rejected']);
   if (env.D1_SAFEHERON_DATABASE) {
     const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
-    await db
-      .update(schema.safeheronTransactions)
-      .set({ status: internalStatus, txHash: txHash ?? null, updatedAt: new Date() })
-      .where(eq(schema.safeheronTransactions.txKey, txKey));
+    const existing = await db
+      .select({ status: schema.safeheronTransactions.status })
+      .from(schema.safeheronTransactions)
+      .where(eq(schema.safeheronTransactions.txKey, txKey))
+      .limit(1);
+    const currentStatus = existing[0]?.status ?? '';
+    if (!TERMINAL_STATUSES.has(currentStatus)) {
+      await db
+        .update(schema.safeheronTransactions)
+        .set({ status: internalStatus, txHash: txHash ?? null, updatedAt: new Date() })
+        .where(eq(schema.safeheronTransactions.txKey, txKey));
+    }
   }
 
   // 3.5 联动统一任务日志 chain_task_log（§5.1 状态机闭环）
