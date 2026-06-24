@@ -325,10 +325,12 @@ app.post('/deposit', async (c) => {
 app.post('/cosigner', async (c) => {
   const env = c.env;
   const request = await c.req.json<CosignerV3Request>();
+  console.log('[Cosigner DEBUG] inbound:', JSON.stringify({ bizContent: request.bizContent, timestamp: (request as any).timestamp, version: (request as any).version, sig: (request as any).sig?.slice(0, 24) + '...', keys: Object.keys(request) }));
 
   // 1. 验签（RSA-PSS-SHA256）+ 解码 bizContent（Base64(JSON)，非 AES 加密）
   const client = createSafeheronClient(env);
   const { valid, bizContent } = await client.verifyCosignerCallback(request);
+  console.log('[Cosigner DEBUG] inbound verify valid =', valid);
   if (!valid || !bizContent) {
     // 即使验签失败也必须返回拒绝响应，不能返回 4xx（否则 Co-Signer 会重试）
     const rejectResponse = await client.buildCosignerResponse(
@@ -353,6 +355,7 @@ app.post('/cosigner', async (c) => {
 
   // 4. 构建并返回签名响应（RSA-PSS-SHA256）
   const response = await client.buildCosignerResponse(approvalId, result.decision);
+  console.log('[Cosigner DEBUG] response:', JSON.stringify({ ...response, sig: response.sig?.slice(0, 24) + '...' }));
   return c.json(response);
 });
 

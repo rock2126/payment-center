@@ -443,9 +443,11 @@ export class SafeheronClient {
     const code = '200';
     const message = 'SUCCESS';
 
-    // Safeheron V3 回调响应验签内容与「请求」一致：bizContent & timestamp & version（固定顺序，不含 code/message）。
-    // 与 verifyCosignerCallback 的 verifyContent 对齐，否则 Safeheron 验签失败并误报为「公私钥不匹配」。
-    const signContent = `bizContent=${bizContent}&timestamp=${timestamp}&version=${version}`;
+    // Safeheron V3 回调响应：对响应全部字段（bizContent/code/message/timestamp/version）
+    // 按 key 字典序升序拼接成 `k=v&k=v`，再用回调私钥 RSA-PSS(salt=32) 签名。
+    // 与官方 SDK coSignerConverter.responseV3convert 完全一致；签名私钥须匹配控制台回调公钥。
+    const signParams: Record<string, string> = { bizContent, code, message, timestamp, version };
+    const signContent = Object.keys(signParams).sort().map((k) => `${k}=${signParams[k]}`).join('&');
 
     const pssKey = await importRsaPssSignKey(this.callbackPrivateKeyPem);
     const sig = await rsaPssSign(pssKey, signContent);
