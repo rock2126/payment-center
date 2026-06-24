@@ -65,7 +65,12 @@ export class SafeheronTransactionService {
   async createTransaction(params: CreateTransactionParams): Promise<SafeheronTx> {
     const txKey = params.txKey ?? crypto.randomUUID().replace(/-/g, '');
 
-    // 检查幂等：若已存在相同 txKey，直接返回已有记录
+    // 幂等检查：
+    //  - 已存在且【已成功建单】(safeheronTxId 非空) → 直接返回已有记录（防双发）。
+    //  - 已存在但 safeheronTxId 为空（上次 create 调用失败/未完成，如 9017 手续费不足）
+    //    → 不短路返回，复用该占位行重新尝试创建（Safeheron 以 customerRefId 幂等，重试安全），
+    //      避免「失败占位行」永久短路、把未真正提交的出金误报成 submitted。
+    let placeholderExists = false;
     if (this.db) {
       const existing = await this.db
         .select()
@@ -74,22 +79,27 @@ export class SafeheronTransactionService {
         .limit(1);
       if (existing.length > 0) {
         const row = existing[0]!;
-        return {
-          txKey: row.txKey,
-          txHash: row.txHash ?? undefined,
-          status: row.status as TransactionStatus,
-          fromAddress: row.fromAddress,
-          toAddress: row.toAddress,
-          amount: row.amount,
-          coin: row.coin,
-          chainType: row.chainType,
-          walletId: row.walletId,
-        };
+        if (row.safeheronTxId) {
+          return {
+            txKey: row.txKey,
+            txHash: row.txHash ?? undefined,
+            status: row.status as TransactionStatus,
+            fromAddress: row.fromAddress,
+            toAddress: row.toAddress,
+            amount: row.amount,
+            coin: row.coin,
+            chainType: row.chainType,
+            walletId: row.walletId,
+          };
+        }
+        // 占位行存在但未建成单 → 复用它重试创建（下方跳过 insert，避免唯一键冲突）
+        placeholderExists = true;
       }
     }
 
     // 先写入 D1（customerRefId 必须在调用 API 之前持久化，防止孤儿交易）
-    if (this.db) {
+    // 仅当占位行不存在时 insert；已有失败占位行则复用。
+    if (this.db && !placeholderExists) {
       await this.db.insert(schema.safeheronTransactions).values({
         txKey,
         safeheronTxId: null,

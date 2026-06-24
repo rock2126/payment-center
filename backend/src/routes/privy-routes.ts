@@ -132,7 +132,9 @@ export function createCoboRoutes() {
       // 出金通道：safeheron 优先级最高。设为 safeheron 时【无视 isSwap】，
       // 所有出金一律走下方 Safeheron 多链原生热钱包出金（绕过 Jupiter/DeBridge），
       // 由 Safeheron 在目标链上直接转出对应币种（USDC/USDT），不再跨链桥/换币。
-      const withdrawalProvider = (c.env as any).WITHDRAWAL_PROVIDER ?? 'privy';
+      // 归一化：去空白 + 小写，避免 "Safeheron"/"SAFEHERON"/带空格 等值匹配不上
+      const withdrawalProvider = String((c.env as any).WITHDRAWAL_PROVIDER ?? 'privy').trim().toLowerCase();
+      console.log('[Withdraw] provider resolved:', withdrawalProvider, '| isSwap:', isSwap);
 
       // ── SWAP / Bridge 出金（仅 privy 通道）────────────────────────────
       // isSwap=1 时：swapChain=SOL → Jupiter Swap（Solana 同链换币）
