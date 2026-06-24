@@ -52,6 +52,7 @@ import { D1KVAdapter } from './services/d1-kv-adapter';
 import { runWalletSweep } from './cron/wallet-sweep';
 import { processTaskRetries } from './cron/task-retry';
 import { runThreeWayReconciliation } from './cron/reconciliation';
+import { pollPendingSafeheronTxs } from './cron/safeheron-tx-poller';
 
 export interface Env {
 	D1_SAFEHERON_DATABASE?: D1Database;
@@ -129,7 +130,8 @@ export interface Env {
 	// Safeheron Configuration
 	SAFEHERON_API_KEY?: string;
 	SAFEHERON_RSA_PRIVATE_KEY?: string;   // PEM format RSA-2048 private key
-	SAFEHERON_PLATFORM_PUBLIC_KEY?: string; // Safeheron platform public key
+	SAFEHERON_PLATFORM_PUBLIC_KEY?: string; // Safeheron platform public key (API request encryption + response verification)
+	SAFEHERON_WEBHOOK_PUBLIC_KEY?: string;  // Safeheron webhook signing public key (if different from SAFEHERON_PLATFORM_PUBLIC_KEY)
 	SAFEHERON_API_BASE_URL?: string;
 	SAFEHERON_HOT_WALLET_ID?: string;
 	SAFEHERON_HOT_WALLET_ADDRESS?: string;
@@ -356,6 +358,18 @@ app.get('/api/safeheron/wallets', requireAdminAuth, async (c) => {
 	}
 });
 
+app.post('/api/safeheron/resend-webhook', requireAdminAuth, async (c) => {
+	try {
+		const { txKey } = await c.req.json<{ txKey: string }>();
+		const { createSafeheronClient } = await import('./services/safeheron/client');
+		const client = createSafeheronClient(c.env as any);
+		const result = await client.post('/v1/webhook/resend', { category: 'TRANSACTION', txKey }) as any;
+		return c.json({ ok: true, data: result });
+	} catch (error: any) {
+		return c.json({ ok: false, error: error.message }, 500);
+	}
+});
+
 app.get('/api/safeheron/transactions', requireAdminAuth, async (c) => {
 	try {
 		const { createSafeheronClient } = await import('./services/safeheron/client');
@@ -528,6 +542,17 @@ export default {
 					console.log(`✅ Task retry: scanned ${retryResult.scanned}, retried ${retryResult.retried}, failed ${retryResult.failed}`);
 				} catch (error) {
 					console.error("❌ Task retry failed:", error);
+				}
+
+				// 📡 Safeheron 出金状态轮询（Webhook 降级补偿）
+				console.log("📡 Polling pending Safeheron transactions...");
+				try {
+					const pollResult = await pollPendingSafeheronTxs(env);
+					if (pollResult.scanned > 0) {
+						console.log(`✅ Safeheron poll: scanned ${pollResult.scanned}, updated ${pollResult.updated}, errors ${pollResult.errors}`);
+					}
+				} catch (error) {
+					console.error("❌ Safeheron poll failed:", error);
 				}
 					break;
 				

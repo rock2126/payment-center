@@ -9,7 +9,8 @@
  * 依赖环境变量：
  *   SAFEHERON_API_KEY               — Safeheron Console 生成的 API Key
  *   SAFEHERON_RSA_PRIVATE_KEY       — 后端持有的 RSA 私钥（PEM，4096-bit），用于 API 请求签名和 Webhook 解密
- *   SAFEHERON_PLATFORM_PUBLIC_KEY   — Safeheron 平台公钥（PEM），用于加密 AES 密钥 & 验签 API 响应和 Webhook
+ *   SAFEHERON_PLATFORM_PUBLIC_KEY   — Safeheron 平台公钥（PEM），用于加密 AES 密钥 & 验签 API 响应
+ *   SAFEHERON_WEBHOOK_PUBLIC_KEY    — Safeheron Webhook 验签公钥（可选，默认复用 SAFEHERON_PLATFORM_PUBLIC_KEY）
  *   SAFEHERON_COSIGNER_PUBLIC_KEY   — Co-Signer 二进制程序的 RSA 公钥（PEM），用于验证 Co-Signer 回调
  *   SAFEHERON_CALLBACK_PRIVATE_KEY  — 回调服务私钥（PEM），用于签名 Co-Signer 响应（默认使用 SAFEHERON_RSA_PRIVATE_KEY）
  *   SAFEHERON_API_BASE_URL          — 默认 https://api.safeheron.vip
@@ -269,6 +270,7 @@ export class SafeheronClient {
   private readonly apiKey: string;
   private readonly privateKeyPem: string;
   private readonly platformPublicKeyPem: string;
+  private readonly webhookPublicKeyPem: string;
   private readonly cosignerPublicKeyPem: string;
   private readonly callbackPrivateKeyPem: string;
   private readonly baseUrl: string;
@@ -277,6 +279,7 @@ export class SafeheronClient {
     this.apiKey = env.SAFEHERON_API_KEY ?? '';
     this.privateKeyPem = env.SAFEHERON_RSA_PRIVATE_KEY ?? '';
     this.platformPublicKeyPem = env.SAFEHERON_PLATFORM_PUBLIC_KEY ?? '';
+    this.webhookPublicKeyPem = env.SAFEHERON_WEBHOOK_PUBLIC_KEY ?? this.platformPublicKeyPem;
     this.cosignerPublicKeyPem = env.SAFEHERON_COSIGNER_PUBLIC_KEY ?? '';
     this.callbackPrivateKeyPem = env.SAFEHERON_CALLBACK_PRIVATE_KEY ?? this.privateKeyPem;
     this.baseUrl = env.SAFEHERON_API_BASE_URL ?? 'https://api.safeheron.vip';
@@ -371,7 +374,7 @@ export class SafeheronClient {
     webhookBody: SafeheronWebhookBody,
   ): Promise<{ valid: boolean; payload?: unknown }> {
     try {
-      const verifyKey = await importRsaVerifyKey(this.platformPublicKeyPem);
+      const verifyKey = await importRsaVerifyKey(this.webhookPublicKeyPem);
       const verifyContent = `bizContent=${webhookBody.bizContent}&key=${webhookBody.key}&timestamp=${webhookBody.timestamp}`;
       const valid = await rsaVerify(verifyKey, webhookBody.sig, verifyContent);
       if (!valid) return { valid: false };
