@@ -432,49 +432,31 @@ async function getTronDepositTransaction(
   contractAddress: string,
   expectedAmount: bigint,
   tronGridApiKey: string,
-  ankrTronRpcUrl?: string,
 ): Promise<string | null> {
-  const minTs = Date.now() - 10 * 60 * 1000;
-  const queryParams = `limit=20&contract_address=${contractAddress}&min_timestamp=${minTs}`;
-
-  async function queryTronTrc20(baseUrl: string, extraHeaders: Record<string, string> = {}): Promise<string | null> {
-    try {
-      const url = `${baseUrl}/v1/accounts/${walletAddress}/transactions/trc20?${queryParams}`;
-      const resp = await fetch(url, { headers: extraHeaders });
-      if (!resp.ok) {
-        console.warn(`[getTronDepositTx] ${baseUrl.slice(0, 40)} returned ${resp.status}`);
-        return null;
-      }
-      const data = await resp.json() as any;
-      if (!Array.isArray(data?.data)) return null;
-      for (const tx of data.data) {
-        if (tx.to === walletAddress && BigInt(tx.value ?? '0') === expectedAmount) {
-          return tx.transaction_id as string;
-        }
-      }
-      const fallback = data.data.find((tx: any) => tx.to === walletAddress);
-      return fallback?.transaction_id ?? null;
-    } catch (e: any) {
-      console.warn(`[getTronDepositTx] ${baseUrl.slice(0, 40)} error: ${e.message}`);
+  // Ankr 不支持 TronGrid REST 格式（/v1/accounts/…/transactions/trc20），只用 TronGrid
+  try {
+    const minTs = Date.now() - 10 * 60 * 1000;
+    const url = `https://api.trongrid.io/v1/accounts/${walletAddress}/transactions/trc20?limit=20&contract_address=${contractAddress}&min_timestamp=${minTs}`;
+    const resp = await fetch(url, {
+      headers: tronGridApiKey ? { 'TRON-PRO-API-KEY': tronGridApiKey } : {},
+    });
+    if (!resp.ok) {
+      console.warn(`[getTronDepositTx] TronGrid ${resp.status}`);
       return null;
     }
+    const data = await resp.json() as any;
+    if (!Array.isArray(data?.data)) return null;
+    for (const tx of data.data) {
+      if (tx.to === walletAddress && BigInt(tx.value ?? '0') === expectedAmount) {
+        return tx.transaction_id as string;
+      }
+    }
+    const fallback = data.data.find((tx: any) => tx.to === walletAddress);
+    return fallback?.transaction_id ?? null;
+  } catch (e: any) {
+    console.error(`[getTronDepositTx] error:`, e.message);
+    return null;
   }
-
-  // 主：TronGrid
-  const tronGridResult = await queryTronTrc20(
-    'https://api.trongrid.io',
-    tronGridApiKey ? { 'TRON-PRO-API-KEY': tronGridApiKey } : {},
-  );
-  if (tronGridResult) return tronGridResult;
-
-  // 备：Ankr TRON HTTP REST（格式与 TronGrid 兼容）
-  if (ankrTronRpcUrl) {
-    console.log(`[getTronDepositTx] TronGrid miss，改用 Ankr 备用...`);
-    const ankrResult = await queryTronTrc20(ankrTronRpcUrl);
-    if (ankrResult) return ankrResult;
-  }
-
-  return null;
 }
 
 /**
@@ -646,7 +628,11 @@ export async function checkWalletDeposits(
             console.warn(`[DepositMonitor] ⚠️ TRON: 10min 内未找到匹配 tx，wallet=${walletAddress.slice(0, 12)}`);
           }
         } else if (['ethereum', 'bsc'].includes(chain)) {
-          txHash = await getEvmDepositTransaction(rpcUrl, walletAddress, config.address, diff);
+          // Ankr fallback URL（当 rpcUrl 被 env 变量覆盖为第三方时）
+          const ankrEvmUrl = env.ANKR_API_KEY
+            ? `https://rpc.ankr.com/${chain === 'ethereum' ? 'eth' : 'bsc'}/${env.ANKR_API_KEY}`
+            : undefined;
+          txHash = await getEvmDepositTransaction(rpcUrl, walletAddress, config.address, diff, ankrEvmUrl);
           if (txHash) {
             console.log(`[DepositMonitor] ✅ EVM tx: ${txHash.slice(0, 12)}...`);
           } else {
