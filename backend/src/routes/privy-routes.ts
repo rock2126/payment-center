@@ -18,7 +18,7 @@ import {
   getTokenAddress,
   DEBRIDGE_CHAIN_IDS,
 } from '../services/debridgeService';
-import { buildMusdBurnIx } from '../services/musd';
+import { buildMusdBurnIx, transferMusdFromWarmVault } from '../services/musd';
 import { freezeBalance, deductFrozenBalance, unfreezeBalance } from '../services/ledger';
 
 // Initialize Privy Node client (for wallets)
@@ -678,30 +678,42 @@ export function createCoboRoutes() {
           });
         }
 
-        console.log('[Transfer] Using LB/LD Privy wallet for transfer');
+        // MUSD 从温钱包（MUSD 管理钱包）直接签名发出，避免 LB/LD Privy 签名验证失败
+        const isMusdTransfer = (token === 'MUSD' || token === 'SOL_MUSD') && tradeAccountId;
+        let txHash: string;
+        let explorerUrl: string;
 
-        // 使用 Privy SDK 进行 SPL Token 转账
-        const result = await handlePrivyTransfer(c.env, {
-          fromAddress,
-          toAddress,
-          amount,
-          token,
-          requestId,
-          memo,
-        });
+        if (isMusdTransfer) {
+          console.log('[Transfer] MUSD: routing via warm vault (direct key, no Privy signing)');
+          const amountMicro = BigInt(Math.round(parseFloat(amount) * 1_000_000));
+          txHash = await transferMusdFromWarmVault(c.env, amountMicro, String(tradeAccountId));
+          explorerUrl = `https://solscan.io/tx/${txHash}`;
+        } else {
+          console.log('[Transfer] Using LB/LD Privy wallet for transfer');
+          const result = await handlePrivyTransfer(c.env, {
+            fromAddress,
+            toAddress,
+            amount,
+            token,
+            requestId,
+            memo,
+          });
+          txHash = result.txHash;
+          explorerUrl = result.explorerUrl;
+        }
 
         // 广播成功后写入幂等键（30 天 TTL，与 changeType=6 一致）
-        await c.env.KV?.put(lbDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
+        await c.env.KV?.put(lbDedupKey, txHash, { expirationTtl: 86400 * 30 });
 
         return c.json({
           success: true,
           data: {
             requestId,
-            privyTransactionId: result.txHash,
-            coboTransactionId: result.txHash, // 兼容旧字段
+            privyTransactionId: txHash,
+            coboTransactionId: txHash, // 兼容旧字段
             status: "confirmed",
             message: changeType === 3 ? "Consume transfer submitted" : "Refund transfer submitted",
-            explorerUrl: result.explorerUrl,
+            explorerUrl,
           },
         });
       }
