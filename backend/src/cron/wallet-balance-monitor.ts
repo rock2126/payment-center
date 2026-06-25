@@ -226,6 +226,7 @@ export async function resetWalletMonitorDedup(env: Env): Promise<{ cleared: stri
 
 const MUSD_MINT_ADDRESS = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
 const USDC_MINT_ADDRESS = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const USDT_MINT_ADDRESS = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'; // SPL USDT (6 decimals)
 
 /** MUSD 托管钱包地址（与 USDC 池地址不同，可用 env.MUSD_WALLET_ADDRESS 覆盖） */
 const MUSD_WALLET_ADDRESS_DEFAULT = '9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y';
@@ -325,9 +326,10 @@ async function getSplTokenBalance(
 }
 
 // Mullet Collection 各链合约地址
-const ETH_USDC_CONTRACT  = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'; // 6 decimals
-const BSC_USDT_CONTRACT  = '0x55d398326f99059fF775485246999027B3197955'; // 18 decimals
-const TRON_USDT_CONTRACT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';         // 6 decimals
+const ETH_USDC_CONTRACT  = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'; // ETH USDC, 6 decimals
+const ETH_USDT_CONTRACT  = '0xdAC17F958D2ee523a2206206994597C13D831ec7'; // ETH USDT, 6 decimals
+const BSC_USDT_CONTRACT  = '0x55d398326f99059fF775485246999027B3197955'; // BSC USDT, 18 decimals
+const TRON_USDT_CONTRACT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';         // TRON USDT, 6 decimals
 
 export async function checkLbLdPoolBalances(env: Env): Promise<void> {
   const solAddress  = env.LB_LD_SOL_ADDRESS;
@@ -350,10 +352,12 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
     env.BSC_MAINNET_RPC_URL ??
     (env.ANKR_API_KEY ? `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/bsc');
 
-  const [solUsdcRes, musdRes, ethUsdcRes, bscUsdtRes, tronUsdtRes] = await Promise.allSettled([
+  const [solUsdcRes, solUsdtRes, musdRes, ethUsdcRes, ethUsdtRes, bscUsdtRes, tronUsdtRes] = await Promise.allSettled([
     getSplTokenBalance(solRpcUrl, solAddress,  USDC_MINT_ADDRESS),
+    getSplTokenBalance(solRpcUrl, solAddress,  USDT_MINT_ADDRESS),
     getSplTokenBalance(solRpcUrl, musdAddress, MUSD_MINT_ADDRESS),
     evmAddress   ? getEvmErc20Balance(ethRpcUrl, ETH_USDC_CONTRACT,  evmAddress,  6)  : Promise.resolve(null as null),
+    evmAddress   ? getEvmErc20Balance(ethRpcUrl, ETH_USDT_CONTRACT,  evmAddress,  6)  : Promise.resolve(null as null),
     evmAddress   ? getEvmErc20Balance(bscRpcUrl, BSC_USDT_CONTRACT,  evmAddress,  18) : Promise.resolve(null as null),
     tronAddress  ? getTronTrc20Balance(tronAddress, TRON_USDT_CONTRACT, 6, env)       : Promise.resolve(null as null),
   ]);
@@ -363,14 +367,18 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
   const err = (r: Settled) => r.status === 'rejected'  ? String((r as PromiseRejectedResult).reason) : undefined;
 
   const solUsdc  = val(solUsdcRes);
+  const solUsdt  = val(solUsdtRes);
   const musd     = val(musdRes);
   const ethUsdc  = val(ethUsdcRes);
+  const ethUsdt  = val(ethUsdtRes);
   const bscUsdt  = val(bscUsdtRes);
   const tronUsdt = val(tronUsdtRes);
 
   const solUsdcErr  = err(solUsdcRes);
+  const solUsdtErr  = err(solUsdtRes);
   const musdErr     = err(musdRes);
   const ethUsdcErr  = evmAddress  ? err(ethUsdcRes)  : undefined;
+  const ethUsdtErr  = evmAddress  ? err(ethUsdtRes)  : undefined;
   const bscUsdtErr  = evmAddress  ? err(bscUsdtRes)  : undefined;
   const tronUsdtErr = tronAddress ? err(tronUsdtRes) : undefined;
 
@@ -380,12 +388,13 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
 
   const hasAlert =
     below(solUsdc) || !!solUsdcErr ||
+    below(solUsdt) || !!solUsdtErr ||
     (musd !== null && musd < LBLD_THRESHOLDS.musd) || !!musdErr ||
-    (evmAddress  && (below(ethUsdc) || !!ethUsdcErr || below(bscUsdt) || !!bscUsdtErr)) ||
+    (evmAddress  && (below(ethUsdc) || !!ethUsdcErr || below(ethUsdt) || !!ethUsdtErr || below(bscUsdt) || !!bscUsdtErr)) ||
     (tronAddress && (below(tronUsdt) || !!tronUsdtErr));
 
   function fmtLine(label: string, v: number | null, e: string | undefined, addr: string, thresh = T): string {
-    if (e)        return `❌ ${label}: 查询失败 — ${e}\n   地址: ${addr}`;
+    if (e)          return `❌ ${label}: 查询失败 — ${e}\n   地址: ${addr}`;
     if (v === null) return '';
     const isBelow = v < thresh;
     return isBelow
@@ -395,15 +404,17 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
 
   const lines = [
     fmtLine('SOL USDC', solUsdc,  solUsdcErr,  solAddress),
+    fmtLine('SOL USDT', solUsdt,  solUsdtErr,  solAddress),
     fmtLine('SOL MUSD', musd,     musdErr,     musdAddress, LBLD_THRESHOLDS.musd),
     evmAddress  ? fmtLine('ETH USDC', ethUsdc,  ethUsdcErr,  evmAddress)  : '',
+    evmAddress  ? fmtLine('ETH USDT', ethUsdt,  ethUsdtErr,  evmAddress)  : '',
     evmAddress  ? fmtLine('BSC USDT', bscUsdt,  bscUsdtErr,  evmAddress)  : '',
     tronAddress ? fmtLine('TRX USDT', tronUsdt, tronUsdtErr, tronAddress) : '',
   ].filter(Boolean);
 
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-  const header    = hasAlert ? '🚨【LB/LD 池余额告警】' : '💰【LB/LD 池余额巡检】';
-  const footer    = hasAlert ? '\n————————————————\n⚠️ LB/LD 协议金库余额不足，请及时处理！\n————————————————' : '';
+  const header    = hasAlert ? '🚨【Mullet Collection 余额告警】' : '💰【Mullet Collection 余额巡检】';
+  const footer    = hasAlert ? '\n————————————————\n⚠️ Mullet Collection 余额不足，请及时处理！\n————————————————' : '';
   const message   = [header, timestamp, '', ...lines, footer].join('\n');
 
   console.log(`[LbLdMonitor] ${message}`);

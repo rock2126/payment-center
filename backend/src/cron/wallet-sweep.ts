@@ -230,10 +230,9 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
     .limit(10000); // 安全上限
 
   const destAddress = lbAddress; // 已确认非空
-  // ⚠️ 仅归集 USDC。Solana USDT 不直接归集——必须先由 deposit-monitor 自动 swap 成 USDC，
-  // 否则会绕过 swap 把 USDT 扫进金库（USDT 不可用于 MUSD 结算）。
   const SOL_TOKENS = [
     { mint: SOL_USDC_MINT, symbol: 'USDC' },
+    { mint: SOL_USDT_MINT, symbol: 'USDT' },
   ];
   if (!wallets.length) return { swept: 0, skipped: 0, failed: 0 };
 
@@ -758,16 +757,16 @@ export async function sweepTronUsdt(env: Env): Promise<{ swept: number; skipped:
 export async function runWalletSweep(env: Env, ctx: ExecutionContext): Promise<void> {
   console.log('[WalletSweep] Starting scheduled wallet sweep...');
 
-  // ⚠️ 仅归集 Solana USDC。EVM native / EVM tokens / TRON native / TRON USDT 归集已屏蔽——
-  //    其他链的资金由 auto-bridge（debridge）路径处理，不走 sweep，避免与桥接重复搬运/吞币。
-  //    如需恢复，重新调用对应 sweepXxx(env) 即可（函数保留未删）。
-  const sol = await sweepSolanaUsdc(env).catch(e => {
-    console.error('[WalletSweep] sweepSolanaUsdc failed:', e);
-    return { swept: 0, skipped: 0, failed: 0 };
-  });
+  const [sol, evm, tron] = await Promise.all([
+    sweepSolanaUsdc(env).catch(e => { console.error('[WalletSweep] sweepSolanaUsdc failed:', e); return { swept: 0, skipped: 0, failed: 0 }; }),
+    sweepEvmTokens(env).catch(e => { console.error('[WalletSweep] sweepEvmTokens failed:', e);  return { swept: 0, skipped: 0, failed: 0 }; }),
+    sweepTronUsdt(env).catch(e => { console.error('[WalletSweep] sweepTronUsdt failed:', e);   return { swept: 0, skipped: 0, failed: 0 }; }),
+  ]);
 
   console.log(
-    `[WalletSweep] Done (Solana USDC only)` +
-    ` | SOL USDC: swept=${sol.swept} skip=${sol.skipped} fail=${sol.failed}`
+    `[WalletSweep] Done` +
+    ` | SOL USDC/USDT: swept=${sol.swept} skip=${sol.skipped} fail=${sol.failed}` +
+    ` | EVM tokens: swept=${evm.swept} skip=${evm.skipped} fail=${evm.failed}` +
+    ` | TRON USDT: swept=${tron.swept} skip=${tron.skipped} fail=${tron.failed}`
   );
 }
