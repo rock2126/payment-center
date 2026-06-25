@@ -977,27 +977,26 @@ export async function checkWalletDeposits(
                   console.warn('[MUSD Issuance] Failed to insert pending record (Solana USDT):', issInsertErrUsdt.message);
                 }
               }
-              issueMusdToUser(env, mintAmount, privyUserId)
-                .then(async ({ txHash: sig, signer }) => {
-                  console.log(`[DepositMonitor] ✅ MUSD issued (Solana USDT direct, ${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
-                  if (env.D1_SAFEHERON_DATABASE) {
-                    try {
-                      const { drizzle: drzlUpdUsdt } = await import('drizzle-orm/d1');
-                      const { eq: eqUpdUsdt } = await import('drizzle-orm');
-                      const issSchemaUpdUsdt = await import('../database/safeheron-schema');
-                      const updDbUsdt = drzlUpdUsdt(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUpdUsdt });
-                      await updDbUsdt.update(issSchemaUpdUsdt.musdIssuances)
-                        .set({ musdTxHash: sig, status: 'confirmed', confirmedAt: new Date() })
-                        .where(eqUpdUsdt(issSchemaUpdUsdt.musdIssuances.depositTxHash, issuanceTxKey));
-                    } catch (issUpdErrUsdt: any) {
-                      console.warn('[MUSD Issuance] Failed to update to confirmed (Solana USDT):', issUpdErrUsdt.message);
-                    }
+              try {
+                const { txHash: sig, signer } = await issueMusdToUser(env, mintAmount, privyUserId);
+                console.log(`[DepositMonitor] ✅ MUSD issued (Solana USDT direct, ${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
+                if (env.D1_SAFEHERON_DATABASE) {
+                  try {
+                    const { drizzle: drzlUpdUsdt } = await import('drizzle-orm/d1');
+                    const { eq: eqUpdUsdt } = await import('drizzle-orm');
+                    const issSchemaUpdUsdt = await import('../database/safeheron-schema');
+                    const updDbUsdt = drzlUpdUsdt(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUpdUsdt });
+                    await updDbUsdt.update(issSchemaUpdUsdt.musdIssuances)
+                      .set({ musdTxHash: sig, status: 'confirmed', confirmedAt: new Date() })
+                      .where(eqUpdUsdt(issSchemaUpdUsdt.musdIssuances.depositTxHash, issuanceTxKey));
+                  } catch (issUpdErrUsdt: any) {
+                    console.warn('[MUSD Issuance] Failed to update to confirmed (Solana USDT):', issUpdErrUsdt.message);
                   }
-                })
-                .catch((err: any) => {
-                  console.error(`[DepositMonitor] ❌ MUSD issue FAILED (Solana USDT): userId=${privyUserId} error=${err.message}`);
-                  env.KV?.delete(dedupKey).catch(() => {});
-                });
+                }
+              } catch (issueErr: any) {
+                console.error(`[DepositMonitor] ❌ MUSD issue FAILED (Solana USDT): userId=${privyUserId} error=${issueErr.message}`);
+                await env.KV?.delete(dedupKey);
+              }
             } else {
               console.warn(`[DepositMonitor] ⚠️ MUSD issue skipped (Solana USDT): unknown userId for ${walletAddress.slice(0, 12)}`);
             }
@@ -1305,11 +1304,17 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
 
     // 🔥 中间态入金不写 deposits 表，避免「源链入金」与「USDC 到账」两次通知
     // （通知由 Java 后端轮询 deposits 表触发）。两类中间态最终都以 SOL_USDC 到账时统一写表+发币+通知：
-    //   1) Solana 非 USDC（USDT/SOL 等）→ swap 换成 USDC
+    //   1) Solana 非 USDC（USDT/SOL 等）→ swap 换成 USDC（swap 模式时）
     //   2) 非 Solana 链（ETH/TRON 等）且 DeBridge 开启 → 跨链桥到 Solana USDC
     // 审计仍记 Ledger 事件。注：DeBridge 关闭时(direct 模式)ETH/TRON 为最终入账，仍需写表。
+    // Direct 模式下 Solana USDT 也是最终入账（直接发 MUSD），不是中间态。
+    const isSolanaUsdtDirect = chainId === 'SOL' && deposit.token === 'USDT' &&
+      env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false';
+    if (isSolanaUsdtDirect) {
+      effectiveTokenId = 'SOL_USDC'; // Solana USDT direct 模式：Java 以 coinKey=SOL_USDC 回调 trade-core
+    }
     const isConversionIntermediate =
-      (chainId === 'SOL' && deposit.token !== 'USDC') ||
+      (chainId === 'SOL' && deposit.token !== 'USDC' && !isSolanaUsdtDirect) ||
       (chainId !== 'SOL' && env.DEPOSIT_DEBRIDGE_ENABLED === 'true');
 
     // 🔥 用 onConflictDoUpdate 防止 transactionId UNIQUE 冲突（同一笔 txHash 重复检测时更新 userId）
