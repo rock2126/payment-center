@@ -17,6 +17,7 @@ import { eq, and } from 'drizzle-orm';
 import type { Env } from '../index';
 import { userDepositAddresses } from '../database/privy-schema';
 import { checkWalletDeposits } from '../routes/deposit-monitor';
+import { consolidateUsdt } from '../services/deposit-issuance';
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
 
@@ -302,6 +303,26 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
         // 走入账管线：检测余额 → 发 MUSD → 归集到金库（consolidateUsdc）。幂等。
         const detected = await checkWalletDeposits(env, 'solana', e.address, e.userId);
         console.log(`[WalletSweep:SOL] ✅ ${e.address.slice(0,12)}… ${balance} ${e.symbol} 已入账管线 detected=${detected.length}`);
+
+        // USDT 额外兜底归集：checkWalletDeposits 只在检测到新增余额时调 consolidateUsdt，
+        // 历史已处理存量（KV 水位已匹配）不会触发。此处直接对链上余额再归集一次，
+        // 保证 KV 水位追上后仍能把 USDT 扫进金库。consol:done:usdt: key 防重。
+        if (e.symbol === 'USDT' && balance > 0) {
+          const consolKey = `consol:done:usdt:sweep:${e.address}`;
+          const amountMicro = BigInt(Math.round(balance * 1_000_000));
+          const alreadySwept = await env.KV?.get(consolKey);
+          if (!alreadySwept) {
+            consolidateUsdt(env, amountMicro, e.userId).then(async res => {
+              if (res) {
+                await env.KV?.put(consolKey, '1', { expirationTtl: 3600 }); // 1h 防重，下次余额变化后自动过期
+                console.log(`[WalletSweep:SOL] ✅ USDT consolidated ${e.address.slice(0,12)}… ${balance} → ${res.destType} txHash=${res.txHash}`);
+              }
+            }).catch((e2: any) => {
+              console.warn(`[WalletSweep:SOL] ⚠️ USDT consolidation failed ${e.address.slice(0,12)}…: ${e2.message}`);
+            });
+          }
+        }
+
         swept++;
       } catch (err: any) {
         console.error(`[WalletSweep:SOL] ❌ ${e.address.slice(0,12)}… ${e.symbol} error=${err.message}`);
@@ -524,6 +545,72 @@ export async function sweepTronNative(env: Env): Promise<{ swept: number; skippe
 
 // ── EVM ERC-20 稳定币归集（ETH/BNB USDT/USDC）────────────────────────────────
 
+/**
+ * 补充 EVM 用户钱包的 native gas（ETH/BNB）。
+ * 与 auto-bridge.ts autoSponsorWallet 逻辑对齐：顶到目标余额，带乐观锁防重。
+ * ETH 目标 0.001 ETH，BSC 目标 0.005 BNB（与 auto-bridge 保持一致）。
+ */
+async function fundEvmGas(
+  chain: 'ethereum' | 'bsc',
+  address: string,
+  rpcUrl: string,
+  env: Env,
+): Promise<boolean> {
+  const faucetKey = env.ETHEREUM_FAUCET_PRIVATE_KEY;
+  if (!faucetKey) {
+    console.warn(`[WalletSweep:GasFund] ETHEREUM_FAUCET_PRIVATE_KEY not set, skip`);
+    return false;
+  }
+
+  const lockKey = `sponsor:lock:${chain}:${address}`;
+  const existing = await env.KV?.get(lockKey);
+  if (existing) {
+    console.log(`[WalletSweep:GasFund] Lock held for ${chain}:${address.slice(0, 10)}…, skip`);
+    return false;
+  }
+  const lockId = crypto.randomUUID();
+  await env.KV?.put(lockKey, lockId, { expirationTtl: 120 });
+  await new Promise(r => setTimeout(r, 80));
+  if (await env.KV?.get(lockKey) !== lockId) {
+    console.log(`[WalletSweep:GasFund] Lock race lost for ${chain}:${address.slice(0, 10)}…, skip`);
+    return false;
+  }
+
+  try {
+    const { ethers } = await import('ethers');
+    const targetAmount = chain === 'ethereum' ? '0.001' : '0.005';
+    const provider = new ethers.JsonRpcProvider(rpcUrl);
+    const currentBal = await provider.getBalance(address);
+    const targetWei = ethers.parseEther(targetAmount);
+
+    if (currentBal >= targetWei) {
+      await env.KV?.delete(lockKey);
+      return true;
+    }
+
+    const topUpWei = targetWei - currentBal;
+    const faucetWallet = new ethers.Wallet(faucetKey, provider);
+    console.log(`[WalletSweep:GasFund] ${chain} top-up ${ethers.formatEther(topUpWei)} → ${address.slice(0, 10)}… (target ${targetAmount})`);
+
+    const tx = await faucetWallet.sendTransaction({ to: address, value: topUpWei });
+    const receipt = await tx.wait();
+
+    if (receipt?.status !== 1) {
+      console.error(`[WalletSweep:GasFund] ❌ ${chain} tx failed for ${address.slice(0, 10)}…`);
+      await env.KV?.delete(lockKey);
+      return false;
+    }
+
+    console.log(`[WalletSweep:GasFund] ✅ ${chain} gas funded txHash=${tx.hash}`);
+    // 锁 TTL 120s 自然过期，防止 tx 确认期间重复打款
+    return true;
+  } catch (err: any) {
+    console.error(`[WalletSweep:GasFund] ❌ ${chain} fund failed for ${address.slice(0, 10)}…: ${err.message}`);
+    await env.KV?.delete(lockKey);
+    return false;
+  }
+}
+
 /** ABI encode: balanceOf(address) → selector 0x70a08231 */
 function encodeBalanceOf(walletAddress: string): string {
   const padded = walletAddress.replace('0x', '').toLowerCase().padStart(64, '0');
@@ -588,14 +675,19 @@ export async function sweepEvmTokens(env: Env): Promise<{ swept: number; skipped
           const balance = await getErc20Balance(rpcUrl, token.address, w.address);
           if (balance < token.minUnits) { skipped++; continue; }
 
-          // 检查 native 余额是否足够 gas
+          // 检查 native 余额是否足够 gas；不足则从 faucet 自动补充（参考 auto-bridge autoSponsorWallet）
           const nativeBal = await getEvmBalanceWei(rpcUrl, w.address).catch(() => 0n);
           const gasPrice  = await getEvmGasPriceWei(rpcUrl).catch(() => BigInt(chain.evmId === 1 ? ETH_MIN_GAS : BSC_MIN_GAS));
           const gasCost   = BigInt(ERC20_GAS_LIMIT) * gasPrice;
           if (nativeBal < gasCost) {
-            console.warn(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… insufficient native for gas, skip ${token.symbol}`);
-            skipped++;
-            continue;
+            const chainName = chain.evmId === 1 ? 'ethereum' : 'bsc';
+            console.log(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… insufficient native for gas, attempting auto-fund…`);
+            const funded = await fundEvmGas(chainName, w.address, rpcUrl, env);
+            if (!funded) {
+              console.warn(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… auto-fund failed, skip ${token.symbol}`);
+              skipped++;
+              continue;
+            }
           }
 
           const result = await privy.wallets().ethereum().sendTransaction(w.walletId, {
