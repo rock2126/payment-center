@@ -425,6 +425,100 @@ export async function getSolanaDepositTransaction(
 }
 
 /**
+ * 查询 ERC20 Transfer 事件获取最近一笔匹配金额的入账交易哈希
+ * 用 eth_getLogs 过滤 Transfer(from, to=walletAddress, value) 事件
+ */
+async function getEvmDepositTransaction(
+  rpcUrl: string,
+  walletAddress: string,
+  contractAddress: string,
+  expectedAmount: bigint,
+): Promise<string | null> {
+  try {
+    // ERC20 Transfer 事件 topic0
+    const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+    // topic2: indexed to address，左填充 32 字节
+    const toTopic = '0x' + walletAddress.replace(/^0x/, '').toLowerCase().padStart(64, '0');
+
+    // 取近 300 个区块（ETH≈1h, BSC≈15min）
+    const blockNumResp = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
+    });
+    const blockNumData = await blockNumResp.json() as any;
+    const latestBlock: number = parseInt(blockNumData.result, 16);
+    if (!latestBlock) return null;
+
+    const fromBlock = '0x' + Math.max(0, latestBlock - 300).toString(16);
+    const toBlock = '0x' + latestBlock.toString(16);
+
+    const logsResp = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 1, method: 'eth_getLogs',
+        params: [{
+          fromBlock, toBlock,
+          address: contractAddress,
+          topics: [TRANSFER_TOPIC, null, toTopic],
+        }],
+      }),
+    });
+    const logsData = await logsResp.json() as any;
+    if (!Array.isArray(logsData?.result)) return null;
+
+    // 找最新一笔匹配金额的 Transfer
+    for (const log of logsData.result.slice().reverse()) {
+      const value = BigInt(log.data ?? '0x0');
+      if (value === expectedAmount) {
+        return log.transactionHash as string;
+      }
+    }
+    // 兜底：最新一笔入账
+    return logsData.result.length > 0 ? logsData.result[logsData.result.length - 1].transactionHash : null;
+  } catch (e: any) {
+    console.error(`[getEvmDepositTx] error:`, e.message);
+    return null;
+  }
+}
+
+/**
+ * 查询 TronGrid 获取最近一笔匹配金额的 TRC20 入账交易哈希
+ */
+async function getTronDepositTransaction(
+  walletAddress: string,
+  contractAddress: string,
+  expectedAmount: bigint,
+  tronGridApiKey: string,
+): Promise<string | null> {
+  try {
+    const minTs = Date.now() - 10 * 60 * 1000; // 10 分钟前
+    const url = `https://api.trongrid.io/v1/accounts/${walletAddress}/transactions/trc20?limit=20&only_confirmed=true&contract_address=${contractAddress}&min_timestamp=${minTs}`;
+    const resp = await fetch(url, {
+      headers: tronGridApiKey ? { 'TRON-PRO-API-KEY': tronGridApiKey } : {},
+    });
+    if (!resp.ok) {
+      console.warn(`[getTronDepositTx] TronGrid ${resp.status}`);
+      return null;
+    }
+    const data = await resp.json() as any;
+    if (!Array.isArray(data?.data)) return null;
+    for (const tx of data.data) {
+      if (tx.to === walletAddress && BigInt(tx.value ?? '0') === expectedAmount) {
+        return tx.transaction_id as string;
+      }
+    }
+    // 兜底：返回最新一笔入账
+    const fallback = data.data.find((tx: any) => tx.to === walletAddress);
+    return fallback?.transaction_id ?? null;
+  } catch (e: any) {
+    console.error(`[getTronDepositTx] error:`, e.message);
+    return null;
+  }
+}
+
+/**
  * 🔥 根据 Solana 钱包地址获取 Privy Wallet ID
  * 用于自动 swap 时签名交易
  */
@@ -521,6 +615,20 @@ export async function checkWalletDeposits(
           txHash = await getSolanaDepositTransaction(rpcUrl, walletAddress, config.address);
           if (!txHash) {
             console.error(`[DepositMonitor] ❌ CRITICAL: 余额增加但无法找到交易签名！wallet=${walletAddress.slice(0, 12)}...`);
+          }
+        } else if (chain === 'tron') {
+          txHash = await getTronDepositTransaction(walletAddress, config.address, diff, env.TRONGRID_API_KEY ?? '');
+          if (txHash) {
+            console.log(`[DepositMonitor] ✅ TRON tx found: ${txHash.slice(0, 12)}...`);
+          } else {
+            console.warn(`[DepositMonitor] ⚠️ TRON: no matching tx found in last 10min for wallet=${walletAddress.slice(0, 12)}`);
+          }
+        } else if (['ethereum', 'bsc'].includes(chain)) {
+          txHash = await getEvmDepositTransaction(rpcUrl, walletAddress, config.address, diff);
+          if (txHash) {
+            console.log(`[DepositMonitor] ✅ EVM tx found: ${txHash.slice(0, 12)}...`);
+          } else {
+            console.warn(`[DepositMonitor] ⚠️ EVM: no matching tx found in last 300 blocks for wallet=${walletAddress.slice(0, 12)}`);
           }
         }
 
@@ -1177,7 +1285,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           effectiveChainId = 'SOL';
           effectiveToAddress = solanaRow[0].address;
           effectiveWalletId = solanaRow[0].walletId || walletId;
-          effectiveTokenId = `SOL_${deposit.token}`; // ETH_USDT → SOL_USDT, TRON_USDT → SOL_USDT
+          effectiveTokenId = 'SOL_USDC'; // direct 模式：TRON/EVM USDT 统一映射为 SOL_USDC，Java 以 coinKey=SOL_USDC 回调 trade-core
           console.log(`[DepositMonitor] 🔄 Direct mode remap: ${deposit.chain} ${deposit.token} ${deposit.address.slice(0, 10)} → SOL ${solanaRow[0].address.slice(0, 10)} userId=${tradeAccountId}`);
         } else {
           console.warn(`[DepositMonitor] ⚠️ Direct mode: no active Solana address for userId=${tradeAccountId}, keeping original chain=${chainId}`);
