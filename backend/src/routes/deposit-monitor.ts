@@ -580,9 +580,10 @@ export async function checkWalletDeposits(
             console.log(`[DepositMonitor] ⏭️ ${chain} ${symbol} deposit ${diff.toString()} below $${minUsd} min, skipping`);
           } else
           try {
+            // 无 txHash（TRON/EVM）时用 prevBalance+diff 区分同额多次入金，避免碰撞
             const dedupKey = depositRecord.txHash
               ? `musd:mint:dedup:${depositRecord.txHash}`
-              : `musd:mint:dedup:${walletAddress}:${diff.toString()}`;
+              : `musd:mint:dedup:${walletAddress}:${previousBalance}:${diff.toString()}`;
             const alreadyMinted = await env.KV?.get(dedupKey);
             if (alreadyMinted) {
               console.log(`[DepositMonitor] ⏭️ MUSD already transferred for direct deposit, skipping: ${dedupKey}`);
@@ -642,10 +643,10 @@ export async function checkWalletDeposits(
             console.log(`[DepositMonitor] ⏭️ Solana USDC deposit ${diff.toString()} below $${getMinDepositUsd('SOL')} min, skipping`);
           } else
           try {
-            // 防重: 以 txHash 为 key，7 天内不重复铸造
+            // 防重: 以 txHash 为 key，7 天内不重复铸造；无 txHash 时用 prevBalance+diff 避免同额碰撞
             const dedupKey = depositRecord.txHash
               ? `musd:mint:dedup:${depositRecord.txHash}`
-              : `musd:mint:dedup:${walletAddress}:${diff.toString()}`;
+              : `musd:mint:dedup:${walletAddress}:${previousBalance}:${diff.toString()}`;
             // 防重命中：swap 流程在广播时已写入 musd:mint:dedup:<txHash>，拦截 swap 产出 USDC 的重复铸造
             const alreadyMinted = await env.KV?.get(dedupKey);
             if (alreadyMinted) {
@@ -833,9 +834,10 @@ export async function checkWalletDeposits(
             console.log(`[DepositMonitor] ⏭️ Solana USDT deposit ${diff.toString()} below $${getMinDepositUsd('SOL')} min, skipping`);
           } else
           try {
+            // 无 txHash 时用 prevBalance+diff 避免同额多次入金碰撞
             const dedupKey = depositRecord.txHash
               ? `musd:mint:dedup:${depositRecord.txHash}`
-              : `musd:mint:dedup:${walletAddress}:${diff.toString()}`;
+              : `musd:mint:dedup:${walletAddress}:${previousBalance}:${diff.toString()}`;
             const alreadyMinted = await env.KV?.get(dedupKey);
             if (alreadyMinted) {
               console.log(`[DepositMonitor] ⏭️ MUSD already issued for Solana USDT, skipping: ${dedupKey}`);
