@@ -25,6 +25,7 @@ import {
   transferMusd,
   sweepUsdcToAddress,
   sweepUsdcToLbLd,
+  sweepSplTokenToAddress,
   getUserSolanaWallet,
 } from './musd';
 import { createTransactionService } from './safeheron/transaction.service';
@@ -126,6 +127,35 @@ export async function consolidateUsdc(
 
   console.warn('[Consolidate] 既无 usdc_cold 也无 LB_LD_SOL_ADDRESS，跳过归集');
   return null;
+}
+
+const SOL_USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+
+/**
+ * 归集 Solana USDT：将用户 Privy 钱包的 USDT 转入 usdc_cold 或 LB/LD 平台钱包。
+ * Direct 模式下 MUSD 发放完成后异步调用（与 consolidateUsdc 对称）。
+ */
+export async function consolidateUsdt(
+  env: Env,
+  amount: bigint,
+  tradeAccountId: string,
+): Promise<ConsolidateResult | null> {
+  if (amount <= 0n) throw new Error('consolidate amount must be > 0');
+
+  assertUserAddressSigner('privy', '用户 USDT 归集');
+
+  const cold = await getPlatformWallet(env, PlatformWalletType.USDC_COLD);
+  const destAddress = cold?.address ?? (env as any).LB_LD_SOL_ADDRESS as string | undefined;
+
+  if (!destAddress) {
+    console.warn('[Consolidate] USDT: 既无 usdc_cold 也无 LB_LD_SOL_ADDRESS，跳过归集');
+    return null;
+  }
+
+  const destType = cold?.address ? 'usdc_cold' : 'lb_ld_fallback';
+  const txHash = await sweepSplTokenToAddress(env, SOL_USDT_MINT, amount, tradeAccountId, destAddress);
+  console.log(`[Consolidate] USDT → ${destType}(${destAddress}) amount=${amount} txHash=${txHash}`);
+  return { txHash, destType, destAddress };
 }
 
 export interface RecoverResult {

@@ -23,7 +23,7 @@ import type { Env } from '../index';
 import { LiFiSwapService } from '../services/lifiSwapService';
 import { recordLedgerEvent, completeDeposit, reportChannelException } from '../services/ledger';
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
-import { issueMusdToUser, consolidateUsdc } from '../services/deposit-issuance';
+import { issueMusdToUser, consolidateUsdc, consolidateUsdt } from '../services/deposit-issuance';
 import { createTask, markConfirmed, markFailedFinal } from '../services/taskLog';
 import { getMinDepositUsd } from '../config/payment-limits';
 
@@ -993,6 +993,12 @@ export async function checkWalletDeposits(
                     console.warn('[MUSD Issuance] Failed to update to confirmed (Solana USDT):', issUpdErrUsdt.message);
                   }
                 }
+                // MUSD 发放成功后归集 USDT → usdc_cold / LB_LD（与 USDC 路径对称）
+                consolidateUsdt(env, mintAmount, privyUserId).then(res => {
+                  if (res) console.log(`[DepositMonitor] ✅ USDT consolidated → ${res.destType}(${res.destAddress.slice(0,12)}…) txHash=${res.txHash}`);
+                }).catch((e: any) => {
+                  console.warn(`[DepositMonitor] ⚠️ USDT consolidation failed (will retry on next sweep): ${e.message}`);
+                });
               } catch (issueErr: any) {
                 console.error(`[DepositMonitor] ❌ MUSD issue FAILED (Solana USDT): userId=${privyUserId} error=${issueErr.message}`);
                 await env.KV?.delete(dedupKey);

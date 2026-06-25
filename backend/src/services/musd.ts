@@ -1025,3 +1025,85 @@ export async function sweepUsdcToAddress(
   console.log(`[USDC Sweep] user=${userWallet.address} → dest=${destAddress} amount=${amountBn} txHash=${txHash}`);
   return txHash;
 }
+
+/**
+ * 归集：将用户 Privy Solana 钱包的任意 SPL 代币（USDC / USDT）转入目标地址。
+ * 与 sweepUsdcToAddress 逻辑相同，但 mint 作为参数传入，支持 USDT 等任意 SPL Token。
+ */
+export async function sweepSplTokenToAddress(
+  env: Env,
+  mintAddress: string,
+  amount: bigint | string,
+  tradeAccountId: string,
+  destAddress: string,
+): Promise<string> {
+  const amountBn = BigInt(amount);
+  if (amountBn <= 0n) throw new Error('sweep amount must be > 0');
+  if (!destAddress) throw new Error('sweep destination address is empty');
+
+  const userWallet = await getUserSolanaWallet(env, tradeAccountId);
+  if (!userWallet) throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
+
+  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for SPL sweep');
+  }
+  const bs58 = (await import('bs58')).default;
+  const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+
+  const connection = getConnection(env);
+  const mintPk     = new PublicKey(mintAddress);
+  const userPk     = new PublicKey(userWallet.address);
+  const destPk     = new PublicKey(destAddress);
+
+  const [userAta]  = PublicKey.findProgramAddressSync(
+    [userPk.toBuffer(), TOKEN_PROG.toBuffer(), mintPk.toBuffer()],
+    ASSOCIATED_TOKEN_PROGRAM_ID,
+  );
+  const [destAta]  = PublicKey.findProgramAddressSync(
+    [destPk.toBuffer(), TOKEN_PROG.toBuffer(), mintPk.toBuffer()],
+    ASSOCIATED_TOKEN_PROGRAM_ID,
+  );
+
+  const tx = new Transaction();
+
+  const destAtaInfo = await connection.getAccountInfo(destAta);
+  if (!destAtaInfo) {
+    tx.add(new TransactionInstruction({
+      programId: ASSOCIATED_TOKEN_PROGRAM_ID,
+      keys: [
+        { pubkey: faucetKeypair.publicKey, isSigner: true,  isWritable: true  },
+        { pubkey: destAta,                 isSigner: false, isWritable: true  },
+        { pubkey: destPk,                  isSigner: false, isWritable: false },
+        { pubkey: mintPk,                  isSigner: false, isWritable: false },
+        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+        { pubkey: TOKEN_PROG,              isSigner: false, isWritable: false },
+      ],
+      data: Buffer.from([1]),
+    }));
+  }
+
+  tx.add(buildSplTransferIx(userAta, destAta, userPk, amountBn));
+
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+  tx.recentBlockhash = blockhash;
+  tx.lastValidBlockHeight = lastValidBlockHeight;
+  tx.feePayer = faucetKeypair.publicKey;
+
+  const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
+  const privy   = getPrivyClient(env);
+  const authCtx = getPrivyAuthContext(env);
+  const signResult = await privy.wallets().solana().signTransaction(
+    userWallet.walletId,
+    { transaction: serialized, authorization_context: authCtx },
+  );
+
+  const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
+  signedTx.partialSign(faucetKeypair);
+
+  const txHash = await connection.sendRawTransaction(signedTx.serialize(), {
+    skipPreflight: false,
+    preflightCommitment: 'confirmed',
+  });
+  console.log(`[SPL Sweep] mint=${mintAddress.slice(0,12)}… user=${userWallet.address} → dest=${destAddress} amount=${amountBn} txHash=${txHash}`);
+  return txHash;
+}
