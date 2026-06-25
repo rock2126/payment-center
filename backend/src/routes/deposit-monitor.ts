@@ -25,6 +25,7 @@ import { recordLedgerEvent, completeDeposit, reportChannelException } from '../s
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
 import { issueMusdToUser, consolidateUsdc } from '../services/deposit-issuance';
 import { createTask, markConfirmed, markFailedFinal } from '../services/taskLog';
+import { getMinDepositUsd } from '../config/payment-limits';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -523,6 +524,11 @@ export async function checkWalletDeposits(
 
         // 🔥 Direct mode: EVM/TRON 入金 → 从 warm vault 转出等额 MUSD
         if (['ethereum', 'bsc', 'tron'].includes(chain) && env.DEPOSIT_DEBRIDGE_ENABLED !== 'true') {
+          const minUsd = getMinDepositUsd(chain);
+          const minMicro = BigInt(Math.round(minUsd * 1_000_000));
+          if (diff < minMicro) {
+            console.log(`[DepositMonitor] ⏭️ ${chain} ${symbol} deposit ${diff.toString()} below $${minUsd} min, skip MUSD issue`);
+          } else
           try {
             const dedupKey = depositRecord.txHash
               ? `musd:mint:dedup:${depositRecord.txHash}`
@@ -581,6 +587,10 @@ export async function checkWalletDeposits(
 
         // 🔥 Solana USDC 到账 → 铸造等额 MUSD（包含跨链桥到账场景）
         if (chain === 'solana' && symbol === 'USDC' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
+          const minSolMicro = BigInt(Math.round(getMinDepositUsd('SOL') * 1_000_000));
+          if (diff < minSolMicro) {
+            console.log(`[DepositMonitor] ⏭️ Solana USDC deposit ${diff.toString()} below $${getMinDepositUsd('SOL')} min, skip MUSD issue`);
+          } else
           try {
             // 防重: 以 txHash 为 key，7 天内不重复铸造
             const dedupKey = depositRecord.txHash
@@ -768,6 +778,10 @@ export async function checkWalletDeposits(
 
         // 🔥 Solana USDT 直接到账（swap 关闭时）→ 从 warm vault 发等额 MUSD，不做 swap
         if (chain === 'solana' && symbol === 'USDT' && env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
+          const minSolUsdtMicro = BigInt(Math.round(getMinDepositUsd('SOL') * 1_000_000));
+          if (diff < minSolUsdtMicro) {
+            console.log(`[DepositMonitor] ⏭️ Solana USDT deposit ${diff.toString()} below $${getMinDepositUsd('SOL')} min, skip MUSD issue`);
+          } else
           try {
             const dedupKey = depositRecord.txHash
               ? `musd:mint:dedup:${depositRecord.txHash}`
