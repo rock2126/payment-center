@@ -30,7 +30,7 @@ cobo:
     # L1 (Mullet Withdrawal L1, accountsmoji3b8oktvqsv0l7d02b6768403002): 小额出金 < threshold USDC
     # L2 (Mullet Withdrawal L2, accountswzmy3b8ihohkmj2g7d821eafceb9001): 大额出金 >= threshold USDC
     withdrawal:
-      threshold: 200
+      threshold: 100000000
       l1-sol: "GfCQnKkCcQMJtGzLzpDahC8bro6ewq1FLicgMXgsiyEF"
       l1-eth: "0xB1162677918BAB5F45cE26F74ad928235b12b2a7"
       l1-bsc: "0xB1162677918BAB5F45cE26F74ad928235b12b2a7"

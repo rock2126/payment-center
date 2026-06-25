@@ -71,7 +71,7 @@ public class CfWorkersApiConfig {
     @Data
     public static class WithdrawalConfig {
         /** 分档阈值（USDC），低于此值走 L1，高于或等于走 L2，默认 200 */
-        private BigDecimal threshold = new BigDecimal("200");
+        private BigDecimal threshold = new BigDecimal("100000000");
 
         // L1 — Mullet Withdrawal L1 (accountsmoji3b8oktvqsv0l7d02b6768403002)
         private String l1Sol;
