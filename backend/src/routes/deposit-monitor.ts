@@ -527,7 +527,9 @@ export async function checkWalletDeposits(
           const minUsd = getMinDepositUsd(chain);
           const minMicro = BigInt(Math.round(minUsd * 1_000_000));
           if (diff < minMicro) {
-            console.log(`[DepositMonitor] ⏭️ ${chain} ${symbol} deposit ${diff.toString()} below $${minUsd} min, skip MUSD issue`);
+            // 回退基线，让下次 cron 从旧基线起算，支持小额累积到 $1
+            await env.KV?.put(balanceKey, previousBalance);
+            console.log(`[DepositMonitor] ⏭️ ${chain} ${symbol} deposit ${diff.toString()} below $${minUsd} min, holding for accumulation (baseline reverted)`);
           } else
           try {
             const dedupKey = depositRecord.txHash
@@ -589,7 +591,8 @@ export async function checkWalletDeposits(
         if (chain === 'solana' && symbol === 'USDC' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
           const minSolMicro = BigInt(Math.round(getMinDepositUsd('SOL') * 1_000_000));
           if (diff < minSolMicro) {
-            console.log(`[DepositMonitor] ⏭️ Solana USDC deposit ${diff.toString()} below $${getMinDepositUsd('SOL')} min, skip MUSD issue`);
+            await env.KV?.put(balanceKey, previousBalance);
+            console.log(`[DepositMonitor] ⏭️ Solana USDC deposit ${diff.toString()} below $${getMinDepositUsd('SOL')} min, holding for accumulation (baseline reverted)`);
           } else
           try {
             // 防重: 以 txHash 为 key，7 天内不重复铸造
@@ -780,7 +783,8 @@ export async function checkWalletDeposits(
         if (chain === 'solana' && symbol === 'USDT' && env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
           const minSolUsdtMicro = BigInt(Math.round(getMinDepositUsd('SOL') * 1_000_000));
           if (diff < minSolUsdtMicro) {
-            console.log(`[DepositMonitor] ⏭️ Solana USDT deposit ${diff.toString()} below $${getMinDepositUsd('SOL')} min, skip MUSD issue`);
+            await env.KV?.put(balanceKey, previousBalance);
+            console.log(`[DepositMonitor] ⏭️ Solana USDT deposit ${diff.toString()} below $${getMinDepositUsd('SOL')} min, holding for accumulation (baseline reverted)`);
           } else
           try {
             const dedupKey = depositRecord.txHash
