@@ -53,6 +53,8 @@ ANKR_API_KEY     = "ece132bd344dac954ec81ce2050e2373eb0787516137fae7b7b0e4353937
 BACKEND_URL      = "https://api.mulletfinance.xyz"
 ADMIN_API_KEY    = "c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0"
 USDC_MINT        = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+MUSD_MINT        = "MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd"
+MUSD_WARM_VAULT  = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
 HELIUS_API_KEY   = ""   # 为空时从 ../backend/wrangler.toml 自动读取
 
 # Privy authorization keys（EVM / TRON raw_sign 用）
@@ -309,6 +311,106 @@ def cmd_solana(args) -> None:
             failed += 1
         time.sleep(1.5)
     print(f"\n完成！成功 {success} 笔，失败 {failed} 笔。")
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  MUSD 子命令（Solana MUSD 归集到温钱包）
+# ════════════════════════════════════════════════════════════════════════════
+def sol_get_musd_balance(wallet_address: str, helius_url: str) -> float:
+    payload = {
+        "jsonrpc": "2.0", "id": 1,
+        "method": "getTokenAccountsByOwner",
+        "params": [wallet_address, {"mint": MUSD_MINT}, {"encoding": "jsonParsed"}],
+    }
+    try:
+        resp = _session.post(helius_url, json=payload, timeout=10)
+        accounts = resp.json().get("result", {}).get("value", [])
+        if not accounts:
+            return 0.0
+        amount_raw = int(accounts[0]["account"]["data"]["parsed"]["info"]["tokenAmount"]["amount"])
+        return amount_raw / 1_000_000
+    except Exception as e:
+        log(f"    [MUSD余额查询失败] {wallet_address}: {e}")
+        return 0.0
+
+
+def sol_drain_musd_wallet(wallet_id: str, wallet_address: str, to_address: str, dry_run: bool) -> Optional[str]:
+    """调用后端 drain-musd-by-id 接口将 MUSD 归集到温钱包。"""
+    if dry_run:
+        log(f"    [DRY RUN] 跳过 walletId={wallet_id}")
+        return "DRY_RUN"
+
+    def _call(auth_private_key=None):
+        body = {"walletId": wallet_id, "walletAddress": wallet_address, "toAddress": to_address}
+        if auth_private_key:
+            body["authPrivateKey"] = auth_private_key
+        resp = _session.post(
+            f"{BACKEND_URL}/api/v1/admin/drain-musd-by-id",
+            headers={"X-Admin-Key": ADMIN_API_KEY, "Content-Type": "application/json"},
+            json=body, timeout=60,
+        )
+        return resp.json()
+
+    result = _call()
+    if result.get("success"):
+        return result["data"]["txHash"]
+
+    first_error = result.get("error", "unknown error")
+    log(f"    [重试] serverSign 失败 ({first_error})，改用 mullet_tron key...")
+    result2 = _call(auth_private_key=MULLET_TRON_PRIVATE_KEY)
+    if result2.get("success"):
+        return result2["data"]["txHash"]
+    raise Exception(f"serverSign: {first_error} | mullet_tron: {result2.get('error', 'unknown error')}")
+
+
+def cmd_musd(args) -> None:
+    helius_url = _resolve_helius_url(args.helius_key)
+    to_address = args.to or MUSD_WARM_VAULT
+    print(f"\n[MUSD归集] 目标温钱包: {to_address}")
+    print(f"最小阈值: {args.min_balance} MUSD  |  DRY_RUN: {args.dry_run}\n")
+
+    wallets = list_privy_wallets("solana")
+    if not wallets:
+        print("未找到钱包，退出。")
+        return
+
+    print(f"正在检查 MUSD 余额（共 {len(wallets)} 个钱包，可能需要几分钟）...")
+    funded = []
+    with ThreadPoolExecutor(max_workers=BALANCE_WORKERS) as ex:
+        def check_one(item):
+            i, w = item
+            wallet_id = w.get("id") or w.get("wallet_id")
+            address = w.get("address") or ""
+            if not wallet_id or not address:
+                return None
+            bal = sol_get_musd_balance(address, helius_url)
+            if bal >= args.min_balance:
+                log(f"  [{i+1}/{len(wallets)}] ✅ {address[:20]}... = {bal:.6f} MUSD")
+                return {"id": wallet_id, "address": address, "balance": bal}
+            return None
+
+        results = list(ex.map(check_one, enumerate(wallets)))
+    funded = [r for r in results if r]
+
+    total_musd = sum(w["balance"] for w in funded)
+    print(f"\n发现 {len(funded)} 个有 MUSD 余额的钱包，合计约 {total_musd:.6f} MUSD")
+    if not funded:
+        print("没有需要归集的钱包，退出。")
+        return
+
+    print("\n开始归集...\n")
+    success, failed = 0, 0
+    for w in funded:
+        log(f"  归集 {w['address'][:20]}... ({w['balance']:.6f} MUSD) → {to_address[:20]}...")
+        try:
+            tx = sol_drain_musd_wallet(w["id"], w["address"], to_address, args.dry_run)
+            log(f"    ✅ txHash: {tx}")
+            success += 1
+        except Exception as e:
+            log(f"    ❌ 失败: {e}")
+            failed += 1
+        time.sleep(1.5)
+    print(f"\n完成！成功 {success} 笔，失败 {failed} 笔。合计归集约 {total_musd:.6f} MUSD")
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -643,10 +745,10 @@ def cmd_tron(args) -> None:
 # ════════════════════════════════════════════════════════════════════════════
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Privy 钱包批量归集统一工具（Solana / EVM / TRON）",
+        description="Privy 钱包批量归集统一工具（Solana / EVM / TRON / MUSD）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    sub = parser.add_subparsers(dest="command", required=True, metavar="{solana,evm,tron}")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="{solana,musd,evm,tron}")
 
     # solana
     p_sol = sub.add_parser("solana", help="归集 Solana USDC（经后端 admin 接口）")
@@ -655,6 +757,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_sol.add_argument("--helius-key", default="", help="Helius API Key（默认从 wrangler.toml 读取）")
     p_sol.add_argument("--min-balance", type=float, default=0.01, help="最小 USDC 阈值（默认 0.01）")
     p_sol.set_defaults(func=cmd_solana)
+
+    # musd
+    p_musd = sub.add_parser("musd", help=f"归集 Solana MUSD 到温钱包（默认 {MUSD_WARM_VAULT[:16]}...）")
+    p_musd.add_argument("--to", default=MUSD_WARM_VAULT, help=f"目标温钱包地址（默认 {MUSD_WARM_VAULT}）")
+    p_musd.add_argument("--dry-run", action="store_true", help="仅打印不执行")
+    p_musd.add_argument("--helius-key", default="", help="Helius API Key（默认从 wrangler.toml 读取）")
+    p_musd.add_argument("--min-balance", type=float, default=0.000001, help="最小 MUSD 阈值（默认 0.000001）")
+    p_musd.set_defaults(func=cmd_musd)
 
     # evm
     p_evm = sub.add_parser("evm", help="归集 EVM 原生币（ETH / BSC）")

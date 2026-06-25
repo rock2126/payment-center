@@ -1360,6 +1360,65 @@ export function createCoboRoutes() {
   });
 
   /**
+   * POST /api/v1/admin/drain-musd-by-id
+   * 将指定用户 Privy 钱包的 MUSD 转出到目标地址（管理员批量归集用）。
+   * Body: { walletId: string, walletAddress: string, toAddress: string, amount?: string }
+   *   amount 省略时转出全部 MUSD 余额
+   */
+  app.post('/admin/drain-musd-by-id', async (c) => {
+    const adminKey = c.env.ADMIN_API_KEY;
+    const provided = c.req.header('X-Admin-Key') || c.req.header('X-API-Key');
+    if (!adminKey || provided !== adminKey) {
+      return c.json({ success: false, error: 'Unauthorized' }, 401);
+    }
+    let body: any;
+    try { body = await c.req.json(); } catch { return c.json({ success: false, error: 'Invalid JSON body' }, 400); }
+    const { walletId, walletAddress, toAddress, amount, authPrivateKey } = body;
+    if (!walletId || !walletAddress || !toAddress) {
+      return c.json({ success: false, error: 'walletId, walletAddress, toAddress are required' }, 400);
+    }
+    const rpcUrl = c.env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+    try {
+      const { PublicKey: PK_MUSD } = await import('@solana/web3.js');
+      const { getAssociatedTokenAddressSync: gATA_MUSD } = await import('@solana/spl-token');
+      const MUSD_MINT_PK = new PK_MUSD('MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd');
+      const fromPk_MUSD = new PK_MUSD(walletAddress);
+      const fromAta_MUSD = gATA_MUSD(MUSD_MINT_PK, fromPk_MUSD);
+
+      let amountStr = amount as string | undefined;
+      if (!amountStr) {
+        const balResp = await fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTokenAccountBalance', params: [fromAta_MUSD.toBase58()] }),
+        });
+        const balData = await balResp.json() as any;
+        if (balData.error || !balData.result?.value?.amount) {
+          return c.json({ success: false, error: 'No MUSD token account or balance is 0' }, 400);
+        }
+        const rawAmt = BigInt(balData.result.value.amount);
+        if (rawAmt <= 0n) return c.json({ success: false, error: 'Balance is 0' }, 400);
+        amountStr = (Number(rawAmt) / 1_000_000).toString();
+      }
+
+      const result = await handleUserPrivyTransfer(c.env, walletId, {
+        fromAddress: walletAddress,
+        toAddress,
+        token: 'MUSD',
+        amount: amountStr,
+        requestId: `drain-musd-${walletId}-${Date.now()}`,
+        authPrivateKey: authPrivateKey as string | undefined,
+      });
+
+      console.log(`[admin/drain-musd-by-id] ${walletAddress} → ${toAddress} amount=${amountStr} MUSD tx=${result.txHash}`);
+      return c.json({ success: true, data: { walletId, walletAddress, toAddress, amount: amountStr, txHash: result.txHash } });
+    } catch (err: any) {
+      console.error('[admin/drain-musd-by-id] error:', err);
+      return c.json({ success: false, error: err.message }, 500);
+    }
+  });
+
+  /**
    * POST /api/privy/admin/drain-lbld-usdc
    * 将 LB/LD Privy 钱包的 USDC 转出到指定地址（管理员操作）。
    * 使用 LB_LD_AUTH_ID（Privy walletId）+ LB_LD_PRIVATE_KEY（authorization key）签名。
