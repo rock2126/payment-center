@@ -71,6 +71,7 @@ java -jar mullet-solana/target/trade-solana.jar
 #### 核心功能
 
 **交易模块 (trade/)**
+
 - `init_lb_pool` - 初始化流动性池
 - `init_account` - 创建交易账户
 - `init_bag_order` - 创建订单
@@ -84,6 +85,7 @@ java -jar mullet-solana/target/trade-solana.jar
 - `withdraw` - 提现
 
 **跟单模块 (follow/)**
+
 - `init_follow_pool` - 创建跟单池（主账户发起）
 - `purchase_shares` - 购买跟单份额
 - `redeem_shares` - 赎回份额（含利润分成）
@@ -285,6 +287,7 @@ anchor clean           # 清理编译产物
 ### Maven 配置
 
 配置文件位于 `.mvn/settings.xml`，包含：
+
 - Aliyun Maven 镜像
 - BladeX 私有仓库
 - GitHub Packages 配置
@@ -292,6 +295,7 @@ anchor clean           # 清理编译产物
 ### Anchor 配置
 
 各合约的 `Anchor.toml` 配置：
+
 - 集群: devnet
 - 钱包: `~/.config/solana/id.json`
 - 测试框架: Mocha
@@ -352,12 +356,14 @@ anchor clean           # 清理编译产物
 ## 📞 联系方式
 
 如有问题或建议，请通过以下方式联系：
+
 - Issue Tracker: [GitHub Issues]
 - Email: trade@gmail.com
 
 ---
 
 **版本信息**
+
 - Mullet Solana: 4.6.0.RELEASE
 - BladeX Framework: 4.6.0.RELEASE
 - Anchor: 0.32.1
