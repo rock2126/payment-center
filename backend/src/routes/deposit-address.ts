@@ -122,7 +122,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
     iconUrl: 'https://assets.coingecko.com/coins/images/279/standard/ethereum.png',
     nativeToken: 'ETH',
     minDeposit: '10',
-    estimatedTime: '3-10 分钟',
+    estimatedTime: '< 30s',
     requiresBridge: true,
     enabled: true,
     supportedTokens: [
@@ -156,7 +156,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
     iconUrl: 'https://assets.coingecko.com/coins/images/1094/standard/tron-logo.png',
     nativeToken: 'TRX',
     minDeposit: '20',
-    estimatedTime: '3-5 分钟',
+    estimatedTime: '< 60s',
     requiresBridge: true,
     enabled: true,
     supportedTokens: [
@@ -352,7 +352,7 @@ depositAddressRoutes.get('/supportedChains', async (c) => {
         nativeToken: chain.nativeToken,
         minDeposit: chain.minDeposit,
         estimatedTime: chain.estimatedTime,
-        requiresBridge: chain.requiresBridge,
+        requiresBridge: chain.requiresBridge && c.env.DEPOSIT_DEBRIDGE_ENABLED === 'true',
         supportedTokens: tokenFilter
           ? chain.supportedTokens.filter(t => t.symbol === tokenFilter)
           : chain.supportedTokens,
@@ -526,14 +526,9 @@ depositAddressRoutes.get('/address', async (c) => {
     const chainDataList = walletResults.map((result, i) => {
       const cfg = enabledChains[i]!;
       const tips: string[] = [];
-      if (cfg.requiresBridge) {
-        tips.push('Mullet只支持Solana链的USDC，转入非Solana链USDC资产Mullet会进行跨链桥交易/Swap交易');
-      }
       tips.push(`最低累计转入${cfg.minDeposit} USD，低于${cfg.minDeposit} USD不上账`);
       tips.push('充值请勿转入不支持的币种，不支持的币种充值到该地址一律销毁处理');
-      if (cfg.requiresBridge) {
-        tips.push('跨链桥服务由多个桥服务商提供，Mullet会采用最优报价交易');
-      }
+      tips.push('充值后资金将直接到账，无需跨链桥接');
 
       if (result.status === 'fulfilled') {
         const { walletId, address, justCreated } = result.value;
@@ -551,7 +546,7 @@ depositAddressRoutes.get('/address', async (c) => {
           walletProvider,
           nativeToken: cfg.nativeToken,
           supportedTokens: cfg.supportedTokens,
-          requiresBridge: cfg.requiresBridge,
+          requiresBridge: cfg.requiresBridge && c.env.DEPOSIT_DEBRIDGE_ENABLED === 'true',
           minDeposit: cfg.minDeposit,
           estimatedTime: cfg.estimatedTime,
           tips,
@@ -572,7 +567,7 @@ depositAddressRoutes.get('/address', async (c) => {
           walletProvider,
           nativeToken: cfg.nativeToken,
           supportedTokens: cfg.supportedTokens,
-          requiresBridge: cfg.requiresBridge,
+          requiresBridge: cfg.requiresBridge && c.env.DEPOSIT_DEBRIDGE_ENABLED === 'true',
           minDeposit: cfg.minDeposit,
           estimatedTime: cfg.estimatedTime,
           tips,
