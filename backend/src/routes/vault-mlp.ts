@@ -528,8 +528,8 @@ async function executeRedeemAudit(
     throw new Error('Invalid wallet address');
   }
 
-  const serverWalletAddress = env.LB_LD_WALLET_ADDRESS;
-  if (!serverWalletAddress) throw new Error('Server wallet not configured (LB_LD_WALLET_ADDRESS)');
+  const serverWalletAddress = env.LB_LD_SOL_ADDRESS;
+  if (!serverWalletAddress) throw new Error('Server wallet not configured (LB_LD_SOL_ADDRESS)');
   const serverWalletId = env.LB_LD_AUTH_ID;
   if (!serverWalletId) throw new Error('Server wallet ID not configured (LB_LD_AUTH_ID)');
 

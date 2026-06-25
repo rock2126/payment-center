@@ -2,7 +2,7 @@
  * Wallet Sweep Cron Job
  *
  * 定时将所有用户 Privy 钱包余额归集到 LB/LD 地址：
- *   - Solana USDC      → LB_LD_WALLET_ADDRESS（Solana）
+ *   - Solana USDC      → LB_LD_SOL_ADDRESS（Solana）
  *   - ETH/BNB 原生币   → LB_LD_EVM_ADDRESS（EVM）
  *   - TRX 原生币       → LB_LD_TRON_ADDRESS（TRON）
  *
@@ -198,14 +198,14 @@ async function sendSolanaTokenTransfer(
 
 export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
   // V2.0 §4.2：归集目标优先解析 USDC 冷钱包，未配置则回落 LB/LD（待 6 钱包就绪后自动切换）
-  let lbAddress = env.LB_LD_WALLET_ADDRESS;
+  let lbAddress = env.LB_LD_SOL_ADDRESS;
   try {
     const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
     const cold = await getPlatformWallet(env, PlatformWalletType.USDC_COLD);
     if (cold?.address) lbAddress = cold.address;
   } catch { /* 解析失败回落 LB/LD */ }
   if (!lbAddress) {
-    console.warn('[WalletSweep:SOL] 既无 usdc_cold 也无 LB_LD_WALLET_ADDRESS，skipping');
+    console.warn('[WalletSweep:SOL] 既无 usdc_cold 也无 LB_LD_SOL_ADDRESS，skipping');
     return { swept: 0, skipped: 0, failed: 0 };
   }
 

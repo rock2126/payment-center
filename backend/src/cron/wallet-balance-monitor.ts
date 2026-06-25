@@ -239,6 +239,69 @@ const LBLD_THRESHOLDS = {
 /** 巡检摘要发送间隔：4 小时 */
 const LBLD_SUMMARY_TTL = 4 * 3600;
 
+/** ERC-20 balanceOf via eth_call */
+async function getEvmErc20Balance(
+  rpcUrl: string,
+  tokenAddress: string,
+  walletAddress: string,
+  decimals: number,
+): Promise<number> {
+  const data = `0x70a08231${'0'.repeat(24)}${walletAddress.slice(2).toLowerCase()}`;
+  const resp = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ to: tokenAddress, data }, 'latest'] }),
+  });
+  const json = await resp.json() as { result?: string; error?: any };
+  if (json.error) throw new Error(`RPC error: ${JSON.stringify(json.error)}`);
+  const hex = json.result;
+  if (!hex || hex === '0x') return 0;
+  return Number(BigInt(hex)) / Math.pow(10, decimals);
+}
+
+/** TRON base58check → 32-byte ABI parameter (hex, no 0x) */
+function tronBase58ToAbiHex(base58Address: string): string {
+  const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  let num = BigInt(0);
+  for (const char of base58Address) {
+    const idx = ALPHABET.indexOf(char);
+    if (idx < 0) throw new Error(`Invalid base58 char: ${char}`);
+    num = num * BigInt(58) + BigInt(idx);
+  }
+  // 25 bytes total: [1B version][20B address][4B checksum] — skip version + checksum
+  const hex50 = num.toString(16).padStart(50, '0');
+  const addr20 = hex50.slice(2, 42);
+  return '000000000000000000000000' + addr20;
+}
+
+/** TRC-20 balanceOf via TronGrid triggerConstantContract */
+async function getTronTrc20Balance(
+  walletAddress: string,
+  tokenAddress: string,
+  decimals: number,
+  env: Env,
+): Promise<number> {
+  const abiParam = tronBase58ToAbiHex(walletAddress);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (env.TRONGRID_API_KEY) headers['TRON-PRO-API-KEY'] = env.TRONGRID_API_KEY;
+  const resp = await fetch('https://api.trongrid.io/wallet/triggerconstantcontract', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      owner_address: walletAddress,
+      contract_address: tokenAddress,
+      function_selector: 'balanceOf(address)',
+      parameter: abiParam,
+      visible: true,
+    }),
+  });
+  if (!resp.ok) throw new Error(`TronGrid HTTP ${resp.status}`);
+  const data = await resp.json() as any;
+  const hexResult = data?.constant_result?.[0];
+  if (!hexResult || hexResult.length !== 64) throw new Error(`Unexpected result: ${hexResult}`);
+  return Number(BigInt('0x' + hexResult)) / Math.pow(10, decimals);
+}
+
 async function getSplTokenBalance(
   rpcUrl: string,
   walletAddress: string,
@@ -261,50 +324,87 @@ async function getSplTokenBalance(
   }
 }
 
+// Mullet Collection 各链合约地址
+const ETH_USDC_CONTRACT  = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'; // 6 decimals
+const BSC_USDT_CONTRACT  = '0x55d398326f99059fF775485246999027B3197955'; // 18 decimals
+const TRON_USDT_CONTRACT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';         // 6 decimals
+
 export async function checkLbLdPoolBalances(env: Env): Promise<void> {
-  const usdcAddress = env.LB_LD_WALLET_ADDRESS;
-  if (!usdcAddress) {
-    console.warn('[LbLdMonitor] LB_LD_WALLET_ADDRESS not configured, skipping');
-    return;
-  }
-  // MUSD 托管在独立钱包（treasury），与 USDC 池地址不同
+  const solAddress  = env.LB_LD_SOL_ADDRESS;
+  const evmAddress  = (env as any).LB_LD_EVM_ADDRESS  as string | undefined;
+  const tronAddress = (env as any).LB_LD_TRON_ADDRESS as string | undefined;
   const musdAddress = env.MUSD_WALLET_ADDRESS || MUSD_WALLET_ADDRESS_DEFAULT;
 
-  const rpcUrl =
+  if (!solAddress) {
+    console.warn('[LbLdMonitor] LB_LD_SOL_ADDRESS not configured, skipping');
+    return;
+  }
+
+  const solRpcUrl =
     env.SOLANA_RPC_URL ??
     (env.ANKR_API_KEY ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}` : 'https://api.mainnet-beta.solana.com');
+  const ethRpcUrl =
+    env.ETHEREUM_RPC_URL ??
+    (env.ANKR_API_KEY ? `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/eth');
+  const bscRpcUrl =
+    env.BSC_MAINNET_RPC_URL ??
+    (env.ANKR_API_KEY ? `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/bsc');
 
-  const [usdcResult, musdResult] = await Promise.allSettled([
-    getSplTokenBalance(rpcUrl, usdcAddress, USDC_MINT_ADDRESS),
-    getSplTokenBalance(rpcUrl, musdAddress, MUSD_MINT_ADDRESS),
+  const [solUsdcRes, musdRes, ethUsdcRes, bscUsdtRes, tronUsdtRes] = await Promise.allSettled([
+    getSplTokenBalance(solRpcUrl, solAddress,  USDC_MINT_ADDRESS),
+    getSplTokenBalance(solRpcUrl, musdAddress, MUSD_MINT_ADDRESS),
+    evmAddress   ? getEvmErc20Balance(ethRpcUrl, ETH_USDC_CONTRACT,  evmAddress,  6)  : Promise.resolve(null as null),
+    evmAddress   ? getEvmErc20Balance(bscRpcUrl, BSC_USDT_CONTRACT,  evmAddress,  18) : Promise.resolve(null as null),
+    tronAddress  ? getTronTrc20Balance(tronAddress, TRON_USDT_CONTRACT, 6, env)       : Promise.resolve(null as null),
   ]);
 
-  const usdcBalance = usdcResult.status === 'fulfilled' ? usdcResult.value : null;
-  const musdBalance = musdResult.status === 'fulfilled' ? musdResult.value : null;
-  const usdcError   = usdcResult.status === 'rejected'  ? String((usdcResult as PromiseRejectedResult).reason) : undefined;
-  const musdError   = musdResult.status === 'rejected'  ? String((musdResult as PromiseRejectedResult).reason) : undefined;
+  type Settled = PromiseSettledResult<number | null>;
+  const val = (r: Settled) => r.status === 'fulfilled' ? r.value : null;
+  const err = (r: Settled) => r.status === 'rejected'  ? String((r as PromiseRejectedResult).reason) : undefined;
 
-  const usdcBelow = usdcBalance !== null && usdcBalance < LBLD_THRESHOLDS.usdc;
-  const musdBelow = musdBalance !== null && musdBalance < LBLD_THRESHOLDS.musd;
-  const hasAlert  = usdcBelow || musdBelow || !!usdcError || !!musdError;
+  const solUsdc  = val(solUsdcRes);
+  const musd     = val(musdRes);
+  const ethUsdc  = val(ethUsdcRes);
+  const bscUsdt  = val(bscUsdtRes);
+  const tronUsdt = val(tronUsdtRes);
+
+  const solUsdcErr  = err(solUsdcRes);
+  const musdErr     = err(musdRes);
+  const ethUsdcErr  = evmAddress  ? err(ethUsdcRes)  : undefined;
+  const bscUsdtErr  = evmAddress  ? err(bscUsdtRes)  : undefined;
+  const tronUsdtErr = tronAddress ? err(tronUsdtRes) : undefined;
+
+  const T = LBLD_THRESHOLDS.usdc; // 1000 for all stablecoins
+
+  function below(v: number | null): boolean { return v !== null && v < T; }
+
+  const hasAlert =
+    below(solUsdc) || !!solUsdcErr ||
+    (musd !== null && musd < LBLD_THRESHOLDS.musd) || !!musdErr ||
+    (evmAddress  && (below(ethUsdc) || !!ethUsdcErr || below(bscUsdt) || !!bscUsdtErr)) ||
+    (tronAddress && (below(tronUsdt) || !!tronUsdtErr));
+
+  function fmtLine(label: string, v: number | null, e: string | undefined, addr: string, thresh = T): string {
+    if (e)        return `❌ ${label}: 查询失败 — ${e}\n   地址: ${addr}`;
+    if (v === null) return '';
+    const isBelow = v < thresh;
+    return isBelow
+      ? `🚨 ${label}: ${v.toFixed(2)}  ⚠️ 低于 ${thresh}\n   地址: ${addr}`
+      : `✅ ${label}: ${v.toFixed(2)}\n   地址: ${addr}`;
+  }
+
+  const lines = [
+    fmtLine('SOL USDC', solUsdc,  solUsdcErr,  solAddress),
+    fmtLine('SOL MUSD', musd,     musdErr,     musdAddress, LBLD_THRESHOLDS.musd),
+    evmAddress  ? fmtLine('ETH USDC', ethUsdc,  ethUsdcErr,  evmAddress)  : '',
+    evmAddress  ? fmtLine('BSC USDT', bscUsdt,  bscUsdtErr,  evmAddress)  : '',
+    tronAddress ? fmtLine('TRX USDT', tronUsdt, tronUsdtErr, tronAddress) : '',
+  ].filter(Boolean);
 
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-
-  const usdcLine = usdcError
-    ? `❌ USDC: 查询失败 — ${usdcError}\n   地址: ${usdcAddress}`
-    : usdcBelow
-      ? `🚨 USDC: ${usdcBalance!.toFixed(2)}  ⚠️ 低于 ${LBLD_THRESHOLDS.usdc} USDC\n   地址: ${usdcAddress}`
-      : `✅ USDC: ${usdcBalance!.toFixed(2)} USDC\n   地址: ${usdcAddress}`;
-
-  const musdLine = musdError
-    ? `❌ MUSD: 查询失败 — ${musdError}\n   地址: ${musdAddress}`
-    : musdBelow
-      ? `🚨 MUSD: ${musdBalance!.toFixed(2)}  ⚠️ 低于 ${LBLD_THRESHOLDS.musd} MUSD\n   地址: ${musdAddress}`
-      : `✅ MUSD: ${musdBalance!.toFixed(2)} MUSD\n   地址: ${musdAddress}`;
-
-  const header = hasAlert ? '🚨【LB/LD 池余额告警】' : '💰【LB/LD 池余额巡检】';
-  const footer = hasAlert ? '\n————————————————\n⚠️ LB/LD 协议金库余额不足，请及时处理！\n————————————————' : '';
-  const message = [header, timestamp, '', usdcLine, musdLine, footer].join('\n');
+  const header    = hasAlert ? '🚨【LB/LD 池余额告警】' : '💰【LB/LD 池余额巡检】';
+  const footer    = hasAlert ? '\n————————————————\n⚠️ LB/LD 协议金库余额不足，请及时处理！\n————————————————' : '';
+  const message   = [header, timestamp, '', ...lines, footer].join('\n');
 
   console.log(`[LbLdMonitor] ${message}`);
 

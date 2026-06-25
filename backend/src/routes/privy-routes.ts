@@ -269,9 +269,10 @@ export function createCoboRoutes() {
       }
 
       // ── 直接出金（原有逻辑）─────────────────────────────────────────
-      // 检查是否是 LB/LD 钱包地址（协议金库）
-      const lbLdWalletAddress = c.env.LB_LD_WALLET_ADDRESS;
-      const isLbLdWallet = lbLdWalletAddress && fromAddress.toLowerCase() === lbLdWalletAddress.toLowerCase();
+      // 检查是否是平台钱包（LB/LD 金库）：查 D1 platform_wallets，兼容旧 usdc_hot 和新 Mullet Collection
+      const { listPlatformWallets: _listPwForWithdraw } = await import('../services/platform-wallet');
+      const _platformWalletsForWithdraw = await _listPwForWithdraw(c.env);
+      const isLbLdWallet = _platformWalletsForWithdraw.some(w => w.address?.toLowerCase() === fromAddress.toLowerCase());
 
       if (isLbLdWallet) {
         console.log('[Withdraw] Using LB/LD Privy wallet');
@@ -309,7 +310,7 @@ export function createCoboRoutes() {
               if (reclaimMicro > 0n) {
                 const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
                 const manager = await getPlatformWallet(c.env, PlatformWalletType.MUSD_MANAGER);
-                const musdDest = manager?.address ?? (c.env as any).LB_LD_WALLET_ADDRESS;
+                const musdDest = manager?.address ?? (c.env as any).LB_LD_SOL_ADDRESS;
                 if (musdDest) {
                   const reclaimAmount = (Number(reclaimMicro) / 1_000_000).toFixed(6);
                   await handleUserPrivyTransfer(c.env, userWalletId, {
@@ -650,9 +651,10 @@ export function createCoboRoutes() {
       // 生成 requestId
       const requestId = providedRequestId || `TF-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 
-      // 检查是否是 LB/LD 钱包地址（协议金库）
-      const lbLdWalletAddress = c.env.LB_LD_WALLET_ADDRESS;
-      const isLbLdWallet = lbLdWalletAddress && fromAddress.toLowerCase() === lbLdWalletAddress.toLowerCase();
+      // 检查是否是平台钱包（LB/LD 金库）：查 D1 platform_wallets，兼容旧 usdc_hot 和新 Mullet Collection
+      const { listPlatformWallets: _listPwForTransfer } = await import('../services/platform-wallet');
+      const _platformWalletsForTransfer = await _listPwForTransfer(c.env);
+      const isLbLdWallet = _platformWalletsForTransfer.some(w => w.address?.toLowerCase() === fromAddress.toLowerCase());
 
       if (isLbLdWallet) {
         // 幂等：requestId 去重，防 Java RETRY 重复广播。
@@ -1350,13 +1352,13 @@ export function createCoboRoutes() {
 
     const lbLdAuthId  = c.env.LB_LD_AUTH_ID;
     const lbLdPrivKey = c.env.LB_LD_PRIVATE_KEY;
-    const lbLdAddress = (c.env as any).LB_LD_WALLET_ADDRESS as string | undefined;
+    const lbLdAddress = (c.env as any).LB_LD_SOL_ADDRESS as string | undefined;
 
     if (!lbLdAuthId || !lbLdPrivKey) {
       return c.json({ success: false, error: 'LB_LD_AUTH_ID and LB_LD_PRIVATE_KEY must be configured' }, 500);
     }
     if (!lbLdAddress) {
-      return c.json({ success: false, error: 'LB_LD_WALLET_ADDRESS not configured' }, 500);
+      return c.json({ success: false, error: 'LB_LD_SOL_ADDRESS not configured' }, 500);
     }
 
     try {

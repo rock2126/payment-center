@@ -936,7 +936,7 @@ function buildCreateUsdcAtaIdempotentIx(
 }
 
 /**
- * 归集：将用户 Privy Solana 钱包的 USDC 全部转入 LB/LD 平台钱包（LB_LD_WALLET_ADDRESS）。
+ * 归集：将用户 Privy Solana 钱包的 USDC/USDT 全部转入 LB/LD 平台钱包（LB_LD_SOL_ADDRESS）。
  * 在 MUSD 发放完成后异步调用，不阻断入金主流程。
  * 用户 Privy 钱包签名，SOLANA_FAUCET_PRIVATE_KEY 作为 fee payer。
  *
@@ -947,8 +947,8 @@ export async function sweepUsdcToLbLd(
   amount: bigint | string,
   tradeAccountId: string,
 ): Promise<string> {
-  const lbLdAddress = (env as any).LB_LD_WALLET_ADDRESS as string | undefined;
-  if (!lbLdAddress) throw new Error('LB_LD_WALLET_ADDRESS not configured');
+  const lbLdAddress = (env as any).LB_LD_SOL_ADDRESS as string | undefined;
+  if (!lbLdAddress) throw new Error('LB_LD_SOL_ADDRESS not configured');
   return sweepUsdcToAddress(env, amount, tradeAccountId, lbLdAddress);
 }
 
