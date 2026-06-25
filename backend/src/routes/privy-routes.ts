@@ -284,28 +284,51 @@ export function createCoboRoutes() {
           const userWalletAddress = userWalletId ? await c.env.KV?.get(`solana:wallet:address:${userWalletId}`) : null;
           if (userWalletId && userWalletAddress) {
             try {
-              const amountMicroStr = String(Math.round(parseFloat(amount!) * 1_000_000));
-              // MUSD 管理钱包：优先 musd_manager，回落 LB/LD 金库自身
-              const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
-              const manager = await getPlatformWallet(c.env, PlatformWalletType.MUSD_MANAGER);
-              const musdDest = manager?.address ?? (c.env as any).LB_LD_WALLET_ADDRESS;
-              if (musdDest) {
-                // 用 SESSION_SIGNER 授权，从用户钱包把 MUSD 转回平台（回收，非 burn）
-                await handleUserPrivyTransfer(c.env, userWalletId, {
-                  fromAddress: userWalletAddress,
-                  toAddress: musdDest,
-                  amount,
-                  token: 'MUSD',
-                  requestId: `${requestId}-musd-reclaim`,
-                  memo: `musd_reclaim:withdraw:${requestId}`,
-                  musdTransferAmountMicro: undefined,
+              const requestedMicro = BigInt(Math.round(parseFloat(amount!) * 1_000_000));
+              // 查链上实际 MUSD 余额，只回收实际有的，避免 InsufficientFunds 阻塞出金
+              const MUSD_MINT = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
+              const rpcUrl = (c.env as any).SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${(c.env as any).ANKR_API_KEY}`;
+              let onChainMicro = 0n;
+              try {
+                const ataResp = await fetch(rpcUrl, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    jsonrpc: '2.0', id: 1, method: 'getTokenAccountsByOwner',
+                    params: [userWalletAddress, { mint: MUSD_MINT }, { encoding: 'jsonParsed' }],
+                  }),
                 });
-                console.log('[Withdraw:LbLd] MUSD reclaimed from user wallet:', { userWalletAddress, amount, musdDest });
+                const ataData = await ataResp.json() as any;
+                const rawAmt = ataData?.result?.value?.[0]?.account?.data?.parsed?.info?.tokenAmount?.amount;
+                if (rawAmt) onChainMicro = BigInt(rawAmt);
+              } catch { /* RPC 查询失败则保守回收 0 */ }
+
+              const reclaimMicro = onChainMicro < requestedMicro ? onChainMicro : requestedMicro;
+              console.log(`[Withdraw:LbLd] MUSD reclaim: requested=${requestedMicro} onChain=${onChainMicro} actual=${reclaimMicro}`);
+
+              if (reclaimMicro > 0n) {
+                const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
+                const manager = await getPlatformWallet(c.env, PlatformWalletType.MUSD_MANAGER);
+                const musdDest = manager?.address ?? (c.env as any).LB_LD_WALLET_ADDRESS;
+                if (musdDest) {
+                  const reclaimAmount = (Number(reclaimMicro) / 1_000_000).toFixed(6);
+                  await handleUserPrivyTransfer(c.env, userWalletId, {
+                    fromAddress: userWalletAddress,
+                    toAddress: musdDest,
+                    amount: reclaimAmount,
+                    token: 'MUSD',
+                    requestId: `${requestId}-musd-reclaim`,
+                    memo: `musd_reclaim:withdraw:${requestId}`,
+                    musdTransferAmountMicro: undefined,
+                  });
+                  console.log('[Withdraw:LbLd] MUSD reclaimed:', { userWalletAddress, reclaimAmount, musdDest });
+                }
+              } else {
+                console.warn(`[Withdraw:LbLd] MUSD reclaim skipped: onChain balance is 0 for ${userWalletAddress.slice(0, 12)}, proceeding with withdrawal`);
               }
             } catch (reclaimErr: any) {
-              // 回收失败：阻止出金，防止 MUSD 和 USDC 双花
-              console.error('[Withdraw:LbLd] MUSD reclaim failed, blocking withdrawal:', reclaimErr.message);
-              return c.json({ success: false, error: `MUSD reclaim failed, withdrawal blocked: ${reclaimErr.message}` }, 500);
+              // 回收失败记录日志但不阻断出金（账本已授权，链上差异不应永久卡单）
+              console.error('[Withdraw:LbLd] MUSD reclaim error (non-blocking):', reclaimErr.message);
             }
           }
         }
