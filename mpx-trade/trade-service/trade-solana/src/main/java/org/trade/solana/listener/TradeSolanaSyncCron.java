@@ -348,7 +348,19 @@ public class TradeSolanaSyncCron {
             // fromAddress 路由：
             // - ETH/BSC/TRON 多链出金走 Safeheron 热钱包，按金额选 L1(<200) 或 L2(>=200)
             // - SOL 出金走 Privy 协议金库（LB/LD），直接从 protocolVaultAddress 付 USDC
+            //
+            // 链推断优先级：swapChain 字段 > toAddress 格式（isSwap=0 直提时 swapChain 为 null）
+            //   ETH/BSC EVM: "0x" + 40 hex = 42 chars
+            //   TRON:        "T"  + 33 chars = 34 chars
             String swapChainForRoute = entity.getSwapChain();
+            if ((swapChainForRoute == null || swapChainForRoute.isEmpty()) && entity.getToAddress() != null) {
+                String toAddr = entity.getToAddress().trim();
+                if (toAddr.startsWith("0x") && toAddr.length() == 42) {
+                    swapChainForRoute = "ETH";  // EVM 直提（含 ETH/BSC，Worker 按 coinKey 区分）
+                } else if (toAddr.startsWith("T") && toAddr.length() == 34) {
+                    swapChainForRoute = "TRON";
+                }
+            }
             String withdrawFromAddress;
             if (swapChainForRoute != null && !swapChainForRoute.isEmpty()
                     && !swapChainForRoute.equalsIgnoreCase("SOL")) {
