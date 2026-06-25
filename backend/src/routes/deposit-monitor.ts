@@ -766,6 +766,64 @@ export async function checkWalletDeposits(
           }
         }
 
+        // 🔥 Solana USDT 直接到账（swap 关闭时）→ 从 warm vault 发等额 MUSD，不做 swap
+        if (chain === 'solana' && symbol === 'USDT' && env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
+          try {
+            const dedupKey = depositRecord.txHash
+              ? `musd:mint:dedup:${depositRecord.txHash}`
+              : `musd:mint:dedup:${walletAddress}:${diff.toString()}`;
+            const alreadyMinted = await env.KV?.get(dedupKey);
+            if (alreadyMinted) {
+              console.log(`[DepositMonitor] ⏭️ MUSD already issued for Solana USDT, skipping: ${dedupKey}`);
+            } else if (privyUserId && privyUserId !== 'unknown') {
+              await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
+              const mintAmount = diff;
+              console.log(`[DepositMonitor] 🪙 Solana USDT direct: issuing ${mintAmount.toString()} MUSD for userId=${privyUserId}...`);
+              const issuanceTxKey = depositRecord.txHash || `kv:${dedupKey}`;
+              if (env.D1_SAFEHERON_DATABASE) {
+                try {
+                  const { drizzle: drzlUsdt } = await import('drizzle-orm/d1');
+                  const issSchemaUsdt = await import('../database/safeheron-schema');
+                  const issDbUsdt = drzlUsdt(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUsdt });
+                  await issDbUsdt.insert(issSchemaUsdt.musdIssuances).values({
+                    userId: privyUserId,
+                    depositTxHash: issuanceTxKey,
+                    amount: (Number(mintAmount) / 1_000_000).toFixed(6),
+                    status: 'pending',
+                  }).onConflictDoNothing();
+                } catch (issInsertErrUsdt: any) {
+                  console.warn('[MUSD Issuance] Failed to insert pending record (Solana USDT):', issInsertErrUsdt.message);
+                }
+              }
+              issueMusdToUser(env, mintAmount, privyUserId)
+                .then(async ({ txHash: sig, signer }) => {
+                  console.log(`[DepositMonitor] ✅ MUSD issued (Solana USDT direct, ${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
+                  if (env.D1_SAFEHERON_DATABASE) {
+                    try {
+                      const { drizzle: drzlUpdUsdt } = await import('drizzle-orm/d1');
+                      const { eq: eqUpdUsdt } = await import('drizzle-orm');
+                      const issSchemaUpdUsdt = await import('../database/safeheron-schema');
+                      const updDbUsdt = drzlUpdUsdt(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUpdUsdt });
+                      await updDbUsdt.update(issSchemaUpdUsdt.musdIssuances)
+                        .set({ musdTxHash: sig, status: 'confirmed', confirmedAt: new Date() })
+                        .where(eqUpdUsdt(issSchemaUpdUsdt.musdIssuances.depositTxHash, issuanceTxKey));
+                    } catch (issUpdErrUsdt: any) {
+                      console.warn('[MUSD Issuance] Failed to update to confirmed (Solana USDT):', issUpdErrUsdt.message);
+                    }
+                  }
+                })
+                .catch((err: any) => {
+                  console.error(`[DepositMonitor] ❌ MUSD issue FAILED (Solana USDT): userId=${privyUserId} error=${err.message}`);
+                  env.KV?.delete(dedupKey).catch(() => {});
+                });
+            } else {
+              console.warn(`[DepositMonitor] ⚠️ MUSD issue skipped (Solana USDT): unknown userId for ${walletAddress.slice(0, 12)}`);
+            }
+          } catch (usdtMintErr: any) {
+            console.error(`[DepositMonitor] ❌ Solana USDT direct mint error:`, usdtMintErr.message);
+          }
+        }
+
         // 🔥 Solana 非 USDC 自动 swap 成 USDC（调用 swap-withdrawal 路由）
         if (chain === 'solana' && symbol !== 'USDC' && LiFiSwapService.needsSwap(symbol) && env.DEPOSIT_SWAP_ENABLED !== 'false') {
           try {
