@@ -15,6 +15,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import { eq, and, sql, inArray } from 'drizzle-orm';
 import type { Env } from '../index';
 import { getLedgerHistory, getAvailableBalance } from '../services/ledger';
+import { getSolPriceUsd } from '../utils/sol-price';
 import {
   userBalances,
   deposits,
@@ -592,21 +593,8 @@ fundFlowRoutes.get('/deposit-estimate', async (c) => {
     const totalLamports = ataCost + baseTxFeeLamports + priorityFeeLamports;
     const totalSol = totalLamports / 1e9;
 
-    // 6. SOL price (Binance → KV cache fallback)
-    let solPrice = 0;
-    try {
-      const cachedStr = await (env?.KV?.get('sol:price:usd').catch(() => null) ?? null);
-      const cached = cachedStr ? parseFloat(cachedStr) : 0;
-      const priceResult = await Promise.race([
-        fetch('https://api.binance.com/api/v3/ticker/price?symbol=SOLUSDC').then(r => r.json() as Promise<any>),
-        new Promise<null>(resolve => setTimeout(() => resolve(null), 3000)),
-      ]).catch(() => null);
-      const fresh = (priceResult as any)?.price ? parseFloat((priceResult as any).price) : 0;
-      if (fresh > 0 && env?.KV) {
-        env.KV.put('sol:price:usd', String(fresh), { expirationTtl: 10 }).catch(() => {});
-      }
-      solPrice = fresh > 0 ? fresh : cached;
-    } catch { /* ignore */ }
+    // 6. SOL price（Jupiter Price API，Workers 可达；Binance 封 Workers IP 返回 451）
+    const solPrice = await getSolPriceUsd(env).catch(() => 0);
 
     const feeUsdc = solPrice > 0 ? (totalSol * solPrice).toFixed(4) : null;
 
