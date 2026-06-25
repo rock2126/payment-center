@@ -577,9 +577,7 @@ export async function checkWalletDeposits(
           const minUsd = getMinDepositUsd(chain);
           const minMicro = BigInt(Math.round(minUsd * 1_000_000));
           if (diff < minMicro) {
-            // 回退基线，让下次 cron 从旧基线起算，支持小额累积到 $1
-            await env.KV?.put(balanceKey, previousBalance);
-            console.log(`[DepositMonitor] ⏭️ ${chain} ${symbol} deposit ${diff.toString()} below $${minUsd} min, holding for accumulation (baseline reverted)`);
+            console.log(`[DepositMonitor] ⏭️ ${chain} ${symbol} deposit ${diff.toString()} below $${minUsd} min, skipping`);
           } else
           try {
             const dedupKey = depositRecord.txHash
@@ -641,8 +639,7 @@ export async function checkWalletDeposits(
         if (chain === 'solana' && symbol === 'USDC' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
           const minSolMicro = BigInt(Math.round(getMinDepositUsd('SOL') * 1_000_000));
           if (diff < minSolMicro) {
-            await env.KV?.put(balanceKey, previousBalance);
-            console.log(`[DepositMonitor] ⏭️ Solana USDC deposit ${diff.toString()} below $${getMinDepositUsd('SOL')} min, holding for accumulation (baseline reverted)`);
+            console.log(`[DepositMonitor] ⏭️ Solana USDC deposit ${diff.toString()} below $${getMinDepositUsd('SOL')} min, skipping`);
           } else
           try {
             // 防重: 以 txHash 为 key，7 天内不重复铸造
@@ -833,8 +830,7 @@ export async function checkWalletDeposits(
         if (chain === 'solana' && symbol === 'USDT' && env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
           const minSolUsdtMicro = BigInt(Math.round(getMinDepositUsd('SOL') * 1_000_000));
           if (diff < minSolUsdtMicro) {
-            await env.KV?.put(balanceKey, previousBalance);
-            console.log(`[DepositMonitor] ⏭️ Solana USDT deposit ${diff.toString()} below $${getMinDepositUsd('SOL')} min, holding for accumulation (baseline reverted)`);
+            console.log(`[DepositMonitor] ⏭️ Solana USDT deposit ${diff.toString()} below $${getMinDepositUsd('SOL')} min, skipping`);
           } else
           try {
             const dedupKey = depositRecord.txHash
@@ -967,8 +963,8 @@ export async function checkWalletDeposits(
         // 没有新充值，但检查是否有非 USDC 余额需要 swap
         await env.KV?.put(balanceKey, currentBalance);
         
-        // 🔥 如果 Solana 上有非 USDC 余额，自动 swap 成 USDC
-        if (chain === 'solana' && symbol !== 'USDC' && currentBigInt > 0n) {
+        // 🔥 如果 Solana 上有非 USDC 余额，自动 swap 成 USDC（swap 开关关闭时跳过）
+        if (chain === 'solana' && symbol !== 'USDC' && currentBigInt > 0n && env.DEPOSIT_SWAP_ENABLED !== 'false') {
           try {
             console.log(`[DepositMonitor] 🔄 Found existing ${symbol} balance: ${balanceResult.formatted}, triggering auto-swap to USDC...`);
             
