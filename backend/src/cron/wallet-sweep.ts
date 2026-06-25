@@ -663,6 +663,7 @@ export async function sweepEvmTokens(env: Env): Promise<{ swept: number; skipped
     const wallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address })
       .from(userDepositAddresses)
       .where(and(eq(userDepositAddresses.chainId, chain.chainId), eq(userDepositAddresses.status, 'active')))
+      .groupBy(userDepositAddresses.address)
       .limit(SWEEP_BATCH);
 
     const rpcUrl = chain.rpcUrlFn(env);
@@ -772,6 +773,7 @@ export async function sweepTronUsdt(env: Env): Promise<{ swept: number; skipped:
   const wallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address })
     .from(userDepositAddresses)
     .where(and(eq(userDepositAddresses.chainId, 'TRON'), eq(userDepositAddresses.status, 'active')))
+    .groupBy(userDepositAddresses.address)
     .limit(SWEEP_BATCH);
 
   let swept = 0, skipped = 0, failed = 0;
