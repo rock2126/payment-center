@@ -660,13 +660,14 @@ export async function sweepEvmTokens(env: Env): Promise<{ swept: number; skipped
   let swept = 0, skipped = 0, failed = 0;
 
   for (const chain of chainTokenMap) {
-    const wallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address })
+    const wallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address, userId: userDepositAddresses.userId })
       .from(userDepositAddresses)
       .where(and(eq(userDepositAddresses.chainId, chain.chainId), eq(userDepositAddresses.status, 'active')))
       .groupBy(userDepositAddresses.address)
       .limit(SWEEP_BATCH);
 
     const rpcUrl = chain.rpcUrlFn(env);
+    const chainName = chain.evmId === 1 ? 'ethereum' : 'bsc';
 
     for (const w of wallets) {
       if (w.address.toLowerCase() === lbAddress.toLowerCase()) { skipped++; continue; }
@@ -676,12 +677,24 @@ export async function sweepEvmTokens(env: Env): Promise<{ swept: number; skipped
           const balance = await getErc20Balance(rpcUrl, token.address, w.address);
           if (balance < token.minUnits) { skipped++; continue; }
 
+          // ⚠️ 竞态修复：先入账再归集，防止 sweep 抢先把币扫走导致 deposit-monitor 检测不到
+          // 与 SOL sweep 同逻辑：checkWalletDeposits → 发 MUSD → 再做链上 ERC20 转账
+          if (w.userId && w.userId !== 'unknown') {
+            try {
+              const detected = await checkWalletDeposits(env, chainName, w.address, w.userId);
+              if (detected.length > 0) {
+                console.log(`[WalletSweep:EVM-TOKEN] 🪙 ${chain.chainId} ${w.address.slice(0,10)}… deposit detected & MUSD issued before sweep, count=${detected.length}`);
+              }
+            } catch (depositErr: any) {
+              console.warn(`[WalletSweep:EVM-TOKEN] ⚠️ ${chain.chainId} ${w.address.slice(0,10)}… deposit check failed (will still sweep): ${depositErr.message}`);
+            }
+          }
+
           // 检查 native 余额是否足够 gas；不足则从 faucet 自动补充（参考 auto-bridge autoSponsorWallet）
           const nativeBal = await getEvmBalanceWei(rpcUrl, w.address).catch(() => 0n);
           const gasPrice  = await getEvmGasPriceWei(rpcUrl).catch(() => BigInt(chain.evmId === 1 ? ETH_MIN_GAS : BSC_MIN_GAS));
           const gasCost   = BigInt(ERC20_GAS_LIMIT) * gasPrice;
           if (nativeBal < gasCost) {
-            const chainName = chain.evmId === 1 ? 'ethereum' : 'bsc';
             console.log(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… insufficient native for gas, attempting auto-fund…`);
             const funded = await fundEvmGas(chainName, w.address, rpcUrl, env);
             if (!funded) {
@@ -770,7 +783,7 @@ export async function sweepTronUsdt(env: Env): Promise<{ swept: number; skipped:
   const db       = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
-  const wallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address })
+  const wallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address, userId: userDepositAddresses.userId })
     .from(userDepositAddresses)
     .where(and(eq(userDepositAddresses.chainId, 'TRON'), eq(userDepositAddresses.status, 'active')))
     .groupBy(userDepositAddresses.address)
@@ -784,6 +797,18 @@ export async function sweepTronUsdt(env: Env): Promise<{ swept: number; skipped:
     try {
       const balance = await getTrc20Balance(ankrKey, w.address, TRON_USDT_CONTRACT);
       if (balance < MIN_TRC20_USDT) { skipped++; continue; }
+
+      // ⚠️ 竞态修复：先入账再归集，防止 sweep 抢先扫走导致 deposit-monitor 检测不到
+      if (w.userId && w.userId !== 'unknown') {
+        try {
+          const detected = await checkWalletDeposits(env, 'tron', w.address, w.userId);
+          if (detected.length > 0) {
+            console.log(`[WalletSweep:TRON-USDT] 🪙 ${w.address.slice(0,12)}… deposit detected & MUSD issued before sweep, count=${detected.length}`);
+          }
+        } catch (depositErr: any) {
+          console.warn(`[WalletSweep:TRON-USDT] ⚠️ ${w.address.slice(0,12)}… deposit check failed (will still sweep): ${depositErr.message}`);
+        }
+      }
 
       // 检查 TRX 余额，不足则先用 TronSave 租 Energy（或 sponsor 补 TRX）
       let trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
