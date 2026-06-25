@@ -124,7 +124,27 @@ async function checkEvmTokenBalance(
 }
 
 /**
- * 检查 TRON TRC20 余额
+ * Tron base58check → 20-byte hex（ABI 参数用）
+ * Tron 地址 = version(0x41) + 20 bytes + 4 bytes checksum，base58check 编码
+ */
+function tronAddressToAbiParam(base58Address: string): string {
+  const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  let num = BigInt(0);
+  for (const char of base58Address) {
+    const idx = ALPHABET.indexOf(char);
+    if (idx < 0) throw new Error(`Invalid base58 char: ${char}`);
+    num = num * BigInt(58) + BigInt(idx);
+  }
+  // 25 bytes = 50 hex chars; skip version byte (41 = 2 chars) + checksum (4 bytes = 8 chars)
+  const hex50 = num.toString(16).padStart(50, '0');
+  const addr20 = hex50.slice(2, 42); // 20 bytes
+  return '000000000000000000000000' + addr20; // left-pad to 32 bytes for ABI
+}
+
+/**
+ * 检查 TRON TRC20 余额 —— 使用 triggerConstantContract 实时调合约
+ * 主：TronGrid（TRON-PRO-API-KEY）；备：Ankr RPC（rpcUrl = https://rpc.ankr.com/premium-http/tron/{key}）
+ * TronGrid REST /tokens 接口对新账户有索引延迟；balanceOf call 无此问题。
  */
 async function checkTronTokenBalance(
   rpcUrl: string,
@@ -133,26 +153,56 @@ async function checkTronTokenBalance(
   decimals: number,
   tronGridApiKey: string
 ): Promise<{ balance: string; formatted: string }> {
-  // 使用 TronGrid API 查询 TRC20 余额
-  const tronGridUrl = 'https://api.trongrid.io';
-  
-  // 转换地址格式（如果需要）
-  const response = await fetch(
-    `${tronGridUrl}/v1/accounts/${walletAddress}/tokens?contract_address=${tokenAddress}`,
-    {
-      headers: {
-        'TRON-PRO-API-KEY': tronGridApiKey,
-      },
-    }
-  );
+  const abiParam = tronAddressToAbiParam(walletAddress);
+  const payload = JSON.stringify({
+    owner_address: walletAddress,
+    contract_address: tokenAddress,
+    function_selector: 'balanceOf(address)',
+    parameter: abiParam,
+    visible: true,
+  });
 
-  const data = await response.json() as any;
-  
-  if (data.data && data.data.length > 0) {
-    const tokenData = data.data[0];
-    const balance = tokenData.balance || '0';
-    const formatted = (Number(balance) / Math.pow(10, decimals)).toFixed(decimals);
-    return { balance, formatted };
+  const parseResult = (data: any): { balance: string; formatted: string } | null => {
+    const hexResult = data?.constant_result?.[0];
+    if (hexResult && hexResult.length === 64) {
+      const balance = BigInt('0x' + hexResult).toString();
+      const formatted = (Number(balance) / Math.pow(10, decimals)).toFixed(decimals);
+      return { balance, formatted };
+    }
+    return null;
+  };
+
+  // 主：TronGrid
+  try {
+    const resp = await fetch('https://api.trongrid.io/wallet/triggerconstantcontract', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(tronGridApiKey ? { 'TRON-PRO-API-KEY': tronGridApiKey } : {}),
+      },
+      body: payload,
+    });
+    if (resp.ok) {
+      const parsed = parseResult(await resp.json());
+      if (parsed) return parsed;
+    }
+  } catch (e) {
+    console.warn('[checkTronTokenBalance] TronGrid failed, falling back to Ankr:', e);
+  }
+
+  // 备：Ankr RPC（rpcUrl 已含 API key）
+  try {
+    const resp = await fetch(`${rpcUrl}/wallet/triggerconstantcontract`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+    });
+    if (resp.ok) {
+      const parsed = parseResult(await resp.json());
+      if (parsed) return parsed;
+    }
+  } catch (e) {
+    console.warn('[checkTronTokenBalance] Ankr fallback also failed:', e);
   }
 
   return { balance: '0', formatted: '0.000000' };
