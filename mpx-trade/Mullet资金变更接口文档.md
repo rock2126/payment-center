@@ -7,7 +7,7 @@
 ### 一、概述
 本文档描述了钱包创建、资金变更记录异步处理及充值回调的完整接口规范。系统采用异步消息机制，确保资金变更状态的最终一致性。
 
-#### 系统架构：
+#### 系统架构
 
 ```
                                      ┌─────────────────┐
@@ -32,7 +32,7 @@
                                                                            └─────────────────┘
 ```
 
-#### 功能划分：
+#### 功能划分
 
 | changeType | 类型 | 路径 | 说明 |
 |------------|------|------|------|
@@ -42,7 +42,7 @@
 | 3 | 消费 | Cobo | mpx-trade 调用 backend API，backend 调用 Cobo 转账 |
 | 4 | 退款 | Cobo | mpx-trade 调用 backend API，backend 调用 Cobo 转账 |
 
-#### 核心流程：
+#### 核心流程
 
 **Cobo 路径（钱包创建、充值、提现、消费、退款）：**
 
@@ -84,7 +84,7 @@
 
 - **Content-Type**: application/json
 
-##### 请求参数 (Body)：
+##### 请求参数 (Body)
 
 字段名 | 类型 | 必填 | 描述 | 示例值
 --- | --- | --- | --- | ---
@@ -101,7 +101,7 @@ chainId | String | 否 | 链ID，默认 SOL | "SOL"
 }
 ```
 
-##### 成功响应 (HTTP 200/201)：
+##### 成功响应 (HTTP 200/201)
 
 字段名 | 类型 | 描述 | 示例值
 --- | --- | --- | --- 
@@ -144,7 +144,7 @@ success | Boolean | 请求是否成功 | true
 
 - **Endpoint**: GET /api/v1/deposits/pending
 
-##### 请求参数 (Query)：
+##### 请求参数 (Query)
 
 字段名 | 类型 | 必填 | 描述 | 示例值
 --- | --- | --- | --- | ---
@@ -157,7 +157,7 @@ since | Long | 否 | 起始时间戳（毫秒），只返回此时间之后的�
 GET /api/v1/deposits/pending?addresses=addr1,addr2&since=1702800000000
 ```
 
-##### 成功响应 (HTTP 200)：
+##### 成功响应 (HTTP 200)
 
 字段名 | 类型 | 描述 | 示例值
 --- | --- | --- | --- 
@@ -202,13 +202,13 @@ deposits[].createdAt | Long | 创建时间戳 | 1702800000000
 
 - **Endpoint**: GET /api/v1/transactions/{requestId}
 
-##### 路径参数：
+##### 路径参数
 
 字段名 | 类型 | 必填 | 描述 | 示例值
 --- | --- | --- | --- | ---
 requestId | String | 是 | 交易请求ID | "REQ-001"
 
-##### 成功响应 (HTTP 200)：
+##### 成功响应 (HTTP 200)
 
 字段名 | 类型 | 描述 | 示例值
 --- | --- | --- | --- 
@@ -243,7 +243,7 @@ failReason | String | 失败原因（仅 FAILED 时返回） | "Insufficient bal
 
 - **Routing Key**: `funds.change.record`
 
-##### 消息格式 (JSON)：
+##### 消息格式 (JSON)
 
 字段名 | 类型 | 必填 | 描述 | 示例值
 --- | --- | --- | --- | ---
@@ -302,7 +302,7 @@ remark | String | 否 | 备注 | “用户充值”
 
 - **Routing Key**: `funds.status.receipt`
 
-##### 消息格式 (JSON)：
+##### 消息格式 (JSON)
 
 **钱包创建成功通知（type=WALLET_CREATED）：**
 
