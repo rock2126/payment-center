@@ -349,12 +349,20 @@ export function createCoboRoutes() {
           const SF_CHAIN_TYPE: Record<string, string> = {
             solana: 'SOL', ethereum: 'ETH', tron: 'TRON', bsc: 'BSC',
           };
-          // 按链选热钱包环境变量名（SOL 不带后缀，其他用 _ETH / _TRON / _BSC）
+          // 按链选热钱包环境变量名
+          // L1（< 200 USDC，Mullet Withdrawal L1）：SAFEHERON_HOT_WALLET_ID_ETH / _TRON / _BSC
+          // L2（>= 200 USDC，Mullet Withdrawal L2）：SAFEHERON_HOT_WALLET_ID_ETH_L2 / _TRON_L2 / _BSC_L2
           const SF_WALLET_KEYS: Record<string, [string, string]> = {
             solana:   ['SAFEHERON_HOT_WALLET_ID', 'SAFEHERON_HOT_WALLET_ADDRESS'],
             ethereum: ['SAFEHERON_HOT_WALLET_ID_ETH', 'SAFEHERON_HOT_WALLET_ADDRESS_ETH'],
             tron:     ['SAFEHERON_HOT_WALLET_ID_TRON', 'SAFEHERON_HOT_WALLET_ADDRESS_TRON'],
             bsc:      ['SAFEHERON_HOT_WALLET_ID_BSC', 'SAFEHERON_HOT_WALLET_ADDRESS_BSC'],
+          };
+          const SF_WALLET_KEYS_L2: Record<string, [string, string]> = {
+            solana:   ['SAFEHERON_HOT_WALLET_ID_SOL_L2', 'SAFEHERON_HOT_WALLET_ADDRESS_SOL_L2'],
+            ethereum: ['SAFEHERON_HOT_WALLET_ID_ETH_L2', 'SAFEHERON_HOT_WALLET_ADDRESS_ETH_L2'],
+            tron:     ['SAFEHERON_HOT_WALLET_ID_TRON_L2', 'SAFEHERON_HOT_WALLET_ADDRESS_TRON_L2'],
+            bsc:      ['SAFEHERON_HOT_WALLET_ID_BSC_L2', 'SAFEHERON_HOT_WALLET_ADDRESS_BSC_L2'],
           };
           // 推断目标链：token 前缀（如 "ETH" from "ETH_USDT"）优先于 chainId
           // 注意：chainId 有默认值 "SOL"，?? 不会跳过非空字符串，必须先判 tokenPrefix
@@ -377,13 +385,24 @@ export function createCoboRoutes() {
           const coinKey = SF_COIN_KEY[detectedChain]?.[sfTokenSymbol] ?? 'USDC_SPLTOKEN_SOLANA_MAINNET';
           const chainType = SF_CHAIN_TYPE[detectedChain] ?? 'SOL';
 
-          const [walletIdKey, walletAddrKey] = SF_WALLET_KEYS[detectedChain] ?? ['SAFEHERON_HOT_WALLET_ID', 'SAFEHERON_HOT_WALLET_ADDRESS'];
+          // L1/L2 路由：检查 fromAddress 是否匹配 L2 热钱包地址
+          // Java 已按金额阈值（<200→L1, >=200→L2）选好 fromAddress 传过来
           const envAny = c.env as any;
+          const l2Keys = SF_WALLET_KEYS_L2[detectedChain];
+          const l2AddrCandidate: string | undefined = l2Keys ? envAny[l2Keys[1]] : undefined;
+          const useL2 = !!l2AddrCandidate && !!fromAddress &&
+            l2AddrCandidate.toLowerCase() === fromAddress.toLowerCase();
+          const [walletIdKey, walletAddrKey] = useL2
+            ? (l2Keys ?? SF_WALLET_KEYS[detectedChain] ?? ['SAFEHERON_HOT_WALLET_ID', 'SAFEHERON_HOT_WALLET_ADDRESS'])
+            : (SF_WALLET_KEYS[detectedChain] ?? ['SAFEHERON_HOT_WALLET_ID', 'SAFEHERON_HOT_WALLET_ADDRESS']);
+
           const hotWalletId: string | undefined = envAny[walletIdKey];
           const hotWalletAddress: string | undefined = envAny[walletAddrKey];
 
+          console.log(`[Withdraw:Safeheron] chain=${detectedChain} tier=${useL2 ? 'L2' : 'L1'} fromAddress=${fromAddress} walletIdKey=${walletIdKey}`);
+
           if (!hotWalletId || !hotWalletAddress) {
-            return c.json({ success: false, error: `Safeheron hot wallet not configured for chain: ${detectedChain} (${walletIdKey} / ${walletAddrKey})` }, 500);
+            return c.json({ success: false, error: `Safeheron hot wallet not configured for chain: ${detectedChain} tier:${useL2 ? 'L2' : 'L1'} (${walletIdKey} / ${walletAddrKey})` }, 500);
           }
 
           const { createTransactionService } = await import('../services/safeheron/transaction.service');

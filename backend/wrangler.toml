@@ -123,12 +123,25 @@ COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"  # vault_user
 # wrangler secret put SAFEHERON_CALLBACK_PRIVATE_KEY   # 回调响应签名私钥（缺省回退到 SAFEHERON_RSA_PRIVATE_KEY）
 SAFEHERON_API_BASE_URL = "https://safeheron.mulletfinance.xyz"
 # ⚠️ Safeheron Hot/Warm Wallet Addresses — set via secrets:
-# wrangler secret put SAFEHERON_HOT_WALLET_ID
-# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS
-# wrangler secret put SAFEHERON_HOT_WALLET_ID_TRON
-# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_TRON
-# wrangler secret put SAFEHERON_HOT_WALLET_ID_ETH
-# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_ETH
+# L1 (Mullet Withdrawal L1, accountsmoji3b8oktvqsv0l7d02b6768403002) — 小额出金 < 200 USDC
+# wrangler secret put SAFEHERON_HOT_WALLET_ID              # SOL L1 accountId
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS         # SOL L1: GfCQnKkCcQMJtGzLzpDahC8bro6ewq1FLicgMXgsiyEF
+# wrangler secret put SAFEHERON_HOT_WALLET_ID_ETH          # ETH L1 accountId
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_ETH     # ETH L1: 0xB1162677918BAB5F45cE26F74ad928235b12b2a7
+# wrangler secret put SAFEHERON_HOT_WALLET_ID_TRON         # TRON L1 accountId
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_TRON    # TRON L1: TS7Z93HNbzqNYPP6sJ96HY7wSoNdy494sr
+# wrangler secret put SAFEHERON_HOT_WALLET_ID_BSC          # BSC L1 accountId
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_BSC     # BSC L1: 0xB1162677918BAB5F45cE26F74ad928235b12b2a7
+# L2 (Mullet Withdrawal L2, accountswzmy3b8ihohkmj2g7d821eafceb9001) — 大额出金 >= 200 USDC
+# wrangler secret put SAFEHERON_HOT_WALLET_ID_SOL_L2       # SOL L2 accountId
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_SOL_L2  # SOL L2: A2tscUYADAWeSCueFaH1fWRPr7k5ZNQ1yMLssnSs7i5o
+# wrangler secret put SAFEHERON_HOT_WALLET_ID_ETH_L2       # ETH L2 accountId
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_ETH_L2  # ETH L2: 0x59b6260D575892AdE0F6baC030aD4CDf04430b34
+# wrangler secret put SAFEHERON_HOT_WALLET_ID_TRON_L2      # TRON L2 accountId
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_TRON_L2 # TRON L2: TJ9ZM3MPkV1gSwH5dKMtbcx6d3Yo2AK2FG
+# wrangler secret put SAFEHERON_HOT_WALLET_ID_BSC_L2       # BSC L2 accountId
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_BSC_L2  # BSC L2: 0x59b6260D575892AdE0F6baC030aD4CDf04430b34
+# Warm wallet
 # wrangler secret put SAFEHERON_WARM_WALLET_ID
 # wrangler secret put SAFEHERON_WARM_WALLET_SOLANA_ADDRESS
 # ⚠️ Lark Webhook (for alerts):

@@ -51,5 +51,18 @@ cobo:
     deposit-poll-interval: 10000
     timeout: 30000
     retry-count: 3
-    # 协议金库/LD池地址 - 用于消费(changeType=3)和退款(changeType=4)转账
+    # Solana 协议金库/LD池地址 — SOL 直提 & changeType=3/4 消费退款来源
     protocol-vault-address: FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh
+    # Safeheron 出金热钱包分级路由
+    # L1 (Mullet Withdrawal L1, accountsmoji3b8oktvqsv0l7d02b6768403002): 小额出金 < threshold USDC
+    # L2 (Mullet Withdrawal L2, accountswzmy3b8ihohkmj2g7d821eafceb9001): 大额出金 >= threshold USDC
+    withdrawal:
+      threshold: 200
+      l1-sol: "GfCQnKkCcQMJtGzLzpDahC8bro6ewq1FLicgMXgsiyEF"
+      l1-eth: "0xB1162677918BAB5F45cE26F74ad928235b12b2a7"
+      l1-bsc: "0xB1162677918BAB5F45cE26F74ad928235b12b2a7"
+      l1-tron: "TS7Z93HNbzqNYPP6sJ96HY7wSoNdy494sr"
+      l2-sol: "A2tscUYADAWeSCueFaH1fWRPr7k5ZNQ1yMLssnSs7i5o"
+      l2-eth: "0x59b6260D575892AdE0F6baC030aD4CDf04430b34"
+      l2-bsc: "0x59b6260D575892AdE0F6baC030aD4CDf04430b34"
+      l2-tron: "TJ9ZM3MPkV1gSwH5dKMtbcx6d3Yo2AK2FG"

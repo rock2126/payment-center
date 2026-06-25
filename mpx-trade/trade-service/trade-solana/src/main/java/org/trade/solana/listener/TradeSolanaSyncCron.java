@@ -345,10 +345,22 @@ public class TradeSolanaSyncCron {
                 ? entity.getAmount().abs()
                 : java.math.BigDecimal.ZERO;
 
-            // 出金统一从 LB/LD 协议金库出 USDC：用户子地址只持 MUSD（入金已归集，无 USDC），
-            // 从子地址转 USDC 必然 insufficient funds(0x1)。改走金库后，Worker 的金库出金分支
-            // 会先按 tradeAccountId 回收用户 MUSD（→MUSD管理钱包，回收失败则 block 防双花），再从金库付 USDC。
-            String withdrawFromAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+            // fromAddress 路由：
+            // - ETH/BSC/TRON 多链出金走 Safeheron 热钱包，按金额选 L1(<200) 或 L2(>=200)
+            // - SOL 出金走 Privy 协议金库（LB/LD），直接从 protocolVaultAddress 付 USDC
+            String swapChainForRoute = entity.getSwapChain();
+            String withdrawFromAddress;
+            if (swapChainForRoute != null && !swapChainForRoute.isEmpty()
+                    && !swapChainForRoute.equalsIgnoreCase("SOL")) {
+                String resolved = cfWorkersApiConfig.getWithdrawal()
+                        .resolveFromAddress(swapChainForRoute, withdrawAmount);
+                withdrawFromAddress = resolved != null ? resolved : cfWorkersApiConfig.getProtocolVaultAddress();
+                log.info("多链出金路由: syncId={}, chain={}, amount={}, fromAddress={}",
+                        syncId, swapChainForRoute, withdrawAmount, withdrawFromAddress);
+            } else {
+                // SOL：Privy 协议金库；Worker 的金库出金分支会先回收用户 MUSD，再从金库付 USDC
+                withdrawFromAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+            }
 
             PrivyTransactionEntity txEntity = (existing != null) ? existing
                 : privyTransactionService.createWithdrawTransaction(

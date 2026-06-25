@@ -6,11 +6,12 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
 import jakarta.annotation.PostConstruct;
+import java.math.BigDecimal;
 
 /**
  * Cloudflare Workers Backend API 配置类
  * 用于配置 Privy 钱包相关的 backend 服务地址
- * 
+ *
  * 配置示例 (application.yml):
  * cobo:
  *   backend:
@@ -56,10 +57,54 @@ public class CfWorkersApiConfig {
     private Integer retryCount = 3;
 
     /**
-     * 协议金库/LD池地址
-     * 用于消费(changeType=3)和退款(changeType=4)转账操作的默认目标/来源地址
+     * Solana 协议金库/LD池地址
+     * 用于 SOL 直提 & changeType=3/4 消费退款转账
      */
     private String protocolVaultAddress;
+
+    /**
+     * Safeheron 出金钱包分级路由配置
+     * L1: 小额出金（< threshold USDC），L2: 大额出金（>= threshold USDC）
+     */
+    private WithdrawalConfig withdrawal = new WithdrawalConfig();
+
+    @Data
+    public static class WithdrawalConfig {
+        /** 分档阈值（USDC），低于此值走 L1，高于或等于走 L2，默认 200 */
+        private BigDecimal threshold = new BigDecimal("200");
+
+        // L1 — Mullet Withdrawal L1 (accountsmoji3b8oktvqsv0l7d02b6768403002)
+        private String l1Sol;
+        private String l1Eth;
+        private String l1Bsc;
+        private String l1Tron;
+
+        // L2 — Mullet Withdrawal L2 (accountswzmy3b8ihohkmj2g7d821eafceb9001)
+        private String l2Sol;
+        private String l2Eth;
+        private String l2Bsc;
+        private String l2Tron;
+
+        /**
+         * 根据链名和出金金额选择 Safeheron 热钱包地址（fromAddress）。
+         * 金额 < threshold → L1；金额 >= threshold → L2。
+         *
+         * @param swapChain 目标链：SOL / ETH / BSC / TRON（大小写不敏感）
+         * @param amount    出金金额（USDC，小数形式）
+         * @return 对应链的 Safeheron 热钱包地址，未配置时返回 null
+         */
+        public String resolveFromAddress(String swapChain, BigDecimal amount) {
+            if (swapChain == null || swapChain.isEmpty()) return null;
+            boolean isL2 = (amount != null && amount.compareTo(threshold) >= 0);
+            return switch (swapChain.toUpperCase()) {
+                case "SOL"  -> isL2 ? l2Sol  : l1Sol;
+                case "ETH"  -> isL2 ? l2Eth  : l1Eth;
+                case "BSC"  -> isL2 ? l2Bsc  : l1Bsc;
+                case "TRON" -> isL2 ? l2Tron : l1Tron;
+                default -> null;
+            };
+        }
+    }
 
     @PostConstruct
     public void init() {
@@ -69,9 +114,15 @@ public class CfWorkersApiConfig {
             log.warn("Privy Backend API base URL not configured!");
         }
         if (protocolVaultAddress != null && !protocolVaultAddress.isEmpty()) {
-            log.info("Protocol Vault Address configured: {}", protocolVaultAddress);
+            log.info("Protocol Vault Address (SOL): {}", protocolVaultAddress);
         } else {
-            log.warn("Protocol Vault Address not configured! Consume/Refund transfers may fail.");
+            log.warn("Protocol Vault Address not configured! SOL withdraw/transfer may fail.");
         }
+        WithdrawalConfig w = withdrawal;
+        log.info("Withdrawal routing threshold: {} USDC", w.getThreshold());
+        log.info("L1 wallets — SOL:{} ETH:{} BSC:{} TRON:{}",
+                w.getL1Sol(), w.getL1Eth(), w.getL1Bsc(), w.getL1Tron());
+        log.info("L2 wallets — SOL:{} ETH:{} BSC:{} TRON:{}",
+                w.getL2Sol(), w.getL2Eth(), w.getL2Bsc(), w.getL2Tron());
     }
 }
