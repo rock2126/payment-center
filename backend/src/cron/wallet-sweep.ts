@@ -691,12 +691,28 @@ export async function sweepTronUsdt(env: Env): Promise<{ swept: number; skipped:
       const balance = await getTrc20Balance(ankrKey, w.address, TRON_USDT_CONTRACT);
       if (balance < MIN_TRC20_USDT) { skipped++; continue; }
 
-      // 检查 TRX 余额是否足够 energy
-      const trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
+      // 检查 TRX 余额，不足则先用 TronSave 租 Energy（或 sponsor 补 TRX）
+      let trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
+      let energyReady = false;
       if (trxBal < TRON_ENERGY_FEE_SUN) {
-        console.warn(`[WalletSweep:TRON-USDT] ${w.address.slice(0,12)}… only ${trxBal / 1e6} TRX, need 15 for energy, skipping`);
-        skipped++;
-        continue;
+        try {
+          const { ensureEnergyForCollection } = await import('../services/tron-energy.service');
+          const er = await ensureEnergyForCollection(w.address, env);
+          energyReady = er.action === 'rented';
+          console.log(`[WalletSweep:TRON-USDT] ⚡ energy: ${er.action} for ${w.address.slice(0,12)}… txHash=${er.txHash ?? 'none'}`);
+          // TRX 转账需要等待确认；TronSave 租赁即时生效
+          if (er.action === 'trx_sent') await new Promise(r => setTimeout(r, 10_000));
+        } catch (e: any) {
+          console.warn(`[WalletSweep:TRON-USDT] ⚡ energy ensure failed for ${w.address.slice(0,12)}…: ${e.message}`);
+        }
+        // 重新查余额：租到 Energy 只需极少 TRX 覆盖带宽；否则需要完整 fee_limit
+        trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
+        const minTrx = energyReady ? 1_000_000 : TRON_ENERGY_FEE_SUN; // 租到能量只需 1 TRX 覆盖带宽
+        if (trxBal < minTrx) {
+          console.warn(`[WalletSweep:TRON-USDT] ${w.address.slice(0,12)}… TRX=${trxBal/1e6} still insufficient after energy ensure, skipping`);
+          skipped++;
+          continue;
+        }
       }
 
       // 构建 TRC-20 transfer 未签名交易
