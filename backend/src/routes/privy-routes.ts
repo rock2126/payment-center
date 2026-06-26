@@ -274,8 +274,26 @@ export function createCoboRoutes() {
       const _platformWalletsForWithdraw = await _listPwForWithdraw(c.env);
       const isLbLdWallet = _platformWalletsForWithdraw.some(w => w.address?.toLowerCase() === fromAddress.toLowerCase());
 
-      if (isLbLdWallet) {
-        console.log('[Withdraw] Using LB/LD Privy wallet');
+      // Safeheron 多链出金：Java 按目标链 + 金额阈值把 fromAddress 设为对应链的 L1/L2
+      // Safeheron 热钱包地址（ETH/BSC/TRON/SOL），这些地址既不在 platform_wallets 也不是
+      // 用户钱包，会被下方 isLbLdWallet 闸门挡掉而跌穿到 "Unknown source address"。
+      // 这里识别它们，让请求同样进入 MUSD 回收 + Safeheron 出金分支（与 LB/LD 金库共用入口）。
+      // 注意：仅 WITHDRAWAL_PROVIDER=safeheron 时放行，下方 Safeheron 分支才会执行并 return，
+      // 不会误入 Privy 默认路径。L1/L2 的精确选择仍由 Safeheron 分支内部按 fromAddress 比对完成。
+      const _envForSfGate = c.env as any;
+      const _sfHotWalletAddrKeys = [
+        'SAFEHERON_HOT_WALLET_ADDRESS',          // SOL L1
+        'SAFEHERON_HOT_WALLET_ADDRESS_ETH', 'SAFEHERON_HOT_WALLET_ADDRESS_BSC', 'SAFEHERON_HOT_WALLET_ADDRESS_TRON',   // L1
+        'SAFEHERON_HOT_WALLET_ADDRESS_SOL_L2', 'SAFEHERON_HOT_WALLET_ADDRESS_ETH_L2', 'SAFEHERON_HOT_WALLET_ADDRESS_BSC_L2', 'SAFEHERON_HOT_WALLET_ADDRESS_TRON_L2',  // L2
+      ];
+      const isSafeheronHotWallet = withdrawalProvider === 'safeheron' && !!fromAddress
+        && _sfHotWalletAddrKeys.some(k => {
+          const a = _envForSfGate[k];
+          return a && a.toLowerCase() === fromAddress.toLowerCase();
+        });
+
+      if (isLbLdWallet || isSafeheronHotWallet) {
+        console.log('[Withdraw] Entering vault/Safeheron flow:', { isLbLdWallet, isSafeheronHotWallet, fromAddress });
 
         // Step 1: 回收用户 MUSD（用户 Privy 钱包 → MUSD 管理钱包）
         // tradeAccountId 对应的用户 Privy 钱包里持有 MUSD，需先回收再出 USDC
