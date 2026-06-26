@@ -617,6 +617,52 @@ public class TradeSolanaSyncCron {
     }
 
     /**
+     * Safeheron 出金真实 txHash 回填（每 30 秒执行一次）
+     *
+     * 背景：Safeheron 多链出金被 trade-core 在"已提交"回调（callbackMemoSent）时直接置 status=30，
+     * 并把 Safeheron 内部 txKey 当作 signature 存下。confirmedTransaction 只扫 status=20，
+     * 永远扫不到这些记录，导致 trade_solana_sync.signature 一直停留在 txKey 而非链上真实 hash，
+     * 对账 / 区块浏览器查不到。
+     *
+     * 本任务扫 status=30 且 signature 仍为 txKey（txs... / withdraw:...）的出金记录，
+     * 调 Worker /withdraw/status 取 Safeheron 完成后回填的真实 txHash（Solana/ETH/Tron），
+     * 成功后写回 signature。完全信任 Safeheron 状态，不做任何链上 RPC 确认（零新依赖）。
+     * 回填成真实 hash 后下一轮 LIKE 不再命中，自动停止。
+     */
+    @Scheduled(cron = "0/30 * * * * ?")
+    public void backfillSafeheronTxHash() {
+        try {
+            List<TradeSolanaSyncEntity> list = tradeSolanaSyncService.getWithdrawRecordsNeedingTxHash(50);
+            if (list.isEmpty()) {
+                return;
+            }
+            int filled = 0;
+            for (TradeSolanaSyncEntity entity : list) {
+                try {
+                    String txKey = entity.getSignature();
+                    String realTxHash = fetchSafeheronWithdrawTxHash(entity.getId(), txKey);
+                    if (realTxHash == null || realTxHash.isEmpty() || realTxHash.equals(txKey)) {
+                        // Safeheron 尚未完成或未回填真实 hash，下一轮再试
+                        continue;
+                    }
+                    if (tradeSolanaSyncService.backfillSignature(entity.getId(), realTxHash)) {
+                        filled++;
+                        log.info("Safeheron 出金 txHash 回填成功: id={}, txKey={}, txHash={}",
+                                entity.getId(), txKey, realTxHash);
+                    }
+                } catch (Exception e) {
+                    log.error("Safeheron 出金 txHash 回填异常: id={}", entity.getId(), e);
+                }
+            }
+            if (filled > 0) {
+                log.info("Safeheron 出金 txHash 回填批次完成: 扫描={}, 回填={}", list.size(), filled);
+            }
+        } catch (Exception e) {
+            log.error("Safeheron 出金 txHash 回填任务异常: ", e);
+        }
+    }
+
+    /**
      * 压缩 memo（如果超过 Solana 限制）
      */
     private String compressMemoIfNeeded(String originalMemo) {

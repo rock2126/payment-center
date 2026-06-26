@@ -56,6 +56,26 @@ public interface ITradeSolanaSyncService extends IService<TradeSolanaSyncEntity>
     boolean updateFailed(Long id, String error, boolean isWithdrawRefund);
 
     /**
+     * 查询已置成功(status=30)但 signature 仍为 Safeheron 内部 txKey（尚未回填真实链上 txHash）的出金记录。
+     *
+     * Safeheron 多链出金由 trade-core 在"已提交"回调时直接置 status=30 并存 txKey，
+     * confirmedTransaction 只扫 status=20，永远扫不到这些记录，导致 signature 一直停留在 txKey。
+     * 本方法供独立回填任务扫描使用。
+     *
+     * @param limit 最大数量
+     * @return 待回填真实 txHash 的出金记录列表
+     */
+    List<TradeSolanaSyncEntity> getWithdrawRecordsNeedingTxHash(int limit);
+
+    /**
+     * 仅回填 signature（保持 status/fee/slot 不变），用于 Safeheron 出金真实 txHash 回填。
+     * @param id 记录ID
+     * @param signature 真实链上 txHash
+     * @return 是否更新成功
+     */
+    boolean backfillSignature(Long id, String signature);
+
+    /**
      * 检查同账户是否有未完成的先序记录
      * @param tradeAccountId 交易账户ID
      * @param currentId 当前记录ID
