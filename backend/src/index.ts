@@ -536,17 +536,17 @@ export default {
 		try {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
-			case "*/1 * * * *": // Every 1 minute - 仅保留 Safeheron 出金轮询，其余任务已临时禁用
-				// ⏸️ 以下 6 个任务已注释禁用，1 分钟 cron 仅跑 Safeheron 出金轮询
-				// // 🔥 扫描所有钱包的充值
-				// console.log("🔍 Scanning wallet deposits...");
-				// try {
-				// 	const depositScanResult = await scanAllWalletDeposits(env);
-				// 	console.log(`✅ Deposit scan: scanned ${depositScanResult.scanned} wallets, found ${depositScanResult.deposits.length} deposits in ${depositScanResult.duration}ms`);
-				// } catch (error) {
-				// 	console.error("❌ Deposit scan failed:", error);
-				// }
+			case "*/1 * * * *": // Every 1 minute - 直充上账 + 资金任务重试 + Safeheron 出金轮询（桥接/swap 已禁用）
+				// 🔥 扫描所有钱包的充值
+				console.log("🔍 Scanning wallet deposits...");
+				try {
+					const depositScanResult = await scanAllWalletDeposits(env);
+					console.log(`✅ Deposit scan: scanned ${depositScanResult.scanned} wallets, found ${depositScanResult.deposits.length} deposits in ${depositScanResult.duration}ms`);
+				} catch (error) {
+					console.error("❌ Deposit scan failed:", error);
+				}
 
+				// ⏸️ 以下桥接/swap 4 个任务已注释禁用
 				// // 🔥 自动桥接处理
 				// console.log("🌉 Processing auto bridges...");
 				// try {
@@ -583,14 +583,14 @@ export default {
 				// 	console.error("❌ Swap order processing failed:", error);
 				// }
 
-				// // 🔁 统一任务 3 阶梯重试（§5.2）
-				// console.log("🔁 Processing task retries...");
-				// try {
-				// 	const retryResult = await processTaskRetries(env);
-				// 	console.log(`✅ Task retry: scanned ${retryResult.scanned}, retried ${retryResult.retried}, failed ${retryResult.failed}`);
-				// } catch (error) {
-				// 	console.error("❌ Task retry failed:", error);
-				// }
+				// 🔁 统一任务 3 阶梯重试（§5.2）
+				console.log("🔁 Processing task retries...");
+				try {
+					const retryResult = await processTaskRetries(env);
+					console.log(`✅ Task retry: scanned ${retryResult.scanned}, retried ${retryResult.retried}, failed ${retryResult.failed}`);
+				} catch (error) {
+					console.error("❌ Task retry failed:", error);
+				}
 
 				// 📡 Safeheron 出金状态轮询（Webhook 降级补偿）
 				console.log("📡 Polling pending Safeheron transactions...");
