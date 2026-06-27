@@ -158,7 +158,7 @@ export async function runIncrementalSync(env: Env): Promise<IndexerStats> {
  */
 async function getLatestSolanaBlock(env: Env): Promise<number> {
 	try {
-		const rpcUrl = env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
+		const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
 		if (!rpcUrl || rpcUrl.includes('undefined')) {
 			throw new Error('HELIUS_API_KEY not configured');
 		}

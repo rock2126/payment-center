@@ -69,7 +69,6 @@ export interface Env {
 	SUBSTREAMS_ENDPOINT?: string;
 	SUBSTREAMS_JWT_TOKEN?: string;
 	// Solana RPC
-	SOLANA_RPC_URL?: string;  // optional override; code builds from HELIUS_API_KEY by default
 	HELIUS_API_KEY?: string;
 	SOLANA_CLUSTER?: string;
 	// Neon Database direct connection (fallback)

@@ -306,7 +306,7 @@ export function createCoboRoutes() {
               const requestedMicro = BigInt(Math.round(parseFloat(amount!) * 1_000_000));
               // 查链上实际 MUSD 余额，只回收实际有的，避免 InsufficientFunds 阻塞出金
               const MUSD_MINT = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
-              const rpcUrl = (c.env as any).SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${(c.env as any).ANKR_API_KEY}`;
+              const rpcUrl = `https://rpc.ankr.com/solana/${(c.env as any).ANKR_API_KEY}`;
               let onChainMicro = 0n;
               try {
                 const ataResp = await fetch(rpcUrl, {
@@ -1203,7 +1203,7 @@ export function createCoboRoutes() {
     }
 
     try {
-      const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
+      const rpcUrl = `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
       const rpcResp = await fetch(rpcUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1336,7 +1336,7 @@ export function createCoboRoutes() {
     if (!walletId || !walletAddress || !toAddress) {
       return c.json({ success: false, error: 'walletId, walletAddress, toAddress are required' }, 400);
     }
-    const rpcUrl = c.env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+    const rpcUrl = `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
     try {
       const { PublicKey: PK3 } = await import('@solana/web3.js');
       const { getAssociatedTokenAddressSync: gATA3 } = await import('@solana/spl-token');
@@ -1395,7 +1395,7 @@ export function createCoboRoutes() {
     if (!walletId || !walletAddress || !toAddress) {
       return c.json({ success: false, error: 'walletId, walletAddress, toAddress are required' }, 400);
     }
-    const rpcUrl = c.env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+    const rpcUrl = `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
     try {
       const { PublicKey: PK_MUSD } = await import('@solana/web3.js');
       const { getAssociatedTokenAddressSync: gATA_MUSD } = await import('@solana/spl-token');
@@ -1461,7 +1461,7 @@ export function createCoboRoutes() {
     }
     if (!fromAddr) return c.json({ success: false, error: 'walletAddress or LB_LD_SOL_ADDRESS required' }, 500);
 
-    const rpcUrl = c.env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+    const rpcUrl = `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
     try {
       const { PublicKey: PK_LB } = await import('@solana/web3.js');
       const { getAssociatedTokenAddressSync: gATA_LB } = await import('@solana/spl-token');
@@ -1542,7 +1542,7 @@ export function createCoboRoutes() {
         const { PublicKey: PK2 } = await import('@solana/web3.js');
         const { getAssociatedTokenAddressSync: gATA2 } = await import('@solana/spl-token');
         const USDC_MINT2 = new PK2('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
-        const rpcUrl2 = c.env.SOLANA_RPC_URL || `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+        const rpcUrl2 = `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
         const fromAta2 = gATA2(USDC_MINT2, new PK2(lbLdAddress));
         const balResp = await fetch(rpcUrl2, {
           method: 'POST',
@@ -1736,7 +1736,7 @@ async function handlePrivyTransfer(
   });
 
   // Check if destination ATA exists
-  const rpcUrl = env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
+  const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
 
   const destAtaResponse = await fetch(rpcUrl, {
     method: 'POST',
@@ -1967,7 +1967,7 @@ async function handleUserPrivyTransfer(
   });
 
   // Check if destination ATA exists
-  const rpcUrl = env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
+  const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
 
   const destAtaResponse = await fetch(rpcUrl, {
     method: 'POST',

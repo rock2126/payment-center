@@ -51,7 +51,7 @@ export class JupiterSwapService {
   constructor(private readonly env: Env) {}
 
   private getConnection(): Connection {
-    const rpc = this.env.SOLANA_RPC_URL ?? `https://rpc.ankr.com/solana/${this.env.ANKR_API_KEY}`;
+    const rpc = `https://rpc.ankr.com/solana/${this.env.ANKR_API_KEY}`;
     return new Connection(rpc, 'confirmed');
   }
 

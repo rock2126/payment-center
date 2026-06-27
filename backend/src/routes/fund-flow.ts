@@ -567,8 +567,7 @@ fundFlowRoutes.get('/deposit-estimate', async (c) => {
   const USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
   const mint = token === 'USDT' ? USDT_MINT : USDC_MINT;
 
-  const rpcUrl = env.SOLANA_RPC_URL ||
-    (env.ANKR_API_KEY ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}` : 'https://api.mainnet-beta.solana.com');
+  const rpcUrl = (env.ANKR_API_KEY ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}` : 'https://api.mainnet-beta.solana.com');
 
   const solanaRpc = async (method: string, params: unknown[]) => {
     const res = await fetch(rpcUrl, {

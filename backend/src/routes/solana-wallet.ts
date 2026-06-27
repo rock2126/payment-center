@@ -35,9 +35,10 @@ const app = new Hono<{ Bindings: Env }>();
  */
 /**
  * 可用的 Solana RPC 端点（去重，按可靠性排序）。
- * 注：主用 Helius（付费额度，对 Worker 出口 IP 稳定）；Ankr 已对 Worker IP 返回 403、
- * public(mainnet-beta) 对 Worker IP 也常 403，故二者仅作回退。
- * 顺序回退而非并行竞速 —— 避免每次冷请求同时轰炸多端点把 public 限流打爆、引发全端点失败。
+ * 顺序：Helius（主用，付费额度、对 Worker 出口 IP 稳定）→ Ankr（兜底）→ public(mainnet-beta)（最后兜底）。
+ * 顺序回退而非并行竞速 —— 正常只打 Helius，失败/超时才回退 Ankr，不放大负载、也不平白消耗 Ankr credits。
+ * 注：Ankr 走 ankrAwareHeaders 注入域名白名单 Referer/Origin（ANKR_WHITELIST_DOMAIN），故兜底真实可用，
+ * 不再像早期那样对 Worker 出口 IP 返回 403。
  */
 /**
  * 构造 JSON-RPC 请求头。Ankr 域名白名单校验 Referer/Origin，而 Worker fetch 默认不带这两个头，
@@ -54,7 +55,8 @@ function ankrAwareHeaders(url: string, env: Env): Record<string, string> {
 
 function solanaRpcEndpoints(env: Env): string[] {
   const urls: string[] = [];
-  if (env.SOLANA_RPC_URL) urls.push(env.SOLANA_RPC_URL);
+  // 不再读 SOLANA_RPC_URL：.env 把它指向 Ankr，一旦误配进生产会把 Ankr 顶成主用、海量烧 credits。
+  // 这里固定 Helius 主用、Ankr 仅兜底，杜绝该隐患。
   if (env.HELIUS_API_KEY) urls.push(`https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`);
   if (env.ANKR_API_KEY) urls.push(`https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`);
   urls.push('https://api.mainnet-beta.solana.com');
@@ -69,7 +71,7 @@ async function rpcSequential(
   rpcUrls: string[],
   requests: any[],
   env: Env,
-  timeoutMs = 6000,
+  timeoutMs = 5000,
 ): Promise<Map<number, any>> {
   let lastErr: unknown;
   for (const url of rpcUrls) {
@@ -1190,7 +1192,7 @@ app.post('/transfer', async (c) => {
     });
 
     // Check if destination ATA exists
-    const rpcUrl = c.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
+    const rpcUrl = `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
 
     const destAtaResponse = await fetch(rpcUrl, {
       method: 'POST',

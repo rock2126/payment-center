@@ -24,7 +24,6 @@ export class CoboApiHandler {
     COBO_API_SECRET?: string;
     COBO_WEBHOOK_PUBKEY?: string;
     COBO_ENV?: string;
-    SOLANA_RPC_URL?: string;
     ANKR_API_KEY?: string;
     HELIUS_API_KEY?: string;
   }) {
@@ -442,7 +441,7 @@ export class CoboApiHandler {
           try {
             const { getSolanaDepositTransaction } = await import('../routes/deposit-monitor');
             // 🔥 使用Helius RPC（性能更好）
-            const rpcUrl = this.env.SOLANA_RPC_URL || `https://rpc.ankr.com/solana/${this.env.ANKR_API_KEY}`;
+            const rpcUrl = `https://rpc.ankr.com/solana/${this.env.ANKR_API_KEY}`;
             // 从tokenId提取mint地址（SOL_USDC -> USDC）
             const tokenSymbol = d.token.split('_')[1] || 'USDC';
             const tokenMintMap: Record<string, string> = {
