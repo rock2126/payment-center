@@ -1,3 +1,5 @@
+// ⚠️ 必须保持为第一个 import：在 @solana/web3.js 等库加载前装好 Ankr 域名白名单的 fetch 注入
+import { setAnkrWhitelistDomain } from './ankr-fetch-patch';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
@@ -201,29 +203,6 @@ export interface Env {
 export { D1Agent } from './mcp/routes';
 export { SubstreamsIndexerContainer } from './containers';
 export { WebSocketDO } from './websocket';
-
-/**
- * Ankr 域名白名单全局注入。
- * Ankr 的白名单按 API key 生效，校验请求的 Referer/Origin；而 Workers 的 fetch 默认不带这两个头。
- * web3.js Connection / ethers / TronWeb 在 Workers runtime 下最终都走全局 fetch，故此处一次性 patch，
- * 命中 rpc.ankr.com 就注入 Referer/Origin（仅当配置了 ANKR_WHITELIST_DOMAIN），覆盖全仓库所有 Ankr 调用点。
- * 域名值在每次 fetch/scheduled 入口由 env 写入 ankrWhitelistDomain（静态配置，无跨请求泄露风险）。
- */
-let ankrWhitelistDomain: string | undefined;
-const __ankrOriginalFetch = globalThis.fetch.bind(globalThis);
-globalThis.fetch = function ankrAwareFetch(input: any, init?: any): Promise<Response> {
-	const url =
-		typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url ?? '';
-	if (ankrWhitelistDomain && typeof url === 'string' && url.includes('rpc.ankr.com')) {
-		const headers = new Headers(
-			init?.headers ?? (input instanceof Request ? input.headers : undefined)
-		);
-		if (!headers.has('Referer')) headers.set('Referer', ankrWhitelistDomain);
-		if (!headers.has('Origin')) headers.set('Origin', ankrWhitelistDomain);
-		return __ankrOriginalFetch(input, { ...(init ?? {}), headers });
-	}
-	return __ankrOriginalFetch(input as any, init);
-} as typeof fetch;
 
 // Create main Hono app
 const app = new Hono<{ Bindings: Env }>();
@@ -509,7 +488,7 @@ app.onError((err, c) => {
 
 export default {
 	fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		ankrWhitelistDomain = env.ANKR_WHITELIST_DOMAIN;
+		setAnkrWhitelistDomain(env.ANKR_WHITELIST_DOMAIN);
 		return app.fetch(request, env, ctx);
 	},
 	/**
@@ -524,7 +503,7 @@ export default {
 		const cronTimestamp = new Date(controller.scheduledTime).toISOString();
 
 		// Ankr 域名白名单：cron 入口也注入（全局 fetch 拦截器读取此值）
-		ankrWhitelistDomain = env.ANKR_WHITELIST_DOMAIN;
+		setAnkrWhitelistDomain(env.ANKR_WHITELIST_DOMAIN);
 
 		// Replace Cloudflare KV with D1-backed adapter
 		if (env.D1_SAFEHERON_DATABASE) {
