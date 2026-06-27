@@ -257,6 +257,100 @@ async function checkSolanaTokenBalance(
   return { balance: '0', formatted: '0.000000' };
 }
 
+type TokenBalanceMap = Record<string, { balance: string; formatted: string }>;
+
+/**
+ * 批量获取一个钱包所有 SPL token 余额 —— 一次 getMultipleAccounts 读完所有 ATA。
+ * 取代「每币种一次 getTokenAccountsByOwner」（重查询，Ankr 上 500 credits/次），把 N 次合并成 1 次。
+ * 入金都打到标准 ATA，故按 ATA 推导读取与原 getTokenAccountsByOwner 等价。
+ */
+async function batchSolanaTokenBalances(
+  rpcUrl: string,
+  walletAddress: string,
+  tokens: Record<string, { address: string; decimals: number }>,
+): Promise<TokenBalanceMap> {
+  const { PublicKey } = await import('@solana/web3.js');
+  const { getAssociatedTokenAddressSync } = await import('@solana/spl-token');
+  const owner = new PublicKey(walletAddress);
+  const entries = Object.entries(tokens);
+  const atas = entries.map(([, cfg]) =>
+    getAssociatedTokenAddressSync(new PublicKey(cfg.address), owner, true).toBase58(),
+  );
+
+  const resp = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Origin': 'https://api.mulletfinance.xyz' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'getMultipleAccounts',
+      params: [atas, { encoding: 'jsonParsed', commitment: 'finalized' }],
+    }),
+  });
+  const result = (await resp.json()) as any;
+  if (result.error) throw new Error(result.error.message || 'getMultipleAccounts error');
+
+  const accounts = result.result?.value ?? [];
+  const map: TokenBalanceMap = {};
+  entries.forEach(([symbol, cfg], i) => {
+    const amount = accounts[i]?.data?.parsed?.info?.tokenAmount?.amount ?? '0';
+    const formatted = (Number(amount) / Math.pow(10, cfg.decimals)).toFixed(cfg.decimals);
+    map[symbol] = { balance: String(amount), formatted };
+  });
+  return map;
+}
+
+// Multicall3：以太/BSC 等绝大多数 EVM 链同一地址
+const MULTICALL3_ADDRESS = '0xcA11bde05977b3631167028862bE2a173976CA11';
+
+/**
+ * 批量获取一个钱包所有 ERC20 余额 —— 一次 Multicall3.aggregate3 读完所有 token。
+ * 取代「每币种一次 eth_call balanceOf」，把 N 次合并成 1 次（EVM eth_call 是当前 Ankr 第三大开销）。
+ * 返回的 balance 与 checkEvmTokenBalance 一致（ABI 编码的 uint256 hex），保证 KV 余额比对格式不变。
+ */
+async function batchEvmTokenBalances(
+  rpcUrl: string,
+  walletAddress: string,
+  tokens: Record<string, { address: string; decimals: number }>,
+): Promise<TokenBalanceMap> {
+  const { ethers } = await import('ethers');
+  const erc20 = new ethers.Interface(['function balanceOf(address) view returns (uint256)']);
+  const multicall = new ethers.Interface([
+    'function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[] returnData)',
+  ]);
+  const entries = Object.entries(tokens);
+  const calls = entries.map(([, cfg]) => ({
+    target: cfg.address,
+    allowFailure: true,
+    callData: erc20.encodeFunctionData('balanceOf', [walletAddress]),
+  }));
+  const data = multicall.encodeFunctionData('aggregate3', [calls]);
+
+  const resp = await fetch(rpcUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'eth_call',
+      params: [{ to: MULTICALL3_ADDRESS, data }, 'latest'],
+    }),
+  });
+  const result = (await resp.json()) as any;
+  if (result.error) throw new Error(`multicall eth_call error: ${result.error.message ?? JSON.stringify(result.error)}`);
+
+  const [decoded] = multicall.decodeFunctionResult('aggregate3', result.result);
+  const map: TokenBalanceMap = {};
+  entries.forEach(([symbol, cfg], i) => {
+    const item = decoded[i];
+    const balanceHex = item && item.success && item.returnData && item.returnData !== '0x' ? item.returnData : '0x0';
+    const balanceBigInt = BigInt(balanceHex);
+    const formatted = (Number(balanceBigInt) / Math.pow(10, cfg.decimals)).toFixed(cfg.decimals);
+    map[symbol] = { balance: balanceHex, formatted };
+  });
+  return map;
+}
+
 /**
  * 🔥 获取真正的充值交易签名
  * 余额增加了，就一定有对应的交易！必须找到真实的token转入交易
@@ -570,14 +664,30 @@ export async function checkWalletDeposits(
 
   const rpcUrl = getRpcUrl(chain, env);
 
+  // ⚡ 批量预取：把同一钱包的多币种余额合并成一次 RPC（Solana→getMultipleAccounts，EVM→Multicall3），
+  // 取代逐币种调用，显著降低 Ankr credits。失败则置 null，逐币种回退保证检测不丢。
+  let batchBalances: TokenBalanceMap | null = null;
+  try {
+    if (chain === 'solana') {
+      batchBalances = await batchSolanaTokenBalances(rpcUrl, walletAddress, tokens as any);
+    } else if (chain === 'ethereum' || chain === 'bsc') {
+      batchBalances = await batchEvmTokenBalances(rpcUrl, walletAddress, tokens as any);
+    }
+  } catch (e) {
+    console.warn(`[DepositMonitor] 批量取余额失败，回退逐币种 (${chain} ${walletAddress.slice(0, 10)}): ${e instanceof Error ? e.message : e}`);
+    batchBalances = null;
+  }
+
   for (const [symbol, config] of Object.entries(tokens)) {
     try {
       let balanceResult: { balance: string; formatted: string };
 
       console.log(`[DepositMonitor] Checking ${chain} ${symbol} for ${walletAddress.slice(0, 10)}...`);
 
-      // 根据链类型选择检查方法
-      if (chain === 'tron') {
+      // 优先用批量结果；缺失则按链类型逐币种查询（回退）
+      if (batchBalances && batchBalances[symbol]) {
+        balanceResult = batchBalances[symbol];
+      } else if (chain === 'tron') {
         balanceResult = await checkTronTokenBalance(rpcUrl, walletAddress, config.address, config.decimals, env.TRONGRID_API_KEY ?? '');
       } else if (chain === 'solana') {
         balanceResult = await checkSolanaTokenBalance(rpcUrl, walletAddress, config.address, config.decimals);

@@ -35,11 +35,11 @@ public class PrivyStatusPollCron {
     /**
      * 轮询交易状态
      * 检查待处理的提现和转账交易状态
-     * 每 5 秒执行一次
+     * 每 30 秒执行一次（原 5 秒）——降频以减少经 Worker getSignatureStatuses 对 Ankr credits 的消耗。
      */
-    @Scheduled(cron = "0/5 * * * * ?")
+    @Scheduled(cron = "0/30 * * * * ?")
     public void pollTransactionStatus() {
-        log.info("开始轮询交易状态...");
+        log.debug("开始轮询交易状态...");
         try {
             // 查询所有待确认的交易
             List<PrivyTransactionEntity> pendingTransactions = privyTransactionService.getPendingTransactions();
@@ -48,7 +48,7 @@ public class PrivyStatusPollCron {
                 log.debug("没有待处理的交易");
                 return;
             }
-            log.info("发现 {} 笔待处理交易", pendingTransactions.size());
+            log.debug("发现 {} 笔待处理交易", pendingTransactions.size());
 
             List<Long> confirmedIds = new ArrayList<>();
             List<Long> failedIds = new ArrayList<>();
