@@ -68,19 +68,24 @@ public class TradeSolanaSyncCron {
     /** Solana memo 最大字节数限制 */
     private static final int SOLANA_MEMO_MAX_BYTES = 566;
 
-    /** 上链发送冷却时间（毫秒）：60秒内同一条记录不重复发送，防止无法更新状态时重复上链 */
-    private static final long COOLDOWN_MILLIS = 60_000L;
+    /**
+     * 上链发送冷却时间（毫秒）：5 分钟内同一条记录不重复发送。
+     * 不仅防止状态未更新时重复上链，更关键的是：上链持续失败的"毒丸"记录会被本调度器每 10 秒重新取到，
+     * 若失败不冷却则每 10 秒重发一次（getAccountInfo+getLatestBlockhash+sendTransaction 三连），疯狂烧 Ankr credits。
+     * 因此成功/失败都写冷却，并把窗口从 60s 提到 5min，把毒丸记录的重发频率降到每 5 分钟最多一次（≈降 30 倍）。
+     */
+    private static final long COOLDOWN_MILLIS = 300_000L;
 
     /** 已发送记录的冷却表：recordId -> 最后发送时间戳 */
     private final Map<Long, Long> sentCooldown = new ConcurrentHashMap<>();
 
     /**
-     * 待上链记录处理（每 10 秒执行一次）
-     * 
+     * 待上链记录处理（每 30 秒执行一次）
+     *
      * 扫描 trade_solana_sync 表中 status=10 的记录，
      * 调用 backend API 发送 Memo 上链
      */
-    @Scheduled(cron = "0/10 * * * * ?")
+    @Scheduled(cron = "0/30 * * * * ?")
     public void processPendingRecords() {
         try {
             // 1. 查询待上链的记录
@@ -136,10 +141,14 @@ public class TradeSolanaSyncCron {
                     } else {
                         failSize++;
                         blockedAccounts.add(accountId);
+                        // 失败也写冷却：否则状态停在 10 的毒丸记录会被每 10 秒重发，疯狂烧 Ankr credits
+                        sentCooldown.put(syncEntity.getId(), System.currentTimeMillis());
                     }
                 } catch (Exception e) {
                     failSize++;
                     blockedAccounts.add(accountId);
+                    // 异常同样写冷却，防止毒丸记录每 10 秒重发
+                    sentCooldown.put(syncEntity.getId(), System.currentTimeMillis());
                     log.error("上链处理失败: id={}", syncEntity.getId(), e);
                 }
             }
