@@ -83,6 +83,8 @@ SESSION_SIGNER_ID = "gs9ozd6yembocb9av1h4d3kt"
 # wrangler secret put TRONGRID_API_KEY
 # ⚠️ ANKR_API_KEY must be set as a secret:
 # wrangler secret put ANKR_API_KEY
+# Ankr 域名白名单：须与 Ankr 后台 Allowed domains 完全一致；Worker fetch 默认不带 Referer/Origin，代码手动注入
+ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 
 # Wallet balance monitor dedup: 'true'=出现重复告警6小时内不重发, 'false'=每次都发
 WALLET_MONITOR_DEDUP = "false"
@@ -251,6 +253,7 @@ JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 # Network Configurations for Development
 HELIUS_API_KEY = "3e4462af-f2b9-4a36-9387-a649c63273d3"
 SOLANA_CLUSTER = "mainnet-beta"
+ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 
 [env.development.ai]
 binding = "AI"
@@ -287,6 +290,7 @@ JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 # Network Configurations for Production
 HELIUS_API_KEY = "3e4462af-f2b9-4a36-9387-a649c63273d3"
 SOLANA_CLUSTER = "mainnet-beta"
+ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 
 [env.production.ai]
 binding = "AI"

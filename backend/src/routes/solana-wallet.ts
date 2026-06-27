@@ -39,6 +39,19 @@ const app = new Hono<{ Bindings: Env }>();
  * public(mainnet-beta) 对 Worker IP 也常 403，故二者仅作回退。
  * 顺序回退而非并行竞速 —— 避免每次冷请求同时轰炸多端点把 public 限流打爆、引发全端点失败。
  */
+/**
+ * 构造 JSON-RPC 请求头。Ankr 域名白名单校验 Referer/Origin，而 Worker fetch 默认不带这两个头，
+ * 故仅当目标是 rpc.ankr.com 且配置了 ANKR_WHITELIST_DOMAIN 时手动注入（须与 Ankr 后台白名单完全一致）。
+ */
+function ankrAwareHeaders(url: string, env: Env): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (url.includes('rpc.ankr.com') && env.ANKR_WHITELIST_DOMAIN) {
+    headers['Referer'] = env.ANKR_WHITELIST_DOMAIN;
+    headers['Origin'] = env.ANKR_WHITELIST_DOMAIN;
+  }
+  return headers;
+}
+
 function solanaRpcEndpoints(env: Env): string[] {
   const urls: string[] = [];
   if (env.SOLANA_RPC_URL) urls.push(env.SOLANA_RPC_URL);
@@ -55,6 +68,7 @@ function solanaRpcEndpoints(env: Env): string[] {
 async function rpcSequential(
   rpcUrls: string[],
   requests: any[],
+  env: Env,
   timeoutMs = 6000,
 ): Promise<Map<number, any>> {
   let lastErr: unknown;
@@ -62,7 +76,7 @@ async function rpcSequential(
     try {
       const res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: ankrAwareHeaders(url, env),
         body: JSON.stringify(requests),
         signal: AbortSignal.timeout(timeoutMs),
       });
@@ -900,7 +914,7 @@ app.get('/balance', async (c) => {
     let rpcResult: [Map<number, any>, number];
     try {
       rpcResult = await Promise.all([
-        rpcSequential(rpcUrls, rpcRequests),
+        rpcSequential(rpcUrls, rpcRequests, c.env),
         getSolPriceUsd(c.env),
       ]);
     } catch (rpcErr: any) {
@@ -1180,7 +1194,7 @@ app.post('/transfer', async (c) => {
 
     const destAtaResponse = await fetch(rpcUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: ankrAwareHeaders(rpcUrl, c.env),
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 1,

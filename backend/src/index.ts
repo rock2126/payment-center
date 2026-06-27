@@ -82,6 +82,8 @@ export interface Env {
 	// TRON Network Configuration
 	TRONGRID_API_KEY?: string;
 	ANKR_API_KEY?: string;
+	// Ankr 域名白名单：与 Ankr 后台 Allowed domains 一致；Worker fetch 默认不带 Referer/Origin，需手动注入
+	ANKR_WHITELIST_DOMAIN?: string;
 	// TRON Energy Rental (TronSave)
 	TRONSAVE_API_KEY?: string; // Set via: wrangler secret put TRONSAVE_API_KEY
 	TRONSAVE_API_URL?: string; // Optional override, default https://api.tronsave.io (testnet: https://api-dev.tronsave.io)
@@ -199,6 +201,29 @@ export interface Env {
 export { D1Agent } from './mcp/routes';
 export { SubstreamsIndexerContainer } from './containers';
 export { WebSocketDO } from './websocket';
+
+/**
+ * Ankr 域名白名单全局注入。
+ * Ankr 的白名单按 API key 生效，校验请求的 Referer/Origin；而 Workers 的 fetch 默认不带这两个头。
+ * web3.js Connection / ethers / TronWeb 在 Workers runtime 下最终都走全局 fetch，故此处一次性 patch，
+ * 命中 rpc.ankr.com 就注入 Referer/Origin（仅当配置了 ANKR_WHITELIST_DOMAIN），覆盖全仓库所有 Ankr 调用点。
+ * 域名值在每次 fetch/scheduled 入口由 env 写入 ankrWhitelistDomain（静态配置，无跨请求泄露风险）。
+ */
+let ankrWhitelistDomain: string | undefined;
+const __ankrOriginalFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = function ankrAwareFetch(input: any, init?: any): Promise<Response> {
+	const url =
+		typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url ?? '';
+	if (ankrWhitelistDomain && typeof url === 'string' && url.includes('rpc.ankr.com')) {
+		const headers = new Headers(
+			init?.headers ?? (input instanceof Request ? input.headers : undefined)
+		);
+		if (!headers.has('Referer')) headers.set('Referer', ankrWhitelistDomain);
+		if (!headers.has('Origin')) headers.set('Origin', ankrWhitelistDomain);
+		return __ankrOriginalFetch(input, { ...(init ?? {}), headers });
+	}
+	return __ankrOriginalFetch(input as any, init);
+} as typeof fetch;
 
 // Create main Hono app
 const app = new Hono<{ Bindings: Env }>();
@@ -483,7 +508,10 @@ app.onError((err, c) => {
 
 
 export default {
-	fetch: app.fetch,
+	fetch(request: Request, env: Env, ctx: ExecutionContext) {
+		ankrWhitelistDomain = env.ANKR_WHITELIST_DOMAIN;
+		return app.fetch(request, env, ctx);
+	},
 	/**
 	 * Handle Cloudflare Worker Cron triggers
 	 * Lightweight task scheduling for pure GraphQL architecture
@@ -495,6 +523,9 @@ export default {
 	): Promise<void> {
 		const cronTimestamp = new Date(controller.scheduledTime).toISOString();
 
+		// Ankr 域名白名单：cron 入口也注入（全局 fetch 拦截器读取此值）
+		ankrWhitelistDomain = env.ANKR_WHITELIST_DOMAIN;
+
 		// Replace Cloudflare KV with D1-backed adapter
 		if (env.D1_SAFEHERON_DATABASE) {
 			(env as any).KV = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
@@ -505,60 +536,61 @@ export default {
 		try {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
-			case "*/1 * * * *": // Every 1 minute - Auto bridge processing
-				// 🔥 扫描所有钱包的充值
-				console.log("🔍 Scanning wallet deposits...");
-				try {
-					const depositScanResult = await scanAllWalletDeposits(env);
-					console.log(`✅ Deposit scan: scanned ${depositScanResult.scanned} wallets, found ${depositScanResult.deposits.length} deposits in ${depositScanResult.duration}ms`);
-				} catch (error) {
-					console.error("❌ Deposit scan failed:", error);
-				}
+			case "*/1 * * * *": // Every 1 minute - 仅保留 Safeheron 出金轮询，其余任务已临时禁用
+				// ⏸️ 以下 6 个任务已注释禁用，1 分钟 cron 仅跑 Safeheron 出金轮询
+				// // 🔥 扫描所有钱包的充值
+				// console.log("🔍 Scanning wallet deposits...");
+				// try {
+				// 	const depositScanResult = await scanAllWalletDeposits(env);
+				// 	console.log(`✅ Deposit scan: scanned ${depositScanResult.scanned} wallets, found ${depositScanResult.deposits.length} deposits in ${depositScanResult.duration}ms`);
+				// } catch (error) {
+				// 	console.error("❌ Deposit scan failed:", error);
+				// }
 
-				// 🔥 自动桥接处理
-				console.log("🌉 Processing auto bridges...");
-				try {
-					const bridgeResult = await processPendingBridges(env);
-					console.log(`✅ Auto bridge: processed ${bridgeResult.processed}, success ${bridgeResult.success}, failed ${bridgeResult.failed}, skipped ${bridgeResult.skipped}`);
-				} catch (error) {
-					console.error("❌ Auto bridge processing failed:", error);
-				}
+				// // 🔥 自动桥接处理
+				// console.log("🌉 Processing auto bridges...");
+				// try {
+				// 	const bridgeResult = await processPendingBridges(env);
+				// 	console.log(`✅ Auto bridge: processed ${bridgeResult.processed}, success ${bridgeResult.success}, failed ${bridgeResult.failed}, skipped ${bridgeResult.skipped}`);
+				// } catch (error) {
+				// 	console.error("❌ Auto bridge processing failed:", error);
+				// }
 
-				// 🔥 检查桥接订单状态
-				console.log("Checking bridge order status...");
-				try {
-					const orderResult = await checkBridgeOrderStatus(env);
-					console.log(`✅ Bridge orders: checked ${orderResult.checked}, completed ${orderResult.completed}, pending ${orderResult.stillPending}, failed ${orderResult.failed}`);
-				} catch (error) {
-					console.error("❌ Bridge order check failed:", error);
-				}
+				// // 🔥 检查桥接订单状态
+				// console.log("Checking bridge order status...");
+				// try {
+				// 	const orderResult = await checkBridgeOrderStatus(env);
+				// 	console.log(`✅ Bridge orders: checked ${orderResult.checked}, completed ${orderResult.completed}, pending ${orderResult.stillPending}, failed ${orderResult.failed}`);
+				// } catch (error) {
+				// 	console.error("❌ Bridge order check failed:", error);
+				// }
 
-				// 🔥 Solana 非 USDC 入金 → 自动 Jupiter Swap 为 USDC
-				console.log("💱 Auto-swapping Solana non-USDC deposits...");
-				try {
-					const depositSwapResult = await processDepositAutoSwaps(drizzleD1(env.D1_SAFEHERON_DATABASE!, { schema: coboDatabaseSchema }), env);
-					console.log(`✅ Deposit auto-swap: scanned ${depositSwapResult.scanned}, submitted ${depositSwapResult.submitted}, skipped ${depositSwapResult.skipped}, failed ${depositSwapResult.failed}`);
-				} catch (error) {
-					console.error("❌ Deposit auto-swap failed:", error);
-				}
+				// // 🔥 Solana 非 USDC 入金 → 自动 Jupiter Swap 为 USDC
+				// console.log("💱 Auto-swapping Solana non-USDC deposits...");
+				// try {
+				// 	const depositSwapResult = await processDepositAutoSwaps(drizzleD1(env.D1_SAFEHERON_DATABASE!, { schema: coboDatabaseSchema }), env);
+				// 	console.log(`✅ Deposit auto-swap: scanned ${depositSwapResult.scanned}, submitted ${depositSwapResult.submitted}, skipped ${depositSwapResult.skipped}, failed ${depositSwapResult.failed}`);
+				// } catch (error) {
+				// 	console.error("❌ Deposit auto-swap failed:", error);
+				// }
 
-				// 🔥 Swap 订单状态跟踪（确认已提交的 swap）
-				console.log("🔄 Processing pending swap orders...");
-				try {
-					const swapResult = await processSwapOrders(drizzleD1(env.D1_SAFEHERON_DATABASE!, { schema: coboDatabaseSchema }), env);
-					console.log(`✅ Swap orders: processed ${swapResult.processed}, completed ${swapResult.completed}, failed ${swapResult.failed}`);
-				} catch (error) {
-					console.error("❌ Swap order processing failed:", error);
-				}
+				// // 🔥 Swap 订单状态跟踪（确认已提交的 swap）
+				// console.log("🔄 Processing pending swap orders...");
+				// try {
+				// 	const swapResult = await processSwapOrders(drizzleD1(env.D1_SAFEHERON_DATABASE!, { schema: coboDatabaseSchema }), env);
+				// 	console.log(`✅ Swap orders: processed ${swapResult.processed}, completed ${swapResult.completed}, failed ${swapResult.failed}`);
+				// } catch (error) {
+				// 	console.error("❌ Swap order processing failed:", error);
+				// }
 
-				// 🔁 统一任务 3 阶梯重试（§5.2）
-				console.log("🔁 Processing task retries...");
-				try {
-					const retryResult = await processTaskRetries(env);
-					console.log(`✅ Task retry: scanned ${retryResult.scanned}, retried ${retryResult.retried}, failed ${retryResult.failed}`);
-				} catch (error) {
-					console.error("❌ Task retry failed:", error);
-				}
+				// // 🔁 统一任务 3 阶梯重试（§5.2）
+				// console.log("🔁 Processing task retries...");
+				// try {
+				// 	const retryResult = await processTaskRetries(env);
+				// 	console.log(`✅ Task retry: scanned ${retryResult.scanned}, retried ${retryResult.retried}, failed ${retryResult.failed}`);
+				// } catch (error) {
+				// 	console.error("❌ Task retry failed:", error);
+				// }
 
 				// 📡 Safeheron 出金状态轮询（Webhook 降级补偿）
 				console.log("📡 Polling pending Safeheron transactions...");
