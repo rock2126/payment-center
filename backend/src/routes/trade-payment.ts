@@ -5218,7 +5218,12 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
     if (userIdQ)  conditions.push(like(userBalances.userId,         `%${userIdQ}%`));
     if (accountQ) conditions.push(like(userBalances.tradeAccountId, `%${accountQ}%`));
     if (chainIdQ) conditions.push(eq(userBalances.chainId, chainIdQ));
-    if (tokenQ)   conditions.push(eq(userBalances.tokenId, tokenQ));
+    // token 兼容：user_balances.token_id 存为带链前缀格式（SOL_USDC）。
+    // 传纯符号（USDC）按后缀匹配，传完整值（SOL_USDC）也能精确命中。
+    if (tokenQ)   conditions.push(or(
+      eq(userBalances.tokenId, tokenQ),
+      like(userBalances.tokenId, `%${tokenQ}`),
+    ));
     const whereClause = and(...conditions);
 
     const [rows, countRow] = await Promise.all([
