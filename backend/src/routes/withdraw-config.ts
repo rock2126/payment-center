@@ -12,7 +12,7 @@
 
 import { Hono } from 'hono';
 import type { Env } from '../index';
-import { loadDepositWithdrawConfig, buildConfigLookup, chainNetworkToId } from '../services/deposit-config';
+import { loadDepositWithdrawConfig, chainNetworkToId } from '../services/deposit-config';
 import type { DepositWithdrawConfig } from '../database/privy-schema';
 
 const withdrawConfigRoutes = new Hono<{ Bindings: Env }>();
@@ -154,34 +154,59 @@ const WITHDRAWAL_CHAIN_CONFIGS: WithdrawalChainConfig[] = [
   },
 ];
 
+/** 币种展示元数据（按 symbol，从静态出金配置取） */
+function withdrawTokenCosmetic(): Map<string, { displayName: string; iconUrl: string; displayDecimals: number }> {
+  const m = new Map<string, { displayName: string; iconUrl: string; displayDecimals: number }>();
+  for (const c of WITHDRAWAL_CHAIN_CONFIGS) {
+    for (const t of c.supportedTokens) {
+      if (!m.has(t.symbol)) m.set(t.symbol, { displayName: t.displayName, iconUrl: t.iconUrl, displayDecimals: t.displayDecimals });
+    }
+  }
+  return m;
+}
+
 /**
- * 用 DB 配置覆盖静态出金链配置：
- *  - 仅保留 DB 中 withdraw_status=1 的 (链, 币种)
- *  - 覆盖 contractAddress / decimals / displayDecimals / minWithdraw，并附 maxWithdraw + 出金服务费率
- *  - 展示字段（icon/regex/estimatedTime 等）沿用静态。DB 空则回退纯静态。
+ * 完全 DB 驱动（出金视角）：DB 决定有哪些 链×币种（withdraw_status=1），
+ * 合约/精度/最低额/最高额/服务费率取自 DB；链与币种展示字段（icon/regex/estimatedTime 等）从静态取。
+ * 静态无该链展示元数据则跳过（仅支持 Solana/Ethereum/Tron）。
  */
 function overlayWithdrawChains(dbRows: DepositWithdrawConfig[]): WithdrawalChainConfig[] {
-  const { byChainToken } = buildConfigLookup(dbRows);
-  return WITHDRAWAL_CHAIN_CONFIGS.map(chain => {
-    const cid = chainNetworkToId(chain.chainId); // Ethereum→ETH / Tron→TRON / Solana→SOL
-    const tokens = chain.supportedTokens
-      .map(t => {
-        const row = byChainToken.get(`${cid}_${t.symbol.toUpperCase()}`);
-        if (!row || row.withdrawStatus !== 1) return null;
+  const staticByCid = new Map(WITHDRAWAL_CHAIN_CONFIGS.map(c => [chainNetworkToId(c.chainId), c]));
+  const cosmetics = withdrawTokenCosmetic();
+
+  const byChain = new Map<string, DepositWithdrawConfig[]>();
+  for (const r of dbRows) {
+    const cid = chainNetworkToId(r.chainNetwork);
+    if (!byChain.has(cid)) byChain.set(cid, []);
+    byChain.get(cid)!.push(r);
+  }
+
+  const result: WithdrawalChainConfig[] = [];
+  for (const [cid, rows] of byChain) {
+    const meta = staticByCid.get(cid);
+    if (!meta) continue;
+    const tokens = rows
+      .filter(r => r.withdrawStatus === 1)
+      .map(r => {
+        const sym = r.currency.toUpperCase();
+        const cos = cosmetics.get(sym) ?? { displayName: sym, iconUrl: '', displayDecimals: r.displayDecimals };
         return {
-          ...t,
-          contractAddress: row.contractAddress || t.contractAddress,
-          decimals:        row.contractDecimals ?? t.decimals,
-          displayDecimals: row.displayDecimals ?? t.displayDecimals,
-          minWithdraw:     row.minWithdrawAmount ?? t.minWithdraw,
-          maxWithdraw:     row.maxWithdrawAmount ?? '0',
-          withdrawServiceFeeRate: row.withdrawServiceFeeRate ?? '0',
-          enabled:         true,
+          symbol:                 sym,
+          contractAddress:        r.contractAddress,
+          decimals:               r.contractDecimals,
+          displayDecimals:        r.displayDecimals ?? cos.displayDecimals,
+          displayName:            cos.displayName,
+          iconUrl:                cos.iconUrl,
+          minWithdraw:            r.minWithdrawAmount,
+          maxWithdraw:            r.maxWithdrawAmount ?? '0',
+          withdrawServiceFeeRate: r.withdrawServiceFeeRate ?? '0',
+          enabled:                true,
         };
-      })
-      .filter((t): t is NonNullable<typeof t> => t !== null);
-    return { ...chain, supportedTokens: tokens as any, enabled: chain.enabled && tokens.length > 0 };
-  });
+      });
+    if (!tokens.length) continue;
+    result.push({ ...meta, supportedTokens: tokens as any, enabled: true });
+  }
+  return result;
 }
 
 // ================================================================

@@ -15,7 +15,7 @@ import { isPrivyAuthError } from '../utils/privy-error';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient as PrivyNodeClient } from '@privy-io/node';
 import type { Env } from '../index';
-import { loadDepositWithdrawConfig, buildConfigLookup } from '../services/deposit-config';
+import { loadDepositWithdrawConfig, chainNetworkToId } from '../services/deposit-config';
 import type { DepositWithdrawConfig } from '../database/privy-schema';
 
 const depositAddressRoutes = new Hono<{ Bindings: Env }>();
@@ -175,36 +175,57 @@ const CHAIN_CONFIGS: ChainConfig[] = [
   },
 ];
 
+/** 从静态 CHAIN_CONFIGS 提取「币种展示元数据」（按 symbol，跨链取首个） */
+function tokenCosmeticMap(): Map<string, { displayName: string; iconUrl: string; displayDecimals: number }> {
+  const m = new Map<string, { displayName: string; iconUrl: string; displayDecimals: number }>();
+  for (const c of CHAIN_CONFIGS) {
+    for (const t of c.supportedTokens) {
+      if (!m.has(t.symbol)) m.set(t.symbol, { displayName: t.displayName, iconUrl: t.iconUrl, displayDecimals: t.displayDecimals });
+    }
+  }
+  return m;
+}
+
 /**
- * 用 DB 配置覆盖静态 CHAIN_CONFIGS（入金视角）：
- *  - 仅保留 DB 中 deposit_status=1 的 (链, 币种)
- *  - 覆盖 contractAddress / decimals / displayDecimals / minDeposit（来自 DB）
- *  - 展示字段（icon/iconUrl/displayName/estimatedTime/requiresBridge）沿用静态
- *  - 链级 minDeposit 取该链已开启币种的最小值；无开启币种则该链 enabled=false
+ * 完全 DB 驱动（入金视角）：DB 决定有哪些 链×币种（deposit_status=1），
+ * 合约/精度/最低额取自 DB；链与币种的展示元数据（icon/displayName/estimatedTime/requiresBridge 等）
+ * 按 chainId / symbol 从静态配置取。静态无该链展示元数据则跳过（仅支持 SOL/ETH/TRON）。
  */
 function overlayDepositChains(dbRows: DepositWithdrawConfig[]): ChainConfig[] {
-  const { byChainToken } = buildConfigLookup(dbRows);
-  return CHAIN_CONFIGS.map(chain => {
-    const tokens = chain.supportedTokens
-      .map(t => {
-        const row = byChainToken.get(`${chain.chainId}_${t.symbol.toUpperCase()}`);
-        if (!row || row.depositStatus !== 1) return null;
+  const staticByChain = new Map(CHAIN_CONFIGS.map(c => [c.chainId, c]));
+  const cosmetics = tokenCosmeticMap();
+
+  const byChain = new Map<string, DepositWithdrawConfig[]>();
+  for (const r of dbRows) {
+    const cid = chainNetworkToId(r.chainNetwork);
+    if (!byChain.has(cid)) byChain.set(cid, []);
+    byChain.get(cid)!.push(r);
+  }
+
+  const result: ChainConfig[] = [];
+  for (const [cid, rows] of byChain) {
+    const meta = staticByChain.get(cid);
+    if (!meta) continue; // 未知链无展示元数据，跳过
+    const tokens = rows
+      .filter(r => r.depositStatus === 1)
+      .map(r => {
+        const sym = r.currency.toUpperCase();
+        const cos = cosmetics.get(sym) ?? { displayName: sym, iconUrl: '', displayDecimals: r.displayDecimals };
         return {
-          ...t,
-          contractAddress: row.contractAddress || t.contractAddress,
-          decimals:        row.contractDecimals ?? t.decimals,
-          displayDecimals: row.displayDecimals ?? t.displayDecimals,
-          minDeposit:      row.minDepositAmount ?? t.minDeposit,
+          symbol:          sym,
+          contractAddress: r.contractAddress,
+          decimals:        r.contractDecimals,
+          displayDecimals: r.displayDecimals ?? cos.displayDecimals,
+          displayName:     cos.displayName,
+          iconUrl:         cos.iconUrl,
+          minDeposit:      r.minDepositAmount,
         };
-      })
-      .filter((t): t is typeof chain.supportedTokens[number] => t !== null);
-
-    const minDeposit = tokens.length
-      ? tokens.reduce((m, t) => Math.min(m, parseFloat(t.minDeposit || '0')), Infinity).toString()
-      : chain.minDeposit;
-
-    return { ...chain, supportedTokens: tokens, minDeposit, enabled: chain.enabled && tokens.length > 0 };
-  });
+      });
+    if (!tokens.length) continue;
+    const minDeposit = tokens.reduce((m, t) => Math.min(m, parseFloat(t.minDeposit || '0')), Infinity).toString();
+    result.push({ ...meta, supportedTokens: tokens, minDeposit, enabled: true });
+  }
+  return result;
 }
 
 // ================================================================
