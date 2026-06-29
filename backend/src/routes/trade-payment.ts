@@ -98,7 +98,10 @@ import {
   getApprovalById,
 } from '../services/withdrawalApproval';
 import { withdrawalApprovals } from '../database/privy-schema';
+import { musdIssuances } from '../database/safeheron-schema';
 import { recoverMusdFromUser } from '../services/deposit-issuance';
+import { manualCreditMusd } from '../services/manual-credit';
+import { executeCollection } from '../cron/collection-executor';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
@@ -2721,7 +2724,7 @@ tradePaymentRoutes.post('/tokenConfig/save', async (c) => {
       chainId, tokenSymbol, contractAddress,
       contractDecimals = 18, displayDecimals = 4,
       minDepositAmount = '0', minWithdrawalAmount = '0', maxWithdrawalAmount = '0',
-      withdrawalFeeRate = '0',
+      withdrawalFeeRate = '0', withdrawalServiceFeeRate = '0',
       withdrawalEnabled = true, depositEnabled = true,
     } = body;
     if (!chainId || !tokenSymbol) {
@@ -2735,6 +2738,7 @@ tradePaymentRoutes.post('/tokenConfig/save', async (c) => {
       minWithdrawalAmount: String(minWithdrawalAmount),
       maxWithdrawalAmount: String(maxWithdrawalAmount),
       withdrawalFeeRate:   String(withdrawalFeeRate),
+      withdrawalServiceFeeRate: String(withdrawalServiceFeeRate),
       withdrawalEnabled: Boolean(withdrawalEnabled),
       depositEnabled:    Boolean(depositEnabled),
       createdAt: now, updatedAt: now,
@@ -2761,7 +2765,7 @@ tradePaymentRoutes.post('/tokenConfig/update', async (c) => {
     const allowed = [
       'contractAddress', 'contractDecimals', 'displayDecimals',
       'minDepositAmount', 'minWithdrawalAmount', 'maxWithdrawalAmount',
-      'withdrawalFeeRate', 'withdrawalEnabled', 'depositEnabled',
+      'withdrawalFeeRate', 'withdrawalServiceFeeRate', 'withdrawalEnabled', 'depositEnabled',
     ];
     for (const key of allowed) {
       if (rest[key] !== undefined) updateData[key] = rest[key];
@@ -4043,6 +4047,29 @@ tradePaymentRoutes.get('/depositFillOrder/validateTxHash', async (c) => {
     );
 
     if (matched) {
+      // 未上账校验（需求 #3「未执行入金流程」）：
+      //  - deposits.status=completed         → 已上账
+      //  - musd_issuances 存在该 txHash 且已发币 → 已发放 MUSD（补单/正常入金都会写）
+      // 命中任一即视为「已执行入金流程」，禁止补单以防双发。
+      const issRow = await db.select().from(musdIssuances)
+        .where(eq(musdIssuances.depositTxHash, txHash)).limit(1);
+      const alreadyIssued = !!issRow[0] && (issRow[0].status === 'confirmed' || !!issRow[0].musdTxHash);
+      const alreadyCredited = matched.status === 'completed' || alreadyIssued;
+
+      if (alreadyCredited) {
+        return c.json({
+          success: true,
+          data: {
+            valid: false,
+            reason: 'ALREADY_CREDITED',
+            msg: '该TxHash已执行入金流程（已上账/已发放MUSD），不可重复补单',
+            depositId: matched.depositId,
+            status: matched.status,
+            musdTxHash: issRow[0]?.musdTxHash ?? null,
+          },
+        });
+      }
+
       return c.json({
         success: true,
         data: {
@@ -4149,7 +4176,44 @@ tradePaymentRoutes.post('/depositFillOrder/save', async (c) => {
 
     await db.insert(depositFillOrders).values(newRecord);
 
-    return c.json({ success: true, data: { fillOrderNo } });
+    // 新版表单（带 txHash + tradeAccountId）：校验通过即发放 MUSD + 通知交易系统上账。
+    // 走与 /api/musd/manual-credit 同一条幂等闭环（refTxHash 为唯一键，防双发）。
+    // 旧版（仅 userOrderNo、无 txHash）保持只落库行为，无 refTxHash 无法幂等发币。
+    if (txHash && resolvedTradeAccountId) {
+      const microAmount = String(Math.round(parseFloat(String(actualAmount)) * 1e6));
+      const credit = await manualCreditMusd(c.env, {
+        tradeAccountId: resolvedTradeAccountId,
+        amount: microAmount,
+        refTxHash: txHash,
+        note: `depositFillOrder ${fillOrderNo}`,
+      });
+
+      if (credit.ok) {
+        // 发币+上账成功 → 补单状态置 RECEIPT（已到账），回填到账额与 MUSD txHash
+        await db.update(depositFillOrders)
+          .set({
+            status:        'RECEIPT',
+            receiptAmount: String(actualAmount),
+            channelOrderNo: credit.musdTxHash ?? null,
+            updatedAt:     new Date(),
+          })
+          .where(eq(depositFillOrders.fillOrderNo, fillOrderNo));
+        return c.json({
+          success: true,
+          data: { fillOrderNo, status: 'RECEIPT', musdTxHash: credit.musdTxHash, depositId: credit.depositId, alreadyDone: credit.alreadyDone ?? false },
+        });
+      }
+
+      // 发币/上账失败 → 补单记录保留为 WAIT_CALLBACK，返回失败详情供人工处理（绝不重复发币）。
+      return c.json({
+        success: false,
+        code: credit.status,
+        msg: credit.error,
+        data: { fillOrderNo, status: 'WAIT_CALLBACK', musdTxHash: credit.musdTxHash ?? null, hint: credit.hint },
+      }, credit.status as any);
+    }
+
+    return c.json({ success: true, data: { fillOrderNo, status: 'WAIT_CALLBACK' } });
   } catch (err: any) {
     console.error('[depositFillOrder/save] error:', err);
     return c.json({ error: err.message }, 500);
@@ -5141,6 +5205,8 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
     const userIdQ    = q.userId         || '';
     const accountQ   = q.tradeAccountId || '';
     const addressQ   = q.address        || '';
+    const chainIdQ   = q.chainId        || '';
+    const tokenQ     = q.token          || '';
     const current    = Math.max(1, parseInt(q.current  || '1',  10));
     const pageSize   = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
     const offset     = (current - 1) * pageSize;
@@ -5151,6 +5217,8 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
     ];
     if (userIdQ)  conditions.push(like(userBalances.userId,         `%${userIdQ}%`));
     if (accountQ) conditions.push(like(userBalances.tradeAccountId, `%${accountQ}%`));
+    if (chainIdQ) conditions.push(eq(userBalances.chainId, chainIdQ));
+    if (tokenQ)   conditions.push(eq(userBalances.tokenId, tokenQ));
     const whereClause = and(...conditions);
 
     const [rows, countRow] = await Promise.all([
@@ -5208,33 +5276,63 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
 
 /**
  * POST /collection/manualCollect
- * 手动触发单个用户归集
- * Body: userId, chainId, token
+ * 手动归集（待归集页勾选行 → 立即建任务并执行）。
+ * Body（批量，推荐）：{ rows: [{ address, chainId, token }] }
+ * Body（兼容单个）：  { userId, chainId, token }  —— 自动解析该用户在该链的地址
+ *
+ * 按 (chainId, token) 分组，每组建一个归集任务，针对勾选地址立即执行（minAmount=0，手动覆盖阈值）。
  */
 tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
   try {
     const body = await c.req.json() as any;
-    const { userId, chainId, token } = body;
-    if (!userId || !chainId) return c.json({ success: false, code: 400, msg: 'userId and chainId required' }, 400);
+    const db   = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
-    const db     = drizzle(c.env.D1_SAFEHERON_DATABASE!);
-    const taskId = genId('DCRJ');
-    const now    = Date.now();
+    // 归一化为 rows: [{ address, chainId, token }]
+    let rows: Array<{ address: string; chainId: string; token: string }> = [];
+    if (Array.isArray(body.rows) && body.rows.length) {
+      rows = body.rows
+        .filter((r: any) => r?.address && r?.chainId)
+        .map((r: any) => ({ address: String(r.address), chainId: String(r.chainId), token: String(r.token ?? 'USDC') }));
+    } else if (body.userId && body.chainId) {
+      // 兼容：单用户 → 解析其在该链的存款地址
+      const addrRows = await db.select({ address: userDepositAddresses.address })
+        .from(userDepositAddresses)
+        .where(and(
+          eq(userDepositAddresses.userId, String(body.userId)),
+          eq(userDepositAddresses.chainId, String(body.chainId)),
+        )).limit(1);
+      if (addrRows[0]?.address) {
+        rows = [{ address: addrRows[0].address, chainId: String(body.chainId), token: String(body.token ?? 'USDC') }];
+      }
+    }
 
-    await db.insert(collectionTasks).values({
-      taskId,
-      chainId,
-      token:        token ?? 'USDC',
-      totalWallets: 1,
-      totalAmount:  '0',
-      successCount: 0,
-      failCount:    0,
-      status:       'pending',
-      createdAt:    now,
-      updatedAt:    now,
+    if (!rows.length) return c.json({ success: false, code: 400, msg: 'rows (or userId+chainId) required' }, 400);
+
+    // 按 chainId+token 分组
+    const groups = new Map<string, { chainId: string; token: string; addresses: string[] }>();
+    for (const r of rows) {
+      const key = `${r.chainId}__${r.token}`;
+      if (!groups.has(key)) groups.set(key, { chainId: r.chainId, token: r.token, addresses: [] });
+      groups.get(key)!.addresses.push(r.address);
+    }
+
+    // 每组建任务并执行（minAmountMicro=0n：手动归集不受策略阈值限制）
+    const results = [];
+    for (const g of groups.values()) {
+      const res = await executeCollection(c.env, {
+        chainId:        g.chainId,
+        token:          g.token,
+        addresses:      g.addresses,
+        minAmountMicro: 0n,
+        source:         'manual',
+      });
+      results.push(res);
+    }
+
+    return c.json({
+      success: true,
+      data: { tasks: results, message: `已创建 ${results.length} 个归集任务并执行` },
     });
-
-    return c.json({ success: true, data: { taskId, message: '归集任务已创建，等待执行' } });
   } catch (err: any) {
     console.error('[collection/manualCollect] error:', err);
     return c.json({ error: err.message }, 500);
@@ -5244,7 +5342,7 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
 /**
  * GET /collection/taskList
  * 归集任务列表（Tab: 归集任务）
- * Query: taskId, current, pageSize
+ * Query: taskId, chainId, token, current, pageSize
  */
 tradePaymentRoutes.get('/collection/taskList', async (c) => {
   try {
@@ -5252,12 +5350,16 @@ tradePaymentRoutes.get('/collection/taskList', async (c) => {
     const q  = c.req.query();
 
     const taskIdQ  = q.taskId   || '';
+    const chainIdQ = q.chainId  || '';
+    const tokenQ   = q.token    || '';
     const current  = Math.max(1, parseInt(q.current  || '1',  10));
     const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
     const offset   = (current - 1) * pageSize;
 
     const conditions: any[] = [];
-    if (taskIdQ) conditions.push(like(collectionTasks.taskId, `%${taskIdQ}%`));
+    if (taskIdQ)  conditions.push(like(collectionTasks.taskId, `%${taskIdQ}%`));
+    if (chainIdQ) conditions.push(eq(collectionTasks.chainId, chainIdQ));
+    if (tokenQ)   conditions.push(eq(collectionTasks.token, tokenQ));
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
     const [rows, countRow] = await Promise.all([
@@ -5315,16 +5417,15 @@ tradePaymentRoutes.get('/collection/taskDetail', async (c) => {
       .where(eq(collectionTasks.taskId, taskId)).get();
     if (!task) return c.json({ success: false, code: 404, msg: 'task not found' }, 404);
 
-    // 明细过滤（collectionTransactions 通过 txId 前缀关联 task）
-    // 假设 collectionTransactions.txId 以 taskId 为前缀，否则用独立字段关联
-    const txConditions: any[] = [];
+    // 明细过滤：⚠️ 必须按 task_id 限定到本任务（修复此前串全表 BUG）
+    const txConditions: any[] = [eq(collectionTransactions.taskId, taskId)];
     if (txHashQ)  txConditions.push(like(collectionTransactions.txHash,      `%${txHashQ}%`));
     if (walletQ)  txConditions.push(or(
       like(collectionTransactions.fromAddress, `%${walletQ}%`),
       like(collectionTransactions.toWallet,    `%${walletQ}%`),
     ));
     if (statusQ)  txConditions.push(eq(collectionTransactions.status, statusQ));
-    const txWhere = txConditions.length > 0 ? and(...txConditions) : undefined;
+    const txWhere = and(...txConditions);
 
     const [txRows, txCount] = await Promise.all([
       db.select().from(collectionTransactions).where(txWhere)
@@ -5333,24 +5434,26 @@ tradePaymentRoutes.get('/collection/taskDetail', async (c) => {
       db.select({ total: sql<number>`COUNT(*)` }).from(collectionTransactions).where(txWhere).get(),
     ]);
 
-    // KPI 汇总（全量，不受分页影响）
+    // KPI 汇总：按本任务全量（不受分页/明细筛选影响），按状态分组
     const kpiRows = await db.select({
       status:      collectionTransactions.status,
       walletCount: sql<number>`COUNT(*)`,
       totalAmount: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
     }).from(collectionTransactions)
+      .where(eq(collectionTransactions.taskId, taskId))
       .groupBy(collectionTransactions.status)
       .all();
 
+    const FAIL_STATUSES = new Set(['confirmation_failed', 'packing_failed']);
+    const sumAmount = (pred: (s: string) => boolean) =>
+      kpiRows.filter(r => pred(r.status)).reduce((s, r) => s + parseFloat(r.totalAmount ?? '0'), 0);
     const kpi = {
       totalWallets:   kpiRows.reduce((s, r) => s + Number(r.walletCount), 0),
       successWallets: kpiRows.filter(r => r.status === 'confirmed').reduce((s, r) => s + Number(r.walletCount), 0),
-      failWallets:    kpiRows.filter(r => r.status === 'confirmation_failed' || r.status === 'packing_failed').reduce((s, r) => s + Number(r.walletCount), 0),
-      totalAmount:    (kpiRows.reduce((s, r) => s + parseFloat(r.totalAmount ?? '0'), 0) / 1e6).toFixed(4),
-      successAmount:  ((kpiRows.find(r => r.status === 'confirmed')?.totalAmount ?? '0') as string).length > 0
-        ? (parseFloat((kpiRows.find(r => r.status === 'confirmed')?.totalAmount as string) ?? '0') / 1e6).toFixed(4)
-        : '0.0000',
-      failAmount:     '0.0000',
+      failWallets:    kpiRows.filter(r => FAIL_STATUSES.has(r.status)).reduce((s, r) => s + Number(r.walletCount), 0),
+      totalAmount:    (sumAmount(() => true) / 1e6).toFixed(4),
+      successAmount:  (sumAmount(s => s === 'confirmed') / 1e6).toFixed(4),
+      failAmount:     (sumAmount(s => FAIL_STATUSES.has(s)) / 1e6).toFixed(4),
     };
 
     const txTotal = Number(txCount?.total ?? 0);
@@ -5380,6 +5483,8 @@ tradePaymentRoutes.get('/collection/taskDetail', async (c) => {
       data: {
         task: {
           taskId:    task.taskId,
+          chainId:   task.chainId,
+          token:     task.token,
           createdAt: task.createdAt,
           updatedAt: task.updatedAt,
           status:    task.status,

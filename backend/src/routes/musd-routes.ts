@@ -15,8 +15,7 @@
 
 import { Hono } from 'hono';
 import type { Env } from '../index';
-import { completeDeposit } from '../services/ledger';
-import { issueMusdToUser } from '../services/deposit-issuance';
+import { manualCreditMusd } from '../services/manual-credit';
 import {
   initMusdConfig,
   initMusdAccount,
@@ -203,104 +202,17 @@ musdRoutes.post('/manual-credit', async (c) => {
   const tokenId = body.tokenId || 'SOL_USDC';
   const chainId = body.chainId || 'SOL';
   const note = body.note || 'manual-credit remediation';
-  if (!tradeAccountId || !amount || !refTxHash) {
-    return c.json({ success: false, error: 'tradeAccountId, amount, refTxHash are required' }, 400);
+
+  // 核心闭环抽到 services/manual-credit.ts，与 /depositFillOrder/save 共用同一条发币上账路径。
+  const r = await manualCreditMusd(c.env, { tradeAccountId, amount, refTxHash, tokenId, chainId, note });
+  if (r.ok) {
+    return c.json({
+      success: true,
+      alreadyDone: r.alreadyDone,
+      data: { tradeAccountId, amount, tokenId, chainId, musdTxHash: r.musdTxHash, signer: r.signer, depositId: r.depositId, refTxHash },
+    });
   }
-  let amountBn: bigint;
-  try { amountBn = BigInt(amount); } catch { return c.json({ success: false, error: 'amount must be integer microunits' }, 400); }
-  if (amountBn <= 0n) return c.json({ success: false, error: 'amount must be > 0' }, 400);
-  if (!c.env.D1_SAFEHERON_DATABASE) return c.json({ success: false, error: 'D1 not configured' }, 503);
-
-  const { drizzle } = await import('drizzle-orm/d1');
-  const { eq } = await import('drizzle-orm');
-  const issSchema = await import('../database/safeheron-schema');
-  const issDb = drizzle(c.env.D1_SAFEHERON_DATABASE, { schema: issSchema });
-
-  // 幂等（以 musd_issuances 行状态为准，重试安全）：
-  //  - status=confirmed                  → 已完成，直接返回
-  //  - 有 musdTxHash 但未 confirmed       → 已发币、上账未完成 → 转人工（防双发）
-  //  - 无行 / pending 且 musdTxHash 为空  → 没发过币 → 可安全（重）试
-  const existing = await issDb.select().from(issSchema.musdIssuances)
-    .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash)).limit(1);
-  const existingRow = existing[0];
-  if (existingRow?.status === 'confirmed') {
-    return c.json({ success: true, alreadyDone: true, data: { tradeAccountId, amount, refTxHash, musdTxHash: existingRow.musdTxHash } });
-  }
-  if (existingRow?.musdTxHash) {
-    return c.json({ success: false, error: 'MUSD already issued but crediting incomplete; needs manual review (do NOT re-run to avoid double-issue)', musdTxHash: existingRow.musdTxHash }, 409);
-  }
-
-  // 短并发锁（120s）：仅防同一 ref 并发双发；瞬时失败后自动过期，可直接重试
-  const lockKey = `musd:mc:lock:${refTxHash}`;
-  if (await c.env.KV?.get(lockKey)) {
-    return c.json({ success: false, error: 'manual-credit in progress for this refTxHash; retry in ~2min' }, 429);
-  }
-  await c.env.KV?.put(lockKey, '1', { expirationTtl: 120 });
-
-  // 落 pending（唯一键 depositTxHash，重试不会重复插）
-  await issDb.insert(issSchema.musdIssuances).values({
-    userId: tradeAccountId,
-    depositTxHash: refTxHash,
-    amount: (Number(amountBn) / 1_000_000).toFixed(6),
-    status: 'pending',
-  }).onConflictDoNothing();
-
-  let sig: string | null = null;
-  try {
-    // 1) 发放 MUSD —— 走规范入金发放路径 issueMusdToUser（Safeheron musd_manager，回落温钱包 SPL 转账）。
-    //    与正常入金一致；不走 mintMusdDirect（mint authority 路径曾遇 RPC "Blockhash not found"）。
-    const issued = await issueMusdToUser(c.env, amountBn, tradeAccountId);
-    sig = issued.txHash;
-    // 立刻落 musdTxHash：即使后续上账失败，下次也会命中 409 转人工，绝不重复发币
-    await issDb.update(issSchema.musdIssuances)
-      .set({ musdTxHash: sig })
-      .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash));
-
-    // 2) 建 deposits 行 —— Java(trade-core) 靠轮询 getPendingDeposits（读 deposits 表）上账，
-    //    缺这行业务侧永不上账。⚠️ 必须在发币成功后建，避免"上账无背书"。
-    //    createdAt 用当前时间（必须 > Java lastPollTime 才会被轮询到）；depositId 由 refTxHash 派生以幂等。
-    const { getUserSolanaWallet } = await import('../services/musd');
-    const privySchema = await import('../database/privy-schema');
-    const uw = await getUserSolanaWallet(c.env, tradeAccountId);
-    if (!uw) throw new Error(`No Privy Solana wallet for tradeAccountId=${tradeAccountId}`);
-    const depositId = `DEP-MANUAL-${refTxHash.slice(0, 16)}`;
-    const depDb = drizzle(c.env.D1_SAFEHERON_DATABASE, { schema: privySchema });
-    const nowDt = new Date();
-    await depDb.insert(privySchema.deposits).values({
-      depositId,
-      transactionId: refTxHash,
-      userId: tradeAccountId,
-      walletId: uw.walletId,
-      chainId, tokenId,
-      fromAddress: 'external',
-      toAddress: uw.address,
-      amount: String(amount),
-      txHash: refTxHash,
-      status: 'pending',
-      confirmations: 12,
-      requiredConfirmations: 12,
-      createdAt: nowDt,
-      updatedAt: nowDt,
-    }).onConflictDoNothing();
-
-    // 3) 上账 + ledger（completeDeposit：deposits.status=completed + updateUserBalance → user_balances + deposit_completed/trading_enabled 事件）
-    const ledgerDb = drizzle(c.env.D1_SAFEHERON_DATABASE);
-    await completeDeposit({ userId: tradeAccountId, depositId, tokenId, chainId, amount: String(amount), txHash: refTxHash, db: ledgerDb });
-
-    // 4) 审计 → confirmed
-    await issDb.update(issSchema.musdIssuances)
-      .set({ status: 'confirmed', confirmedAt: new Date() })
-      .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash));
-
-    await c.env.KV?.delete(lockKey);
-    console.log(`[MUSD ManualCredit] ✅ user=${tradeAccountId} amount=${amount} ${tokenId} signer=${issued.signer} tx=${sig} deposit=${depositId} ref=${refTxHash} note=${note}`);
-    return c.json({ success: true, data: { tradeAccountId, amount, tokenId, chainId, musdTxHash: sig, signer: issued.signer, depositId, refTxHash } });
-  } catch (err: any) {
-    // 释放锁以便重试。若已发币（sig 非空），musdTxHash 已落库 → 下次命中 409 转人工，不会重复发。
-    await c.env.KV?.delete(lockKey);
-    console.error(`[MUSD ManualCredit] ❌ user=${tradeAccountId} ref=${refTxHash} sig=${sig ?? 'none'}:`, err.message);
-    return c.json({ success: false, error: err.message, musdTxHash: sig, hint: sig ? 'MUSD issued but crediting failed; inspect before retry' : 'issuance failed before sending; safe to retry' }, 500);
-  }
+  return c.json({ success: false, error: r.error, musdTxHash: r.musdTxHash, hint: r.hint }, r.status as any);
 });
 
 /**

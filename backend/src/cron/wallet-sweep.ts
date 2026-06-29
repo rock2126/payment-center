@@ -19,6 +19,33 @@ import { userDepositAddresses } from '../database/privy-schema';
 import { checkWalletDeposits } from '../routes/deposit-monitor';
 import { consolidateUsdt } from '../services/deposit-issuance';
 
+// ── 策略驱动归集：每钱包结果回收（sink）+ 选择条件 ───────────────────────────
+//
+// 设计：以下三个 sweep 函数全部「向后兼容」—— 不传 opts 时行为与改造前逐字节一致
+// （runWalletSweep 全量兜底路径仍走老逻辑）。传 opts 时进入策略驱动模式：
+//   - token        只归集指定币种
+//   - minAmountMicro 触发阈值（余额 < 此值跳过）；不传用各链默认最小值
+//   - maxWallets   单次最多处理多少钱包
+//   - sink         每处理一个钱包回调一条记录（执行器据此写 collection_transactions）
+export interface SweepRecord {
+  chainId:     string;
+  token:       string;
+  userId?:     string;
+  fromAddress: string;
+  toWallet:    string;
+  amountMicro: string;             // 6 位微单位字符串
+  txHash:      string | null;
+  gasFee:      string | null;
+  status:      'confirmed' | 'confirmation_failed';
+}
+export interface SweepOpts {
+  token?:          string;
+  minAmountMicro?: bigint;
+  maxWallets?:     number;
+  addresses?:      string[];        // 仅归集这些地址（手动归集勾选行）；不传=全量
+  sink?:           (r: SweepRecord) => void;
+}
+
 // ── 配置 ────────────────────────────────────────────────────────────────────
 
 const SWEEP_BATCH      = 30;    // 每次 cron 最多处理多少个钱包
@@ -202,7 +229,7 @@ async function sendSolanaTokenTransfer(
   throw new Error(`Solana broadcast failed after 3 attempts: ${lastErr}`);
 }
 
-export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
+export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swept: number; skipped: number; failed: number }> {
   // V2.0 §4.2：归集目标优先解析 USDC 冷钱包，未配置则回落 LB/LD（待 6 钱包就绪后自动切换）
   let lbAddress = env.LB_LD_SOL_ADDRESS;
   try {
@@ -223,7 +250,7 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
   // 关键提效——不再每地址单独发 2 次 RPC，而是本地推导各 (地址×USDC/USDT) 的 ATA，
   // 再用 getMultipleAccounts 一次查 100 个账户余额：余额查询从 2N 次降到 ⌈2N/100⌉ 次。
   // 随后只对「有余额」的地址并行归集（绝大多数空地址零归集开销）。
-  const wallets = await db.select({
+  const allWallets = await db.select({
     walletId: userDepositAddresses.walletId,
     address:  userDepositAddresses.address,
     userId:   userDepositAddresses.userId,
@@ -234,12 +261,20 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
     ))
     .limit(10000); // 安全上限
 
+  // 手动归集：仅扫勾选的地址
+  const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
+  const wallets = addrSet ? allWallets.filter(w => addrSet.has(w.address)) : allWallets;
+
   const destAddress = lbAddress; // 已确认非空
-  const SOL_TOKENS = [
+  let SOL_TOKENS = [
     { mint: SOL_USDC_MINT, symbol: 'USDC' },
     { mint: SOL_USDT_MINT, symbol: 'USDT' },
   ];
-  if (!wallets.length) return { swept: 0, skipped: 0, failed: 0 };
+  // 策略驱动：仅归集指定币种
+  if (opts?.token) SOL_TOKENS = SOL_TOKENS.filter(t => t.symbol === opts.token);
+  // 触发阈值（micro → token 单位）；不传用默认 MIN_SOL_TOKEN
+  const minToken = opts?.minAmountMicro != null ? Number(opts.minAmountMicro) / 1_000_000 : MIN_SOL_TOKEN;
+  if (!wallets.length || !SOL_TOKENS.length) return { swept: 0, skipped: 0, failed: 0 };
 
   const { PublicKey } = await import('@solana/web3.js');
   const { getAssociatedTokenAddressSync } = await import('@solana/spl-token');
@@ -291,7 +326,13 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
   // 现改为：对有余额地址直接调 checkWalletDeposits（绕过 hot 门），由它「先发 MUSD 再归集」（consolidateUsdc
   // 把币转入同一金库地址）。幂等由 musd:mint:dedup / consol:done KV key 保证；归集失败则币留在用户地址
   //（安全，下轮重试），绝不会出现「未入账先扫走」。
-  const funded = entries.filter(e => (balanceByAta.get(e.ata) ?? 0) >= MIN_SOL_TOKEN);
+  let funded = entries.filter(e => (balanceByAta.get(e.ata) ?? 0) >= minToken);
+  // 策略驱动：单次最多处理 maxWallets 个钱包（按余额降序，先归集大额）
+  if (opts?.maxWallets != null && funded.length > opts.maxWallets) {
+    funded = funded
+      .sort((a, b) => (balanceByAta.get(b.ata) ?? 0) - (balanceByAta.get(a.ata) ?? 0))
+      .slice(0, opts.maxWallets);
+  }
   let swept = 0, failed = 0;
   const skipped = entries.length - funded.length;
 
@@ -299,6 +340,7 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
   for (let i = 0; i < funded.length; i += CONCURRENCY) {
     await Promise.all(funded.slice(i, i + CONCURRENCY).map(async (e) => {
       const balance = balanceByAta.get(e.ata)!;
+      const amountMicroStr = String(Math.round(balance * 1_000_000));
       if (!e.userId || e.userId === 'unknown') {
         console.warn(`[WalletSweep:SOL] ⏭️ ${e.address.slice(0,12)}… ${balance} ${e.symbol} 无 userId，跳过入账（避免未上账扫走）`);
         return;
@@ -307,6 +349,12 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
         // 走入账管线：检测余额 → 发 MUSD → 归集到金库（consolidateUsdc）。幂等。
         const detected = await checkWalletDeposits(env, 'solana', e.address, e.userId);
         console.log(`[WalletSweep:SOL] ✅ ${e.address.slice(0,12)}… ${balance} ${e.symbol} 已入账管线 detected=${detected.length}`);
+        opts?.sink?.({
+          chainId: 'SOL', token: e.symbol, userId: e.userId,
+          fromAddress: e.address, toWallet: destAddress,
+          amountMicro: amountMicroStr, txHash: null, gasFee: null,
+          status: 'confirmed',
+        });
 
         // USDT 额外兜底归集：checkWalletDeposits 只在检测到新增余额时调 consolidateUsdt，
         // 历史已处理存量（KV 水位已匹配）不会触发。此处直接对链上余额再归集一次，
@@ -330,6 +378,12 @@ export async function sweepSolanaUsdc(env: Env): Promise<{ swept: number; skippe
         swept++;
       } catch (err: any) {
         console.error(`[WalletSweep:SOL] ❌ ${e.address.slice(0,12)}… ${e.symbol} error=${err.message}`);
+        opts?.sink?.({
+          chainId: 'SOL', token: e.symbol, userId: e.userId,
+          fromAddress: e.address, toWallet: destAddress,
+          amountMicro: amountMicroStr, txHash: null, gasFee: null,
+          status: 'confirmation_failed',
+        });
         failed++;
       }
     }));
@@ -648,7 +702,7 @@ const BSC_TOKENS: EvmToken[] = [
   { address: '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d', symbol: 'USDC', decimals: 18, minUnits: BigInt('1000000000000000000') },
 ];
 
-export async function sweepEvmTokens(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
+export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swept: number; skipped: number; failed: number }> {
   const privy = getPrivyClient(env);
   const auth  = getAuthContext(env);
   const db    = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
@@ -666,24 +720,30 @@ export async function sweepEvmTokens(env: Env): Promise<{ swept: number; skipped
   ];
 
   let swept = 0, skipped = 0, failed = 0;
+  const walletCap = opts?.maxWallets ?? SWEEP_BATCH;
+  const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
 
   for (const chain of chainTokenMap) {
-    const wallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address, userId: userDepositAddresses.userId })
+    const allWallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address, userId: userDepositAddresses.userId })
       .from(userDepositAddresses)
       .where(and(eq(userDepositAddresses.chainId, chain.chainId), eq(userDepositAddresses.status, 'active')))
       .groupBy(userDepositAddresses.address)
-      .limit(SWEEP_BATCH);
+      .limit(walletCap);
+    const wallets = addrSet ? allWallets.filter(w => addrSet.has(w.address)) : allWallets;
 
     const rpcUrl = chain.rpcUrlFn(env);
     const chainName = chain.evmId === 1 ? 'ethereum' : 'bsc';
+    // 策略驱动：仅归集指定币种
+    const tokens = opts?.token ? chain.tokens.filter(t => t.symbol === opts.token) : chain.tokens;
 
     for (const w of wallets) {
       if (w.address.toLowerCase() === lbAddress.toLowerCase()) { skipped++; continue; }
 
-      for (const token of chain.tokens) {
+      for (const token of tokens) {
         try {
           const balance = await getErc20Balance(rpcUrl, token.address, w.address);
-          if (balance < token.minUnits) { skipped++; continue; }
+          const minUnits = opts?.minAmountMicro != null && token.decimals === 6 ? opts.minAmountMicro : token.minUnits;
+          if (balance < minUnits) { skipped++; continue; }
 
           // ⚠️ 竞态修复：先入账再归集，防止 sweep 抢先把币扫走导致 deposit-monitor 检测不到
           // 与 SOL sweep 同逻辑：checkWalletDeposits → 发 MUSD → 再做链上 ERC20 转账
@@ -726,9 +786,23 @@ export async function sweepEvmTokens(env: Env): Promise<{ swept: number; skipped
           });
 
           console.log(`[WalletSweep:EVM-TOKEN] ✅ ${chain.chainId} ${w.address.slice(0,10)}… ${Number(balance) / 10 ** token.decimals} ${token.symbol} → LB tx=${result.hash}`);
+          opts?.sink?.({
+            chainId: chain.chainId, token: token.symbol, userId: w.userId ?? undefined,
+            fromAddress: w.address, toWallet: lbAddress,
+            // 统一折算成 6 位微单位记账（token.decimals 可能为 18，按地板除）
+            amountMicro: String(token.decimals >= 6 ? balance / 10n ** BigInt(token.decimals - 6) : balance * 10n ** BigInt(6 - token.decimals)),
+            txHash: result.hash ?? null, gasFee: null,
+            status: 'confirmed',
+          });
           swept++;
         } catch (e: any) {
           console.error(`[WalletSweep:EVM-TOKEN] ❌ ${chain.chainId} ${w.address.slice(0,10)}… ${token.symbol} err=${e.message}`);
+          opts?.sink?.({
+            chainId: chain.chainId, token: token.symbol, userId: w.userId ?? undefined,
+            fromAddress: w.address, toWallet: lbAddress,
+            amountMicro: '0', txHash: null, gasFee: null,
+            status: 'confirmation_failed',
+          });
           failed++;
         }
         await new Promise(r => setTimeout(r, 1000));
@@ -777,7 +851,9 @@ async function getTrc20Balance(ankrKey: string, walletAddress: string, contractA
   return resultHex ? BigInt('0x' + resultHex) : 0n;
 }
 
-export async function sweepTronUsdt(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
+export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept: number; skipped: number; failed: number }> {
+  // 策略驱动：TRON sweep 仅支持 USDT；若指定了非 USDT 币种则跳过
+  if (opts?.token && opts.token !== 'USDT') return { swept: 0, skipped: 0, failed: 0 };
   const lbTronAddress = (env as any).LB_LD_TRON_ADDRESS as string | undefined;
   if (!lbTronAddress) {
     console.warn('[WalletSweep:TRON-USDT] LB_LD_TRON_ADDRESS not configured, skipping');
@@ -795,12 +871,15 @@ export async function sweepTronUsdt(env: Env): Promise<{ swept: number; skipped:
   const db       = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
-  const wallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address, userId: userDepositAddresses.userId })
+  const allWallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address, userId: userDepositAddresses.userId })
     .from(userDepositAddresses)
     .where(and(eq(userDepositAddresses.chainId, 'TRON'), eq(userDepositAddresses.status, 'active')))
     .groupBy(userDepositAddresses.address)
-    .limit(SWEEP_BATCH);
+    .limit(opts?.maxWallets ?? SWEEP_BATCH);
+  const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
+  const wallets = addrSet ? allWallets.filter(w => addrSet.has(w.address)) : allWallets;
 
+  const minTrc20 = opts?.minAmountMicro ?? MIN_TRC20_USDT;
   let swept = 0, skipped = 0, failed = 0;
 
   for (const w of wallets) {
@@ -808,7 +887,7 @@ export async function sweepTronUsdt(env: Env): Promise<{ swept: number; skipped:
 
     try {
       const balance = await getTrc20Balance(ankrKey, w.address, TRON_USDT_CONTRACT);
-      if (balance < MIN_TRC20_USDT) { skipped++; continue; }
+      if (balance < minTrc20) { skipped++; continue; }
 
       // ⚠️ 竞态修复：先入账再归集，防止 sweep 抢先扫走导致 deposit-monitor 检测不到
       if (w.userId && w.userId !== 'unknown') {
@@ -888,9 +967,21 @@ export async function sweepTronUsdt(env: Env): Promise<{ swept: number; skipped:
       if (!txid) throw new Error('TRON USDT broadcast failed for both 1b and 1c');
 
       console.log(`[WalletSweep:TRON-USDT] ✅ ${w.address.slice(0,12)}… ${Number(balance) / 1e6} USDT → LB txid=${txid}`);
+      opts?.sink?.({
+        chainId: 'TRON', token: 'USDT', userId: w.userId ?? undefined,
+        fromAddress: w.address, toWallet: lbTronAddress,
+        amountMicro: balance.toString(), txHash: txid, gasFee: null,
+        status: 'confirmed',
+      });
       swept++;
     } catch (e: any) {
       console.error(`[WalletSweep:TRON-USDT] ❌ ${w.address.slice(0,12)}… err=${e.message}`);
+      opts?.sink?.({
+        chainId: 'TRON', token: 'USDT', userId: w.userId ?? undefined,
+        fromAddress: w.address, toWallet: lbTronAddress ?? '',
+        amountMicro: '0', txHash: null, gasFee: null,
+        status: 'confirmation_failed',
+      });
       failed++;
     }
     await new Promise(r => setTimeout(r, 1200));

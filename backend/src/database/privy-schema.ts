@@ -475,7 +475,8 @@ export const tokenConfigs = sqliteTable("token_configs", {
   minDepositAmount: text("min_deposit_amount").notNull().default("0"),  // 最低入金数量
   minWithdrawalAmount: text("min_withdrawal_amount").notNull().default("0"), // 最低出金数量
   maxWithdrawalAmount: text("max_withdrawal_amount").notNull().default("0"), // 单笔最高出金（0=不限）
-  withdrawalFeeRate: text("withdrawal_fee_rate").notNull().default("0"),    // 出金手续费率（如 "0.2" 表示 0.2%）
+  withdrawalFeeRate: text("withdrawal_fee_rate").notNull().default("0"),    // 出金手续费率（在 Gas/协议费上增加，如 "0.2" 表示 0.2%）
+  withdrawalServiceFeeRate: text("withdrawal_service_fee_rate").notNull().default("0"), // 出金服务费率（用户侧，如 "0.2" 表示 0.2%）
   withdrawalEnabled: integer("withdrawal_enabled", { mode: "boolean" }).notNull().default(true),
   depositEnabled: integer("deposit_enabled",    { mode: "boolean" }).notNull().default(true),
   logoUrl: text("logo_url").default(""),                                    // 币种图标 URL
@@ -767,6 +768,7 @@ export type NewPlatformWallet = typeof platformWallets.$inferInsert;
 export const collectionTransactions = sqliteTable("collection_transactions", {
   id:              integer("id").primaryKey({ autoIncrement: true }),
   txId:            text("tx_id").notNull().unique(),       // 内部交易ID
+  taskId:          text("task_id"),                        // 所属归集任务ID（FK→collection_tasks.task_id）
   tradeAccountId:  text("trade_account_id"),               // 交易账户ID
   signature:       text("signature"),                      // Solana 签名
   txHash:          text("tx_hash"),                        // TxHash
@@ -781,6 +783,7 @@ export const collectionTransactions = sqliteTable("collection_transactions", {
   updatedAt:       integer("updated_at").notNull().$defaultFn(() => Date.now()),
 }, (t) => ({
   idxTxId:      index("idx_ct_tx_id").on(t.txId),
+  idxTaskId:    index("idx_ct_task_id").on(t.taskId),
   idxSignature: index("idx_ct_signature").on(t.signature),
   idxTxHash:    index("idx_ct_tx_hash").on(t.txHash),
   idxStatus:    index("idx_ct_status").on(t.status),
@@ -858,6 +861,7 @@ export const collectionStrategies = sqliteTable("collection_strategies", {
   maxWalletsPerTask: integer("max_wallets_per_task").notNull().default(20),  // 单次最大钱包数
   intervalMinutes:  integer("interval_minutes").notNull().default(3),        // 归集任务间隔（min）
   maxGasFee:        text("max_gas_fee"),                       // Gas费最大可接受值
+  lastRunAt:        integer("last_run_at"),                    // 上次执行该策略的时间 ms（间隔触发游标）
   // status: active（启用）| disabled（禁用）
   status:           text("status").notNull().default("active"),
   createdAt:        integer("created_at").notNull().$defaultFn(() => Date.now()),
