@@ -466,6 +466,9 @@ export class CoboApiHandler {
           ...d,
           amount: humanReadableAmount,
           txHash: finalTxHash,
+          // 原始入金链网络 + 合约地址（direct 模式上账映射成 SOL_USDC，但这里回传用户实际充值的链/合约）
+          chainNetwork: (d as any).sourceChainNetwork ?? null,
+          contractAddress: (d as any).sourceContractAddress ?? null,
         };
       }));
 

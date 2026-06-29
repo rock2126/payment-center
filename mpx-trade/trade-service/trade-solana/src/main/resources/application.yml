@@ -16,3 +16,5 @@ blade:
       - /solanajFeign/**
       # trade-core 回调接口（Feign内部调用）
       - /feign/client/solana/**
+      # 出入金币种配置（Cloudflare Worker 读取）
+      - /depositWithdrawConfig/**

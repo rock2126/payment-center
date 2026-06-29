@@ -127,5 +127,16 @@ public class PrivyDepositsResponse implements Serializable {
          * token 字段已包含完整 coinKey (e.g. ETH_USDT)
          */
         private String chainId;
+
+        /**
+         * 原始入金链网络：Ethereum / Tron / Solana
+         * （direct 模式资金以 SOL_USDC 上账，此字段保留用户实际充值的链）
+         */
+        private String chainNetwork;
+
+        /**
+         * 原始入金链上该币种的合约地址
+         */
+        private String contractAddress;
     }
 }

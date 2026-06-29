@@ -167,6 +167,7 @@ public class PrivyDepositPollingTask {
                         BigDecimal humanReadableAmount = deposit.getAmount();
                         // 传入 coinKey（即 tokenId，如 SOL_USDC / ETH_USDT / TRON_USDT），供 trade-core 区分链/币种
                         String coinKey = deposit.getToken(); // token 字段已是完整 coinKey
+                        // 原始入金链网络 + 合约地址（direct 模式资金以 SOL_USDC 上账，但保留用户实际充值的链/合约）
                         tradeCoreCallbackService.callbackWalletRecharge(
                             accountId,
                             deposit.getAddress(),
@@ -174,7 +175,9 @@ public class PrivyDepositPollingTask {
                             deposit.getTxHash(),
                             deposit.getFee(),
                             deposit.getSlot(),
-                            coinKey
+                            coinKey,
+                            deposit.getChainNetwork(),
+                            deposit.getContractAddress()
                         );
                     }
                 } catch (Exception callbackEx) {

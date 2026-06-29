@@ -15,6 +15,8 @@ import { isPrivyAuthError } from '../utils/privy-error';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient as PrivyNodeClient } from '@privy-io/node';
 import type { Env } from '../index';
+import { loadDepositWithdrawConfig, buildConfigLookup } from '../services/deposit-config';
+import type { DepositWithdrawConfig } from '../database/privy-schema';
 
 const depositAddressRoutes = new Hono<{ Bindings: Env }>();
 
@@ -172,6 +174,38 @@ const CHAIN_CONFIGS: ChainConfig[] = [
     ],
   },
 ];
+
+/**
+ * 用 DB 配置覆盖静态 CHAIN_CONFIGS（入金视角）：
+ *  - 仅保留 DB 中 deposit_status=1 的 (链, 币种)
+ *  - 覆盖 contractAddress / decimals / displayDecimals / minDeposit（来自 DB）
+ *  - 展示字段（icon/iconUrl/displayName/estimatedTime/requiresBridge）沿用静态
+ *  - 链级 minDeposit 取该链已开启币种的最小值；无开启币种则该链 enabled=false
+ */
+function overlayDepositChains(dbRows: DepositWithdrawConfig[]): ChainConfig[] {
+  const { byChainToken } = buildConfigLookup(dbRows);
+  return CHAIN_CONFIGS.map(chain => {
+    const tokens = chain.supportedTokens
+      .map(t => {
+        const row = byChainToken.get(`${chain.chainId}_${t.symbol.toUpperCase()}`);
+        if (!row || row.depositStatus !== 1) return null;
+        return {
+          ...t,
+          contractAddress: row.contractAddress || t.contractAddress,
+          decimals:        row.contractDecimals ?? t.decimals,
+          displayDecimals: row.displayDecimals ?? t.displayDecimals,
+          minDeposit:      row.minDepositAmount ?? t.minDeposit,
+        };
+      })
+      .filter((t): t is typeof chain.supportedTokens[number] => t !== null);
+
+    const minDeposit = tokens.length
+      ? tokens.reduce((m, t) => Math.min(m, parseFloat(t.minDeposit || '0')), Infinity).toString()
+      : chain.minDeposit;
+
+    return { ...chain, supportedTokens: tokens, minDeposit, enabled: chain.enabled && tokens.length > 0 };
+  });
+}
 
 // ================================================================
 // Auth helpers
@@ -337,7 +371,12 @@ depositAddressRoutes.get('/supportedChains', async (c) => {
   try {
     const tokenFilter = c.req.query('token')?.toUpperCase();
 
-    const result = CHAIN_CONFIGS
+    // DB 配置覆盖静态展示元数据：DB 决定「哪些链/币种开启入金」+ 限额/合约/精度；
+    // 图标/展示名/预计时间/是否跨链 等展示字段仍来自静态 CHAIN_CONFIGS。DB 空则回退纯静态。
+    const dbRows = await loadDepositWithdrawConfig(c.env);
+    const effectiveChains = dbRows ? overlayDepositChains(dbRows) : CHAIN_CONFIGS;
+
+    const result = effectiveChains
       .filter(chain => chain.enabled)
       .filter(chain => {
         if (!tokenFilter) return true;
@@ -388,9 +427,13 @@ depositAddressRoutes.get('/supportedTokens', async (c) => {
   try {
     const chainFilter = c.req.query('chain') ? normalizeChainId(c.req.query('chain')!) : undefined;
 
+    // DB 覆盖（同 supportedChains）；DB 空回退静态
+    const dbRows = await loadDepositWithdrawConfig(c.env);
+    const effectiveChains = dbRows ? overlayDepositChains(dbRows) : CHAIN_CONFIGS;
+
     if (chainFilter) {
       // 返回该链上所有支持的币种
-      const chain = CHAIN_CONFIGS.find(c => c.chainId === chainFilter && c.enabled);
+      const chain = effectiveChains.find(c => c.chainId === chainFilter && c.enabled);
       if (!chain) {
         return c.json({ success: false, error: `Unsupported or disabled chain: ${chainFilter}` }, 400);
       }
@@ -408,7 +451,7 @@ depositAddressRoutes.get('/supportedTokens', async (c) => {
       supportedChains: string[];
     }>();
 
-    for (const chain of CHAIN_CONFIGS.filter(c => c.enabled)) {
+    for (const chain of effectiveChains.filter(c => c.enabled)) {
       for (const token of chain.supportedTokens) {
         if (!tokenMap.has(token.symbol)) {
           tokenMap.set(token.symbol, {

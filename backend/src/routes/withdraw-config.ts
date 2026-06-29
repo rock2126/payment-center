@@ -12,6 +12,8 @@
 
 import { Hono } from 'hono';
 import type { Env } from '../index';
+import { loadDepositWithdrawConfig, buildConfigLookup, chainNetworkToId } from '../services/deposit-config';
+import type { DepositWithdrawConfig } from '../database/privy-schema';
 
 const withdrawConfigRoutes = new Hono<{ Bindings: Env }>();
 
@@ -152,6 +154,36 @@ const WITHDRAWAL_CHAIN_CONFIGS: WithdrawalChainConfig[] = [
   },
 ];
 
+/**
+ * 用 DB 配置覆盖静态出金链配置：
+ *  - 仅保留 DB 中 withdraw_status=1 的 (链, 币种)
+ *  - 覆盖 contractAddress / decimals / displayDecimals / minWithdraw，并附 maxWithdraw + 出金服务费率
+ *  - 展示字段（icon/regex/estimatedTime 等）沿用静态。DB 空则回退纯静态。
+ */
+function overlayWithdrawChains(dbRows: DepositWithdrawConfig[]): WithdrawalChainConfig[] {
+  const { byChainToken } = buildConfigLookup(dbRows);
+  return WITHDRAWAL_CHAIN_CONFIGS.map(chain => {
+    const cid = chainNetworkToId(chain.chainId); // Ethereum→ETH / Tron→TRON / Solana→SOL
+    const tokens = chain.supportedTokens
+      .map(t => {
+        const row = byChainToken.get(`${cid}_${t.symbol.toUpperCase()}`);
+        if (!row || row.withdrawStatus !== 1) return null;
+        return {
+          ...t,
+          contractAddress: row.contractAddress || t.contractAddress,
+          decimals:        row.contractDecimals ?? t.decimals,
+          displayDecimals: row.displayDecimals ?? t.displayDecimals,
+          minWithdraw:     row.minWithdrawAmount ?? t.minWithdraw,
+          maxWithdraw:     row.maxWithdrawAmount ?? '0',
+          withdrawServiceFeeRate: row.withdrawServiceFeeRate ?? '0',
+          enabled:         true,
+        };
+      })
+      .filter((t): t is NonNullable<typeof t> => t !== null);
+    return { ...chain, supportedTokens: tokens as any, enabled: chain.enabled && tokens.length > 0 };
+  });
+}
+
 // ================================================================
 // GET /api/withdraw/supportedChains
 // ================================================================
@@ -179,10 +211,12 @@ const WITHDRAWAL_CHAIN_CONFIGS: WithdrawalChainConfig[] = [
  *   ]
  * }
  */
-withdrawConfigRoutes.get('/supportedChains', (c) => {
+withdrawConfigRoutes.get('/supportedChains', async (c) => {
   const tokenFilter = c.req.query('token')?.toUpperCase();
 
-  let chains = WITHDRAWAL_CHAIN_CONFIGS.filter((ch) => ch.enabled);
+  const dbRows = await loadDepositWithdrawConfig(c.env);
+  const baseChains = dbRows ? overlayWithdrawChains(dbRows) : WITHDRAWAL_CHAIN_CONFIGS;
+  let chains = baseChains.filter((ch) => ch.enabled);
 
   if (tokenFilter) {
     chains = chains
@@ -242,11 +276,14 @@ withdrawConfigRoutes.get('/supportedChains', (c) => {
  * - 不传 chain：返回全局去重 token 列表，含 supportedChains[]
  * - 传 chain：返回该链支持的 token 列表，含 minWithdraw
  */
-withdrawConfigRoutes.get('/supportedTokens', (c) => {
+withdrawConfigRoutes.get('/supportedTokens', async (c) => {
   const chainFilter = c.req.query('chain');
 
+  const dbRows = await loadDepositWithdrawConfig(c.env);
+  const baseChains = dbRows ? overlayWithdrawChains(dbRows) : WITHDRAWAL_CHAIN_CONFIGS;
+
   if (chainFilter) {
-    const chain = WITHDRAWAL_CHAIN_CONFIGS.find(
+    const chain = baseChains.find(
       (ch) => ch.enabled && ch.chainId.toLowerCase() === chainFilter.toLowerCase()
     );
     if (!chain) {
@@ -261,7 +298,7 @@ withdrawConfigRoutes.get('/supportedTokens', (c) => {
   // 全局去重：同一个 symbol 合并 supportedChains
   const tokenMap = new Map<string, { symbol: string; displayName: string; iconUrl: string; supportedChains: string[]; minWithdraw: string }>();
 
-  for (const chain of WITHDRAWAL_CHAIN_CONFIGS.filter((c) => c.enabled)) {
+  for (const chain of baseChains.filter((c) => c.enabled)) {
     for (const token of chain.supportedTokens.filter((t) => t.enabled)) {
       if (!tokenMap.has(token.symbol)) {
         tokenMap.set(token.symbol, {

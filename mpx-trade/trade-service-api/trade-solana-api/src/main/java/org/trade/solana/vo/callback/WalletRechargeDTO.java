@@ -59,9 +59,20 @@ public class WalletRechargeDTO implements Serializable {
     private String coinKey;
 
     /**
+     * 原始入金链网络：Ethereum / Tron / Solana
+     * （direct 模式下资金以 SOL_USDC 上账，但此处保留用户实际充值的链）
+     */
+    private String chainNetwork;
+
+    /**
+     * 原始入金链上该币种的合约地址
+     */
+    private String contractAddress;
+
+    /**
      * 创建充值通知 DTO
      */
-    public static WalletRechargeDTO of(Long tradeAccountId, String address, BigDecimal amount, 
+    public static WalletRechargeDTO of(Long tradeAccountId, String address, BigDecimal amount,
                                        String signature, BigDecimal fee, Long slot) {
         WalletRechargeDTO dto = new WalletRechargeDTO();
         dto.setTradeAccountId(tradeAccountId);
@@ -80,6 +91,18 @@ public class WalletRechargeDTO implements Serializable {
                                        String signature, BigDecimal fee, Long slot, String coinKey) {
         WalletRechargeDTO dto = of(tradeAccountId, address, amount, signature, fee, slot);
         dto.setCoinKey(coinKey);
+        return dto;
+    }
+
+    /**
+     * 创建多链充值通知 DTO（含 coinKey + 原始链网络 + 合约地址）
+     */
+    public static WalletRechargeDTO of(Long tradeAccountId, String address, BigDecimal amount,
+                                       String signature, BigDecimal fee, Long slot, String coinKey,
+                                       String chainNetwork, String contractAddress) {
+        WalletRechargeDTO dto = of(tradeAccountId, address, amount, signature, fee, slot, coinKey);
+        dto.setChainNetwork(chainNetwork);
+        dto.setContractAddress(contractAddress);
         return dto;
     }
 }

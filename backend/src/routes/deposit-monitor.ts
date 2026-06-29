@@ -60,6 +60,26 @@ const REQUIRED_CONFIRMATIONS: Record<string, number> = {
   tron: 20,
 };
 
+// 原始入金链网络（与 mullet_deposit_withdraw_config.chain_network 对齐：Ethereum/Tron/Solana）
+const SOURCE_CHAIN_NETWORK: Record<string, string> = {
+  ETH: 'Ethereum', ETHEREUM: 'Ethereum',
+  TRON: 'Tron',
+  SOL: 'Solana', SOLANA: 'Solana',
+  BSC: 'BSC', BASE: 'Base', MATIC: 'Polygon',
+};
+
+// 原始链上各币种合约地址（key: `${chainId}_${token}`）
+const SOURCE_CONTRACT_ADDRESS: Record<string, string> = {
+  ETH_USDC:  '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
+  ETH_USDT:  '0xdAC17F958D2ee523a2206206994597C13D831ec7',
+  TRON_USDC: 'TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8',
+  TRON_USDT: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
+  SOL_USDC:  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  SOL_USDT:  'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+  BSC_USDT:  '0x55d398326f99059fF775485246999027B3197955',
+  BSC_USDC:  '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d',
+};
+
 // RPC 配置
 const getRpcUrl = (chain: string, env: Env) => {
   const ankrKey = env.ANKR_API_KEY;
@@ -1423,6 +1443,10 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     // TRON/EVM direct 模式没有真实 on-chain txHash，用 depositId 占位，确保 trade-core 每笔唯一（防 dedup 吞单）
     const effectiveTxHash = deposit.txHash || (isNonSolanaChain && isDirectMode ? depositId : null);
     if (!isConversionIntermediate) {
+    // 原始入金链 + 合约（即使 direct 模式 effectiveChainId/effectiveTokenId 映射成 SOL_USDC，也保留用户实际充值的链/合约）
+    const sourceChainNetwork   = SOURCE_CHAIN_NETWORK[chainId] ?? chainId;
+    const sourceContractAddress = SOURCE_CONTRACT_ADDRESS[`${chainId}_${deposit.token}`] ?? null;
+
     await db.insert(coboSchema.deposits).values({
       depositId,
       transactionId: effectiveTxHash,
@@ -1437,6 +1461,8 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       status: 'completed',
       confirmations: REQUIRED_CONFIRMATIONS[deposit.chain] ?? 1,
       requiredConfirmations: REQUIRED_CONFIRMATIONS[deposit.chain] ?? 1,
+      sourceChainNetwork,
+      sourceContractAddress,
       createdAt: now,
       updatedAt: now,
       completedAt: now,
@@ -1446,6 +1472,8 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
         userId: tradeAccountId,
         walletId,
         status: 'completed',
+        sourceChainNetwork,
+        sourceContractAddress,
         updatedAt: now,
         completedAt: now,
       },

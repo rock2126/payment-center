@@ -635,6 +635,8 @@ export class TransactionService {
     confirmedAt: Date | null;
     processed: boolean;
     tradeAccountId: string;  // 🔥 添加 tradeAccountId
+    sourceChainNetwork: string | null;     // 原始入金链：Ethereum/Tron/Solana
+    sourceContractAddress: string | null;  // 原始链上该币合约地址
   }>> {
     // D1/SQLite 参数限制约100个，每批最多 30 个地址（保守值）
     const BATCH_SIZE = 30;
@@ -659,6 +661,8 @@ export class TransactionService {
           createdAt: schema.deposits.createdAt,
           confirmedAt: schema.deposits.updatedAt,
           userId: schema.deposits.userId,
+          sourceChainNetwork: schema.deposits.sourceChainNetwork,
+          sourceContractAddress: schema.deposits.sourceContractAddress,
         })
         .from(schema.deposits)
         .where(
@@ -734,6 +738,8 @@ export class TransactionService {
         confirmedAt: typeof r.confirmedAt === 'number' ? new Date(r.confirmedAt) : r.confirmedAt,
         processed: r.status === 'confirmed',
         tradeAccountId,  // 🔥 使用解析后的 tradeAccountId
+        sourceChainNetwork: r.sourceChainNetwork ?? null,
+        sourceContractAddress: r.sourceContractAddress ?? null,
       };
     });
   }

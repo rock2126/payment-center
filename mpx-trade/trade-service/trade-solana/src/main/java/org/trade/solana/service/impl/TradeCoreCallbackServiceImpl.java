@@ -99,11 +99,18 @@ public class TradeCoreCallbackServiceImpl implements ITradeCoreCallbackService {
     @Override
     public boolean callbackWalletRecharge(Long tradeAccountId, String address, BigDecimal amount,
                                           String signature, BigDecimal fee, Long slot, String coinKey) {
+        return callbackWalletRecharge(tradeAccountId, address, amount, signature, fee, slot, coinKey, null, null);
+    }
+
+    @Override
+    public boolean callbackWalletRecharge(Long tradeAccountId, String address, BigDecimal amount,
+                                          String signature, BigDecimal fee, Long slot, String coinKey,
+                                          String chainNetwork, String contractAddress) {
         try {
-            log.info("回调交易系统 - 钱包充值: tradeAccountId={}, address={}, amount={}, signature={}, coinKey={}", 
-                tradeAccountId, address, amount, signature, coinKey);
-            
-            WalletRechargeDTO dto = WalletRechargeDTO.of(tradeAccountId, address, amount, signature, fee, slot, coinKey);
+            log.info("回调交易系统 - 钱包充值: tradeAccountId={}, address={}, amount={}, signature={}, coinKey={}, chainNetwork={}, contractAddress={}",
+                tradeAccountId, address, amount, signature, coinKey, chainNetwork, contractAddress);
+
+            WalletRechargeDTO dto = WalletRechargeDTO.of(tradeAccountId, address, amount, signature, fee, slot, coinKey, chainNetwork, contractAddress);
             R result = tradeCoreClient.walletRecharge(dto);
             
             if (result != null && result.isSuccess()) {

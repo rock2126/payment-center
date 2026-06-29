@@ -87,6 +87,8 @@ export const deposits = sqliteTable("deposits", {
   confirmations: integer("confirmations").default(0),
   requiredConfirmations: integer("required_confirmations"),
   tradeAccountId: text("trade_account_id"),              // 所属交易账户 ID（空=默认账户）
+  sourceChainNetwork: text("source_chain_network"),      // 原始入金链网络：Ethereum/Tron/Solana（direct 模式上账映射成 SOL 后仍保留原始链）
+  sourceContractAddress: text("source_contract_address"),// 原始入金链上该币种的合约地址
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   completedAt: integer("completed_at", { mode: "timestamp_ms" }),
@@ -463,6 +465,32 @@ export const channelTokenConfigs = sqliteTable("channel_token_configs", {
   index("idx_ctc_chain").on(table.channelId, table.chainId),
   uniqueIndex("idx_ctc_uniq").on(table.channelId, table.chainId, table.tokenSymbol),
 ]);
+
+// 出入金币种配置（由 mullet Java 定时推送同步，镜像 mullet_deposit_withdraw_config）
+// worker 不可达内网 MySQL，故由 trade-solana 周期 POST /api/deposit-config/sync 推送全量。
+export const depositWithdrawConfig = sqliteTable("deposit_withdraw_config", {
+  id:                       integer("id").primaryKey({ autoIncrement: true }),
+  configId:                 text("config_id"),                  // mullet 侧主键（字符串存，防精度丢失）
+  chainNetwork:             text("chain_network").notNull(),    // Ethereum / Tron / Solana
+  currency:                 text("currency").notNull(),         // USDC / USDT
+  icon:                     text("icon"),
+  contractAddress:          text("contract_address").notNull(),
+  contractDecimals:         integer("contract_decimals").notNull().default(6),
+  displayDecimals:          integer("display_decimals").notNull().default(4),
+  minDepositAmount:         text("min_deposit_amount").notNull().default("0"),
+  minWithdrawAmount:        text("min_withdraw_amount").notNull().default("0"),
+  maxWithdrawAmount:        text("max_withdraw_amount").notNull().default("0"),
+  withdrawServiceFeeRate:   text("withdraw_service_fee_rate").notNull().default("0"),
+  withdrawStatus:           integer("withdraw_status").notNull().default(0), // 1-开 0-关
+  depositStatus:            integer("deposit_status").notNull().default(0),  // 1-开 0-关
+  updatedAt:                integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => ({
+  uniqChainContract: uniqueIndex("idx_dwc_chain_contract").on(t.chainNetwork, t.contractAddress),
+  idxChain:          index("idx_dwc_chain").on(t.chainNetwork),
+}));
+
+export type DepositWithdrawConfig    = typeof depositWithdrawConfig.$inferSelect;
+export type NewDepositWithdrawConfig = typeof depositWithdrawConfig.$inferInsert;
 
 // 表18: 出入金币种配置表（按链+币种维护合约/限额/状态）
 export const tokenConfigs = sqliteTable("token_configs", {
