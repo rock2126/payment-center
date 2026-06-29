@@ -35,6 +35,11 @@ const MIN_TRX_SUN      = 18_000_000; // 18 TRX（15 energy + 2 带宽 + 1 余量
 const TRX_FEE_SUN      = 15_000_000; // 15 TRX 预留（覆盖 TRC-20 energy 费用）
 const MIN_TRC20_USDT   = 1_000_000n; // 1 USDT TRC-20（6 位小数）
 
+// TRON 归集目标地址白名单（应用层防护，防止 env 配置错误或注入攻击）
+const TRON_ALLOWED_DESTINATIONS = new Set([
+  'TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg', // LB_LD_TRON_ADDRESS
+]);
+
 // EVM gas 参数
 const ETH_GAS_LIMIT    = 21_000;
 const ERC20_GAS_LIMIT  = 80_000;   // ERC-20 transfer gas 上限
@@ -450,6 +455,10 @@ export async function sweepTronNative(env: Env): Promise<{ swept: number; skippe
     console.warn('[WalletSweep:TRON] LB_LD_TRON_ADDRESS not configured, skipping');
     return { swept: 0, skipped: 0, failed: 0 };
   }
+  if (!TRON_ALLOWED_DESTINATIONS.has(lbAddress)) {
+    console.error(`[WalletSweep:TRON] Destination ${lbAddress} is NOT in whitelist, aborting`);
+    return { swept: 0, skipped: 0, failed: 0 };
+  }
 
   const ankrKey = env.ANKR_API_KEY || '';
   const privy   = getPrivyClient(env);
@@ -772,6 +781,10 @@ export async function sweepTronUsdt(env: Env): Promise<{ swept: number; skipped:
   const lbTronAddress = (env as any).LB_LD_TRON_ADDRESS as string | undefined;
   if (!lbTronAddress) {
     console.warn('[WalletSweep:TRON-USDT] LB_LD_TRON_ADDRESS not configured, skipping');
+    return { swept: 0, skipped: 0, failed: 0 };
+  }
+  if (!TRON_ALLOWED_DESTINATIONS.has(lbTronAddress)) {
+    console.error(`[WalletSweep:TRON-USDT] Destination ${lbTronAddress} is NOT in whitelist, aborting`);
     return { swept: 0, skipped: 0, failed: 0 };
   }
 
