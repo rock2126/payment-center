@@ -154,6 +154,11 @@ public class PrivyDepositPollingTask {
             entity.setStatus(PrivyTransactionStatus.SUCCESS);
             entity.setConfirmedAt(System.currentTimeMillis());
 
+            // 📥 入金回调字段（worker 返回的原始链 + 合约，便于日志核对）
+            log.info("📥 入金回调字段: depositId={}, coinKey={}, amount={}, chainNetwork={}, contractAddress={}, txHash={}",
+                uniqueId, deposit.getToken(), deposit.getAmount(),
+                deposit.getChainNetwork(), deposit.getContractAddress(), deposit.getTxHash());
+
             // 保存记录
             if (privyTransactionService.saveDeposit(entity)) {
                 // 发送充值成功通知（包含 tradeAccountId）
@@ -186,8 +191,8 @@ public class PrivyDepositPollingTask {
                     // 回调失败不影响主流程
                 }
                 
-                log.info("充值处理成功: depositId={}, amount={} USD, tradeAccountId={}", 
-                    uniqueId, deposit.getAmount(), tradeAccountId);
+                log.info("充值处理成功: depositId={}, amount={} USD, tradeAccountId={}, chainNetwork={}, contractAddress={}",
+                    uniqueId, deposit.getAmount(), tradeAccountId, deposit.getChainNetwork(), deposit.getContractAddress());
                 return true;  // 🔥 成功处理，返回 true
             }
             return false;  // 🔥 保存失败，返回 false
