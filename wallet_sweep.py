@@ -47,7 +47,7 @@ PRIVY_APP_ID     = "cmbzwhjss024vl80oyqt6ege9"
 PRIVY_APP_SECRET = "privy_app_secret_4zezZGiqS2rjAEZaBUgyAqFLypemWrXkgNovhqDGGPFExVXPiWUei4mgcndJvPz3EnjSF8TpskPNFTek2HpDEps2"
 PRIVY_BASE_URL   = "https://api.privy.io"
 
-ANKR_API_KEY     = "ece132bd344dac954ec81ce2050e2373eb0787516137fae7b7b0e43539370714"
+ANKR_API_KEY     = "a8014bfeff7b3e631ad8f683830a986d7ff84d6e098e1357fd375fc8a4efe321"
 
 # 后端 admin 接口（Solana 归集用）
 BACKEND_URL      = "https://api.mulletfinance.xyz"
@@ -452,7 +452,9 @@ def evm_send_tx(wallet_id: str, chain_id: int, to: str, value_wei: int,
 
 
 def _evm_rpc(rpc_url: str, method: str, params: list):
-    r = _session.post(rpc_url, json={"jsonrpc": "2.0", "method": method, "params": params, "id": 1}, timeout=15)
+    r = _session.post(rpc_url, json={"jsonrpc": "2.0", "method": method, "params": params, "id": 1},
+                     headers={"Content-Type": "application/json", "Origin": "https://api.mulletfinance.xyz"},
+                     timeout=15)
     r.raise_for_status()
     result = r.json()
     if "error" in result:
@@ -611,7 +613,9 @@ def tron_raw_sign(wallet_id: str, tx_id_hex: str) -> str:
 
 
 def _ankr_tron_post(endpoint: str, body: dict) -> dict:
-    r = _session.post(f"{ANKR_TRON_BASE}/{endpoint.lstrip('/')}", json=body, timeout=30)
+    r = _session.post(f"{ANKR_TRON_BASE}/{endpoint.lstrip('/')}", json=body,
+                      headers={"Content-Type": "application/json", "Origin": "https://api.mulletfinance.xyz"},
+                      timeout=30)
     r.raise_for_status()
     return r.json()
 
