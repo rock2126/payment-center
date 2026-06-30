@@ -326,12 +326,14 @@ export function createCoboRoutes() {
       if (isLbLdWallet || isSafeheronHotWallet) {
         console.log('[Withdraw] Entering vault/Safeheron flow:', { isLbLdWallet, isSafeheronHotWallet, fromAddress });
 
-        // Step 1: 回收用户 MUSD（用户 Privy 钱包 → MUSD 管理钱包）
-        // tradeAccountId 对应的用户 Privy 钱包里持有 MUSD，需先回收再出 USDC
-        // 不做 burn，而是 transfer 回平台，保留 MUSD 供后续复用
+        // Step 1: 回收用户 MUSD（用户【MUSD 交易钱包】→ MUSD 管理钱包）
+        // 双钱包拆分：MUSD 在 MUSD 交易钱包（非收款钱包）；存量用户回退原钱包。
+        // transfer 回平台，保留 MUSD 供后续复用
         if (tradeAccountId) {
-          const userWalletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
-          const userWalletAddress = userWalletId ? await c.env.KV?.get(`solana:wallet:address:${userWalletId}`) : null;
+          const { getUserMusdWallet } = await import('../services/musd');
+          const _musdW = await getUserMusdWallet(c.env, String(tradeAccountId));
+          const userWalletId = _musdW?.walletId ?? null;
+          const userWalletAddress = _musdW?.address ?? null;
           if (userWalletId && userWalletAddress) {
             try {
               const requestedMicro = BigInt(Math.round(parseFloat(amount!) * 1_000_000));
@@ -531,38 +533,43 @@ export function createCoboRoutes() {
           }
 
           try {
-            // 2. 回收用户 MUSD（用户钱包 → MUSD 管理钱包，transfer 回平台，非 burn，保留复用），按 amount 全额
+            // 2. 回收用户 MUSD（用户【MUSD 交易钱包】→ MUSD 管理钱包，transfer 回平台，非 burn），按 amount 全额
+            //    双钱包拆分：MUSD 在 MUSD 交易钱包（非收款钱包 fromAddress）；存量用户回退原钱包。
             //    只回收链上实际持有的，避免 InsufficientFunds 阻塞出金（与 vault 路径 Step1 一致）
             try {
               const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
+              const { getUserMusdWallet } = await import('../services/musd');
+              const _musdW = await getUserMusdWallet(c.env, String(tradeAccountId));
               const manager = await getPlatformWallet(c.env, PlatformWalletType.MUSD_MANAGER);
               const musdDest = manager?.address ?? (c.env as any).LB_LD_SOL_ADDRESS;
               const MUSD_MINT = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
               const rpcUrl = `https://rpc.ankr.com/solana/${(c.env as any).ANKR_API_KEY}`;
               let onChainMicro = 0n;
-              try {
-                const ataResp = await fetch(rpcUrl, {
-                  method: 'POST', headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTokenAccountsByOwner',
-                    params: [fromAddress, { mint: MUSD_MINT }, { encoding: 'jsonParsed' }] }),
-                });
-                const ataData = await ataResp.json() as any;
-                const rawAmt = ataData?.result?.value?.[0]?.account?.data?.parsed?.info?.tokenAmount?.amount;
-                if (rawAmt) onChainMicro = BigInt(rawAmt);
-              } catch { /* RPC 失败保守回收 0 */ }
+              if (_musdW) {
+                try {
+                  const ataResp = await fetch(rpcUrl, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTokenAccountsByOwner',
+                      params: [_musdW.address, { mint: MUSD_MINT }, { encoding: 'jsonParsed' }] }),
+                  });
+                  const ataData = await ataResp.json() as any;
+                  const rawAmt = ataData?.result?.value?.[0]?.account?.data?.parsed?.info?.tokenAmount?.amount;
+                  if (rawAmt) onChainMicro = BigInt(rawAmt);
+                } catch { /* RPC 失败保守回收 0 */ }
+              }
               const reclaimMicro = onChainMicro < BigInt(amountMicro) ? onChainMicro : BigInt(amountMicro);
-              if (musdDest && reclaimMicro > 0n) {
-                await handleUserPrivyTransfer(c.env, walletId!, {
-                  fromAddress,
+              if (musdDest && _musdW && reclaimMicro > 0n) {
+                await handleUserPrivyTransfer(c.env, _musdW.walletId, {
+                  fromAddress: _musdW.address,
                   toAddress: musdDest,
                   amount: (Number(reclaimMicro) / 1_000_000).toFixed(6),
                   token: 'MUSD',
                   requestId: `${requestId}-musd-reclaim`,
                   memo: `musd_reclaim:withdraw:${requestId}`,
                 });
-                console.log('[Withdraw:Privy] MUSD reclaimed:', { fromAddress, reclaimMicro: reclaimMicro.toString(), musdDest });
+                console.log('[Withdraw:Privy] MUSD reclaimed:', { from: _musdW.address, reclaimMicro: reclaimMicro.toString(), musdDest });
               } else {
-                console.warn(`[Withdraw:Privy] MUSD reclaim skipped: onChain=${onChainMicro} for ${fromAddress.slice(0, 12)}`);
+                console.warn(`[Withdraw:Privy] MUSD reclaim skipped: onChain=${onChainMicro} musdWallet=${_musdW?.address?.slice(0, 12) ?? 'none'}`);
               }
             } catch (reclaimErr: any) {
               // 回收失败不阻断出金（账本已授权）
@@ -852,10 +859,11 @@ export function createCoboRoutes() {
             });
           }
 
-          // 划转(5)：仅转 USDC，MUSD 由目标侧 PrivyDepositPollingTask 检测入账后自动 mint
-          // 源侧同步 burn 等额 MUSD，保持 MUSD 与 USDC 一一对应
+          // 划转(5)：仅转 USDC（收款钱包），MUSD 由目标侧 PrivyDepositPollingTask 检测入账后自动 mint。
+          // 源侧 burn 等额 MUSD 以保持 1:1。双钱包拆分后 USDC 在收款钱包、MUSD 在 MUSD 钱包，
+          // 无法在同一笔交易里原子 transfer+burn；改为：先转 USDC（收款钱包），再单独从 MUSD 钱包 burn。
           if (changeType === 5) {
-            console.log('[Transfer] 划转 - USDC transfer + source MUSD burn (atomic)');
+            console.log('[Transfer] 划转 - USDC transfer (收款钱包) + 源侧 MUSD burn (MUSD 钱包, 非原子)');
             const transferAmountMicro = String(Math.round(parseFloat(amount!) * 1_000_000));
             const result = await handleUserPrivyTransfer(c.env, walletId!, {
               fromAddress,
@@ -864,8 +872,16 @@ export function createCoboRoutes() {
               token: 'USDC',
               requestId,
               memo,
-              burnAmountMicro: transferAmountMicro,
             });
+            // 源侧 MUSD 从【MUSD 钱包】销毁（burnMusdDirect 内部解析 MUSD 钱包；存量回退原钱包）
+            try {
+              const { burnMusdDirect } = await import('../services/musd');
+              await burnMusdDirect(c.env, transferAmountMicro, String(tradeAccountId));
+              console.log('[Transfer] 划转源侧 MUSD burned from MUSD wallet:', transferAmountMicro);
+            } catch (burnErr: any) {
+              // 非阻断：USDC 已转出；MUSD 未 burn 会导致源侧 MUSD 多 → 由三方对账兜底
+              console.error('[Transfer] ⚠️ 划转源侧 MUSD burn 失败（需对账核查）:', burnErr.message);
+            }
             await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
             return c.json({
               success: true,
@@ -880,10 +896,16 @@ export function createCoboRoutes() {
             });
           }
 
-          // 纯 MUSD 转账（TRADE_RECORD 成交记录 user→LB）：直接转，无需冻结 USDC 账本也无需 burn
+          // 纯 MUSD 转账（TRADE_RECORD 成交记录 user→LB，即 LD结算扣费）：直接转，无需冻结 USDC 也无需 burn
+          // 双钱包拆分：MUSD 在【MUSD 交易钱包】（非收款钱包 fromAddress）；存量用户回退原钱包。
           if (token === 'MUSD') {
-            const result = await handleUserPrivyTransfer(c.env, walletId!, {
-              fromAddress,
+            const { getUserMusdWallet } = await import('../services/musd');
+            const _mw = await getUserMusdWallet(c.env, String(tradeAccountId));
+            if (!_mw) {
+              return c.json({ success: false, error: 'MUSD wallet not found' }, 404);
+            }
+            const result = await handleUserPrivyTransfer(c.env, _mw.walletId, {
+              fromAddress: _mw.address,
               toAddress,
               amount,
               token: 'MUSD',
@@ -921,7 +943,9 @@ export function createCoboRoutes() {
             });
           }
 
-          // 消费(3)：burn MUSD + 转 USDC 合并为一笔原子交易
+          // 消费(3)：转 USDC（收款钱包）+ 源侧 burn MUSD。双钱包拆分后 USDC 在收款钱包、MUSD 在 MUSD 钱包，
+          // 无法同笔原子 transfer+burn；改为先转 USDC，再单独从 MUSD 钱包 burn（非原子）。
+          // 注：现行 Java 流程消费一律 token=MUSD（命中上方分支），此 USDC+burn 分支基本不触发，此处仅保证拆分后正确。
           const consumeBurnAmountMicro = changeType === 3 ? amountMicro : undefined;
 
           try {
@@ -932,8 +956,15 @@ export function createCoboRoutes() {
               token,
               requestId,
               memo,
-              burnAmountMicro: consumeBurnAmountMicro,
             });
+            if (consumeBurnAmountMicro) {
+              try {
+                const { burnMusdDirect } = await import('../services/musd');
+                await burnMusdDirect(c.env, consumeBurnAmountMicro, String(tradeAccountId));
+              } catch (burnErr: any) {
+                console.error('[Transfer] ⚠️ 消费源侧 MUSD burn 失败（需对账核查）:', burnErr.message);
+              }
+            }
 
             // 2. 成功：扣除冻结余额 + 写 withdrawal_completed 账本
             if (d1) {
@@ -1138,6 +1169,24 @@ export function createCoboRoutes() {
           await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 1800 });
         }
 
+        // 已有钱包：仅【查询】MUSD 钱包（不创建——只新注册才建，存量用户保持单钱包+回退）
+        const exMusdWalletId = await c.env.KV?.get(`solana:wallet:musd:trade-account:${accountId}`);
+        const exMusdAddress = exMusdWalletId
+          ? await c.env.KV?.get(`solana:wallet:musd:address:${exMusdWalletId}`)
+          : null;
+        // 确保多链收款地址就绪并取回（幂等）
+        let exChains: any[] = [];
+        try {
+          const { buildUserChainAddresses } = await import('./deposit-address');
+          const r = await buildUserChainAddresses(c.env, String(accountId), null, { ensure: true });
+          exChains = Array.isArray(r) ? r : (r ? [r] : []);
+        } catch (e: any) {
+          console.error('[v1/wallet/create] ⚠️ ensure ETH/TRON (existing) failed:', e.message);
+        }
+        const exPick = (id: string) => exChains.find(d => d?.chainId === id) ?? {} as any;
+        const exEth = exPick('ETH');
+        const exTron = exPick('TRON');
+
         return c.json({
           code: 200,
           msg: "操作成功",
@@ -1149,7 +1198,18 @@ export function createCoboRoutes() {
             walletName: walletName || `wallet_${accountId}`,
             walletType: "Privy Server Wallet",
             isNew: false,
-            message: "TradeAccount already has a wallet address"
+            message: "TradeAccount already has a wallet address",
+            receiving: {
+              sol: walletAddress,
+              ethereum: exEth.address ?? null,
+              tron: exTron.address ?? null,
+              evmWalletId: exEth.walletId ?? null,
+              tronWalletId: exTron.walletId ?? null,
+            },
+            musd: {
+              sol: exMusdAddress ?? null,   // 存量用户为 null → MUSD 走回退原钱包
+              walletId: exMusdWalletId ?? null,
+            },
           }
         });
       }
@@ -1213,7 +1273,39 @@ export function createCoboRoutes() {
         }
       }
 
-      // 返回与 Java 兼容的格式
+      // ── 创建第二个 Solana 钱包：MUSD 交易钱包（持 MUSD：入金发放/出金回收/LD结算/返佣/活动奖励）──
+      // 与收款钱包分离；【不】写 deposit:hot / userDepositAddresses —— 它不收款、不参与入金扫描与归集。
+      let musdWalletAddress: string | null = null;
+      let musdWalletId: string | null = null;
+      try {
+        const musdWallet = await privyNode.wallets().create({
+          chain_type: 'solana',
+          ...walletOwnerParams(c.env),
+        });
+        musdWalletAddress = musdWallet.address;
+        musdWalletId = musdWallet.id;
+        await c.env.KV?.put(`solana:wallet:musd:trade-account:${accountId}`, musdWallet.id);
+        await c.env.KV?.put(`solana:wallet:musd:address:${musdWallet.id}`, musdWallet.address);
+        await c.env.KV?.put(`solana:wallet:musd:by-address:${musdWallet.address}`, accountId);
+        console.log('[v1/wallet/create] Created Privy Solana MUSD wallet:', musdWallet.address);
+      } catch (e: any) {
+        console.error('[v1/wallet/create] ⚠️ Failed to create MUSD wallet:', e.message);
+      }
+
+      // ── 确保并取回多链收款地址（SOL/ETH/TRON，全 Privy）──
+      let receivingChains: any[] = [];
+      try {
+        const { buildUserChainAddresses } = await import('./deposit-address');
+        const r = await buildUserChainAddresses(c.env, String(accountId), null, { ensure: true });
+        receivingChains = Array.isArray(r) ? r : (r ? [r] : []);
+      } catch (e: any) {
+        console.error('[v1/wallet/create] ⚠️ Failed to ensure ETH/TRON addresses:', e.message);
+      }
+      const pick = (id: string) => receivingChains.find(d => d?.chainId === id) ?? {} as any;
+      const ethAddr = pick('ETH');
+      const tronAddr = pick('TRON');
+
+      // 返回与 Java 兼容的格式（walletAddress 兼容旧字段=收款 SOL；新增 receiving/musd 区分地址）
       return c.json({
         code: 200,
         msg: "操作成功",
@@ -1225,7 +1317,19 @@ export function createCoboRoutes() {
           walletName: walletName || `wallet_${accountId}`,
           walletType: "Privy Server Wallet",
           isNew: true,
-          message: "Created new Privy Server Wallet"
+          message: "Created new Privy Server Wallet",
+          // 双钱包拆分：收款（SOL/ETH/TRON）与 MUSD 交易钱包区分，供 Java/trade-core 存储
+          receiving: {
+            sol: wallet.address,
+            ethereum: ethAddr.address ?? null,
+            tron: tronAddr.address ?? null,
+            evmWalletId: ethAddr.walletId ?? null,
+            tronWalletId: tronAddr.walletId ?? null,
+          },
+          musd: {
+            sol: musdWalletAddress,
+            walletId: musdWalletId,
+          },
         }
       });
 

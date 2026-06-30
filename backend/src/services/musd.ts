@@ -147,7 +147,7 @@ function buildCreateAtaIdempotentIx(
   });
 }
 
-/** 从 KV 查询用户的 Privy Solana 钱包地址和 walletId */
+/** 从 KV 查询用户的 Privy Solana 收款钱包地址和 walletId */
 export async function getUserSolanaWallet(
   env: Env,
   tradeAccountId: string,
@@ -158,6 +158,27 @@ export async function getUserSolanaWallet(
   const address = await env.KV!.get(`solana:wallet:address:${walletId}`);
   if (!address) return null;
   return { address, walletId };
+}
+
+/**
+ * 查询用户的 Privy Solana 【MUSD 交易钱包】（持 MUSD：入金发放/出金回收/LD结算/返佣/活动奖励）。
+ *
+ * 双钱包拆分后，MUSD 与收款分离：新注册用户有独立 MUSD 钱包（KV `solana:wallet:musd:trade-account:`）。
+ * 存量用户（拆分前注册、无 MUSD 钱包、MUSD 仍在原收款钱包上）→ 回退到 getUserSolanaWallet，
+ * 保证"只新注册生效、存量零迁移、不破坏"。所有 MUSD 收发/铸销都应解析此钱包。
+ */
+export async function getUserMusdWallet(
+  env: Env,
+  tradeAccountId: string,
+): Promise<{ address: string; walletId: string } | null> {
+  if (!env.KV || !tradeAccountId) return null;
+  const walletId = await env.KV!.get(`solana:wallet:musd:trade-account:${tradeAccountId}`);
+  if (walletId) {
+    const address = await env.KV!.get(`solana:wallet:musd:address:${walletId}`);
+    if (address) return { address, walletId };
+  }
+  // 存量用户无独立 MUSD 钱包 → 回退原收款钱包（MUSD 历史就在那）
+  return getUserSolanaWallet(env, tradeAccountId);
 }
 
 /** 创建 Privy 客户端 */
@@ -519,8 +540,8 @@ export async function mintMusdDirect(
   const amountBn = parseAmountToBigInt(amount);
   if (amountBn <= 0n) throw new Error('mint amount must be > 0');
 
-  // 从 KV 查询用户 Privy Solana 钱包地址
-  const userWallet = await getUserSolanaWallet(env, tradeAccountId);
+  // MUSD 铸入用户【MUSD 交易钱包】（双钱包拆分：与收款钱包分离；存量用户回退原钱包）
+  const userWallet = await getUserMusdWallet(env, tradeAccountId);
   if (!userWallet) {
     throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
   }
@@ -635,8 +656,8 @@ export async function burnMusdDirect(
   const amountBn = BigInt(amount);
   if (amountBn <= 0n) throw new Error('burn amount must be > 0');
 
-  // 从 KV 查询用户 Privy Solana 钱包信息
-  const userWallet = await getUserSolanaWallet(env, tradeAccountId);
+  // MUSD 从用户【MUSD 交易钱包】销毁（双钱包拆分；存量用户回退原钱包）
+  const userWallet = await getUserMusdWallet(env, tradeAccountId);
   if (!userWallet) {
     throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
   }
@@ -731,7 +752,7 @@ export async function transferMusd(
   const amountBn = BigInt(amount);
   if (amountBn <= 0n) throw new Error('transfer amount must be > 0');
 
-  const userWallet = await getUserSolanaWallet(env, fromTradeAccountId);
+  const userWallet = await getUserMusdWallet(env, fromTradeAccountId);
   if (!userWallet) {
     throw new Error(`No Privy Solana wallet found for tradeAccountId=${fromTradeAccountId}`);
   }
@@ -855,7 +876,8 @@ export async function transferMusdFromWarmVault(
   const amountBn = parseAmountToBigInt(amount);
   if (amountBn <= 0n) throw new Error('transfer amount must be > 0');
 
-  const userWallet = await getUserSolanaWallet(env, tradeAccountId);
+  // MUSD 从 warm vault 转入用户【MUSD 交易钱包】（入金发放路径；存量用户回退原钱包）
+  const userWallet = await getUserMusdWallet(env, tradeAccountId);
   if (!userWallet) {
     throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
   }

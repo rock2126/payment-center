@@ -26,7 +26,7 @@ import {
   sweepUsdcToAddress,
   sweepUsdcToLbLd,
   sweepSplTokenToAddress,
-  getUserSolanaWallet,
+  getUserMusdWallet,
 } from './musd';
 import { createTransactionService } from './safeheron/transaction.service';
 
@@ -60,12 +60,14 @@ export async function issueMusdToUser(
   if (amount <= 0n) throw new Error('issue amount must be > 0');
 
   // 1) 解析 MUSD 管理钱包（Safeheron）
+  // 仅当配置了【真实 Safeheron accountKey】(safeheronWalletId 或 env) 才走 Safeheron；
+  // 否则（如平台钱包仅配了地址=9GCW 占位、无 Safeheron 托管）回落温钱包。不可用内部 walletId 冒充 Safeheron key。
   const manager = await getPlatformWallet(env, PlatformWalletType.MUSD_MANAGER);
-  const managerWalletId = manager?.safeheronWalletId ?? manager?.walletId ?? env.SAFEHERON_MUSD_MANAGER_WALLET_ID;
+  const managerWalletId = manager?.safeheronWalletId ?? env.SAFEHERON_MUSD_MANAGER_WALLET_ID;
   const managerAddress = manager?.address;
 
-  // 2) 用户 Solana 收款地址
-  const userWallet = await getUserSolanaWallet(env, tradeAccountId);
+  // 2) 用户 MUSD 交易钱包地址（入金 1:1 发放 MUSD 的目标；双钱包拆分，存量用户回退原钱包）
+  const userWallet = await getUserMusdWallet(env, tradeAccountId);
   if (!userWallet) throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
 
   // 3) 优先 Safeheron 路径（§2.3 入金 MUSD 发放 = Safeheron 签名）

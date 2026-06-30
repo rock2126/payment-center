@@ -195,10 +195,25 @@ public class SolanajClientImpl implements ISolanajClient {
 			PrivyWalletCreateResponse response = cfWorkersApiService.createWallet(request);
 			
 			if (response != null && response.getSuccess() && response.getAddress() != null) {
-				log.info("创建钱包成功: tradeAccountId={}, address={}", tradeAccountId, response.getAddress());
-				// 将新钱包地址加入缓存，便于充值轮询
-				privyTransactionService.addWalletToCache(response.getAddress());
-				return R.data(CreateWalletResultVO.success(response.getAddress()));
+				// 双钱包拆分：收款 Solana = getAddress()；另含 ETH/TRON 收款地址 + MUSD 交易钱包地址
+				log.info("创建钱包成功: tradeAccountId={}, sol(收款)={}, eth={}, tron={}, musd={}",
+						tradeAccountId, response.getReceivingSolAddress(), response.getEthereumAddress(),
+						response.getTronAddress(), response.getMusdAddress());
+				// 只把收款 Solana 地址加入充值轮询缓存（MUSD 钱包不收款，不入缓存）
+				privyTransactionService.addWalletToCache(response.getReceivingSolAddress());
+
+				CreateWalletResultVO result = CreateWalletResultVO.success(response.getReceivingSolAddress());
+				result.setSolanaReceivingAddress(response.getReceivingSolAddress());
+				result.setEthereumAddress(response.getEthereumAddress());
+				result.setTronAddress(response.getTronAddress());
+				result.setMusdAddress(response.getMusdAddress());
+				result.setSolanaWalletId(response.getWalletId());
+				result.setMusdWalletId(response.getMusdWalletId());
+				if (response.getData() != null && response.getData().getReceiving() != null) {
+					result.setEvmWalletId(response.getData().getReceiving().getEvmWalletId());
+					result.setTronWalletId(response.getData().getReceiving().getTronWalletId());
+				}
+				return R.data(result);
 			} else {
 				String error = response != null ? response.getError() : "Unknown error";
 				log.error("创建钱包失败: tradeAccountId={}, error={}", tradeAccountId, error);
