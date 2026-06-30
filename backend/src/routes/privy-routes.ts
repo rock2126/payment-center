@@ -300,7 +300,7 @@ export function createCoboRoutes() {
       }
 
       // ── 直接出金（原有逻辑）─────────────────────────────────────────
-      // 检查是否是平台钱包（LB/LD 金库）：查 D1 platform_wallets，兼容旧 usdc_hot 和新 Mullet Collection
+      // 检查是否是平台钱包（LB/LD 金库）：查 D1 platform_wallets（sol_collect 归集 / withdraw_hot 出金热钱包等）
       const { listPlatformWallets: _listPwForWithdraw } = await import('../services/platform-wallet');
       const _platformWalletsForWithdraw = await _listPwForWithdraw(c.env);
       const isLbLdWallet = _platformWalletsForWithdraw.some(w => w.address?.toLowerCase() === fromAddress.toLowerCase());
@@ -762,7 +762,7 @@ export function createCoboRoutes() {
       // 生成 requestId
       const requestId = providedRequestId || `TF-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
 
-      // 检查是否是平台钱包（LB/LD 金库）：查 D1 platform_wallets，兼容旧 usdc_hot 和新 Mullet Collection
+      // 检查是否是平台钱包（LB/LD 金库）：查 D1 platform_wallets（sol_collect 归集 / withdraw_hot 出金热钱包等）
       const { listPlatformWallets: _listPwForTransfer } = await import('../services/platform-wallet');
       const _platformWalletsForTransfer = await _listPwForTransfer(c.env);
       const isLbLdWallet = _platformWalletsForTransfer.some(w => w.address?.toLowerCase() === fromAddress.toLowerCase());

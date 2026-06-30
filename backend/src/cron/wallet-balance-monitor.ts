@@ -595,7 +595,7 @@ export async function checkPlatformWalletHealth(env: Env): Promise<void> {
     const { listPlatformWallets } = await import('../services/platform-wallet');
     const { createWalletService } = await import('../services/safeheron/wallet.service');
     const wallets = await listPlatformWallets(env);
-    const hot = wallets.find((w) => w.type === 'usdc_hot');
+    const hot = wallets.find((w) => w.type === 'withdraw_hot');
     if (!hot || !hot.healthCapacity || !hot.safeheronWalletId || !hot.coinKey) return;
 
     const svc = createWalletService(env);
@@ -608,7 +608,7 @@ export async function checkPlatformWalletHealth(env: Env): Promise<void> {
     const threshold = parseFloat(hot.healthCapacity);
     if (!isNaN(threshold) && threshold > 0 && balance < threshold) {
       await sendLarkMessage(
-        `⚠️ [平台钱包预警] USDC 热钱包余额 ${balance} 低于健康阈值 ${threshold}\n` +
+        `⚠️ [平台钱包预警] 出金热钱包余额 ${balance} 低于健康阈值 ${threshold}\n` +
         `地址: ${hot.address}\n请人工从冷钱包审批补仓：POST /admin/platform-wallets/cold-to-hot`,
       );
     }

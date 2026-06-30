@@ -756,12 +756,12 @@ export const platformWallets = sqliteTable("platform_wallets", {
   avatarUrl:      text("avatar_url"),                     // 头像图片URL
   // type（V2.0 六大平台钱包）:
   //   sol_collect   — Safeheron SOL 归集钱包（承接全用户 USDC/USDT 入金归集；旧名 usdc_cold）
-  //   usdc_hot      — USDC 热钱包（出金调度）
+  //   withdraw_hot  — 多链出金热钱包（SOL/EVM(ETH·BSC)/TRON，Safeheron 托管）
   //   musd_manager  — MUSD 管理钱包（入金发放 + 出金回收）
   //   musd_ld       — LD 交易结算钱包（盈亏/手续费/库存费）
   //   musd_agent    — 代理商返佣钱包
   //   musd_activity — 活动支出钱包
-  // 兼容旧值：cold → sol_collect(旧 usdc_cold)、hot → usdc_hot
+  // 兼容旧值：cold → sol_collect(旧 usdc_cold)、hot → withdraw_hot(旧 usdc_hot)
   type:           text("type").notNull(),
   // safeheronWalletId: 对应 Safeheron Vault Account 的 accountKey（平台钱包全部由 Safeheron 托管签名）
   safeheronWalletId: text("safeheron_wallet_id"),

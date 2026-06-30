@@ -153,9 +153,9 @@ export interface Env {
 	WITHDRAW_HOT_WALLET_MIN_USDC?: string;  // 出金热钱包 USDC/USDT 余额告警阈值，默认 200
 	SAFEHERON_WARM_WALLET_ID?: string;
 	SAFEHERON_WARM_WALLET_SOLANA_ADDRESS?: string;
-	// 六大平台钱包 Safeheron walletId（DB platform_wallets 未落库时的兜底；§3）
+	// 平台钱包 Safeheron walletId（DB platform_wallets 未落库时的兜底；§3）
+	// 注：sol_collect(归集) 沿用 SAFEHERON_USDC_COLD_WALLET_ID；withdraw_hot(多链出金热钱包) 用 SAFEHERON_HOT_WALLET_ID(*_ETH/_TRON)
 	SAFEHERON_USDC_COLD_WALLET_ID?: string;
-	SAFEHERON_USDC_HOT_WALLET_ID?: string;
 	SAFEHERON_MUSD_MANAGER_WALLET_ID?: string;
 	SAFEHERON_MUSD_LD_WALLET_ID?: string;
 	SAFEHERON_MUSD_AGENT_WALLET_ID?: string;

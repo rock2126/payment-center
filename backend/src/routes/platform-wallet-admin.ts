@@ -148,7 +148,7 @@ app.post('/cold-to-hot', async (c) => {
     }
 
     const cold = await getPlatformWallet(c.env, PlatformWalletType.SOL_COLLECT);
-    const hot = await getPlatformWallet(c.env, PlatformWalletType.USDC_HOT);
+    const hot = await getPlatformWallet(c.env, PlatformWalletType.WITHDRAW_HOT);
     const coldWalletId = cold?.safeheronWalletId ?? cold?.walletId;
     const hotWalletId = hot?.safeheronWalletId ?? hot?.walletId;
     if (!coldWalletId || !hotWalletId) {
@@ -164,7 +164,7 @@ app.post('/cold-to-hot', async (c) => {
       note: body.note ?? 'Cold→Hot replenishment (manual approval)',
     });
 
-    return c.json({ ok: true, data: { txKey: tx.txKey, amount, from: 'sol_collect', to: 'usdc_hot' } });
+    return c.json({ ok: true, data: { txKey: tx.txKey, amount, from: 'sol_collect', to: 'withdraw_hot' } });
   } catch (error: any) {
     console.error('[PlatformWallet] cold-to-hot error:', error);
     return c.json({ ok: false, error: error.message }, 500);
