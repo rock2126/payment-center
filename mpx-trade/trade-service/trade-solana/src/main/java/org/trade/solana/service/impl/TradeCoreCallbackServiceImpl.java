@@ -91,6 +91,32 @@ public class TradeCoreCallbackServiceImpl implements ITradeCoreCallbackService {
     }
 
     @Override
+    public boolean callbackWithdrawFinalSuccess(Long solanaSyncId, String realTxHash, Long tradeAccountId) {
+        try {
+            log.info("回调交易系统 - 出金最终成功(真实txHash): solanaSyncId={}, txHash={}, tradeAccountId={}",
+                solanaSyncId, realTxHash, tradeAccountId);
+            // 复用 recordStatusReturn（fee/slot=null，trade-core 据此写入 signature 并完成记录）
+            RecordStatusReturnDTO dto = RecordStatusReturnDTO.success(solanaSyncId, realTxHash, null, null);
+            R result = tradeCoreClient.recordStatusReturn(dto);
+            if (result != null && result.isSuccess()) {
+                log.info("回调交易系统 出金最终成功: solanaSyncId={}, txHash={}", solanaSyncId, realTxHash);
+                return true;
+            }
+            String msg = result != null ? result.getMsg() : null;
+            // trade-core 回"已完成"：旧流程遗留记录（已被提交时的回调完成），无法再更新，视为终态停止轮询，避免无限重试刷屏
+            if (msg != null && (msg.contains("已完成") || msg.contains("已完结"))) {
+                log.info("回调交易系统 出金已是完成态(旧记录,无法覆盖 signature): solanaSyncId={}, msg={}", solanaSyncId, msg);
+                return true;
+            }
+            log.warn("回调交易系统 出金最终成功失败(可重试): solanaSyncId={}, msg={}", solanaSyncId, msg);
+            return false;
+        } catch (Exception e) {
+            log.error("回调交易系统 出金最终成功异常(可重试): solanaSyncId={}", solanaSyncId, e);
+            return false;
+        }
+    }
+
+    @Override
     public boolean callbackWalletRecharge(Long tradeAccountId, String address, BigDecimal amount,
                                           String signature, BigDecimal fee, Long slot) {
         return callbackWalletRecharge(tradeAccountId, address, amount, signature, fee, slot, null);

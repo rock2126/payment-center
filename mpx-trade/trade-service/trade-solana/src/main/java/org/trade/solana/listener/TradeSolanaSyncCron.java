@@ -636,23 +636,22 @@ public class TradeSolanaSyncCron {
     /**
      * Safeheron 出金最终确认 + 回调 trade-core（每 30 秒执行一次）
      *
-     * 新出金流程的确认环节。背景：trade-core 收到第一次完成回调后即把记录置"完成态"、
-     * 之后拒绝任何更新（"上链记录状态已完成"）。所以提交时【不能】把 Safeheron txKey 回调给它，
-     * 否则真实 txHash 永远写不进去。改为：提交后记录留在 privy_transaction.SUBMITTED，
-     * 由本任务查 Safeheron /withdraw/status：
-     *   - success + 真实 txHash → 用【真实 txHash】回调 trade-core（callbackMemoSent，首次且唯一一次完成回调），
-     *                             trade-core 直接拿到真实 hash；回调成功后置 privy_transaction=SUCCESS（停止轮询）。
+     * 新出金流程的确认环节。背景：trade-core 收到第一次完成回调后即把记录置"完成态"、之后拒绝任何更新
+     * （"上链记录状态已完成"）。所以提交时【不能】把 Safeheron txKey 回调给它，否则真实 txHash 再也写不进去。
+     * 改为：提交时不回调，出金记录以 privy_transaction 为准（非终态），由本任务查 Safeheron /withdraw/status：
+     *   - success + 真实 txHash → 用【真实 txHash】回调 trade-core（首次且唯一一次完成回调）；
+     *                             回调成功（或旧记录已完成）→ 把真实 txHash 写回 privy_transaction 并置 SUCCESS，停止轮询。
      *   - failed / rejected     → 仅告警，留人工处理（退款涉及资金，不自动触发，避免误判 status 造成双花）。
      *   - 其它（pending 等）     → 不动，下一轮再查。
      *
-     * 仅取近 24h 的 SUBMITTED 记录，排除旧流程已完成的历史记录（trade-core 已完成会拒绝回调、导致刷屏）。
-     * 完全信任 Safeheron 状态，不做任何链上 RPC 确认。
+     * 出金已从 PrivyStatusPollCron / PrivyDepositPollingTask 的 Privy 轮询中排除（见 getPendingTransactions），
+     * 不会再被用 Privy 端点查 Safeheron txKey 而把状态写乱。不设时间窗（出金可能挂人工审核 >24h 仍需确认），
+     * 历史旧记录由"回调被拒已完成→自愈置 SUCCESS"一轮清理。完全信任 Safeheron 状态，不做链上 RPC 确认。
      */
     @Scheduled(cron = "0/30 * * * * ?")
     public void pollSafeheronWithdrawAndCallback() {
         try {
-            long since = System.currentTimeMillis() - 24 * 60 * 60 * 1000L;
-            List<PrivyTransactionEntity> list = privyTransactionService.getSubmittedWithdrawals(50, since);
+            List<PrivyTransactionEntity> list = privyTransactionService.getPendingWithdrawals(50);
             if (list.isEmpty()) {
                 return;
             }
@@ -672,16 +671,17 @@ public class TradeSolanaSyncCron {
                     if (st.isSuccess() && st.getTxHash() != null && !st.getTxHash().isEmpty()) {
                         // 最终成功 → 用真实 txHash 回调 trade-core（首次/唯一一次完成回调）
                         String realTxHash = st.getTxHash();
-                        boolean ok = tradeCoreCallbackService.callbackMemoSent(
+                        boolean done = tradeCoreCallbackService.callbackWithdrawFinalSuccess(
                                 syncId, realTxHash, ptx.getTradeAccountId());
-                        if (ok) {
+                        if (done) {
+                            // done=true：trade-core 已接受成功，或旧记录已完成（均为终态）→ 真实 hash 落 privy_transaction、置 SUCCESS，停止轮询
                             ptx.setStatus(PrivyTransactionStatus.SUCCESS);
                             ptx.setTxHash(realTxHash);
                             ptx.setUpdatedAt(System.currentTimeMillis());
                             privyTransactionService.updateById(ptx);
-                            log.info("出金最终成功，已用真实 txHash 回调 trade-core: syncId={}, txHash={}", syncId, realTxHash);
+                            log.info("出金最终成功并回调 trade-core 完成: syncId={}, txHash={}", syncId, realTxHash);
                         } else {
-                            log.warn("出金真实 txHash 回调 trade-core 失败，下一轮重试: syncId={}, txHash={}", syncId, realTxHash);
+                            log.warn("出金真实 txHash 回调 trade-core 失败(可重试)，下一轮重试: syncId={}, txHash={}", syncId, realTxHash);
                         }
                     } else if ("failed".equalsIgnoreCase(chainStatus) || "rejected".equalsIgnoreCase(chainStatus)) {
                         // 最终失败 → 仅告警，人工核实后处理退款（不自动回调，避免误判双花）

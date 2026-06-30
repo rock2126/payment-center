@@ -47,6 +47,22 @@ public interface ITradeCoreCallbackService {
     boolean callbackMemoSent(Long solanaSyncId, String signature, Long tradeAccountId);
 
     /**
+     * 出金最终成功回调（用真实链上 txHash 完成 trade-core 记录）。
+     *
+     * 新出金流程专用：提交时不回调，Safeheron 确认成功后才调本方法，把真实 txHash 作为 trade-core 的
+     * 首次（也是唯一一次）完成回调，避免提交时先发 txKey 把记录"完成"后再也改不了。
+     *
+     * 返回值（调用方据此决定是否停止轮询）：
+     *   true  = trade-core 已接受成功，或该记录已是完成态（旧流程遗留，trade-core 回"已完成"）——均应置本地终态停止轮询；
+     *   false = 可重试失败（网络异常 / trade-core 其它错误）——保持非终态，下一轮重试。
+     *
+     * @param solanaSyncId   trade_solana_sync 主键
+     * @param realTxHash     真实链上交易 hash
+     * @param tradeAccountId 交易账户ID（日志）
+     */
+    boolean callbackWithdrawFinalSuccess(Long solanaSyncId, String realTxHash, Long tradeAccountId);
+
+    /**
      * 回调钱包充值
      *
      * @param tradeAccountId 交易账户ID

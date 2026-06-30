@@ -74,17 +74,17 @@ public interface IPrivyTransactionService extends IService<PrivyTransactionEntit
     List<PrivyTransactionEntity> getRetryTransactions();
 
     /**
-     * 查询近期已提交（SUBMITTED）但尚未回调 trade-core 的出金交易。
+     * 查询尚未到终态、待 Safeheron 确认的出金交易（type=WITHDRAW，status 非 SUCCESS/FAILED，且已有 Safeheron txKey）。
      *
-     * 新出金流程：提交时不回调 trade-core（不发 txKey），记录留在 SUBMITTED；
-     * 由轮询任务查 Safeheron 最终状态，成功后才用真实 txHash 回调 trade-core 完成。
-     * sinceMillis 时间窗用于排除历史（旧流程已完成）记录，避免对已完成记录重复回调刷屏。
+     * 新出金流程：提交时不回调 trade-core（不发 txKey），出金记录以 privy_transaction 为准；
+     * 由 pollSafeheronWithdrawAndCallback 查 Safeheron /withdraw/status，成功后用真实 txHash 回调 trade-core，
+     * 并把本记录置 SUCCESS（终态）停止轮询。不设时间窗（出金可能挂人工审核 >24h），历史旧记录由
+     * "回调被拒已完成 → 自愈置 SUCCESS"一轮清理，不会持续刷屏。
      *
-     * @param limit       最大数量
-     * @param sinceMillis 仅取 created_at 大于此时间戳（epoch ms）的记录
-     * @return 待轮询确认的出金交易列表
+     * @param limit 最大数量
+     * @return 待确认的出金交易列表
      */
-    List<PrivyTransactionEntity> getSubmittedWithdrawals(int limit, long sinceMillis);
+    List<PrivyTransactionEntity> getPendingWithdrawals(int limit);
 
     /**
      * 重试交易

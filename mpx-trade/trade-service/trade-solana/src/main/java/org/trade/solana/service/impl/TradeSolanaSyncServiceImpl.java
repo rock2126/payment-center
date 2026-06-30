@@ -8,7 +8,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.trade.solana.entity.TradeSolanaSyncEntity;
 import org.trade.solana.enums.TradeSyncStatus;
-import org.trade.solana.enums.TradeSyncType;
 import org.trade.solana.mapper.SyncSolanaMapper;
 import org.trade.solana.mapper.TradeSolanaSyncMapper;
 import org.trade.solana.service.ITradeSolanaSyncService;
@@ -90,29 +89,6 @@ public class TradeSolanaSyncServiceImpl extends ServiceImpl<TradeSolanaSyncMappe
             updateWrapper.set("status", TradeSyncStatus.SOLANA_WAIT.getCode());
         }
         
-        return update(updateWrapper);
-    }
-
-    @Override
-    public List<TradeSolanaSyncEntity> getWithdrawRecordsNeedingTxHash(int limit) {
-        QueryWrapper<TradeSolanaSyncEntity> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq("type", TradeSyncType.WITHDRAW.getCode());
-        queryWrapper.eq("status", TradeSyncStatus.SOLANA_SUCCESS.getCode());
-        queryWrapper.isNotNull("signature");
-        queryWrapper.ne("signature", "");
-        // signature 仍是 Safeheron 内部 key（txs... / withdraw:...），尚未回填成真实链上 hash
-        queryWrapper.and(w -> w.likeRight("signature", "txs").or().likeRight("signature", "withdraw:"));
-        queryWrapper.orderByAsc("id");
-        queryWrapper.last("LIMIT " + limit);
-        return list(queryWrapper);
-    }
-
-    @Override
-    public boolean backfillSignature(Long id, String signature) {
-        UpdateWrapper<TradeSolanaSyncEntity> updateWrapper = new UpdateWrapper<>();
-        updateWrapper.eq("id", id);
-        updateWrapper.set("signature", signature);
-        updateWrapper.set("update_time", new Date());
         return update(updateWrapper);
     }
 

@@ -17,8 +17,6 @@ import org.trade.solana.service.ICfWorkersApiService;
 import org.trade.solana.vo.privy.PrivyAddressesResponse;
 import org.trade.solana.vo.privy.PrivyTransferRequest;
 import org.trade.solana.vo.privy.PrivyTransferResponse;
-import org.trade.solana.vo.privy.PrivyWithdrawRequest;
-import org.trade.solana.vo.privy.PrivyWithdrawResponse;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
@@ -164,6 +162,10 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
         ));
         queryWrapper.ne("type", PrivyTransactionType.DEPOSIT.getCode()); // 充值单独处理
         queryWrapper.ne("type", PrivyTransactionType.MEMO.getCode()); // Memo 通过 Solana RPC 确认，不需要 Privy 轮询
+        // 出金（WITHDRAW）走 Safeheron，privy_transaction_id 是 Safeheron txKey，
+        // 用 Privy 端点 /api/v1/transactions/{txKey} 查不到、会把状态错误写回 PENDING；
+        // 出金由 TradeSolanaSyncCron.pollSafeheronWithdrawAndCallback 用 Safeheron /withdraw/status 专管。
+        queryWrapper.ne("type", PrivyTransactionType.WITHDRAW.getCode());
         queryWrapper.orderByAsc("created_at");
         return this.list(queryWrapper);
     }
@@ -193,12 +195,17 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
     }
 
     @Override
-    public List<PrivyTransactionEntity> getSubmittedWithdrawals(int limit, long sinceMillis) {
+    public List<PrivyTransactionEntity> getPendingWithdrawals(int limit) {
         QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq("type", PrivyTransactionType.WITHDRAW.getCode());
-        queryWrapper.eq("status", PrivyTransactionStatus.SUBMITTED.getCode());
-        queryWrapper.gt("created_at", sinceMillis);
+        // 非终态：排除已成功 / 已失败（含被历史 Privy 轮询误写成 PENDING 的，也一并捞到重新确认）
+        queryWrapper.notIn("status", Arrays.asList(
+            PrivyTransactionStatus.SUCCESS.getCode(),
+            PrivyTransactionStatus.FAILED.getCode()
+        ));
         queryWrapper.isNotNull("sync_solana_id");
+        queryWrapper.isNotNull("privy_transaction_id");      // 已提交、拿到 Safeheron txKey 才可查状态
+        queryWrapper.ne("privy_transaction_id", "");
         queryWrapper.orderByAsc("id");
         queryWrapper.last("LIMIT " + limit);
         return this.list(queryWrapper);
@@ -221,26 +228,15 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
             }
             entity.setRetryCount(entity.getRetryCount() + 1);
 
-            if (entity.getType() == PrivyTransactionType.WITHDRAW) {
-                // 重试提现
-                PrivyWithdrawRequest request = new PrivyWithdrawRequest();
-                request.setTradeAccountId(entity.getTradeAccountId());
-                request.setFromAddress(entity.getFromAddress());
-                request.setToAddress(entity.getToAddress());
-                request.setAmount(entity.getAmount());
-                request.setRequestId(entity.getRequestId());
-
-                PrivyWithdrawResponse response = cfWorkersApiService.withdraw(request);
-                if (response != null && response.getSuccess()) {
-                    entity.setStatus(PrivyTransactionStatus.PENDING);
-                    entity.setPrivyTransactionId(response.getPrivyTransactionId());
-                }
-            } else if (entity.getType() == PrivyTransactionType.TRANSFER_CONSUME 
+            // WITHDRAW / TRANSFER_* 的重试统一由 TradeSolanaSyncCron 负责（扫 trade_solana_sync=10 重跑
+            // executeWithdrawWithMemo / executeTransferWithMemo，携带完整 swap 字段与 Memo）。此处跳过，避免：
+            //   1) 两个 cron 同时调 backend 造成重复出金/转账（vault drain）；
+            //   2) 这里重建请求丢失 isSwap/swapChain/swapChainToken/token，导致多链出金发错到 Solana。
+            if (entity.getType() == PrivyTransactionType.WITHDRAW
+                    || entity.getType() == PrivyTransactionType.TRANSFER_CONSUME
                     || entity.getType() == PrivyTransactionType.TRANSFER_REFUND
                     || entity.getType() == PrivyTransactionType.TRANSFER_COMMISSION) {
-                // TRANSFER_REFUND/COMMISSION（返佣/赠金/退款）由 TradeSolanaSyncCron 统一管理重试，此处跳过
-                // 避免两个 cron 同时调用 backend 导致重复转账（vault drain）
-                log.warn("[retryTransaction] 跳过 {} 类型重试，由 TradeSolanaSyncCron 管理: id={}",
+                log.warn("[retryTransaction] 跳过 {} 类型重试，由 TradeSolanaSyncCron 统一管理: id={}",
                     entity.getType(), entity.getId());
                 return false;
             }
