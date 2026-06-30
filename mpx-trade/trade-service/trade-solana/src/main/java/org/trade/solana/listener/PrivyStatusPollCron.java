@@ -13,6 +13,8 @@ import org.trade.solana.vo.privy.PrivyTransactionStatusResponse;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Privy 交易状态轮询定时任务
@@ -33,6 +35,25 @@ public class PrivyStatusPollCron {
     private IPrivyTransactionService privyTransactionService;
 
     /**
+     * 轮询退避表：recordId -> 上次轮询时间戳。
+     * 防止长期 PENDING 的"僵尸"交易（链上掉链/never landed，getSignatureStatuses 永远查不到 → 永远 PENDING）
+     * 被每 30s 重复打 Ankr getSignatureStatuses（占 Ankr credits 56%+ 的头号消耗）。
+     */
+    private final Map<Long, Long> pollCooldown = new ConcurrentHashMap<>();
+
+    /**
+     * 按记录年龄分级的轮询冷却：越老查得越疏，新交易仍每轮即时确认，不拖慢正常确认。
+     *   <2min   ：不冷却，每轮都查（Solana 通常十几秒内 finalize）
+     *   2-10min ：每 2min 查一次
+     *   >10min  ：每 10min 查一次（僵尸兜底，把无限轮询频率压到 1/20）
+     */
+    private static long cooldownForAge(long ageMillis) {
+        if (ageMillis < 120_000L) return 0L;
+        if (ageMillis < 600_000L) return 120_000L;
+        return 600_000L;
+    }
+
+    /**
      * 轮询交易状态
      * 检查待处理的提现和转账交易状态
      * 每 30 秒执行一次（原 5 秒）——降频以减少经 Worker getSignatureStatuses 对 Ankr credits 的消耗。
@@ -50,6 +71,10 @@ public class PrivyStatusPollCron {
             }
             log.debug("发现 {} 笔待处理交易", pendingTransactions.size());
 
+            // 清理过期冷却条目（终态记录不再回到 pending 集，其残留条目按 1h 兜底回收），防止内存泄漏
+            long nowTs = System.currentTimeMillis();
+            pollCooldown.entrySet().removeIf(e -> nowTs - e.getValue() > 3_600_000L);
+
             List<Long> confirmedIds = new ArrayList<>();
             List<Long> failedIds = new ArrayList<>();
 
@@ -61,7 +86,20 @@ public class PrivyStatusPollCron {
                         log.warn("交易 {} 没有 privyTransactionId，跳过轮询", transaction.getId());
                         continue;
                     }
-                    PrivyTransactionStatusResponse statusResponse = 
+
+                    // 轮询冷却：按记录年龄退避，僵尸记录不再每 30s 重复打 Ankr
+                    long now = System.currentTimeMillis();
+                    long age = transaction.getCreatedAt() != null ? now - transaction.getCreatedAt() : 0L;
+                    long cd = cooldownForAge(age);
+                    if (cd > 0) {
+                        Long last = pollCooldown.get(transaction.getId());
+                        if (last != null && now - last < cd) {
+                            continue; // 冷却期内，跳过本轮
+                        }
+                    }
+                    pollCooldown.put(transaction.getId(), now);
+
+                    PrivyTransactionStatusResponse statusResponse =
                         cfWorkersApiService.getTransactionStatus(privyTxId);
 
                     log.info("交易 {} API响应: success={}, status={}", 
@@ -90,10 +128,12 @@ public class PrivyStatusPollCron {
                             if (updated) {
                                 if (privyStatus == PrivyTransactionStatus.SUCCESS) {
                                     confirmedIds.add(transaction.getId());
+                                    pollCooldown.remove(transaction.getId()); // 终态：清理冷却条目
                                     // 发送 MQ 通知上游
                                     privyTransactionService.notifyTransactionSuccess(transaction);
                                 } else if (privyStatus == PrivyTransactionStatus.FAILED) {
                                     failedIds.add(transaction.getId());
+                                    pollCooldown.remove(transaction.getId()); // 终态：清理冷却条目
                                     // 发送 MQ 通知上游失败
                                     // privyTransactionService.notifyTransactionFailed(transaction);
                                 }

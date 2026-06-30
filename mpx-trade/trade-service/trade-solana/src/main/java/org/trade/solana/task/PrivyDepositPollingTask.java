@@ -11,7 +11,6 @@ import org.trade.solana.service.ICfWorkersApiService;
 import org.trade.solana.service.IPrivyTransactionService;
 import org.trade.solana.service.ITradeCoreCallbackService;
 import org.trade.solana.vo.privy.PrivyDepositsResponse;
-import org.trade.solana.vo.privy.PrivyTransactionStatusResponse;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -246,77 +245,11 @@ public class PrivyDepositPollingTask {
         return 6;
     }
 
-    /**
-     * 轮询交易状态（每 60 秒执行一次）
-     */
-    @Scheduled(fixedDelay = 60000)
-    public void pollTransactionStatus() {
-        try {
-            log.debug("开始轮询交易状态...");
-
-            // 获取待确认的交易
-            List<PrivyTransactionEntity> pendingTxs = privyTransactionService.getPendingTransactions();
-            if (pendingTxs == null || pendingTxs.isEmpty()) {
-                log.debug("没有待确认的交易");
-                return;
-            }
-
-            for (PrivyTransactionEntity tx : pendingTxs) {
-                pollSingleTransaction(tx);
-            }
-
-            log.debug("交易状态轮询完成，处理了 {} 笔", pendingTxs.size());
-        } catch (Exception e) {
-            log.error("轮询交易状态异常: ", e);
-        }
-    }
-
-    /**
-     * 轮询单笔交易状态
-     */
-    private void pollSingleTransaction(PrivyTransactionEntity tx) {
-        try {
-            if (tx.getPrivyTransactionId() == null) {
-                return;
-            }
-
-            PrivyTransactionStatusResponse response = cfWorkersApiService.getTransactionStatus(tx.getPrivyTransactionId());
-            if (response == null || !response.getSuccess()) {
-                return;
-            }
-
-            String status = response.getStatus();
-            if ("SUCCESS".equalsIgnoreCase(status) || "COMPLETED".equalsIgnoreCase(status)) {
-                // 交易成功
-                tx.setStatus(PrivyTransactionStatus.SUCCESS);
-                tx.setTxHash(response.getTxHash());
-                tx.setFee(response.getFee());
-                tx.setConfirmations(response.getConfirmations());
-                tx.setConfirmedAt(System.currentTimeMillis());
-                tx.setUpdatedAt(System.currentTimeMillis());
-                privyTransactionService.updateById(tx);
-                privyTransactionService.notifyTransactionSuccess(tx);
-                log.info("交易确认成功: requestId={}, txHash={}", tx.getRequestId(), tx.getTxHash());
-            } else if ("FAILED".equalsIgnoreCase(status) || "REJECTED".equalsIgnoreCase(status)) {
-                // 交易失败
-                tx.setStatus(PrivyTransactionStatus.FAILED);
-                tx.setFailReason(response.getFailReason());
-                tx.setUpdatedAt(System.currentTimeMillis());
-                privyTransactionService.updateById(tx);
-                privyTransactionService.notifyTransactionFailed(tx);
-                log.warn("交易失败: requestId={}, reason={}", tx.getRequestId(), tx.getFailReason());
-            } else if ("CONFIRMING".equalsIgnoreCase(status)) {
-                // 确认中，更新确认数
-                tx.setStatus(PrivyTransactionStatus.CONFIRMING);
-                tx.setConfirmations(response.getConfirmations());
-                tx.setUpdatedAt(System.currentTimeMillis());
-                privyTransactionService.updateById(tx);
-            }
-            // 其他状态保持不变
-        } catch (Exception e) {
-            log.error("轮询单笔交易状态异常: requestId={}, error={}", tx.getRequestId(), e.getMessage());
-        }
-    }
+    // 交易状态轮询已统一收敛到 PrivyStatusPollCron.pollTransactionStatus（每 30s）。
+    // 原本此处还有一份每 60s 的 pollTransactionStatus，与 PrivyStatusPollCron 完全重复：
+    // 同一批 getPendingTransactions 被两个 cron 各查一遍 → 每笔 pending 每分钟 3 次
+    // getTransactionStatus（经 Worker 打 Ankr getSignatureStatuses），是 Ankr credits 头号消耗。
+    // 删除此重复轮询，确认逻辑只保留 PrivyStatusPollCron 一份。
 
     /**
      * 重试失败的交易（每 5 分钟执行一次）
