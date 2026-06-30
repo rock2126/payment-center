@@ -237,18 +237,22 @@ public class TradeSolanaSyncCron {
 
             // ── ACCOUNT_TRANSFER：转账 + Memo 合并为一笔交易 ─────────────
             if (TradeSyncType.ACCOUNT_TRANSFER.equals(entity.getType()) && needsFundTransfer(entity)) {
-                String protocolVault = cfWorkersApiConfig.getProtocolVaultAddress();
+                // 结算金库识别：成交结算收/付方 = MUSD LD 结算钱包。
+                // trade-core 在 from/to 写入结算钱包地址以标记消费/退款方向。
+                String musdLd = cfWorkersApiConfig.getMusdLdAddress();
                 String fromAddr = entity.getFromAddress();
                 String toAddr = entity.getToAddress();
+                boolean fromIsVault = musdLd != null && musdLd.equals(fromAddr);
+                boolean toIsVault = musdLd != null && musdLd.equals(toAddr);
                 int changeType;
                 if (fromAddr != null && !fromAddr.isEmpty()
                         && toAddr != null && !toAddr.isEmpty()
-                        && (protocolVault == null || (!protocolVault.equals(fromAddr) && !protocolVault.equals(toAddr)))) {
+                        && !fromIsVault && !toIsVault) {
                     changeType = 5; // 划转
-                } else if (protocolVault != null && protocolVault.equals(fromAddr)) {
+                } else if (fromIsVault) {
                     changeType = 4; // 退款
                 } else if (fromAddr == null || fromAddr.isEmpty()) {
-                    if (protocolVault != null && protocolVault.equals(toAddr)) {
+                    if (toIsVault) {
                         changeType = 3; // 消费
                     } else if (toAddr != null && !toAddr.isEmpty()) {
                         changeType = 4; // 退款
@@ -358,9 +362,8 @@ public class TradeSolanaSyncCron {
                 : java.math.BigDecimal.ZERO;
 
             // fromAddress 路由：
-            // - ETH/BSC/TRON 多链出金走 Safeheron 热钱包，按金额选 L1(<阈值) 或 L2(>=阈值)
+            // - 所有链（SOL/ETH/BSC/TRON）出金统一走 Safeheron 出金热钱包，按金额选 L1(<阈值) 或 L2(>=阈值)
             //   阈值见 CfWorkersApiConfig.WithdrawalConfig.threshold（默认 1亿，即正常一律 L1）
-            // - SOL 出金走 Privy 协议金库（LB/LD），直接从 protocolVaultAddress 付 USDC
             //
             // 链推断优先级：chainNetwork 字段 > toAddress 格式（直提时 chainNetwork 可能为空）
             //   ETH/BSC EVM: "0x" + 40 hex = 42 chars
@@ -375,18 +378,18 @@ public class TradeSolanaSyncCron {
                     swapChainForRoute = "TRON";
                 }
             }
-            String withdrawFromAddress;
-            if (swapChainForRoute != null && !swapChainForRoute.isEmpty()
-                    && !swapChainForRoute.equalsIgnoreCase("SOL")) {
-                String resolved = cfWorkersApiConfig.getWithdrawal()
-                        .resolveFromAddress(swapChainForRoute, withdrawAmount);
-                withdrawFromAddress = resolved != null ? resolved : cfWorkersApiConfig.getProtocolVaultAddress();
-                log.info("多链出金路由: syncId={}, chain={}, amount={}, fromAddress={}",
-                        syncId, swapChainForRoute, withdrawAmount, withdrawFromAddress);
-            } else {
-                // SOL：Privy 协议金库；Worker 的金库出金分支会先回收用户 MUSD，再从金库付 USDC
-                withdrawFromAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+            // 所有链（含 SOL）出金统一走 Safeheron 出金热钱包 L1/L2（按金额阈值选择），不再使用协议金库。
+            // Worker /withdraw 的 isSafeheronHotWallet 分支会先回收用户 MUSD，再从该热钱包付 USDC。
+            String chainForRoute = (swapChainForRoute == null || swapChainForRoute.isEmpty())
+                    ? "SOL" : swapChainForRoute;
+            String withdrawFromAddress = cfWorkersApiConfig.getWithdrawal()
+                    .resolveFromAddress(chainForRoute, withdrawAmount);
+            if (withdrawFromAddress == null || withdrawFromAddress.isEmpty()) {
+                log.error("出金来源热钱包未配置: syncId={}, chain={}（检查 withdrawal.l1-/l2- 配置）", syncId, chainForRoute);
+                return null;
             }
+            log.info("出金路由(Safeheron 热钱包): syncId={}, chain={}, amount={}, fromAddress={}",
+                    syncId, chainForRoute, withdrawAmount, withdrawFromAddress);
 
             PrivyTransactionEntity txEntity = (existing != null) ? existing
                 : privyTransactionService.createWithdrawTransaction(
@@ -446,9 +449,12 @@ public class TradeSolanaSyncCron {
      */
     private String executeTransferWithMemo(TradeSolanaSyncEntity entity, int changeType, PrivyTransactionEntity existing, String token) {
         try {
+            // 成交结算收/付方 = MUSD LD 结算钱包（取代原协议金库）；未配置 musd-ld-address 时回退协议金库
+            String settlementVault = cfWorkersApiConfig.getMusdLdAddress();
             String toAddress = entity.getToAddress();
-            if (changeType == 3 && (toAddress == null || toAddress.isEmpty())) {
-                toAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+            // 消费(3 用户→LD)：MUSD 一律收至 MUSD LD 结算钱包（不再走协议金库）
+            if (changeType == 3) {
+                toAddress = settlementVault;
             }
             // changeType=4（退款/盈利发放）且 tradeAccountId 存在时，toAddress 可为空——
             // backend 会通过 tradeAccountId 自动解析用户 Solana 钱包地址
@@ -460,10 +466,10 @@ public class TradeSolanaSyncCron {
 
             final String finalToAddress = toAddress;
             String fromAddress = entity.getFromAddress();
-            // changeType=4（LB→用户，盈利发放/退款）：from 始终是协议金库，忽略 sync 记录里的地址
-            // trade-core 可能将用户地址写入 from_address，但实际资金来自 LB
+            // changeType=4（LB→用户，盈利发放/退款）：from 始终是 MUSD LD 结算钱包，忽略 sync 记录里的地址
+            // trade-core 可能将用户地址写入 from_address，但实际资金来自 LD 结算钱包（backend 由温钱包签名发出）
             if (changeType == 4) {
-                fromAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+                fromAddress = settlementVault;
             }
             final String finalFromAddress = fromAddress;
             java.math.BigDecimal transferAmount = entity.getAmount() != null

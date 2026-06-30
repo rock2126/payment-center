@@ -789,7 +789,8 @@ export function createCoboRoutes() {
           });
         }
 
-        // MUSD 从温钱包（MUSD 管理钱包）直接签名发出，避免 LB/LD Privy 签名验证失败
+        // 结算盈利(changeType=4 LB→用户)：MUSD 从温钱包(地址=MUSD_LD 结算钱包 9GCW)直接签名发出，
+        // 避免 LB/LD Privy 签名验证失败。与消费(3 用户→MUSD_LD)闭环；协议金库不再参与 MUSD 结算。
         const isMusdTransfer = (token === 'MUSD' || token === 'SOL_MUSD') && tradeAccountId;
         let txHash: string;
         let explorerUrl: string;
@@ -904,9 +905,25 @@ export function createCoboRoutes() {
             if (!_mw) {
               return c.json({ success: false, error: 'MUSD wallet not found' }, 404);
             }
+            // 结算扣费走【MUSD LD 结算钱包】：忽略 Java 传入的目标(原协议金库)，
+            // 由 backend 解析 musd_ld 平台钱包地址为收款方。盈利(changeType=4)走 isLbLdWallet
+            // 分支由温钱包(=MUSD_LD 地址 9GCW)发出，与此闭环；协议金库不再参与结算。
+            let _settleDest = toAddress;
+            try {
+              const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
+              const _ld = await getPlatformWallet(c.env, PlatformWalletType.MUSD_LD);
+              if (_ld?.address) {
+                _settleDest = _ld.address;
+                console.log(`[Transfer] MUSD 结算扣费 → MUSD_LD(${_ld.address})，忽略入参 toAddress=${toAddress}`);
+              } else {
+                console.warn(`[Transfer] MUSD_LD 平台钱包未配置地址，回退入参 toAddress=${toAddress}`);
+              }
+            } catch (e: any) {
+              console.warn(`[Transfer] 解析 MUSD_LD 失败，回退入参 toAddress=${toAddress}: ${e?.message}`);
+            }
             const result = await handleUserPrivyTransfer(c.env, _mw.walletId, {
               fromAddress: _mw.address,
-              toAddress,
+              toAddress: _settleDest,
               amount,
               token: 'MUSD',
               requestId,

@@ -120,11 +120,11 @@ public class FundsChangeQueueHandler {
                         break;
                         
                     case 3:
-                        // 消费（amount < 0 时触发，交易账号钱包划转到LD池）
-                        // fromAddress: 用户钱包地址, toAddress: 协议金库地址
-                        String consumeToAddress = toAddress != null && !toAddress.isEmpty() ? toAddress : cfWorkersApiConfig.getProtocolVaultAddress();
+                        // 消费（amount < 0 时触发，交易账号钱包划转到 MUSD LD 结算钱包）
+                        // fromAddress: 用户钱包地址, toAddress: MUSD LD 结算钱包（取代协议金库）
+                        String consumeToAddress = settlementVaultAddress();
                         if (consumeToAddress == null || consumeToAddress.isEmpty()) {
-                            errorMsg = "消费转账失败：目标地址(协议金库地址)未配置";
+                            errorMsg = "消费转账失败：MUSD LD 结算地址(及回退协议金库)未配置";
                             log.error(errorMsg);
                             success = false;
                         } else {
@@ -138,12 +138,12 @@ public class FundsChangeQueueHandler {
                         break;
                         
                     case 4:
-                        // 退款（amount > 0 时触发，LD池划转到交易账号钱包）
-                        // fromAddress: 协议金库地址, toAddress: 用户钱包地址
-                        String refundFromAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+                        // 退款（amount > 0 时触发，MUSD LD 结算钱包划转到交易账号钱包）
+                        // fromAddress: MUSD LD 结算钱包（取代协议金库）, toAddress: 用户钱包地址
+                        String refundFromAddress = settlementVaultAddress();
                         String refundToAddress = walletAddress; // 退款到用户钱包
                         if (refundFromAddress == null || refundFromAddress.isEmpty()) {
-                            errorMsg = "退款转账失败：来源地址(协议金库地址)未配置";
+                            errorMsg = "退款转账失败：MUSD LD 结算地址(及回退协议金库)未配置";
                             log.error(errorMsg);
                             success = false;
                         } else {
@@ -179,6 +179,14 @@ public class FundsChangeQueueHandler {
                 log.error("重新压入MQ异常: ", e1);
             }
         }
+    }
+
+    /**
+     * 成交结算金库地址 = MUSD LD 结算钱包（platform_wallets type=musd_ld）。
+     * 用于 changeType=3 消费目标 / changeType=4 退款来源。
+     */
+    private String settlementVaultAddress() {
+        return cfWorkersApiConfig.getMusdLdAddress();
     }
 
     /**

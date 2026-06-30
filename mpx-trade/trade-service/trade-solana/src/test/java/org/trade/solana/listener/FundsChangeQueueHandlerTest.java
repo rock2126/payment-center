@@ -66,6 +66,8 @@ class FundsChangeQueueHandlerTest {
     void setUp() {
         when(message.getMessageProperties()).thenReturn(messageProperties);
         when(messageProperties.getDeliveryTag()).thenReturn(1L);
+        // 成交结算（消费 changeType=3 目标 / 退款 changeType=4 来源）统一走 MUSD LD 结算钱包
+        lenient().when(cfWorkersApiConfig.getMusdLdAddress()).thenReturn("MUSD-LD");
     }
 
     private String buildMessage(Integer changeType, String walletAddress, String toAddress, 
@@ -198,14 +200,16 @@ class FundsChangeQueueHandlerTest {
     @DisplayName("处理消费消息 - 成功")
     void testHandleConsume_Success() throws Exception {
         // Given
+        // 消费 changeType=3：目标一律为 MUSD LD 结算钱包（忽略消息里的 toAddress）
         String messageParams = buildMessage(3, "FROM-WALLET", "PLATFORM-WALLET", new BigDecimal("30.00"), 1004L);
-        
+
+
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-003");
         when(privyTransactionService.createTransferTransaction(
             anyLong(), anyLong(), anyString(), anyString(), any(BigDecimal.class), anyInt(), anyString(), anyString()
         )).thenReturn(entity);
-        
+
         PrivyTransferResponse response = createTransferResponse(true, "COBO-TX-002", null);
         when(cfWorkersApiService.transfer(any())).thenReturn(response);
 
@@ -214,7 +218,7 @@ class FundsChangeQueueHandlerTest {
 
         // Then
         verify(privyTransactionService).createTransferTransaction(
-            eq(1004L), eq(100L), eq("FROM-WALLET"), eq("PLATFORM-WALLET"), 
+            eq(1004L), eq(100L), eq("FROM-WALLET"), eq("MUSD-LD"),
             eq(new BigDecimal("30.00")), eq(3), eq("BIZ-001"), eq("Test transaction")
         );
         verify(cfWorkersApiService).transfer(any());
@@ -227,13 +231,11 @@ class FundsChangeQueueHandlerTest {
     @DisplayName("处理退款消息 - 成功")
     void testHandleRefund_Success() throws Exception {
         // Given
-        // 退款场景：fromAddress 从配置获取 protocolVaultAddress, toAddress 是 walletAddress
+        // 退款场景：fromAddress 从配置获取 MUSD LD 结算钱包地址, toAddress 是 walletAddress
         // buildMessage(changeType, walletAddress, toAddress, amount, syncId)
         // 对于退款 changeType=4，walletAddress="USER-WALLET" 是退款目标地址
         String messageParams = buildMessage(4, "USER-WALLET", null, new BigDecimal("20.00"), 1005L);
-        
-        // Mock protocolVaultAddress
-        when(cfWorkersApiConfig.getProtocolVaultAddress()).thenReturn("PROTOCOL-VAULT");
+
         
         PrivyTransactionEntity entity = new PrivyTransactionEntity();
         entity.setRequestId("REQ-004");
@@ -248,9 +250,9 @@ class FundsChangeQueueHandlerTest {
         handler.fundsChangeHandlerManualAck(messageParams, message, channel);
 
         // Then
-        // fromAddress = protocolVaultAddress, toAddress = walletAddress
+        // fromAddress = MUSD LD 结算钱包, toAddress = walletAddress
         verify(privyTransactionService).createTransferTransaction(
-            eq(1005L), eq(100L), eq("PROTOCOL-VAULT"), eq("USER-WALLET"), 
+            eq(1005L), eq(100L), eq("MUSD-LD"), eq("USER-WALLET"),
             eq(new BigDecimal("20.00")), eq(4), eq("BIZ-001"), eq("Test transaction")
         );
         verify(cfWorkersApiService).transfer(any());

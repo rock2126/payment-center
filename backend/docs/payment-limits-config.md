@@ -140,7 +140,7 @@
 
 | 链 | 目标地址 | 说明 |
 |---|---|---|
-| Solana (USDC) | `5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS` | 若配置了 USDC 冷钱包则优先冷钱包，否则回落 `LB_LD_WALLET_ADDRESS`（[wallet-sweep.ts:199-209](../src/cron/wallet-sweep.ts#L199-L209)） |
+| Solana (USDC) | `FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh` | 若配置了 USDC 冷钱包则优先冷钱包，否则回落 `LB_LD_WALLET_ADDRESS`（[wallet-sweep.ts:199-209](../src/cron/wallet-sweep.ts#L199-L209)） |
 | ~~EVM (ETH/BSC)~~ | `0x1871eaaa7c53194bde15d2948867e86143c8c820` | 已屏蔽（常量保留） |
 | ~~TRON~~ | `TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj` | 已屏蔽（常量保留） |
 

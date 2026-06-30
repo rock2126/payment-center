@@ -303,21 +303,21 @@ public class SolanajClientImpl implements ISolanajClient {
 			String fromAddress;
 			String toAddress;
 
+			// 成交结算金库 = MUSD LD 结算钱包
+			String settlementVault = cfWorkersApiConfig.getMusdLdAddress();
 			if (changeType == 3) {
-				// 消费：用户钱包 → 协议金库（toAddress 空则使用服务端配置）
+				// 消费：用户钱包 → MUSD LD 结算钱包
 				fromAddress = transferVO.getWalletAddress();
-				toAddress = (transferVO.getToAddress() != null && !transferVO.getToAddress().isEmpty())
-						? transferVO.getToAddress()
-						: cfWorkersApiConfig.getProtocolVaultAddress();
+				toAddress = settlementVault;
 				if (toAddress == null || toAddress.isEmpty()) {
-					return R.data(FundsChangeResultVO.fail("消费转账失败：协议金库地址未配置"));
+					return R.data(FundsChangeResultVO.fail("消费转账失败：MUSD LD 结算地址(及回退协议金库)未配置"));
 				}
 			} else if (changeType == 4) {
-				// 退款：协议金库 → 用户钱包
-				fromAddress = cfWorkersApiConfig.getProtocolVaultAddress();
+				// 退款：MUSD LD 结算钱包 → 用户钱包
+				fromAddress = settlementVault;
 				toAddress = transferVO.getWalletAddress();
 				if (fromAddress == null || fromAddress.isEmpty()) {
-					return R.data(FundsChangeResultVO.fail("退款转账失败：协议金库地址未配置"));
+					return R.data(FundsChangeResultVO.fail("退款转账失败：MUSD LD 结算地址(及回退协议金库)未配置"));
 				}
 			} else {
 				return R.data(FundsChangeResultVO.fail("不支持的 changeType: " + changeType));

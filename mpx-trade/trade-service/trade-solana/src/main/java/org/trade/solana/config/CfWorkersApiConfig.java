@@ -57,10 +57,11 @@ public class CfWorkersApiConfig {
     private Integer retryCount = 3;
 
     /**
-     * Solana 协议金库/LD池地址
-     * 用于 SOL 直提 & changeType=3/4 消费退款转账
+     * MUSD LD 交易结算钱包地址（backend platform_wallets type=musd_ld）。
+     * 成交记录结算（changeType=3 消费/亏损-手续费、changeType=4 退款/盈利）的 MUSD 收/付方。
+     * 取代原协议金库(protocolVaultAddress)在结算链路中的角色；backend 侧会校验该地址为平台钱包并由温钱包签名发出。
      */
-    private String protocolVaultAddress;
+    private String musdLdAddress;
 
     /**
      * Safeheron 出金钱包分级路由配置
@@ -114,10 +115,10 @@ public class CfWorkersApiConfig {
         } else {
             log.warn("Privy Backend API base URL not configured!");
         }
-        if (protocolVaultAddress != null && !protocolVaultAddress.isEmpty()) {
-            log.info("Protocol Vault Address (SOL): {}", protocolVaultAddress);
+        if (musdLdAddress != null && !musdLdAddress.isEmpty()) {
+            log.info("MUSD LD Settlement Address: {}", musdLdAddress);
         } else {
-            log.warn("Protocol Vault Address not configured! SOL withdraw/transfer may fail.");
+            log.warn("MUSD LD Address not configured! 成交结算将回退协议金库地址。");
         }
         WithdrawalConfig w = withdrawal;
         log.info("Withdrawal routing threshold: {} USDC", w.getThreshold());

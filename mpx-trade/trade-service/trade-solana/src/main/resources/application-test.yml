@@ -24,8 +24,8 @@ cobo:
     deposit-poll-interval: 10000
     timeout: 30000
     retry-count: 3
-    # Solana 协议金库/LD池地址 — SOL 直提 & changeType=3/4 消费退款来源
-    protocol-vault-address: FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh
+    # MUSD LD 交易结算钱包 — 成交记录 changeType=3/4 MUSD 收/付方（出金统一走下方 withdrawal 热钱包）
+    musd-ld-address: 9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y
     # Safeheron 出金热钱包分级路由
     # L1 (Mullet Withdrawal L1, accountsmoji3b8oktvqsv0l7d02b6768403002): 小额出金 < threshold USDC
     # L2 (Mullet Withdrawal L2, accountswzmy3b8ihohkmj2g7d821eafceb9001): 大额出金 >= threshold USDC

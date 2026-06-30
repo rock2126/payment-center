@@ -16,7 +16,7 @@
 
 | 字段 | 值 |
 |------|-----|
-| **fromAddress** | LB/LD 钱包 `5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS` |
+| **fromAddress** | LB/LD 钱包 `FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh` |
 | **toAddress** | 用户 Privy 钱包地址 |
 | **签名密钥** | `LB_LD_PRIVATE_KEY` |
 | **场景** | 用户平仓盈利、订单取消退款等 |
@@ -43,7 +43,7 @@
 ```json
 {
   "tradeAccountId": "123456789",      // 交易账户ID (用于查找用户钱包)
-  "fromAddress": "5dti98oKZLLh...",   // 源地址
+  "fromAddress": "FtH8Zw5Jzpg...",   // 源地址
   "toAddress": "CHQjCi3xtyaQ...",     // 目标地址
   "amount": "1000000",                // 金额 (最小单位, USDC 6位小数)
   "changeType": 4,                    // 3=消费, 4=退款
@@ -110,7 +110,7 @@
 
 ```toml
 # LB/LD Privy Wallet Configuration (Protocol Vault)
-LB_LD_WALLET_ADDRESS = "5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS"
+LB_LD_WALLET_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 LB_LD_AUTH_ID = "kgf15yfo8rh4le3le1gxc3q6"
 ```
 
@@ -143,7 +143,7 @@ npx wrangler secret put SESSION_SIGNER_PRIVATE_KEY
 PRIVY_APP_ID = "your-privy-app-id"
 
 # LB/LD Privy Wallet (Protocol Vault)
-LB_LD_WALLET_ADDRESS = "5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS"
+LB_LD_WALLET_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 LB_LD_AUTH_ID = "kgf15yfo8rh4le3le1gxc3q6"
 
 # Session Signer (for user wallets)
@@ -161,7 +161,7 @@ SOLANA_RPC_URL = "https://rpc.ankr.com/solana/your-key"
 
 | 字段 | 值 |
 |------|-----|
-| **钱包地址** | `5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS` |
+| **钱包地址** | `FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh` |
 | **Authorization ID** | `kgf15yfo8rh4le3le1gxc3q6` |
 | **Private Key** | `***REDACTED-LB_LD_PRIVATE_KEY-ROTATED***` |
 
@@ -177,7 +177,7 @@ SOLANA_RPC_URL = "https://rpc.ankr.com/solana/your-key"
 curl -X POST https://your-backend.workers.dev/api/v1/transfer \
   -H "Content-Type: application/json" \
   -d '{
-    "fromAddress": "5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS",
+    "fromAddress": "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh",
     "toAddress": "CHQjCi3xtyaQSfu4bSgMugtyWXUTKmYULfX5Q6bAoNCo",
     "amount": "1000000",
     "changeType": 4,
@@ -193,7 +193,7 @@ curl -X POST https://your-backend.workers.dev/api/v1/transfer \
   -d '{
     "tradeAccountId": "139233088",
     "fromAddress": "用户钱包地址",
-    "toAddress": "5dti98oKZLLh5wc7huYbvFqkB44tLKxPBauj8VqxUiyS",
+    "toAddress": "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh",
     "amount": "1000000",
     "changeType": 3,
     "token": "USDC"
