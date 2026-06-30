@@ -234,11 +234,11 @@ export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swe
   let lbAddress = env.LB_LD_SOL_ADDRESS;
   try {
     const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
-    const cold = await getPlatformWallet(env, PlatformWalletType.USDC_COLD);
+    const cold = await getPlatformWallet(env, PlatformWalletType.SOL_COLLECT);
     if (cold?.address) lbAddress = cold.address;
   } catch { /* 解析失败回落 LB/LD */ }
   if (!lbAddress) {
-    console.warn('[WalletSweep:SOL] 既无 usdc_cold 也无 LB_LD_SOL_ADDRESS，skipping');
+    console.warn('[WalletSweep:SOL] 既无 sol_collect 也无 LB_LD_SOL_ADDRESS，skipping');
     return { swept: 0, skipped: 0, failed: 0 };
   }
 
@@ -954,24 +954,27 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         }
       }
 
-      // 检查 TRX 余额，不足则先用 TronSave 租 Energy（或 sponsor 补 TRX）
+      // 检查 TRX 余额，不足则先激活账户 + 租 Energy
       let trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
       let energyReady = false;
       if (trxBal < TRON_ENERGY_FEE_SUN) {
         try {
           const { ensureEnergyForCollection, ensureBandwidthTrx } = await import('../services/tron-energy.service');
+
+          // 1) 先激活账户：TronSave 对未激活地址拒租（TSAS:466），且 TRC-20 需带宽。
+          //    必须在租能量「之前」给未激活账户发小额 TRX 激活（已激活则零开销返回）。
+          const bw = await ensureBandwidthTrx(w.address, env);
+          if (bw.sent) {
+            await new Promise(r => setTimeout(r, 15_000)); // 等激活上链（Tron ~3s/块，留余量）
+            trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
+          }
+
+          // 2) 账户已激活 → 租 Energy（成功则只需极少 TRX 覆盖带宽；失败兜底发 30 TRX 自烧）
           const er = await ensureEnergyForCollection(w.address, env);
           energyReady = er.action === 'rented';
-          console.log(`[WalletSweep:TRON-USDT] ⚡ energy: ${er.action} for ${w.address.slice(0,12)}… txHash=${er.txHash ?? 'none'}`);
+          console.log(`[WalletSweep:TRON-USDT] ⚡ energy: ${er.action} for ${w.address.slice(0,12)}… bw_sent=${bw.sent} txHash=${er.txHash ?? 'none'}`);
           // TRX 转账需要等待确认；TronSave 租赁即时生效
           if (er.action === 'trx_sent') await new Promise(r => setTimeout(r, 10_000));
-
-          // 根治：租到 Energy ≠ 给 TRX。未激活/0 余额账户仍需小额 TRX 激活+覆盖带宽，
-          // 否则 TRC-20 转账发不出、每轮卡死（'trx_sent' 兜底已含 30 TRX，无需重复补）。
-          if (energyReady) {
-            const bw = await ensureBandwidthTrx(w.address, env);
-            if (bw.sent) await new Promise(r => setTimeout(r, 10_000)); // 等激活/带宽 TRX 到账
-          }
         } catch (e: any) {
           console.warn(`[WalletSweep:TRON-USDT] ⚡ energy ensure failed for ${w.address.slice(0,12)}…: ${e.message}`);
         }

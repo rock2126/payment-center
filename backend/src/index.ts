@@ -648,7 +648,7 @@ export default {
 				}
 				break;
 
-			case "2-59/5 * * * *": // Every 5 minutes +2min offset - 策略驱动归集（无 active 策略时回退全量 sweep）
+			case "*/5 * * * *": // Every 5 minutes (aligned :00/:05/…) - 策略驱动归集（无 active 策略时回退全量 sweep）
 				console.log("🏦 Running strategy-driven collection...");
 				try {
 					await runStrategyDrivenCollection(env, ctx);

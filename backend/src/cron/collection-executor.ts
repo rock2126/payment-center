@@ -183,8 +183,14 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
 }
 
 /**
- * Cron 主入口：策略驱动归集。挂在 `2-59/5 * * * *`，取代 runWalletSweep。
+ * Cron 主入口：策略驱动归集。每 5 分钟触发（cron 对齐整点 :00/:05/…），取代 runWalletSweep。
  */
+// 间隔闸门抖动容差：cron 调度抖动 + 上一轮执行耗时会蚕食「整 5 分钟」间隔，
+// 使 (now - lastRunAt) 在每个 tick 都略小于 interval → 整轮被跳过（实测退化成 ~10 分钟一次）。
+// 留 90s 容差：只要已过 (interval - 90s) 即放行，确保 */5 cron 每个 tick 稳定执行；
+// 因只有 */5 这一个 cron 触发归集、tick 间隔固定 5 分钟，绝不会因此重复执行。
+const GATE_TOLERANCE_MS = 90_000;
+
 export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContext): Promise<void> {
   if (!env.D1_SAFEHERON_DATABASE) { console.warn('[CollectionExec] D1 未配置，skip'); return; }
   const db = drizzle(env.D1_SAFEHERON_DATABASE);
@@ -199,8 +205,8 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
 
   const now = Date.now();
   for (const s of strategies) {
-    // 间隔闸门
-    if (s.lastRunAt && now - s.lastRunAt < (s.intervalMinutes || 3) * 60_000) {
+    // 间隔闸门（带抖动容差，防止 5 分钟边界被整轮跳过）
+    if (s.lastRunAt && now - s.lastRunAt < (s.intervalMinutes || 3) * 60_000 - GATE_TOLERANCE_MS) {
       continue;
     }
     // Gas 闸门

@@ -19,7 +19,7 @@ type DB = ReturnType<typeof drizzle>;
 
 /** 六大平台钱包类型（§3） */
 export const PlatformWalletType = {
-  USDC_COLD:     'usdc_cold',     // §3.1 USDC 冷钱包（储备存储）
+  SOL_COLLECT:   'sol_collect',   // §3.1 Safeheron SOL 归集钱包（承接全用户 USDC/USDT 入金归集）
   USDC_HOT:      'usdc_hot',      // §3.2 USDC 热钱包（出金调度）
   MUSD_MANAGER:  'musd_manager',  // §3.3 MUSD 管理钱包（入金发放 + 出金回收）
   MUSD_LD:       'musd_ld',       // §3.4 LD 交易结算钱包（盈亏/手续费/库存费）
@@ -30,7 +30,7 @@ export const PlatformWalletType = {
 export type PlatformWalletType = typeof PlatformWalletType[keyof typeof PlatformWalletType];
 
 export const ALL_PLATFORM_WALLET_TYPES: PlatformWalletType[] = [
-  PlatformWalletType.USDC_COLD,
+  PlatformWalletType.SOL_COLLECT,
   PlatformWalletType.USDC_HOT,
   PlatformWalletType.MUSD_MANAGER,
   PlatformWalletType.MUSD_LD,
@@ -42,7 +42,7 @@ export const ALL_PLATFORM_WALLET_TYPES: PlatformWalletType[] = [
 export const PLATFORM_WALLET_META: Record<PlatformWalletType, {
   name: string; coinKey: string; purpose: string; envWalletIdKey: keyof Env;
 }> = {
-  usdc_cold:     { name: 'USDC 冷钱包',   coinKey: 'SOL_USDC', purpose: '平台 USDC 大额储备，承接全用户入金归集，仅人工审批划转至热钱包', envWalletIdKey: 'SAFEHERON_USDC_COLD_WALLET_ID' },
+  sol_collect:   { name: 'Safeheron SOL 归集钱包', coinKey: 'SOL_USDC', purpose: 'Safeheron 托管的 Solana 归集钱包，承接全用户 USDC/USDT 入金归集（env 键名沿用 SAFEHERON_USDC_COLD_WALLET_ID）', envWalletIdKey: 'SAFEHERON_USDC_COLD_WALLET_ID' },
   usdc_hot:      { name: 'USDC 热钱包',   coinKey: 'SOL_USDC', purpose: '支撑全用户出金、跨链兑换资产调度', envWalletIdKey: 'SAFEHERON_USDC_HOT_WALLET_ID' },
   musd_manager:  { name: 'MUSD 管理钱包', coinKey: 'SOL_MUSD', purpose: '入金 1:1 发放 MUSD、出金回收 MUSD', envWalletIdKey: 'SAFEHERON_MUSD_MANAGER_WALLET_ID' },
   musd_ld:       { name: 'LD 交易结算钱包', coinKey: 'SOL_MUSD', purpose: '交易盈亏、手续费、库存费专项结算', envWalletIdKey: 'SAFEHERON_MUSD_LD_WALLET_ID' },

@@ -1149,7 +1149,7 @@ export async function checkWalletDeposits(
                     console.warn('[MUSD Issuance] Failed to update to confirmed (Solana USDT):', issUpdErrUsdt.message);
                   }
                 }
-                // MUSD 发放成功后归集 USDT → usdc_cold / LB_LD（与 USDC 路径对称）
+                // MUSD 发放成功后归集 USDT → sol_collect / LB_LD（与 USDC 路径对称）
                 consolidateUsdt(env, mintAmount, privyUserId).then(res => {
                   if (res) console.log(`[DepositMonitor] ✅ USDT consolidated → ${res.destType}(${res.destAddress.slice(0,12)}…) txHash=${res.txHash}`);
                 }).catch((e: any) => {

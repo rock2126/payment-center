@@ -230,32 +230,46 @@ export async function ensureEnergyForCollection(
 }
 
 /**
- * 补带宽 TRX：给「未激活 / 无可用带宽」的子地址发一笔小额 TRX。
+ * 激活 + 补带宽 TRX：给「未激活」的子地址发一笔小额 TRX。
  *
- * 根治背景：ensureEnergyForCollection 只解决 Energy。但 TRC-20 转账还需 ~268 带宽，
- * 而未激活账户（freeNetLimit=0、0 TRX）没有任何免费带宽，且账户本身未激活根本发不出交易。
- * 租到 Energy ≠ 给 TRX —— 此时 sweep 仍因「TRX 不足」每轮 skip，资金永久卡死。
- * 故能量就绪后须独立保证「激活 + 带宽」所需的小额 TRX。
+ * 根治背景：
+ *  1. TronSave 对「未激活地址」直接拒租能量（TSAS:466 RECEIVER_ADDRESS_NOT_ACTIVE），
+ *     所以必须先激活账户、再租能量 —— 本函数须在 ensureEnergyForCollection 之前调用。
+ *  2. 未激活账户没有任何免费带宽，TRC-20 转账既缺能量又缺带宽，根本发不出。
+ *  发送方（sponsor）转入 TRX 即可激活账户；激活后账户获得每日免费带宽（600，>一次 TRC-20 的 268）。
  *
- * 仅当账户当前可用带宽 < 一次 TRC-20 转账所需时才发（已激活且有免费/质押带宽则零开销）。
- * 发送方（sponsor）承担账户激活费；到账后该账户即被激活并获得每日免费带宽。
+ * 判定用 getaccount 的「账户是否存在」直接判激活（不依赖 checkEnergy —— 它在 404 时会乐观地
+ * 返回 hasEnoughBandwidth=true，导致未激活账户被误判为「无需补」而漏发）。
+ * 已激活账户零开销返回。
  */
 export async function ensureBandwidthTrx(
   userAddress: string,
   env: Env,
-  trxSun: number = 2_000_000, // 2 TRX：覆盖账户激活(~1 TRX) + 一次 TRC-20 带宽(~0.35 TRX) + 余量
+  trxSun: number = 2_000_000, // 2 TRX：账户激活(~1 TRX) + 一次 TRC-20 带宽(~0.35 TRX) + 余量
 ): Promise<{ sent: boolean; txHash?: string }> {
-  // 已有足够带宽（已激活且免费/质押带宽够）→ 不发，避免无谓 TRX 支出
-  const status = await checkEnergy(userAddress, env);
-  if (status.hasEnoughBandwidth && status.bandwidth >= TRC20_TRANSFER_BANDWIDTH) {
-    return { sent: false };
+  // 直接查账户是否已激活：未激活账户 TronGrid getaccount 返回空对象 {}。
+  const apiKey = env.TRONGRID_API_KEY ?? '';
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(apiKey ? { 'TRON-PRO-API-KEY': apiKey } : {}) };
+  try {
+    const res = await fetch(`${TRONGRID_BASE}/wallet/getaccount`, {
+      method: 'POST', headers, body: JSON.stringify({ address: userAddress, visible: true }),
+    });
+    const acc = await res.json() as any;
+    if (acc && Object.keys(acc).length > 0) {
+      // 已激活 → 有每日免费带宽，TRC-20 转账无需额外补 TRX
+      return { sent: false };
+    }
+  } catch (e: any) {
+    console.warn(`[TronEnergy] ensureBandwidthTrx 激活检查失败 ${userAddress}（按未激活处理，尝试补 TRX）: ${e.message}`);
   }
 
-  const sponsorKey = env.TRON_SPONSOR_PRIVATE_KEY;
+  let sponsorKey = env.TRON_SPONSOR_PRIVATE_KEY;
   if (!sponsorKey) {
-    console.error('[TronEnergy] TRON_SPONSOR_PRIVATE_KEY 未配置，无法补带宽 TRX');
+    console.error('[TronEnergy] TRON_SPONSOR_PRIVATE_KEY 未配置，无法激活账户');
     return { sent: false };
   }
+  // TronWeb 要求 64 位裸 hex 私钥：容错去掉可能的 0x 前缀（错误格式会抛 "Invalid private key provided"）
+  if (sponsorKey.startsWith('0x') || sponsorKey.startsWith('0X')) sponsorKey = sponsorKey.slice(2);
 
   try {
     const { TronWeb } = await import('tronweb');
@@ -265,10 +279,10 @@ export async function ensureBandwidthTrx(
     const tronWeb = new TronWeb({ fullHost, privateKey: sponsorKey });
     const tx = await tronWeb.trx.sendTransaction(userAddress, trxSun);
     const txHash = (tx as any)?.txid || (tx as any)?.transaction?.txID || '';
-    console.log(`[TronEnergy] 补带宽 TRX：sent ${trxSun / 1e6} TRX (激活+带宽) to ${userAddress}, tx=${txHash}`);
+    console.log(`[TronEnergy] 激活账户：sent ${trxSun / 1e6} TRX to ${userAddress}, tx=${txHash}`);
     return { sent: true, txHash };
-  } catch (e) {
-    console.error('[TronEnergy] bandwidth TRX top-up failed:', e);
+  } catch (e: any) {
+    console.error('[TronEnergy] account activation TRX transfer failed:', e?.message ?? e);
     return { sent: false };
   }
 }
