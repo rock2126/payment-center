@@ -640,8 +640,11 @@ public class TradeSolanaSyncCron {
      *
      * 本任务扫 status=30 且 signature 仍为 txKey（txs... / withdraw:...）的出金记录，
      * 调 Worker /withdraw/status 取 Safeheron 完成后回填的真实 txHash（Solana/ETH/Tron），
-     * 成功后写回 signature。完全信任 Safeheron 状态，不做任何链上 RPC 确认（零新依赖）。
-     * 回填成真实 hash 后下一轮 LIKE 不再命中，自动停止。
+     * 拿到后：
+     *   1) 回调 trade-core callbackMemoSent(真实txHash)，让 trade-core 用真实 hash 覆盖
+     *      它业务记录里原来的 txKey（前端"资产流水"读 trade-core，故必须回调它才看得到真实 hash）；
+     *   2) 回调成功后再写回本表 signature（之后 LIKE 不再命中，幂等自停）。
+     * 完全信任 Safeheron 状态，不做任何链上 RPC 确认（零新依赖）。
      */
     @Scheduled(cron = "0/30 * * * * ?")
     public void backfillSafeheronTxHash() {
@@ -659,9 +662,18 @@ public class TradeSolanaSyncCron {
                         // Safeheron 尚未完成或未回填真实 hash，下一轮再试
                         continue;
                     }
+                    // 1) 先回调 trade-core，用真实 hash 覆盖业务记录里的 txKey
+                    boolean callbackOk = tradeCoreCallbackService.callbackMemoSent(
+                            entity.getId(), realTxHash, entity.getTradeAccountId());
+                    if (!callbackOk) {
+                        log.warn("Safeheron 出金真实 hash 回调 trade-core 失败，保持本表 txKey，下一轮重试: id={}, txHash={}",
+                                entity.getId(), realTxHash);
+                        continue; // 不回填本表，下一轮仍命中 LIKE 重试回调
+                    }
+                    // 2) 回调成功后再写回本表 signature（之后不再命中扫描，幂等自停）
                     if (tradeSolanaSyncService.backfillSignature(entity.getId(), realTxHash)) {
                         filled++;
-                        log.info("Safeheron 出金 txHash 回填成功: id={}, txKey={}, txHash={}",
+                        log.info("Safeheron 出金 txHash 回填+回调 trade-core 成功: id={}, txKey={}, txHash={}",
                                 entity.getId(), txKey, realTxHash);
                     }
                 } catch (Exception e) {
