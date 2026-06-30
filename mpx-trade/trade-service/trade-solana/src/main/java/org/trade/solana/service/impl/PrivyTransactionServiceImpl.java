@@ -192,6 +192,18 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
         return this.list(queryWrapper);
     }
 
+    @Override
+    public List<PrivyTransactionEntity> getSubmittedWithdrawals(int limit, long sinceMillis) {
+        QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
+        queryWrapper.eq("type", PrivyTransactionType.WITHDRAW.getCode());
+        queryWrapper.eq("status", PrivyTransactionStatus.SUBMITTED.getCode());
+        queryWrapper.gt("created_at", sinceMillis);
+        queryWrapper.isNotNull("sync_solana_id");
+        queryWrapper.orderByAsc("id");
+        queryWrapper.last("LIMIT " + limit);
+        return this.list(queryWrapper);
+    }
+
     /** 重试次数上限：超过则标记 FAILED 终态，防止"毒丸"交易（如余额不足、永不可能成功）无限重试拖垮调度线程 */
     private static final int MAX_RETRY_COUNT = 10;
 

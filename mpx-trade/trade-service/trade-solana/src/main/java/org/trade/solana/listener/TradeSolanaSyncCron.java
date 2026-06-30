@@ -174,6 +174,11 @@ public class TradeSolanaSyncCron {
     private boolean syncToSolana(TradeSolanaSyncEntity entity) {
         try {
             // ── WITHDRAW：提现 + Memo 合并为一笔交易 ─────────────────────
+            // 提交成功只拿到 Safeheron 内部 txKey，此处【不回调 trade-core】。
+            // trade-core 收到回调即把记录置为完成态、之后拒绝任何更新（"上链记录状态已完成"），
+            // 故若此时发 txKey，真实 txHash 就再也写不进去了。
+            // 改为：提交后记录留在 privy_transaction（SUBMITTED），由 pollSafeheronWithdrawAndCallback
+            // 轮询 Safeheron，最终成功后才用【真实 txHash】回调 trade-core（首次且唯一一次完成回调）。
             if (TradeSyncType.WITHDRAW.equals(entity.getType()) && needsFundTransfer(entity)) {
                 String signature = executeWithdrawWithMemo(entity);
                 if (signature == null) {
@@ -181,10 +186,8 @@ public class TradeSolanaSyncCron {
                     return false;
                 }
                 sentCooldown.put(entity.getId(), System.currentTimeMillis());
-                log.info("提现（含 Memo）上链成功: id={}, tradeAccountId={}, signature={}",
+                log.info("提现已提交（待 Safeheron 确认，暂不回调 trade-core）: id={}, tradeAccountId={}, txKey={}",
                     entity.getId(), entity.getTradeAccountId(), signature);
-                tradeCoreCallbackService.callbackMemoSent(
-                    entity.getId(), signature, entity.getTradeAccountId());
                 return true;
             }
 
@@ -631,60 +634,67 @@ public class TradeSolanaSyncCron {
     }
 
     /**
-     * Safeheron 出金真实 txHash 回填（每 30 秒执行一次）
+     * Safeheron 出金最终确认 + 回调 trade-core（每 30 秒执行一次）
      *
-     * 背景：Safeheron 多链出金被 trade-core 在"已提交"回调（callbackMemoSent）时直接置 status=30，
-     * 并把 Safeheron 内部 txKey 当作 signature 存下。confirmedTransaction 只扫 status=20，
-     * 永远扫不到这些记录，导致 trade_solana_sync.signature 一直停留在 txKey 而非链上真实 hash，
-     * 对账 / 区块浏览器查不到。
+     * 新出金流程的确认环节。背景：trade-core 收到第一次完成回调后即把记录置"完成态"、
+     * 之后拒绝任何更新（"上链记录状态已完成"）。所以提交时【不能】把 Safeheron txKey 回调给它，
+     * 否则真实 txHash 永远写不进去。改为：提交后记录留在 privy_transaction.SUBMITTED，
+     * 由本任务查 Safeheron /withdraw/status：
+     *   - success + 真实 txHash → 用【真实 txHash】回调 trade-core（callbackMemoSent，首次且唯一一次完成回调），
+     *                             trade-core 直接拿到真实 hash；回调成功后置 privy_transaction=SUCCESS（停止轮询）。
+     *   - failed / rejected     → 仅告警，留人工处理（退款涉及资金，不自动触发，避免误判 status 造成双花）。
+     *   - 其它（pending 等）     → 不动，下一轮再查。
      *
-     * 本任务扫 status=30 且 signature 仍为 txKey（txs... / withdraw:...）的出金记录，
-     * 调 Worker /withdraw/status 取 Safeheron 完成后回填的真实 txHash（Solana/ETH/Tron），
-     * 拿到后：
-     *   1) 回调 trade-core callbackMemoSent(真实txHash)，让 trade-core 用真实 hash 覆盖
-     *      它业务记录里原来的 txKey（前端"资产流水"读 trade-core，故必须回调它才看得到真实 hash）；
-     *   2) 回调成功后再写回本表 signature（之后 LIKE 不再命中，幂等自停）。
-     * 完全信任 Safeheron 状态，不做任何链上 RPC 确认（零新依赖）。
+     * 仅取近 24h 的 SUBMITTED 记录，排除旧流程已完成的历史记录（trade-core 已完成会拒绝回调、导致刷屏）。
+     * 完全信任 Safeheron 状态，不做任何链上 RPC 确认。
      */
     @Scheduled(cron = "0/30 * * * * ?")
-    public void backfillSafeheronTxHash() {
+    public void pollSafeheronWithdrawAndCallback() {
         try {
-            List<TradeSolanaSyncEntity> list = tradeSolanaSyncService.getWithdrawRecordsNeedingTxHash(50);
+            long since = System.currentTimeMillis() - 24 * 60 * 60 * 1000L;
+            List<PrivyTransactionEntity> list = privyTransactionService.getSubmittedWithdrawals(50, since);
             if (list.isEmpty()) {
                 return;
             }
-            int filled = 0;
-            for (TradeSolanaSyncEntity entity : list) {
+            for (PrivyTransactionEntity ptx : list) {
+                Long syncId = ptx.getSyncSolanaId();
                 try {
-                    String txKey = entity.getSignature();
-                    String realTxHash = fetchSafeheronWithdrawTxHash(entity.getId(), txKey);
-                    if (realTxHash == null || realTxHash.isEmpty() || realTxHash.equals(txKey)) {
-                        // Safeheron 尚未完成或未回填真实 hash，下一轮再试
+                    if (syncId == null || ptx.getRequestId() == null || ptx.getRequestId().isEmpty()) {
                         continue;
                     }
-                    // 1) 先回调 trade-core，用真实 hash 覆盖业务记录里的 txKey
-                    boolean callbackOk = tradeCoreCallbackService.callbackMemoSent(
-                            entity.getId(), realTxHash, entity.getTradeAccountId());
-                    if (!callbackOk) {
-                        log.warn("Safeheron 出金真实 hash 回调 trade-core 失败，保持本表 txKey，下一轮重试: id={}, txHash={}",
-                                entity.getId(), realTxHash);
-                        continue; // 不回填本表，下一轮仍命中 LIKE 重试回调
+                    org.trade.solana.vo.privy.PrivyWithdrawStatusResponse st =
+                            cfWorkersApiService.getWithdrawStatus(ptx.getRequestId());
+                    if (st == null) {
+                        continue;
                     }
-                    // 2) 回调成功后再写回本表 signature（之后不再命中扫描，幂等自停）
-                    if (tradeSolanaSyncService.backfillSignature(entity.getId(), realTxHash)) {
-                        filled++;
-                        log.info("Safeheron 出金 txHash 回填+回调 trade-core 成功: id={}, txKey={}, txHash={}",
-                                entity.getId(), txKey, realTxHash);
+                    String chainStatus = st.getData() != null ? st.getData().getStatus() : null;
+
+                    if (st.isSuccess() && st.getTxHash() != null && !st.getTxHash().isEmpty()) {
+                        // 最终成功 → 用真实 txHash 回调 trade-core（首次/唯一一次完成回调）
+                        String realTxHash = st.getTxHash();
+                        boolean ok = tradeCoreCallbackService.callbackMemoSent(
+                                syncId, realTxHash, ptx.getTradeAccountId());
+                        if (ok) {
+                            ptx.setStatus(PrivyTransactionStatus.SUCCESS);
+                            ptx.setTxHash(realTxHash);
+                            ptx.setUpdatedAt(System.currentTimeMillis());
+                            privyTransactionService.updateById(ptx);
+                            log.info("出金最终成功，已用真实 txHash 回调 trade-core: syncId={}, txHash={}", syncId, realTxHash);
+                        } else {
+                            log.warn("出金真实 txHash 回调 trade-core 失败，下一轮重试: syncId={}, txHash={}", syncId, realTxHash);
+                        }
+                    } else if ("failed".equalsIgnoreCase(chainStatus) || "rejected".equalsIgnoreCase(chainStatus)) {
+                        // 最终失败 → 仅告警，人工核实后处理退款（不自动回调，避免误判双花）
+                        log.error("【出金最终失败，需人工处理退款】syncId={}, requestId={}, status={}, txKey={}",
+                                syncId, ptx.getRequestId(), chainStatus, ptx.getPrivyTransactionId());
                     }
+                    // pending/processing/broadcasting → 不动，下一轮再查
                 } catch (Exception e) {
-                    log.error("Safeheron 出金 txHash 回填异常: id={}", entity.getId(), e);
+                    log.error("出金轮询回调异常: syncId={}", syncId, e);
                 }
             }
-            if (filled > 0) {
-                log.info("Safeheron 出金 txHash 回填批次完成: 扫描={}, 回填={}", list.size(), filled);
-            }
         } catch (Exception e) {
-            log.error("Safeheron 出金 txHash 回填任务异常: ", e);
+            log.error("出金轮询回调任务异常: ", e);
         }
     }
 
