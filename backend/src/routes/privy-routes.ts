@@ -398,9 +398,9 @@ export function createCoboRoutes() {
           const SF_CHAIN_TYPE: Record<string, string> = {
             solana: 'SOL', ethereum: 'ETH', tron: 'TRON', bsc: 'BSC',
           };
-          // 按链选热钱包环境变量名
-          // L1（< 200 USDC，Mullet Withdrawal L1）：SAFEHERON_HOT_WALLET_ID_ETH / _TRON / _BSC
-          // L2（>= 200 USDC，Mullet Withdrawal L2）：SAFEHERON_HOT_WALLET_ID_ETH_L2 / _TRON_L2 / _BSC_L2
+          // 按链选热钱包环境变量名（L1/L2 阈值由 Java 侧 WithdrawalConfig.threshold 决定，默认 1亿 → 正常一律 L1）
+          // L1（< 阈值，Mullet Withdrawal L1）：SAFEHERON_HOT_WALLET_ID_ETH / _TRON / _BSC
+          // L2（>= 阈值，Mullet Withdrawal L2）：SAFEHERON_HOT_WALLET_ID_ETH_L2 / _TRON_L2 / _BSC_L2
           const SF_WALLET_KEYS: Record<string, [string, string]> = {
             solana:   ['SAFEHERON_HOT_WALLET_ID', 'SAFEHERON_HOT_WALLET_ADDRESS'],
             ethereum: ['SAFEHERON_HOT_WALLET_ID_ETH', 'SAFEHERON_HOT_WALLET_ADDRESS_ETH'],
@@ -435,7 +435,7 @@ export function createCoboRoutes() {
           const chainType = SF_CHAIN_TYPE[detectedChain] ?? 'SOL';
 
           // L1/L2 路由：检查 fromAddress 是否匹配 L2 热钱包地址
-          // Java 已按金额阈值（<200→L1, >=200→L2）选好 fromAddress 传过来
+          // Java 已按金额阈值（< 阈值→L1, >= 阈值→L2；阈值默认 1亿，正常一律 L1）选好 fromAddress 传过来
           const envAny = c.env as any;
           const l2Keys = SF_WALLET_KEYS_L2[detectedChain];
           const l2AddrCandidate: string | undefined = l2Keys ? envAny[l2Keys[1]] : undefined;

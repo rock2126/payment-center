@@ -65,12 +65,13 @@ public class CfWorkersApiConfig {
     /**
      * Safeheron 出金钱包分级路由配置
      * L1: 小额出金（< threshold USDC），L2: 大额出金（>= threshold USDC）
+     * 注：threshold 默认 100000000（1亿），即正常出金一律走 L1，L2 暂为预留
      */
     private WithdrawalConfig withdrawal = new WithdrawalConfig();
 
     @Data
     public static class WithdrawalConfig {
-        /** 分档阈值（USDC），低于此值走 L1，高于或等于走 L2，默认 200 */
+        /** 分档阈值（USDC），低于此值走 L1，高于或等于走 L2，默认 100000000（1亿，即正常出金一律走 L1） */
         private BigDecimal threshold = new BigDecimal("100000000");
 
         // L1 — Mullet Withdrawal L1 (accountsmoji3b8oktvqsv0l7d02b6768403002)

@@ -358,7 +358,8 @@ public class TradeSolanaSyncCron {
                 : java.math.BigDecimal.ZERO;
 
             // fromAddress 路由：
-            // - ETH/BSC/TRON 多链出金走 Safeheron 热钱包，按金额选 L1(<200) 或 L2(>=200)
+            // - ETH/BSC/TRON 多链出金走 Safeheron 热钱包，按金额选 L1(<阈值) 或 L2(>=阈值)
+            //   阈值见 CfWorkersApiConfig.WithdrawalConfig.threshold（默认 1亿，即正常一律 L1）
             // - SOL 出金走 Privy 协议金库（LB/LD），直接从 protocolVaultAddress 付 USDC
             //
             // 链推断优先级：chainNetwork 字段 > toAddress 格式（直提时 chainNetwork 可能为空）
