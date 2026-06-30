@@ -50,19 +50,24 @@ public class PrivyWithdrawRequest implements Serializable {
     private String memo;
 
     /**
-     * 是否SWAP（0-否, 1-是）
+     * 币种Key（如 SOL_USDC / ETH_USDT / TRON_USDT），等同 token，供 Worker 区分链/币种
      */
-    private Integer isSwap;
+    private String coinKey;
 
     /**
-     * SWAP到某链（如 ETH、BSC、TRON）
+     * 链网络（Ethereum / Tron / Solana）
      */
-    private String swapChain;
+    private String chainNetwork;
 
     /**
-     * SWAP到某链的Token（如 USDT、USDC）
+     * 币种合约地址
      */
-    private String swapChainToken;
+    private String contractAddress;
+
+    /**
+     * 出金服务费（小数字符串）。Worker：回收 MUSD 按 amount，付 USDC 按 amount - serviceFee。
+     */
+    private String serviceFee;
 
     /**
      * 设置金额（BigDecimal → 小数字符串，backend 自动转最小单位）
@@ -74,5 +79,12 @@ public class PrivyWithdrawRequest implements Serializable {
             // 直接用小数字符串，如 "0.1"，backend 会转换为最小单位
             this.amount = amountDecimal.stripTrailingZeros().toPlainString();
         }
+    }
+
+    /**
+     * 设置服务费（BigDecimal → 小数字符串）
+     */
+    public void setServiceFee(BigDecimal feeDecimal) {
+        this.serviceFee = feeDecimal == null ? "0" : feeDecimal.stripTrailingZeros().toPlainString();
     }
 }

@@ -93,6 +93,11 @@ export function createCoboRoutes() {
         isSwap?: number | boolean;
         swapChain?: string;
         swapChainToken?: string;
+        // 新字段（替代 isSwap/swapChain/swapChainToken）
+        coinKey?: string;
+        chainNetwork?: string;
+        contractAddress?: string;
+        serviceFee?: string | number;  // 出金服务费：MUSD 回收按 amount，真实 USDC 出金 = amount - serviceFee
       };
 
       const {
@@ -105,9 +110,37 @@ export function createCoboRoutes() {
         token = "USDC",
         chainId = "SOL",
         isSwap,
-        swapChain,
-        swapChainToken,
+        swapChain: bodySwapChain,
+        swapChainToken: bodySwapChainToken,
+        chainNetwork,
+        serviceFee,
       } = body;
+      // 注：coinKey/contractAddress 由 Java 端通过 token 字段传递（token === coinKey），此处不单独取
+
+      // token 可能是 "SOL_USDC" 格式，提取纯币种名（前移，供 swap/bridge 与回退推断）
+      const tokenSymbol = token.includes("_") ? token.split("_").pop()! : token;
+
+      // 向后兼容 + 新字段：chainNetwork(Ethereum/Tron/Solana) 归一化为 ETH/TRON/SOL（兼容旧 swapChain）。
+      // 币种回退用 tokenSymbol（coinKey 尾段）。CHAIN_ALIAS/getChainId 均可解析归一化后的值。
+      const CHAIN_NORM: Record<string, string> = {
+        ETHEREUM: 'ETH', ETH: 'ETH', TRON: 'TRON', TRX: 'TRON',
+        SOLANA: 'SOL', SOL: 'SOL', BSC: 'BSC', BNB: 'BSC',
+      };
+      const rawSwapChain = chainNetwork || bodySwapChain;
+      const swapChain = rawSwapChain ? (CHAIN_NORM[rawSwapChain.toUpperCase()] ?? rawSwapChain.toUpperCase()) : undefined;
+      const swapChainToken = bodySwapChainToken || tokenSymbol;
+      // 是否需要 Swap/Bridge（仅 privy 通道生效）：显式 isSwap，或目标链非 SOL（跨链桥），
+      // 或 SOL 上目标币非 USDC（同链 Jupiter 换币）。SOL+USDC 直提不触发。
+      const needsSwapOrBridge =
+        (isSwap === 1 || isSwap === true)
+        || (!!swapChain && swapChain !== 'SOL')
+        || (swapChain === 'SOL' && (swapChainToken || 'USDC').toUpperCase() !== 'USDC');
+
+      // 真实出金额 = amount - serviceFee（微单位整数运算避免精度问题）；MUSD 回收(recover)仍用 amount
+      const feeMicro = serviceFee != null ? Math.round(parseFloat(String(serviceFee)) * 1_000_000) : 0;
+      const netWithdrawAmount = amount != null
+        ? (Math.max(0, Math.round(parseFloat(String(amount)) * 1_000_000) - Math.max(0, feeMicro)) / 1_000_000).toString()
+        : amount;
 
       if (!fromAddress || !toAddress || !amount) {
         return c.json({
@@ -115,9 +148,6 @@ export function createCoboRoutes() {
           error: "Missing required parameters: fromAddress, toAddress, amount"
         }, 400);
       }
-
-      // token 可能是 "SOL_USDC" 格式，提取纯 token 名
-      const tokenSymbol = token.includes("_") ? token.split("_").pop()! : token;
 
       console.log('[Withdraw] Request:', {
         tradeAccountId,
@@ -140,11 +170,11 @@ export function createCoboRoutes() {
       // isSwap=1 时：swapChain=SOL → Jupiter Swap（Solana 同链换币）
       //             swapChain=ETH/TRON/BSC/ARB → DeBridge 跨链桥接
       // ⚠️ WITHDRAWAL_PROVIDER=safeheron 时跳过此块（无视 isSwap），改走 Safeheron 原生多链出金。
-      if ((isSwap === 1 || isSwap === true) && withdrawalProvider !== 'safeheron') {
+      if (needsSwapOrBridge && withdrawalProvider !== 'safeheron') {
         if (!tradeAccountId || !swapChainToken) {
           return c.json({
             success: false,
-            error: "SWAP出金缺少必需参数: tradeAccountId, swapChainToken"
+            error: "SWAP出金缺少必需参数: tradeAccountId, 币种(coinKey/token)"
           }, 400);
         }
 
@@ -431,11 +461,11 @@ export function createCoboRoutes() {
             toAddress: toAddress!,
             coin: coinKey,
             chainType,
-            amount: amount!,
+            amount: netWithdrawAmount!,  // 真实出金 = amount - serviceFee（MUSD 回收已按 amount 在 Step1 完成）
             idempotencyKey: `withdraw:${requestId}`,
           });
 
-          console.log('[Withdraw:Safeheron] Submitted:', { requestId, txKey: sfResult.txKey, toAddress, amount, coinKey, chainType, detectedChain });
+          console.log('[Withdraw:Safeheron] Submitted:', { requestId, txKey: sfResult.txKey, toAddress, amount, netWithdrawAmount, serviceFee, coinKey, chainType, detectedChain });
 
           return c.json({
             success: true,
@@ -499,17 +529,53 @@ export function createCoboRoutes() {
             });
           }
 
-          // 2+3. 原子化：burn MUSD + 转 USDC 合并为一笔 Solana 交易
-          // burn 与 transfer 同时成功或同时回滚，彻底消除资金不一致风险
           try {
+            // 2. 回收用户 MUSD（用户钱包 → MUSD 管理钱包，transfer 回平台，非 burn，保留复用），按 amount 全额
+            //    只回收链上实际持有的，避免 InsufficientFunds 阻塞出金（与 vault 路径 Step1 一致）
+            try {
+              const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
+              const manager = await getPlatformWallet(c.env, PlatformWalletType.MUSD_MANAGER);
+              const musdDest = manager?.address ?? (c.env as any).LB_LD_SOL_ADDRESS;
+              const MUSD_MINT = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
+              const rpcUrl = `https://rpc.ankr.com/solana/${(c.env as any).ANKR_API_KEY}`;
+              let onChainMicro = 0n;
+              try {
+                const ataResp = await fetch(rpcUrl, {
+                  method: 'POST', headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTokenAccountsByOwner',
+                    params: [fromAddress, { mint: MUSD_MINT }, { encoding: 'jsonParsed' }] }),
+                });
+                const ataData = await ataResp.json() as any;
+                const rawAmt = ataData?.result?.value?.[0]?.account?.data?.parsed?.info?.tokenAmount?.amount;
+                if (rawAmt) onChainMicro = BigInt(rawAmt);
+              } catch { /* RPC 失败保守回收 0 */ }
+              const reclaimMicro = onChainMicro < BigInt(amountMicro) ? onChainMicro : BigInt(amountMicro);
+              if (musdDest && reclaimMicro > 0n) {
+                await handleUserPrivyTransfer(c.env, walletId!, {
+                  fromAddress,
+                  toAddress: musdDest,
+                  amount: (Number(reclaimMicro) / 1_000_000).toFixed(6),
+                  token: 'MUSD',
+                  requestId: `${requestId}-musd-reclaim`,
+                  memo: `musd_reclaim:withdraw:${requestId}`,
+                });
+                console.log('[Withdraw:Privy] MUSD reclaimed:', { fromAddress, reclaimMicro: reclaimMicro.toString(), musdDest });
+              } else {
+                console.warn(`[Withdraw:Privy] MUSD reclaim skipped: onChain=${onChainMicro} for ${fromAddress.slice(0, 12)}`);
+              }
+            } catch (reclaimErr: any) {
+              // 回收失败不阻断出金（账本已授权）
+              console.error('[Withdraw:Privy] MUSD reclaim error (non-blocking):', reclaimErr.message);
+            }
+
+            // 3. 转 USDC 给用户外部地址（不再 burn）。真实 USDC 出金 = amount - serviceFee
             const result = await handleUserPrivyTransfer(c.env, walletId!, {
               fromAddress,
               toAddress,
-              amount,
+              amount: netWithdrawAmount!,
               token: tokenSymbol,
               requestId,
               memo,
-              burnAmountMicro: amountMicro,
             });
 
             // 4. 成功：扭除冻结余额 + 写 withdrawal_completed 账本

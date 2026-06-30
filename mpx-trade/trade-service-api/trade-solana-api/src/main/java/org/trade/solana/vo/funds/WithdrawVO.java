@@ -42,12 +42,15 @@ public class WithdrawVO implements Serializable {
     /** 备注 */
     private String remark;
 
-    /** 是否SWAP（0-否, 1-是） */
-    private Integer isSwap;
+    /** 币种Key（如 SOL_USDC / ETH_USDT / TRON_USDT） */
+    private String coinKey;
 
-    /** SWAP到某链（如 ETH、BSC、TRON） */
-    private String swapChain;
+    /** 链网络（Ethereum / Tron / Solana） */
+    private String chainNetwork;
 
-    /** SWAP到某链的Token（如 USDT、USDC） */
-    private String swapChainToken;
+    /** 币种合约地址 */
+    private String contractAddress;
+
+    /** 出金服务费（真实出金 = amount - serviceFee） */
+    private BigDecimal serviceFee;
 }

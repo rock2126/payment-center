@@ -358,10 +358,11 @@ public class TradeSolanaSyncCron {
             // - ETH/BSC/TRON 多链出金走 Safeheron 热钱包，按金额选 L1(<200) 或 L2(>=200)
             // - SOL 出金走 Privy 协议金库（LB/LD），直接从 protocolVaultAddress 付 USDC
             //
-            // 链推断优先级：swapChain 字段 > toAddress 格式（isSwap=0 直提时 swapChain 为 null）
+            // 链推断优先级：chainNetwork 字段 > toAddress 格式（直提时 chainNetwork 可能为空）
             //   ETH/BSC EVM: "0x" + 40 hex = 42 chars
             //   TRON:        "T"  + 33 chars = 34 chars
-            String swapChainForRoute = entity.getSwapChain();
+            // chainNetwork 可能是 Ethereum/Tron/Solana 全名，归一化为 ETH/TRON/SOL 供路由与热钱包选择
+            String swapChainForRoute = normalizeChainNetwork(entity.getChainNetwork());
             if ((swapChainForRoute == null || swapChainForRoute.isEmpty()) && entity.getToAddress() != null) {
                 String toAddr = entity.getToAddress().trim();
                 if (toAddr.startsWith("0x") && toAddr.length() == 42) {
@@ -395,12 +396,16 @@ public class TradeSolanaSyncCron {
             request.setToAddress(entity.getToAddress());
             request.setAmount(withdrawAmount);
             request.setRequestId(txEntity.getRequestId());
-            request.setIsSwap(entity.getIsSwap());
-            request.setSwapChain(entity.getSwapChain());
-            request.setSwapChainToken(entity.getSwapChainToken());
-            // 多链出金：组合 swapChain（链）+ swapChainToken（币种）生成 token 字段，
-            // isSwap=0 直提时从 toAddress 格式推断链，供 Safeheron 出金路径正确选择热钱包和 coinKey
-            request.setToken(resolveWithdrawToken(entity.getToAddress(), entity.getSwapChain(), entity.getSwapChainToken()));
+            request.setCoinKey(entity.getCoinKey());
+            request.setChainNetwork(entity.getChainNetwork());
+            request.setContractAddress(entity.getContractAddress());
+            // 出金服务费：Worker 回收 MUSD 按 amount，付 USDC 按 amount - serviceFee
+            request.setServiceFee(entity.getServiceFee());
+            // token（coinKey）优先用 entity.coinKey；为空时从 toAddress/链推断兜底
+            String coinKey = entity.getCoinKey();
+            request.setToken((coinKey != null && !coinKey.isEmpty())
+                ? coinKey
+                : resolveWithdrawToken(entity.getToAddress(), swapChainForRoute, null));
             // 将业务 Memo 合并进提现交易（backend 在同一笔 Solana 交易中附加 Memo 指令）
             String memoParam = entity.getMemoParam();
             if (memoParam != null && !memoParam.isEmpty()) {
@@ -889,6 +894,18 @@ public class TradeSolanaSyncCron {
      *      - Tron : "T" 开头，共 34 位
      *      - Solana: 其他
      */
+    /** 链网络归一化：Ethereum→ETH / Tron→TRON / Solana→SOL / BSC|BNB→BSC（兼容全名与缩写） */
+    private static String normalizeChainNetwork(String network) {
+        if (network == null || network.isEmpty()) return null;
+        switch (network.trim().toUpperCase()) {
+            case "ETHEREUM": case "ETH":            return "ETH";
+            case "TRON":     case "TRX":            return "TRON";
+            case "SOLANA":   case "SOL":            return "SOL";
+            case "BSC":      case "BNB": case "BSC_BNB": return "BSC";
+            default: return network.trim().toUpperCase();
+        }
+    }
+
     private static String resolveWithdrawToken(String toAddress, String swapChain, String swapChainToken) {
         // isSwap=1：swapChain 有值（ETH / TRON / BSC / SOL 等），直接用
         if (swapChain != null && !swapChain.isEmpty()) {

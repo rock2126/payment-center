@@ -93,19 +93,24 @@ public class TradeSolanaSyncEntity implements Serializable {
     private BigDecimal amount;
 
     /**
-     * 是否SWAP（0-否, 1-是）
+     * 币种Key（如 SOL_USDC / ETH_USDT / TRON_USDT）
      */
-    private Integer isSwap;
+    private String coinKey;
 
     /**
-     * SWAP到某链
+     * 链网络（Ethereum / Tron / Solana）
      */
-    private String swapChain;
+    private String chainNetwork;
 
     /**
-     * SWAP到某链的Token
+     * 币种合约地址
      */
-    private String swapChainToken;
+    private String contractAddress;
+
+    /**
+     * 出金服务费（真实出金 = amount - serviceFee；MUSD 回收仍按 amount）
+     */
+    private BigDecimal serviceFee;
 
     /**
      * 交易签名（上链后回填）
