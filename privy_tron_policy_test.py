@@ -30,7 +30,7 @@ PRIVY_APP_SECRET = "privy_app_secret_4zezZGiqS2rjAEZaBUgyAqFLypemWrXkgNovhqDGGPF
 PRIVY_BASE_URL   = "https://api.privy.io"
 AUTH_KEY_B64     = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg0Lyn0jjFDKCukMSrpLtA4ph3yknVZ3piLBkQQPiN1tKhRANCAARl0kOgsVK5aFx2dUSyxl709pLobAoJtheimCkvufYtakgScWhhkkuHIK0QIOJM+3MWbm7rXQu96FDLnmr6eg/8"
 
-# 测试用钱包（有链上 TRX 余额，owner_id: gs9ozd6yembocb9av1h4d3kt）
+# 测试用钱包（有链上 TRX 余额，owner_id: gs9ozd6yemsbocb9av1h4d3kt）
 WALLET_ID  = "iz4ft8uq5x9plkz3qnrpjbmw"
 WALLET_B58 = "TYErpBMqjygSHKTsA55FPuVRsqaUKn2fgF"
 

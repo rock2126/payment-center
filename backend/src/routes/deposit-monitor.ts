@@ -544,32 +544,72 @@ async function getTronDepositTransaction(
   walletAddress: string,
   contractAddress: string,
   expectedAmount: bigint,
-  tronGridApiKey: string,
+  ankrApiKey: string,
 ): Promise<string | null> {
-  // Ankr 不支持 TronGrid REST 格式（/v1/accounts/…/transactions/trc20），只用 TronGrid
-  try {
-    const minTs = Date.now() - 10 * 60 * 1000;
-    const url = `https://api.trongrid.io/v1/accounts/${walletAddress}/transactions/trc20?limit=20&contract_address=${contractAddress}&min_timestamp=${minTs}`;
+  // 用 Ankr TRON JSON-RPC（tron_jsonrpc 端点支持 eth_getLogs）扫 TRC20 Transfer 日志，
+  // 按合约 + to=充值地址过滤，命中导致余额增加的那笔，返回真实链上 txid。
+  // 说明：Ankr Premium TRON 不支持 TronGrid 的 /v1/accounts 索引端点（404），但支持 eth_getLogs（与 EVM 同路）；
+  //       Referer/Origin 由全局 ankr-fetch-patch 自动注入（命中 rpc.ankr.com）。
+  if (!ankrApiKey) {
+    console.warn('[getTronDepositTx] ANKR_API_KEY 未配置，无法查询 Tron 充值 txHash');
+    return null;
+  }
+  const url = `https://rpc.ankr.com/tron_jsonrpc/${ankrApiKey}`;
+  const rpc = async (method: string, params: any[]): Promise<any> => {
     const resp = await fetch(url, {
-      headers: tronGridApiKey ? { 'TRON-PRO-API-KEY': tronGridApiKey } : {},
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     });
-    if (!resp.ok) {
-      console.warn(`[getTronDepositTx] TronGrid ${resp.status}`);
+    if (!resp.ok) throw new Error(`tron_jsonrpc ${method} HTTP ${resp.status}`);
+    return resp.json();
+  };
+
+  try {
+    const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+    // tronAddressToAbiParam 返回 32-byte 左补零 hex：to topic 直接用；合约地址取末 40 hex（20 bytes）
+    const toTopic = '0x' + tronAddressToAbiParam(walletAddress);
+    const contractHex = '0x' + tronAddressToAbiParam(contractAddress).slice(24);
+
+    const bnData = await rpc('eth_blockNumber', []);
+    const latestBlock = parseInt(bnData?.result, 16);
+    if (!latestBlock) {
+      console.warn('[getTronDepositTx] eth_blockNumber 返回空');
       return null;
     }
-    const data = await resp.json() as any;
-    if (!Array.isArray(data?.data)) return null;
-    for (const tx of data.data) {
-      if (tx.to === walletAddress && BigInt(tx.value ?? '0') === expectedAmount) {
-        return tx.transaction_id as string;
+    // TRON ~3s/块；扫近 1000 块（≈50min，覆盖检测延迟）。已按 to-topic 过滤，结果集很小。
+    const fromBlock = '0x' + Math.max(0, latestBlock - 1000).toString(16);
+    const toBlock = '0x' + latestBlock.toString(16);
+
+    const logsData = await rpc('eth_getLogs', [{
+      fromBlock, toBlock, address: contractHex, topics: [TRANSFER_TOPIC, null, toTopic],
+    }]);
+    const logs = logsData?.result;
+    if (!Array.isArray(logs)) {
+      console.warn(`[getTronDepositTx] eth_getLogs 异常: ${JSON.stringify(logsData).slice(0, 200)}`);
+      return null;
+    }
+    // 优先精确匹配金额（取最近一笔），否则退回最近一笔到本地址的 Transfer
+    for (const log of logs.slice().reverse()) {
+      if (BigInt(log.data ?? '0x0') === expectedAmount) {
+        return normalizeTronTxId(log.transactionHash);
       }
     }
-    const fallback = data.data.find((tx: any) => tx.to === walletAddress);
-    return fallback?.transaction_id ?? null;
+    if (logs.length > 0) {
+      return normalizeTronTxId(logs[logs.length - 1].transactionHash);
+    }
+    console.warn(`[getTronDepositTx] 近 1000 块未找到到 ${walletAddress.slice(0, 10)}... 的 TRC20 Transfer`);
+    return null;
   } catch (e: any) {
     console.error(`[getTronDepositTx] error:`, e.message);
     return null;
   }
+}
+
+/** TRON 真实 txid 为 64-hex（无 0x，与区块浏览器/TronGrid 一致）；eth_getLogs 返回带 0x，去掉前缀 */
+function normalizeTronTxId(hash: string | undefined): string | null {
+  if (!hash) return null;
+  return hash.startsWith('0x') ? hash.slice(2) : hash;
 }
 
 /**
@@ -750,7 +790,7 @@ export async function checkWalletDeposits(
             console.error(`[DepositMonitor] ❌ CRITICAL: 余额增加但无法找到交易签名！wallet=${walletAddress.slice(0, 12)}...`);
           }
         } else if (chain === 'tron') {
-          txHash = await getTronDepositTransaction(walletAddress, config.address, diff, env.TRONGRID_API_KEY ?? '');
+          txHash = await getTronDepositTransaction(walletAddress, config.address, diff, env.ANKR_API_KEY ?? '');
           if (txHash) {
             console.log(`[DepositMonitor] ✅ TRON tx: ${txHash.slice(0, 12)}...`);
           } else {
