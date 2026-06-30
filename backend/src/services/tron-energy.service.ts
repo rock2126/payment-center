@@ -228,3 +228,47 @@ export async function ensureEnergyForCollection(
     return { action: 'none' };
   }
 }
+
+/**
+ * 补带宽 TRX：给「未激活 / 无可用带宽」的子地址发一笔小额 TRX。
+ *
+ * 根治背景：ensureEnergyForCollection 只解决 Energy。但 TRC-20 转账还需 ~268 带宽，
+ * 而未激活账户（freeNetLimit=0、0 TRX）没有任何免费带宽，且账户本身未激活根本发不出交易。
+ * 租到 Energy ≠ 给 TRX —— 此时 sweep 仍因「TRX 不足」每轮 skip，资金永久卡死。
+ * 故能量就绪后须独立保证「激活 + 带宽」所需的小额 TRX。
+ *
+ * 仅当账户当前可用带宽 < 一次 TRC-20 转账所需时才发（已激活且有免费/质押带宽则零开销）。
+ * 发送方（sponsor）承担账户激活费；到账后该账户即被激活并获得每日免费带宽。
+ */
+export async function ensureBandwidthTrx(
+  userAddress: string,
+  env: Env,
+  trxSun: number = 2_000_000, // 2 TRX：覆盖账户激活(~1 TRX) + 一次 TRC-20 带宽(~0.35 TRX) + 余量
+): Promise<{ sent: boolean; txHash?: string }> {
+  // 已有足够带宽（已激活且免费/质押带宽够）→ 不发，避免无谓 TRX 支出
+  const status = await checkEnergy(userAddress, env);
+  if (status.hasEnoughBandwidth && status.bandwidth >= TRC20_TRANSFER_BANDWIDTH) {
+    return { sent: false };
+  }
+
+  const sponsorKey = env.TRON_SPONSOR_PRIVATE_KEY;
+  if (!sponsorKey) {
+    console.error('[TronEnergy] TRON_SPONSOR_PRIVATE_KEY 未配置，无法补带宽 TRX');
+    return { sent: false };
+  }
+
+  try {
+    const { TronWeb } = await import('tronweb');
+    const fullHost = env.ANKR_API_KEY
+      ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}`
+      : 'https://api.trongrid.io';
+    const tronWeb = new TronWeb({ fullHost, privateKey: sponsorKey });
+    const tx = await tronWeb.trx.sendTransaction(userAddress, trxSun);
+    const txHash = (tx as any)?.txid || (tx as any)?.transaction?.txID || '';
+    console.log(`[TronEnergy] 补带宽 TRX：sent ${trxSun / 1e6} TRX (激活+带宽) to ${userAddress}, tx=${txHash}`);
+    return { sent: true, txHash };
+  } catch (e) {
+    console.error('[TronEnergy] bandwidth TRX top-up failed:', e);
+    return { sent: false };
+  }
+}

@@ -720,15 +720,15 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
   ];
 
   let swept = 0, skipped = 0, failed = 0;
-  const walletCap = opts?.maxWallets ?? SWEEP_BATCH;
   const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
 
   for (const chain of chainTokenMap) {
+    // 全量扫描：取所有活跃地址（不再用 maxWallets 砍扫描集），与 SOL sweep 模型对齐
     const allWallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address, userId: userDepositAddresses.userId })
       .from(userDepositAddresses)
       .where(and(eq(userDepositAddresses.chainId, chain.chainId), eq(userDepositAddresses.status, 'active')))
       .groupBy(userDepositAddresses.address)
-      .limit(walletCap);
+      .limit(10000); // 安全上限
     const wallets = addrSet ? allWallets.filter(w => addrSet.has(w.address)) : allWallets;
 
     const rpcUrl = chain.rpcUrlFn(env);
@@ -736,15 +736,43 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
     // 策略驱动：仅归集指定币种
     const tokens = opts?.token ? chain.tokens.filter(t => t.symbol === opts.token) : chain.tokens;
 
-    for (const w of wallets) {
-      if (w.address.toLowerCase() === lbAddress.toLowerCase()) { skipped++; continue; }
-
-      for (const token of tokens) {
+    // 并发分块查余额（wallet × token），只保留有余额（≥阈值）的 (地址,币种) 对
+    type FundedEvm = { walletId: string; address: string; userId: string | null; token: EvmToken; balance: bigint };
+    const pairs = wallets
+      .filter(w => w.address.toLowerCase() !== lbAddress.toLowerCase())
+      .flatMap(w => tokens.map(token => ({ walletId: w.walletId, address: w.address, userId: w.userId, token })));
+    const EVM_BAL_CONCURRENCY = 10;
+    const funded: FundedEvm[] = [];
+    for (let i = 0; i < pairs.length; i += EVM_BAL_CONCURRENCY) {
+      const results = await Promise.all(pairs.slice(i, i + EVM_BAL_CONCURRENCY).map(async (p) => {
         try {
-          const balance = await getErc20Balance(rpcUrl, token.address, w.address);
-          const minUnits = opts?.minAmountMicro != null && token.decimals === 6 ? opts.minAmountMicro : token.minUnits;
-          if (balance < minUnits) { skipped++; continue; }
+          const balance = await getErc20Balance(rpcUrl, p.token.address, p.address);
+          const minUnits = opts?.minAmountMicro != null && p.token.decimals === 6 ? opts.minAmountMicro : p.token.minUnits;
+          return balance >= minUnits ? { walletId: p.walletId, address: p.address, userId: p.userId, token: p.token, balance } : null;
+        } catch (e: any) {
+          console.warn(`[WalletSweep:EVM-TOKEN] 余额查询失败 ${chain.chainId} ${p.address.slice(0,10)}… ${p.token.symbol}: ${e.message}`);
+          return null;
+        }
+      }));
+      for (const r of results) if (r) funded.push(r);
+    }
 
+    // maxWallets 只限「有余额」对的处理数（按面值降序，先归集大额），不再砍扫描集
+    let toProcess: FundedEvm[] = funded;
+    if (opts?.maxWallets != null && funded.length > opts.maxWallets) {
+      toProcess = [...funded]
+        .sort((a, b) => (Number(b.balance) / 10 ** b.token.decimals) - (Number(a.balance) / 10 ** a.token.decimals))
+        .slice(0, opts.maxWallets);
+    }
+    skipped += pairs.length - toProcess.length;
+    console.log(`[WalletSweep:EVM-TOKEN] scan-all ${chain.chainId}: wallets=${wallets.length} pairs=${pairs.length} funded=${funded.length} toProcess=${toProcess.length}`);
+
+    for (const f of toProcess) {
+      const w = { walletId: f.walletId, address: f.address, userId: f.userId };
+      const token = f.token;
+      const balance = f.balance;
+      {
+        try {
           // ⚠️ 竞态修复：先入账再归集，防止 sweep 抢先把币扫走导致 deposit-monitor 检测不到
           // 与 SOL sweep 同逻辑：checkWalletDeposits → 发 MUSD → 再做链上 ERC20 转账
           if (w.userId && w.userId !== 'unknown') {
@@ -764,8 +792,8 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
           const gasCost   = BigInt(ERC20_GAS_LIMIT) * gasPrice;
           if (nativeBal < gasCost) {
             console.log(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… insufficient native for gas, attempting auto-fund…`);
-            const funded = await fundEvmGas(chainName, w.address, rpcUrl, env);
-            if (!funded) {
+            const gasFunded = await fundEvmGas(chainName, w.address, rpcUrl, env);
+            if (!gasFunded) {
               console.warn(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… auto-fund failed, skip ${token.symbol}`);
               skipped++;
               continue;
@@ -871,24 +899,49 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
   const db       = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
+  // 全量扫描：取所有活跃 TRON 地址（不再用 maxWallets 砍扫描集），与 SOL sweep 模型对齐
   const allWallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address, userId: userDepositAddresses.userId })
     .from(userDepositAddresses)
     .where(and(eq(userDepositAddresses.chainId, 'TRON'), eq(userDepositAddresses.status, 'active')))
     .groupBy(userDepositAddresses.address)
-    .limit(opts?.maxWallets ?? SWEEP_BATCH);
+    .limit(10000); // 安全上限
   const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
-  const wallets = addrSet ? allWallets.filter(w => addrSet.has(w.address)) : allWallets;
+  const scanWallets = addrSet ? allWallets.filter(w => addrSet.has(w.address)) : allWallets;
 
   const minTrc20 = opts?.minAmountMicro ?? MIN_TRC20_USDT;
-  let swept = 0, skipped = 0, failed = 0;
+  let swept = 0, failed = 0;
 
-  for (const w of wallets) {
-    if (w.address === lbTronAddress) { skipped++; continue; }
+  // 并发分块查 TRC-20 余额（300+ 地址串行会超 Worker 时限），只保留有余额（≥阈值）的地址
+  const BAL_CONCURRENCY = 10;
+  type FundedTron = { walletId: string; address: string; userId: string | null; balance: bigint };
+  const funded: FundedTron[] = [];
+  for (let i = 0; i < scanWallets.length; i += BAL_CONCURRENCY) {
+    const results = await Promise.all(scanWallets.slice(i, i + BAL_CONCURRENCY).map(async (w) => {
+      if (w.address === lbTronAddress) return null;
+      try {
+        const balance = await getTrc20Balance(ankrKey, w.address, TRON_USDT_CONTRACT);
+        return balance >= minTrc20 ? { walletId: w.walletId, address: w.address, userId: w.userId, balance } : null;
+      } catch (e: any) {
+        console.warn(`[WalletSweep:TRON-USDT] 余额查询失败 ${w.address.slice(0,12)}…: ${e.message}`);
+        return null;
+      }
+    }));
+    for (const r of results) if (r) funded.push(r);
+  }
 
+  // maxWallets 只限「有余额」地址的处理数（按余额降序，先归集大额），不再砍扫描集
+  let toProcess = funded;
+  if (opts?.maxWallets != null && funded.length > opts.maxWallets) {
+    toProcess = [...funded]
+      .sort((a, b) => (a.balance < b.balance ? 1 : a.balance > b.balance ? -1 : 0))
+      .slice(0, opts.maxWallets);
+  }
+  let skipped = scanWallets.length - toProcess.length;
+  console.log(`[WalletSweep:TRON-USDT] scan-all: wallets=${scanWallets.length} funded=${funded.length} toProcess=${toProcess.length}`);
+
+  for (const w of toProcess) {
+    const balance = w.balance;
     try {
-      const balance = await getTrc20Balance(ankrKey, w.address, TRON_USDT_CONTRACT);
-      if (balance < minTrc20) { skipped++; continue; }
-
       // ⚠️ 竞态修复：先入账再归集，防止 sweep 抢先扫走导致 deposit-monitor 检测不到
       if (w.userId && w.userId !== 'unknown') {
         try {
@@ -906,12 +959,19 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       let energyReady = false;
       if (trxBal < TRON_ENERGY_FEE_SUN) {
         try {
-          const { ensureEnergyForCollection } = await import('../services/tron-energy.service');
+          const { ensureEnergyForCollection, ensureBandwidthTrx } = await import('../services/tron-energy.service');
           const er = await ensureEnergyForCollection(w.address, env);
           energyReady = er.action === 'rented';
           console.log(`[WalletSweep:TRON-USDT] ⚡ energy: ${er.action} for ${w.address.slice(0,12)}… txHash=${er.txHash ?? 'none'}`);
           // TRX 转账需要等待确认；TronSave 租赁即时生效
           if (er.action === 'trx_sent') await new Promise(r => setTimeout(r, 10_000));
+
+          // 根治：租到 Energy ≠ 给 TRX。未激活/0 余额账户仍需小额 TRX 激活+覆盖带宽，
+          // 否则 TRC-20 转账发不出、每轮卡死（'trx_sent' 兜底已含 30 TRX，无需重复补）。
+          if (energyReady) {
+            const bw = await ensureBandwidthTrx(w.address, env);
+            if (bw.sent) await new Promise(r => setTimeout(r, 10_000)); // 等激活/带宽 TRX 到账
+          }
         } catch (e: any) {
           console.warn(`[WalletSweep:TRON-USDT] ⚡ energy ensure failed for ${w.address.slice(0,12)}…: ${e.message}`);
         }
