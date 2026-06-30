@@ -72,7 +72,8 @@ SOLANA_CLUSTER = "mainnet-beta"
 # Privy Configuration (for TRON wallet creation)
 PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
 PRIVY_CLIENT_ID = "client-WY6ME6viJ5LPg8qjzwjdh7MzPpZWJfPv1yBeGEmz9o1Qk"
-SESSION_SIGNER_ID = "gs9ozd6yembocb9av1h4d3kt"
+SESSION_SIGNER_ID = "gs9ozd6yembocb9av1h4d3kt"  # = server-sign-20260319（日常签名者 / 额外 signer）
+WALLET_OWNER_QUORUM_ID = "jo5r9cjerp19p7qh9f95buu7"  # = Mullet-Owner key quorum（新建钱包的 Owner / 根控制权）
 # ⚠️ Privy secrets — set via wrangler secret put:
 # wrangler secret put PRIVY_WEBHOOK_SIGNING_KEY
 # wrangler secret put PRIVY_APP_SECRET

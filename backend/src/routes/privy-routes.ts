@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { CoboApiHandler } from "../api/privy.api";
 import type { Env } from "../index";
+import { walletOwnerParams } from "../utils/wallet-owner";
 import { PrivyClient } from "@privy-io/node";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
@@ -1172,7 +1173,7 @@ export function createCoboRoutes() {
 
       const wallet = await privyNode.wallets().create({
         chain_type: 'solana',
-        owner_id: authKeyId,
+        ...walletOwnerParams(c.env), // owner=Mullet-Owner + additional_signers=[server-sign]（未配则回退 owner=server-sign）
       });
 
       console.log('[v1/wallet/create] Created Privy Solana wallet:', wallet.address);

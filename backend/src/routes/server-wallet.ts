@@ -17,6 +17,7 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
+import { walletOwnerParams } from '../utils/wallet-owner';
 import { isPrivyAuthError } from '../utils/privy-error';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -145,7 +146,7 @@ app.post('/create', async (c) => {
     // All EVM chains use 'ethereum' as chain_type
     const wallet = await privyNode.wallets().create({
       chain_type: chainType as any,
-      owner_id: authKeyId,
+      ...walletOwnerParams(c.env), // owner=Mullet-Owner + additional_signers=[server-sign]（未配则回退 owner=server-sign）
     });
 
     console.log(`[Server Wallet] Successfully created EVM wallet for ${chain}:`, wallet.address);

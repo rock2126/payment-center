@@ -19,6 +19,7 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
+import { walletOwnerParams } from '../utils/wallet-owner';
 import { isPrivyAuthError } from '../utils/privy-error';
 import { getSolPriceUsd } from '../utils/sol-price';
 
@@ -198,7 +199,7 @@ app.post('/create', async (c) => {
     // Create wallet owned by Authorization Key (Mode 2)
     const wallet = await privyNode.wallets().create({
       chain_type: 'solana',
-      owner_id: authKeyId,
+      ...walletOwnerParams(c.env), // owner=Mullet-Owner + additional_signers=[server-sign]（未配则回退 owner=server-sign）
     });
 
     console.log('[Solana Wallet] Successfully created Solana wallet:', wallet.address);

@@ -12,6 +12,7 @@
 
 import { Hono } from 'hono';
 import { isPrivyAuthError } from '../utils/privy-error';
+import { walletOwnerParams } from '../utils/wallet-owner';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient as PrivyNodeClient } from '@privy-io/node';
 import type { Env } from '../index';
@@ -264,7 +265,7 @@ async function ensurePrivyChainWallet(
     const privyChainType = kvPrefix === 'solana' ? 'solana' : kvPrefix === 'tron' ? 'tron' : 'ethereum';
     const wallet = await getPrivyNode(env).wallets().create({
       chain_type: privyChainType as any,
-      owner_id: authKeyId,
+      ...walletOwnerParams(env), // owner=Mullet-Owner + additional_signers=[server-sign]（未配则回退 owner=server-sign）
     });
 
     console.log(`[DepositAddress] Created Privy ${chainId} wallet: ${wallet.address} (id=${wallet.id})`);

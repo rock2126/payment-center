@@ -79,8 +79,11 @@ export interface Env {
 	PRIVY_CLIENT_ID?: string;
 	PRIVY_APP_SECRET?: string; // Set via: wrangler secret put PRIVY_APP_SECRET
 	// Session Signer for server-side wallet access
-	SESSION_SIGNER_ID?: string; // Key Quorum ID from Privy Dashboard
+	SESSION_SIGNER_ID?: string; // Key Quorum ID from Privy Dashboard（= server-sign，日常签名者）
 	SESSION_SIGNER_PRIVATE_KEY?: string; // P-256 private key — quorum fdfl30hvw9b8uybjukk3nawh
+	// 钱包 Owner（根控制权）的 key quorum ID（如 Mullet-Owner）。配置后新建钱包：
+	// owner=该 quorum、additional_signers=[SESSION_SIGNER_ID(server-sign)]；不配置则回退旧行为(owner=server-sign)。
+	WALLET_OWNER_QUORUM_ID?: string;
 	// TRON Network Configuration
 	TRONGRID_API_KEY?: string;
 	ANKR_API_KEY?: string;
