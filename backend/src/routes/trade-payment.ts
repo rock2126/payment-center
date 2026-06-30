@@ -102,6 +102,7 @@ import { musdIssuances } from '../database/safeheron-schema';
 import { recoverMusdFromUser } from '../services/deposit-issuance';
 import { manualCreditMusd } from '../services/manual-credit';
 import { executeCollection } from '../cron/collection-executor';
+import { buildUserChainAddresses } from './deposit-address';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
@@ -3429,6 +3430,15 @@ tradePaymentRoutes.get('/user/assetSummary', async (c) => {
       .where(eq(userBalances.userId, userId))
       .get();
 
+    // 真实多链充值地址：与前端 GET /api/deposit/address 共用同一构造器，覆盖 SOL/ETH/TRON 三链，
+    // 结构完全一致（userId 即 tradeAccountId）。admin 侧只读：ensure=false，缺地址的链返回
+    // address:null，绝不为后台查询凭空创建 Privy 钱包。
+    const addressList = await buildUserChainAddresses(c.env, userId, null, { ensure: false });
+    const addresses: any[] = Array.isArray(addressList) ? addressList : [];
+    // 主地址优先取 SOL（结算主链），否则取第一条
+    const primaryAddress =
+      addresses.find((a) => a.chainId === 'SOL')?.address ?? addresses[0]?.address ?? null;
+
     // 累计入金（completed deposits）
     const totalDepositRow = await db
       .select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
@@ -3476,7 +3486,9 @@ tradePaymentRoutes.get('/user/assetSummary', async (c) => {
       data: {
         userId,
         tradeAccountId:      lastTx?.tradeAccountId ?? null,
-        walletAddress:       lastTx?.walletAddress ?? balanceRow?.tradeAccountId ?? null,
+        // 真实充值地址（主地址 + 多链列表，结构同 /api/deposit/address），不再回退成 tradeAccountId
+        walletAddress:       primaryAddress ?? lastTx?.walletAddress ?? null,
+        addresses,
         totalDepositAmount:  (parseFloat(totalDepositRow?.total ?? '0') / 1e6).toFixed(4),
         onchainBalance:      onchainBalance.toFixed(4),
         positionMargin:      positionMargin.toFixed(4),

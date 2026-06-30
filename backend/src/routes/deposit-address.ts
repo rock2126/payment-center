@@ -528,6 +528,120 @@ depositAddressRoutes.get('/supportedTokens', async (c) => {
  * }
  *
 // ================================================================
+// 共享：构造用户三链充值地址
+// ================================================================
+
+/**
+ * 只读：从 KV 查用户某链已有钱包地址，**不创建**（admin 查询用）。
+ * 查不到返回空地址（address=''），由上层渲染成 address:null / walletCreated:false。
+ */
+async function readPrivyChainWallet(
+  env: Env,
+  cfg: ChainConfig,
+  tradeAccountId: string,
+): Promise<{ walletId: string; address: string; justCreated: boolean }> {
+  const { kvPrefix } = cfg;
+  const walletId = await env.KV?.get(`${kvPrefix}:wallet:trade-account:${tradeAccountId}`);
+  if (!walletId) return { walletId: '', address: '', justCreated: false };
+  const address = (await env.KV?.get(`${kvPrefix}:wallet:address:${walletId}`)) ?? '';
+  return { walletId, address, justCreated: false };
+}
+
+/**
+ * 构造用户在 SOL / ETH / TRON 上的充值地址。
+ * 前端 GET /api/deposit/address 与 admin GET /user/assetSummary 共用本函数，
+ * 确保两侧返回的地址结构与三链覆盖完全一致。
+ *
+ * @param chainIdRaw 传入则只返回该链单条（向后兼容）；不传返回全部启用链数组
+ * @param opts.ensure true（默认，前端）：缺则经 Privy 自动创建；
+ *                    false（admin 只读）：仅查已有地址，缺则返回 address:null，绝不创建钱包
+ * @throws 链不支持/禁用时抛错
+ */
+export async function buildUserChainAddresses(
+  env: Env,
+  tradeAccountId: string,
+  chainIdRaw?: string | null,
+  opts?: { ensure?: boolean },
+): Promise<any> {
+  const ensure = opts?.ensure !== false; // 默认 true，保持前端原行为
+  const chainId = chainIdRaw ? normalizeChainId(chainIdRaw) : null;
+  if (chainId) {
+    const found = CHAIN_CONFIGS.find(cfg => cfg.chainId === chainId && cfg.enabled);
+    if (!found) {
+      throw new Error(`Unsupported or disabled chain: ${chainId}`);
+    }
+  }
+
+  const enabledChains = CHAIN_CONFIGS.filter(cfg => cfg.enabled);
+  // V2.0：用户三链子地址一律由 Privy 托管生成（§4.1）。ensure=false 时只读不创建。
+  const walletResults: PromiseSettledResult<{ walletId: string; address: string; justCreated: boolean }>[] =
+    await Promise.allSettled(
+      enabledChains.map(cfg => ensure
+        ? ensurePrivyChainWallet(env, cfg, tradeAccountId)
+        : readPrivyChainWallet(env, cfg, tradeAccountId))
+    );
+
+  // 组装每条链结果
+  const chainDataList = walletResults.map((result, i) => {
+    const cfg = enabledChains[i]!;
+    const tips: string[] = [];
+    tips.push(`最低累计转入${cfg.minDeposit} USD，低于${cfg.minDeposit} USD不上账`);
+    tips.push('充值请勿转入不支持的币种，不支持的币种充值到该地址一律销毁处理');
+    tips.push('充值后资金将直接到账，无需跨链桥接');
+
+    if (result.status === 'fulfilled') {
+      const { walletId, address, justCreated } = result.value;
+      // ensure=true：完全复刻原 /api/deposit/address 行为（address 原样、walletCreated 恒 true）。
+      // ensure=false（admin 只读）：缺地址时渲染成 null / walletCreated:false（该链尚未建钱包）。
+      const hasAddr = !!address;
+      return {
+        chain: cfg.publicId,
+        chainId: cfg.chainId,
+        displayName: cfg.displayName,
+        shortName: cfg.shortName,
+        icon: cfg.icon,
+        iconUrl: cfg.iconUrl,
+        address: ensure ? address : (hasAddr ? address : null),
+        walletId: ensure ? walletId : (hasAddr ? walletId : null),
+        walletCreated: ensure ? true : hasAddr,
+        justCreated,
+        walletProvider: 'privy',
+        nativeToken: cfg.nativeToken,
+        supportedTokens: cfg.supportedTokens,
+        requiresBridge: cfg.requiresBridge && env.DEPOSIT_DEBRIDGE_ENABLED === 'true',
+        minDeposit: cfg.minDeposit,
+        estimatedTime: cfg.estimatedTime,
+        tips,
+      };
+    } else {
+      console.error(`[DepositAddress] Failed to ensure wallet for ${cfg.chainId}:`, result.reason);
+      return {
+        chain: cfg.publicId,
+        chainId: cfg.chainId,
+        displayName: cfg.displayName,
+        shortName: cfg.shortName,
+        icon: cfg.icon,
+        iconUrl: cfg.iconUrl,
+        address: null,
+        walletId: null,
+        walletCreated: false,
+        error: result.reason?.message || 'Failed to create wallet',
+        walletProvider: 'privy',
+        nativeToken: cfg.nativeToken,
+        supportedTokens: cfg.supportedTokens,
+        requiresBridge: cfg.requiresBridge && env.DEPOSIT_DEBRIDGE_ENABLED === 'true',
+        minDeposit: cfg.minDeposit,
+        estimatedTime: cfg.estimatedTime,
+        tips,
+      };
+    }
+  });
+
+  // 指定链返回单条，否则返回全部
+  return chainId ? chainDataList.find(d => d.chainId === chainId) : chainDataList;
+}
+
+// ================================================================
 // GET /api/deposit/address
 // ================================================================
 
@@ -554,7 +668,6 @@ depositAddressRoutes.get('/address', async (c) => {
 
     // ── 参数 ──
     const chainIdRaw = c.req.query('chain');
-    const chainId = chainIdRaw ? normalizeChainId(chainIdRaw) : null;
     const tradeAccountId = c.req.query('tradeAccountId');
     const walletProvider = (c.req.query('walletProvider') || c.req.query('provider') || 'privy').toLowerCase();
 
@@ -571,82 +684,18 @@ depositAddressRoutes.get('/address', async (c) => {
       return c.json({ error: 'walletProvider must be privy' }, 400);
     }
 
-    // 如果指定了链，校验是否支持
-    if (chainId) {
+    // 如果指定了链，校验是否支持（保持原 400 行为；buildUserChainAddresses 内部亦会再校验）
+    if (chainIdRaw) {
+      const chainId = normalizeChainId(chainIdRaw);
       const found = CHAIN_CONFIGS.find(cfg => cfg.chainId === chainId && cfg.enabled);
       if (!found) {
         return c.json({ error: `Unsupported or disabled chain: ${chainId}` }, 400);
       }
     }
 
-    const enabledChains = CHAIN_CONFIGS.filter(cfg => cfg.enabled);
-    // V2.0：用户三链子地址一律由 Privy 托管生成（§4.1）
-    const walletResults: PromiseSettledResult<{ walletId: string; address: string; justCreated: boolean }>[] =
-      await Promise.allSettled(
-        enabledChains.map(cfg => ensurePrivyChainWallet(c.env, cfg, tradeAccountId))
-      );
-
-    // 组装每条链结果
-    const chainDataList = walletResults.map((result, i) => {
-      const cfg = enabledChains[i]!;
-      const tips: string[] = [];
-      tips.push(`最低累计转入${cfg.minDeposit} USD，低于${cfg.minDeposit} USD不上账`);
-      tips.push('充值请勿转入不支持的币种，不支持的币种充值到该地址一律销毁处理');
-      tips.push('充值后资金将直接到账，无需跨链桥接');
-
-      if (result.status === 'fulfilled') {
-        const { walletId, address, justCreated } = result.value;
-        return {
-          chain: cfg.publicId,
-          chainId: cfg.chainId,
-          displayName: cfg.displayName,
-          shortName: cfg.shortName,
-          icon: cfg.icon,
-          iconUrl: cfg.iconUrl,
-          address,
-          walletId,
-          walletCreated: true,
-          justCreated,
-          walletProvider,
-          nativeToken: cfg.nativeToken,
-          supportedTokens: cfg.supportedTokens,
-          requiresBridge: cfg.requiresBridge && c.env.DEPOSIT_DEBRIDGE_ENABLED === 'true',
-          minDeposit: cfg.minDeposit,
-          estimatedTime: cfg.estimatedTime,
-          tips,
-        };
-      } else {
-        console.error(`[DepositAddress] Failed to ensure wallet for ${cfg.chainId}:`, result.reason);
-        return {
-          chain: cfg.publicId,
-          chainId: cfg.chainId,
-          displayName: cfg.displayName,
-          shortName: cfg.shortName,
-          icon: cfg.icon,
-          iconUrl: cfg.iconUrl,
-          address: null,
-          walletId: null,
-          walletCreated: false,
-          error: result.reason?.message || 'Failed to create wallet',
-          walletProvider,
-          nativeToken: cfg.nativeToken,
-          supportedTokens: cfg.supportedTokens,
-          requiresBridge: cfg.requiresBridge && c.env.DEPOSIT_DEBRIDGE_ENABLED === 'true',
-          minDeposit: cfg.minDeposit,
-          estimatedTime: cfg.estimatedTime,
-          tips,
-        };
-      }
-    });
-
-    // ── 如果指定了链，返回单条（向后兼容） ──
-    if (chainId) {
-      const single = chainDataList.find(d => d.chainId === chainId);
-      return c.json({ success: true, data: single });
-    }
-
-    // ── 未指定链，返回所有链 ──
-    return c.json({ success: true, data: chainDataList });
+    // 三链地址组装（与 admin /user/assetSummary 共用同一函数，保证两边一致）
+    const data = await buildUserChainAddresses(c.env, tradeAccountId, chainIdRaw);
+    return c.json({ success: true, data });
 
   } catch (error: any) {
     console.error('[DepositAddress] address error:', error);
