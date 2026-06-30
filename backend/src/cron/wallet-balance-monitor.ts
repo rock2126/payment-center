@@ -331,6 +331,7 @@ async function getSplTokenBalance(
 // Mullet Collection 各链合约地址
 const ETH_USDC_CONTRACT  = '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48'; // ETH USDC, 6 decimals
 const ETH_USDT_CONTRACT  = '0xdAC17F958D2ee523a2206206994597C13D831ec7'; // ETH USDT, 6 decimals
+const BSC_USDC_CONTRACT  = '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d'; // BSC USDC, 18 decimals
 const BSC_USDT_CONTRACT  = '0x55d398326f99059fF775485246999027B3197955'; // BSC USDT, 18 decimals
 const TRON_USDT_CONTRACT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';         // TRON USDT, 6 decimals
 
@@ -451,6 +452,138 @@ export async function resetLbLdMonitorDedup(env: Env): Promise<{ cleared: string
 
 /** 旧 LB/LD MUSD 地址，供外部查询用 */
 export { MUSD_OLD_LBLD_ADDRESS };
+
+// ── Safeheron 出金热钱包（L1）USDC 余额监控 ──────────────────────────────────
+// 出金时 Worker 从 SAFEHERON_HOT_WALLET_ADDRESS{,_ETH,_BSC,_TRON}（L1）扣 USDC 付给用户
+// （见 privy-routes.ts Safeheron 分支）。这些热钱包被出金逐步抽干后，Safeheron 返回
+// 9026 Insufficient amount，Java 侧 TradeSolanaSyncCron 无上限每 5 分钟重试，出金永久卡住。
+// 此处定时巡检各链 L1 出金热钱包的 USDC 余额，低于阈值时 Lark 告警提示补仓。
+
+/** 出金热钱包稳定币告警阈值（USDC/USDT），可用 env.WITHDRAW_HOT_WALLET_MIN_USDC 覆盖 */
+const WITHDRAW_HOT_WALLET_MIN_USDC_DEFAULT = 200;
+
+/** 出金热钱包原生 gas 告警阈值（广播交易需付 gas，不足则出金无法上链） */
+const WITHDRAW_HOT_GAS_THRESHOLDS = { sol: 0.05, eth: 0.02, bnb: 0.02, trx: 100 } as const;
+
+export async function checkWithdrawalHotWalletBalances(env: Env): Promise<void> {
+  const e = env as any;
+  const stableMin = parseFloat(e.WITHDRAW_HOT_WALLET_MIN_USDC ?? '') || WITHDRAW_HOT_WALLET_MIN_USDC_DEFAULT;
+
+  const solRpcUrl = env.ANKR_API_KEY ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}` : 'https://api.mainnet-beta.solana.com';
+  const ethRpcUrl = env.ETHEREUM_RPC_URL ?? (env.ANKR_API_KEY ? `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/eth');
+  const bscRpcUrl = env.BSC_MAINNET_RPC_URL ?? (env.ANKR_API_KEY ? `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/bsc');
+
+  // L1 各链出金热钱包地址（出金扣款来源，与 privy-routes Safeheron 分支取同一组 env）
+  const solAddr  = e.SAFEHERON_HOT_WALLET_ADDRESS      as string | undefined;
+  const ethAddr  = e.SAFEHERON_HOT_WALLET_ADDRESS_ETH  as string | undefined;
+  const bscAddr  = e.SAFEHERON_HOT_WALLET_ADDRESS_BSC  as string | undefined;
+  const tronAddr = e.SAFEHERON_HOT_WALLET_ADDRESS_TRON as string | undefined;
+
+  // 每条 L1 出金热钱包同时巡检：稳定币（出金本金）+ 原生 gas（广播手续费）
+  // - SOL/ETH/BSC：USDC + USDT；TRON：仅 USDT（TRC-20 为主）
+  // - gas：SOL / ETH / BNB / TRX，余额单位与阈值各异，逐项携带
+  type Item = { chain: string; label: string; unit: string; addr: string; threshold: number; query: () => Promise<number> };
+  const items: Item[] = [];
+  if (solAddr) {
+    items.push({ chain: 'SOL', label: 'USDC', unit: 'USDC', addr: solAddr, threshold: stableMin, query: () => getSplTokenBalance(solRpcUrl, solAddr, USDC_MINT_ADDRESS) });
+    items.push({ chain: 'SOL', label: 'USDT', unit: 'USDT', addr: solAddr, threshold: stableMin, query: () => getSplTokenBalance(solRpcUrl, solAddr, USDT_MINT_ADDRESS) });
+    items.push({ chain: 'SOL', label: 'gas',  unit: 'SOL',  addr: solAddr, threshold: WITHDRAW_HOT_GAS_THRESHOLDS.sol, query: () => getSolBalance(solAddr, env).then(Number) });
+  }
+  if (ethAddr) {
+    items.push({ chain: 'ETH', label: 'USDC', unit: 'USDC', addr: ethAddr, threshold: stableMin, query: () => getEvmErc20Balance(ethRpcUrl, ETH_USDC_CONTRACT, ethAddr, 6) });
+    items.push({ chain: 'ETH', label: 'USDT', unit: 'USDT', addr: ethAddr, threshold: stableMin, query: () => getEvmErc20Balance(ethRpcUrl, ETH_USDT_CONTRACT, ethAddr, 6) });
+    items.push({ chain: 'ETH', label: 'gas',  unit: 'ETH',  addr: ethAddr, threshold: WITHDRAW_HOT_GAS_THRESHOLDS.eth, query: () => getEvmBalance(ethAddr, ethRpcUrl).then(Number) });
+  }
+  if (bscAddr) {
+    items.push({ chain: 'BSC', label: 'USDC', unit: 'USDC', addr: bscAddr, threshold: stableMin, query: () => getEvmErc20Balance(bscRpcUrl, BSC_USDC_CONTRACT, bscAddr, 18) });
+    items.push({ chain: 'BSC', label: 'USDT', unit: 'USDT', addr: bscAddr, threshold: stableMin, query: () => getEvmErc20Balance(bscRpcUrl, BSC_USDT_CONTRACT, bscAddr, 18) });
+    items.push({ chain: 'BSC', label: 'gas',  unit: 'BNB',  addr: bscAddr, threshold: WITHDRAW_HOT_GAS_THRESHOLDS.bnb, query: () => getEvmBalance(bscAddr, bscRpcUrl).then(Number) });
+  }
+  if (tronAddr) {
+    items.push({ chain: 'TRON', label: 'USDT', unit: 'USDT', addr: tronAddr, threshold: stableMin, query: () => getTronTrc20Balance(tronAddr, TRON_USDT_CONTRACT, 6, env) });
+    items.push({ chain: 'TRON', label: 'gas',  unit: 'TRX',  addr: tronAddr, threshold: WITHDRAW_HOT_GAS_THRESHOLDS.trx, query: () => getTrxBalance(tronAddr, env).then(Number) });
+  }
+
+  if (items.length === 0) {
+    console.warn('[WithdrawHotMonitor] 未配置任何 L1 出金热钱包地址，跳过');
+    return;
+  }
+
+  const settled = await Promise.allSettled(items.map((it) => it.query()));
+  const results = items.map((it, i) => {
+    const s = settled[i]!;
+    const dedupId = `${it.chain}:${it.label}`;
+    if (s.status === 'fulfilled') {
+      return { chain: it.chain, label: it.label, unit: it.unit, addr: it.addr, threshold: it.threshold, dedupId, balance: s.value as number | null, below: s.value < it.threshold, error: undefined as string | undefined };
+    }
+    return { chain: it.chain, label: it.label, unit: it.unit, addr: it.addr, threshold: it.threshold, dedupId, balance: null as number | null, below: false, error: String((s as PromiseRejectedResult).reason) };
+  });
+
+  const hasAlert = results.some((r) => r.below || r.error);
+  const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const dec = (unit: string) => (unit === 'USDC' || unit === 'USDT' || unit === 'TRX') ? 2 : 4;
+  const lines = results.map((r) => {
+    const name = `${r.chain} ${r.label}`;
+    if (r.error)  return `❌ ${name}: 查询失败 — ${r.error}\n   地址: ${r.addr}`;
+    const bal = (r.balance ?? 0).toFixed(dec(r.unit));
+    if (r.below)  return `🚨 ${name}: ${bal} ${r.unit}  ⚠️ 低于 ${r.threshold} ${r.unit}\n   地址: ${r.addr}`;
+    return           `✅ ${name}: ${bal} ${r.unit}`;
+  });
+  const header = hasAlert ? '🚨【出金热钱包(L1) 余额告警】' : '💰【出金热钱包(L1) 余额巡检】';
+  const footer = hasAlert
+    ? '\n————————————————\n⚠️ 出金热钱包余额不足！稳定币不足→Safeheron 拒单(9026)；gas 不足→交易无法广播。\n两者都会让出金被无限重试卡住，请尽快补仓对应链 L1 出金热钱包。\n————————————————'
+    : '';
+  const message = [header, timestamp, '', ...lines, footer].join('\n');
+
+  console.log(`[WithdrawHotMonitor] ${message}`);
+
+  // 告警：每链 6h 去重；正常巡检：4h 摘要（与 LB/LD 监控同款节流，复用 LB/LD 告警 webhook）
+  if (!env.D1_SAFEHERON_DATABASE) {
+    if (hasAlert) await sendLarkMessage(message, LBLD_LARK_WEBHOOK_URL);
+    return;
+  }
+  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
+  if (hasAlert) {
+    const alertKeys = results.filter((r) => r.below || r.error).map((r) => r.dedupId);
+    const newAlerts: string[] = [];
+    for (const ck of alertKeys) {
+      const dedupKey = `withdraw-hot-monitor:alert:${ck}`;
+      if (!(await kv.get(dedupKey))) {
+        await kv.put(dedupKey, '1', { expirationTtl: ALERT_DEDUP_TTL });
+        newAlerts.push(ck);
+      }
+    }
+    if (newAlerts.length > 0) await sendLarkMessage(message, LBLD_LARK_WEBHOOK_URL);
+    else console.log('[WithdrawHotMonitor] Alert deduped, skipping Lark notification.');
+  } else {
+    const summaryKey = 'withdraw-hot-monitor:summary';
+    if (!(await kv.get(summaryKey))) {
+      await kv.put(summaryKey, '1', { expirationTtl: LBLD_SUMMARY_TTL });
+      await sendLarkMessage(message, LBLD_LARK_WEBHOOK_URL);
+    }
+  }
+}
+
+/** 清除出金热钱包监控去重 KV key，下次 cron 立即重发 Lark 通知。 */
+export async function resetWithdrawHotMonitorDedup(env: Env): Promise<{ cleared: string[] }> {
+  if (!env.D1_SAFEHERON_DATABASE) return { cleared: [] };
+  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
+  const cleared: string[] = [];
+  // 与巡检项一致：SOL/ETH/BSC 各 USDC+USDT+gas，TRON 仅 USDT+gas
+  const combos = [
+    'SOL:USDC', 'SOL:USDT', 'SOL:gas',
+    'ETH:USDC', 'ETH:USDT', 'ETH:gas',
+    'BSC:USDC', 'BSC:USDT', 'BSC:gas',
+    'TRON:USDT', 'TRON:gas',
+  ];
+  for (const ck of combos) {
+    await kv.delete(`withdraw-hot-monitor:alert:${ck}`);
+    cleared.push(`withdraw-hot-monitor:alert:${ck}`);
+  }
+  await kv.delete('withdraw-hot-monitor:summary');
+  cleared.push('withdraw-hot-monitor:summary');
+  return { cleared };
+}
 
 /**
  * 平台钱包健康度监控（§6.1）：检查 USDC 热钱包余额是否低于 healthCapacity 预警阈值，

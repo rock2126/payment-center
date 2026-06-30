@@ -30,7 +30,7 @@ import depositMonitorRoutes, { scanAllWalletDeposits } from './routes/deposit-mo
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
-import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance } from './cron/wallet-balance-monitor';
+import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkWithdrawalHotWalletBalances } from './cron/wallet-balance-monitor';
 import swapWithdrawalRoutes, { processSwapOrders, processDepositAutoSwaps } from './routes/swap-withdrawal';
 import fundFlowRoutes from './routes/fund-flow';
 import verifyRoutes from './routes/verify-routes';
@@ -148,6 +148,9 @@ export interface Env {
 	SAFEHERON_HOT_WALLET_ADDRESS_TRON?: string;
 	SAFEHERON_HOT_WALLET_ID_ETH?: string;
 	SAFEHERON_HOT_WALLET_ADDRESS_ETH?: string;
+	SAFEHERON_HOT_WALLET_ID_BSC?: string;
+	SAFEHERON_HOT_WALLET_ADDRESS_BSC?: string;
+	WITHDRAW_HOT_WALLET_MIN_USDC?: string;  // 出金热钱包 USDC/USDT 余额告警阈值，默认 200
 	SAFEHERON_WARM_WALLET_ID?: string;
 	SAFEHERON_WARM_WALLET_SOLANA_ADDRESS?: string;
 	// 六大平台钱包 Safeheron walletId（DB platform_wallets 未落库时的兜底；§3）
@@ -615,6 +618,15 @@ export default {
 					console.log("✅ LB/LD pool balance check completed");
 				} catch (error) {
 					console.error("❌ LB/LD pool balance check failed:", error);
+				}
+
+				// 💸 出金热钱包(L1) USDC/USDT 余额监控（抽干会导致 Safeheron 9026 + 无限重试）
+				console.log("💸 Checking withdrawal hot wallet balances...");
+				try {
+					await checkWithdrawalHotWalletBalances(env);
+					console.log("✅ Withdrawal hot wallet balance check completed");
+				} catch (error) {
+					console.error("❌ Withdrawal hot wallet balance check failed:", error);
 				}
 
 				// 🏦 平台钱包健康度监控（USDC 热钱包补仓预警 §6.1）
