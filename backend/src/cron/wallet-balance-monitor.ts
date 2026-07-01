@@ -103,12 +103,12 @@ async function sendLarkTable(
   const hasAlert = rows.some((r) => !r.ok);
 
   const tableLines = [
-    '| 项目 | 数值 | 状态 | 地址 |',
+    '| 项目 | 数值 | 地址 | 状态 |',
     '| --- | --- | --- | --- |',
     ...rows.map((r) => {
       const status = r.errorText ? '❌' : r.ok ? '✅' : '🚨';
       const value = r.errorText ? `查询失败${r.errorText ? `：${r.errorText}` : ''}` : r.value;
-      return `| ${r.name} | ${value} | ${status} | ${r.address ?? '—'} |`;
+      return `| ${r.name} | ${value} | ${r.address ?? '—'} | ${status} |`;
     }),
   ];
 
