@@ -91,7 +91,7 @@ interface LarkTableRow {
 
 /**
  * 发送 Lark 交互卡片，正文用 lark_md 表格代替一行行文本 —— 比纯文本紧凑、好读。
- * 正常行只显示"名称/数值/✅"；告警或查询失败的行额外换行标出地址/错误原因。
+ * 每行都带地址列，查询失败时额外附错误原因，避免表格上方/下方两处找信息。
  */
 async function sendLarkTable(
   headerText: string,
@@ -103,26 +103,19 @@ async function sendLarkTable(
   const hasAlert = rows.some((r) => !r.ok);
 
   const tableLines = [
-    '| 项目 | 数值 | 状态 |',
-    '| --- | --- | --- |',
+    '| 项目 | 数值 | 状态 | 地址 |',
+    '| --- | --- | --- | --- |',
     ...rows.map((r) => {
       const status = r.errorText ? '❌' : r.ok ? '✅' : '🚨';
-      const value = r.errorText ? `查询失败` : r.value;
-      return `| ${r.name} | ${value} | ${status} |`;
+      const value = r.errorText ? `查询失败${r.errorText ? `：${r.errorText}` : ''}` : r.value;
+      return `| ${r.name} | ${value} | ${status} | ${r.address ?? '—'} |`;
     }),
   ];
-
-  const detailLines = rows
-    .filter((r) => !r.ok)
-    .map((r) => r.errorText
-      ? `❌ ${r.name}：${r.errorText}${r.address ? `\n地址: ${r.address}` : ''}`
-      : `🚨 ${r.name} 地址: ${r.address ?? '—'}`);
 
   const md = [
     `**${timestamp}**`,
     '',
     ...tableLines,
-    ...(detailLines.length ? ['', ...detailLines] : []),
     footer ? `\n${footer}` : '',
   ].filter((l) => l !== undefined).join('\n');
 
