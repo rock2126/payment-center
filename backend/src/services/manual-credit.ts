@@ -10,10 +10,16 @@
  *      → completeDeposit（deposits.status=completed + user_balances 上账 + ledger 事件）
  *      → musd_deposit 审计 pending（供 Java 轮询 /musd-deposits/pending 回调 trade-core）。
  *
+ * musd_tx_hash 的真实链上签名由 webhook 回填（跟自动入金 4 条路径完全一致，见 deposit-monitor.ts）：
+ * 发放时 Safeheron createTransaction 只返回内部 txKey，尚无真实 tx hash；这里落库时故意留空
+ * （musdTxHash: null, status: pending），等 Safeheron 确认上链后 webhook 按 safeheronTxKey 匹配、
+ * 回填真实 txHash 并翻 confirmed。绝不能在这里直接把 txKey 当 tx hash 落库（历史 bug：
+ * trade-core 收到的 signature 字段会是 Safeheron 内部 ID 而非可验证的链上签名）。
+ *
  * 幂等：以 refTxHash 为唯一键（musd_deposit.depositTxHash）。
- *   - confirmed                  → alreadyDone，不重复发。
- *   - 有 musdTxHash 但未 confirmed → 409，已发币但上账未完成，转人工，绝不自动重发（防双铸）。
- *   - 无行 / pending 且无 musdTxHash → 安全（重）试。
+ *   - confirmed                    → alreadyDone，不重复发。
+ *   - pending 且已有 safeheronTxKey → 409，已发币但尚未 webhook 确认，转人工，绝不自动重发（防双铸）。
+ *   - 无行                          → 安全（重）试。
  */
 
 import type { Env } from '../index';
@@ -73,8 +79,8 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
   if (existingRow?.status === 'confirmed') {
     return { ok: true, status: 200, alreadyDone: true, musdTxHash: existingRow.musdTxHash, depositId: undefined };
   }
-  if (existingRow?.musdTxHash) {
-    return { ok: false, status: 409, error: 'MUSD already issued but crediting incomplete; needs manual review (do NOT re-run to avoid double-issue)', musdTxHash: existingRow.musdTxHash };
+  if (existingRow?.safeheronTxKey) {
+    return { ok: false, status: 409, error: 'MUSD already issued, awaiting webhook confirmation; needs manual review (do NOT re-run to avoid double-issue)', musdTxHash: existingRow.musdTxHash };
   }
 
   // 短并发锁（120s）：仅防同一 ref 并发双发
@@ -94,6 +100,8 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
   const chainLower = ({ SOL: 'solana', ETH: 'ethereum', TRON: 'tron', BSC: 'bsc' } as Record<string, string>)[chainId] ?? chainId.toLowerCase();
   const tokenSymbol = tokenId.split('_').pop() ?? 'USDC';
   const { chainNetwork, contractAddress } = resolveSourceChainInfo(chainLower, tokenSymbol);
+  // musdissue_ 前缀：webhook（safeheron/webhook.handler.ts 4.5 节）按此匹配、回填真实链上 tx 并翻 confirmed
+  const musdIssueTxKey = `musdissue_${refTxHash.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
 
   // 落 pending（唯一键 depositTxHash，重试不会重复插）
   await mdDb.insert(mdSchema.musdDeposits).values({
@@ -102,6 +110,7 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
     amount: (Number(amountBn) / 1_000_000).toFixed(6),
     coinKey: tokenId,
     depositTxHash: refTxHash,
+    safeheronTxKey: musdIssueTxKey,
     chainNetwork,
     contractAddress,
     status: 'pending',
@@ -110,12 +119,10 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
   let sig: string | null = null;
   try {
     // 1) 发放 MUSD —— 走规范入金发放路径（Safeheron musd_manager，回落温钱包 SPL 转账）。
-    const issued = await issueMusdToUser(env, amountBn, tradeAccountId);
+    //    此时返回的 txHash 只是 Safeheron 内部 txKey（尚未上链确认），仅用于日志/API 即时反馈，
+    //    不落 musd_deposit.musd_tx_hash —— 真实链上签名交给 webhook 回填（见文件头注释）。
+    const issued = await issueMusdToUser(env, amountBn, tradeAccountId, musdIssueTxKey);
     sig = issued.txHash;
-    // 立刻落 musdTxHash：即使后续上账失败，下次也会命中 409 转人工，绝不重复发币。
-    await mdDb.update(mdSchema.musdDeposits)
-      .set({ musdTxHash: sig })
-      .where(eq(mdSchema.musdDeposits.depositTxHash, refTxHash));
 
     // 2) 建 deposits 行 —— Java(trade-core) 靠轮询 getPendingDeposits（读 deposits 表）上账。
     const { getUserSolanaWallet } = await import('./musd');
@@ -146,16 +153,14 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
     const ledgerDb = drizzle(env.D1_SAFEHERON_DATABASE);
     await completeDeposit({ userId: tradeAccountId, depositId, tokenId, chainId, amount: String(params.amount), txHash: refTxHash, db: ledgerDb });
 
-    // 4) 审计 → confirmed（供 Java /musd-deposits/pending 轮询回调 trade-core）
-    await mdDb.update(mdSchema.musdDeposits)
-      .set({ status: 'confirmed', confirmedAt: new Date() })
-      .where(eq(mdSchema.musdDeposits.depositTxHash, refTxHash));
+    // musd_deposit 留在 pending：真实链上签名到位、状态翻 confirmed 交给 webhook（4.5 节，按 safeheronTxKey 匹配）
+    // 或每分钟兜底轮询（musd-deposit-reconcile.ts）完成，不在此处提前落 confirmed。
 
     await env.KV?.delete(lockKey);
-    console.log(`[ManualCredit] ✅ user=${tradeAccountId} amount=${params.amount} ${tokenId} signer=${issued.signer} tx=${sig} deposit=${depositId} ref=${refTxHash} note=${note}`);
+    console.log(`[ManualCredit] ✅ user=${tradeAccountId} amount=${params.amount} ${tokenId} signer=${issued.signer} txKey=${sig} deposit=${depositId} ref=${refTxHash} note=${note}`);
     return { ok: true, status: 200, musdTxHash: sig, signer: issued.signer, depositId };
   } catch (err: any) {
-    // 释放锁以便重试。若已发币（sig 非空），musdTxHash 已落库 → 下次命中 409 转人工，不会重复发。
+    // 释放锁以便重试。若已发币（sig 非空），safeheronTxKey 已落库 → 下次命中 409 转人工，不会重复发。
     await env.KV?.delete(lockKey);
     console.error(`[ManualCredit] ❌ user=${tradeAccountId} ref=${refTxHash} sig=${sig ?? 'none'}:`, err.message);
     return {
