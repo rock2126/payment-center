@@ -30,7 +30,7 @@ import depositMonitorRoutes, { scanAllWalletDeposits } from './routes/deposit-mo
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
-import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkWithdrawalHotWalletBalances } from './cron/wallet-balance-monitor';
+import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkWithdrawalHotWalletBalances, checkMusdWalletBalances } from './cron/wallet-balance-monitor';
 import swapWithdrawalRoutes, { processSwapOrders, processDepositAutoSwaps } from './routes/swap-withdrawal';
 import fundFlowRoutes from './routes/fund-flow';
 import verifyRoutes from './routes/verify-routes';
@@ -669,6 +669,15 @@ export default {
 					console.log("✅ TronSave balance check completed");
 				} catch (error) {
 					console.error("❌ TronSave balance check failed:", error);
+				}
+
+				// 🪙 MUSD 四大平台钱包余额监控（musd_manager/musd_ld/musd_agent/musd_activity）
+				console.log("🪙 Checking MUSD wallet balances...");
+				try {
+					await checkMusdWalletBalances(env);
+					console.log("✅ MUSD wallet balance check completed");
+				} catch (error) {
+					console.error("❌ MUSD wallet balance check failed:", error);
 				}
 				break;
 

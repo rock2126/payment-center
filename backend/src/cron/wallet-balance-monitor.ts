@@ -23,6 +23,14 @@ const LARK_WEBHOOK_URL =
 const LBLD_LARK_WEBHOOK_URL =
   'https://open.larksuite.com/open-apis/bot/v2/hook/4011495a-600b-49bd-aec2-b6fe377990e3';
 
+/** 出金热钱包(L1) 余额告警 webhook（独立于 LB/LD 归集池告警，单独报告） */
+const WITHDRAW_HOT_LARK_WEBHOOK_URL =
+  'https://open.larksuite.com/open-apis/bot/v2/hook/3e3ef154-fba1-4e9d-8695-1c813e91ab32';
+
+/** MUSD 四大平台钱包余额告警 webhook（独立报告，见 doc/MUSD四钱包-资金流与对接.md） */
+const MUSD_WALLET_LARK_WEBHOOK_URL =
+  'https://open.larksuite.com/open-apis/bot/v2/hook/1643663e-8491-4627-87da-eea99270b3fa';
+
 /** 要监控的钱包地址 */
 const MONITOR_ADDRESSES = {
   eth: '0x1871eaaa7c53194bde15d2948867e86143c8c820',
@@ -537,31 +545,8 @@ export async function checkWithdrawalHotWalletBalances(env: Env): Promise<void> 
 
   console.log(`[WithdrawHotMonitor] ${message}`);
 
-  // 告警：每链 6h 去重；正常巡检：4h 摘要（与 LB/LD 监控同款节流，复用 LB/LD 告警 webhook）
-  if (!env.D1_SAFEHERON_DATABASE) {
-    if (hasAlert) await sendLarkMessage(message, LBLD_LARK_WEBHOOK_URL);
-    return;
-  }
-  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
-  if (hasAlert) {
-    const alertKeys = results.filter((r) => r.below || r.error).map((r) => r.dedupId);
-    const newAlerts: string[] = [];
-    for (const ck of alertKeys) {
-      const dedupKey = `withdraw-hot-monitor:alert:${ck}`;
-      if (!(await kv.get(dedupKey))) {
-        await kv.put(dedupKey, '1', { expirationTtl: ALERT_DEDUP_TTL });
-        newAlerts.push(ck);
-      }
-    }
-    if (newAlerts.length > 0) await sendLarkMessage(message, LBLD_LARK_WEBHOOK_URL);
-    else console.log('[WithdrawHotMonitor] Alert deduped, skipping Lark notification.');
-  } else {
-    const summaryKey = 'withdraw-hot-monitor:summary';
-    if (!(await kv.get(summaryKey))) {
-      await kv.put(summaryKey, '1', { expirationTtl: LBLD_SUMMARY_TTL });
-      await sendLarkMessage(message, LBLD_LARK_WEBHOOK_URL);
-    }
-  }
+  // 独立 webhook、独立频道：不做 4h/6h 节流，跟 cron 频率（每 10 分钟）保持一致，每次都发。
+  await sendLarkMessage(message, WITHDRAW_HOT_LARK_WEBHOOK_URL);
 }
 
 /** 清除出金热钱包监控去重 KV key，下次 cron 立即重发 Lark 通知。 */
@@ -670,4 +655,77 @@ export async function checkTronSaveBalance(env: Env): Promise<void> {
   ].filter(Boolean).join('\n');
 
   await sendLarkMessage(message);
+}
+
+// ── MUSD 四大平台钱包余额监控（doc/MUSD四钱包-资金流与对接.md）────────────────
+// musd_manager：入金 1:1 发放 MUSD / 出金回收；musd_ld：成交盈亏/手续费/库存费结算；
+// musd_agent：代理返佣专项；musd_activity：活动奖励/赠金专项。四者均为独立 Safeheron
+// 托管账户，余额耗尽会导致对应业务（入金发放/结算/返佣/活动）直接报错，需及时补备付金
+// （从温钱包 9GCW 经 POST /api/musd/warm-transfer 划入）。
+
+interface MusdWalletSpec {
+  label: string;
+  address: string;
+  /** 初始备付金（doc 记录值），阈值按此的 20% 估算 */
+  initialReserve: number;
+}
+
+const MUSD_WALLETS: MusdWalletSpec[] = [
+  { label: 'musd_manager（入金发放/出金回收）', address: 'SAaD16fti2HyNj4M7rAkzWyw2jJmCLKxyUsgRo6Tkck', initialReserve: 1000 },
+  { label: 'musd_ld（成交结算）',               address: '52qD88kH84yqGtWeZcn4bSVZKfJVinevwpPXpE3uCM9i', initialReserve: 1000 },
+  { label: 'musd_agent（代理返佣）',             address: '9SkJZ8dDaarerjPEn6WibD6SckSZjV25KzRvvF5DH2uY', initialReserve: 500 },
+  { label: 'musd_activity（活动/赠金）',         address: 'GyZgpqGGvudXnqsctbHz58UgWFT5c7Z8oMCjtvQC9Wzr', initialReserve: 500 },
+];
+
+export async function checkMusdWalletBalances(env: Env): Promise<void> {
+  const solRpcUrl = env.ANKR_API_KEY
+    ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`
+    : 'https://api.mainnet-beta.solana.com';
+
+  const settled = await Promise.allSettled(
+    MUSD_WALLETS.map((w) => getSplTokenBalance(solRpcUrl, w.address, MUSD_MINT_ADDRESS)),
+  );
+
+  const results = MUSD_WALLETS.map((w, i) => {
+    const s = settled[i]!;
+    const threshold = w.initialReserve * 0.2; // 低于初始备付金 20% 告警
+    if (s.status === 'fulfilled') {
+      return { ...w, balance: s.value as number | null, below: s.value < threshold, threshold, error: undefined as string | undefined };
+    }
+    return { ...w, balance: null as number | null, below: false, threshold, error: String((s as PromiseRejectedResult).reason) };
+  });
+
+  const hasAlert = results.some((r) => r.below || r.error);
+  const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const lines = results.map((r) => {
+    if (r.error) return `❌ ${r.label}: 查询失败 — ${r.error}\n   地址: ${r.address}`;
+    const bal = (r.balance ?? 0).toFixed(2);
+    if (r.below)  return `🚨 ${r.label}: ${bal} MUSD  ⚠️ 低于 ${r.threshold.toFixed(0)} MUSD（初始备付金 20%）\n   地址: ${r.address}`;
+    return           `✅ ${r.label}: ${bal} MUSD\n   地址: ${r.address}`;
+  });
+
+  const header = hasAlert ? '🚨【MUSD 四钱包余额告警】' : '💰【MUSD 四钱包余额巡检】';
+  const footer = hasAlert
+    ? '\n————————————————\n⚠️ MUSD 平台钱包备付金不足，对应业务（入金发放/结算/返佣/活动）会直接报错。\n请从温钱包 9GCW 经 POST /api/musd/warm-transfer 补充备付金（不铸造，总量不变）。\n————————————————'
+    : '';
+  const message = [header, timestamp, '', ...lines, footer].join('\n');
+
+  console.log(`[MusdWalletMonitor] ${message}`);
+
+  // 独立 webhook、独立频道：不做 4h/6h 节流，跟 cron 频率（每 10 分钟）保持一致，每次都发。
+  await sendLarkMessage(message, MUSD_WALLET_LARK_WEBHOOK_URL);
+}
+
+/** 清除 MUSD 四钱包监控去重 KV key，下次 cron 立即重发 Lark 通知。 */
+export async function resetMusdWalletMonitorDedup(env: Env): Promise<{ cleared: string[] }> {
+  if (!env.D1_SAFEHERON_DATABASE) return { cleared: [] };
+  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
+  const cleared: string[] = [];
+  for (const w of MUSD_WALLETS) {
+    await kv.delete(`musd-wallet-monitor:alert:${w.label}`);
+    cleared.push(`musd-wallet-monitor:alert:${w.label}`);
+  }
+  await kv.delete('musd-wallet-monitor:summary');
+  cleared.push('musd-wallet-monitor:summary');
+  return { cleared };
 }
