@@ -574,6 +574,17 @@ export async function buildUserChainAddresses(
   }
 
   const enabledChains = CHAIN_CONFIGS.filter(cfg => cfg.enabled);
+
+  // 最低充值以 DB 渠道配置为准（与链列表端点一致），静态 CHAIN_CONFIGS.minDeposit 仅作回退。
+  // 否则地址页 tips 会显示静态默认值(如 1)、与顶部「最低充值」(DB=5)不一致。
+  const dbMinByChain = new Map<string, string>();
+  try {
+    const dbRows = await loadDepositWithdrawConfig(env);
+    if (dbRows) for (const ov of overlayDepositChains(dbRows)) dbMinByChain.set(ov.chainId, ov.minDeposit);
+  } catch (e) {
+    console.warn('[DepositAddress] loadDepositWithdrawConfig 失败，最低额回退静态配置:', e);
+  }
+
   // V2.0：用户三链子地址一律由 Privy 托管生成（§4.1）。ensure=false 时只读不创建。
   const walletResults: PromiseSettledResult<{ walletId: string; address: string; justCreated: boolean }>[] =
     await Promise.allSettled(
@@ -585,8 +596,9 @@ export async function buildUserChainAddresses(
   // 组装每条链结果
   const chainDataList = walletResults.map((result, i) => {
     const cfg = enabledChains[i]!;
+    const effectiveMinDeposit = dbMinByChain.get(cfg.chainId) ?? cfg.minDeposit;
     const tips: string[] = [];
-    tips.push(`最低累计转入${cfg.minDeposit} USD，低于${cfg.minDeposit} USD不上账`);
+    tips.push(`最低累计转入${effectiveMinDeposit} USD，低于${effectiveMinDeposit} USD不上账`);
     tips.push('充值请勿转入不支持的币种，不支持的币种充值到该地址一律销毁处理');
     tips.push('充值后资金将直接到账，无需跨链桥接');
 
@@ -610,7 +622,7 @@ export async function buildUserChainAddresses(
         nativeToken: cfg.nativeToken,
         supportedTokens: cfg.supportedTokens,
         requiresBridge: cfg.requiresBridge && env.DEPOSIT_DEBRIDGE_ENABLED === 'true',
-        minDeposit: cfg.minDeposit,
+        minDeposit: effectiveMinDeposit,
         estimatedTime: cfg.estimatedTime,
         tips,
       };
@@ -631,7 +643,7 @@ export async function buildUserChainAddresses(
         nativeToken: cfg.nativeToken,
         supportedTokens: cfg.supportedTokens,
         requiresBridge: cfg.requiresBridge && env.DEPOSIT_DEBRIDGE_ENABLED === 'true',
-        minDeposit: cfg.minDeposit,
+        minDeposit: effectiveMinDeposit,
         estimatedTime: cfg.estimatedTime,
         tips,
       };
