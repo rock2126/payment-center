@@ -125,7 +125,7 @@ export class SafeheronTransactionService {
       coinKey: params.coin,
       txAmount: params.amount,
       customerRefId: txKey,
-      note: params.note ?? 'Platform transfer',
+      note: (params.note ?? 'Platform transfer').slice(0, 180),
       txFeeLevel: 'MIDDLE',
       failOnContract: false,
       failOnAml: true,
@@ -254,7 +254,7 @@ export class SafeheronTransactionService {
       txAmount: params.amount,
       customerRefId: txKey,
       txFeeLevel: 'MIDDLE',
-      note: params.note ?? 'Auto sweep',
+      note: (params.note ?? 'Auto sweep').slice(0, 180),
       failOnAml: true,
     });
 
