@@ -864,65 +864,36 @@ function getWarmVaultAddress(env: Env): PublicKey {
 }
 
 /**
- * 入金：从温钱包 MUSD ATA 转入等额 MUSD 到用户 Privy 钱包 ATA。
- * 温钱包持有预铸备付金，通过 SPL Transfer 发放，不铸造新 MUSD。
- * 温钱包密钥签名并支付 fee。
+ * 运维：从温钱包 MUSD ATA 转 MUSD 到【任意 Solana 地址】（用于给平台钱包充值备付金）。
+ * 温钱包密钥签名并付 fee；目标 ATA 不存在则幂等创建（温钱包付 rent）。不铸造新 MUSD（总量不变）。
+ *
+ * @param amount     微单位整数或人类可读小数
+ * @param toAddress  目标 Solana 地址（owner）
  */
-export async function transferMusdFromWarmVault(
+export async function transferMusdFromWarmVaultToAddress(
   env: Env,
   amount: bigint | string,
-  tradeAccountId: string,
+  toAddress: string,
 ): Promise<string> {
   const amountBn = parseAmountToBigInt(amount);
   if (amountBn <= 0n) throw new Error('transfer amount must be > 0');
 
-  // MUSD 从 warm vault 转入用户【MUSD 交易钱包】（入金发放路径；存量用户回退原钱包）
-  const userWallet = await getUserMusdWallet(env, tradeAccountId);
-  if (!userWallet) {
-    throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
-  }
-
-  const connection     = getConnection(env);
-  const warmVault      = getWarmVaultKeypair(env);
-  const warmVaultAddr  = getWarmVaultAddress(env);
-  const warmVaultAta   = getMusdAta(warmVaultAddr);
-  const userPk         = new PublicKey(userWallet.address);
-  const userAta        = getMusdAta(userPk);
+  const connection    = getConnection(env);
+  const warmVault     = getWarmVaultKeypair(env);
+  const warmVaultAddr = getWarmVaultAddress(env);
+  const warmVaultAta  = getMusdAta(warmVaultAddr);
+  const destPk        = new PublicKey(toAddress);
+  const destAta       = getMusdAta(destPk);
 
   const tx = new Transaction();
-
-  // 确保用户 ATA 存在（幂等，温钱包付 rent）
-  const ataInfo = await connection.getAccountInfo(userAta);
+  const ataInfo = await connection.getAccountInfo(destAta);
   if (!ataInfo) {
-    tx.add(buildCreateAtaIdempotentIx(warmVault.publicKey, userAta, userPk));
+    tx.add(buildCreateAtaIdempotentIx(warmVault.publicKey, destAta, destPk));
   }
-
-  tx.add(buildSplTransferIx(warmVaultAta, userAta, warmVault.publicKey, amountBn));
+  tx.add(buildSplTransferIx(warmVaultAta, destAta, warmVault.publicKey, amountBn));
 
   const sig = await sendAndWait(connection, tx, [warmVault]);
-  console.log(
-    `[MUSD Vault] transferFromWarmVault user=${userWallet.address} amount=${amountBn} sig=${sig}`,
-  );
-  return sig;
-}
-
-/**
- * 出金回流：用户 Privy 钱包的 MUSD ATA → 温钱包 ATA。
- * Privy 钱包签名（sign-only），SOLANA_FAUCET_PRIVATE_KEY 作为 fee payer。
- * 不销毁 MUSD，MUSD 回到温钱包备付金。
- *
- * @param amount - 微单位整数（如 10000000 = 10 MUSD）
- */
-export async function transferMusdToWarmVault(
-  env: Env,
-  amount: bigint | string,
-  tradeAccountId: string,
-): Promise<string> {
-  const warmVaultAddress = getWarmVaultAddress(env).toBase58();
-  const sig = await transferMusd(env, amount, tradeAccountId, warmVaultAddress);
-  console.log(
-    `[MUSD Vault] transferToWarmVault tradeAccountId=${tradeAccountId} amount=${amount} sig=${sig}`,
-  );
+  console.log(`[MUSD Vault] transferFromWarmVault→address dest=${toAddress} amount=${amountBn} sig=${sig}`);
   return sig;
 }
 

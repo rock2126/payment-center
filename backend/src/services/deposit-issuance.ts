@@ -5,11 +5,9 @@
  *   1) issueMusdToUser     — MUSD 管理钱包(Safeheron) 1:1 发放 MUSD 给用户（§2.3 入金等额 MUSD 发放 = Safeheron）
  *   2) consolidateUsdc     — 用户子地址(Privy) 归集 USDC 至 USDC 冷钱包（§2.3 用户 USDC 归集 = Privy）
  *
- * 渐进式落地（用户决策「先复用现有地址」）：
- *   - 若已配置专属 Safeheron MUSD 管理钱包（DB/env）→ 走 Safeheron 签名 SPL 转账（目标架构）
- *   - 否则回落到现有温钱包 transferMusdFromWarmVault（保留现网可用）
- *   - 归集目标优先解析 sol_collect(Safeheron SOL 归集钱包) 地址，未配置则回落到 LB_LD_SOL_ADDRESS
- * 待 6 钱包就绪并落库后，无需改业务代码即自动切换到文档合规路径。
+ * 发放/回收均要求 MUSD 管理钱包已 provision 独立 Safeheron 托管（safeheronWalletId+address），
+ * 未配置直接抛错（温钱包回落已移除）。归集目标优先 sol_collect(Safeheron SOL 归集钱包)，
+ * 未配置则回落 LB_LD_SOL_ADDRESS。
  */
 
 import type { Env } from '../index';
@@ -20,8 +18,6 @@ import {
   assertUserAddressSigner,
 } from './platform-wallet';
 import {
-  transferMusdFromWarmVault,
-  transferMusdToWarmVault,
   transferMusd,
   sweepUsdcToAddress,
   sweepUsdcToLbLd,
@@ -32,7 +28,7 @@ import { createTransactionService } from './safeheron/transaction.service';
 
 export interface IssueResult {
   txHash: string;
-  signer: 'safeheron' | 'warm_vault_fallback';
+  signer: 'safeheron';
 }
 
 export interface ConsolidateResult {
@@ -59,38 +55,32 @@ export async function issueMusdToUser(
 ): Promise<IssueResult> {
   if (amount <= 0n) throw new Error('issue amount must be > 0');
 
-  // 1) 解析 MUSD 管理钱包（Safeheron）
-  // 仅当配置了【真实 Safeheron accountKey】(safeheronWalletId 或 env) 才走 Safeheron；
-  // 否则（如平台钱包仅配了地址=9GCW 占位、无 Safeheron 托管）回落温钱包。不可用内部 walletId 冒充 Safeheron key。
+  // 1) 解析 MUSD 管理钱包（必须已 provision 独立 Safeheron 托管）
   const manager = await getPlatformWallet(env, PlatformWalletType.MUSD_MANAGER);
   const managerWalletId = manager?.safeheronWalletId ?? env.SAFEHERON_MUSD_MANAGER_WALLET_ID;
   const managerAddress = manager?.address;
+  if (!managerWalletId || !managerAddress) {
+    throw new Error('musd_manager 未配置 Safeheron 托管(safeheronWalletId/address)，无法发放 MUSD');
+  }
 
   // 2) 用户 MUSD 交易钱包地址（入金 1:1 发放 MUSD 的目标；双钱包拆分，存量用户回退原钱包）
   const userWallet = await getUserMusdWallet(env, tradeAccountId);
   if (!userWallet) throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
 
-  // 3) 优先 Safeheron 路径（§2.3 入金 MUSD 发放 = Safeheron 签名）
-  if (managerWalletId && managerAddress) {
-    assertPlatformWalletSigner(PlatformWalletType.MUSD_MANAGER, 'safeheron');
-    const txService = createTransactionService(env);
-    const tx = await txService.createTransaction({
-      walletId: managerWalletId,
-      fromAddress: managerAddress,
-      toAddress: userWallet.address,
-      amount: toHumanAmount(amount),
-      coin: 'SOL_MUSD',
-      chainType: 'SOL',
-      note: `Deposit MUSD issuance for ${tradeAccountId}`,
-    });
-    console.log(`[Issuance] MUSD issued via Safeheron musd_manager: user=${userWallet.address} amount=${amount} txKey=${tx.txKey}`);
-    return { txHash: tx.txHash ?? tx.txKey, signer: 'safeheron' };
-  }
-
-  // 4) 回落：温钱包 SPL 转账（现网可用，待专属钱包就绪后自动切换）
-  console.warn('[Issuance] musd_manager 未配置，回落到温钱包发放 MUSD（待 6 钱包初始化后自动切换 Safeheron 路径）');
-  const sig = await transferMusdFromWarmVault(env, amount, tradeAccountId);
-  return { txHash: sig, signer: 'warm_vault_fallback' };
+  // 3) Safeheron 签名发放（§2.3 入金 MUSD 发放 = Safeheron 签名）
+  assertPlatformWalletSigner(PlatformWalletType.MUSD_MANAGER, 'safeheron');
+  const txService = createTransactionService(env);
+  const tx = await txService.createTransaction({
+    walletId: managerWalletId,
+    fromAddress: managerAddress,
+    toAddress: userWallet.address,
+    amount: toHumanAmount(amount),
+    coin: 'SOL_MUSD',
+    chainType: 'SOL',
+    note: `Deposit MUSD issuance for ${tradeAccountId}`,
+  });
+  console.log(`[Issuance] MUSD issued via Safeheron musd_manager: user=${userWallet.address} amount=${amount} txKey=${tx.txKey}`);
+  return { txHash: tx.txHash ?? tx.txKey, signer: 'safeheron' };
 }
 
 /**
@@ -162,13 +152,13 @@ export async function consolidateUsdt(
 
 export interface RecoverResult {
   txHash: string;
-  destType: 'musd_manager' | 'warm_vault_fallback';
+  destType: 'musd_manager';
   destAddress: string;
 }
 
 /**
  * 出金 MUSD 回收：用户 Solana 子地址(Privy 签名) → MUSD 管理钱包（§2.3 出金 MUSD 回收 = Privy）。
- * 目标：musd_manager 平台钱包地址；回落：温钱包。
+ * 目标：musd_manager 平台钱包地址（必须已配置）。
  *
  * @param amount  MUSD 微单位（6 位精度）
  */
@@ -182,15 +172,11 @@ export async function recoverMusdFromUser(
 
   const manager = await getPlatformWallet(env, PlatformWalletType.MUSD_MANAGER);
   const managerAddress = manager?.address;
-
-  if (managerAddress) {
-    const txHash = await transferMusd(env, amount, tradeAccountId, managerAddress);
-    console.log(`[Recover] MUSD → musd_manager(${managerAddress}) tradeAccountId=${tradeAccountId} amount=${amount} txHash=${txHash}`);
-    return { txHash, destType: 'musd_manager', destAddress: managerAddress };
+  if (!managerAddress) {
+    throw new Error('musd_manager 未配置地址，无法回收 MUSD');
   }
 
-  // 回落：温钱包（现网行为，待 musd_manager 就绪后自动切换）
-  console.warn('[Recover] musd_manager 未配置，回落到温钱包回收 MUSD（待 6 钱包初始化后自动切换）');
-  const txHash = await transferMusdToWarmVault(env, amount, tradeAccountId);
-  return { txHash, destType: 'warm_vault_fallback', destAddress: '' };
+  const txHash = await transferMusd(env, amount, tradeAccountId, managerAddress);
+  console.log(`[Recover] MUSD → musd_manager(${managerAddress}) tradeAccountId=${tradeAccountId} amount=${amount} txHash=${txHash}`);
+  return { txHash, destType: 'musd_manager', destAddress: managerAddress };
 }

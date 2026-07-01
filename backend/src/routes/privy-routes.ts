@@ -19,7 +19,7 @@ import {
   getTokenAddress,
   DEBRIDGE_CHAIN_IDS,
 } from '../services/debridgeService';
-import { buildMusdBurnIx, transferMusdFromWarmVault } from '../services/musd';
+import { buildMusdBurnIx } from '../services/musd';
 import { freezeBalance, deductFrozenBalance, unfreezeBalance } from '../services/ledger';
 
 // Initialize Privy Node client (for wallets)
@@ -733,6 +733,36 @@ export function createCoboRoutes() {
         }
       }
 
+      // ── changeType=4（成交盈利 / 退款，LB→用户 MUSD）：从 MUSD_LD 结算钱包发放，独立于 Java 传的 fromAddress ──
+      // 不再依赖 isLbLdWallet(fromAddress) 命中：直接按 walletType=MUSD_LD 解析（Safeheron 已配则分账签名，
+      // 未配则回落温钱包），避免 musd_ld 地址迁移期间因 fromAddress≠平台钱包而 "Unknown source address" 崩单。
+      if (changeType === 4 && (token === 'MUSD' || token === 'SOL_MUSD') && tradeAccountId && amount) {
+        const { payoutMusdFromPlatform } = await import('../services/platform-payout');
+        const { PlatformWalletType } = await import('../services/platform-wallet');
+        const reqId = providedRequestId || `SETTLE4-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+        const txKey = `settle4_${reqId.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
+        const dedupKey = `settle4:payout:${reqId}`;
+        const prior = await c.env.KV?.get(dedupKey);
+        if (prior) {
+          return c.json({
+            success: true,
+            data: { requestId: reqId, privyTransactionId: prior, coboTransactionId: prior, status: 'confirmed', message: 'Refund/profit already paid (idempotent)' },
+          });
+        }
+        try {
+          const r = await payoutMusdFromPlatform(c.env, PlatformWalletType.MUSD_LD, String(tradeAccountId), amount, memo || `settlement profit ${reqId}`, txKey);
+          await c.env.KV?.put(dedupKey, r.txHash, { expirationTtl: 86400 * 30 });
+          console.log(`[Transfer] changeType=4 profit → MUSD_LD: user=${tradeAccountId} amount=${amount} tx=${r.txHash} reqId=${reqId}`);
+          return c.json({
+            success: true,
+            data: { requestId: reqId, privyTransactionId: r.txHash, coboTransactionId: r.txHash, status: 'confirmed', message: 'Refund transfer submitted' },
+          });
+        } catch (err: any) {
+          console.error(`[Transfer] changeType=4 profit payout failed: user=${tradeAccountId} reqId=${reqId}: ${err.message}`);
+          return c.json({ success: false, error: err.message }, 500);
+        }
+      }
+
       // TRADE_RECORD 成交记录：fromAddress(changeType=3,用户→LB) 或 toAddress(changeType=4,LB→用户)
       // 为空时，从 tradeAccountId 解析用户 Solana 钱包地址（entity 不填地址，由 backend 查 KV 补全）
       if (tradeAccountId && (!fromAddress || !toAddress)) {
@@ -789,30 +819,20 @@ export function createCoboRoutes() {
           });
         }
 
-        // 结算盈利(changeType=4 LB→用户)：MUSD 从温钱包(地址=MUSD_LD 结算钱包 9GCW)直接签名发出，
-        // 避免 LB/LD Privy 签名验证失败。与消费(3 用户→MUSD_LD)闭环；协议金库不再参与 MUSD 结算。
-        const isMusdTransfer = (token === 'MUSD' || token === 'SOL_MUSD') && tradeAccountId;
-        let txHash: string;
-        let explorerUrl: string;
-
-        if (isMusdTransfer) {
-          console.log('[Transfer] MUSD: routing via warm vault (direct key, no Privy signing)');
-          const amountMicro = BigInt(Math.round(parseFloat(amount) * 1_000_000));
-          txHash = await transferMusdFromWarmVault(c.env, amountMicro, String(tradeAccountId));
-          explorerUrl = `https://solscan.io/tx/${txHash}`;
-        } else {
-          console.log('[Transfer] Using LB/LD Privy wallet for transfer');
-          const result = await handlePrivyTransfer(c.env, {
-            fromAddress,
-            toAddress,
-            amount,
-            token,
-            requestId,
-            memo,
-          });
-          txHash = result.txHash;
-          explorerUrl = result.explorerUrl;
-        }
+        // 注：成交结算 MUSD（消费 changeType=3 / 盈利 changeType=4）已分别在用户钱包分支、
+        // 以及上方 changeType=4 专用块处理（走 MUSD_LD Safeheron）。此 isLbLdWallet 分支仅剩
+        // 平台钱包 USDC 等非 MUSD 转账，直接 Privy 签名发出。
+        console.log('[Transfer] Using LB/LD Privy wallet for transfer');
+        const result = await handlePrivyTransfer(c.env, {
+          fromAddress,
+          toAddress,
+          amount,
+          token,
+          requestId,
+          memo,
+        });
+        const txHash = result.txHash;
+        const explorerUrl = result.explorerUrl;
 
         // 广播成功后写入幂等键（30 天 TTL，与 changeType=6 一致）
         await c.env.KV?.put(lbDedupKey, txHash, { expirationTtl: 86400 * 30 });

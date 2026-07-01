@@ -25,6 +25,7 @@ import {
   burnMusdDirect,
   mintMusdToAddress,
   burnMusdFromAddress,
+  transferMusdFromWarmVaultToAddress,
   setMusdPaused,
   getMusdBalance,
   getMusdConfigState,
@@ -272,6 +273,30 @@ musdRoutes.post('/warm-mint', async (c) => {
     });
   } catch (err: any) {
     console.error('[MUSD Route] warm-mint error:', err);
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /admin/musd/warm-transfer  (admin-only)
+ * 从温钱包 MUSD ATA 转 MUSD 到任意地址（给平台钱包充值备付金；不铸造，总量不变）。
+ * Body: { toAddress: string, amount: string }  amount 支持微单位整数或人类可读小数
+ */
+musdRoutes.post('/warm-transfer', async (c) => {
+  if (!requireAdminKey(c.env, c.req)) {
+    return c.json({ success: false, error: 'Unauthorized' }, 401);
+  }
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ success: false, error: 'Invalid JSON body' }, 400); }
+  const { toAddress, amount } = body;
+  if (!toAddress || !amount) {
+    return c.json({ success: false, error: 'toAddress and amount are required' }, 400);
+  }
+  try {
+    const sig = await transferMusdFromWarmVaultToAddress(c.env, amount, String(toAddress));
+    return c.json({ success: true, data: { toAddress, amount, txHash: sig } });
+  } catch (err: any) {
+    console.error('[MUSD Route] warm-transfer error:', err);
     return c.json({ success: false, error: err.message }, 500);
   }
 });
