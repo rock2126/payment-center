@@ -15,6 +15,7 @@ import { TaskStatus, beginRetry, markProcessing, markConfirmed, markFailed } fro
 import { PlatformWalletType } from '../services/platform-wallet';
 import { chargeMusdToPlatform, payoutMusdFromPlatform } from '../services/platform-payout';
 import { issueMusdToUser, recoverMusdFromUser, consolidateUsdc } from '../services/deposit-issuance';
+import { resolveSourceChainInfo, logMusdDepositInsertFailure } from '../routes/deposit-monitor';
 import type { Env } from '../index';
 
 type DB = ReturnType<typeof drizzle>;
@@ -90,7 +91,32 @@ async function dispatchByType(env: Env, task: ChainTask): Promise<string> {
     }
     case 'issue': {
       if (!tradeAccountId) throw new Error('issue retry: missing tradeAccountId');
-      const r = await issueMusdToUser(env, BigInt(amount), tradeAccountId);
+      const depositTxHash = task.txHash ?? task.refId ?? task.taskNo;
+      const musdIssueTxKeyRetry = `musdissue_${depositTxHash.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
+      const r = await issueMusdToUser(env, BigInt(amount), tradeAccountId, musdIssueTxKeyRetry);
+      // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）
+      if (env.D1_SAFEHERON_DATABASE && r.musdAddress) {
+        try {
+          const mdSchema = await import('../database/safeheron-schema');
+          const mdDb = drizzle(env.D1_SAFEHERON_DATABASE, { schema: mdSchema });
+          const { chainNetwork, contractAddress } = resolveSourceChainInfo(m.sourceChain ?? 'solana', m.sourceToken ?? 'USDC');
+          await mdDb.insert(mdSchema.musdDeposits).values({
+            tradeAccountId,
+            musdAddress: r.musdAddress,
+            musdTxHash: null,
+            amount: (Number(amount) / 1_000_000).toFixed(6),
+            coinKey: 'SOL_USDC',
+            depositTxHash,
+            safeheronTxKey: musdIssueTxKeyRetry,
+            chainNetwork,
+            contractAddress,
+            status: 'pending',
+          }).onConflictDoNothing();
+        } catch (mdErr: any) {
+          console.error('[MUSD Deposit] Failed to insert pending musd_deposit (retry):', mdErr.message);
+          await logMusdDepositInsertFailure(env, { tradeAccountId, toAddr: r.musdAddress, amount: (Number(amount) / 1_000_000).toFixed(6), depositTxHash, error: mdErr });
+        }
+      }
       return r.txHash;
     }
     case 'recycle': {
