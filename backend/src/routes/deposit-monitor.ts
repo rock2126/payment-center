@@ -1584,30 +1584,35 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           }
         }
 
-        // completeDeposit 使用 mintAmountForD1（原始入金额）更新余额及发送通知
-        await completeDeposit({
-          userId: tradeAccountId,
-          depositId,
-          tokenId: 'SOL_USDC',
-          chainId: 'SOL',
-          amount: mintAmountForD1.toString(),
-          txHash: deposit.txHash || undefined,
-          db,
-        });
+        // 🔥 发币成功才上账：先发 MUSD，成功后再 completeDeposit；失败则不上账、报异常转 manual-credit 待办
+        //（避免"账本有余额、链上没 MUSD"的半失败态）
+        const doCompleteDeposit = async () => {
+          await completeDeposit({
+            userId: tradeAccountId,
+            depositId,
+            tokenId: 'SOL_USDC',
+            chainId: 'SOL',
+            amount: mintAmountForD1.toString(),
+            txHash: deposit.txHash || undefined,
+            db,
+          });
+        };
 
-        // ── MUSD 铸造：充值完成后直接通过 SPL Token mintTo 铸出等额 MUSD 至平台 ATA ──
-        // deposit.rawAmount 是 microunits（如 1000000 = 1 USDC），传 BigInt 绕过 parseAmountToBigInt 的乘法
-        // 防重：以 txHash 或 depositId 为 key，7 天内不重复铸造（防止余额检测路径同时触发）
+        // ── MUSD 发放：充值完成后从 musd_manager(Safeheron) 转出等额 MUSD 至用户 MUSD 钱包 ──
+        // 防重：以 txHash 或 depositId 为 key，7 天内不重复发放（防止余额检测路径同时触发）
         const mintDedupKey = deposit.txHash
           ? `musd:mint:dedup:${deposit.txHash}`
           : `musd:mint:dedup:deposit:${depositId}`;
         const alreadyMintedByOtherPath = await env.KV?.get(mintDedupKey);
+        const issuanceTxKey2 = deposit.txHash || `deposit:${depositId}`;
+
         if (alreadyMintedByOtherPath) {
-          console.log(`[MUSD Mint] ⏭️ Already minted for deposit=${depositId}, skipping duplicate`);
+          // MUSD 已由其它路径发放 → 直接上账
+          console.log(`[MUSD Mint] ⏭️ Already minted for deposit=${depositId}, completing deposit`);
+          await doCompleteDeposit();
         } else {
           await env.KV?.put(mintDedupKey, '1', { expirationTtl: 86400 * 7 });
           // 先写 musd_issuances pending 记录
-          const issuanceTxKey2 = deposit.txHash || `deposit:${depositId}`;
           if (env.D1_SAFEHERON_DATABASE) {
             try {
               const { drizzle: drzlIss2 } = await import('drizzle-orm/d1');
@@ -1623,65 +1628,92 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
               console.warn('[MUSD Issuance] Failed to insert pending record:', issInsertErr2.message);
             }
           }
-          issueMusdToUser(env, mintAmountForD1, tradeAccountId).then(
-            async ({ txHash: mintSig, signer }) => {
-              console.log(
-                `[MUSD Mint] (${signer}) deposit=${depositId} tradeAccountId=${tradeAccountId}`,
-                `amount=${mintAmountForD1.toString()} sig=${mintSig}`,
-              );
-              // 更新 musd_issuances 为 confirmed
-              if (env.D1_SAFEHERON_DATABASE) {
-                try {
-                  const { drizzle: drzlUpd2 } = await import('drizzle-orm/d1');
-                  const { eq: eqUpd2 } = await import('drizzle-orm');
-                  const issSchemaUpd2 = await import('../database/safeheron-schema');
-                  const updDb2 = drzlUpd2(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUpd2 });
-                  await updDb2.update(issSchemaUpd2.musdIssuances)
-                    .set({ musdTxHash: mintSig, status: 'confirmed', confirmedAt: new Date() })
-                    .where(eqUpd2(issSchemaUpd2.musdIssuances.depositTxHash, issuanceTxKey2));
-                } catch (issUpdErr2: any) {
-                  console.warn('[MUSD Issuance] Failed to update to confirmed:', issUpdErr2.message);
-                }
+          try {
+            // ── 发币（await：成功才上账）──
+            const { txHash: mintSig, signer } = await issueMusdToUser(env, mintAmountForD1, tradeAccountId);
+            console.log(
+              `[MUSD Mint] (${signer}) deposit=${depositId} tradeAccountId=${tradeAccountId}`,
+              `amount=${mintAmountForD1.toString()} sig=${mintSig}`,
+            );
+            // 更新 musd_issuances 为 confirmed
+            if (env.D1_SAFEHERON_DATABASE) {
+              try {
+                const { drizzle: drzlUpd2 } = await import('drizzle-orm/d1');
+                const { eq: eqUpd2 } = await import('drizzle-orm');
+                const issSchemaUpd2 = await import('../database/safeheron-schema');
+                const updDb2 = drzlUpd2(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUpd2 });
+                await updDb2.update(issSchemaUpd2.musdIssuances)
+                  .set({ musdTxHash: mintSig, status: 'confirmed', confirmedAt: new Date() })
+                  .where(eqUpd2(issSchemaUpd2.musdIssuances.depositTxHash, issuanceTxKey2));
+              } catch (issUpdErr2: any) {
+                console.warn('[MUSD Issuance] Failed to update to confirmed:', issUpdErr2.message);
               }
-              // 🔥 有补偿金额时写入 depositCompensations
-              const rawAmountBn2 = BigInt(deposit.rawAmount);
-              const compensationAmt2 = mintAmountForD1 - rawAmountBn2;
-              if (compensationAmt2 > 0n && env.D1_SAFEHERON_DATABASE) {
-                try {
-                  const { drizzle: drzl2 } = await import('drizzle-orm/d1');
-                  const sch2 = await import('../database/privy-schema');
-                  const compDb2 = drzl2(env.D1_SAFEHERON_DATABASE, { schema: sch2 });
-                  await compDb2.insert(sch2.depositCompensations).values({
-                    compensationId:       `dc_autobr_${deposit.txHash || depositId}_${tradeAccountId.slice(0, 8)}`,
-                    userId:               tradeAccountId,
-                    depositId:            depositId,
-                    bridgeOrderId:        null,
-                    swapOrderId:          null,
-                    sourceChain:          solOriginInfo?.chain || 'evm',
-                    sourceToken:          solOriginInfo?.token || deposit.token,
-                    originalTxHash:       deposit.txHash || null,
-                    originalAmount:       mintAmountForD1.toString(),
-                    actualReceivedAmount: deposit.rawAmount,
-                    compensationAmount:   compensationAmt2.toString(),
-                    mintTxSignature:      mintSig,
-                    status:               'completed',
-                    createdAt:            new Date(),
-                    updatedAt:            new Date(),
-                  }).onConflictDoNothing();
-                  console.log(`[MUSD Mint] 📝 Compensation recorded: ${compensationAmt2.toString()} for tradeAccountId=${tradeAccountId}`);
-                } catch (compErr: any) {
-                  console.error(`[MUSD Mint] ❌ Failed to record compensation:`, compErr.message);
-                }
+            }
+            // 🔥 发币成功 → 上账（user_balances + deposit_completed + trading_enabled）
+            await doCompleteDeposit();
+            // 🔥 有补偿金额时写入 depositCompensations
+            const rawAmountBn2 = BigInt(deposit.rawAmount);
+            const compensationAmt2 = mintAmountForD1 - rawAmountBn2;
+            if (compensationAmt2 > 0n && env.D1_SAFEHERON_DATABASE) {
+              try {
+                const { drizzle: drzl2 } = await import('drizzle-orm/d1');
+                const sch2 = await import('../database/privy-schema');
+                const compDb2 = drzl2(env.D1_SAFEHERON_DATABASE, { schema: sch2 });
+                await compDb2.insert(sch2.depositCompensations).values({
+                  compensationId:       `dc_autobr_${deposit.txHash || depositId}_${tradeAccountId.slice(0, 8)}`,
+                  userId:               tradeAccountId,
+                  depositId:            depositId,
+                  bridgeOrderId:        null,
+                  swapOrderId:          null,
+                  sourceChain:          solOriginInfo?.chain || 'evm',
+                  sourceToken:          solOriginInfo?.token || deposit.token,
+                  originalTxHash:       deposit.txHash || null,
+                  originalAmount:       mintAmountForD1.toString(),
+                  actualReceivedAmount: deposit.rawAmount,
+                  compensationAmount:   compensationAmt2.toString(),
+                  mintTxSignature:      mintSig,
+                  status:               'completed',
+                  createdAt:            new Date(),
+                  updatedAt:            new Date(),
+                }).onConflictDoNothing();
+                console.log(`[MUSD Mint] 📝 Compensation recorded: ${compensationAmt2.toString()} for tradeAccountId=${tradeAccountId}`);
+              } catch (compErr: any) {
+                console.error(`[MUSD Mint] ❌ Failed to record compensation:`, compErr.message);
               }
-            },
-          ).catch((mintErr: any) => {
-            // 铸造失败不阻断入金流程，删除防重 key 允许下次重试，记录错误
+            }
+          } catch (mintErr: any) {
+            // 🔥 发币失败 → 不上账（不 completeDeposit），删除防重 key 允许重试，
+            //    报渠道异常转 manual-credit 待办；musd_issuances 留 pending。
             console.error(
-              `[MUSD Mint] FAILED for deposit=${depositId} tradeAccountId=${tradeAccountId}:`,
-              mintErr.message,
+              `[MUSD Mint] FAILED for deposit=${depositId} tradeAccountId=${tradeAccountId}: ${mintErr.message} — 入金未上账，待 manual-credit`,
             );
             env.KV?.delete(mintDedupKey).catch(() => {});
-          });
+            // 发币失败：把 deposit 置回非终态，避免 Java 轮询把它当"已完成"回调 trade-core 上账
+            try {
+              await db.update(coboSchema.deposits)
+                .set({ status: 'confirming', updatedAt: new Date() })
+                .where(eq(coboSchema.deposits.depositId, depositId));
+            } catch (stErr: any) {
+              console.warn('[MUSD Mint] 置 deposit=confirming 失败:', stErr.message);
+            }
+            try {
+              await reportChannelException({
+                userId: tradeAccountId,
+                depositId,
+                ioType: 'deposit',
+                channelType: 'direct',
+                chain: 'SOL',
+                token: 'USDC',
+                amount: mintAmountForD1.toString(),
+                address: deposit.address,
+                reason: 'signature_failed',
+                detail: `MUSD 发放失败，入金未上账，待 manual-credit（refTxHash=${issuanceTxKey2}）: ${mintErr.message}`,
+                db,
+              });
+            } catch (excErr: any) {
+              console.error('[MUSD Mint] reportChannelException failed:', excErr.message);
+            }
+          }
         }
       } catch (ledgerErr: any) {
         console.error(`[DepositMonitor] Ledger completeDeposit failed for ${depositId}:`, ledgerErr.message);
