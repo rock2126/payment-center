@@ -1,5 +1,6 @@
 // ⚠️ 必须保持为第一个 import：在 @solana/web3.js 等库加载前装好 Ankr 域名白名单的 fetch 注入
 import { setAnkrWhitelistDomain } from './ankr-fetch-patch';
+import { installErrorAlertHook, flushPendingErrorAlerts } from './utils/lark-error-alert';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
@@ -209,6 +210,9 @@ export interface Env {
 export { D1Agent } from './mcp/routes';
 export { SubstreamsIndexerContainer } from './containers';
 export { WebSocketDO } from './websocket';
+
+// 全局 console.error → Lark 告警（patch 一次即可覆盖后面所有 console.error 调用点）
+installErrorAlertHook();
 
 // Create main Hono app
 const app = new Hono<{ Bindings: Env }>();
@@ -509,7 +513,10 @@ app.onError((err, c) => {
 export default {
 	fetch(request: Request, env: Env, ctx: ExecutionContext) {
 		setAnkrWhitelistDomain(env.ANKR_WHITELIST_DOMAIN);
-		return app.fetch(request, env, ctx);
+		const res = app.fetch(request, env, ctx);
+		// 响应返回后 isolate 可能被提前回收，用 waitUntil 兜底冲刷本次请求里攒下的告警 fetch
+		ctx.waitUntil(Promise.resolve(res).then(() => flushPendingErrorAlerts()).catch(() => {}));
+		return res;
 	},
 	/**
 	 * Handle Cloudflare Worker Cron triggers
@@ -723,6 +730,9 @@ export default {
 		} catch (error) {
 			console.error(`❌ Cron job failed for pattern ${controller.cron}:`, error);
 			throw error;
+		} finally {
+			// scheduled() 本身就是被平台 await 到底的入口，直接 await 冲刷即可，不需要 waitUntil
+			await flushPendingErrorAlerts();
 		}
 	},
 } satisfies ExportedHandler<Env>;

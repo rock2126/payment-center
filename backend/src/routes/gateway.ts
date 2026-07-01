@@ -157,7 +157,7 @@ gateway.post('/withdraw', async (c) => {
         updatedAt: new Date(),
       }).onConflictDoNothing();
     } catch (dbErr: any) {
-      console.warn('[Gateway] Failed to pre-create withdrawal record:', dbErr.message);
+      console.warn('[Gateway] Failed to pre-create withdrawal record:', dbErr);
     }
   }
 
@@ -192,7 +192,7 @@ gateway.post('/withdraw', async (c) => {
         })
         .where(eq((privySchema.withdrawals as any).withdrawId, withdrawalId));
     } catch (dbErr: any) {
-      console.warn('[Gateway] Failed to update withdrawal record:', dbErr.message);
+      console.warn('[Gateway] Failed to update withdrawal record:', dbErr);
     }
   }
 

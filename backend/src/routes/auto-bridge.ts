@@ -885,8 +885,8 @@ async function processTronDeposit(
     };
     
   } catch (error: any) {
-    console.error(`[AutoBridge:TRON] ❌ Bridge failed:`, error.message);
-    
+    console.error(`[AutoBridge:TRON] ❌ Bridge failed:`, error);
+
     const failedKey = `bridge:failed:tron:${address}:${Date.now()}`;
     await env.KV?.put(failedKey, JSON.stringify({
       ...deposit,
@@ -1078,7 +1078,7 @@ async function processPendingDeposit(
           db,
         });
       } catch (ledgerErr: any) {
-        console.warn('[AutoBridge] Ledger deposit_bridge_started failed:', ledgerErr.message);
+        console.warn('[AutoBridge] Ledger deposit_bridge_started failed:', ledgerErr);
       }
     }
     
@@ -1091,7 +1091,7 @@ async function processPendingDeposit(
     };
     
   } catch (error: any) {
-    console.error(`[AutoBridge] ❌ Bridge failed:`, error.message);
+    console.error(`[AutoBridge] ❌ Bridge failed:`, error);
     
     // 标记为失败但不删除，以便重试
     const failedKey = `bridge:failed:${chain}:${address}:${Date.now()}`;
@@ -1386,7 +1386,7 @@ async function executeTronBridge(
       energyReady = er.action === 'rented' || er.action === 'none';
       console.log(`[AutoBridge:TRON] ⚡ energy: ${er.action} (target ${bridgeEnergy}, orderId=${er.txHash ?? 'none'})`);
     } catch (e: any) {
-      console.warn(`[AutoBridge:TRON] ⚡ energy ensure failed (will rely on TRX burn): ${e.message}`);
+      console.warn(`[AutoBridge:TRON] ⚡ energy ensure failed (will rely on TRX burn): ${e.message}`, e);
     }
 
     // 🔥 检查 TRX 余额（带宽 + gas）。
@@ -1723,7 +1723,7 @@ async function executeTronBridge(
     return { success: true, txHash: approveTxId, orderId };
     
   } catch (error: any) {
-    console.error(`[AutoBridge:TRON] Error:`, error.message);
+    console.error(`[AutoBridge:TRON] Error:`, error);
     return { success: false, error: error.message };
   }
 }
@@ -2093,12 +2093,12 @@ export async function processPendingBridges(env: Env): Promise<{
               } catch (error: any) {
                 // Check if this is a "needs funding" error vs a real failure
                 if (error.message?.includes('Insufficient') && error.message?.includes('for bridge protocol fee')) {
-                  console.warn(`[AutoBridge] ⏸️ Skipped - ${error.message}`);
+                  console.warn(`[AutoBridge] ⏸️ Skipped - ${error.message}`, error);
                   // Don't count as failed - this wallet just needs native token funding
                   // It will be retried on next cron run after funding
                   skipped++;
                 } else {
-                  console.error(`[AutoBridge] ❌ Bridge error:`, error.message);
+                  console.error(`[AutoBridge] ❌ Bridge error:`, error);
                   failed++;
                 }
               } finally {
@@ -2191,7 +2191,7 @@ export async function processPendingBridges(env: Env): Promise<{
                 failed++;
               }
             } catch (error: any) {
-              console.error(`[AutoBridge] ❌ TRON bridge error:`, error.message);
+              console.error(`[AutoBridge] ❌ TRON bridge error:`, error);
               failed++;
             } finally {
               // 处理完成后删除处理中标记
@@ -2202,7 +2202,7 @@ export async function processPendingBridges(env: Env): Promise<{
       }
     }
   } catch (error: any) {
-    console.error('[AutoBridge] Error reading from D1:', error.message);
+    console.error('[AutoBridge] Error reading from D1:', error);
   }
   
   console.log(`[AutoBridge] Scan complete: processed ${processed}, success ${success}, failed ${failed}, skipped ${skipped}`);
@@ -2303,7 +2303,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               stillPending++;
               
             } catch (bscError: any) {
-              console.error(`[AutoBridge:TRON] ❌ BSC → Solana failed:`, bscError.message);
+              console.error(`[AutoBridge:TRON] ❌ BSC → Solana failed:`, bscError);
               // 🛡️ 失败时释放 BSC 处理锁，让 EVM 扫描能重试
               const bscToken = order.token.toUpperCase();
               const bscProcessingKey = `bridge:processing:bsc:${order.evmWalletAddress}:${bscToken}`;
@@ -2395,13 +2395,13 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
                   txHash: order.bscToSolanaOrderId || '',
                   bridgeOrderId: order.bscToSolanaOrderId || '',
                   db,
-                }).catch((e: any) => console.warn('[AutoBridge:TRON] Ledger completeDeposit failed:', e.message));
+                }).catch((e: any) => console.warn('[AutoBridge:TRON] Ledger completeDeposit failed:', e));
                 // MUSD 铸造由 deposit-monitor 在监听到 Solana USDC 到账时用真实间上金额处理
               }
               
               console.log(`[AutoBridge:TRON] ✅ Saved TRON bridge deposit to D1: ${depositId}, amount=${order.amount}`);
             } catch (dbError: any) {
-              console.error('[AutoBridge:TRON] ❌ Failed to save TRON bridge deposit to D1:', dbError.message);
+              console.error('[AutoBridge:TRON] ❌ Failed to save TRON bridge deposit to D1:', dbError);
             }
           } else if (status.error) {
             // 检查第二阶段订单的创建时间（使用 updatedAt 作为第二阶段开始时间）
@@ -2481,13 +2481,13 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
                 txHash: order.stage2TxHash || order.txHash || '',
                 bridgeOrderId: order.orderId || '',
                 db,
-              }).catch((e: any) => console.warn('[AutoBridge] Ledger completeDeposit failed:', e.message));
+              }).catch((e: any) => console.warn('[AutoBridge] Ledger completeDeposit failed:', e));
               // MUSD 铸造由 deposit-monitor 在监听到 Solana USDC 到账时用真实间上金额处理
             }
             
             console.log(`[AutoBridge] ✅ Saved bridge deposit to D1: ${depositId}, amount=${order.amount}`);
           } catch (dbError: any) {
-            console.error('[AutoBridge] ❌ Failed to save bridge deposit to D1:', dbError.message);
+            console.error('[AutoBridge] ❌ Failed to save bridge deposit to D1:', dbError);
           }
         } else if (status.error) {
           // 检查订单创建时间，给新订单一个 grace period
@@ -2529,7 +2529,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
       }
       
     } catch (error: any) {
-      console.error(`[AutoBridge] Error checking order ${key.name}:`, error.message);
+      console.error(`[AutoBridge] Error checking order ${key.name}:`, error);
       failed++;
     }
   }

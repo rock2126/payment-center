@@ -175,9 +175,9 @@ public class PrivyDepositPollingTask {
             }
             return false;  // 🔥 保存失败，返回 false
         } catch (Exception e) {
-            log.error("处理充值异常: depositId={}, error={}", 
-                deposit.getId() != null ? deposit.getId() : deposit.getPrivyTransactionId(), 
-                e.getMessage());
+            log.error("处理充值异常: depositId={}",
+                deposit.getId() != null ? deposit.getId() : deposit.getPrivyTransactionId(),
+                e);
             return false;  // 🔥 异常，返回 false
         }
     }
@@ -250,7 +250,7 @@ public class PrivyDepositPollingTask {
                     privyTransactionService.retryTransaction(tx);
                     successCount++;
                 } catch (Exception e) {
-                    log.error("重试单笔交易失败: requestId={}, error={}", tx.getRequestId(), e.getMessage());
+                    log.error("重试单笔交易失败: requestId={}", tx.getRequestId(), e);
                 }
             }
 

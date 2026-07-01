@@ -127,7 +127,7 @@ export async function getRentalQuote(
       provider: 'tronsave',
     };
   } catch (e: any) {
-    console.error('[TronSave] estimate error:', e.message);
+    console.error('[TronSave] estimate error:', e);
     return null;
   }
 }
@@ -212,7 +212,7 @@ export async function rentEnergy(params: RentEnergyParams): Promise<RentalResult
       });
     } catch (dbErr: any) {
       // D1 记录失败不影响租赁结果
-      console.error('[TronSave] failed to record rental in D1:', dbErr.message);
+      console.error('[TronSave] failed to record rental in D1:', dbErr);
     }
   }
 
@@ -264,7 +264,7 @@ export async function getEnergyOrderStatus(env: Env, orderId: string): Promise<E
       durationSec: data.durationSec ?? 0,
     };
   } catch (e: any) {
-    console.error('[TronSave] get order error:', e.message);
+    console.error('[TronSave] get order error:', e);
     return null;
   }
 }

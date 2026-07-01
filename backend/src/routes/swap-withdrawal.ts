@@ -1265,7 +1265,7 @@ async function confirmSwapDeposit(params: {
     // 原始入金额已在广播时写入 bridge:origin:sol:<wallet>，deposit-monitor 据此按原始额铸造并补偿滑点。
     console.log(`[SwapDeposit] ✅ Confirmed (swap only, MUSD issued by deposit-monitor on USDC arrival): orderId=${orderId} txHash=${txHash.slice(0, 16)}...`);
   } catch (err: any) {
-    console.error(`[SwapDeposit] ❌ Confirm failed: orderId=${orderId}`, err.message);
+    console.error(`[SwapDeposit] ❌ Confirm failed: orderId=${orderId}`, err);
   }
 }
 
@@ -1333,7 +1333,7 @@ async function confirmSwapWithdrawal(params: {
 
     console.log(`[SwapWithdrawal] ✅ Confirmed: orderId=${orderId} txHash=${txHash.slice(0, 16)}...`);
   } catch (err: any) {
-    console.error(`[SwapWithdrawal] ❌ Confirm failed: orderId=${orderId}`, err.message);
+    console.error(`[SwapWithdrawal] ❌ Confirm failed: orderId=${orderId}`, err);
   }
 }
 
@@ -1443,7 +1443,7 @@ export async function processSwapOrders(
         }
       }
     } catch (err: any) {
-      console.error(`[SwapCron] Error processing ${order.orderId}:`, err.message);
+      console.error(`[SwapCron] Error processing ${order.orderId}:`, err);
       await db.update(schema.swapOrders)
         .set({ lastError: err.message, retryCount: sql`retry_count + 1`, updatedAt: new Date() })
         .where(eq(schema.swapOrders.orderId, order.orderId));
@@ -1524,7 +1524,7 @@ async function updatePendingSwapSummary(params: {
         );
     }
   } catch (err: any) {
-    console.error('[SwapRoute] updatePendingSwapSummary error:', err.message);
+    console.error('[SwapRoute] updatePendingSwapSummary error:', err);
   }
 }
 
@@ -1646,7 +1646,7 @@ export async function processDepositAutoSwaps(
           })
           .where(eq(schema.swapOrders.orderId, orderId));
       } catch (qErr: any) {
-        console.error(`[DepositAutoSwap] LiFi quote failed for ${orderId}:`, qErr.message);
+        console.error(`[DepositAutoSwap] LiFi quote failed for ${orderId}:`, qErr);
         await db.update(schema.swapOrders)
           .set({ status: 'failed', lastError: `LiFi quote: ${qErr.message}`, updatedAt: new Date() })
           .where(eq(schema.swapOrders.orderId, orderId));
@@ -1669,7 +1669,7 @@ export async function processDepositAutoSwaps(
           env,
         });
       } catch (txErr: any) {
-        console.error(`[DepositAutoSwap] Sign/send failed for ${orderId}:`, txErr.message);
+        console.error(`[DepositAutoSwap] Sign/send failed for ${orderId}:`, txErr);
         await db.update(schema.swapOrders)
           .set({ status: 'failed', lastError: txErr.message, updatedAt: new Date() })
           .where(eq(schema.swapOrders.orderId, orderId));
@@ -1701,7 +1701,7 @@ export async function processDepositAutoSwaps(
       result.submitted++;
     }
   } catch (err: any) {
-    console.error('[DepositAutoSwap] Fatal error:', err.message);
+    console.error('[DepositAutoSwap] Fatal error:', err);
   }
 
   return result;

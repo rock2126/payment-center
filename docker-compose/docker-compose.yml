@@ -12,6 +12,7 @@ services:
     environment:
       - TZ=Asia/Shanghai
       - TRADE_SERVICE_API_KEY=${TRADE_SERVICE_API_KEY}
+      - LARK_ERROR_WEBHOOK_URL=${LARK_ERROR_WEBHOOK_URL}
     command:
       --spring.cloud.nacos.config.server-addr=${NACOS_ADDR}
       --spring.cloud.nacos.discovery.server-addr=${NACOS_ADDR}

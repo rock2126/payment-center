@@ -162,7 +162,7 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
   } catch (err: any) {
     // 释放锁以便重试。若已发币（sig 非空），safeheronTxKey 已落库 → 下次命中 409 转人工，不会重复发。
     await env.KV?.delete(lockKey);
-    console.error(`[ManualCredit] ❌ user=${tradeAccountId} ref=${refTxHash} sig=${sig ?? 'none'}:`, err.message);
+    console.error(`[ManualCredit] ❌ user=${tradeAccountId} ref=${refTxHash} sig=${sig ?? 'none'}:`, err);
     return {
       ok: false, status: 500, error: err.message, musdTxHash: sig,
       hint: sig ? 'MUSD issued but crediting failed; inspect before retry' : 'issuance failed before sending; safe to retry',

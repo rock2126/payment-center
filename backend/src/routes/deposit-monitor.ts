@@ -647,7 +647,7 @@ async function getTronDepositTransaction(
     console.warn(`[getTronDepositTx] 近 1000 块未找到到 ${walletAddress.slice(0, 10)}... 的 TRC20 Transfer`);
     return null;
   } catch (e: any) {
-    console.error(`[getTronDepositTx] error:`, e.message);
+    console.error(`[getTronDepositTx] error:`, e);
     return null;
   }
 }
@@ -703,7 +703,7 @@ async function getEvmDepositTransaction(
       }
       return logsData.result.length > 0 ? logsData.result[logsData.result.length - 1].transactionHash : null;
     } catch (e: any) {
-      console.warn(`[getEvmDepositTx] ${url.slice(0, 40)} error: ${e.message}`);
+      console.warn(`[getEvmDepositTx] ${url.slice(0, 40)} error: ${e.message}`, e);
       return null;
     }
   }
@@ -955,14 +955,14 @@ export async function checkWalletDeposits(
                   await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrD ?? '', amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD}` });
                 }
               } catch (issueErrD: any) {
-                console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${mintAmount.toString()} error=${issueErrD.message}`);
+                console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${mintAmount.toString()} error=${issueErrD.message}`, issueErrD);
                 await env.KV?.delete(dedupKey);
               }
             } else {
               console.warn(`[DepositMonitor] ⚠️ MUSD transfer skipped (direct): unknown userId for ${walletAddress.slice(0, 12)}`);
             }
           } catch (mintErrD: any) {
-            console.error(`[DepositMonitor] ❌ MUSD direct transfer error:`, mintErrD.message);
+            console.error(`[DepositMonitor] ❌ MUSD direct transfer error:`, mintErrD);
           }
         }
 
@@ -989,7 +989,7 @@ export async function checkWalletDeposits(
                   await env.KV?.put(balanceKey, previousBalance); // 成功→链上已降回；未动→下轮重试
                 } catch (cre: any) {
                   await env.KV?.put(balanceKey, previousBalance); // 归集失败，下轮重试
-                  console.error(`[DepositMonitor] ❌ 残留 USDC 归集失败，下轮重试: ${cre.message}`);
+                  console.error(`[DepositMonitor] ❌ 残留 USDC 归集失败，下轮重试: ${cre.message}`, cre);
                 }
               } else {
                 console.log(`[DepositMonitor] ⏭️ MUSD 已发放且已归集，skip: ${dedupKey}`);
@@ -1078,7 +1078,7 @@ export async function checkWalletDeposits(
                     }).onConflictDoNothing();
                     console.log(`[DepositMonitor] 📝 Compensation recorded: ${compensationAmt.toString()} for userId=${privyUserId}`);
                   } catch (compErr: any) {
-                    console.error(`[DepositMonitor] ❌ Failed to record compensation:`, compErr.message);
+                    console.error(`[DepositMonitor] ❌ Failed to record compensation:`, compErr);
                   }
                 }
               };
@@ -1121,7 +1121,7 @@ export async function checkWalletDeposits(
                   await env.KV?.put(balanceKey, previousBalance);
                 } catch (consolErr: any) {
                   await env.KV?.put(balanceKey, previousBalance); // 归集失败，回退基线下轮重试
-                  console.error(`[DepositMonitor] ❌ 归集失败(MUSD 已发放)，USDC 留用户子地址下轮重试: ${consolErr.message}`);
+                  console.error(`[DepositMonitor] ❌ 归集失败(MUSD 已发放)，USDC 留用户子地址下轮重试: ${consolErr.message}`, consolErr);
                 }
               });
 
@@ -1135,7 +1135,7 @@ export async function checkWalletDeposits(
                   }
                 })
                 .catch(async (err: any) => {
-                  console.error(`[DepositMonitor] ❌ 入金归集/发币失败: userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`);
+                  console.error(`[DepositMonitor] ❌ 入金归集/发币失败: userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`, err);
                   if (depositTaskNo && env.D1_SAFEHERON_DATABASE) {
                     try {
                       const { drizzle: drzlT3 } = await import('drizzle-orm/d1');
@@ -1149,7 +1149,7 @@ export async function checkWalletDeposits(
               console.warn(`[DepositMonitor] ⚠️ MUSD mint skipped: unknown userId for ${walletAddress.slice(0, 12)}`);
             }
           } catch (mintErr: any) {
-            console.error(`[DepositMonitor] ❌ MUSD mint error:`, mintErr.message);
+            console.error(`[DepositMonitor] ❌ MUSD mint error:`, mintErr);
           }
         }
 
@@ -1205,17 +1205,17 @@ export async function checkWalletDeposits(
                 consolidateUsdt(env, mintAmount, privyUserId).then(res => {
                   if (res) console.log(`[DepositMonitor] ✅ USDT consolidated → ${res.destType}(${res.destAddress.slice(0,12)}…) txHash=${res.txHash}`);
                 }).catch((e: any) => {
-                  console.warn(`[DepositMonitor] ⚠️ USDT consolidation failed (will retry on next sweep): ${e.message}`);
+                  console.warn(`[DepositMonitor] ⚠️ USDT consolidation failed (will retry on next sweep): ${e.message}`, e);
                 });
               } catch (issueErr: any) {
-                console.error(`[DepositMonitor] ❌ MUSD issue FAILED (Solana USDT): userId=${privyUserId} error=${issueErr.message}`);
+                console.error(`[DepositMonitor] ❌ MUSD issue FAILED (Solana USDT): userId=${privyUserId} error=${issueErr.message}`, issueErr);
                 await env.KV?.delete(dedupKey);
               }
             } else {
               console.warn(`[DepositMonitor] ⚠️ MUSD issue skipped (Solana USDT): unknown userId for ${walletAddress.slice(0, 12)}`);
             }
           } catch (usdtMintErr: any) {
-            console.error(`[DepositMonitor] ❌ Solana USDT direct mint error:`, usdtMintErr.message);
+            console.error(`[DepositMonitor] ❌ Solana USDT direct mint error:`, usdtMintErr);
           }
         }
 
@@ -1241,7 +1241,9 @@ export async function checkWalletDeposits(
                     .orderBy(coboSch.deposits.createdAt)
                     .limit(1);
                   if (found.length > 0) linkedDepositId = found[0]!.depositId;
-                } catch (_) {}
+                } catch (lookupErr) {
+                  console.warn('[DepositMonitor] linkedDepositId lookup failed:', lookupErr);
+                }
               }
 
               // 优先使用新的 swap-withdrawal service（带 Ledger + 风控）
@@ -1274,7 +1276,7 @@ export async function checkWalletDeposits(
                 }
               } catch (swapRouteErr: any) {
                 // Fallback：使用旧的 LiFiSwapService
-                console.warn(`[DepositMonitor] ⚠️ SwapRoute failed, fallback to LiFiSwapService: ${swapRouteErr.message}`);
+                console.warn(`[DepositMonitor] ⚠️ SwapRoute failed, fallback to LiFiSwapService: ${swapRouteErr.message}`, swapRouteErr);
                 const swapService = new LiFiSwapService(env);
                 const swapResult = await swapService.swapToUsdc(config.address, diff.toString(), walletAddress, walletId);
                 if (swapResult.success) {
@@ -1287,7 +1289,7 @@ export async function checkWalletDeposits(
               console.warn(`[DepositMonitor] ⚠️ Cannot auto-swap: walletId not found for ${walletAddress.slice(0, 10)}...`);
             }
           } catch (swapError: any) {
-            console.error(`[DepositMonitor] ❌ Auto-swap error:`, swapError.message);
+            console.error(`[DepositMonitor] ❌ Auto-swap error:`, swapError);
           }
         }
       } else {
@@ -1325,7 +1327,7 @@ export async function checkWalletDeposits(
               console.warn(`[DepositMonitor] ⚠️ Cannot auto-swap: walletId not found for ${walletAddress.slice(0, 10)}...`);
             }
           } catch (swapError: any) {
-            console.error(`[DepositMonitor] ❌ Auto-swap error:`, swapError.message);
+            console.error(`[DepositMonitor] ❌ Auto-swap error:`, swapError);
           }
         }
 
@@ -1354,7 +1356,7 @@ export async function checkWalletDeposits(
                 console.log(`[DepositMonitor] ✅ 残留 USDC 兜底归集 → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${currentBigInt} txHash=${res.txHash}`);
               }
             } catch (residualErr: any) {
-              console.error(`[DepositMonitor] ❌ 残留 USDC 兜底归集失败，下轮重试: ${residualErr.message}`);
+              console.error(`[DepositMonitor] ❌ 残留 USDC 兜底归集失败，下轮重试: ${residualErr.message}`, residualErr);
             }
           }
         }
@@ -1512,7 +1514,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           console.warn(`[DepositMonitor] ⚠️ Direct mode: no active Solana address for userId=${tradeAccountId}, keeping original chain=${chainId}`);
         }
       } catch (remapErr: any) {
-        console.warn('[DepositMonitor] Failed to lookup Solana address for remap:', remapErr.message);
+        console.warn('[DepositMonitor] Failed to lookup Solana address for remap:', remapErr);
       }
     }
 
@@ -1632,7 +1634,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
               .set({ amount: mintAmountForD1.toString(), updatedAt: new Date() })
               .where(eq(coboSchema.deposits.depositId, depositId));
           } catch (updErr: any) {
-            console.warn(`[MUSD Mint] Failed to update deposits.amount:`, updErr.message);
+            console.warn(`[MUSD Mint] Failed to update deposits.amount:`, updErr);
           }
         }
 
@@ -1731,7 +1733,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
                 }).onConflictDoNothing();
                 console.log(`[MUSD Mint] 📝 Compensation recorded: ${compensationAmt2.toString()} for tradeAccountId=${tradeAccountId}`);
               } catch (compErr: any) {
-                console.error(`[MUSD Mint] ❌ Failed to record compensation:`, compErr.message);
+                console.error(`[MUSD Mint] ❌ Failed to record compensation:`, compErr);
               }
             }
           } catch (mintErr: any) {
@@ -1747,7 +1749,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
                 .set({ status: 'confirming', updatedAt: new Date() })
                 .where(eq(coboSchema.deposits.depositId, depositId));
             } catch (stErr: any) {
-              console.warn('[MUSD Mint] 置 deposit=confirming 失败:', stErr.message);
+              console.warn('[MUSD Mint] 置 deposit=confirming 失败:', stErr);
             }
             try {
               await reportChannelException({
@@ -1764,12 +1766,12 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
                 db,
               });
             } catch (excErr: any) {
-              console.error('[MUSD Mint] reportChannelException failed:', excErr.message);
+              console.error('[MUSD Mint] reportChannelException failed:', excErr);
             }
           }
         }
       } catch (ledgerErr: any) {
-        console.error(`[DepositMonitor] Ledger completeDeposit failed for ${depositId}:`, ledgerErr.message);
+        console.error(`[DepositMonitor] Ledger completeDeposit failed for ${depositId}:`, ledgerErr);
       }
     }
 
@@ -1815,7 +1817,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
         }
         console.log(`[DepositMonitor] 📋 PendingSwap updated: user=${tradeAccountId.slice(0, 8)}... ${deposit.token}=${newPendingAmount}`);
       } catch (summaryErr: any) {
-        console.error(`[DepositMonitor] PendingSwap update failed:`, summaryErr.message);
+        console.error(`[DepositMonitor] PendingSwap update failed:`, summaryErr);
       }
     }
 
@@ -1850,7 +1852,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           // 即使风控拦截，仍记录汇总（后续人工处理）
         }
       } catch (riskErr: any) {
-        console.error(`[DepositMonitor] Risk check error:`, riskErr.message);
+        console.error(`[DepositMonitor] Risk check error:`, riskErr);
       }
 
       // 更新待 Bridge 汇总
@@ -1896,7 +1898,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
         }
         console.log(`[DepositMonitor] 📋 PendingBridge updated: user=${tradeAccountId.slice(0, 8)}... ${chainId}/${deposit.token}=${newPendingAmount}`);
       } catch (summaryErr: any) {
-        console.error(`[DepositMonitor] PendingBridge update failed:`, summaryErr.message);
+        console.error(`[DepositMonitor] PendingBridge update failed:`, summaryErr);
       }
     }
     // ==================== Ledger 集成结束 ====================
@@ -2238,7 +2240,9 @@ app.get('/check/:chain/:address', async (c) => {
             .where(eq(coboSch.userDepositAddresses.address, address))
             .limit(1);
           if (found[0]?.userId) userId = found[0].userId;
-        } catch (_) {}
+        } catch (lookupErr) {
+          console.warn('[DepositMonitor] userId D1 lookup failed:', lookupErr);
+        }
       }
     }
 
@@ -2252,7 +2256,9 @@ app.get('/check/:chain/:address', async (c) => {
           const privy = new PrivyClient(env.PRIVY_APP_ID || '', env.PRIVY_APP_SECRET || '');
           const claims = await privy.verifyAuthToken(accessToken);
           if (claims.userId) userId = claims.userId;
-        } catch (_) {}
+        } catch (verifyErr) {
+          console.warn('[DepositMonitor] Privy token verify failed:', verifyErr);
+        }
       }
     }
 
@@ -2301,7 +2307,7 @@ app.get('/check/:chain/:address', async (c) => {
                     try {
                       await saveDepositToD1(env, stored);
                     } catch (e: any) {
-                      console.warn(`[DepositMonitor] D1 补写失败（可能已存在）:`, e.message);
+                      console.warn(`[DepositMonitor] D1 补写失败（可能已存在）:`, e);
                     }
                   }
                 }

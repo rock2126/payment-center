@@ -312,7 +312,7 @@ export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swe
         if (amt) balanceByAta.set(e.ata, parseInt(amt) / 1_000_000);
       });
     } catch (e: any) {
-      console.error(`[WalletSweep:SOL] getMultipleAccounts chunk@${i} error=${e.message}`);
+      console.error(`[WalletSweep:SOL] getMultipleAccounts chunk@${i} error=${e.message}`, e);
     }
   }
 
@@ -370,14 +370,14 @@ export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swe
                 console.log(`[WalletSweep:SOL] ✅ USDT consolidated ${e.address.slice(0,12)}… ${balance} → ${res.destType} txHash=${res.txHash}`);
               }
             }).catch((e2: any) => {
-              console.warn(`[WalletSweep:SOL] ⚠️ USDT consolidation failed ${e.address.slice(0,12)}…: ${e2.message}`);
+              console.warn(`[WalletSweep:SOL] ⚠️ USDT consolidation failed ${e.address.slice(0,12)}…: ${e2.message}`, e2);
             });
           }
         }
 
         swept++;
       } catch (err: any) {
-        console.error(`[WalletSweep:SOL] ❌ ${e.address.slice(0,12)}… ${e.symbol} error=${err.message}`);
+        console.error(`[WalletSweep:SOL] ❌ ${e.address.slice(0,12)}… ${e.symbol} error=${err.message}`, err);
         opts?.sink?.({
           chainId: 'SOL', token: e.symbol, userId: e.userId,
           fromAddress: e.address, toWallet: destAddress,
@@ -491,7 +491,7 @@ export async function sweepEvmNative(env: Env): Promise<{ swept: number; skipped
         console.log(`[WalletSweep:EVM] ✅ ${chain.chainId} ${w.address.slice(0,12)}… ${Number(sendWei) / 1e18} native → LB tx=${result.hash}`);
         swept++;
       } catch (e: any) {
-        console.error(`[WalletSweep:EVM] ❌ ${chain.chainId} ${w.address.slice(0,12)}… error=${e.message}`);
+        console.error(`[WalletSweep:EVM] ❌ ${chain.chainId} ${w.address.slice(0,12)}… error=${e.message}`, e);
         failed++;
       }
       await new Promise(r => setTimeout(r, 1000));
@@ -596,7 +596,7 @@ export async function sweepTronNative(env: Env): Promise<{ swept: number; skippe
       console.log(`[WalletSweep:TRON] ✅ ${w.address.slice(0,12)}… ${sendSun / 1e6} TRX → LB txid=${txid}`);
       swept++;
     } catch (e: any) {
-      console.error(`[WalletSweep:TRON] ❌ ${w.address.slice(0,12)}… error=${e.message}`);
+      console.error(`[WalletSweep:TRON] ❌ ${w.address.slice(0,12)}… error=${e.message}`, e);
       failed++;
     }
     await new Promise(r => setTimeout(r, 1200));
@@ -667,7 +667,7 @@ async function fundEvmGas(
     // 锁 TTL 120s 自然过期，防止 tx 确认期间重复打款
     return true;
   } catch (err: any) {
-    console.error(`[WalletSweep:GasFund] ❌ ${chain} fund failed for ${address.slice(0, 10)}…: ${err.message}`);
+    console.error(`[WalletSweep:GasFund] ❌ ${chain} fund failed for ${address.slice(0, 10)}…: ${err.message}`, err);
     await env.KV?.delete(lockKey);
     return false;
   }
@@ -750,7 +750,7 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
           const minUnits = opts?.minAmountMicro != null && p.token.decimals === 6 ? opts.minAmountMicro : p.token.minUnits;
           return balance >= minUnits ? { walletId: p.walletId, address: p.address, userId: p.userId, token: p.token, balance } : null;
         } catch (e: any) {
-          console.warn(`[WalletSweep:EVM-TOKEN] 余额查询失败 ${chain.chainId} ${p.address.slice(0,10)}… ${p.token.symbol}: ${e.message}`);
+          console.warn(`[WalletSweep:EVM-TOKEN] 余额查询失败 ${chain.chainId} ${p.address.slice(0,10)}… ${p.token.symbol}: ${e.message}`, e);
           return null;
         }
       }));
@@ -782,7 +782,7 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
                 console.log(`[WalletSweep:EVM-TOKEN] 🪙 ${chain.chainId} ${w.address.slice(0,10)}… deposit detected & MUSD issued before sweep, count=${detected.length}`);
               }
             } catch (depositErr: any) {
-              console.warn(`[WalletSweep:EVM-TOKEN] ⚠️ ${chain.chainId} ${w.address.slice(0,10)}… deposit check failed (will still sweep): ${depositErr.message}`);
+              console.warn(`[WalletSweep:EVM-TOKEN] ⚠️ ${chain.chainId} ${w.address.slice(0,10)}… deposit check failed (will still sweep): ${depositErr.message}`, depositErr);
             }
           }
 
@@ -824,7 +824,7 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
           });
           swept++;
         } catch (e: any) {
-          console.error(`[WalletSweep:EVM-TOKEN] ❌ ${chain.chainId} ${w.address.slice(0,10)}… ${token.symbol} err=${e.message}`);
+          console.error(`[WalletSweep:EVM-TOKEN] ❌ ${chain.chainId} ${w.address.slice(0,10)}… ${token.symbol} err=${e.message}`, e);
           opts?.sink?.({
             chainId: chain.chainId, token: token.symbol, userId: w.userId ?? undefined,
             fromAddress: w.address, toWallet: lbAddress,
@@ -922,7 +922,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         const balance = await getTrc20Balance(ankrKey, w.address, TRON_USDT_CONTRACT);
         return balance >= minTrc20 ? { walletId: w.walletId, address: w.address, userId: w.userId, balance } : null;
       } catch (e: any) {
-        console.warn(`[WalletSweep:TRON-USDT] 余额查询失败 ${w.address.slice(0,12)}…: ${e.message}`);
+        console.warn(`[WalletSweep:TRON-USDT] 余额查询失败 ${w.address.slice(0,12)}…: ${e.message}`, e);
         return null;
       }
     }));
@@ -950,7 +950,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
             console.log(`[WalletSweep:TRON-USDT] 🪙 ${w.address.slice(0,12)}… deposit detected & MUSD issued before sweep, count=${detected.length}`);
           }
         } catch (depositErr: any) {
-          console.warn(`[WalletSweep:TRON-USDT] ⚠️ ${w.address.slice(0,12)}… deposit check failed (will still sweep): ${depositErr.message}`);
+          console.warn(`[WalletSweep:TRON-USDT] ⚠️ ${w.address.slice(0,12)}… deposit check failed (will still sweep): ${depositErr.message}`, depositErr);
         }
       }
 
@@ -976,7 +976,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
           // TRX 转账需要等待确认；TronSave 租赁即时生效
           if (er.action === 'trx_sent') await new Promise(r => setTimeout(r, 10_000));
         } catch (e: any) {
-          console.warn(`[WalletSweep:TRON-USDT] ⚡ energy ensure failed for ${w.address.slice(0,12)}…: ${e.message}`);
+          console.warn(`[WalletSweep:TRON-USDT] ⚡ energy ensure failed for ${w.address.slice(0,12)}…: ${e.message}`, e);
         }
         // 重新查余额：租到 Energy 只需极少 TRX 覆盖带宽；否则需要完整 fee_limit
         trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
@@ -1038,7 +1038,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       });
       swept++;
     } catch (e: any) {
-      console.error(`[WalletSweep:TRON-USDT] ❌ ${w.address.slice(0,12)}… err=${e.message}`);
+      console.error(`[WalletSweep:TRON-USDT] ❌ ${w.address.slice(0,12)}… err=${e.message}`, e);
       opts?.sink?.({
         chainId: 'TRON', token: 'USDT', userId: w.userId ?? undefined,
         fromAddress: w.address, toWallet: lbTronAddress ?? '',

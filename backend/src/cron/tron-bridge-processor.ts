@@ -65,7 +65,7 @@ export async function processTronBridgeTasks(env: any) {
           stillPending.push(taskId); // 任务未完成，继续等待
         }
       } catch (error: any) {
-        console.error(`[Tron Bridge Cron] Error processing task ${taskId}:`, error.message);
+        console.error(`[Tron Bridge Cron] Error processing task ${taskId}:`, error);
         stillPending.push(taskId); // 出错的任务继续重试
       }
     }
@@ -154,7 +154,7 @@ async function processTask(taskId: string, env: any, privyNode: any): Promise<bo
     console.log(`[Tron Bridge Cron] ✅ Task ${taskId} step 1 fulfilled! Proceeding to step 2...`);
 
   } catch (error: any) {
-    console.error(`[Tron Bridge Cron] Error checking order status for ${taskId}:`, error.message);
+    console.error(`[Tron Bridge Cron] Error checking order status for ${taskId}:`, error);
     taskData.step2.retryCount++;
     await kv.put(`bridge-task:${taskId}`, JSON.stringify(taskData));
     return false;
@@ -256,7 +256,7 @@ async function processTask(taskId: string, env: any, privyNode: any): Promise<bo
     return true; // 任务完成
 
   } catch (error: any) {
-    console.error(`[Tron Bridge Cron] ❌ Task ${taskId} step 2 failed:`, error.message);
+    console.error(`[Tron Bridge Cron] ❌ Task ${taskId} step 2 failed:`, error);
 
     // 更新失败状态
     taskData.step2.status = 'failed';

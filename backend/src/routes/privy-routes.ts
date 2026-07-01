@@ -380,7 +380,7 @@ export function createCoboRoutes() {
               }
             } catch (reclaimErr: any) {
               // 回收失败记录日志但不阻断出金（账本已授权，链上差异不应永久卡单）
-              console.error('[Withdraw:LbLd] MUSD reclaim error (non-blocking):', reclaimErr.message);
+              console.error('[Withdraw:LbLd] MUSD reclaim error (non-blocking):', reclaimErr);
             }
           }
         }
@@ -573,7 +573,7 @@ export function createCoboRoutes() {
               }
             } catch (reclaimErr: any) {
               // 回收失败不阻断出金（账本已授权）
-              console.error('[Withdraw:Privy] MUSD reclaim error (non-blocking):', reclaimErr.message);
+              console.error('[Withdraw:Privy] MUSD reclaim error (non-blocking):', reclaimErr);
             }
 
             // 3. 转 USDC 给用户外部地址（不再 burn）。真实 USDC 出金 = amount - serviceFee
@@ -630,7 +630,7 @@ export function createCoboRoutes() {
             });
           } catch (transferErr: any) {
             // 5. 失败：解冻 + 写 withdrawal_failed 账本
-            console.error('[Withdraw] Transfer failed, unfreezing balance:', transferErr.message);
+            console.error('[Withdraw] Transfer failed, unfreezing balance:', transferErr);
             if (d1) {
               const db = drizzle(d1);
               await unfreezeBalance({
@@ -728,7 +728,7 @@ export function createCoboRoutes() {
             data: { requestId: reqId, privyTransactionId: r.txHash, coboTransactionId: r.txHash, status: 'confirmed', message: `${bt} payout submitted` },
           });
         } catch (err: any) {
-          console.error(`[Transfer] changeType=6 ${bt} payout failed: user=${tradeAccountId} reqId=${reqId}: ${err.message}`);
+          console.error(`[Transfer] changeType=6 ${bt} payout failed: user=${tradeAccountId} reqId=${reqId}: ${err.message}`, err);
           return c.json({ success: false, error: err.message }, 500);
         }
       }
@@ -758,7 +758,7 @@ export function createCoboRoutes() {
             data: { requestId: reqId, privyTransactionId: r.txHash, coboTransactionId: r.txHash, status: 'confirmed', message: 'Refund transfer submitted' },
           });
         } catch (err: any) {
-          console.error(`[Transfer] changeType=4 profit payout failed: user=${tradeAccountId} reqId=${reqId}: ${err.message}`);
+          console.error(`[Transfer] changeType=4 profit payout failed: user=${tradeAccountId} reqId=${reqId}: ${err.message}`, err);
           return c.json({ success: false, error: err.message }, 500);
         }
       }
@@ -909,7 +909,7 @@ export function createCoboRoutes() {
               console.log('[Transfer] 划转源侧 MUSD burned from MUSD wallet:', transferAmountMicro);
             } catch (burnErr: any) {
               // 非阻断：USDC 已转出；MUSD 未 burn 会导致源侧 MUSD 多 → 由三方对账兜底
-              console.error('[Transfer] ⚠️ 划转源侧 MUSD burn 失败（需对账核查）:', burnErr.message);
+              console.error('[Transfer] ⚠️ 划转源侧 MUSD burn 失败（需对账核查）:', burnErr);
             }
             await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
             return c.json({
@@ -1007,7 +1007,7 @@ export function createCoboRoutes() {
                 const { burnMusdDirect } = await import('../services/musd');
                 await burnMusdDirect(c.env, consumeBurnAmountMicro, String(tradeAccountId));
               } catch (burnErr: any) {
-                console.error('[Transfer] ⚠️ 消费源侧 MUSD burn 失败（需对账核查）:', burnErr.message);
+                console.error('[Transfer] ⚠️ 消费源侧 MUSD burn 失败（需对账核查）:', burnErr);
               }
             }
 
@@ -1058,7 +1058,7 @@ export function createCoboRoutes() {
             });
           } catch (transferErr: any) {
             // 3. 失败：解冻 + 写 withdrawal_failed 账本
-            console.error('[Transfer] Transfer failed, unfreezing balance:', transferErr.message);
+            console.error('[Transfer] Transfer failed, unfreezing balance:', transferErr);
             if (d1) {
               const db = drizzle(d1);
               await unfreezeBalance({
@@ -1132,7 +1132,7 @@ export function createCoboRoutes() {
       }));
       return c.json({ success: true, deposits });
     } catch (e: any) {
-      console.error('[musd-deposits/pending] error:', e.message);
+      console.error('[musd-deposits/pending] error:', e);
       return c.json({ success: false, error: e.message }, 500);
     }
   });
@@ -1157,7 +1157,7 @@ export function createCoboRoutes() {
       }
       return c.json({ success: true });
     } catch (e: any) {
-      console.error('[musd-deposits/mark-notified] error:', e.message);
+      console.error('[musd-deposits/mark-notified] error:', e);
       return c.json({ success: false, error: e.message }, 500);
     }
   });
@@ -1286,7 +1286,7 @@ export function createCoboRoutes() {
           const r = await buildUserChainAddresses(c.env, String(accountId), null, { ensure: true });
           exChains = Array.isArray(r) ? r : (r ? [r] : []);
         } catch (e: any) {
-          console.error('[v1/wallet/create] ⚠️ ensure ETH/TRON (existing) failed:', e.message);
+          console.error('[v1/wallet/create] ⚠️ ensure ETH/TRON (existing) failed:', e);
         }
         const exPick = (id: string) => exChains.find(d => d?.chainId === id) ?? {} as any;
         const exEth = exPick('ETH');
@@ -1374,7 +1374,7 @@ export function createCoboRoutes() {
           console.log('[v1/wallet/create] ✅ Saved address to D1 userDepositAddresses table');
         } catch (dbError: any) {
           // D1 写入失败不影响返回，只记录日志
-          console.error('[v1/wallet/create] ⚠️ Failed to save to D1:', dbError.message);
+          console.error('[v1/wallet/create] ⚠️ Failed to save to D1:', dbError);
         }
       }
 
@@ -1394,7 +1394,7 @@ export function createCoboRoutes() {
         await c.env.KV?.put(`solana:wallet:musd:by-address:${musdWallet.address}`, accountId);
         console.log('[v1/wallet/create] Created Privy Solana MUSD wallet:', musdWallet.address);
       } catch (e: any) {
-        console.error('[v1/wallet/create] ⚠️ Failed to create MUSD wallet:', e.message);
+        console.error('[v1/wallet/create] ⚠️ Failed to create MUSD wallet:', e);
       }
 
       // ── 确保并取回多链收款地址（SOL/ETH/TRON，全 Privy）──
@@ -1404,7 +1404,7 @@ export function createCoboRoutes() {
         const r = await buildUserChainAddresses(c.env, String(accountId), null, { ensure: true });
         receivingChains = Array.isArray(r) ? r : (r ? [r] : []);
       } catch (e: any) {
-        console.error('[v1/wallet/create] ⚠️ Failed to ensure ETH/TRON addresses:', e.message);
+        console.error('[v1/wallet/create] ⚠️ Failed to ensure ETH/TRON addresses:', e);
       }
       const pick = (id: string) => receivingChains.find(d => d?.chainId === id) ?? {} as any;
       const ethAddr = pick('ETH');

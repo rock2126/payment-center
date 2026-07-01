@@ -113,7 +113,7 @@ public class RedeemApplyListener {
 			}
 		} catch (RpcException e) {
 			// RPC 临时错误（如限流、网络问题），记录日志但不抛出异常，等待下次重试
-			log.warn("RedeemApply RPC 请求失败，等待下次重试: {}", e.getMessage());
+			log.warn("RedeemApply RPC 请求失败，等待下次重试: {}", e.getMessage(), e);
 		}
 	}
 

@@ -208,7 +208,7 @@ export class LiFiSwapService {
         txHash,
       };
     } catch (error: any) {
-      console.error(`[LiFiSwap] Error:`, error.message);
+      console.error(`[LiFiSwap] Error:`, error);
       return {
         success: false,
         inputToken: this.getTokenSymbol(inputMint),
@@ -262,7 +262,7 @@ export class LiFiSwapService {
 
       return await response.json() as LiFiQuoteResponse;
     } catch (error: any) {
-      console.error(`[LiFiSwap] Quote fetch error:`, error.message);
+      console.error(`[LiFiSwap] Quote fetch error:`, error);
       return null;
     }
   }
@@ -293,7 +293,7 @@ export class LiFiSwapService {
       const result = await response.json() as any;
       return result.transactionRequest;
     } catch (error: any) {
-      console.error(`[LiFiSwap] Step transaction fetch error:`, error.message);
+      console.error(`[LiFiSwap] Step transaction fetch error:`, error);
       return null;
     }
   }
@@ -347,7 +347,7 @@ export class LiFiSwapService {
       console.log(`[LiFiSwap] Transaction sent successfully, hash: ${result.hash}`);
       return result.hash;
     } catch (error: any) {
-      console.error(`[LiFiSwap] Privy sign error:`, error.message);
+      console.error(`[LiFiSwap] Privy sign error:`, error);
       return null;
     }
   }

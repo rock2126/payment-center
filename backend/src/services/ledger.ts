@@ -128,7 +128,7 @@ export async function recordLedgerEvent(params: LedgerEventParams): Promise<stri
     console.log(`[Ledger] ✅ Event recorded: ${params.eventType} for user ${params.userId.slice(0, 8)}... (${eventId})`);
   } catch (err: any) {
     // Ledger 记录失败不阻断主流程，仅打印错误
-    console.error(`[Ledger] ❌ Failed to record event ${params.eventType}:`, err.message);
+    console.error(`[Ledger] ❌ Failed to record event ${params.eventType}:`, err);
   }
 
   return eventId;
@@ -473,7 +473,7 @@ export async function reportChannelException(params: ChannelExceptionParams): Pr
       db: params.db,
     });
   } catch (err: any) {
-    console.error(`[Ledger] ❌ Failed to record channel exception:`, err.message);
+    console.error(`[Ledger] ❌ Failed to record channel exception:`, err);
   }
 
   return exceptionId;

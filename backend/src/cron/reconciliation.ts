@@ -118,7 +118,7 @@ export async function runThreeWayReconciliation(
   try {
     safeheronByHash = await collectSafeheron(env, from, now);
   } catch (err: any) {
-    console.error('[Reconciliation] Safeheron listTransactions failed:', err.message);
+    console.error('[Reconciliation] Safeheron listTransactions failed:', err);
   }
 
   // 2.5) Privy 侧真·链上核验：收集 privy 任务的 txHash，批量查 Solana 确认状态

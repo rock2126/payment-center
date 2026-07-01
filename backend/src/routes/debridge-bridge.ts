@@ -334,7 +334,7 @@ app.post('/consolidate', async (c: Context) => {
           );
       }
     } catch (summaryErr: any) {
-      console.warn('[DeBridge] PendingBridgeSummary update failed:', summaryErr.message);
+      console.warn('[DeBridge] PendingBridgeSummary update failed:', summaryErr);
     }
 
     // 添加到 KV 待处理列表
@@ -1404,7 +1404,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
                         status: 'pending',
                       }).onConflictDoNothing();
                     } catch (mdErrBridge: any) {
-                      console.error('[MUSD Deposit] Failed to insert pending musd_deposit (DeBridge):', mdErrBridge.message);
+                      console.error('[MUSD Deposit] Failed to insert pending musd_deposit (DeBridge):', mdErrBridge);
                       await logMusdDepositInsertFailure(env, { tradeAccountId: localOrder.userId, toAddr: issuedMusdAddrBridge, amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: orderId, error: mdErrBridge });
                     }
                   } else {
@@ -1433,11 +1433,11 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
                         updatedAt:            new Date(),
                       }).onConflictDoNothing();
                     } catch (compErr: any) {
-                      console.error(`[Compensation] Failed to record bridge compensation orderId=${orderId}:`, compErr.message);
+                      console.error(`[Compensation] Failed to record bridge compensation orderId=${orderId}:`, compErr);
                     }
                   }
                 } catch (err: any) {
-                  console.error(`[MUSD Mint] FAILED DeBridge orderId=${orderId}:`, err.message);
+                  console.error(`[MUSD Mint] FAILED DeBridge orderId=${orderId}:`, err);
                 }
               }
             } catch (balanceError) {
@@ -1494,7 +1494,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
             amount: localOrder.sourceAmount || '0',
             reason: 'other',
             db,
-          }).catch((e: any) => console.warn('[DeBridge Monitor] reportChannelException failed:', e.message));
+          }).catch((e: any) => console.warn('[DeBridge Monitor] reportChannelException failed:', e));
 
           // 出金订单取消 → 解冻余额
           if (localOrder.type === 'withdrawal') {
@@ -1506,7 +1506,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
               withdrawalId: orderId,
               txHash: 'cancelled',
               db,
-            }).catch((e: any) => console.warn('[DeBridge Monitor] deductFrozenBalance on cancel failed:', e.message));
+            }).catch((e: any) => console.warn('[DeBridge Monitor] deductFrozenBalance on cancel failed:', e));
           }
         }
 

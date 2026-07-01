@@ -260,7 +260,7 @@ export async function ensureBandwidthTrx(
       return { sent: false };
     }
   } catch (e: any) {
-    console.warn(`[TronEnergy] ensureBandwidthTrx 激活检查失败 ${userAddress}（按未激活处理，尝试补 TRX）: ${e.message}`);
+    console.warn(`[TronEnergy] ensureBandwidthTrx 激活检查失败 ${userAddress}（按未激活处理，尝试补 TRX）: ${e.message}`, e);
   }
 
   let sponsorKey = env.TRON_SPONSOR_PRIVATE_KEY;

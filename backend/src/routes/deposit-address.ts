@@ -301,7 +301,7 @@ async function ensurePrivyChainWallet(
         }).onConflictDoNothing();
         console.log(`[DepositAddress] ✅ ${d1ChainId} address saved to D1`);
       } catch (dbErr: any) {
-        console.error('[DepositAddress] Failed to save address to D1:', dbErr.message);
+        console.error('[DepositAddress] Failed to save address to D1:', dbErr);
       }
     }
 

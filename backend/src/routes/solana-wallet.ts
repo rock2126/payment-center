@@ -237,7 +237,7 @@ app.post('/create', async (c) => {
         console.log('[Solana Wallet] ✅ Saved address to D1 userDepositAddresses table');
       } catch (dbError: any) {
         // D1 写入失败不影响返回，只记录日志
-        console.error('[Solana Wallet] ⚠️ Failed to save to D1:', dbError.message);
+        console.error('[Solana Wallet] ⚠️ Failed to save to D1:', dbError);
       }
     }
 
@@ -1330,7 +1330,7 @@ app.post('/transfer', async (c) => {
       console.log('[Solana Transfer] ✅ Ledger + withdrawals recorded:', withdrawalId);
     } catch (ledgerError: any) {
       // 不阻断主流程，仅记录错误
-      console.error('[Solana Transfer] ❌ Failed to record ledger/withdrawals:', ledgerError.message);
+      console.error('[Solana Transfer] ❌ Failed to record ledger/withdrawals:', ledgerError);
     }
 
     return c.json({

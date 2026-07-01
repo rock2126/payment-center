@@ -994,8 +994,8 @@ public class TradeSolanaSyncCron {
                     syncId, ptx.getRequestId(),
                     status != null && status.getData() != null ? status.getData().getStatus() : "unknown");
         } catch (Exception e) {
-            log.warn("查询 Safeheron 出金状态失败: syncId={}, requestId={}, error={}",
-                    syncId, ptx.getRequestId(), e.getMessage());
+            log.warn("查询 Safeheron 出金状态失败: syncId={}, requestId={}",
+                    syncId, ptx.getRequestId(), e);
         }
         return null;
     }

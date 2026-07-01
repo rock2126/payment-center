@@ -35,7 +35,7 @@ export async function loadDepositWithdrawConfig(env: Env): Promise<DepositWithdr
     const rows = await db.select().from(depositWithdrawConfig).all();
     return rows.length ? rows : null;
   } catch (e: any) {
-    console.warn('[deposit-config] load failed, fallback to static:', e?.message);
+    console.warn('[deposit-config] load failed, fallback to static:', e);
     return null;
   }
 }

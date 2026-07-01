@@ -1,5 +1,6 @@
 package org.trade.solana.utils;
 
+import lombok.extern.slf4j.Slf4j;
 import org.bitcoinj.core.Base58;
 import org.p2p.solanaj.core.*;
 import org.p2p.solanaj.rpc.RpcClient;
@@ -18,6 +19,7 @@ import java.util.List;
 /**
  * SolanaJ 工具类
  */
+@Slf4j
 public class SolanajUtil {
 
 	/**
@@ -88,7 +90,7 @@ public class SolanajUtil {
 			System.out.println("Message: " + transaction.getTransaction().getMessage());
 			System.out.println("Blocktime: " + transaction.getTransaction().getBlocktime());
 		} catch (RpcException e) {
-			e.printStackTrace();
+			log.error("查询 Transaction 异常: signature={}", signature, e);
 			throw new RuntimeException(e);
 		}
 	}
@@ -117,7 +119,7 @@ public class SolanajUtil {
 				sigHashEnd
 			);
 		} catch (NoSuchAlgorithmException e) {
-			e.printStackTrace();
+			log.error("生成 Anchor 指令标识符异常: methodName={}", methodName, e);
 		}
 
 		return encodedHash;

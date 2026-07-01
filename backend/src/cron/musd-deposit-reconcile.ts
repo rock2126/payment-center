@@ -66,7 +66,7 @@ export async function reconcileMusdDeposits(
         console.warn(`[MusdReconcile] failed id=${md.id} txKey=${md.safeheronTxKey} status=${sf.status}`);
       }
     } catch (e: any) {
-      console.error(`[MusdReconcile] update failed for id=${md.id}: ${e.message}`);
+      console.error(`[MusdReconcile] update failed for id=${md.id}: ${e.message}`, e);
     }
   }
   return { scanned: pending.length, confirmed, failed };

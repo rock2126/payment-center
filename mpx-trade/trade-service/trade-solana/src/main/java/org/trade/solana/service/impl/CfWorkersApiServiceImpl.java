@@ -269,7 +269,7 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
             err.setError("HTTP " + response.getStatusCode());
             return err;
         } catch (Exception e) {
-            log.warn("Safeheron 出金状态查询异常: requestId={}, error={}", requestId, e.getMessage());
+            log.warn("Safeheron 出金状态查询异常: requestId={}", requestId, e);
             PrivyWithdrawStatusResponse err = new PrivyWithdrawStatusResponse();
             err.setOk(false);
             err.setError(e.getMessage());

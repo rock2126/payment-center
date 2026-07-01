@@ -646,7 +646,7 @@ public class SyncSolanaServiceImpl extends ServiceImpl<SyncSolanaMapper, SyncSol
 			return compressed;
 
 		} catch (Exception e) {
-			log.error("压缩 memo 失败: {}", e.getMessage());
+			log.error("压缩 memo 失败", e);
 			// 解析失败时，尝试简单截断
 			return originalMemo.substring(0, Math.min(originalMemo.length(), 500));
 		}

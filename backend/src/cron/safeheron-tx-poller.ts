@@ -60,7 +60,7 @@ export async function pollPendingSafeheronTxs(env: Env): Promise<PollResult> {
         updated++;
       }
     } catch (e: any) {
-      console.error(`[Safeheron Poller] Failed to sync ${row.txKey}: ${e.message}`);
+      console.error(`[Safeheron Poller] Failed to sync ${row.txKey}: ${e.message}`, e);
       errors++;
     }
   }

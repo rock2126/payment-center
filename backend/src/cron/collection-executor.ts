@@ -92,7 +92,7 @@ async function gasGateOk(env: Env, chainId: string, maxGasFee: string | null): P
     }
     return true;
   } catch (e: any) {
-    console.warn(`[CollectionExec] gas 闸门查询失败（放行）: ${e.message}`);
+    console.warn(`[CollectionExec] gas 闸门查询失败（放行）: ${e.message}`, e);
     return true;
   }
 }
@@ -143,7 +143,7 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
       sink,
     });
   } catch (e: any) {
-    console.error(`[CollectionExec] task=${taskId} sweep error: ${e.message}`);
+    console.error(`[CollectionExec] task=${taskId} sweep error: ${e.message}`, e);
   }
 
   let success = 0, fail = 0;
@@ -163,7 +163,7 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
         collectedAt:    Date.now(),
       });
     } catch (e: any) {
-      console.error(`[CollectionExec] write tx failed: ${e.message}`);
+      console.error(`[CollectionExec] write tx failed: ${e.message}`, e);
     }
     if (r.status === 'confirmed') { success++; try { totalMicro += BigInt(r.amountMicro || '0'); } catch {} }
     else fail++;
