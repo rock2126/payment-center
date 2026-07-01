@@ -8,9 +8,9 @@
  * 闭环：issueMusdToUser（发 MUSD，Safeheron musd_manager，回落温钱包）
  *      → 建 deposits 行（Java trade-core 轮询 getPendingDeposits 上账的背书）
  *      → completeDeposit（deposits.status=completed + user_balances 上账 + ledger 事件）
- *      → musd_issuances 审计 confirmed。
+ *      → musd_deposit 审计 pending（供 Java 轮询 /musd-deposits/pending 回调 trade-core）。
  *
- * 幂等：以 refTxHash 为唯一键（musd_issuances.depositTxHash）。
+ * 幂等：以 refTxHash 为唯一键（musd_deposit.depositTxHash）。
  *   - confirmed                  → alreadyDone，不重复发。
  *   - 有 musdTxHash 但未 confirmed → 409，已发币但上账未完成，转人工，绝不自动重发（防双铸）。
  *   - 无行 / pending 且无 musdTxHash → 安全（重）试。
@@ -19,6 +19,7 @@
 import type { Env } from '../index';
 import { completeDeposit } from './ledger';
 import { issueMusdToUser } from './deposit-issuance';
+import { getUserMusdWallet } from './musd';
 
 export interface ManualCreditParams {
   tradeAccountId: string;
@@ -61,12 +62,12 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
 
   const { drizzle } = await import('drizzle-orm/d1');
   const { eq } = await import('drizzle-orm');
-  const issSchema = await import('../database/safeheron-schema');
-  const issDb = drizzle(env.D1_SAFEHERON_DATABASE, { schema: issSchema });
+  const mdSchema = await import('../database/safeheron-schema');
+  const mdDb = drizzle(env.D1_SAFEHERON_DATABASE, { schema: mdSchema });
 
-  // 幂等（以 musd_issuances 行状态为准）
-  const existing = await issDb.select().from(issSchema.musdIssuances)
-    .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash)).limit(1);
+  // 幂等（以 musd_deposit 行状态为准）
+  const existing = await mdDb.select().from(mdSchema.musdDeposits)
+    .where(eq(mdSchema.musdDeposits.depositTxHash, refTxHash)).limit(1);
   const existingRow = existing[0];
   if (existingRow?.status === 'confirmed') {
     return { ok: true, status: 200, alreadyDone: true, musdTxHash: existingRow.musdTxHash, depositId: undefined };
@@ -82,11 +83,20 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
   }
   await env.KV?.put(lockKey, '1', { expirationTtl: 120 });
 
+  const musdWallet = await getUserMusdWallet(env, tradeAccountId);
+  if (!musdWallet) {
+    await env.KV?.delete(lockKey);
+    return { ok: false, status: 400, error: `No MUSD wallet for tradeAccountId=${tradeAccountId}` };
+  }
+
   // 落 pending（唯一键 depositTxHash，重试不会重复插）
-  await issDb.insert(issSchema.musdIssuances).values({
-    userId: tradeAccountId,
-    depositTxHash: refTxHash,
+  await mdDb.insert(mdSchema.musdDeposits).values({
+    tradeAccountId,
+    musdAddress: musdWallet.address,
     amount: (Number(amountBn) / 1_000_000).toFixed(6),
+    coinKey: tokenId,
+    depositTxHash: refTxHash,
+    chainNetwork: chainId === 'SOL' ? 'Solana' : chainId,
     status: 'pending',
   }).onConflictDoNothing();
 
@@ -96,9 +106,9 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
     const issued = await issueMusdToUser(env, amountBn, tradeAccountId);
     sig = issued.txHash;
     // 立刻落 musdTxHash：即使后续上账失败，下次也会命中 409 转人工，绝不重复发币。
-    await issDb.update(issSchema.musdIssuances)
+    await mdDb.update(mdSchema.musdDeposits)
       .set({ musdTxHash: sig })
-      .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash));
+      .where(eq(mdSchema.musdDeposits.depositTxHash, refTxHash));
 
     // 2) 建 deposits 行 —— Java(trade-core) 靠轮询 getPendingDeposits（读 deposits 表）上账。
     const { getUserSolanaWallet } = await import('./musd');
@@ -129,10 +139,10 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
     const ledgerDb = drizzle(env.D1_SAFEHERON_DATABASE);
     await completeDeposit({ userId: tradeAccountId, depositId, tokenId, chainId, amount: String(params.amount), txHash: refTxHash, db: ledgerDb });
 
-    // 4) 审计 → confirmed
-    await issDb.update(issSchema.musdIssuances)
+    // 4) 审计 → confirmed（供 Java /musd-deposits/pending 轮询回调 trade-core）
+    await mdDb.update(mdSchema.musdDeposits)
       .set({ status: 'confirmed', confirmedAt: new Date() })
-      .where(eq(issSchema.musdIssuances.depositTxHash, refTxHash));
+      .where(eq(mdSchema.musdDeposits.depositTxHash, refTxHash));
 
     await env.KV?.delete(lockKey);
     console.log(`[ManualCredit] ✅ user=${tradeAccountId} amount=${params.amount} ${tokenId} signer=${issued.signer} tx=${sig} deposit=${depositId} ref=${refTxHash} note=${note}`);

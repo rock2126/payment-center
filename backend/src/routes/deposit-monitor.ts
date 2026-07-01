@@ -80,6 +80,16 @@ const SOURCE_CONTRACT_ADDRESS: Record<string, string> = {
   BSC_USDC:  '0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d',
 };
 
+// direct 模式（chain 为小写如 'ethereum'/'bsc'/'tron'/'solana'）→ 原始链网络名 + 合约地址，写 musd_deposit 审计用
+function resolveSourceChainInfo(chain: string, symbol: string): { chainNetwork: string; contractAddress: string | null } {
+  const shortMap: Record<string, string> = { ethereum: 'ETH', bsc: 'BSC', tron: 'TRON', solana: 'SOL' };
+  const short = shortMap[chain] ?? chain.toUpperCase();
+  return {
+    chainNetwork: SOURCE_CHAIN_NETWORK[chain.toUpperCase()] ?? chain,
+    contractAddress: SOURCE_CONTRACT_ADDRESS[`${short}_${symbol}`] ?? null,
+  };
+}
+
 // RPC 配置
 const getRpcUrl = (chain: string, env: Env) => {
   const ankrKey = env.ANKR_API_KEY;
@@ -872,35 +882,32 @@ export async function checkWalletDeposits(
               const mintAmount = diff;
               console.log(`[DepositMonitor] 🪙 Direct mode: transferring ${mintAmount.toString()} MUSD from warm vault for userId=${privyUserId} (${chain} ${symbol})...`);
               const issuanceTxKey = depositRecord.txHash || `kv:${dedupKey}`;
-              if (env.D1_SAFEHERON_DATABASE) {
-                try {
-                  const { drizzle: drzlIss } = await import('drizzle-orm/d1');
-                  const issSchemaD = await import('../database/safeheron-schema');
-                  const issDbD = drzlIss(env.D1_SAFEHERON_DATABASE, { schema: issSchemaD });
-                  await issDbD.insert(issSchemaD.musdIssuances).values({
-                    userId: privyUserId,
-                    depositTxHash: issuanceTxKey,
-                    amount: (Number(mintAmount) / 1_000_000).toFixed(6),
-                    status: 'pending',
-                  }).onConflictDoNothing();
-                } catch (issInsertErrD: any) {
-                  console.warn('[MUSD Issuance] Failed to insert pending record (direct):', issInsertErrD.message);
-                }
-              }
-              issueMusdToUser(env, mintAmount, privyUserId)
-                .then(async ({ txHash: sig, signer }) => {
+              const musdIssueTxKeyD = `musdissue_${issuanceTxKey.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
+              issueMusdToUser(env, mintAmount, privyUserId, musdIssueTxKeyD)
+                .then(async ({ txHash: sig, signer, musdAddress: issuedMusdAddrD }) => {
                   console.log(`[DepositMonitor] ✅ MUSD issued (direct, ${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
-                  if (env.D1_SAFEHERON_DATABASE) {
+                  // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
+                  //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
+                  if (env.D1_SAFEHERON_DATABASE && issuedMusdAddrD) {
                     try {
-                      const { drizzle: drzlUpdD } = await import('drizzle-orm/d1');
-                      const { eq: eqUpdD } = await import('drizzle-orm');
-                      const issSchemaUpdD = await import('../database/safeheron-schema');
-                      const updDbD = drzlUpdD(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUpdD });
-                      await updDbD.update(issSchemaUpdD.musdIssuances)
-                        .set({ musdTxHash: sig, status: 'confirmed', confirmedAt: new Date() })
-                        .where(eqUpdD(issSchemaUpdD.musdIssuances.depositTxHash, issuanceTxKey));
-                    } catch (issUpdErrD: any) {
-                      console.warn('[MUSD Issuance] Failed to update to confirmed (direct):', issUpdErrD.message);
+                      const { drizzle: drzlMdD } = await import('drizzle-orm/d1');
+                      const mdSchemaD = await import('../database/safeheron-schema');
+                      const mdDbD = drzlMdD(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaD });
+                      const { chainNetwork: cnD, contractAddress: caD } = resolveSourceChainInfo(chain, symbol);
+                      await mdDbD.insert(mdSchemaD.musdDeposits).values({
+                        tradeAccountId: privyUserId,
+                        musdAddress: issuedMusdAddrD,
+                        musdTxHash: null,
+                        amount: (Number(mintAmount) / 1_000_000).toFixed(6),
+                        coinKey: 'SOL_USDC',
+                        depositTxHash: issuanceTxKey,
+                        safeheronTxKey: musdIssueTxKeyD,
+                        chainNetwork: cnD,
+                        contractAddress: caD,
+                        status: 'pending',
+                      }).onConflictDoNothing();
+                    } catch (mdErrD: any) {
+                      console.warn('[MUSD Deposit] Failed to insert pending musd_deposit (direct):', mdErrD.message);
                     }
                   }
                 })
@@ -963,43 +970,37 @@ export async function checkWalletDeposits(
                 await env.KV?.delete(originKey);
               }
               console.log(`[DepositMonitor] 🪙 Transferring ${mintAmount.toString()} MUSD from warm vault for userId=${privyUserId}...`);
-              // 先写 musd_issuances pending 记录（防重唯一键为 depositTxHash）
               const issuanceTxKey1 = depositRecord.txHash || `kv:${dedupKey}`;
-              if (env.D1_SAFEHERON_DATABASE) {
-                try {
-                  const { drizzle: drzlIss1 } = await import('drizzle-orm/d1');
-                  const issSchema1 = await import('../database/safeheron-schema');
-                  const issDb1 = drzlIss1(env.D1_SAFEHERON_DATABASE, { schema: issSchema1 });
-                  await issDb1.insert(issSchema1.musdIssuances).values({
-                    userId: privyUserId,
-                    depositTxHash: issuanceTxKey1,
-                    amount: (Number(mintAmount) / 1_000_000).toFixed(6),
-                    status: 'pending',
-                  }).onConflictDoNothing();
-                } catch (issInsertErr: any) {
-                  console.warn('[MUSD Issuance] Failed to insert pending record:', issInsertErr.message);
-                }
-              }
+              const musdIssueTxKey1 = `musdissue_${issuanceTxKey1.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
               // §4.2 顺序：先归集 USDC 至冷钱包，确认成功后再发放 MUSD（§5.3 归集失败不发 MUSD）。
               // 用 consolDoneKey 标记归集完成，保证重试时不重复归集、也不丢失用户资产。
               const consolDoneKey = `consol:done:${issuanceTxKey1}`;
 
               // 发放 MUSD（归集成功后调用）
               const doIssueMusd = async () => {
-                const { txHash: sig, signer } = await issueMusdToUser(env, mintAmount, privyUserId);
+                const { txHash: sig, signer, musdAddress: issuedMusdAddr1 } = await issueMusdToUser(env, mintAmount, privyUserId, musdIssueTxKey1);
                 console.log(`[DepositMonitor] ✅ MUSD issued (${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
-                // 更新 musd_issuances 为 confirmed
-                if (env.D1_SAFEHERON_DATABASE) {
+                // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
+                //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
+                if (env.D1_SAFEHERON_DATABASE && issuedMusdAddr1) {
                   try {
-                    const { drizzle: drzlUpd1 } = await import('drizzle-orm/d1');
-                    const { eq: eqUpd1 } = await import('drizzle-orm');
-                    const issSchemaUpd1 = await import('../database/safeheron-schema');
-                    const updDb1 = drzlUpd1(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUpd1 });
-                    await updDb1.update(issSchemaUpd1.musdIssuances)
-                      .set({ musdTxHash: sig, status: 'confirmed', confirmedAt: new Date() })
-                      .where(eqUpd1(issSchemaUpd1.musdIssuances.depositTxHash, issuanceTxKey1));
-                  } catch (issUpdErr: any) {
-                    console.warn('[MUSD Issuance] Failed to update to confirmed:', issUpdErr.message);
+                    const { drizzle: drzlMd1 } = await import('drizzle-orm/d1');
+                    const mdSchema1 = await import('../database/safeheron-schema');
+                    const mdDb1 = drzlMd1(env.D1_SAFEHERON_DATABASE, { schema: mdSchema1 });
+                    await mdDb1.insert(mdSchema1.musdDeposits).values({
+                      tradeAccountId: privyUserId,
+                      musdAddress: issuedMusdAddr1,
+                      musdTxHash: null,
+                      amount: (Number(mintAmount) / 1_000_000).toFixed(6),
+                      coinKey: 'SOL_USDC',
+                      depositTxHash: issuanceTxKey1,
+                      safeheronTxKey: musdIssueTxKey1,
+                      chainNetwork: 'Solana',
+                      contractAddress: SOURCE_CONTRACT_ADDRESS.SOL_USDC ?? null,
+                      status: 'pending',
+                    }).onConflictDoNothing();
+                  } catch (mdErr1: any) {
+                    console.warn('[MUSD Deposit] Failed to insert pending musd_deposit:', mdErr1.message);
                   }
                 }
                 // 有补偿金额时写入 depositCompensations
@@ -1043,7 +1044,7 @@ export async function checkWalletDeposits(
                   depositTaskNo = await createTask(tdb, {
                     taskType: 'issue', signProvider: 'safeheron', userId: privyUserId,
                     amount: mintAmount.toString(), currency: 'MUSD', chainId: 'SOL',
-                    toAddr: walletAddress, refTable: 'musd_issuances', refId: issuanceTxKey1,
+                    toAddr: walletAddress, refTable: 'musd_deposit', refId: issuanceTxKey1,
                     txHash: issuanceTxKey1,
                     metadata: { kind: 'deposit_issue', tradeAccountId: privyUserId, amount: mintAmount.toString(), consolidateAmount: diff.toString() },
                   });
@@ -1118,35 +1119,31 @@ export async function checkWalletDeposits(
               const mintAmount = diff;
               console.log(`[DepositMonitor] 🪙 Solana USDT direct: issuing ${mintAmount.toString()} MUSD for userId=${privyUserId}...`);
               const issuanceTxKey = depositRecord.txHash || `kv:${dedupKey}`;
-              if (env.D1_SAFEHERON_DATABASE) {
-                try {
-                  const { drizzle: drzlUsdt } = await import('drizzle-orm/d1');
-                  const issSchemaUsdt = await import('../database/safeheron-schema');
-                  const issDbUsdt = drzlUsdt(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUsdt });
-                  await issDbUsdt.insert(issSchemaUsdt.musdIssuances).values({
-                    userId: privyUserId,
-                    depositTxHash: issuanceTxKey,
-                    amount: (Number(mintAmount) / 1_000_000).toFixed(6),
-                    status: 'pending',
-                  }).onConflictDoNothing();
-                } catch (issInsertErrUsdt: any) {
-                  console.warn('[MUSD Issuance] Failed to insert pending record (Solana USDT):', issInsertErrUsdt.message);
-                }
-              }
+              const musdIssueTxKeyUsdt = `musdissue_${issuanceTxKey.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
               try {
-                const { txHash: sig, signer } = await issueMusdToUser(env, mintAmount, privyUserId);
+                const { txHash: sig, signer, musdAddress: issuedMusdAddrUsdt } = await issueMusdToUser(env, mintAmount, privyUserId, musdIssueTxKeyUsdt);
                 console.log(`[DepositMonitor] ✅ MUSD issued (Solana USDT direct, ${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
-                if (env.D1_SAFEHERON_DATABASE) {
+                // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
+                //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
+                if (env.D1_SAFEHERON_DATABASE && issuedMusdAddrUsdt) {
                   try {
-                    const { drizzle: drzlUpdUsdt } = await import('drizzle-orm/d1');
-                    const { eq: eqUpdUsdt } = await import('drizzle-orm');
-                    const issSchemaUpdUsdt = await import('../database/safeheron-schema');
-                    const updDbUsdt = drzlUpdUsdt(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUpdUsdt });
-                    await updDbUsdt.update(issSchemaUpdUsdt.musdIssuances)
-                      .set({ musdTxHash: sig, status: 'confirmed', confirmedAt: new Date() })
-                      .where(eqUpdUsdt(issSchemaUpdUsdt.musdIssuances.depositTxHash, issuanceTxKey));
-                  } catch (issUpdErrUsdt: any) {
-                    console.warn('[MUSD Issuance] Failed to update to confirmed (Solana USDT):', issUpdErrUsdt.message);
+                    const { drizzle: drzlMdUsdt } = await import('drizzle-orm/d1');
+                    const mdSchemaUsdt = await import('../database/safeheron-schema');
+                    const mdDbUsdt = drzlMdUsdt(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaUsdt });
+                    await mdDbUsdt.insert(mdSchemaUsdt.musdDeposits).values({
+                      tradeAccountId: privyUserId,
+                      musdAddress: issuedMusdAddrUsdt,
+                      musdTxHash: null,
+                      amount: (Number(mintAmount) / 1_000_000).toFixed(6),
+                      coinKey: 'SOL_USDC',
+                      depositTxHash: issuanceTxKey,
+                      safeheronTxKey: musdIssueTxKeyUsdt,
+                      chainNetwork: 'Solana',
+                      contractAddress: SOURCE_CONTRACT_ADDRESS.SOL_USDT ?? null,
+                      status: 'pending',
+                    }).onConflictDoNothing();
+                  } catch (mdErrUsdt: any) {
+                    console.warn('[MUSD Deposit] Failed to insert pending musd_deposit (Solana USDT):', mdErrUsdt.message);
                   }
                 }
                 // MUSD 发放成功后归集 USDT → sol_collect / LB_LD（与 USDC 路径对称）
@@ -1612,22 +1609,6 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           await doCompleteDeposit();
         } else {
           await env.KV?.put(mintDedupKey, '1', { expirationTtl: 86400 * 7 });
-          // 先写 musd_issuances pending 记录
-          if (env.D1_SAFEHERON_DATABASE) {
-            try {
-              const { drizzle: drzlIss2 } = await import('drizzle-orm/d1');
-              const issSchema2 = await import('../database/safeheron-schema');
-              const issDb2 = drzlIss2(env.D1_SAFEHERON_DATABASE, { schema: issSchema2 });
-              await issDb2.insert(issSchema2.musdIssuances).values({
-                userId: tradeAccountId,
-                depositTxHash: issuanceTxKey2,
-                amount: (Number(mintAmountForD1) / 1_000_000).toFixed(6),
-                status: 'pending',
-              }).onConflictDoNothing();
-            } catch (issInsertErr2: any) {
-              console.warn('[MUSD Issuance] Failed to insert pending record:', issInsertErr2.message);
-            }
-          }
           // Safeheron 发放 txKey（customerRefId，供 webhook 确认时按此匹配 musd_deposit；≤60 字符）
           const musdIssueTxKey = `musdissue_${depositId.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
           try {
@@ -1637,20 +1618,6 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
               `[MUSD Mint] (${signer}) deposit=${depositId} tradeAccountId=${tradeAccountId}`,
               `amount=${mintAmountForD1.toString()} sig=${mintSig} musdWallet=${issuedMusdAddr}`,
             );
-            // 更新 musd_issuances 为 confirmed
-            if (env.D1_SAFEHERON_DATABASE) {
-              try {
-                const { drizzle: drzlUpd2 } = await import('drizzle-orm/d1');
-                const { eq: eqUpd2 } = await import('drizzle-orm');
-                const issSchemaUpd2 = await import('../database/safeheron-schema');
-                const updDb2 = drzlUpd2(env.D1_SAFEHERON_DATABASE, { schema: issSchemaUpd2 });
-                await updDb2.update(issSchemaUpd2.musdIssuances)
-                  .set({ musdTxHash: mintSig, status: 'confirmed', confirmedAt: new Date() })
-                  .where(eqUpd2(issSchemaUpd2.musdIssuances.depositTxHash, issuanceTxKey2));
-              } catch (issUpdErr2: any) {
-                console.warn('[MUSD Issuance] Failed to update to confirmed:', issUpdErr2.message);
-              }
-            }
             // 🔥 写 musd_deposit(pending)：MUSD 到账表，供 Java 轮询回调 trade-core（用 MUSD 钱包地址+MUSD tx）。
             //   status=pending → 待 Safeheron 确认 MUSD tx 上链成功后由 webhook/轮询翻 confirmed。
             if (env.D1_SAFEHERON_DATABASE && issuedMusdAddr) {
@@ -1708,7 +1675,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
             }
           } catch (mintErr: any) {
             // 🔥 发币失败 → 不上账（不 completeDeposit），删除防重 key 允许重试，
-            //    报渠道异常转 manual-credit 待办；musd_issuances 留 pending。
+            //    报渠道异常转 manual-credit 待办（未发币成功，musd_deposit 无行）。
             console.error(
               `[MUSD Mint] FAILED for deposit=${depositId} tradeAccountId=${tradeAccountId}: ${mintErr.message} — 入金未上账，待 manual-credit`,
             );

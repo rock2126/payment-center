@@ -98,7 +98,7 @@ import {
   getApprovalById,
 } from '../services/withdrawalApproval';
 import { withdrawalApprovals } from '../database/privy-schema';
-import { musdIssuances } from '../database/safeheron-schema';
+import { musdDeposits } from '../database/safeheron-schema';
 import { recoverMusdFromUser } from '../services/deposit-issuance';
 import { manualCreditMusd } from '../services/manual-credit';
 import { executeCollection } from '../cron/collection-executor';
@@ -4061,10 +4061,10 @@ tradePaymentRoutes.get('/depositFillOrder/validateTxHash', async (c) => {
     if (matched) {
       // 未上账校验（需求 #3「未执行入金流程」）：
       //  - deposits.status=completed         → 已上账
-      //  - musd_issuances 存在该 txHash 且已发币 → 已发放 MUSD（补单/正常入金都会写）
+      //  - musd_deposit 存在该 txHash 且已发币 → 已发放 MUSD（补单/正常入金都会写）
       // 命中任一即视为「已执行入金流程」，禁止补单以防双发。
-      const issRow = await db.select().from(musdIssuances)
-        .where(eq(musdIssuances.depositTxHash, txHash)).limit(1);
+      const issRow = await db.select().from(musdDeposits)
+        .where(eq(musdDeposits.depositTxHash, txHash)).limit(1);
       const alreadyIssued = !!issRow[0] && (issRow[0].status === 'confirmed' || !!issRow[0].musdTxHash);
       const alreadyCredited = matched.status === 'completed' || alreadyIssued;
 

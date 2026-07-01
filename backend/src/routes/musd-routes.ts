@@ -185,7 +185,7 @@ musdRoutes.post('/mint-by-address', async (c) => {
 /**
  * POST /api/musd/manual-credit
  * 补单：对「链上 USDC 已到账并归集、但漏入账」的用户一次性补发 —— 发 MUSD + 上账 + 审计。
- * 复用 mintMusdDirect（链上发币）+ completeDeposit（user_balances 上账 + ledger 事件）+ musd_issuances 审计。
+ * 复用 mintMusdDirect（链上发币）+ completeDeposit（user_balances 上账 + ledger 事件）+ musd_deposit 审计。
  *
  * 幂等：以 refTxHash（建议填链上到账 tx）为唯一键。
  *   - 已 confirmed → 直接返回 alreadyDone，不重复发/记。
