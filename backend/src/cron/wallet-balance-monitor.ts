@@ -207,9 +207,10 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
   }));
 
   const header = hasAlert ? '🚨 gas faucet 余额告警' : '💰 gas faucet 余额巡检';
-  const footer = hasAlert
-    ? '⛽ Gas 快没了，钱包在哭泣 😭 请速速充值，拯救用户于水深火热之中 🚒💨'
-    : '';
+  const footer = [
+    hasAlert ? '⛽ Gas 快没了，钱包在哭泣 😭 请速速充值，拯救用户于水深火热之中 🚒💨' : '',
+    '💡 以上仅为链上地址余额，Privy Dashboard 的 Gas Station 余额也请顺手看一眼，别只盯着这张表。',
+  ].filter(Boolean).join('\n');
 
   const sendNow = () => sendLarkTable(header, timestamp, rows, footer, LARK_WEBHOOK_URL);
 
