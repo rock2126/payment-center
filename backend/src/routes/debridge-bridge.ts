@@ -1376,7 +1376,10 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
                 const actualAmountBn    = BigInt(actualAmount);
                 const compensationAmount = mintAmount > actualAmountBn ? mintAmount - actualAmountBn : 0n;
                 const musdIssueTxKeyBridge = `musdissue_${orderId.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
-                issueMusdToUser(env, mintAmount, localOrder.userId, musdIssueTxKeyBridge).then(async ({ txHash: sig, signer, musdAddress: issuedMusdAddrBridge }) => {
+                // ⚠️ 必须 await（而非 fire-and-forget .then()）：cron 调用在返回后可能回收执行上下文，
+                //    未 await 的嵌套 Promise 链可能在网络往返完成前被终止，musd_deposit 写入永不执行。
+                try {
+                  const { txHash: sig, signer, musdAddress: issuedMusdAddrBridge } = await issueMusdToUser(env, mintAmount, localOrder.userId, musdIssueTxKeyBridge);
                   console.log(
                     `[MUSD Issuance] (${signer}) DeBridge orderId=${orderId} userId=${localOrder.userId}`,
                     `original=${mintAmount} actual=${actualAmount} compensation=${compensationAmount} sig=${sig}`,
@@ -1433,9 +1436,9 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
                       console.error(`[Compensation] Failed to record bridge compensation orderId=${orderId}:`, compErr.message);
                     }
                   }
-                }).catch((err: any) => {
+                } catch (err: any) {
                   console.error(`[MUSD Mint] FAILED DeBridge orderId=${orderId}:`, err.message);
-                });
+                }
               }
             } catch (balanceError) {
               console.error(`[DeBridge Monitor] ❌ Failed to complete deposit in ledger:`, balanceError);

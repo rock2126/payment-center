@@ -903,7 +903,7 @@ export async function checkWalletDeposits(
         // ⚠️ TRON 能量租赁已移至 auto-bridge 的 executeTronBridge（桥接转账前才租），
         //    避免在检测时对未达 $20 桥接闸门、不会桥接的入金浪费能量租赁费。
 
-        // 🔥 Direct mode: EVM/TRON 入金 → 从 warm vault 转出等额 MUSD
+        // 🔥 Direct mode: EVM/TRON 入金 → 从 musd ld 转出等额 MUSD
         if (['ethereum', 'bsc', 'tron'].includes(chain) && env.DEPOSIT_DEBRIDGE_ENABLED !== 'true') {
           try {
             // 无 txHash（TRON/EVM）时用 prevBalance+diff 区分同额多次入金，避免碰撞
@@ -919,43 +919,45 @@ export async function checkWalletDeposits(
               console.log(`[DepositMonitor] 🪙 Direct mode: transferring ${mintAmount.toString()} MUSD from warm vault for userId=${privyUserId} (${chain} ${symbol})...`);
               const issuanceTxKey = depositRecord.txHash || `kv:${dedupKey}`;
               const musdIssueTxKeyD = `musdissue_${issuanceTxKey.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
-              issueMusdToUser(env, mintAmount, privyUserId, musdIssueTxKeyD)
-                .then(async ({ txHash: sig, signer, musdAddress: issuedMusdAddrD }) => {
-                  console.log(`[DepositMonitor] ✅ MUSD issued (direct, ${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
-                  // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
-                  //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
-                  if (env.D1_SAFEHERON_DATABASE && issuedMusdAddrD) {
-                    try {
-                      const { drizzle: drzlMdD } = await import('drizzle-orm/d1');
-                      const mdSchemaD = await import('../database/safeheron-schema');
-                      const mdDbD = drzlMdD(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaD });
-                      const { chainNetwork: cnD, contractAddress: caD } = resolveSourceChainInfo(chain, symbol);
-                      const insD = await mdDbD.insert(mdSchemaD.musdDeposits).values({
-                        tradeAccountId: privyUserId,
-                        musdAddress: issuedMusdAddrD,
-                        musdTxHash: null,
-                        amount: (Number(mintAmount) / 1_000_000).toFixed(6),
-                        coinKey: 'SOL_USDC',
-                        depositTxHash: issuanceTxKey,
-                        safeheronTxKey: musdIssueTxKeyD,
-                        chainNetwork: cnD,
-                        contractAddress: caD,
-                        status: 'pending',
-                      }).onConflictDoNothing().returning({ id: mdSchemaD.musdDeposits.id });
-                      console.log(`[MUSD Deposit] insert (direct) result: ${JSON.stringify(insD)} depositTxHash=${issuanceTxKey}`);
-                    } catch (mdErrD: any) {
-                      console.error('[MUSD Deposit] Failed to insert pending musd_deposit (direct):', mdErrD.message, mdErrD.stack, mdErrD.cause);
-                      await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrD, amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: mdErrD });
-                    }
-                  } else {
-                    console.error(`[MUSD Deposit] skipped insert (direct): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD} depositTxHash=${issuanceTxKey}`);
-                    await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrD ?? '', amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD}` });
+              // ⚠️ 必须 await（而非 fire-and-forget .then()）：Cloudflare Workers 的 cron 调用在
+              //    scheduled() 返回后可能回收执行上下文，未 await 的嵌套 Promise 链可能在网络往返
+              //    完成前被终止，导致 musd_deposit 写入（含本文件的诊断日志）静默永不执行。
+              try {
+                const { txHash: sig, signer, musdAddress: issuedMusdAddrD } = await issueMusdToUser(env, mintAmount, privyUserId, musdIssueTxKeyD);
+                console.log(`[DepositMonitor] ✅ MUSD issued (direct, ${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
+                // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
+                //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
+                if (env.D1_SAFEHERON_DATABASE && issuedMusdAddrD) {
+                  try {
+                    const { drizzle: drzlMdD } = await import('drizzle-orm/d1');
+                    const mdSchemaD = await import('../database/safeheron-schema');
+                    const mdDbD = drzlMdD(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaD });
+                    const { chainNetwork: cnD, contractAddress: caD } = resolveSourceChainInfo(chain, symbol);
+                    const insD = await mdDbD.insert(mdSchemaD.musdDeposits).values({
+                      tradeAccountId: privyUserId,
+                      musdAddress: issuedMusdAddrD,
+                      musdTxHash: null,
+                      amount: (Number(mintAmount) / 1_000_000).toFixed(6),
+                      coinKey: 'SOL_USDC',
+                      depositTxHash: issuanceTxKey,
+                      safeheronTxKey: musdIssueTxKeyD,
+                      chainNetwork: cnD,
+                      contractAddress: caD,
+                      status: 'pending',
+                    }).onConflictDoNothing().returning({ id: mdSchemaD.musdDeposits.id });
+                    console.log(`[MUSD Deposit] insert (direct) result: ${JSON.stringify(insD)} depositTxHash=${issuanceTxKey}`);
+                  } catch (mdErrD: any) {
+                    console.error('[MUSD Deposit] Failed to insert pending musd_deposit (direct):', mdErrD.message, mdErrD.stack, mdErrD.cause);
+                    await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrD, amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: mdErrD });
                   }
-                })
-                .catch((err: any) => {
-                  console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`);
-                  env.KV?.delete(dedupKey).catch(() => {});
-                });
+                } else {
+                  console.error(`[MUSD Deposit] skipped insert (direct): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD} depositTxHash=${issuanceTxKey}`);
+                  await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrD ?? '', amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD}` });
+                }
+              } catch (issueErrD: any) {
+                console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${mintAmount.toString()} error=${issueErrD.message}`);
+                await env.KV?.delete(dedupKey);
+              }
             } else {
               console.warn(`[DepositMonitor] ⚠️ MUSD transfer skipped (direct): unknown userId for ${walletAddress.slice(0, 12)}`);
             }
