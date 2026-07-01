@@ -601,7 +601,18 @@ export default {
 				} catch (error) {
 					console.error("❌ Safeheron poll failed:", error);
 				}
-					break;
+
+					// 🪙 MUSD 到账确认兜底：safeheron_transactions 已确认 → 传播到 musd_deposit=confirmed（供 Java 回调 trade-core）
+					try {
+						const { reconcileMusdDeposits } = await import('./cron/musd-deposit-reconcile');
+						const mdRecon = await reconcileMusdDeposits(env);
+						if (mdRecon.scanned > 0) {
+							console.log(`✅ MUSD deposit reconcile: scanned ${mdRecon.scanned}, confirmed ${mdRecon.confirmed}, failed ${mdRecon.failed}`);
+						}
+					} catch (error) {
+						console.error("❌ MUSD deposit reconcile failed:", error);
+					}
+						break;
 				
 			// case "*/2 * * * *": // Every 2 minutes - Tron bridge processing
 			// 	// 🔥 Tron 两步桥接处理（Solana → BSC → Tron）
