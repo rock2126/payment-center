@@ -82,8 +82,8 @@ const SOURCE_CONTRACT_ADDRESS: Record<string, string> = {
 
 // musd_deposit 写入失败时的诊断留痕：写入 chain_task_log（持久化，不受 wrangler tail 时序限制），
 // 供事后用 D1 直接查询失败原因（console.error 只在实时 tail 窗口内可见，容易错过）。
-async function logMusdDepositInsertFailure(
-  env: Env,
+export async function logMusdDepositInsertFailure(
+  env: { D1_SAFEHERON_DATABASE?: D1Database },
   params: { tradeAccountId: string; toAddr: string; amount: string; depositTxHash: string; error: unknown },
 ): Promise<void> {
   try {
@@ -117,7 +117,7 @@ async function logMusdDepositInsertFailure(
 }
 
 // direct 模式（chain 为小写如 'ethereum'/'bsc'/'tron'/'solana'）→ 原始链网络名 + 合约地址，写 musd_deposit 审计用
-function resolveSourceChainInfo(chain: string, symbol: string): { chainNetwork: string; contractAddress: string | null } {
+export function resolveSourceChainInfo(chain: string, symbol: string): { chainNetwork: string; contractAddress: string | null } {
   const shortMap: Record<string, string> = { ethereum: 'ETH', bsc: 'BSC', tron: 'TRON', solana: 'SOL' };
   const short = shortMap[chain] ?? chain.toUpperCase();
   return {

@@ -45,6 +45,7 @@ import {
   reportChannelException,
 } from '../services/ledger';
 import { issueMusdToUser } from '../services/deposit-issuance';
+import { resolveSourceChainInfo, logMusdDepositInsertFailure } from './deposit-monitor';
 import {
   checkAndIncrementBridgeLimit,
   checkAndIncrementWithdrawLimit,
@@ -1374,11 +1375,39 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
                 );
                 const actualAmountBn    = BigInt(actualAmount);
                 const compensationAmount = mintAmount > actualAmountBn ? mintAmount - actualAmountBn : 0n;
-                issueMusdToUser(env, mintAmount, localOrder.userId).then(async ({ txHash: sig, signer }) => {
+                const musdIssueTxKeyBridge = `musdissue_${orderId.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
+                issueMusdToUser(env, mintAmount, localOrder.userId, musdIssueTxKeyBridge).then(async ({ txHash: sig, signer, musdAddress: issuedMusdAddrBridge }) => {
                   console.log(
                     `[MUSD Issuance] (${signer}) DeBridge orderId=${orderId} userId=${localOrder.userId}`,
                     `original=${mintAmount} actual=${actualAmount} compensation=${compensationAmount} sig=${sig}`,
                   );
+                  // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
+                  //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
+                  if (env.D1_SAFEHERON_DATABASE && issuedMusdAddrBridge) {
+                    try {
+                      const mdSchemaBridge = await import('../database/safeheron-schema');
+                      const mdDbBridge = drizzle(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaBridge });
+                      const { chainNetwork: cnBridge, contractAddress: caBridge } = resolveSourceChainInfo(localOrder.sourceChain, localOrder.sourceToken);
+                      await mdDbBridge.insert(mdSchemaBridge.musdDeposits).values({
+                        tradeAccountId: localOrder.userId,
+                        musdAddress: issuedMusdAddrBridge,
+                        musdTxHash: null,
+                        amount: (Number(mintAmount) / 1_000_000).toFixed(6),
+                        coinKey: 'SOL_USDC',
+                        depositTxHash: orderId,
+                        safeheronTxKey: musdIssueTxKeyBridge,
+                        chainNetwork: cnBridge,
+                        contractAddress: caBridge,
+                        status: 'pending',
+                      }).onConflictDoNothing();
+                    } catch (mdErrBridge: any) {
+                      console.error('[MUSD Deposit] Failed to insert pending musd_deposit (DeBridge):', mdErrBridge.message);
+                      await logMusdDepositInsertFailure(env, { tradeAccountId: localOrder.userId, toAddr: issuedMusdAddrBridge, amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: orderId, error: mdErrBridge });
+                    }
+                  } else {
+                    console.error(`[MUSD Deposit] skipped insert (DeBridge): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrBridge=${issuedMusdAddrBridge} orderId=${orderId}`);
+                    await logMusdDepositInsertFailure(env, { tradeAccountId: localOrder.userId, toAddr: issuedMusdAddrBridge ?? '', amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: orderId, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrBridge=${issuedMusdAddrBridge}` });
+                  }
                   // 写入补入金记录
                   if (compensationAmount > 0n) {
                     try {
