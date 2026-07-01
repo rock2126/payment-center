@@ -894,7 +894,7 @@ export async function checkWalletDeposits(
                       const mdSchemaD = await import('../database/safeheron-schema');
                       const mdDbD = drzlMdD(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaD });
                       const { chainNetwork: cnD, contractAddress: caD } = resolveSourceChainInfo(chain, symbol);
-                      await mdDbD.insert(mdSchemaD.musdDeposits).values({
+                      const insD = await mdDbD.insert(mdSchemaD.musdDeposits).values({
                         tradeAccountId: privyUserId,
                         musdAddress: issuedMusdAddrD,
                         musdTxHash: null,
@@ -905,10 +905,13 @@ export async function checkWalletDeposits(
                         chainNetwork: cnD,
                         contractAddress: caD,
                         status: 'pending',
-                      }).onConflictDoNothing();
+                      }).onConflictDoNothing().returning({ id: mdSchemaD.musdDeposits.id });
+                      console.log(`[MUSD Deposit] insert (direct) result: ${JSON.stringify(insD)} depositTxHash=${issuanceTxKey}`);
                     } catch (mdErrD: any) {
-                      console.warn('[MUSD Deposit] Failed to insert pending musd_deposit (direct):', mdErrD.message);
+                      console.error('[MUSD Deposit] Failed to insert pending musd_deposit (direct):', mdErrD.message, mdErrD.stack, mdErrD.cause);
                     }
+                  } else {
+                    console.error(`[MUSD Deposit] skipped insert (direct): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD} depositTxHash=${issuanceTxKey}`);
                   }
                 })
                 .catch((err: any) => {
@@ -987,7 +990,7 @@ export async function checkWalletDeposits(
                     const { drizzle: drzlMd1 } = await import('drizzle-orm/d1');
                     const mdSchema1 = await import('../database/safeheron-schema');
                     const mdDb1 = drzlMd1(env.D1_SAFEHERON_DATABASE, { schema: mdSchema1 });
-                    await mdDb1.insert(mdSchema1.musdDeposits).values({
+                    const ins1 = await mdDb1.insert(mdSchema1.musdDeposits).values({
                       tradeAccountId: privyUserId,
                       musdAddress: issuedMusdAddr1,
                       musdTxHash: null,
@@ -998,10 +1001,13 @@ export async function checkWalletDeposits(
                       chainNetwork: 'Solana',
                       contractAddress: SOURCE_CONTRACT_ADDRESS.SOL_USDC ?? null,
                       status: 'pending',
-                    }).onConflictDoNothing();
+                    }).onConflictDoNothing().returning({ id: mdSchema1.musdDeposits.id });
+                    console.log(`[MUSD Deposit] insert result: ${JSON.stringify(ins1)} depositTxHash=${issuanceTxKey1}`);
                   } catch (mdErr1: any) {
-                    console.warn('[MUSD Deposit] Failed to insert pending musd_deposit:', mdErr1.message);
+                    console.error('[MUSD Deposit] Failed to insert pending musd_deposit:', mdErr1.message, mdErr1.stack, mdErr1.cause);
                   }
+                } else {
+                  console.error(`[MUSD Deposit] skipped insert: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddr1=${issuedMusdAddr1} depositTxHash=${issuanceTxKey1}`);
                 }
                 // 有补偿金额时写入 depositCompensations
                 const compensationAmt = mintAmount - diff;
@@ -1130,7 +1136,7 @@ export async function checkWalletDeposits(
                     const { drizzle: drzlMdUsdt } = await import('drizzle-orm/d1');
                     const mdSchemaUsdt = await import('../database/safeheron-schema');
                     const mdDbUsdt = drzlMdUsdt(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaUsdt });
-                    await mdDbUsdt.insert(mdSchemaUsdt.musdDeposits).values({
+                    const insUsdt = await mdDbUsdt.insert(mdSchemaUsdt.musdDeposits).values({
                       tradeAccountId: privyUserId,
                       musdAddress: issuedMusdAddrUsdt,
                       musdTxHash: null,
@@ -1141,10 +1147,13 @@ export async function checkWalletDeposits(
                       chainNetwork: 'Solana',
                       contractAddress: SOURCE_CONTRACT_ADDRESS.SOL_USDT ?? null,
                       status: 'pending',
-                    }).onConflictDoNothing();
+                    }).onConflictDoNothing().returning({ id: mdSchemaUsdt.musdDeposits.id });
+                    console.log(`[MUSD Deposit] insert (Solana USDT) result: ${JSON.stringify(insUsdt)} depositTxHash=${issuanceTxKey}`);
                   } catch (mdErrUsdt: any) {
-                    console.warn('[MUSD Deposit] Failed to insert pending musd_deposit (Solana USDT):', mdErrUsdt.message);
+                    console.error('[MUSD Deposit] Failed to insert pending musd_deposit (Solana USDT):', mdErrUsdt.message, mdErrUsdt.stack, mdErrUsdt.cause);
                   }
+                } else {
+                  console.error(`[MUSD Deposit] skipped insert (Solana USDT): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrUsdt=${issuedMusdAddrUsdt} depositTxHash=${issuanceTxKey}`);
                 }
                 // MUSD 发放成功后归集 USDT → sol_collect / LB_LD（与 USDC 路径对称）
                 consolidateUsdt(env, mintAmount, privyUserId).then(res => {
@@ -1625,7 +1634,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
                 const { drizzle: drzlMd } = await import('drizzle-orm/d1');
                 const mdSchema = await import('../database/safeheron-schema');
                 const mdDb = drzlMd(env.D1_SAFEHERON_DATABASE, { schema: mdSchema });
-                await mdDb.insert(mdSchema.musdDeposits).values({
+                const ins = await mdDb.insert(mdSchema.musdDeposits).values({
                   tradeAccountId,
                   musdAddress: issuedMusdAddr,
                   musdTxHash: null,                 // 确认后由 webhook 回填真实链上 tx
@@ -1636,10 +1645,13 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
                   chainNetwork: sourceChainNetwork ?? 'Solana',
                   contractAddress: sourceContractAddress ?? null,
                   status: 'pending',
-                }).onConflictDoNothing();
+                }).onConflictDoNothing().returning({ id: mdSchema.musdDeposits.id });
+                console.log(`[MUSD Deposit] insert result: ${JSON.stringify(ins)} depositTxHash=${issuanceTxKey2}`);
               } catch (mdErr: any) {
-                console.warn('[MUSD Deposit] Failed to insert pending musd_deposit:', mdErr.message);
+                console.error('[MUSD Deposit] Failed to insert pending musd_deposit:', mdErr.message, mdErr.stack, mdErr.cause);
               }
+            } else {
+              console.error(`[MUSD Deposit] skipped insert: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddr=${issuedMusdAddr} depositTxHash=${issuanceTxKey2}`);
             }
             // 🔥 发币成功 → 上账（user_balances + deposit_completed + trading_enabled）
             await doCompleteDeposit();
