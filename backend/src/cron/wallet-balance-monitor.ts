@@ -80,21 +80,76 @@ async function getSolBalance(address: string, env: Env): Promise<string> {
 
 // ── Lark 通知 ─────────────────────────────────────────────────────────────────
 
-async function sendLarkMessage(text: string, webhookUrl: string = LARK_WEBHOOK_URL): Promise<void> {
+interface LarkTableRow {
+  name: string;
+  value: string;
+  ok: boolean;
+  /** 仅告警/异常行展示（正常行省略，减少刷屏） */
+  address?: string;
+  errorText?: string;
+}
+
+/**
+ * 发送 Lark 交互卡片，正文用 lark_md 表格代替一行行文本 —— 比纯文本紧凑、好读。
+ * 正常行只显示"名称/数值/✅"；告警或查询失败的行额外换行标出地址/错误原因。
+ */
+async function sendLarkTable(
+  headerText: string,
+  timestamp: string,
+  rows: LarkTableRow[],
+  footer: string,
+  webhookUrl: string,
+): Promise<void> {
+  const hasAlert = rows.some((r) => !r.ok);
+
+  const tableLines = [
+    '| 项目 | 数值 | 状态 |',
+    '| --- | --- | --- |',
+    ...rows.map((r) => {
+      const status = r.errorText ? '❌' : r.ok ? '✅' : '🚨';
+      const value = r.errorText ? `查询失败` : r.value;
+      return `| ${r.name} | ${value} | ${status} |`;
+    }),
+  ];
+
+  const detailLines = rows
+    .filter((r) => !r.ok)
+    .map((r) => r.errorText
+      ? `❌ ${r.name}：${r.errorText}${r.address ? `\n地址: ${r.address}` : ''}`
+      : `🚨 ${r.name} 地址: ${r.address ?? '—'}`);
+
+  const md = [
+    `**${timestamp}**`,
+    '',
+    ...tableLines,
+    ...(detailLines.length ? ['', ...detailLines] : []),
+    footer ? `\n${footer}` : '',
+  ].filter((l) => l !== undefined).join('\n');
+
+  console.log(`[LarkTable] ${headerText}\n${md}`);
+
   try {
     const res = await fetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        msg_type: 'text',
-        content: { text },
+        msg_type: 'interactive',
+        card: {
+          header: {
+            title: { tag: 'plain_text', content: headerText },
+            template: hasAlert ? 'red' : 'green',
+          },
+          elements: [
+            { tag: 'div', text: { tag: 'lark_md', content: md } },
+          ],
+        },
       }),
     });
     if (!res.ok) {
-      console.error(`[WalletMonitor] Lark webhook failed: ${res.status} ${await res.text()}`);
+      console.error(`[WalletMonitor] Lark card webhook failed: ${res.status} ${await res.text()}`);
     }
   } catch (err) {
-    console.error('[WalletMonitor] Failed to send Lark message:', err);
+    console.error('[WalletMonitor] Failed to send Lark card:', err);
   }
 }
 
@@ -150,31 +205,31 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
   const hasAlert = results.some((r) => r.below || r.error);
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 
-  // 构建消息正文
-  const lines = results.map((r) => {
-    if (r.error) return `❌ ${r.chain}: 查询失败 — ${r.error}\n   地址: ${r.address}`;
-    if (r.below)  return `🚨 ${r.chain}: ${r.balance} ${r.unit}  ⚠️ 低于 ${r.threshold} ${r.unit}\n   地址: ${r.address}`;
-    return           `✅ ${r.chain}: ${r.balance} ${r.unit}`;
-  });
+  const rows: LarkTableRow[] = results.map((r) => ({
+    name: r.chain,
+    value: r.error ? '—' : `${r.balance} ${r.unit}`,
+    ok: !r.below && !r.error,
+    address: r.address,
+    errorText: r.error,
+  }));
 
-  const header = hasAlert ? '🚨【gas faucet 余额告警】' : '💰【gas faucet 余额巡检】';
+  const header = hasAlert ? '🚨 gas faucet 余额告警' : '💰 gas faucet 余额巡检';
   const footer = hasAlert
-    ? '\n————————————————\n⛽ Gas 快没了，钱包在哭泣 😭\n请速速充值，拯救用户于水深火热之中 🚒💨\n————————————————'
+    ? '⛽ Gas 快没了，钱包在哭泣 😭 请速速充值，拯救用户于水深火热之中 🚒💨'
     : '';
-  const message = [header, timestamp, '', ...lines, footer].join('\n');
 
-  console.log(`[WalletMonitor] ${message}`);
+  const sendNow = () => sendLarkTable(header, timestamp, rows, footer, LARK_WEBHOOK_URL);
 
   // WALLET_MONITOR_DEDUP=false 时跳过所有去重直接发送
   const dedupEnabled = env.WALLET_MONITOR_DEDUP !== 'false';
 
   if (!dedupEnabled) {
-    await sendLarkMessage(message);
+    await sendNow();
     return;
   }
 
   if (!env.D1_SAFEHERON_DATABASE) {
-    await sendLarkMessage(message);
+    await sendNow();
     return;
   }
 
@@ -197,7 +252,7 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
     }
 
     if (newAlerts.length > 0) {
-      await sendLarkMessage(message);
+      await sendNow();
     } else {
       console.log('[WalletMonitor] Alert deduped, skipping Lark notification.');
     }
@@ -207,7 +262,7 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
     const lastSent = await kv.get(summaryKey);
     if (!lastSent) {
       await kv.put(summaryKey, '1', { expirationTtl: 4 * 3600 });
-      await sendLarkMessage(message);
+      await sendNow();
     }
   }
 }
@@ -408,42 +463,38 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
     (evmAddress  && (below(ethUsdc) || !!ethUsdcErr || below(ethUsdt) || !!ethUsdtErr || below(bscUsdt) || !!bscUsdtErr)) ||
     (tronAddress && (below(tronUsdt) || !!tronUsdtErr));
 
-  function fmtLine(label: string, v: number | null, e: string | undefined, addr: string, thresh = T): string {
-    if (e)          return `❌ ${label}: 查询失败 — ${e}\n   地址: ${addr}`;
-    if (v === null) return '';
-    const isBelow = v < thresh;
-    return isBelow
-      ? `🚨 ${label}: ${v.toFixed(2)}  ⚠️ 低于 ${thresh}\n   地址: ${addr}`
-      : `✅ ${label}: ${v.toFixed(2)}\n   地址: ${addr}`;
+  function toRow(name: string, v: number | null, e: string | undefined, addr: string, thresh = T): LarkTableRow | null {
+    if (e)          return { name, value: '—', ok: false, address: addr, errorText: e };
+    if (v === null) return null;
+    return { name, value: v.toFixed(2), ok: v >= thresh, address: addr };
   }
 
-  const lines = [
-    fmtLine('SOL USDC',        solUsdc,     solUsdcErr,     solAddress),
-    fmtLine('SOL USDT',        solUsdt,     solUsdtErr,     solAddress),
-    fmtLine('SOL MUSD',        musd,        musdErr,        musdAddress,          LBLD_THRESHOLDS.musd),
-    fmtLine('SOL MUSD (旧LB)', musdOldLbLd, musdOldLbLdErr, MUSD_OLD_LBLD_ADDRESS, LBLD_THRESHOLDS.musd),
-    evmAddress  ? fmtLine('ETH USDC', ethUsdc,  ethUsdcErr,  evmAddress)  : '',
-    evmAddress  ? fmtLine('ETH USDT', ethUsdt,  ethUsdtErr,  evmAddress)  : '',
-    evmAddress  ? fmtLine('BSC USDT', bscUsdt,  bscUsdtErr,  evmAddress)  : '',
-    tronAddress ? fmtLine('TRX USDT', tronUsdt, tronUsdtErr, tronAddress) : '',
-  ].filter(Boolean);
+  const rows = [
+    toRow('SOL USDC',        solUsdc,     solUsdcErr,     solAddress),
+    toRow('SOL USDT',        solUsdt,     solUsdtErr,     solAddress),
+    toRow('SOL MUSD',        musd,        musdErr,        musdAddress,          LBLD_THRESHOLDS.musd),
+    toRow('SOL MUSD (旧LB)', musdOldLbLd, musdOldLbLdErr, MUSD_OLD_LBLD_ADDRESS, LBLD_THRESHOLDS.musd),
+    evmAddress  ? toRow('ETH USDC', ethUsdc,  ethUsdcErr,  evmAddress)  : null,
+    evmAddress  ? toRow('ETH USDT', ethUsdt,  ethUsdtErr,  evmAddress)  : null,
+    evmAddress  ? toRow('BSC USDT', bscUsdt,  bscUsdtErr,  evmAddress)  : null,
+    tronAddress ? toRow('TRX USDT', tronUsdt, tronUsdtErr, tronAddress) : null,
+  ].filter((r): r is LarkTableRow => r !== null);
 
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-  const header    = hasAlert ? '🚨【Mullet Collection 余额告警】' : '💰【Mullet Collection 余额巡检】';
-  const footer    = hasAlert ? '\n————————————————\n⚠️ Mullet Collection 余额不足，请及时处理！\n————————————————' : '';
-  const message   = [header, timestamp, '', ...lines, footer].join('\n');
+  const header    = hasAlert ? '🚨 Mullet Collection 余额告警' : '💰 Mullet Collection 余额巡检';
+  const footer    = hasAlert ? '⚠️ Mullet Collection 余额不足，请及时处理！' : '';
 
-  console.log(`[LbLdMonitor] ${message}`);
+  console.log(`[LbLdMonitor] hasAlert=${hasAlert}`);
 
   if (hasAlert) {
-    await sendLarkMessage(message, LBLD_LARK_WEBHOOK_URL);
+    await sendLarkTable(header, timestamp, rows, footer, LBLD_LARK_WEBHOOK_URL);
   } else if (env.D1_SAFEHERON_DATABASE) {
     const summaryKey = 'lbld-monitor:summary';
     const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
     const lastSent = await kv.get(summaryKey);
     if (!lastSent) {
       await kv.put(summaryKey, '1', { expirationTtl: LBLD_SUMMARY_TTL });
-      await sendLarkMessage(message, LBLD_LARK_WEBHOOK_URL);
+      await sendLarkTable(header, timestamp, rows, footer, LBLD_LARK_WEBHOOK_URL);
     }
   }
 }
@@ -530,23 +581,22 @@ export async function checkWithdrawalHotWalletBalances(env: Env): Promise<void> 
   const hasAlert = results.some((r) => r.below || r.error);
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const dec = (unit: string) => (unit === 'USDC' || unit === 'USDT' || unit === 'TRX') ? 2 : 4;
-  const lines = results.map((r) => {
-    const name = `${r.chain} ${r.label}`;
-    if (r.error)  return `❌ ${name}: 查询失败 — ${r.error}\n   地址: ${r.addr}`;
-    const bal = (r.balance ?? 0).toFixed(dec(r.unit));
-    if (r.below)  return `🚨 ${name}: ${bal} ${r.unit}  ⚠️ 低于 ${r.threshold} ${r.unit}\n   地址: ${r.addr}`;
-    return           `✅ ${name}: ${bal} ${r.unit}`;
-  });
-  const header = hasAlert ? '🚨【出金热钱包(L1) 余额告警】' : '💰【出金热钱包(L1) 余额巡检】';
+  const rows: LarkTableRow[] = results.map((r) => ({
+    name: `${r.chain} ${r.label}`,
+    value: r.error ? '—' : `${(r.balance ?? 0).toFixed(dec(r.unit))} ${r.unit}`,
+    ok: !r.below && !r.error,
+    address: r.addr,
+    errorText: r.error,
+  }));
+  const header = hasAlert ? '🚨 出金热钱包(L1) 余额告警' : '💰 出金热钱包(L1) 余额巡检';
   const footer = hasAlert
-    ? '\n————————————————\n⚠️ 出金热钱包余额不足！稳定币不足→Safeheron 拒单(9026)；gas 不足→交易无法广播。\n两者都会让出金被无限重试卡住，请尽快补仓对应链 L1 出金热钱包。\n————————————————'
+    ? '⚠️ 稳定币不足→Safeheron 拒单(9026)；gas 不足→交易无法广播，两者都会让出金无限重试卡住，请尽快补仓。'
     : '';
-  const message = [header, timestamp, '', ...lines, footer].join('\n');
 
-  console.log(`[WithdrawHotMonitor] ${message}`);
+  console.log(`[WithdrawHotMonitor] hasAlert=${hasAlert}`);
 
   // 独立 webhook、独立频道：不做 4h/6h 节流，跟 cron 频率（每 10 分钟）保持一致，每次都发。
-  await sendLarkMessage(message, WITHDRAW_HOT_LARK_WEBHOOK_URL);
+  await sendLarkTable(header, timestamp, rows, footer, WITHDRAW_HOT_LARK_WEBHOOK_URL);
 }
 
 /** 清除出金热钱包监控去重 KV key，下次 cron 立即重发 Lark 通知。 */
@@ -592,9 +642,13 @@ export async function checkPlatformWalletHealth(env: Env): Promise<void> {
 
     const threshold = parseFloat(hot.healthCapacity);
     if (!isNaN(threshold) && threshold > 0 && balance < threshold) {
-      await sendLarkMessage(
-        `⚠️ [平台钱包预警] 出金热钱包余额 ${balance} 低于健康阈值 ${threshold}\n` +
-        `地址: ${hot.address}\n请人工从冷钱包审批补仓：POST /admin/platform-wallets/cold-to-hot`,
+      const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+      await sendLarkTable(
+        '🚨 平台钱包健康度预警',
+        timestamp,
+        [{ name: '出金热钱包', value: `${balance} / 阈值 ${threshold}`, ok: false, address: hot.address }],
+        '请人工从冷钱包审批补仓：POST /admin/platform-wallets/cold-to-hot',
+        LARK_WEBHOOK_URL,
       );
     }
   } catch (err) {
@@ -644,17 +698,14 @@ export async function checkTronSaveBalance(env: Env): Promise<void> {
     await kv.put(dedupKey, '1', { expirationTtl: ALERT_DEDUP_TTL });
   }
 
-  const message = [
-    '🚨【TronSave 能量预付余额告警】',
-    new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC',
-    `🚨 余额: ${balanceTrx.toFixed(2)} TRX  ⚠️ 低于 ${minTrx} TRX`,
-    depositAddress ? `充值地址: ${depositAddress}` : '',
-    '————————————————',
+  const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  await sendLarkTable(
+    '🚨 TronSave 能量预付余额告警',
+    timestamp,
+    [{ name: 'TronSave 余额', value: `${balanceTrx.toFixed(2)} TRX`, ok: false, address: depositAddress || undefined }],
     '⚡ TRON 能量租赁预付余额不足，请尽快充值，否则 TRC-20 归集/桥接将因缺能量失败！',
-    '————————————————',
-  ].filter(Boolean).join('\n');
-
-  await sendLarkMessage(message);
+    LARK_WEBHOOK_URL,
+  );
 }
 
 // ── MUSD 四大平台钱包余额监控（doc/MUSD四钱包-资金流与对接.md）────────────────
@@ -697,23 +748,23 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
 
   const hasAlert = results.some((r) => r.below || r.error);
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-  const lines = results.map((r) => {
-    if (r.error) return `❌ ${r.label}: 查询失败 — ${r.error}\n   地址: ${r.address}`;
-    const bal = (r.balance ?? 0).toFixed(2);
-    if (r.below)  return `🚨 ${r.label}: ${bal} MUSD  ⚠️ 低于 ${r.threshold.toFixed(0)} MUSD（初始备付金 20%）\n   地址: ${r.address}`;
-    return           `✅ ${r.label}: ${bal} MUSD\n   地址: ${r.address}`;
-  });
+  const rows: LarkTableRow[] = results.map((r) => ({
+    name: r.label,
+    value: r.error ? '—' : `${(r.balance ?? 0).toFixed(2)} MUSD`,
+    ok: !r.below && !r.error,
+    address: r.address,
+    errorText: r.error,
+  }));
 
-  const header = hasAlert ? '🚨【MUSD 四钱包余额告警】' : '💰【MUSD 四钱包余额巡检】';
+  const header = hasAlert ? '🚨 MUSD 四钱包余额告警' : '💰 MUSD 四钱包余额巡检';
   const footer = hasAlert
-    ? '\n————————————————\n⚠️ MUSD 平台钱包备付金不足，对应业务（入金发放/结算/返佣/活动）会直接报错。\n请从温钱包 9GCW 经 POST /api/musd/warm-transfer 补充备付金（不铸造，总量不变）。\n————————————————'
+    ? '⚠️ 备付金不足会导致对应业务（入金发放/结算/返佣/活动）直接报错，请从温钱包 9GCW 经 POST /api/musd/warm-transfer 补充。'
     : '';
-  const message = [header, timestamp, '', ...lines, footer].join('\n');
 
-  console.log(`[MusdWalletMonitor] ${message}`);
+  console.log(`[MusdWalletMonitor] hasAlert=${hasAlert}`);
 
   // 独立 webhook、独立频道：不做 4h/6h 节流，跟 cron 频率（每 10 分钟）保持一致，每次都发。
-  await sendLarkMessage(message, MUSD_WALLET_LARK_WEBHOOK_URL);
+  await sendLarkTable(header, timestamp, rows, footer, MUSD_WALLET_LARK_WEBHOOK_URL);
 }
 
 /** 清除 MUSD 四钱包监控去重 KV key，下次 cron 立即重发 Lark 通知。 */
