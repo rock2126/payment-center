@@ -44,10 +44,10 @@ export const PLATFORM_WALLET_META: Record<PlatformWalletType, {
 }> = {
   sol_collect:   { name: 'Safeheron SOL 归集钱包', coinKey: 'SOL_USDC', purpose: 'Safeheron 托管的 Solana 归集钱包，承接全用户 USDC/USDT 入金归集（env 键名沿用 SAFEHERON_USDC_COLD_WALLET_ID）', envWalletIdKey: 'SAFEHERON_USDC_COLD_WALLET_ID' },
   withdraw_hot:  { name: '多链出金热钱包', coinKey: 'SOL_USDC', purpose: 'Safeheron 托管的多链(SOL/EVM(ETH·BSC)/TRON)出金热钱包，支撑全用户出金付款', envWalletIdKey: 'SAFEHERON_HOT_WALLET_ID' },
-  musd_manager:  { name: 'MUSD 管理钱包', coinKey: 'SOL_MUSD', purpose: '入金 1:1 发放 MUSD、出金回收 MUSD', envWalletIdKey: 'SAFEHERON_MUSD_MANAGER_WALLET_ID' },
-  musd_ld:       { name: 'LD 交易结算钱包', coinKey: 'SOL_MUSD', purpose: '交易盈亏、手续费、库存费专项结算', envWalletIdKey: 'SAFEHERON_MUSD_LD_WALLET_ID' },
-  musd_agent:    { name: '代理商返佣钱包', coinKey: 'SOL_MUSD', purpose: '全网代理佣金专项发放', envWalletIdKey: 'SAFEHERON_MUSD_AGENT_WALLET_ID' },
-  musd_activity: { name: '活动支出钱包',  coinKey: 'SOL_MUSD', purpose: '平台运营活动奖励专项发放', envWalletIdKey: 'SAFEHERON_MUSD_ACTIVITY_WALLET_ID' },
+  musd_manager:  { name: 'MUSD 管理钱包', coinKey: 'MUSD_SPLTOKEN_SOLANA_MAINNET', purpose: '入金 1:1 发放 MUSD、出金回收 MUSD', envWalletIdKey: 'SAFEHERON_MUSD_MANAGER_WALLET_ID' },
+  musd_ld:       { name: 'LD 交易结算钱包', coinKey: 'MUSD_SPLTOKEN_SOLANA_MAINNET', purpose: '交易盈亏、手续费、库存费专项结算', envWalletIdKey: 'SAFEHERON_MUSD_LD_WALLET_ID' },
+  musd_agent:    { name: '代理商返佣钱包', coinKey: 'MUSD_SPLTOKEN_SOLANA_MAINNET', purpose: '全网代理佣金专项发放', envWalletIdKey: 'SAFEHERON_MUSD_AGENT_WALLET_ID' },
+  musd_activity: { name: '活动支出钱包',  coinKey: 'MUSD_SPLTOKEN_SOLANA_MAINNET', purpose: '平台运营活动奖励专项发放', envWalletIdKey: 'SAFEHERON_MUSD_ACTIVITY_WALLET_ID' },
 };
 
 /** 签名主体 */

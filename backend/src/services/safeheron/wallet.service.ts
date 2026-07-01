@@ -257,7 +257,7 @@ export class SafeheronWalletService {
   async getWarmWalletMusdBalance(): Promise<string> {
     const warmWalletId = this.env.SAFEHERON_WARM_WALLET_ID;
     if (!warmWalletId) return '0';
-    const balance = await this.getBalance(warmWalletId, 'SOL_MUSD');
+    const balance = await this.getBalance(warmWalletId, 'MUSD_SPLTOKEN_SOLANA_MAINNET');
     return balance?.availableBalance ?? '0';
   }
 

@@ -75,7 +75,7 @@ export async function payoutMusdFromPlatform(
     fromAddress,
     toAddress: user.address,
     amount: toHumanAmount(baseUnits),
-    coin: 'SOL_MUSD',
+    coin: 'MUSD_SPLTOKEN_SOLANA_MAINNET',
     chainType: 'SOL',
     note: note ?? `Payout from ${walletType} to ${tradeAccountId}`,
   });

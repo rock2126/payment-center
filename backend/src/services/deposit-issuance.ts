@@ -75,7 +75,7 @@ export async function issueMusdToUser(
     fromAddress: managerAddress,
     toAddress: userWallet.address,
     amount: toHumanAmount(amount),
-    coin: 'SOL_MUSD',
+    coin: 'MUSD_SPLTOKEN_SOLANA_MAINNET',
     chainType: 'SOL',
     note: `Deposit MUSD issuance for ${tradeAccountId}`,
   });

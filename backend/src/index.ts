@@ -409,6 +409,19 @@ app.post('/api/safeheron/poll', requireAdminAuth, async (c) => {
 });
 
 // 查询 Safeheron 支持的所有 coin keys（Admin only）
+app.get('/api/safeheron/account-coins', requireAdminAuth, async (c) => {
+	try {
+		const accountKey = c.req.query('accountKey');
+		if (!accountKey) return c.json({ ok: false, error: 'accountKey required' }, 400);
+		const { createWalletService } = await import('./services/safeheron/wallet.service');
+		const svc = createWalletService(c.env as any);
+		const balances = await svc.getBalances(accountKey);
+		return c.json({ ok: true, accountKey, data: balances });
+	} catch (error: any) {
+		return c.json({ ok: false, error: error.message }, 500);
+	}
+});
+
 app.get('/api/safeheron/coins', requireAdminAuth, async (c) => {
 	try {
 		const { createSafeheronClient } = await import('./services/safeheron/client');
