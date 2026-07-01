@@ -1628,12 +1628,14 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
               console.warn('[MUSD Issuance] Failed to insert pending record:', issInsertErr2.message);
             }
           }
+          // Safeheron 发放 txKey（customerRefId，供 webhook 确认时按此匹配 musd_deposit；≤60 字符）
+          const musdIssueTxKey = `musdissue_${depositId.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
           try {
             // ── 发币（await：成功才上账）──
-            const { txHash: mintSig, signer } = await issueMusdToUser(env, mintAmountForD1, tradeAccountId);
+            const { txHash: mintSig, signer, musdAddress: issuedMusdAddr } = await issueMusdToUser(env, mintAmountForD1, tradeAccountId, musdIssueTxKey);
             console.log(
               `[MUSD Mint] (${signer}) deposit=${depositId} tradeAccountId=${tradeAccountId}`,
-              `amount=${mintAmountForD1.toString()} sig=${mintSig}`,
+              `amount=${mintAmountForD1.toString()} sig=${mintSig} musdWallet=${issuedMusdAddr}`,
             );
             // 更新 musd_issuances 为 confirmed
             if (env.D1_SAFEHERON_DATABASE) {
@@ -1647,6 +1649,29 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
                   .where(eqUpd2(issSchemaUpd2.musdIssuances.depositTxHash, issuanceTxKey2));
               } catch (issUpdErr2: any) {
                 console.warn('[MUSD Issuance] Failed to update to confirmed:', issUpdErr2.message);
+              }
+            }
+            // 🔥 写 musd_deposit(pending)：MUSD 到账表，供 Java 轮询回调 trade-core（用 MUSD 钱包地址+MUSD tx）。
+            //   status=pending → 待 Safeheron 确认 MUSD tx 上链成功后由 webhook/轮询翻 confirmed。
+            if (env.D1_SAFEHERON_DATABASE && issuedMusdAddr) {
+              try {
+                const { drizzle: drzlMd } = await import('drizzle-orm/d1');
+                const mdSchema = await import('../database/safeheron-schema');
+                const mdDb = drzlMd(env.D1_SAFEHERON_DATABASE, { schema: mdSchema });
+                await mdDb.insert(mdSchema.musdDeposits).values({
+                  tradeAccountId,
+                  musdAddress: issuedMusdAddr,
+                  musdTxHash: null,                 // 确认后由 webhook 回填真实链上 tx
+                  amount: (Number(mintAmountForD1) / 1_000_000).toFixed(6),
+                  coinKey: 'SOL_USDC',
+                  depositTxHash: issuanceTxKey2,
+                  safeheronTxKey: musdIssueTxKey,
+                  chainNetwork: sourceChainNetwork ?? 'Solana',
+                  contractAddress: sourceContractAddress ?? null,
+                  status: 'pending',
+                }).onConflictDoNothing();
+              } catch (mdErr: any) {
+                console.warn('[MUSD Deposit] Failed to insert pending musd_deposit:', mdErr.message);
               }
             }
             // 🔥 发币成功 → 上账（user_balances + deposit_completed + trading_enabled）

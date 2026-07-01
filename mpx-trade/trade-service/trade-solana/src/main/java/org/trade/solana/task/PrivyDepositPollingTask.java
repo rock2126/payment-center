@@ -164,33 +164,12 @@ public class PrivyDepositPollingTask {
                 String tradeAccountId = deposit.getTradeAccountId();
                 privyTransactionService.notifyDepositSuccess(entity, tradeAccountId);
                 
-                // 🔥 回调交易系统 - 钱包充值通知
-                try {
-                    if (tradeAccountId != null && !tradeAccountId.isEmpty()) {
-                        Long accountId = Long.parseLong(tradeAccountId);
-                        BigDecimal humanReadableAmount = deposit.getAmount();
-                        // 传入 coinKey（即 tokenId，如 SOL_USDC / ETH_USDT / TRON_USDT），供 trade-core 区分链/币种
-                        String coinKey = deposit.getToken(); // token 字段已是完整 coinKey
-                        // 原始入金链网络 + 合约地址（direct 模式资金以 SOL_USDC 上账，但保留用户实际充值的链/合约）
-                        tradeCoreCallbackService.callbackWalletRecharge(
-                            accountId,
-                            deposit.getAddress(),
-                            humanReadableAmount,
-                            deposit.getTxHash(),
-                            deposit.getFee(),
-                            deposit.getSlot(),
-                            coinKey,
-                            deposit.getChainNetwork(),
-                            deposit.getContractAddress()
-                        );
-                    }
-                } catch (Exception callbackEx) {
-                    log.error("回调交易系统充值通知失败: tradeAccountId={}, error={}", 
-                        tradeAccountId, callbackEx.getMessage());
-                    // 回调失败不影响主流程
-                }
-                
-                log.info("充值处理成功: depositId={}, amount={} USD, tradeAccountId={}, chainNetwork={}, contractAddress={}",
+                // ⚠️ 充值回调 trade-core 已移至 MusdDepositPollingTask（轮询 musd-deposits/pending）：
+                //    双钱包架构下应以【用户 MUSD 钱包地址 + MUSD 发放 tx】回调、且在 MUSD 到账确认后才回调。
+                //    旧逻辑用 USDC 收款地址回调会被 trade-core 拒（地址不一致），故此处不再回调。
+                //    本任务保留：本地 deposits 记录 + MQ 充值通知（notifyDepositSuccess）。
+
+                log.info("充值检测入库: depositId={}, amount={} USD, tradeAccountId={}, chainNetwork={}, contractAddress={}（trade-core 回调由 MusdDepositPollingTask 处理）",
                     uniqueId, deposit.getAmount(), tradeAccountId, deposit.getChainNetwork(), deposit.getContractAddress());
                 return true;  // 🔥 成功处理，返回 true
             }

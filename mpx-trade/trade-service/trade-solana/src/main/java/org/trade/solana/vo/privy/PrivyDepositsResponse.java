@@ -138,5 +138,10 @@ public class PrivyDepositsResponse implements Serializable {
          * 原始入金链上该币种的合约地址
          */
         private String contractAddress;
+
+        /**
+         * 关联入金 tx（musd-deposits 轮询用：回调 trade-core 成功后按此调用 mark-notified 标记已通知）
+         */
+        private String depositTxHash;
     }
 }

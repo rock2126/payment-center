@@ -161,6 +161,21 @@ app.post('/transaction', async (c) => {
     }
   }
 
+  // 4.5 MUSD 发放确认 → 翻 musd_deposit 为 confirmed（Java 轮询本表后用 MUSD 钱包地址+MUSD tx 回调 trade-core）
+  //     txKey 格式：musdissue_{depositId}（deposit-monitor 发放时设置）
+  if (internalStatus === 'success' && txHash && txKey.startsWith('musdissue_') && env.D1_SAFEHERON_DATABASE) {
+    try {
+      const mdb = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
+      await mdb
+        .update(schema.musdDeposits)
+        .set({ status: 'confirmed', musdTxHash: txHash, confirmedAt: new Date() })
+        .where(eq(schema.musdDeposits.safeheronTxKey, txKey));
+      console.log(`[Safeheron] musd_deposit confirmed: txKey=${txKey} txHash=${txHash}`);
+    } catch (e) {
+      console.error('[Safeheron] musd_deposit confirm failed:', e);
+    }
+  }
+
   // 5. 告警（失败场景）
   if (internalStatus === 'failed' || internalStatus === 'rejected') {
     const webhookUrl = (env as any).LARK_WEBHOOK_URL;

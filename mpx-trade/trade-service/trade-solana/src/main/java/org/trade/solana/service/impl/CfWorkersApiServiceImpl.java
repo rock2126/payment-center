@@ -356,6 +356,48 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
         }
     }
 
+    @Override
+    public PrivyDepositsResponse getPendingMusdDeposits(Integer limit) {
+        StringBuilder urlBuilder = new StringBuilder(buildUrl("/api/v1/musd-deposits/pending"));
+        if (limit != null) {
+            urlBuilder.append("?limit=").append(limit);
+        }
+        String url = urlBuilder.toString();
+        try {
+            HttpEntity<Void> entity = new HttpEntity<>(buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                return JSON.parseObject(response.getBody(), PrivyDepositsResponse.class);
+            }
+            log.error("查询待通知 MUSD 到账失败，HTTP状态码: {}", response.getStatusCode());
+            PrivyDepositsResponse err = new PrivyDepositsResponse();
+            err.setSuccess(false);
+            err.setError("HTTP error: " + response.getStatusCode());
+            return err;
+        } catch (Exception e) {
+            log.error("查询待通知 MUSD 到账异常: ", e);
+            PrivyDepositsResponse err = new PrivyDepositsResponse();
+            err.setSuccess(false);
+            err.setError(e.getMessage());
+            return err;
+        }
+    }
+
+    @Override
+    public boolean markMusdDepositNotified(String depositTxHash) {
+        String url = buildUrl("/api/v1/musd-deposits/mark-notified");
+        try {
+            JSONObject body = new JSONObject();
+            body.put("depositTxHash", depositTxHash);
+            HttpEntity<String> entity = new HttpEntity<>(body.toJSONString(), buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
+            return response.getStatusCode().is2xxSuccessful();
+        } catch (Exception e) {
+            log.error("标记 MUSD 到账已通知异常: depositTxHash={}", depositTxHash, e);
+            return false;
+        }
+    }
+
     // ==================== 交易记录查询 ====================
 
     @Override

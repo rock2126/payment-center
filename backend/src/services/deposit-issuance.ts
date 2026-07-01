@@ -29,6 +29,8 @@ import { createTransactionService } from './safeheron/transaction.service';
 export interface IssueResult {
   txHash: string;
   signer: 'safeheron';
+  musdAddress?: string;   // 发放目标 = 用户 MUSD 交易钱包地址（供 musd_deposit 记录）
+  txKey?: string;         // 本次 Safeheron 发放使用的 txKey/customerRefId（供 webhook 确认匹配）
 }
 
 export interface ConsolidateResult {
@@ -52,6 +54,7 @@ export async function issueMusdToUser(
   env: Env,
   amount: bigint,
   tradeAccountId: string,
+  txKey?: string,   // 可选：指定 Safeheron txKey/customerRefId（供 webhook 按此确认 musd_deposit）
 ): Promise<IssueResult> {
   if (amount <= 0n) throw new Error('issue amount must be > 0');
 
@@ -71,6 +74,7 @@ export async function issueMusdToUser(
   assertPlatformWalletSigner(PlatformWalletType.MUSD_MANAGER, 'safeheron');
   const txService = createTransactionService(env);
   const tx = await txService.createTransaction({
+    ...(txKey ? { txKey } : {}),
     walletId: managerWalletId,
     fromAddress: managerAddress,
     toAddress: userWallet.address,
@@ -80,7 +84,7 @@ export async function issueMusdToUser(
     note: `Deposit MUSD issuance for ${tradeAccountId}`,
   });
   console.log(`[Issuance] MUSD issued via Safeheron musd_manager: user=${userWallet.address} amount=${amount} txKey=${tx.txKey}`);
-  return { txHash: tx.txHash ?? tx.txKey, signer: 'safeheron' };
+  return { txHash: tx.txHash ?? tx.txKey, signer: 'safeheron', musdAddress: userWallet.address, txKey: tx.txKey };
 }
 
 /**

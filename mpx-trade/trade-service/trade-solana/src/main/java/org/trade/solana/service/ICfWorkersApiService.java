@@ -99,6 +99,20 @@ public interface ICfWorkersApiService {
      */
     PrivyDepositsResponse getPendingDeposits(List<String> addresses, Long since, Integer limit);
 
+    /**
+     * 查询已确认待通知的 MUSD 到账（供充值回调 trade-core）。
+     * 返回的 deposit.address = 用户 MUSD 钱包地址、txHash = MUSD 发放 tx。
+     * @param limit 每页数量
+     */
+    PrivyDepositsResponse getPendingMusdDeposits(Integer limit);
+
+    /**
+     * 标记 MUSD 到账已通知 trade-core（回调成功后调用，防重复回调）。
+     * @param depositTxHash 关联入金 tx（musd_deposit.deposit_tx_hash）
+     * @return 是否成功
+     */
+    boolean markMusdDepositNotified(String depositTxHash);
+
     // ==================== 交易记录查询 ====================
 
     /**

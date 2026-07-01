@@ -1094,6 +1094,66 @@ export function createCoboRoutes() {
     return handler.getPendingDeposits(c.req.raw);
   });
 
+  // GET /api/v1/musd-deposits/pending - MUSD 到账（已确认、未通知），供 Java 轮询回调 trade-core。
+  // 返回【MUSD 钱包地址 + MUSD 发放 tx】：Java 用它回调 trade-core（trade-core 存 MUSD 钱包地址、以此匹配）。
+  app.get("/musd-deposits/pending", async (c) => {
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
+    if (!d1) return c.json({ success: false, error: "D1_SAFEHERON_DATABASE not configured" }, 500);
+    try {
+      const limit = parseInt(c.req.query('limit') || '100');
+      const { drizzle: drzl } = await import('drizzle-orm/d1');
+      const { eq: _eq, and: _and, isNull: _isNull, asc: _asc } = await import('drizzle-orm');
+      const sch = await import('../database/safeheron-schema');
+      const db = drzl(d1, { schema: sch });
+      const rows = await db.select().from(sch.musdDeposits)
+        .where(_and(_eq(sch.musdDeposits.status, 'confirmed'), _isNull(sch.musdDeposits.notifiedAt)))
+        .orderBy(_asc(sch.musdDeposits.createdAt))
+        .limit(limit);
+      const deposits = rows.map((r) => ({
+        id: r.id,
+        tradeAccountId: r.tradeAccountId,
+        address: r.musdAddress,        // 🔥 MUSD 钱包地址（回调 trade-core 的地址）
+        txHash: r.musdTxHash,          // 🔥 MUSD 发放交易签名
+        amount: r.amount,              // 人类可读金额（= 入金额 1:1）
+        token: r.coinKey,              // coinKey（trade-core 区分链/币）
+        coinKey: r.coinKey,
+        chainNetwork: r.chainNetwork,
+        contractAddress: r.contractAddress,
+        depositTxHash: r.depositTxHash,
+        createdAt: r.createdAt instanceof Date ? r.createdAt.getTime() : r.createdAt,
+      }));
+      return c.json({ success: true, deposits });
+    } catch (e: any) {
+      console.error('[musd-deposits/pending] error:', e.message);
+      return c.json({ success: false, error: e.message }, 500);
+    }
+  });
+
+  // POST /api/v1/musd-deposits/mark-notified - Java 回调 trade-core 成功后标记已通知（防重复回调）。
+  // Body: { ids?: number[] } 或 { depositTxHash?: string }
+  app.post("/musd-deposits/mark-notified", async (c) => {
+    const d1 = c.env.D1_SAFEHERON_DATABASE;
+    if (!d1) return c.json({ success: false, error: "D1_SAFEHERON_DATABASE not configured" }, 500);
+    try {
+      const body = await c.req.json<{ ids?: number[]; depositTxHash?: string }>();
+      const { drizzle: drzl } = await import('drizzle-orm/d1');
+      const { eq: _eq, inArray: _inArray } = await import('drizzle-orm');
+      const sch = await import('../database/safeheron-schema');
+      const db = drzl(d1, { schema: sch });
+      if (body.ids && body.ids.length > 0) {
+        await db.update(sch.musdDeposits).set({ notifiedAt: new Date() }).where(_inArray(sch.musdDeposits.id, body.ids));
+      } else if (body.depositTxHash) {
+        await db.update(sch.musdDeposits).set({ notifiedAt: new Date() }).where(_eq(sch.musdDeposits.depositTxHash, body.depositTxHash));
+      } else {
+        return c.json({ success: false, error: "ids or depositTxHash required" }, 400);
+      }
+      return c.json({ success: true });
+    } catch (e: any) {
+      console.error('[musd-deposits/mark-notified] error:', e.message);
+      return c.json({ success: false, error: e.message }, 500);
+    }
+  });
+
   // GET /api/v1/addresses/all - 获取所有钱包地址（mpx-trade 充值轮询用）
   app.get("/addresses/all", async (c) => {
     const d1 = c.env.D1_SAFEHERON_DATABASE;

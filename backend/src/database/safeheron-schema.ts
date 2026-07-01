@@ -59,6 +59,35 @@ export const musdIssuances = sqliteTable('musd_issuances', {
   index('idx_musd_status').on(table.status),
 ]);
 
+// ==================== MUSD 到账表（Java 轮询回调 trade-core 用）====================
+// 入金 → 发放 MUSD → Safeheron 确认 MUSD tx 上链成功 → 本表 confirmed。
+// Java 轮询本表 confirmed 且未 notified 的行，用【MUSD 钱包地址 + MUSD tx】回调 trade-core 上账。
+// 与 deposits 表结构对齐：一笔入金对应一条 MUSD 到账记录（deposit_tx_hash 唯一防重）。
+export const musdDeposits = sqliteTable('musd_deposit', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  tradeAccountId: text('trade_account_id').notNull(),      // 交易账户 ID（回调 trade-core 用）
+  musdAddress: text('musd_address').notNull(),             // 用户 MUSD 交易钱包地址（回调地址）
+  musdTxHash: text('musd_tx_hash'),                        // MUSD 发放交易签名（确认后回填真实链上 tx）
+  amount: text('amount').notNull(),                        // MUSD 数量（6 位精度字符串，= 入金额 1:1）
+  coinKey: text('coin_key').notNull().default('SOL_USDC'), // 原始入金 coinKey（trade-core 区分链/币）
+  depositTxHash: text('deposit_tx_hash').notNull().unique(),// 关联入金 tx（唯一防重，= musd_issuances key）
+  safeheronTxKey: text('safeheron_tx_key'),                // MUSD 发放的 Safeheron txKey/customerRefId（webhook 确认时按此匹配）
+  chainNetwork: text('chain_network'),                     // 原始入金链网络（Solana/Ethereum/Tron）
+  contractAddress: text('contract_address'),               // 原始链上该币合约地址
+  status: text('status').notNull().default('pending'),     // pending | confirmed | failed
+  notifiedAt: integer('notified_at', { mode: 'timestamp_ms' }), // Java 回调 trade-core 成功的时间（null=未通知）
+  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
+    .$defaultFn(() => new Date()),
+  confirmedAt: integer('confirmed_at', { mode: 'timestamp_ms' }),
+}, (table) => [
+  index('idx_musddep_trade_acc').on(table.tradeAccountId),
+  uniqueIndex('idx_musddep_deposit_tx').on(table.depositTxHash),
+  // Java 轮询：confirmed 且 notified_at 为空
+  index('idx_musddep_status_notified').on(table.status, table.notifiedAt),
+  // webhook 确认按 Safeheron txKey 匹配
+  index('idx_musddep_sf_txkey').on(table.safeheronTxKey),
+]);
+
 // ==================== 第三方合作伙伴 API Key ====================
 
 export const partnerApiKeys = sqliteTable('partner_api_keys', {

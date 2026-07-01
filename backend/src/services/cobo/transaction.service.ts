@@ -669,7 +669,7 @@ export class TransactionService {
           and(
             inArray(schema.deposits.toAddress, batchAddresses),
             // 🔥 使用原始 SQL 直接比较数字，避免 Drizzle 的类型转换问题
-            sinceTimestamp 
+            sinceTimestamp
               ? sql`${schema.deposits.createdAt} > ${sinceTimestamp}`
               : undefined
           )

@@ -8,7 +8,7 @@
 
 ## 一、四大 MUSD 平台钱包（均已独立 Safeheron 托管）
 
-存于 `platform_wallets`（D1），`coin_key = SOL_MUSD`，`safeheron_wallet_id` 均已落库 → 转出由 Safeheron 分账签名。
+存于 `platform_wallets`（D1），`coin_key = MUSD_SPLTOKEN_SOLANA_MAINNET`（Safeheron 对自定义 MUSD 币的 coinKey），`safeheron_wallet_id` 均已落库 → 转出由 Safeheron 分账签名。
 
 | 钱包 | type | 职能 | SOL 地址 | Safeheron accountKey | 初始备付金 |
 |------|------|------|---------|---------------------|-----------|

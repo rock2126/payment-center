@@ -434,7 +434,7 @@ export class CoboApiHandler {
         const wholePart = rawAmount / divisor;
         const fractionalPart = rawAmount % divisor;
         const humanReadableAmount = `${wholePart}.${fractionalPart.toString().padStart(decimals, '0')}`;
-        
+
         // 🔥 如果txHash为null且是SOL，实时调用getSolanaDepositTransaction获取真实签名
         let txHash = d.txHash;
         if (!txHash && d.chainId === 'SOL') {
@@ -449,7 +449,7 @@ export class CoboApiHandler {
               'USDT': 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
             };
             const tokenMint = tokenMintMap[tokenSymbol];
-            
+
             if (tokenMint && d.address) {
               txHash = await getSolanaDepositTransaction(rpcUrl, d.address, tokenMint);
               console.log(`[getPendingDeposits] 实时获取签名: ${txHash?.slice(0, 20)}... for deposit ${d.id}`);
@@ -458,7 +458,7 @@ export class CoboApiHandler {
             console.error(`[getPendingDeposits] 获取签名失败:`, err);
           }
         }
-        
+
         // For SOL with no txHash: use a placeholder (Solana 64-char base58). For ETH/TRON: keep null, txHash IS in DB.
         const finalTxHash = txHash || (d.chainId === 'SOL' ? '1111111111111111111111111111111111111111111111111111111111111111' : null);
 
