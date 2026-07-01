@@ -20,6 +20,7 @@ import type { Env } from '../index';
 import { completeDeposit } from './ledger';
 import { issueMusdToUser } from './deposit-issuance';
 import { getUserMusdWallet } from './musd';
+import { resolveSourceChainInfo } from '../routes/deposit-monitor';
 
 export interface ManualCreditParams {
   tradeAccountId: string;
@@ -89,6 +90,11 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
     return { ok: false, status: 400, error: `No MUSD wallet for tradeAccountId=${tradeAccountId}` };
   }
 
+  // trade-core 的回调校验要求 contractAddress 非空（留空会被拒绝、Java 端无限重试）
+  const chainLower = ({ SOL: 'solana', ETH: 'ethereum', TRON: 'tron', BSC: 'bsc' } as Record<string, string>)[chainId] ?? chainId.toLowerCase();
+  const tokenSymbol = tokenId.split('_').pop() ?? 'USDC';
+  const { chainNetwork, contractAddress } = resolveSourceChainInfo(chainLower, tokenSymbol);
+
   // 落 pending（唯一键 depositTxHash，重试不会重复插）
   await mdDb.insert(mdSchema.musdDeposits).values({
     tradeAccountId,
@@ -96,7 +102,8 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
     amount: (Number(amountBn) / 1_000_000).toFixed(6),
     coinKey: tokenId,
     depositTxHash: refTxHash,
-    chainNetwork: chainId === 'SOL' ? 'Solana' : chainId,
+    chainNetwork,
+    contractAddress,
     status: 'pending',
   }).onConflictDoNothing();
 
