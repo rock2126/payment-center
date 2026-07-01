@@ -36,6 +36,7 @@
 ## 三、各业务资金流
 
 ### 1. 入金发放 MUSD（§4.2）
+
 ```
 用户充值 USDC/USDT 到账
   ├─ MUSD 管理钱包(musd_manager, Safeheron 签名) ── 1:1 发放 MUSD ──▶ 用户【MUSD 交易钱包】
@@ -48,6 +49,7 @@
   > 注：该行 `type` 由历史名 `usdc_cold` 改为 **`sol_collect`**（枚举 `PlatformWalletType.SOL_COLLECT`），实质是 Safeheron SOL 归集钱包、同时承接 USDC 与 USDT；env 键沿用 `SAFEHERON_USDC_COLD_WALLET_ID`。
 
 ### 2. 出金（§4.3）
+
 ```
 出金请求
   ├─ Step1 回收用户 MUSD：用户【MUSD 钱包】(Privy 签) ──▶ MUSD 管理钱包(musd_manager, SAaD16)
@@ -59,6 +61,7 @@
 - SOL L1 热钱包地址 = `GfCQnKkCcQMJtGzLzpDahC8bro6ewq1FLicgMXgsiyEF`（需独立充 USDC）。
 
 ### 3. 成交结算（§4.4）→ **LD 结算钱包**
+
 ```
 亏损 / 手续费 (changeType=3)：用户【MUSD 钱包】(Privy 签) ──▶ LD 结算钱包(musd_ld, 52qD)
 盈利            (changeType=4)：LD 结算钱包(musd_ld, 52qD, Safeheron 签) ──▶ 用户【MUSD 钱包】
@@ -69,11 +72,13 @@
 - 收/付方一律 = `musd_ld`(52qD)；不再经协议金库、不再走温钱包。
 
 ### 4. 代理返佣（changeType=6, bizType=commission）→ **代理商返佣钱包**
+
 ```
 返佣发放：代理商返佣钱包(musd_agent, 9SkJ, Safeheron 签) ──▶ 用户【MUSD 钱包】
 ```
 
 ### 5. 活动奖励 / 赠金（changeType=6, bizType=gift）→ **活动支出钱包**
+
 ```
 赠金发放：活动支出钱包(musd_activity, GyZg, Safeheron 签) ──▶ 用户【MUSD 钱包】
 ```

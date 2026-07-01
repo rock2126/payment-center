@@ -856,8 +856,16 @@ export function createCoboRoutes() {
         const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
         const walletAddress = walletId ? await c.env.KV?.get(`solana:wallet:address:${walletId}`) : null;
 
-        if (walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase()) {
-          console.log('[Transfer] Using user Privy wallet for transfer');
+        // 双钱包拆分后，MUSD 结算(changeType=3)等场景 Java 传的 fromAddress 是用户【MUSD 钱包】
+        // （非收款钱包），需一并识别，否则会跌穿到下方 "Unknown source address" 400。
+        const musdWalletId = await c.env.KV?.get(`solana:wallet:musd:trade-account:${tradeAccountId}`);
+        const musdWalletAddress = musdWalletId ? await c.env.KV?.get(`solana:wallet:musd:address:${musdWalletId}`) : null;
+
+        const matchesReceivingWallet = walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase();
+        const matchesMusdWallet = musdWalletAddress && musdWalletAddress.toLowerCase() === fromAddress.toLowerCase();
+
+        if (matchesReceivingWallet || matchesMusdWallet) {
+          console.log(`[Transfer] Using user Privy wallet for transfer (${matchesMusdWallet ? 'MUSD wallet' : 'receiving wallet'})`);
 
           // 幂等：requestId 去重，防 Java RETRY 重复执行。
           // 此分支含 D1 账本副作用（freeze/burn/transfer/deduct/insert withdrawals），
