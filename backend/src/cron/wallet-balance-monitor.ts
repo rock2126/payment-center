@@ -418,7 +418,10 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
     env.BSC_MAINNET_RPC_URL ??
     (env.ANKR_API_KEY ? `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/bsc');
 
-  const [solUsdcRes, solUsdtRes, musdRes, musdOldLbLdRes, ethUsdcRes, ethUsdtRes, bscUsdtRes, tronUsdtRes] = await Promise.allSettled([
+  const [
+    solUsdcRes, solUsdtRes, musdRes, musdOldLbLdRes, ethUsdcRes, ethUsdtRes, bscUsdtRes, tronUsdtRes,
+    solGasRes, ethGasRes, bscGasRes, tronGasRes,
+  ] = await Promise.allSettled([
     getSplTokenBalance(solRpcUrl, solAddress,           USDC_MINT_ADDRESS),
     getSplTokenBalance(solRpcUrl, solAddress,           USDT_MINT_ADDRESS),
     getSplTokenBalance(solRpcUrl, musdAddress,          MUSD_MINT_ADDRESS),
@@ -427,6 +430,10 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
     evmAddress   ? getEvmErc20Balance(ethRpcUrl, ETH_USDT_CONTRACT,  evmAddress,  6)  : Promise.resolve(null as null),
     evmAddress   ? getEvmErc20Balance(bscRpcUrl, BSC_USDT_CONTRACT,  evmAddress,  18) : Promise.resolve(null as null),
     tronAddress  ? getTronTrc20Balance(tronAddress, TRON_USDT_CONTRACT, 6, env)       : Promise.resolve(null as null),
+    getSolBalance(solAddress, env).then(Number),
+    evmAddress   ? getEvmBalance(evmAddress, ethRpcUrl).then(Number) : Promise.resolve(null as null),
+    evmAddress   ? getEvmBalance(evmAddress, bscRpcUrl).then(Number) : Promise.resolve(null as null),
+    tronAddress  ? getTrxBalance(tronAddress, env).then(Number)      : Promise.resolve(null as null),
   ]);
 
   type Settled = PromiseSettledResult<number | null>;
@@ -441,6 +448,10 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
   const ethUsdt      = val(ethUsdtRes);
   const bscUsdt      = val(bscUsdtRes);
   const tronUsdt     = val(tronUsdtRes);
+  const solGas       = val(solGasRes);
+  const ethGas       = val(ethGasRes);
+  const bscGas       = val(bscGasRes);
+  const tronGas      = val(tronGasRes);
 
   const solUsdcErr     = err(solUsdcRes);
   const solUsdtErr     = err(solUsdtRes);
@@ -450,8 +461,14 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
   const ethUsdtErr     = evmAddress  ? err(ethUsdtRes)  : undefined;
   const bscUsdtErr     = evmAddress  ? err(bscUsdtRes)  : undefined;
   const tronUsdtErr    = tronAddress ? err(tronUsdtRes) : undefined;
+  const solGasErr      = err(solGasRes);
+  const ethGasErr      = evmAddress  ? err(ethGasRes)  : undefined;
+  const bscGasErr      = evmAddress  ? err(bscGasRes)  : undefined;
+  const tronGasErr     = tronAddress ? err(tronGasRes) : undefined;
 
   const T = LBLD_THRESHOLDS.usdc; // 1000 for all stablecoins
+  // gas 阈值同出金热钱包监控标准（够广播几笔交易的缓冲量）
+  const GAS_T = WITHDRAW_HOT_GAS_THRESHOLDS;
 
   function below(v: number | null): boolean { return v !== null && v < T; }
 
@@ -461,7 +478,10 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
     (musd !== null && musd < LBLD_THRESHOLDS.musd) || !!musdErr ||
     (musdOldLbLd !== null && musdOldLbLd < LBLD_THRESHOLDS.musd) || !!musdOldLbLdErr ||
     (evmAddress  && (below(ethUsdc) || !!ethUsdcErr || below(ethUsdt) || !!ethUsdtErr || below(bscUsdt) || !!bscUsdtErr)) ||
-    (tronAddress && (below(tronUsdt) || !!tronUsdtErr));
+    (tronAddress && (below(tronUsdt) || !!tronUsdtErr)) ||
+    (solGas !== null && solGas < GAS_T.sol) || !!solGasErr ||
+    (evmAddress  && ((ethGas !== null && ethGas < GAS_T.eth) || !!ethGasErr || (bscGas !== null && bscGas < GAS_T.bnb) || !!bscGasErr)) ||
+    (tronAddress && ((tronGas !== null && tronGas < GAS_T.trx) || !!tronGasErr));
 
   function toRow(name: string, v: number | null, e: string | undefined, addr: string, thresh = T): LarkTableRow | null {
     if (e)          return { name, value: '—', ok: false, address: addr, errorText: e };
@@ -478,6 +498,11 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
     evmAddress  ? toRow('ETH USDT', ethUsdt,  ethUsdtErr,  evmAddress)  : null,
     evmAddress  ? toRow('BSC USDT', bscUsdt,  bscUsdtErr,  evmAddress)  : null,
     tronAddress ? toRow('TRX USDT', tronUsdt, tronUsdtErr, tronAddress) : null,
+    // 原生 gas（签名/广播归集出账用，Safeheron 托管地址一般不需要，此处按 Privy/私钥签名地址考虑）
+    toRow('SOL gas', solGas, solGasErr, solAddress, GAS_T.sol),
+    evmAddress  ? toRow('ETH gas', ethGas,  ethGasErr,  evmAddress,  GAS_T.eth) : null,
+    evmAddress  ? toRow('BSC gas', bscGas,  bscGasErr,  evmAddress,  GAS_T.bnb) : null,
+    tronAddress ? toRow('TRX gas', tronGas, tronGasErr, tronAddress, GAS_T.trx) : null,
   ].filter((r): r is LarkTableRow => r !== null);
 
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
