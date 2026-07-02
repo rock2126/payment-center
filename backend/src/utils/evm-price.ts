@@ -1,28 +1,35 @@
 /**
  * EVM 原生代币 USD 价格获取（共享，ETH / BNB）
  *
- * 来源：CoinGecko 公开价格接口。
- * 策略同 sol-price.ts：并发刷新（3s 超时）→ 成功则写回 KV 缓存（TTL 120s）并返回；失败则回退 KV 缓存价。
+ * 来源：Jupiter Price API v3（https://lite-api.jup.ag/price/v3），Cloudflare Workers 可达。
+ * 查的是 ETH/BNB 的 Wormhole 跨链包装版在 Solana 上的 mint（有真实流动性，价格随主链联动，
+ * 和原生 ETH/BNB 价格几乎一致，2026-07-02 实测 wETH $1614.8 vs CoinGecko ETH $1616.1）。
+ *
+ * ⚠️ 试过直接查 CoinGecko（api.coingecko.com），在 Workers 里请求失败（大概率和 Binance 一样
+ *    挡数据中心/Workers 出口 IP，见 sol-price.ts 的注释），故复用已验证可达的 Jupiter 路径。
+ *
+ * 策略同 sol-price.ts：并发刷新（1.5s 超时）→ 成功则写回 KV 缓存（TTL 120s）并返回；失败则回退 KV 缓存价。
  * 返回 0 表示当前无可用价格（调用方应回退到静态估算，不要让整个接口报错）。
  */
 import type { Env } from '../index';
 
-const COINGECKO_IDS: Record<'ETH' | 'BNB', string> = {
-  ETH: 'ethereum',
-  BNB: 'binancecoin',
+// Wormhole 包装版 mint（Solana 上）
+const WRAPPED_MINT: Record<'ETH' | 'BNB', string> = {
+  ETH: '7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs', // Wrapped ETH (Wormhole)
+  BNB: '9gP2kCy3wA1ctvYWQk75guqXuHfrEomqydHLtcTCqiLa', // Wrapped BNB (Wormhole)
 };
 
 export async function getEvmNativePriceUsd(env: Env, symbol: 'ETH' | 'BNB'): Promise<number> {
-  const coingeckoId = COINGECKO_IDS[symbol];
+  const mint = WRAPPED_MINT[symbol];
   const kvKey = `evm:price:usd:${symbol}`;
 
   const cachedStr = await env.KV?.get(kvKey).catch(() => null);
   const cached = cachedStr ? parseFloat(cachedStr) : 0;
 
   const fresh = await Promise.race([
-    fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${coingeckoId}&vs_currencies=usd`)
+    fetch(`https://lite-api.jup.ag/price/v3?ids=${mint}`)
       .then((r) => r.json() as Promise<any>)
-      .then((d) => Number(d?.[coingeckoId]?.usd) || 0)
+      .then((d) => Number(d?.[mint]?.usdPrice) || 0)
       .catch(() => 0),
     new Promise<number>((resolve) => setTimeout(() => resolve(0), 1500)),
   ]).catch(() => 0);

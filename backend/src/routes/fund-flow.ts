@@ -469,7 +469,7 @@ async function getEvmGasFeeEstimate(
   const fallback = { ...EVM_FEE_FALLBACK[chain], estimatedTime };
 
   try {
-    if (!env.ANKR_API_KEY) return fallback;
+    if (!env.ANKR_API_KEY) { console.warn('[GasFee] no ANKR_API_KEY, using fallback'); return fallback; }
     const rpcUrl = `https://rpc.ankr.com/${EVM_ANKR_CHAIN[chain]}/${env.ANKR_API_KEY}`;
 
     const res = await Promise.race([
@@ -480,14 +480,14 @@ async function getEvmGasFeeEstimate(
       }).then((r) => r.json() as Promise<any>),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
     ]);
-    if (!res?.result) return fallback;
+    if (!res?.result) { console.warn('[GasFee] gasPrice RPC failed, using fallback:', JSON.stringify(res)); return fallback; }
 
     const feeWei = BigInt(res.result) * BigInt(EVM_GAS_LIMIT);
     const feeNative = Number(feeWei) / 1e18;
 
     const nativeToken = EVM_NATIVE_TOKEN[chain];
     const priceUsd = await getEvmNativePriceUsd(env, nativeToken);
-    if (!priceUsd) return fallback;
+    if (!priceUsd) { console.warn(`[GasFee] ${nativeToken} price fetch failed, using fallback`); return fallback; }
 
     const feeUsd = feeNative * priceUsd;
 
@@ -497,7 +497,8 @@ async function getEvmGasFeeEstimate(
       estimatedTime,
       networkFeeUsdc: feeUsd < 0.01 ? feeUsd.toFixed(4) : feeUsd.toFixed(2),
     };
-  } catch {
+  } catch (err: any) {
+    console.error('[GasFee] exception, using fallback:', err?.message ?? err);
     return fallback;
   }
 }
