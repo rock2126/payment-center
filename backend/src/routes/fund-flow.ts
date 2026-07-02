@@ -16,6 +16,7 @@ import { eq, and, sql, inArray } from 'drizzle-orm';
 import type { Env } from '../index';
 import { getLedgerHistory, getAvailableBalance } from '../services/ledger';
 import { getSolPriceUsd } from '../utils/sol-price';
+import { getEvmNativePriceUsd } from '../utils/evm-price';
 import {
   userBalances,
   deposits,
@@ -442,6 +443,65 @@ fundFlowRoutes.get('/withdrawal/:withdrawId', async (c) => {
   }
 });
 
+// ── EVM 出金网络费：实时查 Ankr RPC gas price + 实时币价，而不是写死的估算值 ──────
+// 写死的表在 gas 长期低位/币价波动时会严重失真（曾经 ETH 档写死 $5，实际 <$0.02）。
+const EVM_ANKR_CHAIN: Record<string, string> = { ETH: 'eth', BSC: 'bsc', ARB: 'arbitrum', BASE: 'base' };
+const EVM_NATIVE_TOKEN: Record<string, 'ETH' | 'BNB'> = { ETH: 'ETH', ARB: 'ETH', BASE: 'ETH', BSC: 'BNB' };
+const EVM_GAS_LIMIT = 80_000; // ERC-20 transfer，与 wallet-sweep.ts 的 ERC20_GAS_LIMIT 对齐
+const EVM_ESTIMATED_TIME: Record<string, string> = { ETH: '~ 30s', BSC: '~ 15s', ARB: '< 5s', BASE: '< 5s' };
+
+// 静态兜底：RPC 或价格接口拿不到数据时用，避免接口报错；仅作最后防线。
+// 按 2026-07-02 实测行情校准（非拍脑袋）：ETH baseFee ~0.075-0.1 gwei（区块 52.8% 满，不拥堵）、
+// ETH 现价 $1616、BNB gasPrice 0.1 gwei、BNB 现价 $549；下面取 ~3 倍实测值做缓冲，
+// 而不是继续用旧表假设的 ETH $2500 + 30 gwei（那套假设已经过时了两三百倍）。
+const EVM_FEE_FALLBACK: Record<string, { networkFee: string; feeToken: string; networkFeeUsdc: string }> = {
+  ETH:  { networkFee: '0.00002', feeToken: 'ETH', networkFeeUsdc: '0.03' }, // 80000 gas * 0.3 gwei * $1600
+  ARB:  { networkFee: '0.00001', feeToken: 'ETH', networkFeeUsdc: '0.02' }, // L2，通常比 L1 更便宜
+  BASE: { networkFee: '0.00001', feeToken: 'ETH', networkFeeUsdc: '0.02' },
+  BSC:  { networkFee: '0.00002', feeToken: 'BNB', networkFeeUsdc: '0.01' }, // 80000 gas * 0.3 gwei * $550
+};
+
+async function getEvmGasFeeEstimate(
+  env: Env,
+  chain: 'ETH' | 'BSC' | 'ARB' | 'BASE'
+): Promise<{ networkFee: string; feeToken: string; estimatedTime: string; networkFeeUsdc: string }> {
+  const estimatedTime = EVM_ESTIMATED_TIME[chain];
+  const fallback = { ...EVM_FEE_FALLBACK[chain], estimatedTime };
+
+  try {
+    if (!env.ANKR_API_KEY) return fallback;
+    const rpcUrl = `https://rpc.ankr.com/${EVM_ANKR_CHAIN[chain]}/${env.ANKR_API_KEY}`;
+
+    const res = await Promise.race([
+      fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_gasPrice', params: [] }),
+      }).then((r) => r.json() as Promise<any>),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+    ]);
+    if (!res?.result) return fallback;
+
+    const feeWei = BigInt(res.result) * BigInt(EVM_GAS_LIMIT);
+    const feeNative = Number(feeWei) / 1e18;
+
+    const nativeToken = EVM_NATIVE_TOKEN[chain];
+    const priceUsd = await getEvmNativePriceUsd(env, nativeToken);
+    if (!priceUsd) return fallback;
+
+    const feeUsd = feeNative * priceUsd;
+
+    return {
+      networkFee: feeNative.toFixed(8),
+      feeToken: nativeToken,
+      estimatedTime,
+      networkFeeUsdc: feeUsd < 0.01 ? feeUsd.toFixed(4) : feeUsd.toFixed(2),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 // ----------------------------------------------------------------
 // GET /api/fund-flow/withdraw-estimate
 // 出金手续费预估（直接转账/USDC on Solana）
@@ -451,7 +511,10 @@ fundFlowRoutes.get('/withdraw-estimate', async (c) => {
   const amount = c.req.query('amount');
   // 入参大小写不敏感，统一转大写（SOL / ETH / ARB / BASE / TRON / BSC）
   const chainRaw2 = c.req.query('chainId') ?? 'SOL';
-  const CHAIN_NORM2: Record<string, string> = { SOLANA: 'SOL', SOL: 'SOL', ETHEREUM: 'ETH', ETH: 'ETH', TRON: 'TRON', TRX: 'TRON' };
+  const CHAIN_NORM2: Record<string, string> = {
+    SOLANA: 'SOL', SOL: 'SOL', ETHEREUM: 'ETH', ETH: 'ETH', TRON: 'TRON', TRX: 'TRON',
+    ARBITRUM: 'ARB', ARB: 'ARB', BASE: 'BASE', BSC: 'BSC', BNB: 'BSC',
+  };
   const chainId = CHAIN_NORM2[chainRaw2.toUpperCase()] ?? chainRaw2.toUpperCase();
   // 响应返回给前端的公开链名（小写全称）
   const CHAIN_PUBLIC_ID: Record<string, string> = { SOL: 'solana', ETH: 'ethereum', TRON: 'tron', ARB: 'arbitrum', BASE: 'base', BSC: 'bsc' };
@@ -461,18 +524,18 @@ fundFlowRoutes.get('/withdraw-estimate', async (c) => {
     return c.json({ error: 'amount is required' }, 400);
   }
 
-  // Static fee estimates by chain (can be made dynamic later)
-  // networkFeeUsdc: approximate USD value of the native gas fee
-  const feeTable: Record<string, { networkFee: string; feeToken: string; estimatedTime: string; networkFeeUsdc: string }> = {
+  // 非 EVM 链的静态估算（SOL 协议费恒定，TRON 能量计费模型不同，暂不接入本次的 RPC 动态查价）
+  const STATIC_FEE_TABLE: Record<string, { networkFee: string; feeToken: string; estimatedTime: string; networkFeeUsdc: string }> = {
     SOL:  { networkFee: '0.000005', feeToken: 'SOL', estimatedTime: '< 10s', networkFeeUsdc: '0.001'  },
-    ETH:  { networkFee: '0.002',    feeToken: 'ETH', estimatedTime: '~ 30s', networkFeeUsdc: '5.00'   },
-    ARB:  { networkFee: '0.0001',   feeToken: 'ETH', estimatedTime: '< 5s',  networkFeeUsdc: '0.25'   },
-    BASE: { networkFee: '0.0001',   feeToken: 'ETH', estimatedTime: '< 5s',  networkFeeUsdc: '0.25'   },
     TRON: { networkFee: '1',        feeToken: 'TRX', estimatedTime: '~ 60s', networkFeeUsdc: '0.10'   },
-    BSC:  { networkFee: '0.0005',   feeToken: 'BNB', estimatedTime: '~ 15s', networkFeeUsdc: '0.15'   },
   };
 
-  const fee = feeTable[chainId.toUpperCase()] ?? { networkFee: '0', feeToken: 'UNKNOWN', estimatedTime: 'unknown', networkFeeUsdc: '0' };
+  let fee: { networkFee: string; feeToken: string; estimatedTime: string; networkFeeUsdc: string };
+  if (chainId in EVM_ANKR_CHAIN) {
+    fee = await getEvmGasFeeEstimate(c.env, chainId as 'ETH' | 'BSC' | 'ARB' | 'BASE');
+  } else {
+    fee = STATIC_FEE_TABLE[chainId.toUpperCase()] ?? { networkFee: '0', feeToken: 'UNKNOWN', estimatedTime: 'unknown', networkFeeUsdc: '0' };
+  }
 
   const amountNum = parseFloat(amount);
   const { SERVICE_FEE_RATE_DISPLAY, calcServiceFee } = await import('../config/payment-limits');
@@ -531,17 +594,18 @@ fundFlowRoutes.get('/deposit-estimate', async (c) => {
     return c.json({ success: false, error: `${token} not supported on ${chain}. Supported: ${SUPPORTED[chain].join(', ')}` }, 400);
   }
 
-  // ── ETH / TRON: static fee estimate ──────────────────────────
+  // ── ETH: 动态查 Ankr RPC gas price + 实时币价；TRON: static fee estimate ──
   if (chain === 'ethereum') {
+    const ethFee = await getEvmGasFeeEstimate(env, 'ETH');
     return c.json({
       success: true,
       data: {
         token,
         chain: 'ethereum',
-        networkFee: '0.002',
-        feeToken: 'ETH',
-        feeUsdc: '5.00',
-        estimatedTime: '~ 30s',
+        networkFee: ethFee.networkFee,
+        feeToken: ethFee.feeToken,
+        feeUsdc: ethFee.networkFeeUsdc,
+        estimatedTime: ethFee.estimatedTime,
       },
       code: 200, msg: 'ok',
     });
@@ -553,7 +617,7 @@ fundFlowRoutes.get('/deposit-estimate', async (c) => {
       data: {
         token,
         chain: 'tron',
-        networkFee: '1',
+        networkFee: '2',
         feeToken: 'TRX',
         feeUsdc: '0.10',
         estimatedTime: '~ 60s',
