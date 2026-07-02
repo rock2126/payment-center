@@ -16,7 +16,9 @@ export class CoboApiHandler {
   private walletService: WalletService;
   private transactionService: TransactionService;
   private db: ReturnType<typeof drizzle>;
-  private _executionCtx?: ExecutionContext; // 用于 waitUntil 后台任务
+  // 只依赖 waitUntil 能力（结构最小化）：兼容 workers-types 的 ExecutionContext（带 props/tracing）
+  // 和 Hono c.executionCtx 的窄类型（仅 waitUntil/passThroughOnException），运行时是同一个对象
+  private _executionCtx?: { waitUntil(promise: Promise<unknown>): void };
   private env: any; // 保存env以便在方法中使用
 
   constructor(d1: D1Database, env: {
@@ -624,7 +626,7 @@ export class CoboApiHandler {
    * @param request - HTTP 请求
    * @param ctx - ExecutionContext，用于 waitUntil 后台任务
    */
-  async handleWebhook(request: Request, ctx?: ExecutionContext<unknown>): Promise<Response> {
+  async handleWebhook(request: Request, ctx?: { waitUntil(promise: Promise<unknown>): void }): Promise<Response> {
     try {
       // 1. 获取签名相关 headers（注意：header 名称是小写！）
       const timestamp = request.headers.get('biz-timestamp');

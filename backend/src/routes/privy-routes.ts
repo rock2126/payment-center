@@ -333,7 +333,15 @@ export function createCoboRoutes() {
         // Step 1: 回收用户 MUSD（用户【MUSD 交易钱包】→ MUSD 管理钱包）
         // 双钱包拆分：MUSD 在 MUSD 交易钱包（非收款钱包）；存量用户回退原钱包。
         // transfer 回平台，保留 MUSD 供后续复用
-        if (tradeAccountId) {
+        // 严格幂等：回收成功即写 KV，重试直接复用旧 hash。
+        // 不能只靠"查链上余额自限"——RPC 节点滞后可能看到旧余额而二次回收，
+        // 用户在重试间隙再充值也会被误收。
+        const reclaimDedupKey = `musdreclaim:${requestId}`;
+        const priorReclaimTx = await c.env.KV?.get(reclaimDedupKey);
+        if (priorReclaimTx) {
+          musdReclaimTxHash = priorReclaimTx;
+          console.log(`[Withdraw:LbLd] MUSD reclaim idempotent hit: requestId=${requestId} tx=${priorReclaimTx}`);
+        } else if (tradeAccountId) {
           const { getUserMusdWallet } = await import('../services/musd');
           const _musdW = await getUserMusdWallet(c.env, String(tradeAccountId));
           const userWalletId = _musdW?.walletId ?? null;
@@ -378,6 +386,8 @@ export function createCoboRoutes() {
                     musdTransferAmountMicro: undefined,
                   });
                   musdReclaimTxHash = reclaimResult.txHash;
+                  // 广播成功立刻写幂等键（30 天 TTL，与 usertransfer 一致），封死重试二次回收
+                  await c.env.KV?.put(reclaimDedupKey, musdReclaimTxHash, { expirationTtl: 86400 * 30 });
                   console.log('[Withdraw:LbLd] MUSD reclaimed:', { userWalletAddress, reclaimAmount, musdDest, musdReclaimTxHash });
                 }
               } else {
