@@ -326,6 +326,9 @@ export function createCoboRoutes() {
       if (isLbLdWallet || isSafeheronHotWallet) {
         console.log('[Withdraw] Entering vault/Safeheron flow:', { isLbLdWallet, isSafeheronHotWallet, fromAddress });
 
+        // MUSD 回收交易的真实链上 hash，区别于 Step 2 的出金 txHash（两笔不同交易）
+        let musdReclaimTxHash: string | undefined;
+
         // Step 1: 回收用户 MUSD（用户【MUSD 交易钱包】→ MUSD 管理钱包）
         // 双钱包拆分：MUSD 在 MUSD 交易钱包（非收款钱包）；存量用户回退原钱包。
         // transfer 回平台，保留 MUSD 供后续复用
@@ -364,7 +367,7 @@ export function createCoboRoutes() {
                 const musdDest = manager?.address ?? (c.env as any).LB_LD_SOL_ADDRESS;
                 if (musdDest) {
                   const reclaimAmount = (Number(reclaimMicro) / 1_000_000).toFixed(6);
-                  await handleUserPrivyTransfer(c.env, userWalletId, {
+                  const reclaimResult = await handleUserPrivyTransfer(c.env, userWalletId, {
                     fromAddress: userWalletAddress,
                     toAddress: musdDest,
                     amount: reclaimAmount,
@@ -373,7 +376,8 @@ export function createCoboRoutes() {
                     memo: `musd_reclaim:withdraw:${requestId}`,
                     musdTransferAmountMicro: undefined,
                   });
-                  console.log('[Withdraw:LbLd] MUSD reclaimed:', { userWalletAddress, reclaimAmount, musdDest });
+                  musdReclaimTxHash = reclaimResult.txHash;
+                  console.log('[Withdraw:LbLd] MUSD reclaimed:', { userWalletAddress, reclaimAmount, musdDest, musdReclaimTxHash });
                 }
               } else {
                 console.warn(`[Withdraw:LbLd] MUSD reclaim skipped: onChain balance is 0 for ${userWalletAddress.slice(0, 12)}, proceeding with withdrawal`);
@@ -479,6 +483,7 @@ export function createCoboRoutes() {
               status: 'submitted',
               provider: 'safeheron',
               message: 'Safeheron withdrawal submitted, pending MPC signing',
+              musdTxHash: musdReclaimTxHash ?? null,
             },
           });
         }
@@ -502,6 +507,7 @@ export function createCoboRoutes() {
             status: "confirmed",
             message: "Withdraw submitted",
             explorerUrl: result.explorerUrl,
+            musdTxHash: musdReclaimTxHash ?? null,
           },
         });
       }

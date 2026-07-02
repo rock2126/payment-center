@@ -96,6 +96,12 @@ public class PrivyTransactionEntity implements Serializable {
     private String signature;
 
     /**
+     * MUSD 回收交易真实链上 hash（仅出金场景：用户 → MUSD 管理钱包），
+     * 与出金本身（txHash/signature 记录的目标链出金交易）是两笔不同的链上交易
+     */
+    private String musdTxHash;
+
+    /**
      * 手续费
      */
     private BigDecimal fee;

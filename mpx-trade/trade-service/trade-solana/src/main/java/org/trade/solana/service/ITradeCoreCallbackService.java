@@ -57,10 +57,11 @@ public interface ITradeCoreCallbackService {
      *   false = 可重试失败（网络异常 / trade-core 其它错误）——保持非终态，下一轮重试。
      *
      * @param solanaSyncId   trade_solana_sync 主键
-     * @param realTxHash     真实链上交易 hash
+     * @param musdTxHash     MUSD 回收交易 hash（用户→MUSD管理钱包，可能为空——余额为0时会跳过回收）
+     * @param realTxHash     出金目标链真实交易 hash
      * @param tradeAccountId 交易账户ID（日志）
      */
-    boolean callbackWithdrawFinalSuccess(Long solanaSyncId, String realTxHash, Long tradeAccountId);
+    boolean callbackWithdrawFinalSuccess(Long solanaSyncId, String musdTxHash, String realTxHash, Long tradeAccountId);
 
     /**
      * 回调钱包充值

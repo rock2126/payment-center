@@ -424,9 +424,10 @@ public class TradeSolanaSyncCron {
             if (response != null && response.getSuccess()) {
                 String signature = response.getPrivyTransactionId(); // txHash = signature
                 txEntity.setPrivyTransactionId(signature);
+                txEntity.setMusdTxHash(response.getMusdTxHash());
                 txEntity.setStatus(PrivyTransactionStatus.SUBMITTED);
                 privyTransactionService.updateById(txEntity);
-                log.info("提现（含 Memo）提交成功: syncId={}, signature={}", syncId, signature);
+                log.info("提现（含 Memo）提交成功: syncId={}, signature={}, musdTxHash={}", syncId, signature, response.getMusdTxHash());
                 return signature;
             } else {
                 String err = response != null ? response.getError() : "Unknown error";
@@ -679,7 +680,7 @@ public class TradeSolanaSyncCron {
                         // 最终成功 → 用真实 txHash 回调 trade-core（首次/唯一一次完成回调）
                         String realTxHash = st.getTxHash();
                         boolean done = tradeCoreCallbackService.callbackWithdrawFinalSuccess(
-                                syncId, realTxHash, ptx.getTradeAccountId());
+                                syncId, ptx.getMusdTxHash(), realTxHash, ptx.getTradeAccountId());
                         if (done) {
                             // done=true：trade-core 已接受成功，或旧记录已完成（均为终态）→ 真实 hash 落 privy_transaction、置 SUCCESS，停止轮询
                             ptx.setStatus(PrivyTransactionStatus.SUCCESS);

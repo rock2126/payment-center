@@ -91,12 +91,14 @@ public class TradeCoreCallbackServiceImpl implements ITradeCoreCallbackService {
     }
 
     @Override
-    public boolean callbackWithdrawFinalSuccess(Long solanaSyncId, String realTxHash, Long tradeAccountId) {
+    public boolean callbackWithdrawFinalSuccess(Long solanaSyncId, String musdTxHash, String realTxHash, Long tradeAccountId) {
         try {
-            log.info("回调交易系统 - 出金最终成功(真实txHash): solanaSyncId={}, txHash={}, tradeAccountId={}",
-                solanaSyncId, realTxHash, tradeAccountId);
-            // 复用 recordStatusReturn（fee/slot=null，trade-core 据此写入 signature 并完成记录）
-            RecordStatusReturnDTO dto = RecordStatusReturnDTO.success(solanaSyncId, realTxHash, null, null);
+            log.info("回调交易系统 - 出金最终成功(真实txHash): solanaSyncId={}, musdTxHash={}, realTxHash={}, tradeAccountId={}",
+                solanaSyncId, musdTxHash, realTxHash, tradeAccountId);
+            // signature 装 MUSD 回收 hash（@NotBlank，回收被跳过时无值则退化用 realTxHash 占位）；
+            // realTxHash 装出金目标链真实 hash。fee/slot=null，trade-core 据此完成记录。
+            String signature = (musdTxHash != null && !musdTxHash.isEmpty()) ? musdTxHash : realTxHash;
+            RecordStatusReturnDTO dto = RecordStatusReturnDTO.successWithdraw(solanaSyncId, signature, realTxHash);
             R result = tradeCoreClient.recordStatusReturn(dto);
             if (result != null && result.isSuccess()) {
                 log.info("回调交易系统 出金最终成功: solanaSyncId={}, txHash={}", solanaSyncId, realTxHash);
