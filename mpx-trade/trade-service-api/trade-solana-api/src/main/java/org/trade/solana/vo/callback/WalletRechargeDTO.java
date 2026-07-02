@@ -70,6 +70,12 @@ public class WalletRechargeDTO implements Serializable {
     private String contractAddress;
 
     /**
+     * 真实入金交易 hash（用户实际转入 USDC/USDT 的那笔链上交易）
+     * 区别于 signature（MUSD 发放交易签名）：双钱包架构下这是两笔不同的链上交易。
+     */
+    private String depositTxHash;
+
+    /**
      * 创建充值通知 DTO
      */
     public static WalletRechargeDTO of(Long tradeAccountId, String address, BigDecimal amount,
@@ -103,6 +109,17 @@ public class WalletRechargeDTO implements Serializable {
         WalletRechargeDTO dto = of(tradeAccountId, address, amount, signature, fee, slot, coinKey);
         dto.setChainNetwork(chainNetwork);
         dto.setContractAddress(contractAddress);
+        return dto;
+    }
+
+    /**
+     * 创建多链充值通知 DTO（含 coinKey + 原始链网络 + 合约地址 + 真实入金交易 hash）
+     */
+    public static WalletRechargeDTO of(Long tradeAccountId, String address, BigDecimal amount,
+                                       String signature, BigDecimal fee, Long slot, String coinKey,
+                                       String chainNetwork, String contractAddress, String depositTxHash) {
+        WalletRechargeDTO dto = of(tradeAccountId, address, amount, signature, fee, slot, coinKey, chainNetwork, contractAddress);
+        dto.setDepositTxHash(depositTxHash);
         return dto;
     }
 }

@@ -63,7 +63,8 @@ public class MusdDepositPollingTask {
             }
             Long accountId = Long.parseLong(tradeAccountId);
 
-            // 用【MUSD 钱包地址 d.getAddress() + MUSD 发放 tx d.getTxHash()】回调 trade-core
+            // 用【MUSD 钱包地址 d.getAddress() + MUSD 发放 tx d.getTxHash()】回调 trade-core，
+            // 另附【真实入金 tx d.getDepositTxHash()】——两笔不同的链上交易，都传给 trade-core。
             boolean callbackOk = tradeCoreCallbackService.callbackWalletRecharge(
                 accountId,
                 d.getAddress(),           // MUSD 交易钱包地址（trade-core 存此地址、以此匹配）
@@ -71,9 +72,10 @@ public class MusdDepositPollingTask {
                 d.getTxHash(),            // MUSD 发放交易签名
                 d.getFee(),
                 d.getSlot(),
-                d.getToken(),             // coinKey（如 SOL_USDC）
-                d.getChainNetwork(),
-                d.getContractAddress()
+                d.getToken(),             // coinKey（如 SOL_USDC）——真实入金信息
+                d.getChainNetwork(),      // 真实入金信息
+                d.getContractAddress(),   // 真实入金信息
+                d.getDepositTxHash()      // 真实入金交易 hash（区别于上面的 MUSD 发放 tx）
             );
 
             if (callbackOk) {

@@ -108,4 +108,23 @@ public interface ITradeCoreCallbackService {
     boolean callbackWalletRecharge(Long tradeAccountId, String address, BigDecimal amount,
                                    String signature, BigDecimal fee, Long slot, String coinKey,
                                    String chainNetwork, String contractAddress);
+
+    /**
+     * 回调钱包充值（MUSD 双钱包版本：区分【真实入金】和【MUSD 发放】两笔交易）
+     *
+     * @param tradeAccountId  交易账户ID
+     * @param address         MUSD 交易钱包地址（trade-core 存此地址、以此匹配）
+     * @param amount          充值金额（人类可读，= 入金额 1:1）
+     * @param signature       MUSD 发放交易签名（Solana 链上 MUSD mint/transfer tx）
+     * @param fee             Gas费
+     * @param slot            区块高度
+     * @param coinKey         币种Key (e.g. SOL_USDC, ETH_USDT, TRON_USDT)——真实入金信息
+     * @param chainNetwork    原始入金链网络：Ethereum / Tron / Solana——真实入金信息
+     * @param contractAddress 原始链上该币种合约地址——真实入金信息
+     * @param depositTxHash   真实入金交易 hash（用户实际转入 USDC/USDT 的那笔链上交易，非 MUSD 发放交易）
+     * @return 是否回调成功
+     */
+    boolean callbackWalletRecharge(Long tradeAccountId, String address, BigDecimal amount,
+                                   String signature, BigDecimal fee, Long slot, String coinKey,
+                                   String chainNetwork, String contractAddress, String depositTxHash);
 }

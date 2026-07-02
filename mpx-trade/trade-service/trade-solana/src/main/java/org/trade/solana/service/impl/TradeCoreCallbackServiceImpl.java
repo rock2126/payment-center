@@ -132,13 +132,20 @@ public class TradeCoreCallbackServiceImpl implements ITradeCoreCallbackService {
     public boolean callbackWalletRecharge(Long tradeAccountId, String address, BigDecimal amount,
                                           String signature, BigDecimal fee, Long slot, String coinKey,
                                           String chainNetwork, String contractAddress) {
-        try {
-            log.info("回调交易系统 - 钱包充值: tradeAccountId={}, address={}, amount={}, signature={}, coinKey={}, chainNetwork={}, contractAddress={}",
-                tradeAccountId, address, amount, signature, coinKey, chainNetwork, contractAddress);
+        return callbackWalletRecharge(tradeAccountId, address, amount, signature, fee, slot, coinKey, chainNetwork, contractAddress, null);
+    }
 
-            WalletRechargeDTO dto = WalletRechargeDTO.of(tradeAccountId, address, amount, signature, fee, slot, coinKey, chainNetwork, contractAddress);
+    @Override
+    public boolean callbackWalletRecharge(Long tradeAccountId, String address, BigDecimal amount,
+                                          String signature, BigDecimal fee, Long slot, String coinKey,
+                                          String chainNetwork, String contractAddress, String depositTxHash) {
+        try {
+            log.info("回调交易系统 - 钱包充值: tradeAccountId={}, address={}, amount={}, signature={}, coinKey={}, chainNetwork={}, contractAddress={}, depositTxHash={}",
+                tradeAccountId, address, amount, signature, coinKey, chainNetwork, contractAddress, depositTxHash);
+
+            WalletRechargeDTO dto = WalletRechargeDTO.of(tradeAccountId, address, amount, signature, fee, slot, coinKey, chainNetwork, contractAddress, depositTxHash);
             R result = tradeCoreClient.walletRecharge(dto);
-            
+
             if (result != null && result.isSuccess()) {
                 log.info("回调交易系统成功 - 钱包充值: tradeAccountId={}", tradeAccountId);
                 return true;
