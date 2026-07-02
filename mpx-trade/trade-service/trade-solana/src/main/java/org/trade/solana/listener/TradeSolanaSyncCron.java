@@ -200,7 +200,9 @@ public class TradeSolanaSyncCron {
                 PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(entity.getId());
                 String signature = executeTransferWithMemo(entity, changeType, existing, "MUSD");
                 if (signature == null) {
-                    log.error("成交记录 MUSD 转账失败: id={}, changeType={}", entity.getId(), changeType);
+                    log.error("成交记录 MUSD 转账失败: id={}, tradeAccountId={}, changeType={}, amount={}, fromAddress={} | {}",
+                        entity.getId(), entity.getTradeAccountId(), changeType, tradeAmount,
+                        entity.getFromAddress(), changeTypeDesc(changeType));
                     return false;
                 }
                 sentCooldown.put(entity.getId(), System.currentTimeMillis());
@@ -216,7 +218,8 @@ public class TradeSolanaSyncCron {
                     && needsFundTransfer(entity)) {
                 String toAddr = entity.getToAddress();
                 if (toAddr == null || toAddr.isEmpty()) {
-                    log.error("返佣/赠金缺少到账地址: id={}, type={}", entity.getId(), entity.getType());
+                    log.error("返佣/赠金缺少到账地址: id={}, tradeAccountId={}, type={} | {}",
+                        entity.getId(), entity.getTradeAccountId(), entity.getType(), changeTypeDesc(6));
                     return false;
                 }
                 PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(entity.getId());
@@ -224,7 +227,9 @@ public class TradeSolanaSyncCron {
                 // COMMISSION/GIFT 使用 MUSD 代币进行转账，changeType=6 跳过 backend mintMusdDirect
                 String signature = executeTransferWithMemo(entity, 6, existing, "MUSD");
                 if (signature == null) {
-                    log.error("返佣/赠金失败: id={}, type={}", entity.getId(), entity.getType());
+                    log.error("返佣/赠金失败: id={}, tradeAccountId={}, type={}, amount={}, toAddress={} | {}",
+                        entity.getId(), entity.getTradeAccountId(), entity.getType(), entity.getAmount(),
+                        toAddr, changeTypeDesc(6));
                     return false;
                 }
                 sentCooldown.put(entity.getId(), System.currentTimeMillis());
@@ -268,7 +273,9 @@ public class TradeSolanaSyncCron {
                 // 退款使用 MUSD 直接转账，backend 不再 mint（vault 持有 MUSD，直接发给用户）
                 String signature = executeTransferWithMemo(entity, changeType, existing, "MUSD");
                 if (signature == null) {
-                    log.error("转账失败: id={}, changeType={}", entity.getId(), changeType);
+                    log.error("转账失败: id={}, tradeAccountId={}, changeType={}, amount={}, fromAddress={}, toAddress={} | {}",
+                        entity.getId(), entity.getTradeAccountId(), changeType, entity.getAmount(),
+                        fromAddr, toAddr, changeTypeDesc(changeType));
                     return false;
                 }
                 sentCooldown.put(entity.getId(), System.currentTimeMillis());
@@ -444,6 +451,25 @@ public class TradeSolanaSyncCron {
     }
 
     /**
+     * changeType 业务含义 + 资金流向速查，用于告警日志（doc/MUSD四钱包-资金流与对接.md 表四）。
+     * 3=消费(用户→LD结算) / 4=盈利或退款(LD结算→用户) / 5=划转(用户↔用户) / 6=返佣或赠金(平台→用户)。
+     */
+    private String changeTypeDesc(int changeType) {
+        switch (changeType) {
+            case 3:
+                return "成交亏损/手续费: 用户MUSD钱包(Privy签) → LD结算钱包musd_ld(52qD88k)";
+            case 4:
+                return "成交盈利/退款: LD结算钱包musd_ld(52qD88k,Safeheron签) → 用户MUSD钱包";
+            case 5:
+                return "划转: 用户↔用户(USDC) + 源侧burn MUSD(Privy签)";
+            case 6:
+                return "返佣/赠金: 平台钱包musd_agent(9SkJZ8)或musd_activity(GyZg,Safeheron签) → 用户MUSD钱包";
+            default:
+                return "未知changeType=" + changeType;
+        }
+    }
+
+    /**
      * 执行转账（消费/退款/划转）+ Memo 合并交易（返回 signature，null 表示失败）
      * backend /api/v1/transfer 接口已将 Memo 指令合并进同一笔 Solana 交易，
      * 返回的 privyTransactionId 即为链上 signature。
@@ -461,7 +487,8 @@ public class TradeSolanaSyncCron {
             // backend 会通过 tradeAccountId 自动解析用户 Solana 钱包地址
             if ((toAddress == null || toAddress.isEmpty())
                     && !(changeType == 4 && entity.getTradeAccountId() != null)) {
-                log.error("转账目标地址为空: syncId={}, changeType={}", entity.getId(), changeType);
+                log.error("转账目标地址为空: syncId={}, tradeAccountId={}, changeType={} | {}",
+                    entity.getId(), entity.getTradeAccountId(), changeType, changeTypeDesc(changeType));
                 return null;
             }
 
@@ -523,8 +550,9 @@ public class TradeSolanaSyncCron {
                 } catch (Exception dbEx) {
                     // 转账已成功上链，即使 DB 更新失败也必须返回 signature
                     // 确保调用方设置 sentCooldown，防止再次重试
-                    log.error("【严重】转账已上链但 DB 更新失败，需人工核查! syncId={}, changeType={}, signature={}",
-                        entity.getId(), changeType, signature, dbEx);
+                    log.error("【严重】转账已上链但 DB 更新失败，需人工核查! syncId={}, tradeAccountId={}, changeType={}, amount={}, fromAddress={}, toAddress={}, signature={} | {}",
+                        entity.getId(), entity.getTradeAccountId(), changeType, transferAmount,
+                        finalFromAddress, finalToAddress, signature, changeTypeDesc(changeType), dbEx);
                 }
                 log.info("转账（含 Memo）提交成功: syncId={}, changeType={}, signature={}", entity.getId(), changeType, signature);
                 return signature;
@@ -535,13 +563,18 @@ public class TradeSolanaSyncCron {
                 try {
                     privyTransactionService.updateById(txEntity);
                 } catch (Exception dbEx) {
-                    log.error("转账失败且 DB 更新异常: syncId={}, changeType={}", entity.getId(), changeType, dbEx);
+                    log.error("转账失败且 DB 更新异常: syncId={}, tradeAccountId={}, changeType={}, amount={}, fromAddress={}, toAddress={} | {}",
+                        entity.getId(), entity.getTradeAccountId(), changeType, transferAmount,
+                        finalFromAddress, finalToAddress, changeTypeDesc(changeType), dbEx);
                 }
-                log.error("转账提交失败: syncId={}, changeType={}, error={}", entity.getId(), changeType, err);
+                log.error("转账提交失败: syncId={}, tradeAccountId={}, changeType={}, amount={}, fromAddress={}, toAddress={}, error={} | {}",
+                    entity.getId(), entity.getTradeAccountId(), changeType, transferAmount,
+                    finalFromAddress, finalToAddress, err, changeTypeDesc(changeType));
                 return null;
             }
         } catch (Exception e) {
-            log.error("转账执行异常: syncId={}, changeType={}", entity.getId(), changeType, e);
+            log.error("转账执行异常: syncId={}, tradeAccountId={}, changeType={} | {}",
+                entity.getId(), entity.getTradeAccountId(), changeType, changeTypeDesc(changeType), e);
             return null;
         }
     }
