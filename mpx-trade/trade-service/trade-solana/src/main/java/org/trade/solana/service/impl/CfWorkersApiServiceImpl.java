@@ -219,6 +219,11 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
                 }
                 return rpcClient.getApi().getTokenAccountBalance(account).getUiAmountString();
             } catch (Exception ex) {
+                // solanaj 对"该地址无此 mint 的 token account"不返回 null，而是抛这个固定文案的异常——
+                // 语义上等价于余额 0，不是真的查询失败，无需重试、直接短路返回。
+                if (ex.getMessage() != null && ex.getMessage().contains("unable to get token account by owner")) {
+                    return "0(无MUSD账户)";
+                }
                 if (attempt == 1) {
                     try {
                         Thread.sleep(300);
