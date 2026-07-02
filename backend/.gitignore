@@ -58,6 +58,7 @@ coverage/
 *.db
 *.sqlite
 *.sqlite3
+.d1-backups/
 
 # KV namespace data
 kv-data/

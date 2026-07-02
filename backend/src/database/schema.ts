@@ -55,32 +55,6 @@ export const apiKeys = sqliteTable("api_keys", {
 	index("api_keys_expires_idx").on(table.expiresAt),
 ]);
 
-// API使用统计表
-export const apiUsage = sqliteTable("api_usage", {
- id: text("id").$defaultFn(() => nanoid()).primaryKey(),
-	apiKeyId: text("api_key_id").notNull().references(() => apiKeys.id, { onDelete: "cascade" }),
-	userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-	endpoint: text("endpoint").notNull(), // 请求的端点
-	method: text("method").notNull(), // HTTP方法
-	statusCode: integer("status_code").notNull(), // 响应状态码
-	responseTime: integer("response_time"), // 响应时间(毫秒)
-	requestSize: integer("request_size"), // 请求大小(字节)
-	responseSize: integer("response_size"), // 响应大小(字节)
-	userAgent: text("user_agent"),
-	ipAddress: text("ip_address"),
-	chain: text("chain"), // 请求的区块链网络
-	errorMessage: text("error_message"), // 错误信息(如果有)
-	timestamp: integer("timestamp", { mode: "timestamp_ms" }).notNull(),
-	date: text("date").notNull(), // YYYY-MM-DD格式，用于按日期聚合
-}, (table) => [
-	index("api_usage_api_key_idx").on(table.apiKeyId),
-	index("api_usage_user_idx").on(table.userId),
-	index("api_usage_timestamp_idx").on(table.timestamp),
-	index("api_usage_date_idx").on(table.date),
-	index("api_usage_endpoint_idx").on(table.endpoint),
-	index("api_usage_status_idx").on(table.statusCode),
-]);
-
 // 权限定义表
 export const permissions = sqliteTable("permissions", {
  id: text("id").$defaultFn(() => nanoid()).primaryKey(),
@@ -96,282 +70,22 @@ export const permissions = sqliteTable("permissions", {
 	index("permissions_tier_idx").on(table.tier),
 ]);
 
-// 用户申请记录表（API密钥申请）
-export const applications = sqliteTable("applications", {
- id: text("id").$defaultFn(() => nanoid()).primaryKey(),
-	userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-	type: text("type", { enum: ["api_key", "tier_upgrade", "permission_request"] }).notNull(),
-	requestedTier: text("requested_tier", { enum: ["basic", "pro", "enterprise"] }),
-	requestedPermissions: text("requested_permissions"), // JSON数组
-	reason: text("reason").notNull(), // 申请理由
-	useCase: text("use_case"), // 使用场景描述
-	expectedVolume: text("expected_volume"), // 预期请求量
-	status: text("status", { enum: ["pending", "approved", "rejected", "processing"] }).default("pending"),
-	reviewedBy: text("reviewed_by").references(() => users.id),
-	reviewComment: text("review_comment"),
-	submittedAt: integer("submitted_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-	reviewedAt: integer("reviewed_at", { mode: "timestamp_ms" }),
-}, (table) => [
-	index("applications_user_idx").on(table.userId),
-	index("applications_status_idx").on(table.status),
-	index("applications_type_idx").on(table.type),
-	index("applications_submitted_idx").on(table.submittedAt),
-]);
-
-// 用户订阅/计费表
-export const subscriptions = sqliteTable("subscriptions", {
- id: text("id").$defaultFn(() => nanoid()).primaryKey(),
-	userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-	tier: text("tier", { enum: ["free", "basic", "pro", "enterprise"] }).notNull(),
-	status: text("status", { enum: ["active", "cancelled", "expired", "trial"] }).default("active"),
-	billingCycle: text("billing_cycle", { enum: ["monthly", "yearly"] }),
-	pricePerMonth: real("price_per_month"), // 月费用
-	currency: text("currency").default("USD"),
-	paymentMethod: text("payment_method"), // 支付方式
-	stripeSubscriptionId: text("stripe_subscription_id"), // Stripe订阅ID
-	trialEndsAt: integer("trial_ends_at", { mode: "timestamp_ms" }),
-	currentPeriodStart: integer("current_period_start", { mode: "timestamp_ms" }),
-	currentPeriodEnd: integer("current_period_end", { mode: "timestamp_ms" }),
-	cancelledAt: integer("cancelled_at", { mode: "timestamp_ms" }),
-	createdAt: integer("created_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-	updatedAt: integer("updated_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-}, (table) => [
-	index("subscriptions_user_idx").on(table.userId),
-	index("subscriptions_status_idx").on(table.status),
-	index("subscriptions_tier_idx").on(table.tier),
-	index("subscriptions_stripe_idx").on(table.stripeSubscriptionId),
-]);
-
-// 每日使用量汇总表（用于计费和限制检查）
-export const dailyUsageSummary = sqliteTable("daily_usage_summary", {
- id: text("id").$defaultFn(() => nanoid()).primaryKey(),
-	userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-	apiKeyId: text("api_key_id").references(() => apiKeys.id, { onDelete: "cascade" }),
-	date: text("date").notNull(), // YYYY-MM-DD
-	totalRequests: integer("total_requests").default(0),
-	successfulRequests: integer("successful_requests").default(0),
-	errorRequests: integer("error_requests").default(0),
-	totalResponseTime: integer("total_response_time").default(0), // 总响应时间
-	avgResponseTime: real("avg_response_time"), // 平均响应时间
-	totalDataTransfer: integer("total_data_transfer").default(0), // 总数据传输量(字节)
-	uniqueEndpoints: integer("unique_endpoints").default(0), // 访问的不同端点数
-	peakHourUsage: integer("peak_hour_usage").default(0), // 峰值小时使用量
-	createdAt: integer("created_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-	updatedAt: integer("updated_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-}, (table) => [
-	index("daily_usage_user_date_idx").on(table.userId, table.date),
-	index("daily_usage_api_key_date_idx").on(table.apiKeyId, table.date),
-	index("daily_usage_date_idx").on(table.date),
-]);
-
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
 	apiKeys: many(apiKeys),
-	apiUsage: many(apiUsage),
-	applications: many(applications),
-	subscriptions: many(subscriptions),
-	dailyUsage: many(dailyUsageSummary),
 }));
 
-export const apiKeysRelations = relations(apiKeys, ({ one, many }) => ({
+export const apiKeysRelations = relations(apiKeys, ({ one }) => ({
 	user: one(users, {
 		fields: [apiKeys.userId],
 		references: [users.id],
 	}),
-	usage: many(apiUsage),
-	dailyUsage: many(dailyUsageSummary),
-}));
-
-export const apiUsageRelations = relations(apiUsage, ({ one }) => ({
-	apiKey: one(apiKeys, {
-		fields: [apiUsage.apiKeyId],
-		references: [apiKeys.id],
-	}),
-	user: one(users, {
-		fields: [apiUsage.userId],
-		references: [users.id],
-	}),
-}));
-
-export const applicationsRelations = relations(applications, ({ one }) => ({
-	user: one(users, {
-		fields: [applications.userId],
-		references: [users.id],
-	}),
-	reviewer: one(users, {
-		fields: [applications.reviewedBy],
-		references: [users.id],
-	}),
-}));
-
-export const subscriptionsRelations = relations(subscriptions, ({ one }) => ({
-	user: one(users, {
-		fields: [subscriptions.userId],
-		references: [users.id],
-	}),
-}));
-
-export const dailyUsageSummaryRelations = relations(dailyUsageSummary, ({ one }) => ({
-	user: one(users, {
-		fields: [dailyUsageSummary.userId],
-		references: [users.id],
-	}),
-	apiKey: one(apiKeys, {
-		fields: [dailyUsageSummary.apiKeyId],
-		references: [apiKeys.id],
-	}),
-}));
-
-// Mars Liquid Transaction Records
-
-// Mars 交易记录表
-export const marsTransactions = sqliteTable("mars_transactions", {
-  id: text("id").$defaultFn(() => nanoid()).primaryKey(),
-  userAddress: text("user_address").notNull(),
-  transactionType: text("transaction_type", { enum: ["deposit", "withdraw"] }).notNull(),
-  asset: text("asset").notNull(), // USDC, USDT, SOL, BONK etc.
-  amount: text("amount").notNull(), // 使用 text 存储大数值
-  amountUsd: real("amount_usd"), // USD 价值
-  protocol: text("protocol").notNull(), // jupiter_lend, kamino, etc.
-  strategy: text("strategy"), // 使用的策略
-  riskProfile: text("risk_profile", { enum: ["conservative", "moderate", "aggressive"] }),
-  
-  // 交易详情
-  txHash: text("tx_hash"), // 区块链交易哈希
-  signature: text("signature"), // Solana 交易签名
-  status: text("status", { enum: ["pending", "processing", "completed", "failed", "cancelled"] }).default("pending"),
-  
-  // 费用信息
-  depositFee: real("deposit_fee"),
-  withdrawFee: real("withdraw_fee"),
-  protocolFee: real("protocol_fee"),
-  totalFees: real("total_fees"),
-  
-  // APY 和收益信息
-  expectedApy: real("expected_apy"),
-  actualApy: real("actual_apy"), // 实际获得的 APY (取款时计算)
-  yieldEarned: real("yield_earned"), // 获得的收益
-  
-  // 时间戳
-  submittedAt: integer("submitted_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-  processedAt: integer("processed_at", { mode: "timestamp_ms" }),
-  completedAt: integer("completed_at", { mode: "timestamp_ms" }),
-  
-  // 错误信息
-  errorCode: text("error_code"),
-  errorMessage: text("error_message"),
-  
-  // 元数据
-  metadata: text("metadata"), // JSON 格式的额外信息
-  createdAt: integer("created_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-}, (table) => [
-  index("mars_transactions_user_idx").on(table.userAddress),
-  index("mars_transactions_type_idx").on(table.transactionType),
-  index("mars_transactions_asset_idx").on(table.asset),
-  index("mars_transactions_status_idx").on(table.status),
-  index("mars_transactions_protocol_idx").on(table.protocol),
-  index("mars_transactions_submitted_idx").on(table.submittedAt),
-  index("mars_transactions_tx_hash_idx").on(table.txHash),
-]);
-
-// Mars 用户余额表 (跟踪用户在各协议的余额)
-export const marsUserBalances = sqliteTable("mars_user_balances", {
-  id: text("id").$defaultFn(() => nanoid()).primaryKey(),
-  userAddress: text("user_address").notNull(),
-  asset: text("asset").notNull(),
-  protocol: text("protocol").notNull(), // jupiter_lend, kamino, etc.
-  
-  // 余额信息
-  balance: text("balance").notNull(), // 当前余额
-  balanceUsd: real("balance_usd"), // USD 价值
-  shares: text("shares"), // 在协议中的份额
-  
-  // 收益信息
-  totalDeposited: text("total_deposited").notNull().default("0"),
-  totalWithdrawn: text("total_withdrawn").notNull().default("0"),
-  totalYieldEarned: real("total_yield_earned").default(0),
-  currentApy: real("current_apy"),
-  
-  // 风险信息
-  riskLevel: text("risk_level", { enum: ["low", "medium", "high"] }).default("medium"),
-  lastYieldUpdate: integer("last_yield_update", { mode: "timestamp_ms" }),
-  
-  createdAt: integer("created_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-}, (table) => [
-  index("mars_balances_user_idx").on(table.userAddress),
-  index("mars_balances_asset_idx").on(table.asset),
-  index("mars_balances_protocol_idx").on(table.protocol),
-  // 组合索引确保一个用户在一个协议中每种资产只有一条记录
-  index("mars_balances_unique_idx").on(table.userAddress, table.asset, table.protocol),
-]);
-
-// 用户钱包连接记录表（记录用户登录信息）
-export const walletConnections = sqliteTable("wallet_connections", {
-  id: text("id").$defaultFn(() => nanoid()).primaryKey(),
-  walletAddress: text("wallet_address").notNull(),
-  walletType: text("wallet_type", { 
-    enum: ["privy", "metamask", "phantom", "solflare", "backpack", "trust", "coinbase", "rainbow", "other"] 
-  }).notNull(),
-  chainType: text("chain_type", { 
-    enum: ["ethereum", "solana", "multi-chain"] 
-  }).notNull(),
-  networkId: text("network_id"), // 链 ID 或网络标识
-  userAgent: text("user_agent"), // 浏览器信息
-  ipAddress: text("ip_address"), // IP 地址（如果可获取）
-  sessionId: text("session_id"), // 会话标识
-  
-  // Privy 特有信息
-  privyUserId: text("privy_user_id"), // Privy 用户 ID
-  privyEmail: text("privy_email"), // Privy 绑定邮箱
-  privyAuthMethod: text("privy_auth_method"), // email, google, twitter, wallet
-  
-  // 连接状态
-  isConnected: integer("is_connected", { mode: "boolean" }).default(true),
-  
-  // 时间戳
-  connectedAt: integer("connected_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-  disconnectedAt: integer("disconnected_at", { mode: "timestamp_ms" }),
-  lastActiveAt: integer("last_active_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-  createdAt: integer("created_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-}, (table) => [
-  index("wallet_connections_address_idx").on(table.walletAddress),
-  index("wallet_connections_type_idx").on(table.walletType),
-  index("wallet_connections_chain_idx").on(table.chainType),
-  index("wallet_connections_privy_user_idx").on(table.privyUserId),
-  index("wallet_connections_session_idx").on(table.sessionId),
-  index("wallet_connections_connected_at_idx").on(table.connectedAt),
-  // 活跃连接索引
-  index("wallet_connections_active_idx").on(table.walletAddress, table.isConnected, table.connectedAt),
-]);
-
-// Relations
-export const marsTransactionsRelations = relations(marsTransactions, ({ one }) => ({
-  user: one(users, {
-    fields: [marsTransactions.userAddress],
-    references: [users.walletAddress],
-  }),
-}));
-
-export const marsUserBalancesRelations = relations(marsUserBalances, ({ one }) => ({
-  user: one(users, {
-    fields: [marsUserBalances.userAddress],
-    references: [users.walletAddress],
-  }),
 }));
 
 // Types
 export type User = typeof users.$inferSelect;
 export type ApiKey = typeof apiKeys.$inferSelect;
-export type ApiUsage = typeof apiUsage.$inferSelect;
 export type Permission = typeof permissions.$inferSelect;
-export type Application = typeof applications.$inferSelect;
-export type Subscription = typeof subscriptions.$inferSelect;
-export type DailyUsageSummary = typeof dailyUsageSummary.$inferSelect;
-export type MarsTransaction = typeof marsTransactions.$inferSelect;
-export type MarsUserBalance = typeof marsUserBalances.$inferSelect;
 
 // Mars Protocol 数据表
 // 协议TVL数据表 (Total Value Locked)
@@ -407,81 +121,6 @@ export const marsApyData = sqliteTable("mars_apy_data", {
   index("mars_apy_composite_idx").on(table.protocol, table.asset, table.timestamp),
 ]);
 
-// 用户日收益表 (Daily Interest/Earnings)
-export const marsUserDailyEarnings = sqliteTable("mars_user_daily_earnings", {
-  id: text("id").$defaultFn(() => nanoid()).primaryKey(),
-  userAddress: text("user_address").notNull(),
-  protocol: text("protocol").notNull(),
-  asset: text("asset").notNull(),
-  principal: text("principal").notNull(), // 本金数量
-  principalUsd: real("principal_usd").notNull(), // 本金USD价值
-  dailyEarnings: real("daily_earnings").notNull(), // 当日收益
-  dailyEarningsUsd: real("daily_earnings_usd").notNull(), // 当日收益USD
-  cumulativeEarnings: real("cumulative_earnings").notNull(), // 累计收益
-  cumulativeEarningsUsd: real("cumulative_earnings_usd").notNull(), // 累计收益USD
-  apy: real("apy").notNull(), // 当日APY
-  date: text("date").notNull(), // YYYY-MM-DD格式
-  timestamp: integer("timestamp", { mode: "timestamp_ms" }).notNull(), // 0点时间戳
-  createdAt: integer("created_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-}, (table) => [
-  index("mars_earnings_user_idx").on(table.userAddress),
-  index("mars_earnings_protocol_idx").on(table.protocol),
-  index("mars_earnings_date_idx").on(table.date),
-  index("mars_earnings_timestamp_idx").on(table.timestamp),
-  index("mars_earnings_user_date_idx").on(table.userAddress, table.date),
-  index("mars_earnings_user_protocol_idx").on(table.userAddress, table.protocol, table.asset),
-]);
-
-// 协议性能数据表 (Performance Graph Data)
-export const marsProtocolPerformance = sqliteTable("mars_protocol_performance", {
-  id: text("id").$defaultFn(() => nanoid()).primaryKey(),
-  protocol: text("protocol").notNull(),
-  asset: text("asset").notNull(),
-  metric: text("metric", { enum: ["apy", "tvl"] }).notNull(), // 指标类型
-  value: real("value").notNull(), // 指标值
-  timestamp: integer("timestamp", { mode: "timestamp_ms" }).notNull(),
-  date: text("date").notNull(), // YYYY-MM-DD格式
-  createdAt: integer("created_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-}, (table) => [
-  index("mars_performance_protocol_idx").on(table.protocol),
-  index("mars_performance_metric_idx").on(table.metric),
-  index("mars_performance_date_idx").on(table.date),
-  index("mars_performance_timestamp_idx").on(table.timestamp),
-  index("mars_performance_composite_idx").on(table.protocol, table.asset, table.metric, table.date),
-]);
-
-// 用户累计收益表 (Interest Earned - 按月汇总)
-export const marsUserMonthlySummary = sqliteTable("mars_user_monthly_summary", {
-  id: text("id").$defaultFn(() => nanoid()).primaryKey(),
-  userAddress: text("user_address").notNull(),
-  protocol: text("protocol").notNull(),
-  asset: text("asset").notNull(),
-  year: integer("year").notNull(),
-  month: integer("month").notNull(), // 1-12
-  monthKey: text("month_key").notNull(), // YYYY-MM格式
-  
-  // 月度统计
-  startingBalance: real("starting_balance").notNull().default(0),
-  endingBalance: real("ending_balance").notNull().default(0),
-  totalDeposits: real("total_deposits").notNull().default(0),
-  totalWithdrawals: real("total_withdrawals").notNull().default(0),
-  totalEarnings: real("total_earnings").notNull().default(0),
-  totalEarningsUsd: real("total_earnings_usd").notNull().default(0),
-  
-  // 活跃天数和平均APY
-  activeDays: integer("active_days").notNull().default(0),
-  averageApy: real("average_apy").notNull().default(0),
-  
-  createdAt: integer("created_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
-}, (table) => [
-  index("mars_monthly_user_idx").on(table.userAddress),
-  index("mars_monthly_year_month_idx").on(table.year, table.month),
-  index("mars_monthly_key_idx").on(table.monthKey),
-  index("mars_monthly_user_key_idx").on(table.userAddress, table.monthKey),
-  index("mars_monthly_composite_idx").on(table.userAddress, table.protocol, table.asset, table.monthKey),
-]);
-
 // 关系定义
 export const marsTvlDataRelations = relations(marsTvlData, ({ one }) => ({
   // 可以添加与其他表的关联
@@ -491,26 +130,9 @@ export const marsApyDataRelations = relations(marsApyData, ({ one }) => ({
   // 可以添加与其他表的关联
 }));
 
-export const marsUserDailyEarningsRelations = relations(marsUserDailyEarnings, ({ one }) => ({
-  user: one(users, {
-    fields: [marsUserDailyEarnings.userAddress],
-    references: [users.walletAddress],
-  }),
-}));
-
-export const marsUserMonthlySummaryRelations = relations(marsUserMonthlySummary, ({ one }) => ({
-  user: one(users, {
-    fields: [marsUserMonthlySummary.userAddress],
-    references: [users.walletAddress],
-  }),
-}));
-
 // 新增类型定义
 export type MarsTvlData = typeof marsTvlData.$inferSelect;
 export type MarsApyData = typeof marsApyData.$inferSelect;
-export type MarsUserDailyEarnings = typeof marsUserDailyEarnings.$inferSelect;
-export type MarsProtocolPerformance = typeof marsProtocolPerformance.$inferSelect;
-export type MarsUserMonthlySummary = typeof marsUserMonthlySummary.$inferSelect;
 
 // ==================== MLP 金库交易 & 积分表 ====================
 
