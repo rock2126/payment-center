@@ -17,6 +17,7 @@ import type { Env } from '../index';
 import { getLedgerHistory, getAvailableBalance } from '../services/ledger';
 import { getSolPriceUsd } from '../utils/sol-price';
 import { getEvmNativePriceUsd } from '../utils/evm-price';
+import { getTrxPriceUsd } from '../utils/trx-price';
 import {
   userBalances,
   deposits,
@@ -503,6 +504,55 @@ async function getEvmGasFeeEstimate(
   }
 }
 
+// ── TRON 出金网络费：实时查 TronGrid energy 单价 + 实时 TRX 价格 ─────────────────
+// TRC-20 transfer 约耗 65,000 energy（与 tron-energy.service.ts 的 TRC20_TRANSFER_ENERGY
+// 保持一致——按可能是全新/未初始化地址的保守估计，同类场景那边也是这个值）。
+const TRC20_TRANSFER_ENERGY = 65_000;
+
+// 静态兜底：TronGrid 或价格接口拿不到数据时用。按 2026-07-02 实测校准：
+// energyFee 100 sun/energy（TronGrid chainparameters）、TRX 现价 $0.316（不是旧表假设的 $0.10）。
+const TRON_FEE_FALLBACK = {
+  networkFee: '6.5',   // 65000 energy * 100 sun
+  feeToken: 'TRX',
+  networkFeeUsdc: '2.05', // 6.5 TRX * $0.316
+};
+
+async function getTronFeeEstimate(
+  env: Env
+): Promise<{ networkFee: string; feeToken: string; estimatedTime: string; networkFeeUsdc: string }> {
+  const estimatedTime = '~ 60s';
+  const fallback = { ...TRON_FEE_FALLBACK, estimatedTime };
+
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (env.TRONGRID_API_KEY) headers['TRON-PRO-API-KEY'] = env.TRONGRID_API_KEY;
+
+    const res = await Promise.race([
+      fetch('https://api.trongrid.io/wallet/getchainparameters', { headers }).then((r) => r.json() as Promise<any>),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
+    ]);
+    const energyFeeSun = res?.chainParameter?.find((p: any) => p.key === 'getEnergyFee')?.value;
+    if (!energyFeeSun) { console.warn('[GasFee] TronGrid chainparameters failed, using fallback'); return fallback; }
+
+    const feeTrx = (TRC20_TRANSFER_ENERGY * energyFeeSun) / 1_000_000;
+
+    const priceUsd = await getTrxPriceUsd(env);
+    if (!priceUsd) { console.warn('[GasFee] TRX price fetch failed, using fallback'); return fallback; }
+
+    const feeUsd = feeTrx * priceUsd;
+
+    return {
+      networkFee: feeTrx.toFixed(2),
+      feeToken: 'TRX',
+      estimatedTime,
+      networkFeeUsdc: feeUsd.toFixed(2),
+    };
+  } catch (err: any) {
+    console.error('[GasFee] TRON exception, using fallback:', err?.message ?? err);
+    return fallback;
+  }
+}
+
 // ----------------------------------------------------------------
 // GET /api/fund-flow/withdraw-estimate
 // 出金手续费预估（直接转账/USDC on Solana）
@@ -525,17 +575,18 @@ fundFlowRoutes.get('/withdraw-estimate', async (c) => {
     return c.json({ error: 'amount is required' }, 400);
   }
 
-  // 非 EVM 链的静态估算（SOL 协议费恒定，TRON 能量计费模型不同，暂不接入本次的 RPC 动态查价）
-  const STATIC_FEE_TABLE: Record<string, { networkFee: string; feeToken: string; estimatedTime: string; networkFeeUsdc: string }> = {
-    SOL:  { networkFee: '0.000005', feeToken: 'SOL', estimatedTime: '< 10s', networkFeeUsdc: '0.001'  },
-    TRON: { networkFee: '1',        feeToken: 'TRX', estimatedTime: '~ 60s', networkFeeUsdc: '0.10'   },
-  };
+  // SOL 协议费恒定，不需要实时查（0.000005 SOL/签名是网络写死的常量，不受拥堵影响）
+  const SOL_FEE = { networkFee: '0.000005', feeToken: 'SOL', estimatedTime: '< 10s', networkFeeUsdc: '0.001' };
 
   let fee: { networkFee: string; feeToken: string; estimatedTime: string; networkFeeUsdc: string };
   if (chainId in EVM_ANKR_CHAIN) {
     fee = await getEvmGasFeeEstimate(c.env, chainId as 'ETH' | 'BSC' | 'ARB' | 'BASE');
+  } else if (chainId === 'TRON') {
+    fee = await getTronFeeEstimate(c.env);
+  } else if (chainId === 'SOL') {
+    fee = SOL_FEE;
   } else {
-    fee = STATIC_FEE_TABLE[chainId.toUpperCase()] ?? { networkFee: '0', feeToken: 'UNKNOWN', estimatedTime: 'unknown', networkFeeUsdc: '0' };
+    fee = { networkFee: '0', feeToken: 'UNKNOWN', estimatedTime: 'unknown', networkFeeUsdc: '0' };
   }
 
   const amountNum = parseFloat(amount);
@@ -613,15 +664,16 @@ fundFlowRoutes.get('/deposit-estimate', async (c) => {
   }
 
   if (chain === 'tron') {
+    const tronFee = await getTronFeeEstimate(env);
     return c.json({
       success: true,
       data: {
         token,
         chain: 'tron',
-        networkFee: '2',
-        feeToken: 'TRX',
-        feeUsdc: '0.10',
-        estimatedTime: '~ 60s',
+        networkFee: tronFee.networkFee,
+        feeToken: tronFee.feeToken,
+        feeUsdc: tronFee.networkFeeUsdc,
+        estimatedTime: tronFee.estimatedTime,
       },
       code: 200, msg: 'ok',
     });
