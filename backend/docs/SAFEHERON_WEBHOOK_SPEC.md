@@ -48,19 +48,24 @@
 
 | env 变量 | 含义 | 来源 / 对应文件 |
 |---|---|---|
-| `SAFEHERON_RSA_PRIVATE_KEY` | 我方私钥:API 请求签名 + Webhook 解密 | **第 1 套** `safeheron_private_new.pem`(公钥上传控制台) |
-| `SAFEHERON_PLATFORM_PUBLIC_KEY` | Safeheron 平台公钥:加密 AES 密钥 + 验 API/Webhook 签名 | Safeheron 提供 |
+| `SAFEHERON_API_KEY` | Safeheron Console 生成的 API Key | Safeheron 控制台 |
+| `SAFEHERON_RSA_PRIVATE_KEY` | 我方私钥:API 请求签名 + Webhook 解密(缺省时的兜底) | **第 1 套** `safeheron_private_new.pem`(公钥上传控制台) |
+| `SAFEHERON_PLATFORM_PUBLIC_KEY` | Safeheron 平台公钥:加密 AES 密钥 + 验 API 签名(缺省时的兜底) | Safeheron 提供 |
+| `SAFEHERON_WEBHOOK_RSA_PRIVATE_KEY` | Webhook AES 解密专用私钥(可选,缺省复用 `SAFEHERON_RSA_PRIVATE_KEY`) | 可与 API 签名密钥分离 |
+| `SAFEHERON_WEBHOOK_PUBLIC_KEY` | Webhook 验签专用公钥(可选,缺省复用 `SAFEHERON_PLATFORM_PUBLIC_KEY`) | 可与 API 签名密钥分离 |
 | `SAFEHERON_COSIGNER_PUBLIC_KEY` | Co-Signer 程序公钥:验 Co-Signer 回调签名 | Co-Signer 程序提供 |
 | `SAFEHERON_CALLBACK_PRIVATE_KEY` | 回调响应签名私钥(缺省回退到 `SAFEHERON_RSA_PRIVATE_KEY`) | **第 2 套** `safeheron_private_2.pem`(公钥配到 Co-Signer) |
-
-> ⚠️ **wrangler.toml 占位符待更新**:现有 [wrangler.toml:118-122](../wrangler.toml#L118) 写的是 `SAFEHERON_COSIGNER_CALLBACK_SECRET`,但代码用的是 `SAFEHERON_COSIGNER_PUBLIC_KEY` + `SAFEHERON_CALLBACK_PRIVATE_KEY`。需把注释/secret 名对齐到代码实际读取的变量名。
 
 ### 设置 secrets
 
 ```bash
 cd backend
+wrangler secret put SAFEHERON_API_KEY               # Safeheron 控制台生成
 wrangler secret put SAFEHERON_RSA_PRIVATE_KEY       # < safeheron_private_new.pem (PKCS#8)
 wrangler secret put SAFEHERON_PLATFORM_PUBLIC_KEY   # Safeheron 控制台下发
 wrangler secret put SAFEHERON_COSIGNER_PUBLIC_KEY   # Co-Signer 程序公钥
 wrangler secret put SAFEHERON_CALLBACK_PRIVATE_KEY  # < safeheron_private_2.pem (可选,缺省复用上面的)
+# 以下两个可选,仅当 Webhook 密钥需要与 API 签名密钥分离时才单独设置：
+wrangler secret put SAFEHERON_WEBHOOK_RSA_PRIVATE_KEY
+wrangler secret put SAFEHERON_WEBHOOK_PUBLIC_KEY
 ```

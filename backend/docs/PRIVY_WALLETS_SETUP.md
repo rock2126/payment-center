@@ -14,7 +14,7 @@
 |------|-----|
 | **钱包地址** | `FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh` |
 | **Authorization ID** | `kgf15yfo8rh4le3le1gxc3q6` |
-| **Private Key** | `***REDACTED-LB_LD_PRIVATE_KEY-ROTATED***` |
+| **Private Key** | 见 Cloudflare secret `LB_LD_PRIVATE_KEY`（不要在文档里写明文） |
 
 **用途**: 
 - 协议金库地址
@@ -27,7 +27,7 @@
 |------|-----|
 | **钱包地址** | `Esz5CToY5X3AVHKUHd3BuMyNgnJDrB1c9KtX44zeVXEf` |
 | **Authorization ID** | `jystbmfhivzcr2cxwxapkipl` |
-| **Private Key** | `***REDACTED-GOV_PRIVATE_KEY-ROTATED***` |
+| **Private Key** | 见 Cloudflare secret `GOV_PRIVATE_KEY`（不要在文档里写明文；另外这个 GOV 钱包目前在 `src/` 代码里未见任何实际调用，功能疑似未落地） |
 
 **用途**: 
 - 治理相关操作
@@ -52,13 +52,14 @@ cd backend
 
 ```bash
 cd backend
-echo "***REDACTED-LB_LD_PRIVATE_KEY-ROTATED***" | npx wrangler secret put LB_LD_PRIVATE_KEY
+npx wrangler secret put LB_LD_PRIVATE_KEY
+# 交互式提示会要求粘贴 wallet-auth:... 格式的私钥，不要写进脚本或文档里
 ```
 
 #### 2. 设置 GOV Wallet Private Key
 
 ```bash
-echo "***REDACTED-GOV_PRIVATE_KEY-ROTATED***" | npx wrangler secret put GOV_PRIVATE_KEY
+npx wrangler secret put GOV_PRIVATE_KEY
 ```
 
 ---
