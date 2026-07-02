@@ -1,5 +1,7 @@
 package org.trade.solana.utils;
 
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
 import org.p2p.solanaj.rpc.Cluster;
 import org.p2p.solanaj.rpc.RpcClient;
 
@@ -115,15 +117,36 @@ public class SolanajConnectUtil {
 	 * @param customNetUrl 自定义 RPC URL
 	 * @return
 	 */
+	/**
+	 * Ankr 白名单按 API key 校验请求的 Referer/Origin（否则报 "Origin not allowed"），
+	 * 与 backend（ankr-fetch-patch.ts）保持一致的域名，确保 Java 直连 Ankr 时不被拒绝。
+	 */
+	private static final String ANKR_WHITELIST_ORIGIN = "https://api.mulletfinance.xyz";
+
 	public static RpcClient connectCustom(String customNetUrl) {
 		if (customRpcClient.get(customNetUrl) == null) {
 			synchronized (customRpcClient) {
 				if (customRpcClient.get(customNetUrl) == null) {
-					customRpcClient.put(customNetUrl, new RpcClient(customNetUrl));
+					RpcClient client = customNetUrl.contains("rpc.ankr.com")
+						? new RpcClient(customNetUrl, ankrAwareHttpClient())
+						: new RpcClient(customNetUrl);
+					customRpcClient.put(customNetUrl, client);
 				}
 			}
 		}
 		return customRpcClient.get(customNetUrl);
+	}
+
+	private static OkHttpClient ankrAwareHttpClient() {
+		return new OkHttpClient.Builder()
+			.addInterceptor(chain -> {
+				Request request = chain.request().newBuilder()
+					.header("Referer", ANKR_WHITELIST_ORIGIN)
+					.header("Origin", ANKR_WHITELIST_ORIGIN)
+					.build();
+				return chain.proceed(request);
+			})
+			.build();
 	}
 
 	/**
