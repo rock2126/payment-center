@@ -36,11 +36,16 @@ public class TradeCoreCallbackServiceImpl implements ITradeCoreCallbackService {
             if (result != null && result.isSuccess()) {
                 log.info("回调交易系统成功: solanaSyncId={}", solanaSyncId);
                 return true;
-            } else {
-                String msg = result != null ? result.getMsg() : "未知错误";
-                log.error("回调交易系统失败: solanaSyncId={}, msg={}", solanaSyncId, msg);
-                return false;
             }
+            String msg = result != null ? result.getMsg() : "未知错误";
+            // trade-core 回"已完成/已完结"：该记录已是终态（多为本次改造前由提交回调完成的旧记录，
+            // 或已被本轮成功回调过），无法再更新。视为终态返回 true，让轮询置 SUCCESS 停止无限重试。
+            if (msg != null && (msg.contains("已完成") || msg.contains("已完结"))) {
+                log.info("回调交易系统 记录已是完成态(终态,停止重试): solanaSyncId={}, msg={}", solanaSyncId, msg);
+                return true;
+            }
+            log.error("回调交易系统失败: solanaSyncId={}, msg={}", solanaSyncId, msg);
+            return false;
         } catch (Exception e) {
             log.error("回调交易系统异常: solanaSyncId={}", solanaSyncId, e);
             return false;
