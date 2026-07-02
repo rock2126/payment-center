@@ -2088,8 +2088,8 @@ async function handlePrivyTransfer(
     console.log('[LB/LD Transfer] Memo instruction appended, length:', memoBytes.length);
   }
 
-  // Fetch blockhash from Helius. Since we broadcast via Helius ourselves (not Privy),
-  // 'confirmed' commitment is fine – Helius always has its own confirmed blockhashes.
+  // Fetch blockhash from Ankr. Since we broadcast via Ankr ourselves (not Privy),
+  // 'confirmed' commitment is fine – Ankr always has its own confirmed blockhashes.
   const blockhashResp = await fetch(rpcUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -2129,7 +2129,7 @@ async function handlePrivyTransfer(
   };
 
   // Sign via Privy (LB/LD wallet signs as the USDC transfer authority)
-  // We broadcast ourselves via Helius so there is no Privy RPC blockhash mismatch.
+  // We broadcast ourselves via Ankr so there is no Privy RPC blockhash mismatch.
   const signResult = await privyNode.wallets().solana().signTransaction(
     lbLdAuthId,
     {
@@ -2144,7 +2144,7 @@ async function handlePrivyTransfer(
   );
   signedTx.sign([faucetKeypairLbLd]);
 
-  // Broadcast via Helius – the same RPC that provided the blockhash, so it is guaranteed
+  // Broadcast via Ankr – the same RPC that provided the blockhash, so it is guaranteed
   // to accept the transaction without "Blockhash not found" simulation failure.
   const broadcastResp = await fetch(rpcUrl, {
     method: 'POST',
@@ -2355,8 +2355,8 @@ async function handleUserPrivyTransfer(
     console.log('[User Transfer] Memo instruction appended, length:', memoBytes.length);
   }
 
-  // Fetch blockhash from Helius. Since we broadcast via Helius ourselves (not Privy),
-  // 'confirmed' commitment is fine – Helius always has its own confirmed blockhashes.
+  // Fetch blockhash from Ankr. Since we broadcast via Ankr ourselves (not Privy),
+  // 'confirmed' commitment is fine – Ankr always has its own confirmed blockhashes.
   const blockhashResp = await fetch(rpcUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -2401,7 +2401,7 @@ async function handleUserPrivyTransfer(
   };
 
   // Sign via Privy (user wallet signs as the USDC transfer authority)
-  // We broadcast ourselves via Helius so there is no Privy RPC blockhash mismatch.
+  // We broadcast ourselves via Ankr so there is no Privy RPC blockhash mismatch.
   const signResult = await privyNode.wallets().solana().signTransaction(
     walletId,
     {
@@ -2416,7 +2416,7 @@ async function handleUserPrivyTransfer(
   );
   signedTx.sign([faucetKeypairUser]);
 
-  // Broadcast via Helius – the same RPC that provided the blockhash, so it is guaranteed
+  // Broadcast via Ankr – the same RPC that provided the blockhash, so it is guaranteed
   // to accept the transaction without "Blockhash not found" simulation failure.
   const broadcastResp = await fetch(rpcUrl, {
     method: 'POST',
