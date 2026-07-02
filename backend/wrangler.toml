@@ -1,24 +1,9 @@
 # ==================================================
-# MARS API V1 - Pure GraphQL Configuration
+# Mullet Backend Serverless — Cloudflare Worker
 # ==================================================
-# This is the pure GraphQL configuration for MARS API V1
-#
-# Major changes in V1:
-# 1. New D1 database with 15 tables for authentication and analytics
-# 2. API key-based authentication system
-# 3. Scheduled cron jobs for data synchronization
-# 4. Permission-based access control with subscription tiers
-# 5. Comprehensive rate limiting and usage tracking
-#
-# Setup Instructions:
-# 1. Copy this file to wrangler.toml
-# 2. Replace YOUR_*_HERE placeholders with actual values
-# 3. Create D1 databases: wrangler d1 create d1-dex-database
-# 4. Run migrations: npm run migrate:local
-# 5. Initialize data: npm run db:init
-# 6. Set secrets: wrangler secret put KEY && wrangler secret put SUBGRAPH_AUTH_TOKEN
-# 7. Deploy subgraph to The Graph network
-# 8. Update SUBGRAPH_URL in vars section
+# 承载 MUSD 双钱包充值/提现、Safeheron 托管钱包、多链存款监控等业务。
+# 唯一的 D1 数据库绑定见下方 D1_SAFEHERON_DATABASE（真实库名 d1-safeheron-database）。
+# 部署：npm run deploy
 # ==================================================
 
 name = "mullet-backend-serverless"

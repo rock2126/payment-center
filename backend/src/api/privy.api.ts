@@ -896,7 +896,9 @@ export class CoboApiHandler {
         processed: false,
         createdAt: new Date()
       }).onConflictDoUpdate({
-        target: schema.transactionLogs.transactionId,
+        // 幂等键必须是 eventId（单笔交易有多个生命周期事件，transactionId 并不唯一，
+        // 之前误用 transactionId 做冲突目标，线上从未真正生效——已产生重复行）
+        target: schema.transactionLogs.eventId,
         set: {
           eventType: 'wallets.transaction.created',
           payload: JSON.stringify(data),

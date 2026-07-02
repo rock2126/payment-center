@@ -92,6 +92,32 @@ export const applications = sqliteTable("applications", {
 	index("applications_submitted_idx").on(table.submittedAt),
 ]);
 
+// API 调用日志表
+export const apiUsage = sqliteTable("api_usage", {
+	id: text("id").$defaultFn(() => nanoid()).primaryKey(),
+	apiKeyId: text("api_key_id").notNull().references(() => apiKeys.id, { onDelete: "cascade" }),
+	userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	endpoint: text("endpoint").notNull(),
+	method: text("method").notNull(),
+	statusCode: integer("status_code").notNull(),
+	responseTime: integer("response_time"),
+	requestSize: integer("request_size"),
+	responseSize: integer("response_size"),
+	userAgent: text("user_agent"),
+	ipAddress: text("ip_address"),
+	chain: text("chain"),
+	errorMessage: text("error_message"),
+	timestamp: integer("timestamp").notNull(),
+	date: text("date").notNull(),
+});
+
+// D1KVAdapter 的存储表（见 src/services/d1-kv-adapter.ts），用 D1 模拟 KV 语义
+export const kvStore = sqliteTable("kv_store", {
+	key: text("key").primaryKey(),
+	value: text("value").notNull(),
+	expiresAt: integer("expires_at"), // NULL 表示永不过期
+});
+
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
 	apiKeys: many(apiKeys),

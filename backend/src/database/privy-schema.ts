@@ -145,9 +145,9 @@ export const withdrawals = sqliteTable("withdrawals", {
 // 表7: 交易日志表
 export const transactionLogs = sqliteTable("transaction_logs", {
   id: integer("id").primaryKey({ autoIncrement: true }),
-  transactionId: text("transaction_id").notNull().unique(), // Cobo transaction ID
+  transactionId: text("transaction_id").notNull(), // Cobo transaction ID（一笔交易的多个生命周期事件共享同一个值，不唯一）
   eventType: text("event_type").notNull(), // webhook event type
-  eventId: text("event_id"), // Cobo event ID
+  eventId: text("event_id").unique(), // Cobo/Privy event ID —— webhook 幂等去重键
   payload: text("payload").notNull(), // JSON payload
   processed: integer("processed", { mode: "boolean" }).default(false),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
@@ -507,7 +507,7 @@ export const tokenConfigs = sqliteTable("token_configs", {
   withdrawalServiceFeeRate: text("withdrawal_service_fee_rate").notNull().default("0"), // 出金服务费率（用户侧，如 "0.2" 表示 0.2%）
   withdrawalEnabled: integer("withdrawal_enabled", { mode: "boolean" }).notNull().default(true),
   depositEnabled: integer("deposit_enabled",    { mode: "boolean" }).notNull().default(true),
-  logoUrl: text("logo_url").default(""),                                    // 币种图标 URL
+  logoUrl: text("logo_url").notNull().default(""),                          // 币种图标 URL
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 }, (table) => [
