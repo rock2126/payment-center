@@ -88,6 +88,8 @@ export interface Env {
 	// TRON Network Configuration
 	TRONGRID_API_KEY?: string;
 	ANKR_API_KEY?: string;
+	// CoinMarketCap：ETH/BNB/TRX 价格的兜底源（Jupiter/Coinbase 失败时用），见 evm-price.ts / trx-price.ts
+	CMC_API_KEY?: string;
 	// Ankr 域名白名单：与 Ankr 后台 Allowed domains 一致；Worker fetch 默认不带 Referer/Origin，需手动注入
 	ANKR_WHITELIST_DOMAIN?: string;
 	// TRON Energy Rental (TronSave)
