@@ -54,7 +54,7 @@ function getHotWalletConfig(env: Env, chain: string): { walletId: string; addres
   return { walletId, address };
 }
 
-const SAFEHERON_COIN_KEY: Record<string, Record<string, string>> = {
+const SAFEHERON_COIN_KEY: Record<'solana' | 'ethereum' | 'tron' | 'bsc', Record<string, string>> = {
   solana: { USDC: 'USDC_SPLTOKEN_SOLANA_MAINNET', USDT: 'USDT_SPLTOKEN_SOLANA_MAINNET' },
   ethereum: { USDC: 'USDC_ERC20', USDT: 'USDT_ERC20', ETH: 'ETH' },
   tron: { USDC: 'USDC_TRC20', USDT: 'USDT_TRC20', TRX: 'TRX' },

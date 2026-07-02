@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { CoboApiHandler } from "../api/privy.api";
 import type { Env } from "../index";
+import type { TransactionInstruction } from "@solana/web3.js";
 import { walletOwnerParams } from "../utils/wallet-owner";
 import { PrivyClient } from "@privy-io/node";
 import { drizzle } from "drizzle-orm/d1";
@@ -1980,14 +1981,15 @@ async function handlePrivyTransfer(
   }
 
   // Token mint addresses
+  const USDC_MINT_ADDR = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
   const tokenMints: Record<string, string> = {
-    'USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    'USDC': USDC_MINT_ADDR,
     'USDT': 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
-    'SOL_USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    'SOL_USDC': USDC_MINT_ADDR,
     'MUSD': 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd',
   };
 
-  const mintAddress = tokenMints[token] || tokenMints['USDC'];
+  const mintAddress = tokenMints[token] || USDC_MINT_ADDR;
 
   // Import Solana dependencies
   const { 
@@ -1996,10 +1998,10 @@ async function handlePrivyTransfer(
     TransactionMessage,
     TransactionInstruction,
   } = await import('@solana/web3.js');
-  const { 
+  const {
     getAssociatedTokenAddressSync,
     createTransferInstruction,
-    createAssociatedTokenAccountInstruction,
+    createAssociatedTokenAccountIdempotentInstruction,
     TOKEN_PROGRAM_ID,
     ASSOCIATED_TOKEN_PROGRAM_ID,
   } = await import('@solana/spl-token');
@@ -2017,23 +2019,7 @@ async function handlePrivyTransfer(
     destination: destinationATA.toBase58(),
   });
 
-  // Check if destination ATA exists
   const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
-
-  const destAtaResponse = await fetch(rpcUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'getAccountInfo',
-      params: [destinationATA.toBase58(), { encoding: 'base64' }],
-    }),
-  });
-  const destAtaResult = await destAtaResponse.json() as any;
-  const destAtaExists = destAtaResult.result?.value !== null;
-
-  console.log('[LB/LD Transfer] Destination ATA exists:', destAtaExists);
 
   // Load faucet keypair as fee payer (avoids Privy gas sponsor which uses a different RPC)
   if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
@@ -2046,20 +2032,27 @@ async function handlePrivyTransfer(
   // Build instructions
   const instructions: TransactionInstruction[] = [];
 
-  // Create destination ATA if needed (faucet pays the ATA creation rent)
-  if (!destAtaExists) {
-    console.log('[LB/LD Transfer] Creating destination ATA...');
-    instructions.push(
-      createAssociatedTokenAccountInstruction(
-        faucetKeypairLbLd.publicKey, // payer (faucet covers rent)
-        destinationATA, // ata
-        destinationPubkey, // owner
-        mintPubkey, // mint
-        TOKEN_PROGRAM_ID,
-        ASSOCIATED_TOKEN_PROGRAM_ID
-      )
-    );
-  }
+  // 无条件预置幂等创建指令（源+目标 ATA），不再靠 RPC existence-check 决定要不要创建——
+  // 多节点网关下 getAccountInfo 读到的存在性可能跟广播节点看到的状态不一致（TOCTOU），
+  // idempotent 指令已存在时是 no-op，从根上消掉这类竞态（faucet 承担创建租金）。
+  instructions.push(
+    createAssociatedTokenAccountIdempotentInstruction(
+      faucetKeypairLbLd.publicKey, // payer (faucet covers rent)
+      sourceATA,
+      walletPubkey,
+      mintPubkey,
+      TOKEN_PROGRAM_ID,
+      ASSOCIATED_TOKEN_PROGRAM_ID
+    ),
+    createAssociatedTokenAccountIdempotentInstruction(
+      faucetKeypairLbLd.publicKey,
+      destinationATA,
+      destinationPubkey,
+      mintPubkey,
+      TOKEN_PROGRAM_ID,
+      ASSOCIATED_TOKEN_PROGRAM_ID
+    )
+  );
 
   // Add transfer instruction
   // amount 是 USDC 十进制字符串，如 "10" = 10 USDC，"0.1" = 0.1 USDC
@@ -2211,14 +2204,15 @@ async function handleUserPrivyTransfer(
   });
 
   // Token mint addresses
+  const USDC_MINT_ADDR = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
   const tokenMints: Record<string, string> = {
-    'USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    'USDC': USDC_MINT_ADDR,
     'USDT': 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
-    'SOL_USDC': 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    'SOL_USDC': USDC_MINT_ADDR,
     'MUSD': 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd',
   };
 
-  const mintAddress = tokenMints[token] || tokenMints['USDC'];
+  const mintAddress = tokenMints[token] || USDC_MINT_ADDR;
 
   // Import Solana dependencies
   const { 
@@ -2227,10 +2221,10 @@ async function handleUserPrivyTransfer(
     TransactionMessage,
     TransactionInstruction,
   } = await import('@solana/web3.js');
-  const { 
+  const {
     getAssociatedTokenAddressSync,
     createTransferInstruction,
-    createAssociatedTokenAccountInstruction,
+    createAssociatedTokenAccountIdempotentInstruction,
     TOKEN_PROGRAM_ID,
     ASSOCIATED_TOKEN_PROGRAM_ID,
   } = await import('@solana/spl-token');
@@ -2248,23 +2242,7 @@ async function handleUserPrivyTransfer(
     destination: destinationATA.toBase58(),
   });
 
-  // Check if destination ATA exists
   const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
-
-  const destAtaResponse = await fetch(rpcUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'getAccountInfo',
-      params: [destinationATA.toBase58(), { encoding: 'base64' }],
-    }),
-  });
-  const destAtaResult = await destAtaResponse.json() as any;
-  const destAtaExists = destAtaResult.result?.value !== null;
-
-  console.log('[User Transfer] Destination ATA exists:', destAtaExists);
 
   // Load faucet keypair as fee payer (avoids Privy gas sponsor which uses a different RPC)
   if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
@@ -2277,20 +2255,27 @@ async function handleUserPrivyTransfer(
   // Build instructions
   const instructions: TransactionInstruction[] = [];
 
-  // Create destination ATA if needed (faucet pays the ATA creation rent)
-  if (!destAtaExists) {
-    console.log('[User Transfer] Creating destination ATA...');
-    instructions.push(
-      createAssociatedTokenAccountInstruction(
-        faucetKeypairUser.publicKey, // payer (faucet covers rent)
-        destinationATA, // ata
-        destinationPubkey, // owner
-        mintPubkey, // mint
-        TOKEN_PROGRAM_ID,
-        ASSOCIATED_TOKEN_PROGRAM_ID
-      )
-    );
-  }
+  // 无条件预置幂等创建指令（源+目标 ATA），不依赖 RPC existence-check 的时点状态——
+  // 源账户此前完全没有保护，新拆分出的用户 MUSD 钱包首次结算最容易撞上这个坑；
+  // 幂等指令已存在时是 no-op，同时消掉 TOCTOU 竞态和多节点网关状态不一致的问题。
+  instructions.push(
+    createAssociatedTokenAccountIdempotentInstruction(
+      faucetKeypairUser.publicKey, // payer (faucet covers rent)
+      sourceATA,
+      walletPubkey,
+      mintPubkey,
+      TOKEN_PROGRAM_ID,
+      ASSOCIATED_TOKEN_PROGRAM_ID
+    ),
+    createAssociatedTokenAccountIdempotentInstruction(
+      faucetKeypairUser.publicKey,
+      destinationATA,
+      destinationPubkey,
+      mintPubkey,
+      TOKEN_PROGRAM_ID,
+      ASSOCIATED_TOKEN_PROGRAM_ID
+    )
+  );
 
   // 若需要原子化 burn MUSD，在 USDC transfer 前插入 burn 指令
   // burn + transfer 同一笔 tx，Privy 一次签名，链上原子执行
@@ -2326,29 +2311,25 @@ async function handleUserPrivyTransfer(
     const musdMintPubkey = new PublicKey('MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd');
     const sourceMusdATA = getAssociatedTokenAddressSync(musdMintPubkey, walletPubkey);
     const destinationMusdATA = getAssociatedTokenAddressSync(musdMintPubkey, destinationPubkey);
-    // Check if destination MUSD ATA exists, create if not (faucet pays rent)
-    const destMusdAtaRsp = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 2,
-        method: 'getAccountInfo',
-        params: [destinationMusdATA.toBase58(), { encoding: 'base64' }],
-      }),
-    });
-    const destMusdAtaData = await destMusdAtaRsp.json() as any;
-    if (destMusdAtaData.result?.value === null) {
-      instructions.push(
-        createAssociatedTokenAccountInstruction(
-          faucetKeypairUser.publicKey,
-          destinationMusdATA,
-          destinationPubkey,
-          musdMintPubkey,
-          TOKEN_PROGRAM_ID,
-          ASSOCIATED_TOKEN_PROGRAM_ID,
-        )
-      );
-    }
+    // 无条件幂等创建源+目标 MUSD ATA（原来只在 RPC 查到目标不存在时才创建目标、且用非幂等指令）
+    instructions.push(
+      createAssociatedTokenAccountIdempotentInstruction(
+        faucetKeypairUser.publicKey,
+        sourceMusdATA,
+        walletPubkey,
+        musdMintPubkey,
+        TOKEN_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID,
+      ),
+      createAssociatedTokenAccountIdempotentInstruction(
+        faucetKeypairUser.publicKey,
+        destinationMusdATA,
+        destinationPubkey,
+        musdMintPubkey,
+        TOKEN_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID,
+      )
+    );
     instructions.push(
       createTransferInstruction(
         sourceMusdATA,

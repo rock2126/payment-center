@@ -624,7 +624,7 @@ export class CoboApiHandler {
    * @param request - HTTP 请求
    * @param ctx - ExecutionContext，用于 waitUntil 后台任务
    */
-  async handleWebhook(request: Request, ctx?: ExecutionContext): Promise<Response> {
+  async handleWebhook(request: Request, ctx?: ExecutionContext<unknown>): Promise<Response> {
     try {
       // 1. 获取签名相关 headers（注意：header 名称是小写！）
       const timestamp = request.headers.get('biz-timestamp');

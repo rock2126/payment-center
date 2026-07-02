@@ -19,6 +19,7 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
+import type { TransactionInstruction } from '@solana/web3.js';
 import { walletOwnerParams } from '../utils/wallet-owner';
 import { isPrivyAuthError } from '../utils/privy-error';
 import { getSolPriceUsd } from '../utils/sol-price';
@@ -880,6 +881,10 @@ app.get('/balance', async (c) => {
       walletAddress = solanaWallet.address;
     }
 
+    if (!walletAddress) {
+      return c.json({ error: 'Wallet address is required' }, 400);
+    }
+
     // ⚡ 缓存（存 {payload, ts}，TTL 120s）：
     //   - 新鲜命中(<5s)：直接返回，吸收前端高频轮询。
     //   - RPC 失败时：降级返回陈旧值(≤120s)，杜绝 500 级联（失败不缓存会导致持续冷打→雪崩）。
@@ -1171,10 +1176,10 @@ app.post('/transfer', async (c) => {
       TransactionMessage,
       TransactionInstruction,
     } = await import('@solana/web3.js');
-    const { 
+    const {
       getAssociatedTokenAddressSync,
       createTransferInstruction,
-      createAssociatedTokenAccountInstruction,
+      createAssociatedTokenAccountIdempotentInstruction,
       TOKEN_PROGRAM_ID,
       ASSOCIATED_TOKEN_PROGRAM_ID,
     } = await import('@solana/spl-token');
@@ -1192,41 +1197,30 @@ app.post('/transfer', async (c) => {
       destination: destinationATA.toBase58(),
     });
 
-    // Check if destination ATA exists
-    const rpcUrl = `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
-
-    const destAtaResponse = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: ankrAwareHeaders(rpcUrl, c.env),
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'getAccountInfo',
-        params: [destinationATA.toBase58(), { encoding: 'base64' }],
-      }),
-    });
-    const destAtaResult = await destAtaResponse.json() as any;
-    const destAtaExists = destAtaResult.result?.value !== null;
-
-    console.log('[Solana Transfer] Destination ATA exists:', destAtaExists);
-
     // Build instructions
     const instructions: TransactionInstruction[] = [];
 
-    // Create destination ATA if needed
-    if (!destAtaExists) {
-      console.log('[Solana Transfer] Creating destination ATA...');
-      instructions.push(
-        createAssociatedTokenAccountInstruction(
-          walletPubkey, // payer
-          destinationATA, // ata
-          destinationPubkey, // owner
-          mintPubkey, // mint
-          TOKEN_PROGRAM_ID,
-          ASSOCIATED_TOKEN_PROGRAM_ID
-        )
-      );
-    }
+    // 无条件预置幂等创建指令（源+目标 ATA），不再靠 RPC existence-check 决定要不要创建——
+    // 多节点网关下读到的存在性可能跟广播节点看到的状态不一致（TOCTOU 竞态），
+    // idempotent 指令已存在时是 no-op。
+    instructions.push(
+      createAssociatedTokenAccountIdempotentInstruction(
+        walletPubkey, // payer
+        sourceATA,
+        walletPubkey,
+        mintPubkey,
+        TOKEN_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID
+      ),
+      createAssociatedTokenAccountIdempotentInstruction(
+        walletPubkey,
+        destinationATA,
+        destinationPubkey,
+        mintPubkey,
+        TOKEN_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID
+      )
+    );
 
     // Add transfer instruction
     // amount is a human-readable decimal (e.g. "0.5"), must be converted to

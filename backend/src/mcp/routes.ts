@@ -4,7 +4,6 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 // 统一使用全局 Env 类型
 import type { Env } from '../index';
-import type { DurableObjectState } from '@cloudflare/workers-types';
 
 
 // Define the D1Agent class that extends McpAgent, configured as a Durable Object
@@ -13,7 +12,6 @@ export class D1Agent extends McpAgent {
   // This server will handle the MCP requests and provide tools for calculations and user searches
   server = new McpServer({
     name: "d1-agent",
-    description: "A D1 database agent that provides various tools for calculations and user searches.",
     version: "1.0.0",
   });
 

@@ -1,8 +1,24 @@
 import type { Context, Next } from 'hono';
 import type { Env } from '../index';
-import type { ApiKeyValidationResult, RateLimitResult } from '../dex/types';
 import { users, apiKeys } from '../database/schema';
 import { eq } from 'drizzle-orm';
+
+interface ApiKeyValidationResult {
+  valid: boolean;
+  error?: string;
+  user?: {
+    id: string;
+    email: string;
+  };
+  permissions?: string[];
+  tier?: string;
+}
+
+interface RateLimitResult {
+  exceeded: boolean;
+  limit: number;
+  resetTime: string;
+}
 
 // Extend Hono Context to allow custom keys
 type AuthContext = Context<{
@@ -155,7 +171,7 @@ export async function checkRateLimit(env: any, userId: string, tier: string): Pr
 	pro: 10000,
 	enterprise: 999999,
   };
-  const limit = limits[tier] ?? limits.free;
+  const limit = limits[tier] ?? 50;
 
   if (!env.KV || !userId) {
 	// KV unavailable — fail closed: deny all requests to prevent rate-limit bypass

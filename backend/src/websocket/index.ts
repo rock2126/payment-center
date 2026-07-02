@@ -10,7 +10,6 @@
  */
 
 import { Hono } from 'hono';
-import type { DurableObjectState } from '@cloudflare/workers-types';
 import type { Env } from '../index';
 
 // WebSocket 消息类型

@@ -446,16 +446,17 @@ fundFlowRoutes.get('/withdrawal/:withdrawId', async (c) => {
 
 // ── EVM 出金网络费：实时查 Ankr RPC gas price + 实时币价，而不是写死的估算值 ──────
 // 写死的表在 gas 长期低位/币价波动时会严重失真（曾经 ETH 档写死 $5，实际 <$0.02）。
-const EVM_ANKR_CHAIN: Record<string, string> = { ETH: 'eth', BSC: 'bsc', ARB: 'arbitrum', BASE: 'base' };
-const EVM_NATIVE_TOKEN: Record<string, 'ETH' | 'BNB'> = { ETH: 'ETH', ARB: 'ETH', BASE: 'ETH', BSC: 'BNB' };
+type EvmChain = 'ETH' | 'BSC' | 'ARB' | 'BASE';
+const EVM_ANKR_CHAIN: Record<EvmChain, string> = { ETH: 'eth', BSC: 'bsc', ARB: 'arbitrum', BASE: 'base' };
+const EVM_NATIVE_TOKEN: Record<EvmChain, 'ETH' | 'BNB'> = { ETH: 'ETH', ARB: 'ETH', BASE: 'ETH', BSC: 'BNB' };
 const EVM_GAS_LIMIT = 80_000; // ERC-20 transfer，与 wallet-sweep.ts 的 ERC20_GAS_LIMIT 对齐
-const EVM_ESTIMATED_TIME: Record<string, string> = { ETH: '~ 30s', BSC: '~ 15s', ARB: '< 5s', BASE: '< 5s' };
+const EVM_ESTIMATED_TIME: Record<EvmChain, string> = { ETH: '~ 30s', BSC: '~ 15s', ARB: '< 5s', BASE: '< 5s' };
 
 // 静态兜底：RPC 或价格接口拿不到数据时用，避免接口报错；仅作最后防线。
 // 按 2026-07-02 实测行情校准（非拍脑袋）：ETH baseFee ~0.075-0.1 gwei（区块 52.8% 满，不拥堵）、
 // ETH 现价 $1616、BNB gasPrice 0.1 gwei、BNB 现价 $549；下面取 ~3 倍实测值做缓冲，
 // 而不是继续用旧表假设的 ETH $2500 + 30 gwei（那套假设已经过时了两三百倍）。
-const EVM_FEE_FALLBACK: Record<string, { networkFee: string; feeToken: string; networkFeeUsdc: string }> = {
+const EVM_FEE_FALLBACK: Record<EvmChain, { networkFee: string; feeToken: string; networkFeeUsdc: string }> = {
   ETH:  { networkFee: '0.00002', feeToken: 'ETH', networkFeeUsdc: '0.03' }, // 80000 gas * 0.3 gwei * $1600
   ARB:  { networkFee: '0.00001', feeToken: 'ETH', networkFeeUsdc: '0.02' }, // L2，通常比 L1 更便宜
   BASE: { networkFee: '0.00001', feeToken: 'ETH', networkFeeUsdc: '0.02' },
@@ -464,7 +465,7 @@ const EVM_FEE_FALLBACK: Record<string, { networkFee: string; feeToken: string; n
 
 async function getEvmGasFeeEstimate(
   env: Env,
-  chain: 'ETH' | 'BSC' | 'ARB' | 'BASE'
+  chain: EvmChain
 ): Promise<{ networkFee: string; feeToken: string; estimatedTime: string; networkFeeUsdc: string }> {
   const estimatedTime = EVM_ESTIMATED_TIME[chain];
   const fallback = { ...EVM_FEE_FALLBACK[chain], estimatedTime };
@@ -580,7 +581,7 @@ fundFlowRoutes.get('/withdraw-estimate', async (c) => {
 
   let fee: { networkFee: string; feeToken: string; estimatedTime: string; networkFeeUsdc: string };
   if (chainId in EVM_ANKR_CHAIN) {
-    fee = await getEvmGasFeeEstimate(c.env, chainId as 'ETH' | 'BSC' | 'ARB' | 'BASE');
+    fee = await getEvmGasFeeEstimate(c.env, chainId as EvmChain);
   } else if (chainId === 'TRON') {
     fee = await getTronFeeEstimate(c.env);
   } else if (chainId === 'SOL') {

@@ -282,7 +282,7 @@ app.post('/consolidate', async (c: Context) => {
       firstHopOrderId: requiresTwoHop ? order.orderId : null,
       currentHop: 1,
       coboDepositId: coboDepositId || null,
-      coboTransactionId: coboTransactionId || null,
+      privyTransactionId: coboTransactionId || null,
       retryCount: 0,
       createdAt: new Date(),
       updatedAt: new Date(),
@@ -851,7 +851,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
             .update(schema.bridgeOrders)
             .set({
               status: 'pending_approval',
-              coboTransactionId: approvalResult.coboTransactionId,
+              privyTransactionId: approvalResult.coboTransactionId,
               expectedAmount: quoteData.estimation?.dstChainTokenOut?.recommendedAmount || null,
               updatedAt: new Date(),
             })
@@ -994,7 +994,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
           .set({
             orderId: newOrderId, // 更新为 DeBridge orderId
             status: 'pending',
-            coboTransactionId: contractResult.coboTransactionId,
+            privyTransactionId: contractResult.coboTransactionId,
             expectedAmount: txData.estimation?.dstChainTokenOut?.recommendedAmount || null,
             retryCount: 0, // 重置重试次数，合约调用成功后重新开始计数
             updatedAt: new Date(),
@@ -1159,7 +1159,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
           .set({
             orderId: newOrderId,
             status: 'pending',
-            coboTransactionId: contractResult.coboTransactionId,
+            privyTransactionId: contractResult.coboTransactionId,
             retryCount: 0, // 重置重试次数，合约调用成功后重新开始计数
             updatedAt: new Date(),
           })
@@ -1260,22 +1260,22 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
         // 检查 Cobo 交易状态来确认
         console.log(`[DeBridge Monitor] ⚠️ Order not found in DeBridge, checking Cobo tx status...`);
         
-        if (transactionService && localOrder.coboTransactionId) {
-          const coboTxStatus = await transactionService.getTransactionStatus(localOrder.coboTransactionId);
+        if (transactionService && localOrder.privyTransactionId) {
+          const coboTxStatus = await transactionService.getTransactionStatus(localOrder.privyTransactionId);
           
           if (coboTxStatus) {
             console.log(`[DeBridge Monitor] Cobo tx status: ${coboTxStatus.status} (${coboTxStatus.subStatus || 'N/A'})`);
             
             // 如果 Cobo 交易失败（FailedOnChain），标记订单为 failed 并允许重试
             if (coboTxStatus.status === 'Failed' || coboTxStatus.subStatus === 'FailedOnChain') {
-              console.error(`[DeBridge Monitor] ❌ Cobo tx failed on-chain: ${localOrder.coboTransactionId}`);
-              
+              console.error(`[DeBridge Monitor] ❌ Cobo tx failed on-chain: ${localOrder.privyTransactionId}`);
+
               // 重置订单到 pending_quote 状态，允许重新发起
               await db
                 .update(schema.bridgeOrders)
                 .set({
                   status: 'pending_quote', // 回到 quote 状态重新发起
-                  coboTransactionId: null,
+                  privyTransactionId: null,
                   retryCount: 0, // 重置重试次数
                   lastError: `Previous tx failed on-chain: ${coboTxStatus.failedReason || coboTxStatus.subStatus}`,
                   updatedAt: new Date(),

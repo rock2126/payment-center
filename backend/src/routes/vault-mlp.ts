@@ -424,7 +424,7 @@ async function buildPurchaseMxlpTx(
   usdcAmountLamports: bigint,
 ): Promise<string> {
   const pdas = getPdas();
-  const { MXLP_PROGRAM_ID, USDC_MINT, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID } = getKeys();
+  const { MXLP_PROGRAM_ID, USDC_MINT, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, LP_VAULT_OWNER } = getKeys();
   const discriminator = await anchorDiscriminator('purchase_mxlp');
   const amountBytes = writeU64LE(usdcAmountLamports);
 
