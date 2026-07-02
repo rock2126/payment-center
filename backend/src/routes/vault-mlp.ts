@@ -39,8 +39,8 @@ import {
   mlpVaultTransactions,
   mlpPoints,
   mlpPointsRecords,
-  marsTvlData,
-  marsApyData,
+  mlpTvlData,
+  mlpApyData,
 } from '../database/schema';
 
 // ================================================================
@@ -613,9 +613,9 @@ app.get('/info', async (c) => {
     if (c.env.D1_SAFEHERON_DATABASE) {
       const db = drizzle(c.env.D1_SAFEHERON_DATABASE);
       const apyRow = await db.select()
-        .from(marsApyData)
-        .where(eq(marsApyData.protocol, 'mxlp'))
-        .orderBy(desc(marsApyData.timestamp))
+        .from(mlpApyData)
+        .where(eq(mlpApyData.protocol, 'mxlp'))
+        .orderBy(desc(mlpApyData.timestamp))
         .limit(1);
       const [apyRowFirst] = apyRow;
       if (apyRowFirst) apy = apyRowFirst.netApy;
@@ -648,24 +648,24 @@ app.get('/historical', async (c) => {
   const since = Date.now() - days * 24 * 60 * 60 * 1000;
 
   const rows = await db.select()
-    .from(marsApyData)
+    .from(mlpApyData)
     .where(
       and(
-        eq(marsApyData.protocol, 'mxlp'),
-        sql`${marsApyData.timestamp} >= ${since}`,
+        eq(mlpApyData.protocol, 'mxlp'),
+        sql`${mlpApyData.timestamp} >= ${since}`,
       ),
     )
-    .orderBy(asc(marsApyData.timestamp));
+    .orderBy(asc(mlpApyData.timestamp));
 
   const tvlRows = await db.select()
-    .from(marsTvlData)
+    .from(mlpTvlData)
     .where(
       and(
-        eq(marsTvlData.protocol, 'mxlp'),
-        sql`${marsTvlData.timestamp} >= ${since}`,
+        eq(mlpTvlData.protocol, 'mxlp'),
+        sql`${mlpTvlData.timestamp} >= ${since}`,
       ),
     )
-    .orderBy(asc(marsTvlData.timestamp));
+    .orderBy(asc(mlpTvlData.timestamp));
 
   return c.json({
     tvl: tvlRows.map((r) => ({ timestamp: r.timestamp, value: r.tvlUsd })),

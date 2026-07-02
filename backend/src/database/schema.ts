@@ -70,9 +70,32 @@ export const permissions = sqliteTable("permissions", {
 	index("permissions_tier_idx").on(table.tier),
 ]);
 
+// 用户申请记录表（API密钥申请）
+export const applications = sqliteTable("applications", {
+ id: text("id").$defaultFn(() => nanoid()).primaryKey(),
+	userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+	type: text("type", { enum: ["api_key", "tier_upgrade", "permission_request"] }).notNull(),
+	requestedTier: text("requested_tier", { enum: ["basic", "pro", "enterprise"] }),
+	requestedPermissions: text("requested_permissions"), // JSON数组
+	reason: text("reason").notNull(), // 申请理由
+	useCase: text("use_case"), // 使用场景描述
+	expectedVolume: text("expected_volume"), // 预期请求量
+	status: text("status", { enum: ["pending", "approved", "rejected", "processing"] }).default("pending"),
+	reviewedBy: text("reviewed_by").references(() => users.id),
+	reviewComment: text("review_comment"),
+	submittedAt: integer("submitted_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
+	reviewedAt: integer("reviewed_at", { mode: "timestamp_ms" }),
+}, (table) => [
+	index("applications_user_idx").on(table.userId),
+	index("applications_status_idx").on(table.status),
+	index("applications_type_idx").on(table.type),
+	index("applications_submitted_idx").on(table.submittedAt),
+]);
+
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
 	apiKeys: many(apiKeys),
+	applications: many(applications),
 }));
 
 export const apiKeysRelations = relations(apiKeys, ({ one }) => ({
@@ -82,57 +105,60 @@ export const apiKeysRelations = relations(apiKeys, ({ one }) => ({
 	}),
 }));
 
+export const applicationsRelations = relations(applications, ({ one }) => ({
+	user: one(users, {
+		fields: [applications.userId],
+		references: [users.id],
+	}),
+	reviewer: one(users, {
+		fields: [applications.reviewedBy],
+		references: [users.id],
+	}),
+}));
+
 // Types
 export type User = typeof users.$inferSelect;
 export type ApiKey = typeof apiKeys.$inferSelect;
 export type Permission = typeof permissions.$inferSelect;
+export type Application = typeof applications.$inferSelect;
 
-// Mars Protocol 数据表
-// 协议TVL数据表 (Total Value Locked)
-export const marsTvlData = sqliteTable("mars_tvl_data", {
+// MLP 金库行情历史表
+// TVL 历史表 (Total Value Locked)
+export const mlpTvlData = sqliteTable("mlp_tvl_data", {
   id: text("id").$defaultFn(() => nanoid()).primaryKey(),
-  protocol: text("protocol").notNull(), // jupiter_lend, kamino, etc.
+  protocol: text("protocol").notNull(), // mxlp
   asset: text("asset").notNull(), // USDC, USDT, SOL, etc.
   tvl: text("tvl").notNull(), // 总锁仓价值 (使用text存储大数值)
   tvlUsd: real("tvl_usd").notNull(), // USD价值
   timestamp: integer("timestamp", { mode: "timestamp_ms" }).notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
-  index("mars_tvl_protocol_idx").on(table.protocol),
-  index("mars_tvl_asset_idx").on(table.asset),
-  index("mars_tvl_timestamp_idx").on(table.timestamp),
-  index("mars_tvl_composite_idx").on(table.protocol, table.asset, table.timestamp),
+  index("mlp_tvl_protocol_idx").on(table.protocol),
+  index("mlp_tvl_asset_idx").on(table.asset),
+  index("mlp_tvl_timestamp_idx").on(table.timestamp),
+  index("mlp_tvl_composite_idx").on(table.protocol, table.asset, table.timestamp),
 ]);
 
-// 协议APY数据表 (Annual Percentage Yield)
-export const marsApyData = sqliteTable("mars_apy_data", {
+// APY 历史表 (Annual Percentage Yield)
+export const mlpApyData = sqliteTable("mlp_apy_data", {
   id: text("id").$defaultFn(() => nanoid()).primaryKey(),
-  protocol: text("protocol").notNull(),
+  protocol: text("protocol").notNull(), // mxlp
   asset: text("asset").notNull(),
-  rawApy: real("raw_apy").notNull(), // 协议原始APY
+  rawApy: real("raw_apy").notNull(), // 原始APY
   platformFee: real("platform_fee").notNull(), // 平台费率
   netApy: real("net_apy").notNull(), // 扣除费用后的净APY
   timestamp: integer("timestamp", { mode: "timestamp_ms" }).notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).default(sql`CURRENT_TIMESTAMP`),
 }, (table) => [
-  index("mars_apy_protocol_idx").on(table.protocol),
-  index("mars_apy_asset_idx").on(table.asset),
-  index("mars_apy_timestamp_idx").on(table.timestamp),
-  index("mars_apy_composite_idx").on(table.protocol, table.asset, table.timestamp),
+  index("mlp_apy_protocol_idx").on(table.protocol),
+  index("mlp_apy_asset_idx").on(table.asset),
+  index("mlp_apy_timestamp_idx").on(table.timestamp),
+  index("mlp_apy_composite_idx").on(table.protocol, table.asset, table.timestamp),
 ]);
 
-// 关系定义
-export const marsTvlDataRelations = relations(marsTvlData, ({ one }) => ({
-  // 可以添加与其他表的关联
-}));
-
-export const marsApyDataRelations = relations(marsApyData, ({ one }) => ({
-  // 可以添加与其他表的关联
-}));
-
-// 新增类型定义
-export type MarsTvlData = typeof marsTvlData.$inferSelect;
-export type MarsApyData = typeof marsApyData.$inferSelect;
+// 类型定义
+export type MlpTvlData = typeof mlpTvlData.$inferSelect;
+export type MlpApyData = typeof mlpApyData.$inferSelect;
 
 // ==================== MLP 金库交易 & 积分表 ====================
 
