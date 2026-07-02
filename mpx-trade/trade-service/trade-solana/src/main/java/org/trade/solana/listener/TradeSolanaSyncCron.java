@@ -467,6 +467,35 @@ public class TradeSolanaSyncCron {
     }
 
     /**
+     * 把常见的技术错误签名翻译成人话，方便一眼看懂告警原因；未识别的原样截断返回。
+     */
+    private String friendlyReason(String rawError) {
+        if (rawError == null || rawError.isEmpty()) {
+            return "未知错误";
+        }
+        if (rawError.contains("custom program error: 0x1")) {
+            return "余额不足（InsufficientFunds）：转出账户当前代币余额不够支付这笔金额";
+        }
+        if (rawError.contains("Blockhash not found")) {
+            return "区块哈希已过期：网络延迟导致交易过期，下一轮重试通常能自行恢复";
+        }
+        if (rawError.toLowerCase().contains("rate limit") || rawError.contains("429") || rawError.contains("max usage")) {
+            return "RPC 被限流，非转账本身的问题";
+        }
+        return rawError.length() > 200 ? rawError.substring(0, 200) + "..." : rawError;
+    }
+
+    /**
+     * 截断地址便于扫读（如 GPDog...obyU），完整地址仍保留在详情字段里。
+     */
+    private String shortAddr(String address) {
+        if (address == null || address.length() <= 12) {
+            return address;
+        }
+        return address.substring(0, 6) + "…" + address.substring(address.length() - 4);
+    }
+
+    /**
      * 执行转账（消费/退款/划转）+ Memo 合并交易（返回 signature，null 表示失败）
      * backend /api/v1/transfer 接口已将 Memo 指令合并进同一笔 Solana 交易，
      * 返回的 privyTransactionId 即为链上 signature。
