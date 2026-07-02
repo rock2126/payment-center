@@ -73,6 +73,40 @@ const ERC20_GAS_LIMIT  = 80_000;   // ERC-20 transfer gas 上限
 const ETH_MIN_GAS      = 2_000_000_000;   // 2 gwei ETH
 const BSC_MIN_GAS      = 3_000_000_000;   // 3 gwei BSC
 
+// ── D1 分页查询（避免 .limit(10000) 硬截断） ─────────────────────────────────
+//
+// 活跃地址数一旦超过单次查询上限就会被静默截断且无告警。用 orderBy(address) +
+// offset 分页取代单次 limit，保证数据量再大也不漏，量小时（当前几百条）行为不变。
+const WALLET_PAGE_SIZE = 5000;
+
+async function fetchAllActiveWallets(
+  db: ReturnType<typeof drizzle>,
+  chainId: string
+): Promise<Array<{ walletId: string; address: string; userId: string }>> {
+  const all: Array<{ walletId: string; address: string; userId: string }> = [];
+  let offset = 0;
+
+  while (true) {
+    const page = await db.select({
+      walletId: userDepositAddresses.walletId,
+      address: userDepositAddresses.address,
+      userId: userDepositAddresses.userId,
+    })
+      .from(userDepositAddresses)
+      .where(and(eq(userDepositAddresses.chainId, chainId), eq(userDepositAddresses.status, 'active')))
+      .groupBy(userDepositAddresses.address)
+      .orderBy(userDepositAddresses.address)
+      .limit(WALLET_PAGE_SIZE)
+      .offset(offset);
+
+    all.push(...page);
+    if (page.length < WALLET_PAGE_SIZE) break;
+    offset += WALLET_PAGE_SIZE;
+  }
+
+  return all;
+}
+
 // ── Privy 工具函数 ────────────────────────────────────────────────────────────
 
 function getPrivyClient(env: Env): PrivyClient {
@@ -250,16 +284,7 @@ export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swe
   // 关键提效——不再每地址单独发 2 次 RPC，而是本地推导各 (地址×USDC/USDT) 的 ATA，
   // 再用 getMultipleAccounts 一次查 100 个账户余额：余额查询从 2N 次降到 ⌈2N/100⌉ 次。
   // 随后只对「有余额」的地址并行归集（绝大多数空地址零归集开销）。
-  const allWallets = await db.select({
-    walletId: userDepositAddresses.walletId,
-    address:  userDepositAddresses.address,
-    userId:   userDepositAddresses.userId,
-  }).from(userDepositAddresses)
-    .where(and(
-      eq(userDepositAddresses.chainId, 'SOL'),
-      eq(userDepositAddresses.status, 'active'),
-    ))
-    .limit(10000); // 安全上限
+  const allWallets = await fetchAllActiveWallets(db, 'SOL');
 
   // 手动归集：仅扫勾选的地址
   const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
@@ -724,11 +749,7 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
 
   for (const chain of chainTokenMap) {
     // 全量扫描：取所有活跃地址（不再用 maxWallets 砍扫描集），与 SOL sweep 模型对齐
-    const allWallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address, userId: userDepositAddresses.userId })
-      .from(userDepositAddresses)
-      .where(and(eq(userDepositAddresses.chainId, chain.chainId), eq(userDepositAddresses.status, 'active')))
-      .groupBy(userDepositAddresses.address)
-      .limit(10000); // 安全上限
+    const allWallets = await fetchAllActiveWallets(db, chain.chainId);
     const wallets = addrSet ? allWallets.filter(w => addrSet.has(w.address)) : allWallets;
 
     const rpcUrl = chain.rpcUrlFn(env);
@@ -900,11 +921,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
   // 全量扫描：取所有活跃 TRON 地址（不再用 maxWallets 砍扫描集），与 SOL sweep 模型对齐
-  const allWallets = await db.select({ walletId: userDepositAddresses.walletId, address: userDepositAddresses.address, userId: userDepositAddresses.userId })
-    .from(userDepositAddresses)
-    .where(and(eq(userDepositAddresses.chainId, 'TRON'), eq(userDepositAddresses.status, 'active')))
-    .groupBy(userDepositAddresses.address)
-    .limit(10000); // 安全上限
+  const allWallets = await fetchAllActiveWallets(db, 'TRON');
   const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
   const scanWallets = addrSet ? allWallets.filter(w => addrSet.has(w.address)) : allWallets;
 
