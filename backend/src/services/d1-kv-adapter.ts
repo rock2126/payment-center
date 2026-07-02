@@ -52,6 +52,39 @@ export class D1KVAdapter {
     await this.db.prepare('DELETE FROM kv_store WHERE key = ?').bind(key).run();
   }
 
+  /**
+   * Batched get for many keys — collapses N sequential round trips into
+   * ceil(N/CHUNK_SIZE) queries via `WHERE key IN (...)`. Use this instead of
+   * `Promise.all(keys.map(k => get(k)))`, which fires one D1 connection per
+   * key and can exhaust D1's concurrent-connection limit under load.
+   */
+  async getMany(keys: string[]): Promise<Map<string, string>> {
+    const result = new Map<string, string>();
+    const uniqueKeys = [...new Set(keys)];
+    if (uniqueKeys.length === 0) return result;
+
+    const now = Math.floor(Date.now() / 1000);
+    const CHUNK_SIZE = 90; // D1's hard cap is 100 bound params per query, not SQLite's 999
+
+    for (let i = 0; i < uniqueKeys.length; i += CHUNK_SIZE) {
+      const chunk = uniqueKeys.slice(i, i + CHUNK_SIZE);
+      const placeholders = chunk.map(() => '?').join(',');
+      const { results } = await this.db
+        .prepare(`SELECT key, value, expires_at FROM kv_store WHERE key IN (${placeholders})`)
+        .bind(...chunk)
+        .all<{ key: string; value: string; expires_at: number | null }>();
+
+      for (const row of results ?? []) {
+        // Matches get()'s boundary exactly: expired is `expires_at < now`, so valid is `>= now`.
+        if (row.expires_at === null || row.expires_at >= now) {
+          result.set(row.key, row.value);
+        }
+      }
+    }
+
+    return result;
+  }
+
   async list(options?: {
     prefix?: string;
     limit?: number;

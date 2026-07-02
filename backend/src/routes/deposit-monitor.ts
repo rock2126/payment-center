@@ -20,6 +20,7 @@
 import { Hono } from 'hono';
 import { eq, and } from 'drizzle-orm';
 import type { Env } from '../index';
+import type { D1KVAdapter } from '../services/d1-kv-adapter';
 import { LiFiSwapService } from '../services/lifiSwapService';
 import { recordLedgerEvent, completeDeposit, reportChannelException } from '../services/ledger';
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
@@ -1924,38 +1925,65 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
  * 获取所有需要监控的钱包
  * 🔥 支持 Privy 钱包（使用 solana:wallet:trade-account:* 键）
  */
+// D1-backed KV is a real DB round trip per key — batch reads via IN (...)
+// instead of firing one D1 connection per key through Promise.all.
+async function kvGetMany(env: Env, keys: string[]): Promise<Map<string, string>> {
+  const kv = env.KV as unknown as D1KVAdapter | undefined;
+  if (!kv || keys.length === 0) return new Map();
+  return kv.getMany(keys);
+}
+
 async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; address: string; userId: string }>> {
   const wallets: Array<{ chain: string; address: string; userId: string }> = [];
 
   // 🔥 1. 首先从 KV 获取 Privy Server Wallet（使用 trade-account 作为 key）
   const privyPrefix = 'solana:wallet:trade-account:';
   const privyList = await env.KV?.list({ prefix: privyPrefix, limit: 1000 });
-  
-  if (privyList?.keys) {
-    console.log(`[DepositMonitor] Found ${privyList.keys.length} Privy wallets in KV`);
-    await Promise.all(privyList.keys.map(async (key) => {
-      const tradeAccountId = key.name.replace(privyPrefix, '');
-      const walletId = await env.KV?.get(key.name);
-      
-      if (walletId) {
-        const addressKey = `solana:wallet:address:${walletId}`;
-        const address = await env.KV?.get(addressKey);
-        
+
+  if (privyList?.keys && privyList.keys.length > 0) {
+    const tradeAccountIds = privyList.keys.map((key) => key.name.replace(privyPrefix, ''));
+    console.log(`[DepositMonitor] Found ${tradeAccountIds.length} Privy wallets in KV`);
+
+    // Round 1: batch-fetch solana/evm/tron walletIds for every trade account
+    const walletIdKeys: string[] = [];
+    for (const id of tradeAccountIds) {
+      walletIdKeys.push(
+        `solana:wallet:trade-account:${id}`,
+        `evm:wallet:trade-account:${id}`,
+        `tron:wallet:trade-account:${id}`
+      );
+    }
+    const walletIds = await kvGetMany(env, walletIdKeys);
+
+    // Round 2: batch-fetch addresses for whatever walletIds resolved above
+    const addressKeys: string[] = [];
+    for (const id of tradeAccountIds) {
+      const solWalletId = walletIds.get(`solana:wallet:trade-account:${id}`);
+      const evmWalletId = walletIds.get(`evm:wallet:trade-account:${id}`);
+      const tronWalletId = walletIds.get(`tron:wallet:trade-account:${id}`);
+      if (solWalletId) addressKeys.push(`solana:wallet:address:${solWalletId}`);
+      if (evmWalletId) addressKeys.push(`evm:wallet:address:${evmWalletId}`);
+      if (tronWalletId) addressKeys.push(`tron:wallet:address:${tronWalletId}`);
+    }
+    const addresses = await kvGetMany(env, addressKeys);
+
+    for (const tradeAccountId of tradeAccountIds) {
+      const solWalletId = walletIds.get(`solana:wallet:trade-account:${tradeAccountId}`);
+      const evmWalletId = walletIds.get(`evm:wallet:trade-account:${tradeAccountId}`);
+      const tronWalletId = walletIds.get(`tron:wallet:trade-account:${tradeAccountId}`);
+
+      if (solWalletId) {
+        const address = addresses.get(`solana:wallet:address:${solWalletId}`);
         if (address) {
           console.log(`[DepositMonitor] 📍 Wallet: ${address.slice(0, 12)}... -> tradeAccountId: ${tradeAccountId}`);
           wallets.push({ chain: 'solana', address, userId: tradeAccountId });
         } else {
-          console.warn(`[DepositMonitor] ⚠️ No address found for walletId: ${walletId}, tradeAccountId: ${tradeAccountId}`);
+          console.warn(`[DepositMonitor] ⚠️ No address found for walletId: ${solWalletId}, tradeAccountId: ${tradeAccountId}`);
         }
 
         // 🔥 同时获取该 tradeAccount 的 EVM 和 TRON 地址（用于入金监控）
-        const [evmWalletId, tronWalletId] = await Promise.all([
-          env.KV?.get(`evm:wallet:trade-account:${tradeAccountId}`),
-          env.KV?.get(`tron:wallet:trade-account:${tradeAccountId}`),
-        ]);
-
         if (evmWalletId) {
-          const evmAddress = await env.KV?.get(`evm:wallet:address:${evmWalletId}`);
+          const evmAddress = addresses.get(`evm:wallet:address:${evmWalletId}`);
           if (evmAddress && !wallets.some(w => w.address === evmAddress && w.chain === 'ethereum')) {
             wallets.push({ chain: 'ethereum', address: evmAddress, userId: tradeAccountId });
             wallets.push({ chain: 'bsc', address: evmAddress, userId: tradeAccountId });
@@ -1963,7 +1991,7 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
         }
 
         if (tronWalletId) {
-          const tronAddress = await env.KV?.get(`tron:wallet:address:${tronWalletId}`);
+          const tronAddress = addresses.get(`tron:wallet:address:${tronWalletId}`);
           if (tronAddress && !wallets.some(w => w.address === tronAddress && w.chain === 'tron')) {
             wallets.push({ chain: 'tron', address: tronAddress, userId: tradeAccountId });
           }
@@ -1971,7 +1999,7 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
       } else {
         console.warn(`[DepositMonitor] ⚠️ No walletId found for tradeAccount: ${tradeAccountId}`);
       }
-    }));
+    }
   }
 
   // 🔥 2. 也从 D1 数据库获取（userDepositAddresses 表）
@@ -2027,30 +2055,36 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
     const prefix = `${chain}:wallet:user:`;
     const list = await env.KV?.list({ prefix, limit: 1000 });
 
-    if (list?.keys) {
-      await Promise.all(list.keys.map(async (key) => {
+    if (list?.keys && list.keys.length > 0) {
+      const walletIds = await kvGetMany(env, list.keys.map((key) => key.name));
+
+      const addressKeys: string[] = [];
+      for (const key of list.keys) {
+        const walletId = walletIds.get(key.name);
+        if (walletId) addressKeys.push(`${chain}:wallet:address:${walletId}`);
+      }
+      const addressesByWalletId = await kvGetMany(env, addressKeys);
+
+      for (const key of list.keys) {
         const userId = key.name.replace(prefix, '');
-        const walletId = await env.KV?.get(key.name);
-        
-        if (walletId) {
-          const addressKey = `${chain}:wallet:address:${walletId}`;
-          const address = await env.KV?.get(addressKey);
-          
-          if (address) {
-            // 避免重复
-            const exists = wallets.some(w => w.address === address);
-            if (!exists) {
-              // EVM 钱包需要展开到所有 EVM 链
-              if (chain === 'evm') {
-                wallets.push({ chain: 'ethereum', address, userId });
-                wallets.push({ chain: 'bsc', address, userId });
-              } else {
-                wallets.push({ chain, address, userId });
-              }
-            }
+        const walletId = walletIds.get(key.name);
+        if (!walletId) continue;
+
+        const address = addressesByWalletId.get(`${chain}:wallet:address:${walletId}`);
+        if (!address) continue;
+
+        // 避免重复
+        const exists = wallets.some(w => w.address === address);
+        if (!exists) {
+          // EVM 钱包需要展开到所有 EVM 链
+          if (chain === 'evm') {
+            wallets.push({ chain: 'ethereum', address, userId });
+            wallets.push({ chain: 'bsc', address, userId });
+          } else {
+            wallets.push({ chain, address, userId });
           }
         }
-      }));
+      }
     }
   }
 
@@ -2075,10 +2109,8 @@ export async function checkAllWalletDeposits(env: Env): Promise<{
     console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 
     // 🔥 热钱包过滤：只扫描 30 分钟内打开过充值页面的钱包
-    const hotFlags = await Promise.all(
-      wallets.map(wallet => env.KV?.get(`deposit:hot:${wallet.chain}:${wallet.address}`))
-    );
-    const hotWallets = wallets.filter((_, i) => !!hotFlags[i]);
+    const hotFlags = await kvGetMany(env, wallets.map(wallet => `deposit:hot:${wallet.chain}:${wallet.address}`));
+    const hotWallets = wallets.filter(wallet => hotFlags.has(`deposit:hot:${wallet.chain}:${wallet.address}`));
     const skipped = wallets.length - hotWallets.length;
     console.log(`[DepositMonitor] Hot wallets: ${hotWallets.length}, skipped cold: ${skipped}`);
 
@@ -2547,12 +2579,9 @@ export async function scanAllWalletDeposits(env: Env): Promise<{
   const allDeposits: DepositDetection[] = [];
   let skipped = 0;
 
-  // 并发获取所有热钱包标记，再并发扫描热钱包
-  const hotFlags = await Promise.all(
-    wallets.map(wallet => env.KV?.get(`deposit:hot:${wallet.chain}:${wallet.address}`))
-  );
-
-  const hotWallets = wallets.filter((_, i) => !!hotFlags[i]);
+  // 批量获取所有热钱包标记，再并发扫描热钱包
+  const hotFlags = await kvGetMany(env, wallets.map(wallet => `deposit:hot:${wallet.chain}:${wallet.address}`));
+  const hotWallets = wallets.filter(wallet => hotFlags.has(`deposit:hot:${wallet.chain}:${wallet.address}`));
   skipped = wallets.length - hotWallets.length;
 
   const depositResults = await Promise.all(
