@@ -180,8 +180,7 @@ binding = "AI"
 [[d1_databases]]
 binding = "D1_SAFEHERON_DATABASE"
 database_name = "d1-safeheron-database"
-database_id = "92a1d8b6-70d2-4a1b-a0fb-c130295c7498"
-migrations_dir = "drizzle/safeheron"
+database_id = "94e21e41-8b30-486c-9ea4-075b9e60fc5d"
 
 # ✅ KV Namespaces removed — replaced by D1KVAdapter (see src/services/d1-kv-adapter.ts)
 
@@ -262,8 +261,7 @@ binding = "AI"
 [[env.development.d1_databases]]
 binding = "D1_SAFEHERON_DATABASE"
 database_name = "d1-safeheron-database"
-database_id = "92a1d8b6-70d2-4a1b-a0fb-c130295c7498"
-migrations_dir = "drizzle/safeheron"
+database_id = "94e21e41-8b30-486c-9ea4-075b9e60fc5d"
 
 # KV removed — replaced by D1KVAdapter
 
