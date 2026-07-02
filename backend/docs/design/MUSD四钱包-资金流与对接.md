@@ -18,7 +18,7 @@
 | **活动支出钱包** | `musd_activity` | 平台运营活动奖励 / 赠金专项发放 | `GyZgpqGGvudXnqsctbHz58UgWFT5c7Z8oMCjtvQC9Wzr` | `accountszrnh3b8rlmroom5y7e0c8f83d169001` (MUSD Activities) | 500 |
 
 > 逻辑与物理均独立托管。查账户/地址：`GET /api/v1/safeheron/accounts`（X-Api-Key = ADMIN）。
-> 备付金由温钱包 9GCW 经 `/api/musd/warm-transfer` 划入（不铸造，总量不变）。
+> 备付金由`8UbHf****` 是MUSD USB 国库硬件钱包 划入（不铸造，总量不变）。
 
 ---
 
