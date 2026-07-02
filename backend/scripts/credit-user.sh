@@ -18,7 +18,10 @@
 set -euo pipefail
 
 # ===== 配置(改这里) =====
-KEY="${MULLET_ADMIN_KEY:-c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0}"
+# MULLET_ADMIN_KEY 必须通过环境变量传入，不要把真实 admin key 硬编码进脚本
+# （之前的默认值已经泄露进 git 历史，必须在 Cloudflare 上轮换 ADMIN_API_KEY）。
+: "${MULLET_ADMIN_KEY:?Set MULLET_ADMIN_KEY in your environment before running this script}"
+KEY="${MULLET_ADMIN_KEY}"
 BASE="${MULLET_API_BASE:-https://api.mulletfinance.xyz}"
 TOKEN_ID="SOL_USDC"
 CHAIN_ID="SOL"

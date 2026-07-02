@@ -13,6 +13,12 @@ services:
       - TZ=Asia/Shanghai
       - TRADE_SERVICE_API_KEY=${TRADE_SERVICE_API_KEY}
       - LARK_ERROR_WEBHOOK_URL=${LARK_ERROR_WEBHOOK_URL}
+      # 以下密钥均从 .env 注入，源码里不再硬编码（泄露的旧值需在各自控制台轮换）
+      - MULLET_DB_PASSWORD=${MULLET_DB_PASSWORD}
+      - MULLET_RABBITMQ_PASSWORD=${MULLET_RABBITMQ_PASSWORD}
+      - MULLET_BACKEND_API_KEY=${MULLET_BACKEND_API_KEY}
+      - ANKR_API_KEY=${ANKR_API_KEY}
+      - SOLANA_WALLET_PRIVATE_KEY=${SOLANA_WALLET_PRIVATE_KEY}
     command:
       --spring.cloud.nacos.config.server-addr=${NACOS_ADDR}
       --spring.cloud.nacos.discovery.server-addr=${NACOS_ADDR}

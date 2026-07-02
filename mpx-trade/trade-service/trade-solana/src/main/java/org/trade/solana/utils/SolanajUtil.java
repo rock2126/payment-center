@@ -24,20 +24,16 @@ public class SolanajUtil {
 
 	/**
 	 * 本地主钱包私钥
+	 * 必须通过 SOLANA_WALLET_PRIVATE_KEY 环境变量注入（Base58 编码的 64 字节密钥）。
+	 * 之前的版本把私钥明文硬编码在源码里并提交进 git，已泄露，必须在链上生成新钱包并轮换。
 	 * @return
 	 */
 	public static Account walletPrivateKey() {
-		// 将私钥转换为字符串
-		int[] secretKey = {116,117,239,129,165,32,14,28,218,132,231,236,47,150,18,119,18,224,157,55,0,229,250,153,49,46,34,3,205,165,193,224,31,21,198,85,134,31,54,211,242,90,158,68,81,136,196,63,149,200,8,228,32,203,84,64,149,142,0,79,239,84,200,192}; // ASCII码
-		byte[] secretKeyBytes = new byte[secretKey.length];
-		for (int i = 0; i < secretKey.length; i++) {
-			secretKeyBytes[i] = (byte) (secretKey[i] & 0xFF); // 强制转换并截断
+		String base58Key = System.getenv("SOLANA_WALLET_PRIVATE_KEY");
+		if (base58Key == null || base58Key.isBlank()) {
+			throw new IllegalStateException("SOLANA_WALLET_PRIVATE_KEY 环境变量未配置");
 		}
-		String privateKey = Base58.encode(secretKeyBytes);
-//        System.out.println("私钥: " + privateKey + "\n");
-		Account walletPrivateKey = new Account(Base58.decode(privateKey));
-
-		return walletPrivateKey;
+		return new Account(Base58.decode(base58Key));
 	}
 
 	/**

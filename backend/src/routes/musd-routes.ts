@@ -42,7 +42,11 @@ function requireAdminKey(env: Env, req: { header: (name: string) => string | und
   const provided = req.header('X-API-Key')
     || req.header('X-Admin-Key')
     || req.header('Authorization')?.replace(/^Bearer\s+/i, '');
-  return provided === env.ADMIN_API_KEY;
+  if (!provided) return false;
+  // 常量时间比较，防止时序攻击逐字节猜出 ADMIN_API_KEY
+  const a = new TextEncoder().encode(provided);
+  const b = new TextEncoder().encode(env.ADMIN_API_KEY);
+  return a.length === b.length && crypto.subtle.timingSafeEqual(a, b);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

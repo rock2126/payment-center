@@ -4,6 +4,7 @@ import org.p2p.solanaj.core.Account;
 import org.p2p.solanaj.rpc.RpcException;
 import org.springblade.core.tool.api.R;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Profile;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -20,10 +21,12 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 
 /**
- * 链上充值
+ * 链上充值（仅供 devnet 手动测试用，未鉴权 + 在 blade.secure.skip-url 白名单里，
+ * 绝不能带进生产环境，故只在 dev/test profile 下注册这个 controller）
  */
 @RestController
 @RequestMapping("recharge")
+@Profile({"dev", "test"})
 public class RechargeSwapController {
 
 	@Autowired

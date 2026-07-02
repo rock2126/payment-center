@@ -51,6 +51,7 @@ import {
   checkAndIncrementWithdrawLimit,
   checkSlippage,
 } from '../services/riskControl';
+import { verifyServiceKey } from '../middleware/service-auth';
 
 // ─── Bridge sourceAmount 精度归一化 ───────────────────────────────────────────
 // 各链稳定币小数位：只有 BSC USDT/USDC 是 18 dec，其余均 6 dec
@@ -432,13 +433,17 @@ app.post('/withdraw', async (c: Context) => {
       }, 400);
     }
 
-    // 🔒 出金安全验证（OTP 令牌校验）
+    // 🔒 出金安全验证（OTP 令牌校验，强制要求，且必须与请求的 userId 一致，
+    //    防止攻击者用自己账号验证通过后，冒充他人 userId 发起出金）
     const verifyCode = body.verifyCode as string | undefined;
-    if (verifyCode) {
+    if (!verifyCode) {
+      return c.json({ success: false, code: 401, msg: '缺少安全验证令牌，请先完成 OTP 验证' }, 401);
+    }
+    {
       const debridgeVerifyDb = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
       const { validateVerifyCode } = await import('./verify-routes');
       const tokenCheck = await validateVerifyCode(verifyCode, debridgeVerifyDb);
-      if (!tokenCheck.valid) {
+      if (!tokenCheck.valid || tokenCheck.userId !== userId) {
         return c.json({ success: false, code: 401, msg: '安全验证令牌无效或已过期，请重新验证' }, 401);
       }
     }
@@ -1618,6 +1623,14 @@ async function updateUserBalance(
 }
 
 // ==================== 调试端点 ====================
+// 仅限内部/运维调用：暴露用户桥接订单数据，且 /debug/check 会触发真实的
+// Cobo 合约调用，必须挡在服务间鉴权后面，不能匿名可达。
+app.use('/debug/*', async (c: Context, next) => {
+  if (!verifyServiceKey(c)) {
+    return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
+  }
+  return next();
+});
 
 /**
  * GET /debug/pending - 查看所有待处理订单（仅调试）

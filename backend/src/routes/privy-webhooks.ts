@@ -931,17 +931,18 @@ app.post('/privy', async (c) => {
   const env = c.env;
 
   try {
-    // 1. 验证签名（生产环境必须）
+    // 1. 验证签名（fail-closed：未配置签名密钥时拒绝请求，不能把伪造 payload 当真事件处理）
     const signingKey = env.PRIVY_WEBHOOK_SIGNING_KEY;
-    
-    if (signingKey) {
-      const isValid = await verifyWebhookSignature(c.req.raw, signingKey);
-      if (!isValid) {
-        console.error('[Privy Webhook] Invalid signature - rejecting request');
-        return c.json({ error: 'Invalid signature' }, 401);
-      }
-    } else {
-      console.warn('[Privy Webhook] No signing key configured - skipping verification');
+
+    if (!signingKey) {
+      console.error('[Privy Webhook] PRIVY_WEBHOOK_SIGNING_KEY not configured - rejecting request');
+      return c.json({ error: 'Webhook signature verification not configured' }, 503);
+    }
+
+    const isValid = await verifyWebhookSignature(c.req.raw, signingKey);
+    if (!isValid) {
+      console.error('[Privy Webhook] Invalid signature - rejecting request');
+      return c.json({ error: 'Invalid signature' }, 401);
     }
 
     // 2. 解析 payload

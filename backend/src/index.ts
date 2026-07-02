@@ -231,7 +231,9 @@ app.use('*', prettyJSON());
 app.use('*', cors({
 	origin: (origin, c) => {
 		const allowedRaw = c.env.ALLOWED_ORIGINS;
-		if (!allowedRaw || allowedRaw === '*') return origin || null;
+		// fail-closed：未配置 ALLOWED_ORIGINS 时拒绝所有跨域请求，只有显式设为 '*' 才放开
+		if (!allowedRaw) return null;
+		if (allowedRaw === '*') return origin || null;
 		const allowed = allowedRaw.split(',').map((o: string) => o.trim());
 		return allowed.includes(origin) ? origin : null;
 	},

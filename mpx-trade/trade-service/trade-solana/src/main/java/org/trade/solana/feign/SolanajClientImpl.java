@@ -238,11 +238,22 @@ public class SolanajClientImpl implements ISolanajClient {
 			log.info("Feign提现: solanaSyncId={}, tradeAccountId={}, amount={}",
 					withdrawVO.getSolanaSyncId(), withdrawVO.getTradeAccountId(), withdrawVO.getAmount());
 
-			// 创建本地交易记录
-			PrivyTransactionEntity entity = privyTransactionService.createWithdrawTransaction(
-					withdrawVO.getSolanaSyncId(), withdrawVO.getTradeAccountId(),
-					withdrawVO.getWalletAddress(), withdrawVO.getToAddress(),
-					withdrawVO.getAmount(), withdrawVO.getBusinessId(), withdrawVO.getRemark());
+			// 幂等检查（与 TradeSolanaSyncCron.executeTransferWithMemo 相同的模式）：
+			// 已提交/成功则直接返回既有结果；否则复用同一条记录而不是重复插入。
+			// 防止 Feign 调用被重试（网络超时重发等）导致重复出金。
+			PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(withdrawVO.getSolanaSyncId());
+			if (existing != null
+					&& (PrivyTransactionStatus.SUBMITTED.equals(existing.getStatus())
+						|| PrivyTransactionStatus.SUCCESS.equals(existing.getStatus()))) {
+				log.warn("提现已提交，跳过重复调用: solanaSyncId={}, privyTxId={}",
+						withdrawVO.getSolanaSyncId(), existing.getPrivyTransactionId());
+				return R.data(FundsChangeResultVO.success(existing.getPrivyTransactionId()));
+			}
+			PrivyTransactionEntity entity = existing != null ? existing
+					: privyTransactionService.createWithdrawTransaction(
+						withdrawVO.getSolanaSyncId(), withdrawVO.getTradeAccountId(),
+						withdrawVO.getWalletAddress(), withdrawVO.getToAddress(),
+						withdrawVO.getAmount(), withdrawVO.getBusinessId(), withdrawVO.getRemark());
 
 			// 调用 backend API 执行提现
 			PrivyWithdrawRequest request = new PrivyWithdrawRequest();
@@ -323,12 +334,22 @@ public class SolanajClientImpl implements ISolanajClient {
 				return R.data(FundsChangeResultVO.fail("不支持的 changeType: " + changeType));
 			}
 
-			// 创建本地交易记录
-			PrivyTransactionEntity entity = privyTransactionService.createTransferTransaction(
-					transferVO.getSolanaSyncId(), transferVO.getTradeAccountId(),
-					fromAddress, toAddress,
-					transferVO.getAmount(), changeType,
-					transferVO.getBusinessId(), transferVO.getRemark());
+			// 幂等检查（与 TradeSolanaSyncCron.executeTransferWithMemo 相同的模式）：
+			// 已提交/成功则直接返回既有结果；否则复用同一条记录而不是重复插入。
+			PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(transferVO.getSolanaSyncId());
+			if (existing != null
+					&& (PrivyTransactionStatus.SUBMITTED.equals(existing.getStatus())
+						|| PrivyTransactionStatus.SUCCESS.equals(existing.getStatus()))) {
+				log.warn("转账已提交，跳过重复调用: solanaSyncId={}, changeType={}, privyTxId={}",
+						transferVO.getSolanaSyncId(), changeType, existing.getPrivyTransactionId());
+				return R.data(FundsChangeResultVO.success(existing.getPrivyTransactionId()));
+			}
+			PrivyTransactionEntity entity = existing != null ? existing
+					: privyTransactionService.createTransferTransaction(
+						transferVO.getSolanaSyncId(), transferVO.getTradeAccountId(),
+						fromAddress, toAddress,
+						transferVO.getAmount(), changeType,
+						transferVO.getBusinessId(), transferVO.getRemark());
 
 			// 调用 backend API 执行转账
 			PrivyTransferRequest request = new PrivyTransferRequest();

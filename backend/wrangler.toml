@@ -236,7 +236,7 @@ JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations for Development
-HELIUS_API_KEY = "3e4462af-f2b9-4a36-9387-a649c63273d3"
+# HELIUS_API_KEY must be set via `wrangler secret put HELIUS_API_KEY` — do not hardcode it here (leaked key must be rotated in the Helius dashboard).
 SOLANA_CLUSTER = "mainnet-beta"
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 
@@ -272,7 +272,7 @@ JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations for Production
-HELIUS_API_KEY = "3e4462af-f2b9-4a36-9387-a649c63273d3"
+# HELIUS_API_KEY must be set via `wrangler secret put HELIUS_API_KEY` — do not hardcode it here (leaked key must be rotated in the Helius dashboard).
 SOLANA_CLUSTER = "mainnet-beta"
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 

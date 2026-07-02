@@ -9,10 +9,47 @@
  */
 
 import { Hono } from 'hono';
+import { drizzle } from 'drizzle-orm/d1';
+import { eq, and } from 'drizzle-orm';
 import type { Env } from '../index';
 import { trackTransactionBroadcasted, trackTransactionConfirmed, trackTransactionFailed, type ChainType } from '../services/transaction-tracker';
+import * as schema from '../database/privy-schema';
+import { verifyServiceKey } from '../middleware/service-auth';
 
 const app = new Hono<{ Bindings: Env }>();
+
+const CHAIN_TO_COBO_CHAIN_ID: Record<'ethereum' | 'tron' | 'solana', string> = {
+  ethereum: 'ETH',
+  tron: 'TRON',
+  solana: 'SOL',
+};
+
+/**
+ * 校验 address 确实属于 privyUserId 名下的钱包，防止任意第三方地址被冒领薅空 faucet。
+ */
+async function isAddressOwnedByUser(
+  privyUserId: string,
+  chain: 'ethereum' | 'tron' | 'solana',
+  address: string,
+  env: Env
+): Promise<boolean> {
+  if (!env.D1_SAFEHERON_DATABASE) return false;
+  const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
+  const chainId = CHAIN_TO_COBO_CHAIN_ID[chain];
+
+  const rows = await db
+    .select({ address: schema.coboAddresses.address })
+    .from(schema.coboAddresses)
+    .innerJoin(schema.coboWallets, eq(schema.coboWallets.walletId, schema.coboAddresses.walletId))
+    .where(
+      and(
+        eq(schema.coboWallets.userId, privyUserId),
+        eq(schema.coboAddresses.chainId, chainId)
+      )
+    );
+
+  return rows.some((r) => r.address.toLowerCase() === address.toLowerCase());
+}
 
 /**
  * VIP 等级配置
@@ -435,6 +472,13 @@ app.post('/sponsor', async (c) => {
       return c.json({ success: false, message: 'Invalid privyUserId parameter' }, 400);
     }
 
+    // 🔒 校验 address 确实属于 privyUserId，防止任意第三方地址被冒领薅空 faucet 热钱包
+    const owned = await isAddressOwnedByUser(privyUserId, chain as 'ethereum' | 'tron' | 'solana', address, c.env)
+      .catch(() => false);
+    if (!owned) {
+      return c.json({ success: false, message: 'Address does not belong to privyUserId' }, 403);
+    }
+
     // 执行充值
     const result = await sponsorWallet(chain as any, address, privyUserId, c.env);
 
@@ -542,6 +586,10 @@ app.get('/status/:chain/:address', async (c) => {
  * }
  */
 app.post('/set-vip', async (c) => {
+  // 🔒 设置 VIP 等级直接决定 faucet 单次放款上限，只能由运营/服务端调用，不能自助
+  if (!verifyServiceKey(c)) {
+    return c.json({ success: false, message: 'Unauthorized' }, 401);
+  }
   try {
     const body = await c.req.json();
     const { privyUserId, tier } = body;

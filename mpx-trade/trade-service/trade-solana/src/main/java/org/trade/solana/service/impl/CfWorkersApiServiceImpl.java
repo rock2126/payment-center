@@ -195,24 +195,23 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     private static final String MUSD_MINT = "MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd";
 
     /**
-     * Ankr premium RPC（专供本类的诊断性余额查询用，不占 connectMainnet() 那个 Helius 主力配额）。
-     * key 来自 Server-Access.md，全链 premium、IP allowlist 已设 0.0.0.0/0。
-     */
-    private static final String ANKR_SOLANA_RPC_URL =
-        "https://rpc.ankr.com/solana/a8014bfeff7b3e631ad8f683830a986d7ff84d6e098e1357fd375fc8a4efe321";
-
-    /**
      * 查询地址的链上 MUSD 余额，仅用于失败告警附加信息——查询本身出错不影响主流程。
-     * 走独立的 Ankr RPC（而不是 connectMainnet() 的 Helius），避免密集失败时和主业务
-     * 的充值轮询/交易查询抢同一个 Helius 配额、互相拖累限流；仍保留一次重试兜偶发抖动。
+     * 走独立的 Ankr RPC（而不是 connectMainnet() 的主力配额），避免密集失败时和主业务
+     * 的充值轮询/交易查询抢同一份配额、互相拖累限流；仍保留一次重试兜偶发抖动。
+     * ANKR_API_KEY 必须通过环境变量注入（之前硬编码在源码里的 key 已泄露进 git，需轮换）。
      */
     private String queryMusdBalance(String address) {
         if (address == null || address.isEmpty()) {
             return "N/A(无地址)";
         }
+        String ankrApiKey = System.getenv("ANKR_API_KEY");
+        if (ankrApiKey == null || ankrApiKey.isBlank()) {
+            return "N/A(ANKR_API_KEY未配置)";
+        }
+        String ankrSolanaRpcUrl = "https://rpc.ankr.com/solana/" + ankrApiKey;
         for (int attempt = 1; attempt <= 2; attempt++) {
             try {
-                RpcClient rpcClient = SolanajConnectUtil.connectCustom(ANKR_SOLANA_RPC_URL);
+                RpcClient rpcClient = SolanajConnectUtil.connectCustom(ankrSolanaRpcUrl);
                 PublicKey account = rpcClient.getApi().getTokenAccountsByOwner(new PublicKey(address), new PublicKey(MUSD_MINT));
                 if (account == null) {
                     return "0(无MUSD账户)";
@@ -268,11 +267,11 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
                 ? queryMusdBalance(request.getFromAddress())
                 : "N/A(非MUSD转账)";
             // 同上：不在这里打 ERROR，避免和调用方的统一告警重复。
-            log.warn("转账异常: tradeAccountId={}, fromAddress当前MUSD余额={}, error={}",
-                request.getTradeAccountId(), fromMusdBalance, e.getMessage());
+            log.warn("转账异常: tradeAccountId={}, fromAddress={}, 当前MUSD余额={}, error={}",
+                request.getTradeAccountId(), request.getFromAddress(), fromMusdBalance, e.getMessage());
             PrivyTransferResponse errorResponse = new PrivyTransferResponse();
             errorResponse.setSuccess(false);
-            errorResponse.setError(e.getMessage() + " | fromAddress当前MUSD余额=" + fromMusdBalance);
+            errorResponse.setError(e.getMessage() + " | fromAddress=" + request.getFromAddress() + " 当前MUSD余额=" + fromMusdBalance);
             return errorResponse;
         }
     }

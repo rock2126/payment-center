@@ -411,14 +411,15 @@ export class SafeheronClient {
     request: CosignerV3Request,
   ): Promise<{ valid: boolean; bizContent?: CosignerV3BizContent }> {
     try {
-      if (this.cosignerPublicKeyPem) {
-        const verifyKey = await importRsaPssVerifyKey(this.cosignerPublicKeyPem);
-        const verifyContent = `bizContent=${request.bizContent}&timestamp=${request.timestamp}&version=${request.version}`;
-        const valid = await rsaPssVerify(verifyKey, request.sig, verifyContent);
-        if (!valid) return { valid: false };
-      } else {
-        console.warn('[Safeheron] SAFEHERON_COSIGNER_PUBLIC_KEY not configured – skipping Co-Signer sig verification');
+      // fail-closed：这个签名门控真实 MPC 签名放行(APPROVE/REJECT)，未配置公钥时绝不能放行
+      if (!this.cosignerPublicKeyPem) {
+        console.error('[Safeheron] SAFEHERON_COSIGNER_PUBLIC_KEY not configured – rejecting Co-Signer callback');
+        return { valid: false };
       }
+      const verifyKey = await importRsaPssVerifyKey(this.cosignerPublicKeyPem);
+      const verifyContent = `bizContent=${request.bizContent}&timestamp=${request.timestamp}&version=${request.version}`;
+      const valid = await rsaPssVerify(verifyKey, request.sig, verifyContent);
+      if (!valid) return { valid: false };
 
       const decoded = JSON.parse(atob(request.bizContent)) as CosignerV3BizContent;
       return { valid: true, bizContent: decoded };

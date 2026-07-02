@@ -471,8 +471,6 @@ export async function validateVerifyCode(
   db: ReturnType<typeof drizzle>
 ): Promise<{ valid: boolean; userId?: string; purpose?: string }> {
   if (!verifyCode) return { valid: false };
-  // 测试后门：verifyCode=123456 直接通过
-  if (verifyCode === '123456') return { valid: true, userId: 'test-bypass', purpose: 'test' };
   const now = new Date();
   const rows = await db
     .select()

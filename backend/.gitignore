@@ -92,12 +92,14 @@ indexer/subgraph.yaml
 !indexer/subgraph.bsc.yaml
 !indexer/subgraph.bsc-testnet.yaml
 
-# ==================== 
+# ====================
 # API Keys & Secrets
 # ====================
 .secrets/
+.secrets.json
 api-keys.json
 auth-tokens.json
+set_secrets.sh.local
 
 # ==================== 
 # Performance & Monitoring
