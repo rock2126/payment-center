@@ -1390,13 +1390,13 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
                     try {
                       const mdSchemaBridge = await import('../database/safeheron-schema');
                       const mdDbBridge = drizzle(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaBridge });
-                      const { chainNetwork: cnBridge, contractAddress: caBridge } = resolveSourceChainInfo(localOrder.sourceChain, localOrder.sourceToken);
+                      const { chainNetwork: cnBridge, contractAddress: caBridge, coinKey: ckBridge } = resolveSourceChainInfo(localOrder.sourceChain, localOrder.sourceToken);
                       await mdDbBridge.insert(mdSchemaBridge.musdDeposits).values({
                         tradeAccountId: localOrder.userId,
                         musdAddress: issuedMusdAddrBridge,
                         musdTxHash: null,
                         amount: (Number(mintAmount) / 1_000_000).toFixed(6),
-                        coinKey: 'SOL_USDC',
+                        coinKey: ckBridge,
                         depositTxHash: orderId,
                         safeheronTxKey: musdIssueTxKeyBridge,
                         chainNetwork: cnBridge,

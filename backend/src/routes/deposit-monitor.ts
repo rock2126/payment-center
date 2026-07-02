@@ -116,13 +116,14 @@ export async function logMusdDepositInsertFailure(
   }
 }
 
-// direct 模式（chain 为小写如 'ethereum'/'bsc'/'tron'/'solana'）→ 原始链网络名 + 合约地址，写 musd_deposit 审计用
-export function resolveSourceChainInfo(chain: string, symbol: string): { chainNetwork: string; contractAddress: string | null } {
+// direct 模式（chain 为小写如 'ethereum'/'bsc'/'tron'/'solana'）→ 原始链网络名 + 合约地址 + coinKey，写 musd_deposit 审计用
+export function resolveSourceChainInfo(chain: string, symbol: string): { chainNetwork: string; contractAddress: string | null; coinKey: string } {
   const shortMap: Record<string, string> = { ethereum: 'ETH', bsc: 'BSC', tron: 'TRON', solana: 'SOL' };
   const short = shortMap[chain] ?? chain.toUpperCase();
   return {
     chainNetwork: SOURCE_CHAIN_NETWORK[chain.toUpperCase()] ?? chain,
     contractAddress: SOURCE_CONTRACT_ADDRESS[`${short}_${symbol}`] ?? null,
+    coinKey: `${short}_${symbol}`,
   };
 }
 
@@ -932,13 +933,13 @@ export async function checkWalletDeposits(
                     const { drizzle: drzlMdD } = await import('drizzle-orm/d1');
                     const mdSchemaD = await import('../database/safeheron-schema');
                     const mdDbD = drzlMdD(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaD });
-                    const { chainNetwork: cnD, contractAddress: caD } = resolveSourceChainInfo(chain, symbol);
+                    const { chainNetwork: cnD, contractAddress: caD, coinKey: ckD } = resolveSourceChainInfo(chain, symbol);
                     const insD = await mdDbD.insert(mdSchemaD.musdDeposits).values({
                       tradeAccountId: privyUserId,
                       musdAddress: issuedMusdAddrD,
                       musdTxHash: null,
                       amount: (Number(mintAmount) / 1_000_000).toFixed(6),
-                      coinKey: 'SOL_USDC',
+                      coinKey: ckD,
                       depositTxHash: issuanceTxKey,
                       safeheronTxKey: musdIssueTxKeyD,
                       chainNetwork: cnD,
@@ -1030,13 +1031,13 @@ export async function checkWalletDeposits(
                     const { drizzle: drzlMd1 } = await import('drizzle-orm/d1');
                     const mdSchema1 = await import('../database/safeheron-schema');
                     const mdDb1 = drzlMd1(env.D1_SAFEHERON_DATABASE, { schema: mdSchema1 });
-                    const { chainNetwork: cn1, contractAddress: ca1 } = resolveSourceChainInfo(chain, symbol);
+                    const { chainNetwork: cn1, contractAddress: ca1, coinKey: ck1 } = resolveSourceChainInfo(chain, symbol);
                     const ins1 = await mdDb1.insert(mdSchema1.musdDeposits).values({
                       tradeAccountId: privyUserId,
                       musdAddress: issuedMusdAddr1,
                       musdTxHash: null,
                       amount: (Number(mintAmount) / 1_000_000).toFixed(6),
-                      coinKey: 'SOL_USDC',
+                      coinKey: ck1,
                       depositTxHash: issuanceTxKey1,
                       safeheronTxKey: musdIssueTxKey1,
                       chainNetwork: cn1,
@@ -1179,13 +1180,13 @@ export async function checkWalletDeposits(
                     const { drizzle: drzlMdUsdt } = await import('drizzle-orm/d1');
                     const mdSchemaUsdt = await import('../database/safeheron-schema');
                     const mdDbUsdt = drzlMdUsdt(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaUsdt });
-                    const { chainNetwork: cnUsdt, contractAddress: caUsdt } = resolveSourceChainInfo(chain, symbol);
+                    const { chainNetwork: cnUsdt, contractAddress: caUsdt, coinKey: ckUsdt } = resolveSourceChainInfo(chain, symbol);
                     const insUsdt = await mdDbUsdt.insert(mdSchemaUsdt.musdDeposits).values({
                       tradeAccountId: privyUserId,
                       musdAddress: issuedMusdAddrUsdt,
                       musdTxHash: null,
                       amount: (Number(mintAmount) / 1_000_000).toFixed(6),
-                      coinKey: 'SOL_USDC',
+                      coinKey: ckUsdt,
                       depositTxHash: issuanceTxKey,
                       safeheronTxKey: musdIssueTxKeyUsdt,
                       chainNetwork: cnUsdt,
@@ -1682,13 +1683,13 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
                 const { drizzle: drzlMd } = await import('drizzle-orm/d1');
                 const mdSchema = await import('../database/safeheron-schema');
                 const mdDb = drzlMd(env.D1_SAFEHERON_DATABASE, { schema: mdSchema });
-                const { chainNetwork: cn4, contractAddress: ca4 } = resolveSourceChainInfo(deposit.chain, deposit.token);
+                const { chainNetwork: cn4, contractAddress: ca4, coinKey: ck4 } = resolveSourceChainInfo(deposit.chain, deposit.token);
                 const ins = await mdDb.insert(mdSchema.musdDeposits).values({
                   tradeAccountId,
                   musdAddress: issuedMusdAddr,
                   musdTxHash: null,                 // 确认后由 webhook 回填真实链上 tx
                   amount: (Number(mintAmountForD1) / 1_000_000).toFixed(6),
-                  coinKey: 'SOL_USDC',
+                  coinKey: ck4,
                   depositTxHash: issuanceTxKey2,
                   safeheronTxKey: musdIssueTxKey,
                   chainNetwork: cn4,

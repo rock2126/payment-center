@@ -99,13 +99,13 @@ async function dispatchByType(env: Env, task: ChainTask): Promise<string> {
         try {
           const mdSchema = await import('../database/safeheron-schema');
           const mdDb = drizzle(env.D1_SAFEHERON_DATABASE, { schema: mdSchema });
-          const { chainNetwork, contractAddress } = resolveSourceChainInfo(m.sourceChain ?? 'solana', m.sourceToken ?? 'USDC');
+          const { chainNetwork, contractAddress, coinKey } = resolveSourceChainInfo(m.sourceChain ?? 'solana', m.sourceToken ?? 'USDC');
           await mdDb.insert(mdSchema.musdDeposits).values({
             tradeAccountId,
             musdAddress: r.musdAddress,
             musdTxHash: null,
             amount: (Number(amount) / 1_000_000).toFixed(6),
-            coinKey: 'SOL_USDC',
+            coinKey,
             depositTxHash,
             safeheronTxKey: musdIssueTxKeyRetry,
             chainNetwork,
