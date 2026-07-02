@@ -777,7 +777,7 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
 
   const header = hasAlert ? '🚨 MUSD 四钱包余额告警' : '💰 MUSD 四钱包余额巡检';
   const footer = hasAlert
-    ? '⚠️ 备付金不足会导致对应业务（入金发放/结算/返佣/活动）直接报错，请从温钱包 9GCW 经 POST /api/musd/warm-transfer 补充。'
+    ? '⚠️ 备付金余额不足，可能影响入金发放/结算/返佣/活动等业务的正常处理，请及时充值。'
     : '';
 
   console.log(`[MusdWalletMonitor] hasAlert=${hasAlert}`);
