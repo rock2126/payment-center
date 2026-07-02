@@ -525,6 +525,15 @@ public class TradeSolanaSyncCron {
             if (changeType == 3) {
                 toAddress = settlementVault;
             }
+            // changeType=4：trade-core 把用户钱包写在 from_address（to 留空），取它补全 toAddress，
+            // 让日志和 privy_transaction 记录不再是 null。仅作展示——backend 的 changeType=4 分支
+            // 按 tradeAccountId 自行解析实际收款地址，不信任这里传的值（表内地址出现过与 D1
+            // 不一致的脏数据，如 syncId=421 的 87Zxz7…）。
+            if (changeType == 4 && (toAddress == null || toAddress.isEmpty())
+                    && entity.getFromAddress() != null && !entity.getFromAddress().isEmpty()
+                    && !entity.getFromAddress().equals(settlementVault)) {
+                toAddress = entity.getFromAddress();
+            }
             // changeType=4（退款/盈利发放）且 tradeAccountId 存在时，toAddress 可为空——
             // backend 会通过 tradeAccountId 自动解析用户 Solana 钱包地址
             if ((toAddress == null || toAddress.isEmpty())
