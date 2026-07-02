@@ -87,6 +87,17 @@ public interface IPrivyTransactionService extends IService<PrivyTransactionEntit
     List<PrivyTransactionEntity> getPendingWithdrawals(int limit);
 
     /**
+     * 待确认的结算类交易：成交盈利/退款(changeType=4)、返佣赠金(6)。
+     * 这些经 Safeheron 平台钱包签名，privy_transaction_id 是 Safeheron txKey（非 Solana 签名），
+     * 由 pollSafeheronSettlementAndCallback 查通用状态接口拿真实 txHash 后再 RPC 确认、回调 trade-core。
+     * 不含 changeType=3(消费/亏损) 与 5(划转)——两者由用户 Privy 钱包签名（真实签名），仍走原提交即回调路径。
+     *
+     * @param limit 最大数量
+     * @return 待确认的结算交易列表
+     */
+    List<PrivyTransactionEntity> getPendingSettlements(int limit);
+
+    /**
      * 重试交易
      */
     boolean retryTransaction(PrivyTransactionEntity entity);

@@ -24,10 +24,13 @@ public class TradeCoreCallbackServiceImpl implements ITradeCoreCallbackService {
     @Override
     public boolean callbackRecordStatusSuccess(Long solanaSyncId, String signature, BigDecimal fee, Long slot) {
         try {
-            log.info("回调交易系统 - 上链成功: solanaSyncId={}, signature={}, fee={}, slot={}", 
-                solanaSyncId, signature, fee, slot);
-            
+            log.info("回调交易系统 - 上链成功: solanaSyncId={}, signature={}, fee={}, slot={}, realTxHash={}",
+                solanaSyncId, signature, fee, slot, signature);
+
             RecordStatusReturnDTO dto = RecordStatusReturnDTO.success(solanaSyncId, signature, fee, slot);
+            // 结算(成交/返佣/赠金)只有单笔链上交易，signature 即真实链上 txHash；
+            // 按需同时占位 realTxHash=signature，方便 trade-core 侧与出金统一取 realTxHash 字段。
+            dto.setRealTxHash(signature);
             R result = tradeCoreClient.recordStatusReturn(dto);
             
             if (result != null && result.isSuccess()) {

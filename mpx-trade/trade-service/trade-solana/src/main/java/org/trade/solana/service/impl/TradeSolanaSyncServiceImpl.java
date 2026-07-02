@@ -40,57 +40,8 @@ public class TradeSolanaSyncServiceImpl extends ServiceImpl<TradeSolanaSyncMappe
         return list(queryWrapper);
     }
 
-    @Override
-    public List<TradeSolanaSyncEntity> getWaitingConfirmRecords() {
-        QueryWrapper<TradeSolanaSyncEntity> queryWrapper = new QueryWrapper<>();
-        queryWrapper.eq("status", TradeSyncStatus.SOLANA_WAIT.getCode());
-        queryWrapper.isNotNull("signature");
-        queryWrapper.ne("signature", "");
-        queryWrapper.orderByAsc("id");
-        return list(queryWrapper);
-    }
-
-    @Override
-    public boolean updateStatus(Long id, String signature, TradeSyncStatus status) {
-        UpdateWrapper<TradeSolanaSyncEntity> updateWrapper = new UpdateWrapper<>();
-        updateWrapper.eq("id", id);
-        updateWrapper.set("signature", signature);
-        updateWrapper.set("status", status.getCode());
-        updateWrapper.set("update_time", new Date());
-        return update(updateWrapper);
-    }
-
-    @Override
-    public boolean updateSuccess(Long id, String signature, BigDecimal fee, Long slot) {
-        UpdateWrapper<TradeSolanaSyncEntity> updateWrapper = new UpdateWrapper<>();
-        updateWrapper.eq("id", id);
-        updateWrapper.set("signature", signature);
-        updateWrapper.set("fee", fee);
-        updateWrapper.set("slot", slot);
-        updateWrapper.set("status", TradeSyncStatus.SOLANA_SUCCESS.getCode());
-        updateWrapper.set("update_time", new Date());
-        updateWrapper.set("finish_time", new Date());
-        return update(updateWrapper);
-    }
-
-    @Override
-    public boolean updateFailed(Long id, String error, boolean isWithdrawRefund) {
-        UpdateWrapper<TradeSolanaSyncEntity> updateWrapper = new UpdateWrapper<>();
-        updateWrapper.eq("id", id);
-        updateWrapper.set("error", error);
-        updateWrapper.set("update_time", new Date());
-        
-        if (isWithdrawRefund) {
-            // 出金失败，状态设为退款
-            updateWrapper.set("status", TradeSyncStatus.WITHDRAW_FAIL_REFUND.getCode());
-            updateWrapper.set("finish_time", new Date());
-        } else {
-            // 其他失败，保持等待状态等待重试或人工处理
-            updateWrapper.set("status", TradeSyncStatus.SOLANA_WAIT.getCode());
-        }
-        
-        return update(updateWrapper);
-    }
+    // 注：getWaitingConfirmRecords / updateStatus / updateSuccess / updateFailed（status=20 等待确认那套）
+    // 已废弃删除 —— 无任何调用方；结算终态由 pollSafeheronSettlementAndCallback 依 Safeheron 状态驱动。
 
     @Override
     public boolean hasPendingPriorRecords(Long tradeAccountId, Long currentId) {

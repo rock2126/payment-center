@@ -205,10 +205,18 @@ public class TradeSolanaSyncCron {
                     return false;
                 }
                 sentCooldown.put(entity.getId(), System.currentTimeMillis());
-                log.info("成交记录（含 Memo）上链成功: id={}, tradeAccountId={}, amount={}, changeType={}, signature={}",
-                    entity.getId(), entity.getTradeAccountId(), tradeAmount, changeType, signature);
-                tradeCoreCallbackService.callbackMemoSent(
-                    entity.getId(), signature, entity.getTradeAccountId());
+                // changeType=3（亏损/手续费，用户钱包签名）：维持原逻辑，提交即回调 trade-core。
+                // changeType=4（盈利，MUSD_LD 平台钱包 Safeheron 签名）：提交只拿到 Safeheron txKey，
+                //   此处【不回调】，由 pollSafeheronSettlementAndCallback 拿到真实链上 txHash 后才回调（避免把 txKey 当签名）。
+                if (changeType == 3) {
+                    log.info("成交亏损/手续费（含 Memo）已提交: id={}, tradeAccountId={}, amount={}, signature={}",
+                        entity.getId(), entity.getTradeAccountId(), tradeAmount, signature);
+                    tradeCoreCallbackService.callbackMemoSent(
+                        entity.getId(), signature, entity.getTradeAccountId());
+                } else {
+                    log.info("成交盈利（含 Memo）已提交 Safeheron，待确认后回调 trade-core: id={}, tradeAccountId={}, amount={}, txKey={}",
+                        entity.getId(), entity.getTradeAccountId(), tradeAmount, signature);
+                }
                 return true;
             }
 
@@ -231,10 +239,10 @@ public class TradeSolanaSyncCron {
                     return false;
                 }
                 sentCooldown.put(entity.getId(), System.currentTimeMillis());
-                log.info("返佣/赠金（含 Memo）上链成功: id={}, type={}, tradeAccountId={}, toAddress={}, signature={}",
+                // changeType=6（返佣/赠金，平台钱包 Safeheron 签名）：提交只拿到 Safeheron txKey，
+                // 【不回调】，由 pollSafeheronSettlementAndCallback 拿真实链上 txHash 后才回调。
+                log.info("返佣/赠金（含 Memo）已提交 Safeheron，待确认后回调 trade-core: id={}, type={}, tradeAccountId={}, toAddress={}, txKey={}",
                     entity.getId(), entity.getType(), entity.getTradeAccountId(), toAddr, signature);
-                tradeCoreCallbackService.callbackMemoSent(
-                    entity.getId(), signature, entity.getTradeAccountId());
                 return true;
             }
 
@@ -276,10 +284,18 @@ public class TradeSolanaSyncCron {
                     return false;
                 }
                 sentCooldown.put(entity.getId(), System.currentTimeMillis());
-                log.info("转账（含 Memo）上链成功: id={}, tradeAccountId={}, changeType={}, signature={}",
-                    entity.getId(), entity.getTradeAccountId(), changeType, signature);
-                tradeCoreCallbackService.callbackMemoSent(
-                    entity.getId(), signature, entity.getTradeAccountId());
+                // changeType=3(消费)/5(划转)：用户 Privy 钱包签名，提交即拿到真实 Solana 签名 → 维持原逻辑提交即回调。
+                // changeType=4(退款)：MUSD_LD 平台钱包 Safeheron 签名，提交只拿到 Safeheron txKey →
+                //   【不回调】，由 pollSafeheronSettlementAndCallback 拿真实链上 txHash 后才回调。
+                if (changeType == 3 || changeType == 5) {
+                    log.info("消费/划转（含 Memo）已提交: id={}, tradeAccountId={}, changeType={}, signature={}",
+                        entity.getId(), entity.getTradeAccountId(), changeType, signature);
+                    tradeCoreCallbackService.callbackMemoSent(
+                        entity.getId(), signature, entity.getTradeAccountId());
+                } else {
+                    log.info("退款（含 Memo）已提交 Safeheron，待确认后回调 trade-core: id={}, tradeAccountId={}, changeType={}, txKey={}",
+                        entity.getId(), entity.getTradeAccountId(), changeType, signature);
+                }
                 return true;
             }
 
@@ -616,97 +632,98 @@ public class TradeSolanaSyncCron {
     }
 
     /**
-     * 链上交易确认（每 5 秒执行一次）
-     * 
-     * 扫描 status=20（等待确认）的记录，
-     * 查询 Solana 链确认交易状态，
-     * 成功后回调交易系统
+     * 成交盈利/返佣/赠金结算的 Safeheron 终态确认 + 回调 trade-core（每 30 秒执行一次）
+     *
+     * 背景：这些结算(changeType 4/6)经 Safeheron 平台钱包签名，提交只拿到 Safeheron txKey（非真实链上签名），
+     * 故提交时【不回调】trade-core（见 syncToSolana）。本任务与出金同理：查 Safeheron 通用状态接口拿真实链上 txHash，
+     * 再做一次 Solana RPC 确认取 fee/slot，只有【真正链上成功】才回调 trade-core（带真实 signature+fee/slot → trade-core status=30）。
+     *
+     * - Safeheron success + 真实 txHash：RPC 确认无误 → callbackRecordStatusSuccess（唯一一次终态回调）→ privy_transaction 置 SUCCESS。
+     * - Safeheron failed/rejected，或链上 err：callbackRecordStatusFailed（trade-core 账目对齐）→ 置 FAILED，不自动重发（避免双花）。
+     * - 其它(pending/processing/broadcasting)：不动，下一轮再查。
      */
-    @Scheduled(cron = "0/5 * * * * ?")
-    public void confirmedTransaction() {
+    @Scheduled(cron = "0/30 * * * * ?")
+    public void pollSafeheronSettlementAndCallback() {
         try {
-            List<Long> confirmedIds = new ArrayList<>();
-            
-            // 1. 查询等待确认的记录
-            List<TradeSolanaSyncEntity> waitingList = tradeSolanaSyncService.getWaitingConfirmRecords();
-            if (waitingList.isEmpty()) {
+            List<PrivyTransactionEntity> list = privyTransactionService.getPendingSettlements(50);
+            if (list.isEmpty()) {
                 return;
             }
-
-            // 2. 获取 RPC 客户端
             RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
-
-            // 3. 遍历确认交易
-            for (TradeSolanaSyncEntity entity : waitingList) {
+            for (PrivyTransactionEntity ptx : list) {
+                Long syncId = ptx.getSyncSolanaId();
                 try {
-                    String signature = entity.getSignature();
-                    if (signature == null || signature.isEmpty()) {
+                    String sfTxId = ptx.getPrivyTransactionId(); // Safeheron txKey
+                    if (syncId == null || sfTxId == null || sfTxId.isEmpty()) {
                         continue;
                     }
-
-                    // Safeheron 出金：privyTransactionId 是 Safeheron 内部 key（非 Solana 88位base58签名）
-                    // 需向 Worker 查询真实链上 txHash，获得后替换 signature 再走正常确认路径
-                    if (!isSolanaSignature(signature)) {
-                        String txHash = fetchSafeheronWithdrawTxHash(entity.getId(), signature);
-                        if (txHash == null) {
-                            continue; // 未完成，继续等待
-                        }
-                        entity.setSignature(txHash);
-                        tradeSolanaSyncService.updateById(entity);
-                        signature = txHash;
-                        log.info("Safeheron 出金获得 txHash: syncId={}, txHash={}", entity.getId(), txHash);
-                    }
-
-                    // 查询链上交易
-                    ConfirmedTransaction transaction = rpcClient.getApi().getTransaction(signature);
-                    if (transaction == null || transaction.getMeta() == null) {
-                        // 交易还未确认，继续等待
+                    // 1. 查 Safeheron 真实链上 txHash（webhook 回填后才有值）
+                    org.trade.solana.vo.privy.PrivyWithdrawStatusResponse st =
+                            cfWorkersApiService.getSafeheronTxStatus(ptx.getRequestId(), sfTxId);
+                    if (st == null) {
                         continue;
                     }
+                    String chainStatus = st.getData() != null ? st.getData().getStatus() : null;
 
-                    BigDecimal fee = new BigDecimal(transaction.getMeta().getFee());
-                    Long slot = transaction.getSlot();
-
-                    if (transaction.getMeta().getErr() == null) {
-                        // ✅ 交易成功
-                        tradeSolanaSyncService.updateSuccess(entity.getId(), signature, fee, slot);
-                        confirmedIds.add(entity.getId());
-                        
-                        // 🔥 回调交易系统
-                        tradeCoreCallbackService.callbackRecordStatusSuccess(
-                            entity.getId(), signature, fee, slot);
-                        
-                        log.info("链上交易确认成功: id={}, signature={}", entity.getId(), signature);
-                    } else {
-                        // ❌ 交易失败
-                        String errorMsg = transaction.getMeta().getErr().toString();
-                        boolean isWithdraw = TradeSyncType.WITHDRAW.equals(entity.getType());
-                        boolean isTransfer = TradeSyncType.ACCOUNT_TRANSFER.equals(entity.getType())
-                                || TradeSyncType.COMMISSION.equals(entity.getType())
-                                || TradeSyncType.GIFT.equals(entity.getType())
-                                || TradeSyncType.TRADE_RECORD.equals(entity.getType());
-                        tradeSolanaSyncService.updateFailed(entity.getId(), errorMsg, isWithdraw);
-                        
-                        // 出金失败 → 回调 trade-core 退款
-                        // 账户资金划转失败 → 回调 trade-core（Privy 资金已动，链上 Memo 未记录，账目需对齐）
-                        // 成交记录/修改保证金 → 无资金转移，不回调，由 trade-core 决策是否重试上链
-                        if (isWithdraw || isTransfer) {
-                            tradeCoreCallbackService.callbackRecordStatusFailed(
-                                entity.getId(), signature, errorMsg);
+                    if (st.isSuccess() && st.getTxHash() != null && !st.getTxHash().isEmpty()) {
+                        String realTxHash = st.getTxHash();
+                        // 2. Solana RPC 二次确认 + 取 fee/slot（fee/slot 非空 trade-core 才置为终态 30）
+                        ConfirmedTransaction tx;
+                        try {
+                            tx = rpcClient.getApi().getTransaction(realTxHash);
+                        } catch (RpcException e) {
+                            log.warn("结算确认 RPC 异常，下一轮重试: syncId={}, txHash={}", syncId, realTxHash, e);
+                            continue;
                         }
-                        
-                        log.error("链上交易确认失败: id={}, type={}, error={}", entity.getId(), entity.getType(), errorMsg);
+                        if (tx == null || tx.getMeta() == null) {
+                            continue; // 链上尚未可查，下一轮再试
+                        }
+                        BigDecimal fee = new BigDecimal(tx.getMeta().getFee());
+                        Long slot = tx.getSlot();
+                        if (tx.getMeta().getErr() == null) {
+                            // ✅ 真正链上成功 → 唯一一次终态回调
+                            boolean done = tradeCoreCallbackService.callbackRecordStatusSuccess(syncId, realTxHash, fee, slot);
+                            if (done) {
+                                ptx.setStatus(PrivyTransactionStatus.SUCCESS);
+                                ptx.setTxHash(realTxHash);
+                                ptx.setFee(fee);
+                                ptx.setSlot(slot);
+                                ptx.setUpdatedAt(System.currentTimeMillis());
+                                privyTransactionService.updateById(ptx);
+                                log.info("结算最终成功并回调 trade-core: syncId={}, changeType={}, txHash={}",
+                                        syncId, ptx.getChangeType(), realTxHash);
+                            } else {
+                                log.warn("结算回调 trade-core 失败(可重试)，下一轮重试: syncId={}, txHash={}", syncId, realTxHash);
+                            }
+                        } else {
+                            // ❌ 链上执行失败 → 回调失败让 trade-core 账目对齐，置 FAILED 不再重发
+                            String errorMsg = tx.getMeta().getErr().toString();
+                            tradeCoreCallbackService.callbackRecordStatusFailed(syncId, realTxHash, errorMsg);
+                            ptx.setStatus(PrivyTransactionStatus.FAILED);
+                            ptx.setTxHash(realTxHash);
+                            ptx.setFailReason(errorMsg.length() > 500 ? errorMsg.substring(0, 500) : errorMsg);
+                            ptx.setUpdatedAt(System.currentTimeMillis());
+                            privyTransactionService.updateById(ptx);
+                            log.error("【结算链上失败，已回调 trade-core 对齐】syncId={}, changeType={}, txHash={}, error={}",
+                                    syncId, ptx.getChangeType(), realTxHash, errorMsg);
+                        }
+                    } else if ("failed".equalsIgnoreCase(chainStatus) || "rejected".equalsIgnoreCase(chainStatus)) {
+                        // Safeheron 侧失败/拒绝 → 回调失败对齐，置 FAILED（人工核实，不自动重发避免双花）
+                        tradeCoreCallbackService.callbackRecordStatusFailed(syncId, sfTxId, "Safeheron " + chainStatus);
+                        ptx.setStatus(PrivyTransactionStatus.FAILED);
+                        ptx.setFailReason("Safeheron " + chainStatus);
+                        ptx.setUpdatedAt(System.currentTimeMillis());
+                        privyTransactionService.updateById(ptx);
+                        log.error("【结算 Safeheron 失败，已回调 trade-core 对齐，需人工核实】syncId={}, requestId={}, status={}, txKey={}",
+                                syncId, ptx.getRequestId(), chainStatus, sfTxId);
                     }
-                } catch (RpcException e) {
-                    log.error("确认交易 RPC 异常: id={}", entity.getId(), e);
+                    // pending/processing/broadcasting → 不动，下一轮再查
+                } catch (Exception e) {
+                    log.error("结算轮询回调异常: syncId={}", syncId, e);
                 }
             }
-
-            if (!confirmedIds.isEmpty()) {
-                log.info("链上交易确认完成: 数量={}, IDs={}", confirmedIds.size(), JSON.toJSONString(confirmedIds));
-            }
         } catch (Exception e) {
-            log.error("链上交易确认异常: ", e);
+            log.error("结算轮询回调任务异常: ", e);
         }
     }
 
@@ -886,47 +903,9 @@ public class TradeSolanaSyncCron {
         }
     }
 
-    /**
-     * 失败记录自动重置定时任务（每 10 分钟执行一次）
-     * 将失败状态的记录在一定时间后重置为 INIT_CREATE，重新进入待上链队列
-     */
-    @Scheduled(cron = "0 */10 * * * ?")
-    public void resetFailedRecords() {
-        try {
-            // 查询等待确认超时的记录（status=20 且超过 30 分钟）
-            QueryWrapper<TradeSolanaSyncEntity> queryWrapper = new QueryWrapper<>();
-            queryWrapper.eq("status", TradeSyncStatus.SOLANA_WAIT.getCode());
-            queryWrapper.apply("create_time < DATE_SUB(NOW(), INTERVAL 30 MINUTE)");
-            queryWrapper.orderByAsc("id");
-            List<TradeSolanaSyncEntity> failedList = tradeSolanaSyncService.list(queryWrapper);
-
-            int resetCount = 0;
-            for (TradeSolanaSyncEntity syncEntity : failedList) {
-                try {
-                    // 重置为初始状态，重新进入待上链队列
-                    TradeSolanaSyncEntity updateEntity = new TradeSolanaSyncEntity();
-                    updateEntity.setId(syncEntity.getId());
-                    updateEntity.setStatus(TradeSyncStatus.INIT_CREATE);
-                    updateEntity.setSignature(null);
-                    updateEntity.setError("超时重置");
-                    boolean updated = tradeSolanaSyncService.updateById(updateEntity);
-                    if (updated) {
-                        resetCount++;
-                        log.warn("自动重置超时记录: id={}, tradeAccountId={}", 
-                            syncEntity.getId(), syncEntity.getTradeAccountId());
-                    }
-                } catch (Exception e) {
-                    log.error("重置失败记录异常: id={}", syncEntity.getId(), e);
-                }
-            }
-
-            if (resetCount > 0) {
-                log.info("本次重置超时记录数量: {}", resetCount);
-            }
-        } catch (Exception e) {
-            log.error("重置失败记录任务异常: ", e);
-        }
-    }
+    // 注：原 resetFailedRecords（status=20 超 30 分钟重置重发）已删除。
+    // 新流程无任何地方置 status=20，且 Safeheron 异步确认可能 >30 分钟，超时重发会有双花风险；
+    // 结算终态由 pollSafeheronSettlementAndCallback 依据 Safeheron 状态驱动，不再靠超时重置。
 
     /**
      * 更新关联业务表的 signature
@@ -1025,48 +1004,5 @@ public class TradeSolanaSyncCron {
             }
         }
         return "SOL_USDC"; // 默认 Solana USDC
-    }
-
-    /**
-     * 判断字符串是否为合法的 Solana 交易签名（64字节 base58 编码，固定 88 字符）。
-     * Safeheron 内部 txKey（如 txsoqxh3b83181580...）长度远小于 88，可靠区分。
-     */
-    private static boolean isSolanaSignature(String s) {
-        return s != null && s.length() == 88;
-    }
-
-    /**
-     * 向 Worker 查询 Safeheron 出金的真实链上 txHash。
-     * 仅在 Safeheron 完成 MPC 签名并广播后，Worker webhook 才会回填 txHash。
-     *
-     * @param syncId    trade_solana_sync 主键（用于日志）
-     * @param sfTxKey   Safeheron 内部 txKey（privyTransactionId 字段值）
-     * @return 真实链上 txHash（Solana 88位/ETH 0x开头），未完成时返回 null
-     */
-    private String fetchSafeheronWithdrawTxHash(Long syncId, String sfTxKey) {
-        // 从 PrivyTransactionEntity 取 requestId（与发起提现时的 requestId 一致）
-        PrivyTransactionEntity ptx = privyTransactionService.getBySyncSolanaId(syncId);
-        if (ptx == null || ptx.getRequestId() == null || ptx.getRequestId().isEmpty()) {
-            log.debug("Safeheron 出金等待: syncId={}, sfTxKey={}, PrivyTransactionEntity 或 requestId 未找到",
-                    syncId, sfTxKey);
-            return null;
-        }
-        try {
-            org.trade.solana.vo.privy.PrivyWithdrawStatusResponse status =
-                    cfWorkersApiService.getWithdrawStatus(ptx.getRequestId());
-            if (status != null && status.isSuccess()) {
-                String txHash = status.getTxHash();
-                if (txHash != null && !txHash.isEmpty()) {
-                    return txHash;
-                }
-            }
-            log.debug("Safeheron 出金 txHash 未就绪: syncId={}, requestId={}, status={}",
-                    syncId, ptx.getRequestId(),
-                    status != null && status.getData() != null ? status.getData().getStatus() : "unknown");
-        } catch (Exception e) {
-            log.warn("查询 Safeheron 出金状态失败: syncId={}, requestId={}",
-                    syncId, ptx.getRequestId(), e);
-        }
-        return null;
     }
 }

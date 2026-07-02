@@ -1905,6 +1905,75 @@ export function createCoboRoutes() {
     });
   });
 
+  // GET /api/v1/transaction/status?requestId=xxx （或 &safeheronTxId=xxx）
+  // 通用 Safeheron 交易状态查询：按 requestId 跨 txKey 前缀（withdraw:/settle4_/gift_）或直接按 safeheronTxId
+  // 查 safeheron_transactions 拿真实链上 txHash + status。用于成交/返佣/划转结算的终态确认（不止出金）。
+  // Auth: TRADE_SERVICE_API_KEY 或 ADMIN_API_KEY
+  app.get('/transaction/status', async (c) => {
+    const requestId = c.req.query('requestId');
+    const safeheronTxId = c.req.query('safeheronTxId');
+    if (!requestId && !safeheronTxId) {
+      return c.json({ ok: false, error: 'requestId or safeheronTxId is required' }, 400);
+    }
+
+    const auth = c.req.header('X-Api-Key') ?? c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+    const envAny = c.env as any;
+    if (auth !== envAny.TRADE_SERVICE_API_KEY && auth !== envAny.ADMIN_API_KEY) {
+      return c.json({ ok: false, error: 'Unauthorized' }, 401);
+    }
+    if (!c.env.D1_SAFEHERON_DATABASE) {
+      return c.json({ ok: false, error: 'D1_SAFEHERON_DATABASE not configured' }, 500);
+    }
+
+    const { drizzle: drzl } = await import('drizzle-orm/d1');
+    const { eq: deq, inArray: dInArray } = await import('drizzle-orm');
+    const sfSchema = await import('../database/safeheron-schema');
+    const db = drzl(c.env.D1_SAFEHERON_DATABASE, { schema: sfSchema });
+
+    let rows: any[] = [];
+    // 1) 优先按 safeheronTxId 精确查（Java 侧持有的 privyTransactionId 即为该值）
+    if (safeheronTxId) {
+      rows = await db
+        .select()
+        .from(sfSchema.safeheronTransactions)
+        .where(deq(sfSchema.safeheronTransactions.safeheronTxId, safeheronTxId))
+        .limit(1);
+    }
+    // 2) 退化：按 requestId 重建各业务前缀的 txKey 候选（与 privy-routes 构造方式保持一致）
+    if (rows.length === 0 && requestId) {
+      const sanitized = requestId.replace(/[^a-zA-Z0-9]/g, '');
+      const candidates = [
+        `withdraw:${requestId}`,
+        `settle4_${sanitized}`.slice(0, 60),
+        `gift_${sanitized}`.slice(0, 60),
+      ];
+      rows = await db
+        .select()
+        .from(sfSchema.safeheronTransactions)
+        .where(dInArray(sfSchema.safeheronTransactions.txKey, candidates))
+        .limit(1);
+    }
+
+    if (rows.length === 0) {
+      return c.json({ ok: false, error: 'Transaction not found', requestId, safeheronTxId }, 404);
+    }
+    const row = rows[0]!;
+    return c.json({
+      ok: true,
+      data: {
+        requestId: requestId ?? null,
+        txKey: row.txKey,
+        safeheronTxId: row.safeheronTxId,
+        txHash: row.txHash,          // 真实链上 hash（Safeheron webhook 回填后才有值）
+        status: row.status,          // pending | processing | broadcasting | success | failed | rejected
+        toAddress: row.toAddress,
+        amount: row.amount,
+        coin: row.coin,
+        chainType: row.chainType,
+      },
+    });
+  });
+
   // GET /safeheron/accounts — 列出所有 Safeheron 账户及各链地址（用于配置热钱包 secrets）
   app.get('/safeheron/accounts', async (c) => {
     const auth = c.req.header('X-Api-Key') ?? c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');

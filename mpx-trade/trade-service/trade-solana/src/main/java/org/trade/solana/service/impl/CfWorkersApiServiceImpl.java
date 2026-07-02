@@ -337,6 +337,44 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     }
 
     @Override
+    public PrivyWithdrawStatusResponse getSafeheronTxStatus(String requestId, String safeheronTxId) {
+        StringBuilder urlBuilder = new StringBuilder(buildUrl("/api/v1/transaction/status"));
+        boolean hasQuery = false;
+        if (requestId != null && !requestId.isEmpty()) {
+            urlBuilder.append("?requestId=").append(requestId);
+            hasQuery = true;
+        }
+        if (safeheronTxId != null && !safeheronTxId.isEmpty()) {
+            urlBuilder.append(hasQuery ? "&" : "?").append("safeheronTxId=").append(safeheronTxId);
+        }
+        String url = urlBuilder.toString();
+        log.debug("查询 Safeheron 交易状态: requestId={}, safeheronTxId={}", requestId, safeheronTxId);
+        try {
+            HttpEntity<Void> entity = new HttpEntity<>(buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                PrivyWithdrawStatusResponse result = JSON.parseObject(response.getBody(), PrivyWithdrawStatusResponse.class);
+                log.debug("Safeheron 交易状态响应: requestId={}, status={}, txHash={}",
+                        requestId,
+                        result.getData() != null ? result.getData().getStatus() : null,
+                        result.getData() != null ? result.getData().getTxHash() : null);
+                return result;
+            }
+            // 404（未找到，通常是 webhook 尚未回填）不告警，返回 ok=false 让调用方下一轮再查
+            PrivyWithdrawStatusResponse err = new PrivyWithdrawStatusResponse();
+            err.setOk(false);
+            err.setError("HTTP " + response.getStatusCode());
+            return err;
+        } catch (Exception e) {
+            log.warn("Safeheron 交易状态查询异常: requestId={}, safeheronTxId={}", requestId, safeheronTxId, e);
+            PrivyWithdrawStatusResponse err = new PrivyWithdrawStatusResponse();
+            err.setOk(false);
+            err.setError(e.getMessage());
+            return err;
+        }
+    }
+
+    @Override
     public PrivyDepositsResponse getDeposits(String address, String lastId, Integer limit) {
         StringBuilder urlBuilder = new StringBuilder(buildUrl("/api/v1/deposit/history"));
         urlBuilder.append("?address=").append(address);

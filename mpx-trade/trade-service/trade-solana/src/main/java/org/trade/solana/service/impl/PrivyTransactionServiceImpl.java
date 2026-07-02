@@ -166,7 +166,29 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
         // 用 Privy 端点 /api/v1/transactions/{txKey} 查不到、会把状态错误写回 PENDING；
         // 出金由 TradeSolanaSyncCron.pollSafeheronWithdrawAndCallback 用 Safeheron /withdraw/status 专管。
         queryWrapper.ne("type", PrivyTransactionType.WITHDRAW.getCode());
+        // 结算类（changeType 4/6，Safeheron 平台钱包签名）改由 pollSafeheronSettlementAndCallback
+        // 用 Safeheron 通用状态接口专管；此处排除，避免用 Privy 端点拿 Safeheron txKey 查不到而误写 PENDING。
+        // changeType=3(消费)/5(划转) 用户 Privy 钱包签名（真实签名），不受影响，仍走本轮询。
+        queryWrapper.notIn("change_type", Arrays.asList(4, 6));
         queryWrapper.orderByAsc("created_at");
+        return this.list(queryWrapper);
+    }
+
+    @Override
+    public List<PrivyTransactionEntity> getPendingSettlements(int limit) {
+        QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
+        // 成交盈利/退款(4)、返佣赠金(6)——经 Safeheron 平台钱包签名的结算（划转 5 由用户 Privy 签名，不在此列）
+        queryWrapper.in("change_type", Arrays.asList(4, 6));
+        // 非终态：排除已成功 / 已失败
+        queryWrapper.notIn("status", Arrays.asList(
+            PrivyTransactionStatus.SUCCESS.getCode(),
+            PrivyTransactionStatus.FAILED.getCode()
+        ));
+        queryWrapper.isNotNull("sync_solana_id");
+        queryWrapper.isNotNull("privy_transaction_id");   // 已提交、拿到 Safeheron txKey 才可查状态
+        queryWrapper.ne("privy_transaction_id", "");
+        queryWrapper.orderByAsc("id");
+        queryWrapper.last("LIMIT " + limit);
         return this.list(queryWrapper);
     }
 

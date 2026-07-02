@@ -74,6 +74,17 @@ public interface ICfWorkersApiService {
     PrivyWithdrawStatusResponse getWithdrawStatus(String requestId);
 
     /**
+     * 通用 Safeheron 交易状态查询（GET /api/v1/transaction/status）。
+     * 不限于出金：成交(4)/返佣赠金(6)/划转(5) 结算的 Safeheron 交易均可用它按
+     * requestId（跨 txKey 前缀）或 safeheronTxId 拿真实链上 txHash + status。
+     *
+     * @param requestId     业务请求 ID（与发起时的 requestId 一致，可为 null）
+     * @param safeheronTxId Safeheron 内部 txId（即 privyTransactionId，优先精确匹配，可为 null）
+     * @return 交易状态，data.txHash 在 Safeheron 完成并广播后由 webhook 回填
+     */
+    PrivyWithdrawStatusResponse getSafeheronTxStatus(String requestId, String safeheronTxId);
+
+    /**
      * 查询充值记录（轮询用）
      * @param address 钱包地址
      * @param lastId 上次查询的最后一条记录ID（分页用）

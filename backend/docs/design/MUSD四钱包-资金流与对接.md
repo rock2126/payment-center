@@ -91,11 +91,11 @@
 |:---:|------|--------|---------|------|
 | 3 | 成交亏损/手续费 | 用户 → LD | `musd_ld` (52qD) | 用户 Privy |
 | 4 | 成交盈利 | LD → 用户 | `musd_ld` (52qD) | 平台 Safeheron |
-| 5 | 划转 | 用户↔用户(USDC) + 源侧 burn MUSD | 收款钱包 + MUSD 钱包 | 用户 Privy |
+| 5 | 划转 | 用户↔用户(MUSD) + 源侧 burn MUSD | 收款钱包 + MUSD 钱包 | 用户 Privy |
 | 6 (commission) | 代理返佣 | 平台 → 用户 | `musd_agent` (9SkJ) | 平台 Safeheron |
 | 6 (gift) | 活动赠金 | 平台 → 用户 | `musd_activity` (GyZg) | 平台 Safeheron |
 | —（入金）| 1:1 发放 MUSD | 平台 → 用户 | `musd_manager` (SAaD16) | 平台 Safeheron |
-| —（出金）| 回收 MUSD | 用户 → 平台 | `musd_manager` (SAaD16) | 用户 Privy |
+| —（出金）| 回收 MUSD | 用户 → 平台 | `musd_manager` (SAaD16) | 用户 Privy + 平台 Safeheron|
 
 ---
 
