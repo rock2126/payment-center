@@ -454,13 +454,13 @@ public class TradeSolanaSyncCron {
     private String changeTypeDesc(int changeType) {
         switch (changeType) {
             case 3:
-                return "成交亏损/手续费: 用户MUSD钱包(Privy签) → LD结算钱包musd_ld(52qD88k)";
+                return "changeType=3(成交亏损/手续费): 用户MUSD钱包(Privy签) → LD结算钱包musd_ld(52qD88k)";
             case 4:
-                return "成交盈利/退款: LD结算钱包musd_ld(52qD88k,Safeheron签) → 用户MUSD钱包";
+                return "changeType=4(成交盈利/退款): LD结算钱包musd_ld(52qD88k,Safeheron签) → 用户MUSD钱包";
             case 5:
-                return "划转: 用户↔用户(USDC) + 源侧burn MUSD(Privy签)";
+                return "changeType=5(划转): 用户↔用户(USDC) + 源侧burn MUSD(Privy签)";
             case 6:
-                return "返佣/赠金: 平台钱包musd_agent(9SkJZ8)或musd_activity(GyZg,Safeheron签) → 用户MUSD钱包";
+                return "changeType=6(返佣/赠金): 平台钱包musd_agent(9SkJZ8)或musd_activity(GyZg,Safeheron签) → 用户MUSD钱包";
             default:
                 return "未知changeType=" + changeType;
         }
