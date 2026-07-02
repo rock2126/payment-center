@@ -130,10 +130,6 @@ export interface Env {
 	DEPOSIT_DIRECT_ENABLED?: string;
 	DEPOSIT_SWAP_ENABLED?: string;
 	DEPOSIT_DEBRIDGE_ENABLED?: string;
-	// GOV Privy Wallet Configuration (Governance)
-	GOV_WALLET_ADDRESS?: string; // GOV wallet address
-	GOV_AUTH_ID?: string; // GOV authorization ID
-	GOV_PRIVATE_KEY?: string; // Set via: wrangler secret put GOV_PRIVATE_KEY
 	// Cobo WaaS 2.0 Configuration (legacy, being replaced by Safeheron)
 	COBO_API_KEY?: string;
 	COBO_API_SECRET?: string;
