@@ -59,6 +59,8 @@ public class TradeCoreCallbackServiceImpl implements ITradeCoreCallbackService {
                 solanaSyncId, signature, error);
             
             RecordStatusReturnDTO dto = RecordStatusReturnDTO.fail(solanaSyncId, signature, error);
+            // 失败场景无成功上链交易，realTxHash 用 signature 占位以过 trade-core 必填校验
+            dto.setRealTxHash(signature);
             R result = tradeCoreClient.recordStatusReturn(dto);
             
             if (result != null && result.isSuccess()) {
@@ -83,6 +85,9 @@ public class TradeCoreCallbackServiceImpl implements ITradeCoreCallbackService {
             // 复用 recordStatusReturn 接口；fee/slot 为 null 表示交易已提交但尚未链上确认
             // trade-core 收到后将 status 更新为 20（等待链上确认）并存储 signature
             RecordStatusReturnDTO dto = RecordStatusReturnDTO.success(solanaSyncId, signature, null, null);
+            // 本回调仅 changeType=3（Privy 直签广播）触发，signature 即真实链上 txHash；
+            // trade-core 现将 realTxHash 作必填校验，不填会被 400 打回（Feign 侧表现为"服务不可用"）。
+            dto.setRealTxHash(signature);
             R result = tradeCoreClient.recordStatusReturn(dto);
             if (result != null && result.isSuccess()) {
                 log.info("回调交易系统 Memo 已发送成功: solanaSyncId={}", solanaSyncId);
