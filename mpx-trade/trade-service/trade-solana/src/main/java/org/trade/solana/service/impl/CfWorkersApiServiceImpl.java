@@ -195,9 +195,16 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     private static final String MUSD_MINT = "MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd";
 
     /**
+     * Ankr premium RPC（专供本类的诊断性余额查询用，不占 connectMainnet() 那个 Helius 主力配额）。
+     * key 来自 Server-Access.md，全链 premium、IP allowlist 已设 0.0.0.0/0。
+     */
+    private static final String ANKR_SOLANA_RPC_URL =
+        "https://rpc.ankr.com/solana/a8014bfeff7b3e631ad8f683830a986d7ff84d6e098e1357fd375fc8a4efe321";
+
+    /**
      * 查询地址的链上 MUSD 余额，仅用于失败告警附加信息——查询本身出错不影响主流程。
-     * 密集失败时容易触发 RPC 限流（连续失败会短时间内打好几次这个查询），
-     * 故限流/网络类错误重试一次（退避 300ms）；仍失败才把原因写进返回值。
+     * 走独立的 Ankr RPC（而不是 connectMainnet() 的 Helius），避免密集失败时和主业务
+     * 的充值轮询/交易查询抢同一个 Helius 配额、互相拖累限流；仍保留一次重试兜偶发抖动。
      */
     private String queryMusdBalance(String address) {
         if (address == null || address.isEmpty()) {
@@ -205,7 +212,7 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
         }
         for (int attempt = 1; attempt <= 2; attempt++) {
             try {
-                RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
+                RpcClient rpcClient = SolanajConnectUtil.connectCustom(ANKR_SOLANA_RPC_URL);
                 PublicKey account = rpcClient.getApi().getTokenAccountsByOwner(new PublicKey(address), new PublicKey(MUSD_MINT));
                 if (account == null) {
                     return "0(无MUSD账户)";
