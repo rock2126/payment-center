@@ -3,12 +3,15 @@ package org.trade.solana.service.impl;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import lombok.extern.slf4j.Slf4j;
+import org.p2p.solanaj.core.PublicKey;
+import org.p2p.solanaj.rpc.RpcClient;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.*;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 import org.trade.solana.config.CfWorkersApiConfig;
 import org.trade.solana.service.ICfWorkersApiService;
+import org.trade.solana.utils.SolanajConnectUtil;
 import org.trade.solana.vo.privy.*;
 
 import jakarta.annotation.PostConstruct;
@@ -188,6 +191,42 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
         }
     }
 
+    /** MUSD mint（Solana mainnet，6 位精度） */
+    private static final String MUSD_MINT = "MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd";
+
+    /**
+     * 查询地址的链上 MUSD 余额，仅用于失败告警附加信息——查询本身出错不影响主流程。
+     * 密集失败时容易触发 RPC 限流（连续失败会短时间内打好几次这个查询），
+     * 故限流/网络类错误重试一次（退避 300ms）；仍失败才把原因写进返回值。
+     */
+    private String queryMusdBalance(String address) {
+        if (address == null || address.isEmpty()) {
+            return "N/A(无地址)";
+        }
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                RpcClient rpcClient = SolanajConnectUtil.connectMainnet();
+                PublicKey account = rpcClient.getApi().getTokenAccountsByOwner(new PublicKey(address), new PublicKey(MUSD_MINT));
+                if (account == null) {
+                    return "0(无MUSD账户)";
+                }
+                return rpcClient.getApi().getTokenAccountBalance(account).getUiAmountString();
+            } catch (Exception ex) {
+                if (attempt == 1) {
+                    try {
+                        Thread.sleep(300);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                    continue;
+                }
+                return "查询失败(已重试):" + ex.getMessage();
+            }
+        }
+        return "查询失败";
+    }
+
     @Override
     public PrivyTransferResponse transfer(PrivyTransferRequest request) {
         String url = buildUrl("/api/v1/transfer");
@@ -202,17 +241,26 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
                 log.info("转账响应: {}", JSON.toJSONString(result));
                 return result;
             } else {
-                log.error("转账失败，HTTP状态码: {}", response.getStatusCode());
+                // 不在这里打 ERROR：调用方（executeTransferWithMemo）会带着完整业务上下文统一告警，
+                // 这里重复打只会让同一次失败弹好几条告警。这条留 WARN 供本地排查即可。
+                log.warn("转账 HTTP 非成功状态: status={}, tradeAccountId={}", response.getStatusCode(), request.getTradeAccountId());
                 PrivyTransferResponse errorResponse = new PrivyTransferResponse();
                 errorResponse.setSuccess(false);
                 errorResponse.setError("HTTP error: " + response.getStatusCode());
                 return errorResponse;
             }
         } catch (Exception e) {
-            log.error("转账异常: ", e);
+            // MUSD 转账失败时顺带查一下源地址当前链上余额，附加进 error 里，
+            // 这样调用方统一告警时能直接看到余额，不用再单独查。
+            String fromMusdBalance = "MUSD".equalsIgnoreCase(request.getToken())
+                ? queryMusdBalance(request.getFromAddress())
+                : "N/A(非MUSD转账)";
+            // 同上：不在这里打 ERROR，避免和调用方的统一告警重复。
+            log.warn("转账异常: tradeAccountId={}, fromAddress当前MUSD余额={}, error={}",
+                request.getTradeAccountId(), fromMusdBalance, e.getMessage());
             PrivyTransferResponse errorResponse = new PrivyTransferResponse();
             errorResponse.setSuccess(false);
-            errorResponse.setError(e.getMessage());
+            errorResponse.setError(e.getMessage() + " | fromAddress当前MUSD余额=" + fromMusdBalance);
             return errorResponse;
         }
     }

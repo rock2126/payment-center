@@ -200,9 +200,8 @@ public class TradeSolanaSyncCron {
                 PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(entity.getId());
                 String signature = executeTransferWithMemo(entity, changeType, existing, "MUSD");
                 if (signature == null) {
-                    log.error("成交记录 MUSD 转账失败: id={}, tradeAccountId={}, changeType={}, amount={}, fromAddress={} | {}",
-                        entity.getId(), entity.getTradeAccountId(), changeType, tradeAmount,
-                        entity.getFromAddress(), changeTypeDesc(changeType));
+                    // 完整告警已在 executeTransferWithMemo 内部打过，这里不重复弹告警，只留 debug 痕迹。
+                    log.debug("成交记录 MUSD 转账失败，已在 executeTransferWithMemo 内告警: id={}", entity.getId());
                     return false;
                 }
                 sentCooldown.put(entity.getId(), System.currentTimeMillis());
@@ -227,9 +226,8 @@ public class TradeSolanaSyncCron {
                 // COMMISSION/GIFT 使用 MUSD 代币进行转账，changeType=6 跳过 backend mintMusdDirect
                 String signature = executeTransferWithMemo(entity, 6, existing, "MUSD");
                 if (signature == null) {
-                    log.error("返佣/赠金失败: id={}, tradeAccountId={}, type={}, amount={}, toAddress={} | {}",
-                        entity.getId(), entity.getTradeAccountId(), entity.getType(), entity.getAmount(),
-                        toAddr, changeTypeDesc(6));
+                    // 完整告警已在 executeTransferWithMemo 内部打过，这里不重复弹告警，只留 debug 痕迹。
+                    log.debug("返佣/赠金失败，已在 executeTransferWithMemo 内告警: id={}", entity.getId());
                     return false;
                 }
                 sentCooldown.put(entity.getId(), System.currentTimeMillis());
@@ -273,9 +271,8 @@ public class TradeSolanaSyncCron {
                 // 退款使用 MUSD 直接转账，backend 不再 mint（vault 持有 MUSD，直接发给用户）
                 String signature = executeTransferWithMemo(entity, changeType, existing, "MUSD");
                 if (signature == null) {
-                    log.error("转账失败: id={}, tradeAccountId={}, changeType={}, amount={}, fromAddress={}, toAddress={} | {}",
-                        entity.getId(), entity.getTradeAccountId(), changeType, entity.getAmount(),
-                        fromAddr, toAddr, changeTypeDesc(changeType));
+                    // 完整告警已在 executeTransferWithMemo 内部打过，这里不重复弹告警，只留 debug 痕迹。
+                    log.debug("转账失败，已在 executeTransferWithMemo 内告警: id={}", entity.getId());
                     return false;
                 }
                 sentCooldown.put(entity.getId(), System.currentTimeMillis());
