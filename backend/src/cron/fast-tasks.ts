@@ -20,7 +20,10 @@ export interface FastCronTaskResult {
 
 export async function runFastCronTasks(env: Env, ctx: ExecutionContext): Promise<FastCronTaskResult> {
   const result: FastCronTaskResult = {};
+  const stepMs: Record<string, number> = {};
+  const totalStart = Date.now();
 
+  let t = Date.now();
   try {
     const r = await scanAllWalletDeposits(env);
     result.depositScan = { scanned: r.scanned, deposits: r.deposits.length, duration: r.duration };
@@ -28,6 +31,7 @@ export async function runFastCronTasks(env: Env, ctx: ExecutionContext): Promise
     console.error("❌ Deposit scan failed:", error);
     result.depositScan = { scanned: 0, deposits: 0, duration: 0, error: error.message };
   }
+  stepMs.depositScan = Date.now() - t;
 
   // ⏸️ 以下桥接/swap 4 个任务已注释禁用
   // // 🔥 自动桥接处理
@@ -66,6 +70,7 @@ export async function runFastCronTasks(env: Env, ctx: ExecutionContext): Promise
   // 	console.error("❌ Swap order processing failed:", error);
   // }
 
+  t = Date.now();
   try {
     const r = await processTaskRetries(env);
     result.taskRetry = { scanned: r.scanned, retried: r.retried, failed: r.failed };
@@ -73,7 +78,9 @@ export async function runFastCronTasks(env: Env, ctx: ExecutionContext): Promise
     console.error("❌ Task retry failed:", error);
     result.taskRetry = { scanned: 0, retried: 0, failed: 0, error: error.message };
   }
+  stepMs.taskRetry = Date.now() - t;
 
+  t = Date.now();
   try {
     const r = await pollPendingSafeheronTxs(env);
     result.safeheronPoll = { scanned: r.scanned, updated: r.updated, errors: r.errors };
@@ -81,7 +88,9 @@ export async function runFastCronTasks(env: Env, ctx: ExecutionContext): Promise
     console.error("❌ Safeheron poll failed:", error);
     result.safeheronPoll = { scanned: 0, updated: 0, errors: 0, error: error.message };
   }
+  stepMs.safeheronPoll = Date.now() - t;
 
+  t = Date.now();
   try {
     const { reconcileMusdDeposits } = await import('./musd-deposit-reconcile');
     const r = await reconcileMusdDeposits(env);
@@ -90,7 +99,9 @@ export async function runFastCronTasks(env: Env, ctx: ExecutionContext): Promise
     console.error("❌ MUSD deposit reconcile failed:", error);
     result.musdReconcile = { scanned: 0, confirmed: 0, failed: 0, error: error.message };
   }
+  stepMs.musdReconcile = Date.now() - t;
 
+  t = Date.now();
   try {
     await runStrategyDrivenCollection(env, ctx);
     result.strategyCollection = { ok: true };
@@ -98,6 +109,10 @@ export async function runFastCronTasks(env: Env, ctx: ExecutionContext): Promise
     console.error("❌ Strategy-driven collection failed:", error);
     result.strategyCollection = { ok: false, error: error.message };
   }
+  stepMs.strategyCollection = Date.now() - t;
+
+  stepMs.total = Date.now() - totalStart;
+  console.log(`[FastCronTasks] step timing (ms): ${JSON.stringify(stepMs)}`);
 
   return result;
 }
