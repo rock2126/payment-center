@@ -21,6 +21,7 @@
  */
 
 import type { Env } from '../index';
+import { setAnkrWhitelistDomain } from '../ankr-fetch-patch';
 
 const SCAN_INTERVAL_MS = 30_000;
 // 正常周期的 2.5 倍：容忍一次跑得慢/被跳过，但不会让停摆状态拖太久才被发现。
@@ -57,6 +58,12 @@ export class DepositScanAlarmDO {
 
   async alarm(): Promise<void> {
     try {
+      // Durable Object 是独立的执行实例，不会经过 index.ts 的 scheduled()/fetch() 入口，
+      // ankr-fetch-patch.ts 里 setAnkrWhitelistDomain() 写入的模块级变量在这个实例里
+      // 是空的——不重新调用一遍，Ankr 请求会被当成没有 Referer/Origin 拒掉
+      // （"Origin not allowed"），且报错信息会被上层库包装得很难看出真实原因。
+      setAnkrWhitelistDomain(this.env.ANKR_WHITELIST_DOMAIN);
+
       // 先写"本轮开始时间"，只要 alarm 真的被触发过，即使中途抛异常也不会被
       // ensureAlarm 误判成"停摆太久"——真正衡量的是"上次触发到现在过了多久"。
       await this.state.storage.put('lastRanAt', Date.now());
