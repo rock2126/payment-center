@@ -18,6 +18,7 @@ import { PrivyClient as PrivyNodeClient } from '@privy-io/node';
 import type { Env } from '../index';
 import { loadDepositWithdrawConfig, chainNetworkToId } from '../services/deposit-config';
 import type { DepositWithdrawConfig } from '../database/privy-schema';
+import { addMonitoredWalletForKvPrefix } from './deposit-monitor';
 
 const depositAddressRoutes = new Hono<{ Bindings: Env }>();
 
@@ -275,6 +276,7 @@ async function ensurePrivyChainWallet(
       env.KV?.put(`${kvPrefix}:wallet:address:${wallet.id}`, wallet.address),
       env.KV?.put(`${kvPrefix}:wallet:owner:${wallet.id}`, tradeAccountId),
       env.KV?.put(`${kvPrefix}:wallet:by-address:${wallet.address}`, tradeAccountId),
+      addMonitoredWalletForKvPrefix(env, kvPrefix, wallet.address, tradeAccountId),
     ]);
 
     // Save address to D1 userDepositAddresses so Java polling can find it.

@@ -21,6 +21,7 @@ import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
 import { walletOwnerParams } from '../utils/wallet-owner';
 import { isPrivyAuthError } from '../utils/privy-error';
+import { addMonitoredWallet } from './deposit-monitor';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -135,6 +136,7 @@ app.post('/create', async (c) => {
     await c.env.KV?.put(`tron:wallet:owner:${wallet.id}`, tradeAccountId);
     // Also store reverse lookup by address
     await c.env.KV?.put(`tron:wallet:by-address:${wallet.address}`, tradeAccountId);
+    await addMonitoredWallet(c.env, 'tron', wallet.address, String(tradeAccountId));
 
     // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
     const eventKey = `server-wallet:created:tron:${Date.now()}`;

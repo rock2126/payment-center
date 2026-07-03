@@ -22,6 +22,7 @@ import {
 } from '../services/debridgeService';
 import { buildMusdBurnIx } from '../services/musd';
 import { freezeBalance, deductFrozenBalance, unfreezeBalance } from '../services/ledger';
+import { addMonitoredWallet } from './deposit-monitor';
 
 // Initialize Privy Node client (for wallets)
 function getPrivyNodeClient(env: Env) {
@@ -1430,6 +1431,7 @@ export function createCoboRoutes() {
       await c.env.KV?.put(`solana:wallet:address:${wallet.id}`, wallet.address);
       await c.env.KV?.put(`solana:wallet:owner:${wallet.id}`, accountId);
       await c.env.KV?.put(`solana:wallet:by-address:${wallet.address}`, accountId);
+      await addMonitoredWallet(c.env, 'solana', wallet.address, String(accountId));
 
       // 标记热钱包（新建钱包，说明用户即将充值）
       await c.env.KV?.put(`deposit:hot:solana:${wallet.address}`, '1', { expirationTtl: 1800 });

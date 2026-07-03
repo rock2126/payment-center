@@ -834,7 +834,9 @@ export async function checkWalletDeposits(
     batchBalances = null;
   }
 
-  for (const [symbol, config] of Object.entries(tokens)) {
+  // 同一钱包的多币种（USDC/USDT）检测彼此无共享可变状态（balanceKey/cursorKey/dedupKey 均按
+  // symbol 命名空间隔离），改成并发而非串行，减少每次扫描的墙钟时间。
+  await Promise.all(Object.entries(tokens).map(async ([symbol, config]) => {
     try {
       let balanceResult: { balance: string; formatted: string };
 
@@ -1452,7 +1454,7 @@ export async function checkWalletDeposits(
     } catch (error) {
       console.error(`[DepositMonitor] Error checking ${chain} ${symbol}:`, error);
     }
-  }
+  }));
 
   return deposits;
 }
@@ -2018,7 +2020,69 @@ async function kvGetMany(env: Env, keys: string[]): Promise<Map<string, string>>
   return kv.getMany(keys);
 }
 
-async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; address: string; userId: string }>> {
+/**
+ * 单条记录钱包创建事件，供 getMonitoredWallets() 走快速路径读取，
+ * 避免每次调用都重新拼装全量钱包列表。
+ */
+export async function addMonitoredWallet(env: Env, chain: string, address: string, userId: string): Promise<void> {
+  const d1 = env.D1_SAFEHERON_DATABASE;
+  if (!d1) return;
+  try {
+    await d1
+      .prepare('INSERT INTO monitored_wallets (chain, address, user_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(chain, address) DO NOTHING')
+      .bind(chain, address, userId, Date.now())
+      .run();
+  } catch (error) {
+    console.error(`[DepositMonitor] addMonitoredWallet failed for ${chain}:${address}:`, error);
+  }
+}
+
+/**
+ * evm 钱包地址在多条 EVM 链上共用，按 getMonitoredWallets 的既有展开规则
+ * （ethereum + bsc）各记一条；solana/tron 直接记一条。
+ */
+export async function addMonitoredWalletForKvPrefix(
+  env: Env,
+  kvPrefix: 'solana' | 'evm' | 'tron',
+  address: string,
+  userId: string,
+): Promise<void> {
+  if (kvPrefix === 'evm') {
+    await Promise.all([
+      addMonitoredWallet(env, 'ethereum', address, userId),
+      addMonitoredWallet(env, 'bsc', address, userId),
+    ]);
+  } else {
+    await addMonitoredWallet(env, kvPrefix, address, userId);
+  }
+}
+
+async function persistMonitoredWallets(env: Env, wallets: Array<{ chain: string; address: string; userId: string }>): Promise<void> {
+  const d1 = env.D1_SAFEHERON_DATABASE;
+  if (!d1 || wallets.length === 0) return;
+  const now = Date.now();
+  const CHUNK_SIZE = 50;
+  for (let i = 0; i < wallets.length; i += CHUNK_SIZE) {
+    const chunk = wallets.slice(i, i + CHUNK_SIZE);
+    try {
+      await d1.batch(
+        chunk.map(w =>
+          d1
+            .prepare('INSERT INTO monitored_wallets (chain, address, user_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(chain, address) DO NOTHING')
+            .bind(w.chain, w.address, w.userId, now)
+        )
+      );
+    } catch (error) {
+      console.error('[DepositMonitor] persistMonitoredWallets batch failed:', error);
+    }
+  }
+}
+
+/**
+ * 全量重建监控钱包列表（Privy KV + D1 userDepositAddresses + 历史 KV 映射），
+ * 仅在 monitored_wallets 表为空（首次上线）或定期对账（见 index.ts 每 30 分钟 cron）时调用。
+ */
+async function rebuildMonitoredWalletsFromScratch(env: Env): Promise<Array<{ chain: string; address: string; userId: string }>> {
   const wallets: Array<{ chain: string; address: string; userId: string }> = [];
 
   // 🔥 1. 首先从 KV 获取 Privy Server Wallet（使用 trade-account 作为 key）
@@ -2175,6 +2239,39 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
 
   console.log(`[DepositMonitor] Total wallets to monitor: ${wallets.length}`);
   return wallets;
+}
+
+async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; address: string; userId: string }>> {
+  const d1 = env.D1_SAFEHERON_DATABASE;
+  if (d1) {
+    try {
+      const { results } = await d1
+        .prepare('SELECT chain, address, user_id as userId FROM monitored_wallets')
+        .all<{ chain: string; address: string; userId: string }>();
+      if (results && results.length > 0) {
+        return results;
+      }
+    } catch (error) {
+      console.error('[DepositMonitor] Failed to read monitored_wallets table, falling back to full rebuild:', error);
+    }
+  }
+
+  // monitored_wallets 表为空（首次上线，还没有任何 addMonitoredWallet 写入）：
+  // 全量重建一次并落库，后续调用都会走上面的快速路径。
+  const wallets = await rebuildMonitoredWalletsFromScratch(env);
+  await persistMonitoredWallets(env, wallets);
+  return wallets;
+}
+
+/**
+ * 定期全量对账（index.ts 每 30 分钟 cron 调用）：把 rebuildMonitoredWalletsFromScratch()
+ * 重新拼装出的钱包列表与 monitored_wallets 表做补齐（只增不删），
+ * 兜底任何遗漏调用 addMonitoredWallet 的创建路径。
+ */
+export async function reconcileMonitoredWallets(env: Env): Promise<{ total: number }> {
+  const wallets = await rebuildMonitoredWalletsFromScratch(env);
+  await persistMonitoredWallets(env, wallets);
+  return { total: wallets.length };
 }
 
 /**

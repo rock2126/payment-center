@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text, index, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { integer, sqliteTable, text, index, uniqueIndex, primaryKey } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
 
 // ==================== Cobo WaaS 充提系统表 ====================
@@ -53,6 +53,17 @@ export const userDepositAddresses = sqliteTable("user_deposit_addresses", {
   index("idx_user_chain").on(table.userId, table.chainId),
   index("idx_deposit_address").on(table.address),
   index("idx_wallet_addresses").on(table.walletId),
+]);
+
+// 表：监控钱包缓存（getMonitoredWallets 快速路径，见 routes/deposit-monitor.ts）
+// 由各钱包创建路由在创建时写入一条，避免每次扫描都从 Privy KV + userDepositAddresses 重新拼装。
+export const monitoredWallets = sqliteTable("monitored_wallets", {
+  chain: text("chain").notNull(),
+  address: text("address").notNull(),
+  userId: text("user_id").notNull(),
+  createdAt: integer("created_at").notNull(), // 存的是 Date.now() 原始毫秒数，非 timestamp_ms 模式
+}, (table) => [
+  primaryKey({ columns: [table.chain, table.address] }),
 ]);
 
 // 表4: 用户余额表
@@ -554,6 +565,7 @@ export type WithdrawalApproval = typeof withdrawalApprovals.$inferSelect;
 export type OtpVerification = typeof otpVerifications.$inferSelect;
 export type ChannelConfig      = typeof channelConfigs.$inferSelect;
 export type ChannelTokenConfig = typeof channelTokenConfigs.$inferSelect;
+export type MonitoredWallet = typeof monitoredWallets.$inferSelect;
 
 // ─── 对账批次 ────────────────────────────────────────────────────────────────
 export const reconciliationBatches = sqliteTable("reconciliation_batches", {
@@ -604,6 +616,7 @@ export type TokenConfig           = typeof tokenConfigs.$inferSelect;
 export type NewTokenConfig = typeof tokenConfigs.$inferInsert;
 export type ReconciliationBatch    = typeof reconciliationBatches.$inferSelect;
 export type NewReconciliationBatch = typeof reconciliationBatches.$inferInsert;
+export type NewMonitoredWallet = typeof monitoredWallets.$inferInsert;
 
 // ─── 用户交易明细 ─────────────────────────────────────────────────────────────
 export const userTransactions = sqliteTable("user_transactions", {

@@ -23,6 +23,7 @@ import type { TransactionInstruction } from '@solana/web3.js';
 import { walletOwnerParams } from '../utils/wallet-owner';
 import { isPrivyAuthError } from '../utils/privy-error';
 import { getSolPriceUsd } from '../utils/sol-price';
+import { addMonitoredWallet } from './deposit-monitor';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -214,6 +215,7 @@ app.post('/create', async (c) => {
     await c.env.KV?.put(`solana:wallet:by-address:${wallet.address}`, tradeAccountId);
     // Store privy-user -> tradeAccountId mapping for ownership checks
     await c.env.KV?.put(`solana:wallet:privy-user:${privyUserId}`, String(tradeAccountId));
+    await addMonitoredWallet(c.env, 'solana', wallet.address, String(tradeAccountId));
 
     // 🔥 同时写入 D1 数据库的 userDepositAddresses 表，供 Java 轮询充值使用
     const d1 = c.env.D1_SAFEHERON_DATABASE;

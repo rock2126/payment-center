@@ -27,7 +27,7 @@ import debridgeMonitorRoutes from './routes/debridge-monitor';
 import debridgeBridgeRoutes from './routes/debridge-bridge';
 import { createCoboRoutes } from './routes/privy-routes';
 import { createWebSocketRoutes, WebSocketDO } from './websocket';
-import depositMonitorRoutes from './routes/deposit-monitor';
+import depositMonitorRoutes, { reconcileMonitoredWallets } from './routes/deposit-monitor';
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
@@ -634,13 +634,19 @@ export default {
 				}
 				break;
 
-			case "*/30 * * * *": // Every 30 min - 三方对账（窗口 1 小时，重叠避免漏单 §7.6）
+			case "*/30 * * * *": // Every 30 min - 三方对账（窗口 1 小时，重叠避免漏单 §7.6）+ 监控钱包列表对账
 				console.log("🧾 Running three-way reconciliation...");
 				try {
 					const recon = await runThreeWayReconciliation(env, 3_600_000);
 					console.log(`✅ Reconciliation: batch=${recon.batchNo} diff=${recon.difference} count=${recon.differenceCount} status=${recon.status}`);
 				} catch (error) {
 					console.error("❌ Reconciliation failed:", error);
+				}
+				try {
+					const walletRecon = await reconcileMonitoredWallets(env);
+					console.log(`✅ Monitored wallets reconciled: total=${walletRecon.total}`);
+				} catch (error) {
+					console.error("❌ Monitored wallets reconciliation failed:", error);
 				}
 				break;
 
