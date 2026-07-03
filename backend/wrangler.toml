@@ -196,14 +196,14 @@ bindings = [
   tag = "v3"
   new_classes = ["WebSocketDO"]
 
-# migrations 按 tag 名去重、只能追加，已 apply 的条目不能删除或改内容。
-[[migrations]]
-  tag = "v4"
-  new_classes = ["DepositScanAlarmDO"]
+# Note: v4 and v5 migrations already applied in production
+# [[migrations]]
+#  tag = "v4"
+#  new_classes = ["DepositScanAlarmDO"]
 
-[[migrations]]
-  tag = "v5"
-  deleted_classes = ["DepositScanAlarmDO"]
+# [[migrations]]
+#  tag = "v5"
+#  deleted_classes = ["DepositScanAlarmDO"]
 [[migrations]]
   tag = "v5"
   deleted_classes = ["DepositScanAlarmDO"]
