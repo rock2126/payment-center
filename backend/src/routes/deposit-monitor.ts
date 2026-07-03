@@ -154,6 +154,21 @@ interface DepositDetection {
   privyUserId?: string;
 }
 
+// 单次 RPC 请求超时上限——Cloudflare Workers 的 fetch 本身没有默认超时，RPC 提供方
+// 偶尔响应很慢时会一直挂着，拖慢整批 Promise.all 扫描（一个钱包卡住，全部钱包等它）。
+// 超时后按普通失败处理：外层已有的 catch/fallback 逻辑照常走，下一轮 cron 重新扫描即可。
+const RPC_TIMEOUT_MS = 5000;
+
+async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number = RPC_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * 检查 EVM 链上的 ERC20 余额
  */
@@ -166,7 +181,7 @@ async function checkEvmTokenBalance(
   // balanceOf(address) selector
   const data = `0x70a08231000000000000000000000000${walletAddress.slice(2).toLowerCase()}`;
 
-  const response = await fetch(rpcUrl, {
+  const response = await fetchWithTimeout(rpcUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -218,7 +233,6 @@ async function checkTronTokenBalance(
   walletAddress: string,
   tokenAddress: string,
   decimals: number,
-  tronGridApiKey: string
 ): Promise<{ balance: string; formatted: string }> {
   const abiParam = tronAddressToAbiParam(walletAddress);
   const payload = JSON.stringify({
@@ -239,27 +253,9 @@ async function checkTronTokenBalance(
     return null;
   };
 
-  // 主：TronGrid
+  // Ankr RPC（rpcUrl 已含 API key）
   try {
-    const resp = await fetch('https://api.trongrid.io/wallet/triggerconstantcontract', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(tronGridApiKey ? { 'TRON-PRO-API-KEY': tronGridApiKey } : {}),
-      },
-      body: payload,
-    });
-    if (resp.ok) {
-      const parsed = parseResult(await resp.json());
-      if (parsed) return parsed;
-    }
-  } catch (e) {
-    console.warn('[checkTronTokenBalance] TronGrid failed, falling back to Ankr:', e);
-  }
-
-  // 备：Ankr RPC（rpcUrl 已含 API key）
-  try {
-    const resp = await fetch(`${rpcUrl}/wallet/triggerconstantcontract`, {
+    const resp = await fetchWithTimeout(`${rpcUrl}/wallet/triggerconstantcontract`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: payload,
@@ -269,7 +265,7 @@ async function checkTronTokenBalance(
       if (parsed) return parsed;
     }
   } catch (e) {
-    console.warn('[checkTronTokenBalance] Ankr fallback also failed:', e);
+    console.warn('[checkTronTokenBalance] Ankr failed:', e);
   }
 
   return { balance: '0', formatted: '0.000000' };
@@ -287,7 +283,7 @@ async function checkSolanaTokenBalance(
   console.log(`[checkSolanaTokenBalance] RPC URL: ${rpcUrl.slice(0, 50)}...`);
   console.log(`[checkSolanaTokenBalance] Wallet: ${walletAddress}, Mint: ${mintAddress}`);
   
-  const response = await fetch(rpcUrl, {
+  const response = await fetchWithTimeout(rpcUrl, {
     method: 'POST',
     headers: { 
       'Content-Type': 'application/json',
@@ -345,7 +341,7 @@ async function batchSolanaTokenBalances(
     getAssociatedTokenAddressSync(new PublicKey(cfg.address), owner, true).toBase58(),
   );
 
-  const resp = await fetch(rpcUrl, {
+  const resp = await fetchWithTimeout(rpcUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Origin': 'https://api.mulletfinance.xyz' },
     body: JSON.stringify({
@@ -394,7 +390,7 @@ async function batchEvmTokenBalances(
   }));
   const data = multicall.encodeFunctionData('aggregate3', [calls]);
 
-  const resp = await fetch(rpcUrl, {
+  const resp = await fetchWithTimeout(rpcUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -435,7 +431,7 @@ export async function getSolanaDepositTransaction(
     // 🔥 第一步：获取该钱包的Token Account地址（USDC/USDT等代币账户）
     let tokenAccountAddress: string | null = null;
     try {
-      const tokenAccountsResponse = await fetch(rpcUrl, {
+      const tokenAccountsResponse = await fetchWithTimeout(rpcUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -464,7 +460,7 @@ export async function getSolanaDepositTransaction(
     }
     
     // 🔥 第二步：查询Token Account的交易历史（充值交易发生在Token Account上！）
-    const response = await fetch(rpcUrl, {
+    const response = await fetchWithTimeout(rpcUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -500,7 +496,7 @@ export async function getSolanaDepositTransaction(
       }
 
       try {
-        const txResponse = await fetch(rpcUrl, {
+        const txResponse = await fetchWithTimeout(rpcUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -581,7 +577,7 @@ async function getNewTronTokenTransfers(
   if (!ankrApiKey) return { transfers: [], newestBlock: cursorBlock };
   const url = `https://rpc.ankr.com/tron_jsonrpc/${ankrApiKey}`;
   const rpc = async (method: string, params: any[]): Promise<any> => {
-    const resp = await fetch(url, {
+    const resp = await fetchWithTimeout(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
@@ -604,15 +600,35 @@ async function getNewTronTokenTransfers(
     const fromBlockNum = cursorBlock != null ? Math.max(cursorBlock + 1, earliestAllowed) : earliestAllowed;
     if (fromBlockNum > latestBlock) return { transfers: [], newestBlock: latestBlock };
 
-    const fromBlock = '0x' + Math.max(0, fromBlockNum).toString(16);
-    const toBlock = '0x' + latestBlock.toString(16);
+    // 单次 eth_getLogs 区块跨度过大时 Ankr 会拒绝（"Block range is too large"，无游标的
+    // 首次扫描默认拉 24h≈28800 块，容易超限）。出错就把窗口折半重试，游标只推进到
+    // 实际扫描成功的终点（不是 latestBlock）——不跳过任何区块，历史积压分几轮追上。
+    let windowSize = latestBlock - fromBlockNum + 1;
+    let logs: any[] | null = null;
+    let scannedToBlock = latestBlock;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const toBlockNum = Math.min(latestBlock, fromBlockNum + windowSize - 1);
+      const fromBlock = '0x' + Math.max(0, fromBlockNum).toString(16);
+      const toBlock = '0x' + toBlockNum.toString(16);
 
-    const logsData = await rpc('eth_getLogs', [{
-      fromBlock, toBlock, address: contractHex, topics: [TRANSFER_TOPIC, null, toTopic],
-    }]);
-    const logs = logsData?.result;
-    if (!Array.isArray(logs)) {
+      const logsData = await rpc('eth_getLogs', [{
+        fromBlock, toBlock, address: contractHex, topics: [TRANSFER_TOPIC, null, toTopic],
+      }]);
+      if (Array.isArray(logsData?.result)) {
+        logs = logsData.result;
+        scannedToBlock = toBlockNum;
+        break;
+      }
+      const errMsg = logsData?.error?.message || '';
+      if (/range/i.test(errMsg) && windowSize > 1) {
+        windowSize = Math.max(1, Math.floor(windowSize / 2));
+        continue;
+      }
       console.warn(`[getNewTronTokenTransfers] eth_getLogs 异常: ${JSON.stringify(logsData).slice(0, 200)}`);
+      return { transfers: [], newestBlock: cursorBlock };
+    }
+    if (!logs) {
+      console.warn(`[getNewTronTokenTransfers] eth_getLogs 折半窗口多次仍失败，本轮跳过`);
       return { transfers: [], newestBlock: cursorBlock };
     }
 
@@ -620,7 +636,7 @@ async function getNewTronTokenTransfers(
       .map((log: any) => ({ signature: normalizeTronTxId(log.transactionHash), amount: BigInt(log.data ?? '0x0') }))
       .filter((f: any): f is { signature: string; amount: bigint } => !!f.signature && f.amount > 0n);
 
-    return { transfers, newestBlock: latestBlock };
+    return { transfers, newestBlock: scannedToBlock };
   } catch (e: any) {
     console.error('[getNewTronTokenTransfers] error:', e);
     return { transfers: [], newestBlock: cursorBlock };
@@ -646,7 +662,7 @@ async function getNewEvmTokenTransfers(
       const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
       const toTopic = '0x' + walletAddress.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 
-      const blockNumResp = await fetch(url, {
+      const blockNumResp = await fetchWithTimeout(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
       });
@@ -661,7 +677,7 @@ async function getNewEvmTokenTransfers(
       const fromBlock = '0x' + Math.max(0, fromBlockNum).toString(16);
       const toBlock = '0x' + latestBlock.toString(16);
 
-      const logsResp = await fetch(url, {
+      const logsResp = await fetchWithTimeout(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           jsonrpc: '2.0', id: 1, method: 'eth_getLogs',
@@ -736,7 +752,7 @@ async function getNewSolanaTokenTransfers(
 ): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestSignature: string | null }> {
   try {
     let tokenAccountAddress: string | null = null;
-    const tokenAccountsResponse = await fetch(rpcUrl, {
+    const tokenAccountsResponse = await fetchWithTimeout(rpcUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -752,7 +768,7 @@ async function getNewSolanaTokenTransfers(
 
     const sigParams: Record<string, unknown> = { limit: 30 };
     if (sinceSignature) sigParams.until = sinceSignature;
-    const sigResp = await fetch(rpcUrl, {
+    const sigResp = await fetchWithTimeout(rpcUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Origin': 'https://api.mulletfinance.xyz' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getSignaturesForAddress', params: [tokenAccountAddress, sigParams] }),
@@ -769,7 +785,7 @@ async function getNewSolanaTokenTransfers(
     for (const sig of [...sigs].reverse()) {
       if (sig.err) continue;
       try {
-        const txResp = await fetch(rpcUrl, {
+        const txResp = await fetchWithTimeout(rpcUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [sig.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }] }),
@@ -844,7 +860,7 @@ export async function checkWalletDeposits(
       if (batchBalances && batchBalances[symbol]) {
         balanceResult = batchBalances[symbol];
       } else if (chain === 'tron') {
-        balanceResult = await checkTronTokenBalance(rpcUrl, walletAddress, config.address, config.decimals, env.TRONGRID_API_KEY ?? '');
+        balanceResult = await checkTronTokenBalance(rpcUrl, walletAddress, config.address, config.decimals);
       } else if (chain === 'solana') {
         balanceResult = await checkSolanaTokenBalance(rpcUrl, walletAddress, config.address, config.decimals);
       } else {
@@ -2390,7 +2406,7 @@ app.get('/debug/:chain/:address', async (c) => {
         if (chain === 'solana') {
           balanceResult = await checkSolanaTokenBalance(rpcUrl, address, config.address, config.decimals);
         } else if (chain === 'tron') {
-          balanceResult = await checkTronTokenBalance(rpcUrl, address, config.address, config.decimals, c.env.TRONGRID_API_KEY ?? '');
+          balanceResult = await checkTronTokenBalance(rpcUrl, address, config.address, config.decimals);
         } else {
           balanceResult = await checkEvmTokenBalance(rpcUrl, address, config.address, config.decimals);
         }
