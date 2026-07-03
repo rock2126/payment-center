@@ -27,7 +27,7 @@ import debridgeMonitorRoutes from './routes/debridge-monitor';
 import debridgeBridgeRoutes from './routes/debridge-bridge';
 import { createCoboRoutes } from './routes/privy-routes';
 import { createWebSocketRoutes, WebSocketDO } from './websocket';
-import depositMonitorRoutes, { scanAllWalletDeposits } from './routes/deposit-monitor';
+import depositMonitorRoutes from './routes/deposit-monitor';
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
@@ -41,6 +41,7 @@ import depositConfigRoutes from './routes/deposit-config-sync';
 import depositAddressRoutes from './routes/deposit-address';
 import withdrawConfigRoutes from './routes/withdraw-config';
 import musdRoutes from './routes/musd-routes';
+import adminFastTasksRoutes from './routes/admin-fast-tasks';
 import gatewayRoutes from './routes/gateway';
 import safeheronWebhookHandler from './services/safeheron/webhook.handler';
 import * as coboDatabaseSchema from './database/privy-schema';
@@ -54,10 +55,7 @@ import rebateRoutes from './routes/rebate';
 import activityRewardRoutes from './routes/activity-reward';
 import { responseWrapper } from './utils/response';
 import { D1KVAdapter } from './services/d1-kv-adapter';
-import { runStrategyDrivenCollection } from './cron/collection-executor';
-import { processTaskRetries } from './cron/task-retry';
 import { runThreeWayReconciliation } from './cron/reconciliation';
-import { pollPendingSafeheronTxs } from './cron/safeheron-tx-poller';
 
 export interface Env {
 	D1_SAFEHERON_DATABASE?: D1Database;
@@ -325,6 +323,7 @@ app.route('/api/deposit-config', depositConfigRoutes); // 出入金币种配置�
 app.route('/api/deposit', depositAddressRoutes); // 存款地址 & 支持链/币种配置
 app.route('/api/withdraw', withdrawConfigRoutes); // 出金链 & 币种配置（独立于入金）
 app.route('/api/musd', musdRoutes); // MUSD 铸造/销毁 & 紧急暂停管理
+app.route('/api/admin/fast-tasks', adminFastTasksRoutes); // 每分钟 cron 任务集合的高频触发接口（供 trade-solana 按秒级节奏调用）
 // 温钱包 MUSD 管理（warm-mint / warm-burn）— 额外加一层 requireAdminAuth 中间件
 const adminMusdApp = new Hono<{ Bindings: Env }>();
 adminMusdApp.use('*', requireAdminAuth);
@@ -545,95 +544,19 @@ export default {
 		try {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
-			case "*/1 * * * *": // Every 1 minute - 直充上账 + 资金任务重试 + Safeheron 出金轮询（桥接/swap 已禁用）
-				// 🔥 扫描所有钱包的充值
-				console.log("🔍 Scanning wallet deposits...");
+			case "*/1 * * * *": // Every 1 minute - 直充上账 + 资金任务重试 + Safeheron 出金轮询 + 策略驱动归集
+				// 任务集合已抽成 runFastCronTasks()，和 POST /api/admin/fast-tasks/run 共用同一份逻辑
+				// （后者供 trade-solana 按秒级节奏主动触发）；这个 cron 每分钟兜底跑一次，
+				// 保证即使外部触发失效，最坏情况下 1 分钟内还有一次执行。
+				console.log("🔁 Running fast cron task set (deposit scan + task retry + Safeheron poll + MUSD reconcile + collection)...");
 				try {
-					const depositScanResult = await scanAllWalletDeposits(env);
-					console.log(`✅ Deposit scan: scanned ${depositScanResult.scanned} wallets, found ${depositScanResult.deposits.length} deposits in ${depositScanResult.duration}ms`);
+					const { runFastCronTasks } = await import('./cron/fast-tasks');
+					const result = await runFastCronTasks(env, ctx);
+					console.log("✅ Fast cron task set completed:", JSON.stringify(result));
 				} catch (error) {
-					console.error("❌ Deposit scan failed:", error);
+					console.error("❌ Fast cron task set failed:", error);
 				}
-
-				// ⏸️ 以下桥接/swap 4 个任务已注释禁用
-				// // 🔥 自动桥接处理
-				// console.log("🌉 Processing auto bridges...");
-				// try {
-				// 	const bridgeResult = await processPendingBridges(env);
-				// 	console.log(`✅ Auto bridge: processed ${bridgeResult.processed}, success ${bridgeResult.success}, failed ${bridgeResult.failed}, skipped ${bridgeResult.skipped}`);
-				// } catch (error) {
-				// 	console.error("❌ Auto bridge processing failed:", error);
-				// }
-
-				// // 🔥 检查桥接订单状态
-				// console.log("Checking bridge order status...");
-				// try {
-				// 	const orderResult = await checkBridgeOrderStatus(env);
-				// 	console.log(`✅ Bridge orders: checked ${orderResult.checked}, completed ${orderResult.completed}, pending ${orderResult.stillPending}, failed ${orderResult.failed}`);
-				// } catch (error) {
-				// 	console.error("❌ Bridge order check failed:", error);
-				// }
-
-				// // 🔥 Solana 非 USDC 入金 → 自动 Jupiter Swap 为 USDC
-				// console.log("💱 Auto-swapping Solana non-USDC deposits...");
-				// try {
-				// 	const depositSwapResult = await processDepositAutoSwaps(drizzleD1(env.D1_SAFEHERON_DATABASE!, { schema: coboDatabaseSchema }), env);
-				// 	console.log(`✅ Deposit auto-swap: scanned ${depositSwapResult.scanned}, submitted ${depositSwapResult.submitted}, skipped ${depositSwapResult.skipped}, failed ${depositSwapResult.failed}`);
-				// } catch (error) {
-				// 	console.error("❌ Deposit auto-swap failed:", error);
-				// }
-
-				// // 🔥 Swap 订单状态跟踪（确认已提交的 swap）
-				// console.log("🔄 Processing pending swap orders...");
-				// try {
-				// 	const swapResult = await processSwapOrders(drizzleD1(env.D1_SAFEHERON_DATABASE!, { schema: coboDatabaseSchema }), env);
-				// 	console.log(`✅ Swap orders: processed ${swapResult.processed}, completed ${swapResult.completed}, failed ${swapResult.failed}`);
-				// } catch (error) {
-				// 	console.error("❌ Swap order processing failed:", error);
-				// }
-
-				// 🔁 统一任务 3 阶梯重试（§5.2）
-				console.log("🔁 Processing task retries...");
-				try {
-					const retryResult = await processTaskRetries(env);
-					console.log(`✅ Task retry: scanned ${retryResult.scanned}, retried ${retryResult.retried}, failed ${retryResult.failed}`);
-				} catch (error) {
-					console.error("❌ Task retry failed:", error);
-				}
-
-				// 📡 Safeheron 出金状态轮询（Webhook 降级补偿）
-				console.log("📡 Polling pending Safeheron transactions...");
-				try {
-					const pollResult = await pollPendingSafeheronTxs(env);
-					if (pollResult.scanned > 0) {
-						console.log(`✅ Safeheron poll: scanned ${pollResult.scanned}, updated ${pollResult.updated}, errors ${pollResult.errors}`);
-					}
-				} catch (error) {
-					console.error("❌ Safeheron poll failed:", error);
-				}
-
-					// 🪙 MUSD 到账确认兜底：safeheron_transactions 已确认 → 传播到 musd_deposit=confirmed（供 Java 回调 trade-core）
-					try {
-						const { reconcileMusdDeposits } = await import('./cron/musd-deposit-reconcile');
-						const mdRecon = await reconcileMusdDeposits(env);
-						if (mdRecon.scanned > 0) {
-							console.log(`✅ MUSD deposit reconcile: scanned ${mdRecon.scanned}, confirmed ${mdRecon.confirmed}, failed ${mdRecon.failed}`);
-						}
-					} catch (error) {
-						console.error("❌ MUSD deposit reconcile failed:", error);
-					}
-
-					// 🏦 策略驱动归集（无 active 策略时回退全量 sweep）——原挂在独立的 */5 分钟 cron，
-					// 合并进 */1 分钟触发，内部按 collection_strategies.interval_minutes 逐策略限流，
-					// 不会因为 tick 变密就变成每分钟都真正执行一次归集。
-					console.log("🏦 Running strategy-driven collection...");
-					try {
-						await runStrategyDrivenCollection(env, ctx);
-						console.log("✅ Strategy-driven collection completed");
-					} catch (error) {
-						console.error("❌ Strategy-driven collection failed:", error);
-					}
-						break;
+				break;
 				
 			// case "*/2 * * * *": // Every 2 minutes - Tron bridge processing
 			// 	// 🔥 Tron 两步桥接处理（Solana → BSC → Tron）

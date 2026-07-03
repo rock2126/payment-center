@@ -80,6 +80,27 @@ public class TradeSolanaSyncCron {
     private final Map<Long, Long> sentCooldown = new ConcurrentHashMap<>();
 
     /**
+     * 触发 backend 每分钟 cron 任务集合（入金检测/任务重试/Safeheron 出金轮询/
+     * MUSD 到账确认/策略驱动归集），把检测频率从 backend 原生 cron 的 1 分钟下限
+     * 提到 10 秒。backend 侧原生 cron 仍按 1 分钟兜底跑一次，两边幂等、互不冲突，
+     * 这边调用失败/超时不影响 backend 自己的节奏。
+     *
+     * 用 fixedDelay（而非 fixedRate）：等上一次调用真正结束才开始计时下一次，
+     * 避免 backend 响应变慢时在这条 HTTP 调用上堆积并发请求。
+     */
+    @Scheduled(fixedDelay = 10_000L)
+    public void triggerBackendFastTasks() {
+        try {
+            boolean ok = cfWorkersApiService.triggerFastTasks();
+            if (!ok) {
+                log.warn("触发 backend fast-tasks 未成功（详情见 backend 自身日志）");
+            }
+        } catch (Exception e) {
+            log.warn("触发 backend fast-tasks 异常: {}", e.getMessage());
+        }
+    }
+
+    /**
      * 待上链记录处理（每 30 秒执行一次）
      *
      * 扫描 trade_solana_sync 表中 status=10 的记录，

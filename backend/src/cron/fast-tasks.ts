@@ -1,0 +1,103 @@
+/**
+ * 每分钟 cron 实际执行的任务集合，抽成独立函数供两处复用：
+ *   1) index.ts scheduled() 里每分钟触发的 cron case（Cloudflare 原生 1 分钟节奏）
+ *   2) POST /api/admin/fast-tasks/run（管理接口，供外部系统按更高频率主动触发）
+ */
+
+import type { Env } from '../index';
+import { scanAllWalletDeposits } from '../routes/deposit-monitor';
+import { processTaskRetries } from './task-retry';
+import { pollPendingSafeheronTxs } from './safeheron-tx-poller';
+import { runStrategyDrivenCollection } from './collection-executor';
+
+export interface FastCronTaskResult {
+  depositScan?: { scanned: number; deposits: number; duration: number; error?: string };
+  taskRetry?: { scanned: number; retried: number; failed: number; error?: string };
+  safeheronPoll?: { scanned: number; updated: number; errors: number; error?: string };
+  musdReconcile?: { scanned: number; confirmed: number; failed: number; error?: string };
+  strategyCollection?: { ok: boolean; error?: string };
+}
+
+export async function runFastCronTasks(env: Env, ctx: ExecutionContext): Promise<FastCronTaskResult> {
+  const result: FastCronTaskResult = {};
+
+  try {
+    const r = await scanAllWalletDeposits(env);
+    result.depositScan = { scanned: r.scanned, deposits: r.deposits.length, duration: r.duration };
+  } catch (error: any) {
+    console.error("❌ Deposit scan failed:", error);
+    result.depositScan = { scanned: 0, deposits: 0, duration: 0, error: error.message };
+  }
+
+  // ⏸️ 以下桥接/swap 4 个任务已注释禁用
+  // // 🔥 自动桥接处理
+  // console.log("🌉 Processing auto bridges...");
+  // try {
+  // 	const bridgeResult = await processPendingBridges(env);
+  // 	console.log(`✅ Auto bridge: processed ${bridgeResult.processed}, success ${bridgeResult.success}, failed ${bridgeResult.failed}, skipped ${bridgeResult.skipped}`);
+  // } catch (error) {
+  // 	console.error("❌ Auto bridge processing failed:", error);
+  // }
+
+  // // 🔥 检查桥接订单状态
+  // console.log("Checking bridge order status...");
+  // try {
+  // 	const orderResult = await checkBridgeOrderStatus(env);
+  // 	console.log(`✅ Bridge orders: checked ${orderResult.checked}, completed ${orderResult.completed}, pending ${orderResult.stillPending}, failed ${orderResult.failed}`);
+  // } catch (error) {
+  // 	console.error("❌ Bridge order check failed:", error);
+  // }
+
+  // // 🔥 Solana 非 USDC 入金 → 自动 Jupiter Swap 为 USDC
+  // console.log("💱 Auto-swapping Solana non-USDC deposits...");
+  // try {
+  // 	const depositSwapResult = await processDepositAutoSwaps(drizzleD1(env.D1_SAFEHERON_DATABASE!, { schema: coboDatabaseSchema }), env);
+  // 	console.log(`✅ Deposit auto-swap: scanned ${depositSwapResult.scanned}, submitted ${depositSwapResult.submitted}, skipped ${depositSwapResult.skipped}, failed ${depositSwapResult.failed}`);
+  // } catch (error) {
+  // 	console.error("❌ Deposit auto-swap failed:", error);
+  // }
+
+  // // 🔥 Swap 订单状态跟踪（确认已提交的 swap）
+  // console.log("🔄 Processing pending swap orders...");
+  // try {
+  // 	const swapResult = await processSwapOrders(drizzleD1(env.D1_SAFEHERON_DATABASE!, { schema: coboDatabaseSchema }), env);
+  // 	console.log(`✅ Swap orders: processed ${swapResult.processed}, completed ${swapResult.completed}, failed ${swapResult.failed}`);
+  // } catch (error) {
+  // 	console.error("❌ Swap order processing failed:", error);
+  // }
+
+  try {
+    const r = await processTaskRetries(env);
+    result.taskRetry = { scanned: r.scanned, retried: r.retried, failed: r.failed };
+  } catch (error: any) {
+    console.error("❌ Task retry failed:", error);
+    result.taskRetry = { scanned: 0, retried: 0, failed: 0, error: error.message };
+  }
+
+  try {
+    const r = await pollPendingSafeheronTxs(env);
+    result.safeheronPoll = { scanned: r.scanned, updated: r.updated, errors: r.errors };
+  } catch (error: any) {
+    console.error("❌ Safeheron poll failed:", error);
+    result.safeheronPoll = { scanned: 0, updated: 0, errors: 0, error: error.message };
+  }
+
+  try {
+    const { reconcileMusdDeposits } = await import('./musd-deposit-reconcile');
+    const r = await reconcileMusdDeposits(env);
+    result.musdReconcile = { scanned: r.scanned, confirmed: r.confirmed, failed: r.failed };
+  } catch (error: any) {
+    console.error("❌ MUSD deposit reconcile failed:", error);
+    result.musdReconcile = { scanned: 0, confirmed: 0, failed: 0, error: error.message };
+  }
+
+  try {
+    await runStrategyDrivenCollection(env, ctx);
+    result.strategyCollection = { ok: true };
+  } catch (error: any) {
+    console.error("❌ Strategy-driven collection failed:", error);
+    result.strategyCollection = { ok: false, error: error.message };
+  }
+
+  return result;
+}

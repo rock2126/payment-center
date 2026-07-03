@@ -85,15 +85,6 @@ public interface ICfWorkersApiService {
     PrivyWithdrawStatusResponse getSafeheronTxStatus(String requestId, String safeheronTxId);
 
     /**
-     * 查询充值记录（轮询用）
-     * @param address 钱包地址
-     * @param lastId 上次查询的最后一条记录ID（分页用）
-     * @param limit 每页数量
-     * @return 充值记录列表
-     */
-    PrivyDepositsResponse getDeposits(String address, String lastId, Integer limit);
-
-    /**
      * 查询所有待处理的充值记录
      * @param addresses 钱包地址列表
      * @param since 开始时间戳（毫秒）
@@ -142,4 +133,16 @@ public interface ICfWorkersApiService {
      * @return 钱包地址列表
      */
     PrivyAddressesResponse getAllAddresses();
+
+    // ==================== 高频任务触发（管理接口） ====================
+
+    /**
+     * 触发 backend 每分钟 cron 的任务集合（入金检测/任务重试/Safeheron 出金轮询/
+     * MUSD 到账确认/策略驱动归集），供本服务按更高频率（如每 10 秒）主动调用，
+     * 不受 Cloudflare Cron Triggers 1 分钟下限约束。backend 侧原生 cron 仍按 1 分钟
+     * 兜底运行，两边幂等，互不冲突。
+     *
+     * @return 是否触发成功（HTTP 200 + success=true）
+     */
+    boolean triggerFastTasks();
 }

@@ -375,43 +375,6 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     }
 
     @Override
-    public PrivyDepositsResponse getDeposits(String address, String lastId, Integer limit) {
-        StringBuilder urlBuilder = new StringBuilder(buildUrl("/api/v1/deposit/history"));
-        urlBuilder.append("?address=").append(address);
-        if (lastId != null && !lastId.isEmpty()) {
-            urlBuilder.append("&lastId=").append(lastId);
-        }
-        if (limit != null) {
-            urlBuilder.append("&limit=").append(limit);
-        }
-        String url = urlBuilder.toString();
-        log.debug("查询充值记录请求: address={}, lastId={}, limit={}", address, lastId, limit);
-
-        try {
-            HttpEntity<Void> entity = new HttpEntity<>(buildHeaders());
-            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.GET, entity, String.class);
-
-            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
-                PrivyDepositsResponse result = JSON.parseObject(response.getBody(), PrivyDepositsResponse.class);
-                log.debug("查询充值记录响应: {}", JSON.toJSONString(result));
-                return result;
-            } else {
-                log.error("查询充值记录失败，HTTP状态码: {}", response.getStatusCode());
-                PrivyDepositsResponse errorResponse = new PrivyDepositsResponse();
-                errorResponse.setSuccess(false);
-                errorResponse.setError("HTTP error: " + response.getStatusCode());
-                return errorResponse;
-            }
-        } catch (Exception e) {
-            log.error("查询充值记录异常: ", e);
-            PrivyDepositsResponse errorResponse = new PrivyDepositsResponse();
-            errorResponse.setSuccess(false);
-            errorResponse.setError(e.getMessage());
-            return errorResponse;
-        }
-    }
-
-    @Override
     public PrivyDepositsResponse getPendingDeposits(List<String> addresses, Long since) {
         return getPendingDeposits(addresses, since, 100);
     }
@@ -560,6 +523,29 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
             errorResponse.setSuccess(false);
             errorResponse.setError(e.getMessage());
             return errorResponse;
+        }
+    }
+
+    // ==================== 高频任务触发（管理接口） ====================
+
+    @Override
+    public boolean triggerFastTasks() {
+        String url = buildUrl("/api/admin/fast-tasks/run");
+        try {
+            HttpEntity<Void> entity = new HttpEntity<>(buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
+
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                JSONObject body = JSON.parseObject(response.getBody());
+                boolean success = Boolean.TRUE.equals(body.getBoolean("success"));
+                log.debug("触发 fast-tasks 响应: success={}, durationMs={}", success, body.getLong("durationMs"));
+                return success;
+            }
+            log.warn("触发 fast-tasks 失败，HTTP状态码: {}", response.getStatusCode());
+            return false;
+        } catch (Exception e) {
+            log.warn("触发 fast-tasks 异常: {}", e.getMessage());
+            return false;
         }
     }
 }
