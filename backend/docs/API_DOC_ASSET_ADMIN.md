@@ -313,25 +313,33 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 
 ## 二、热钱包监控 API
 
-> 对应 D1 `hot_wallet_watch` 表（按 **钱包（label+链+地址）** 维护被监控地址与预警阈值）。供「热钱包监控」
-> 后台面板使用：**同一条链上常有多个不同用途的钱包**（如 SOL 上的 MUSD 管理钱包 / 出金热钱包(L1) /
-> LB-LD 归集金库，地址各不相同），每个钱包各自成卡片、独立监控，互不覆盖——真正的唯一键是
-> `(chainId, walletAddress, token)`，不是单纯 `(chainId, token)`。`label` 是给这张卡片起的人话名字
-> （如「出金热钱包(L1)」「MUSD 结算钱包（成交结算）」），纯展示用，不参与唯一性判断。
+> 对应 D1 `hot_wallet_watch` 表（每行的唯一键是 **`(chainId, walletAddress, token)`**，不是单纯
+> `(chainId, token)`）。供「热钱包监控」后台面板使用：**同一条链上常有多个不同用途的钱包**（如 SOL 上的
+> MUSD 管理钱包 / 出金热钱包(L1) / LB-LD 归集金库，地址各不相同），每个钱包各自成卡片、独立监控，互不覆盖。
+> `label` 是给某一行起的人话名字（如「出金热钱包(L1)」「MUSD 结算钱包（成交结算）」），纯展示用，不参与
+> 唯一性判断。
+>
+> ⚠️ **`/list` 的卡片分组键是 `(chainId, walletAddress)`，不含 `label`**：如果同一个地址被 `addToken`
+> 用了两个不同的 `label`（例如同一地址既是「Gas 水龙头」的 SOL 原生 gas 来源、又被当作「LB/LD 归集金库
+> （温钱包 MUSD）」监控 MUSD 余额），`/list` 只会显示其中一行的 `label`（取决于 D1 返回顺序，通常是先
+> 插入的那行），另一个 `label` 不会丢监控数据、但不会单独显示——这是已验证的实际行为，加 `addToken` 时
+> 同一地址尽量只用一个 `label`，避免这种"卡片标题对不上其中一个币种用途"的观感问题。
+>
 > 余额为**实时链上查询**（不落库缓存），阈值判断与状态徽标全部由后端计算返回，前端直接展示即可。
 > **告警渠道**：暂时复用现有 Lark webhook（`env.LARK_WEBHOOK_URL`），由后台 cron（`*/10 * * * *`）巡检，
 > 状态发生变化（如 正常→超低、超低→正常）时才推送一次，避免同一异常每轮刷屏；查询失败的行本轮跳过、
 > 保留上次状态，下一轮重试。
 > **与 `cron/wallet-balance-monitor.ts` 的关系**：那边是运维写死在代码里的固定巡检（faucet/LB-LD/出金
 > 热钱包/MUSD 四钱包，各自独立 Lark webhook），本模块是同数据来源的**管理后台可自助配置**版本，统一存
-> 同一张 `hot_wallet_watch` 表。新增监控项**不需要改代码**，调 `addToken` 即可；`wallet-balance-monitor.ts`
-> 里已有的写死监控项通过 `migrateLegacy`（见 §2.5）一次性搬进本表，之后按需在本表上继续增删。
+> 同一张 `hot_wallet_watch` 表。新增监控项**不需要改代码**，调 `addToken` 即可。`wallet-balance-monitor.ts`
+> 里原有的写死监控项已通过 `migrateLegacy`（见 §2.5）**一次性迁移完成**（已验证 16 组卡片、地址与阈值均
+> 与旧巡检一致），之后按需直接在本表上增删即可，`migrateLegacy` 无需再调用。
 
 ---
 
 ### 2.1 GET /hotWalletMonitor/list
 
-**监听列表（后台面板主视图）** — 按钱包（label+chainId+walletAddress）分组，每组含该钱包下所有监听币种的实时余额与状态（无需参数）。
+**监听列表（后台面板主视图）** — 按钱包（chainId+walletAddress）分组，每组含该钱包下所有监听币种的实时余额与状态（无需参数）。已实测验证：当前返回 16 组卡片，地址/阈值与旧版 `wallet-balance-monitor.ts` 逐一核对一致。
 
 **返回结构**：
 ```json
