@@ -744,7 +744,9 @@ public class TradeSolanaSyncCron {
      * 改为：提交时不回调，出金记录以 privy_transaction 为准（非终态），由本任务查 Safeheron /withdraw/status：
      *   - success + 真实 txHash → 用【真实 txHash】回调 trade-core（首次且唯一一次完成回调）；
      *                             回调成功（或旧记录已完成）→ 把真实 txHash 写回 privy_transaction 并置 SUCCESS，停止轮询。
-     *   - failed / rejected     → 仅告警，留人工处理（退款涉及资金，不自动触发，避免误判 status 造成双花）。
+     *   - failed / rejected     → 回调 trade-core 失败态（RecordStatusReturnDTO.fail），由 trade-core 按文档表退回出金金额；
+     *                             回调成功（或旧记录已完成）→ 置 privy_transaction FAILED，停止轮询。信任 Safeheron 自己
+     *                             上报的终态（txHash 为空即未广播），不做链上二次确认。
      *   - 其它（pending 等）     → 不动，下一轮再查。
      *
      * 出金已从 PrivyStatusPollCron / PrivyDepositPollingTask 的 Privy 轮询中排除（见 getPendingTransactions），
@@ -787,9 +789,23 @@ public class TradeSolanaSyncCron {
                             log.warn("出金真实 txHash 回调 trade-core 失败(可重试)，下一轮重试: syncId={}, txHash={}", syncId, realTxHash);
                         }
                     } else if ("failed".equalsIgnoreCase(chainStatus) || "rejected".equalsIgnoreCase(chainStatus)) {
-                        // 最终失败 → 仅告警，人工核实后处理退款（不自动回调，避免误判双花）
-                        log.error("【出金最终失败，需人工处理退款】syncId={}, requestId={}, status={}, txKey={}",
-                                syncId, ptx.getRequestId(), chainStatus, ptx.getPrivyTransactionId());
+                        // 最终失败 → 回调 trade-core 失败态，触发退款；signature 优先用 Step1 MUSD 回收 hash
+                        // （@NotBlank 必填），没有回收则用 Safeheron txKey 占位。
+                        String errorMsg = "Safeheron withdrawal " + chainStatus + " (txKey=" + ptx.getPrivyTransactionId() + ")";
+                        String signature = (ptx.getMusdTxHash() != null && !ptx.getMusdTxHash().isEmpty())
+                                ? ptx.getMusdTxHash() : ptx.getPrivyTransactionId();
+                        boolean done = tradeCoreCallbackService.callbackRecordStatusFailed(syncId, signature, errorMsg);
+                        if (done) {
+                            ptx.setStatus(PrivyTransactionStatus.FAILED);
+                            ptx.setFailReason(errorMsg);
+                            ptx.setUpdatedAt(System.currentTimeMillis());
+                            privyTransactionService.updateById(ptx);
+                            log.error("【出金最终失败，已回调 trade-core 退款】syncId={}, requestId={}, status={}, txKey={}",
+                                    syncId, ptx.getRequestId(), chainStatus, ptx.getPrivyTransactionId());
+                        } else {
+                            log.warn("出金失败回调 trade-core 未成功(可重试)，下一轮重试: syncId={}, requestId={}, status={}",
+                                    syncId, ptx.getRequestId(), chainStatus);
+                        }
                     }
                     // pending/processing/broadcasting → 不动，下一轮再查
                 } catch (Exception e) {
