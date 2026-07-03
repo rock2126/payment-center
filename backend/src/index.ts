@@ -550,17 +550,20 @@ export default {
 			case "*/1 * * * *": // Every 1 minute - 直充上账 + 资金任务重试 + Safeheron 出金轮询（桥接/swap 已禁用）
 				// 🔥 入金检测已经改成挂在 DepositScanAlarmDO 的 alarm() 上，每 30 秒跑一次
 				// （cron 硬性下限是 1 分钟，做不到更高频率，Durable Object alarm 不受此限制）。
-				// 这里只做兜底：如果 DO 的 alarm 循环因为某种原因断了（没有排下一次 alarm），
-				// 立刻重新点火，保证最坏情况下 1 分钟内能自愈，不会永久停摆。
+				// 这里只做兜底：DO 内部按"上次真正跑完的时间"判断循环是否停摆（见
+				// deposit-scan-do.ts 的 lastRanAt/STALE_THRESHOLD_MS），不是简单查
+				// getAlarm() 是否为空——真实事故里 alarm 被平台取消后 getAlarm() 不一定
+				// 会变回 null，那样查等于形同虚设。最坏情况下（停摆时长 75s 容忍窗口 +
+				// 最多等 1 分钟下一次 cron）2 分钟多一点会被重新点火，不会永久停摆。
 				console.log("🔍 Ensuring deposit scan alarm loop is alive...");
 				try {
 					if (env.DEPOSIT_SCAN_DO) {
 						const doId = env.DEPOSIT_SCAN_DO.idFromName('singleton');
 						const doStub = env.DEPOSIT_SCAN_DO.get(doId);
 						const resp = await doStub.fetch('https://deposit-scan-do/ensure-alarm');
-						const body = await resp.json() as { started: boolean; nextAlarm?: number };
+						const body = await resp.json() as { started: boolean; staleMs: number };
 						if (body.started) {
-							console.warn("⚠️ Deposit scan alarm loop was not running — restarted it");
+							console.warn(`⚠️ Deposit scan alarm loop was stale (${body.staleMs}ms since last run) — restarted it`);
 						}
 					} else {
 						// 兜底：DO 绑定缺失（如本地 dev 未配置）时退回直接跑一遍，保证功能不丢

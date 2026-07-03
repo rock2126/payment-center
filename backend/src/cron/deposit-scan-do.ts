@@ -10,15 +10,21 @@
  *      传播到 musd_deposit=confirmed，供 Java 回调 trade-core）
  * 三者互相独立，各自 try/catch，一个失败不影响其它两个。
  *
- * 自愈设计：alarm() 的 finally 块保证无论本轮成功/失败都会排下一次 alarm，
- * 循环不会因为一次异常就断掉；index.ts 每分钟触发的 cron 里另外挂了一个 ensureAlarm
- * 兜底调用，如果这个循环因为某种原因真的断了（比如 DO 被冷启动重置），最坏情况
- * 1 分钟内会被 cron 重新唤醒，不会永久停摆。
+ * 自愈设计：alarm() 的 finally 块保证无论本轮成功/失败都会排下一次 alarm，循环
+ * 不会因为一次异常就断掉；index.ts 每分钟触发的 cron 里另外挂了一个 ensureAlarm
+ * 兜底调用做二次保险。
+ *
+ * ensureAlarm 判断循环是否停摆，依据的是"上次真正跑完的时间"（lastRanAt），而不是
+ * `storage.getAlarm()` 是否为空——alarm 被平台取消后，storage 里记录的目标时间不一定
+ * 会同步清空，只查这个字段不足以确认循环还活着。只要超过 STALE_THRESHOLD_MS 没有
+ * 成功跑过一轮，就强制重新点火，不管 getAlarm() 当前报什么。
  */
 
 import type { Env } from '../index';
 
 const SCAN_INTERVAL_MS = 30_000;
+// 正常周期的 2.5 倍：容忍一次跑得慢/被跳过，但不会让停摆状态拖太久才被发现。
+const STALE_THRESHOLD_MS = 75_000;
 
 export class DepositScanAlarmDO {
   private state: DurableObjectState;
@@ -32,14 +38,17 @@ export class DepositScanAlarmDO {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === '/ensure-alarm') {
-      const existing = await this.state.storage.getAlarm();
-      if (existing == null) {
+      const lastRanAt = (await this.state.storage.get<number>('lastRanAt')) ?? 0;
+      const staleMs = Date.now() - lastRanAt;
+      if (staleMs > STALE_THRESHOLD_MS) {
+        // 不管 getAlarm() 现在报什么，只要"上次真正跑完"太久以前，就强制重新点火——
+        // 被平台取消的 alarm 不一定会让 getAlarm() 变回 null，只信 lastRanAt。
         await this.state.storage.setAlarm(Date.now() + 1000);
-        return new Response(JSON.stringify({ started: true }), {
+        return new Response(JSON.stringify({ started: true, staleMs }), {
           headers: { 'Content-Type': 'application/json' },
         });
       }
-      return new Response(JSON.stringify({ started: false, nextAlarm: existing }), {
+      return new Response(JSON.stringify({ started: false, staleMs }), {
         headers: { 'Content-Type': 'application/json' },
       });
     }
@@ -48,6 +57,10 @@ export class DepositScanAlarmDO {
 
   async alarm(): Promise<void> {
     try {
+      // 先写"本轮开始时间"，只要 alarm 真的被触发过，即使中途抛异常也不会被
+      // ensureAlarm 误判成"停摆太久"——真正衡量的是"上次触发到现在过了多久"。
+      await this.state.storage.put('lastRanAt', Date.now());
+
       try {
         const { scanAllWalletDeposits } = await import('../routes/deposit-monitor');
         const result = await scanAllWalletDeposits(this.env);
