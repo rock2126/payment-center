@@ -196,6 +196,15 @@ bindings = [
   tag = "v3"
   new_classes = ["WebSocketDO"]
 
+# v4 曾经短暂创建过 DepositScanAlarmDO（30 秒 alarm 驱动的高频入金检测），当天晚些
+# 时候整体回退。Durable Object 的迁移历史只能往前走、不能直接删掉已经 apply 过的
+# migration 条目（删掉会导致 Cloudflare 把后续 tag 的 new_classes 当成没生效过、
+# 重新对已有实例的类目再跑一次 new-class 迁移而报错）。用 deleted_classes 正式注销
+# 这个类目，保留迁移历史的连续性。
+[[migrations]]
+  tag = "v4"
+  deleted_classes = ["DepositScanAlarmDO"]
+
 # ❌ Cloudflare Containers Configuration - DISABLED
 # Substreams Indexer runs as a containerized Durable Object
 # [[containers]]
