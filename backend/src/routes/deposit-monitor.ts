@@ -466,7 +466,7 @@ export async function getSolanaDepositTransaction(
     // 🔥 第二步：查询Token Account的交易历史（充值交易发生在Token Account上！）
     const response = await fetch(rpcUrl, {
       method: 'POST',
-      headers: { 
+      headers: {
         'Content-Type': 'application/json',
         'Origin': 'https://api.mulletfinance.xyz',
       },
@@ -476,13 +476,13 @@ export async function getSolanaDepositTransaction(
         method: 'getSignaturesForAddress',
         params: [
           tokenAccountAddress,  // 🔥 查询Token Account而不是主钱包！
-          { limit: 10 },
+          { limit: 30 },
         ],
       }),
     });
 
     const result = await response.json() as any;
-    
+
     if (!result.result || result.result.length === 0) {
       console.warn(`[getSolanaDepositTransaction] ❌ No transactions found for Token Account ${tokenAccountAddress?.slice(0, 10)}...`);
       return null;
@@ -490,16 +490,15 @@ export async function getSolanaDepositTransaction(
 
     console.log(`[getSolanaDepositTransaction] 📋 Found ${result.result.length} transactions on Token Account`);
 
-    // 🔥 只检查最近5分钟内的交易（充值刚刚发生）
-    const fiveMinutesAgo = Math.floor(Date.now() / 1000) - 300;
-    
+    // 只看近 24 小时内的交易，避免拉取过长历史；调用方是给一笔已知存在的入金记录回填
+    // 真实 hash，24 小时足够覆盖检测延迟
+    const oneDayAgo = Math.floor(Date.now() / 1000) - 86400;
+
     for (const sig of result.result) {
-      // 跳过5分钟前的交易
-      if (!sig.blockTime || sig.blockTime < fiveMinutesAgo) {
+      if (!sig.blockTime || sig.blockTime < oneDayAgo) {
         continue;
       }
-      
-      // 🔥 获取交易详情，解析token balance变化
+
       try {
         const txResponse = await fetch(rpcUrl, {
           method: 'POST',
@@ -516,7 +515,7 @@ export async function getSolanaDepositTransaction(
         });
 
         const txResult = await txResponse.json() as any;
-        
+
         if (!txResult.result || txResult.result.meta?.err) {
           continue; // 跳过失败的交易
         }
@@ -524,22 +523,21 @@ export async function getSolanaDepositTransaction(
         const tx = txResult.result;
         const postBalances = tx.meta?.postTokenBalances || [];
         const preBalances = tx.meta?.preTokenBalances || [];
-        
-        // 🔥 检查是否有token余额增加（=充值）
+
+        // 检查是否有我们自己这个钱包的 token 余额增加（=充值）
         for (const postBalance of postBalances) {
-          // 必须是指定的token
-          if (postBalance.mint !== tokenMint) {
+          // 必须是指定的 token，且变多的账户 owner 是我们自己（不能是归集转出时对方账户变多）
+          if (postBalance.mint !== tokenMint || postBalance.owner !== walletAddress) {
             continue;
           }
-          
+
           const preBalance = preBalances.find(
             (pre: any) => pre.accountIndex === postBalance.accountIndex
           );
-          
+
           const preAmount = BigInt(preBalance?.uiTokenAmount?.amount || '0');
           const postAmount = BigInt(postBalance.uiTokenAmount?.amount || '0');
-          
-          // 🔥 余额增加 = 这就是充值交易！
+
           if (postAmount > preAmount) {
             const diff = postAmount - preAmount;
             const ageSeconds = Math.floor(Date.now() / 1000) - sig.blockTime;
@@ -552,35 +550,11 @@ export async function getSolanaDepositTransaction(
         continue;
       }
     }
-    
-    // 🔥 如果5分钟内没找到符合条件的，返回最新的一笔（兜底，避免null）
-    const latestSig = result.result[0].signature;
-    console.warn(`[getSolanaDepositTransaction] ⚠️ No deposit tx found in last 5min, using latest: ${latestSig.slice(0, 12)}...`);
-    return latestSig;
-    
+
+    console.warn(`[getSolanaDepositTransaction] ⚠️ No matching deposit tx found in last 24h for ${walletAddress.slice(0, 10)}...`);
+    return null;
   } catch (error) {
     console.error(`[getSolanaDepositTransaction] ❌ Critical error:`, error);
-    // 🔥 即使出错也尝试简单获取最新交易，避免返回null
-    try {
-      const fallbackResponse = await fetch(rpcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'getSignaturesForAddress',
-          params: [walletAddress, { limit: 1 }],
-        }),
-      });
-      const fallbackResult = await fallbackResponse.json() as any;
-      if (fallbackResult.result?.length > 0) {
-        const sig = fallbackResult.result[0].signature;
-        console.warn(`[getSolanaDepositTransaction] 🆘 Fallback: using first signature: ${sig.slice(0, 12)}...`);
-        return sig;
-      }
-    } catch (fallbackError) {
-      console.error(`[getSolanaDepositTransaction] 💀 Fallback also failed:`, fallbackError);
-    }
     return null;
   }
 }
