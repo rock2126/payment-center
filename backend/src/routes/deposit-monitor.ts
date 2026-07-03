@@ -586,6 +586,109 @@ export async function getSolanaDepositTransaction(
 }
 
 /**
+ * 枚举最近 5 分钟内导致该 Token Account 余额增长的**所有**交易（而不是像
+ * getSolanaDepositTransaction 那样命中第一笔就返回）。
+ *
+ * 背景（真实事故）：轮询间隔内如果同一地址收到两笔独立转账（如 4.9U + 1.3U），
+ * getSolanaDepositTransaction 按新到旧遍历、找到第一笔"有余额增长"的交易就立即
+ * return——命中的是最新那笔（1.3U），更早的一笔（4.9U）的真实 hash 从此丢失且无法
+ * 找回；而 MUSD 却是按两笔加总的余额差值（6.2）铸造的，导致"铸了 6.2 MUSD，但只记录
+ * 了一笔 1.3U 的 hash"，回查该 hash 得到的金额与实际入账金额对不上。
+ *
+ * 本函数改为遍历全部候选交易、把每一笔都记下来；调用方按返回的多笔明细逐笔独立建
+ * 入金记录、逐笔铸造 MUSD，使每笔 MUSD 发放都能对应回它真实的入金 hash。
+ *
+ * @param expectedTotal 该轮检测算出的总余额差值，用于校验找齐了没有（仅用于日志提醒，不影响返回）
+ */
+async function getSolanaDepositTransactions(
+  rpcUrl: string,
+  walletAddress: string,
+  tokenMint: string,
+  expectedTotal: bigint,
+): Promise<Array<{ signature: string; amount: bigint }>> {
+  try {
+    let tokenAccountAddress: string | null = null;
+    try {
+      const tokenAccountsResponse = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 1, method: 'getTokenAccountsByOwner',
+          params: [walletAddress, { mint: tokenMint }, { encoding: 'jsonParsed' }],
+        }),
+      });
+      const tokenAccountsResult = await tokenAccountsResponse.json() as any;
+      if (tokenAccountsResult.result?.value?.length > 0) {
+        tokenAccountAddress = tokenAccountsResult.result.value[0].pubkey;
+      } else {
+        return [];
+      }
+    } catch (err) {
+      console.error('[getSolanaDepositTransactions] ❌ Failed to get Token Account:', err);
+      return [];
+    }
+
+    const response = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Origin': 'https://api.mulletfinance.xyz' },
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 1, method: 'getSignaturesForAddress',
+        params: [tokenAccountAddress, { limit: 10 }],
+      }),
+    });
+    const result = await response.json() as any;
+    if (!result.result || result.result.length === 0) return [];
+
+    const fiveMinutesAgo = Math.floor(Date.now() / 1000) - 300;
+    const found: Array<{ signature: string; amount: bigint }> = [];
+
+    for (const sig of result.result) {
+      if (!sig.blockTime || sig.blockTime < fiveMinutesAgo) continue;
+      try {
+        const txResponse = await fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jsonrpc: '2.0', id: 1, method: 'getTransaction',
+            params: [sig.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }],
+          }),
+        });
+        const txResult = await txResponse.json() as any;
+        if (!txResult.result || txResult.result.meta?.err) continue;
+
+        const tx = txResult.result;
+        const postBalances = tx.meta?.postTokenBalances || [];
+        const preBalances = tx.meta?.preTokenBalances || [];
+
+        for (const postBalance of postBalances) {
+          if (postBalance.mint !== tokenMint) continue;
+          const preBalance = preBalances.find((pre: any) => pre.accountIndex === postBalance.accountIndex);
+          const preAmount = BigInt(preBalance?.uiTokenAmount?.amount || '0');
+          const postAmount = BigInt(postBalance.uiTokenAmount?.amount || '0');
+          if (postAmount > preAmount) {
+            found.push({ signature: sig.signature, amount: postAmount - preAmount });
+          }
+        }
+      } catch (txError) {
+        console.error(`[getSolanaDepositTransactions] Error parsing tx ${sig.signature.slice(0, 12)}:`, txError);
+      }
+    }
+
+    const sum = found.reduce((s, f) => s + f.amount, 0n);
+    if (found.length > 1) {
+      console.log(`[getSolanaDepositTransactions] 📋 Found ${found.length} contributing txs summing to ${sum} (expected ${expectedTotal})`);
+    }
+    if (sum !== expectedTotal) {
+      console.warn(`[getSolanaDepositTransactions] ⚠️ Sum mismatch: found=${sum} expected=${expectedTotal} — 可能有交易落在 5 分钟窗口外，按已找到的处理`);
+    }
+    return found;
+  } catch (error) {
+    console.error('[getSolanaDepositTransactions] ❌ Critical error:', error);
+    return [];
+  }
+}
+
+/**
  * 查询 TronGrid 获取最近一笔匹配金额的 TRC20 入账交易哈希（10 分钟内）
  */
 async function getTronDepositTransaction(
@@ -651,6 +754,64 @@ async function getTronDepositTransaction(
   } catch (e: any) {
     console.error(`[getTronDepositTx] error:`, e);
     return null;
+  }
+}
+
+/**
+ * 枚举窗口内导致该地址 TRC20 余额增长的**所有** Transfer 日志（而不是像 getTronDepositTransaction
+ * 那样精确匹配失败就退化成"只给最近一笔"）。同一批次窗口内收到多笔转账时用这个拆分，
+ * 原理与 getSolanaDepositTransactions 一致，见其顶部注释里的真实事故复盘。
+ */
+async function getTronDepositTransactions(
+  walletAddress: string,
+  contractAddress: string,
+  expectedTotal: bigint,
+  ankrApiKey: string,
+): Promise<Array<{ signature: string; amount: bigint }>> {
+  if (!ankrApiKey) return [];
+  const url = `https://rpc.ankr.com/tron_jsonrpc/${ankrApiKey}`;
+  const rpc = async (method: string, params: any[]): Promise<any> => {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    if (!resp.ok) throw new Error(`tron_jsonrpc ${method} HTTP ${resp.status}`);
+    return resp.json();
+  };
+
+  try {
+    const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+    const toTopic = '0x' + tronAddressToAbiParam(walletAddress);
+    const contractHex = '0x' + tronAddressToAbiParam(contractAddress).slice(24);
+
+    const bnData = await rpc('eth_blockNumber', []);
+    const latestBlock = parseInt(bnData?.result, 16);
+    if (!latestBlock) return [];
+    const fromBlock = '0x' + Math.max(0, latestBlock - 1000).toString(16);
+    const toBlock = '0x' + latestBlock.toString(16);
+
+    const logsData = await rpc('eth_getLogs', [{
+      fromBlock, toBlock, address: contractHex, topics: [TRANSFER_TOPIC, null, toTopic],
+    }]);
+    const logs = logsData?.result;
+    if (!Array.isArray(logs)) return [];
+
+    const found = logs
+      .map((log: any) => ({ signature: normalizeTronTxId(log.transactionHash), amount: BigInt(log.data ?? '0x0') }))
+      .filter((f: any): f is { signature: string; amount: bigint } => !!f.signature && f.amount > 0n);
+
+    const sum = found.reduce((s: bigint, f: { amount: bigint }) => s + f.amount, 0n);
+    if (found.length > 1) {
+      console.log(`[getTronDepositTransactions] 📋 Found ${found.length} contributing txs summing to ${sum} (expected ${expectedTotal})`);
+    }
+    if (sum !== expectedTotal) {
+      console.warn(`[getTronDepositTransactions] ⚠️ Sum mismatch: found=${sum} expected=${expectedTotal} — 可能有交易落在扫描窗口外，按已找到的处理`);
+    }
+    return found;
+  } catch (e: any) {
+    console.error('[getTronDepositTransactions] error:', e);
+    return [];
   }
 }
 
@@ -721,6 +882,68 @@ async function getEvmDepositTransaction(
   }
 
   return null;
+}
+
+/**
+ * 枚举窗口内导致该地址 ERC20 余额增长的**所有** Transfer 日志（而不是像 getEvmDepositTransaction
+ * 那样精确匹配失败就退化成"只给最近一笔"）。同一批次窗口内收到多笔转账时用这个拆分，
+ * 原理与 getSolanaDepositTransactions 一致，见其顶部注释里的真实事故复盘。
+ */
+async function getEvmDepositTransactions(
+  rpcUrl: string,
+  walletAddress: string,
+  contractAddress: string,
+  expectedTotal: bigint,
+  ankrFallbackUrl?: string,
+): Promise<Array<{ signature: string; amount: bigint }>> {
+  async function queryLogs(url: string): Promise<Array<{ signature: string; amount: bigint }>> {
+    try {
+      const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+      const toTopic = '0x' + walletAddress.replace(/^0x/, '').toLowerCase().padStart(64, '0');
+
+      const blockNumResp = await fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
+      });
+      const blockNumData = await blockNumResp.json() as any;
+      const latestBlock: number = parseInt(blockNumData.result, 16);
+      if (!latestBlock) return [];
+
+      const fromBlock = '0x' + Math.max(0, latestBlock - 300).toString(16);
+      const toBlock = '0x' + latestBlock.toString(16);
+
+      const logsResp = await fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: 1, method: 'eth_getLogs',
+          params: [{ fromBlock, toBlock, address: contractAddress, topics: [TRANSFER_TOPIC, null, toTopic] }],
+        }),
+      });
+      const logsData = await logsResp.json() as any;
+      if (!Array.isArray(logsData?.result)) return [];
+
+      return logsData.result
+        .map((log: any) => ({ signature: log.transactionHash as string, amount: BigInt(log.data ?? '0x0') }))
+        .filter((f: any) => f.amount > 0n);
+    } catch (e: any) {
+      console.warn(`[getEvmDepositTransactions] ${url.slice(0, 40)} error: ${e.message}`, e);
+      return [];
+    }
+  }
+
+  let found = await queryLogs(rpcUrl);
+  if (found.length === 0 && ankrFallbackUrl && ankrFallbackUrl !== rpcUrl) {
+    found = await queryLogs(ankrFallbackUrl);
+  }
+
+  const sum = found.reduce((s, f) => s + f.amount, 0n);
+  if (found.length > 1) {
+    console.log(`[getEvmDepositTransactions] 📋 Found ${found.length} contributing txs summing to ${sum} (expected ${expectedTotal})`);
+  }
+  if (sum !== expectedTotal) {
+    console.warn(`[getEvmDepositTransactions] ⚠️ Sum mismatch: found=${sum} expected=${expectedTotal} — 可能有交易落在扫描窗口外，按已找到的处理`);
+  }
+  return found;
 }
 
 /**
@@ -831,69 +1054,186 @@ export async function checkWalletDeposits(
         });
 
         // 🔥 获取真正的充值交易签名（必须找到导致余额增加的交易）
+        // 三条链都优先按"枚举全部候选交易、核对总额"拆成多笔（同一轮询窗口内收到多笔转账时，
+        // 每笔各自独立建档+铸币，避免只记住最后一笔、弄丢其余真实 hash——见
+        // getSolanaDepositTransactions 顶部注释里的真实事故复盘，TRON/EVM 是同一类问题）。
+        // 找不齐/只有一笔时回退到原来的单笔查找逻辑，行为与改动前完全一致。
         let txHash: string | null = null;
+        let multiSubTransfers: Array<{ signature: string; amount: bigint }> | null = null;
         if (chain === 'solana') {
-          txHash = await getSolanaDepositTransaction(rpcUrl, walletAddress, config.address);
-          if (!txHash) {
-            console.error(`[DepositMonitor] ❌ CRITICAL: 余额增加但无法找到交易签名！wallet=${walletAddress.slice(0, 12)}...`);
+          const multi = await getSolanaDepositTransactions(rpcUrl, walletAddress, config.address, diff);
+          const sum = multi.reduce((s, f) => s + f.amount, 0n);
+          if (multi.length > 1 && sum === diff) {
+            multiSubTransfers = multi;
+          } else {
+            txHash = await getSolanaDepositTransaction(rpcUrl, walletAddress, config.address);
+            if (!txHash) {
+              console.error(`[DepositMonitor] ❌ CRITICAL: 余额增加但无法找到交易签名！wallet=${walletAddress.slice(0, 12)}...`);
+            }
           }
         } else if (chain === 'tron') {
-          txHash = await getTronDepositTransaction(walletAddress, config.address, diff, env.ANKR_API_KEY ?? '');
-          if (txHash) {
-            console.log(`[DepositMonitor] ✅ TRON tx: ${txHash.slice(0, 12)}...`);
+          const multi = await getTronDepositTransactions(walletAddress, config.address, diff, env.ANKR_API_KEY ?? '');
+          const sum = multi.reduce((s, f) => s + f.amount, 0n);
+          if (multi.length > 1 && sum === diff) {
+            multiSubTransfers = multi;
           } else {
-            console.warn(`[DepositMonitor] ⚠️ TRON: 10min 内未找到匹配 tx，wallet=${walletAddress.slice(0, 12)}`);
+            txHash = await getTronDepositTransaction(walletAddress, config.address, diff, env.ANKR_API_KEY ?? '');
+            if (txHash) {
+              console.log(`[DepositMonitor] ✅ TRON tx: ${txHash.slice(0, 12)}...`);
+            } else {
+              console.warn(`[DepositMonitor] ⚠️ TRON: 10min 内未找到匹配 tx，wallet=${walletAddress.slice(0, 12)}`);
+            }
           }
         } else if (['ethereum', 'bsc'].includes(chain)) {
           // Ankr fallback URL（当 rpcUrl 被 env 变量覆盖为第三方时）
           const ankrEvmUrl = env.ANKR_API_KEY
             ? `https://rpc.ankr.com/${chain === 'ethereum' ? 'eth' : 'bsc'}/${env.ANKR_API_KEY}`
             : undefined;
-          txHash = await getEvmDepositTransaction(rpcUrl, walletAddress, config.address, diff, ankrEvmUrl);
-          if (txHash) {
-            console.log(`[DepositMonitor] ✅ EVM tx: ${txHash.slice(0, 12)}...`);
+          const multi = await getEvmDepositTransactions(rpcUrl, walletAddress, config.address, diff, ankrEvmUrl);
+          const sum = multi.reduce((s, f) => s + f.amount, 0n);
+          if (multi.length > 1 && sum === diff) {
+            multiSubTransfers = multi;
           } else {
-            console.warn(`[DepositMonitor] ⚠️ EVM: 近 300 个区块未找到匹配 tx，wallet=${walletAddress.slice(0, 12)}`);
+            txHash = await getEvmDepositTransaction(rpcUrl, walletAddress, config.address, diff, ankrEvmUrl);
+            if (txHash) {
+              console.log(`[DepositMonitor] ✅ EVM tx: ${txHash.slice(0, 12)}...`);
+            } else {
+              console.warn(`[DepositMonitor] ⚠️ EVM: 近 300 个区块未找到匹配 tx，wallet=${walletAddress.slice(0, 12)}`);
+            }
           }
         }
 
-        const depositRecord: DepositDetection = {
-          chain,
-          token: symbol,
-          address: walletAddress,
-          amount: diffFormatted,
-          rawAmount: diff.toString(),
-          txHash: txHash || undefined,  // 🔥 余额增加时，txHash不应该为null
-          previousBalance,
-          newBalance: currentBalance,
-          timestamp: new Date().toISOString(),
-          privyUserId,
-        };
+        // 正常情况（单笔）：1 条记录；命中多笔拆分时：N 条各自独立的记录，
+        // 每条都有自己真实的 amount + txHash，各自独立走下面的建档+铸币流程。
+        const depositRecordsThisDetection: DepositDetection[] = multiSubTransfers
+          ? multiSubTransfers.map((t) => ({
+              chain,
+              token: symbol,
+              address: walletAddress,
+              amount: (Number(t.amount) / Math.pow(10, config.decimals)).toFixed(config.decimals),
+              rawAmount: t.amount.toString(),
+              txHash: t.signature,
+              previousBalance,
+              newBalance: currentBalance,
+              timestamp: new Date().toISOString(),
+              privyUserId,
+            }))
+          : [{
+              chain,
+              token: symbol,
+              address: walletAddress,
+              amount: diffFormatted,
+              rawAmount: diff.toString(),
+              txHash: txHash || undefined,  // 🔥 余额增加时，txHash不应该为null
+              previousBalance,
+              newBalance: currentBalance,
+              timestamp: new Date().toISOString(),
+              privyUserId,
+            }];
 
-        deposits.push(depositRecord);
+        if (multiSubTransfers) {
+          console.log(`[DepositMonitor] 🔀 ${chain} 拆分为 ${depositRecordsThisDetection.length} 笔独立入金记录: ${depositRecordsThisDetection.map(r => `${r.amount}(${r.txHash?.slice(0, 8)}...)`).join(', ')}`);
+        }
 
-        // 🔥 先更新余额，防止重复检测同一笔充值
+        // 🔥 先更新余额，防止重复检测同一笔充值（无论拆成几条记录，最终余额只需写一次）
         // ⚠️ 即使 D1 保存失败，也要更新余额，否则会无限循环
         await env.KV?.put(balanceKey, currentBalance);
 
-        // 记录充值事件到 KV
-        const eventKey = `deposit:event:${chain}:${walletAddress}:${Date.now()}`;
-        await env.KV?.put(eventKey, JSON.stringify(depositRecord), {
-          expirationTtl: 86400 * 30, // 30 天
-        });
+        for (const splitRecord of depositRecordsThisDetection) {
+          deposits.push(splitRecord);
 
-        // 🔥 写入 D1 数据库，供 Java 服务轮询
-        try {
-          await saveDepositToD1(env, depositRecord);
-        } catch (error: any) {
-          console.error(`[DepositMonitor] ❌ D1 save failed (balance already updated):`, {
-            error: error.message,
-            depositId: depositRecord.address.slice(0, 10),
-            amount: depositRecord.amount,
-            chain: depositRecord.chain,
+          // 记录充值事件到 KV（key 带 txHash 区分同一毫秒内拆出的多条记录）
+          const eventKey = `deposit:event:${chain}:${walletAddress}:${Date.now()}:${splitRecord.txHash ?? Math.random().toString(36).slice(2)}`;
+          await env.KV?.put(eventKey, JSON.stringify(splitRecord), {
+            expirationTtl: 86400 * 30, // 30 天
           });
-          // ⚠️ D1 失败不影响余额更新，避免无限重复检测
+
+          // 🔥 写入 D1 数据库，供 Java 服务轮询
+          try {
+            await saveDepositToD1(env, splitRecord);
+          } catch (error: any) {
+            console.error(`[DepositMonitor] ❌ D1 save failed (balance already updated):`, {
+              error: error.message,
+              depositId: splitRecord.address.slice(0, 10),
+              amount: splitRecord.amount,
+              chain: splitRecord.chain,
+            });
+            // ⚠️ D1 失败不影响余额更新，避免无限重复检测
+          }
+
+          // 🔥 Direct mode: EVM/TRON 入金 → 从 musd ld 转出等额 MUSD
+          // 按拆分后的每条记录（各自真实 rawAmount + txHash）独立铸造，而不是用外层合并
+          // 后的 diff——否则窗口内多笔转账只会铸一次合并金额、且只挂最后一笔的 hash
+          // （见 getSolanaDepositTransactions 顶部注释的真实事故复盘，TRON/EVM 同理）。
+          // 非拆分场景（multiSubTransfers 为 null）时 depositRecordsThisDetection 恒为单条，
+          // splitRecord.rawAmount === diff，行为与改动前完全一致。
+          if (['ethereum', 'bsc', 'tron'].includes(chain) && env.DEPOSIT_DEBRIDGE_ENABLED !== 'true') {
+            try {
+              // 无 txHash 时用 prevBalance+本条 rawAmount 区分同额多次入金，避免碰撞
+              const dedupKey = splitRecord.txHash
+                ? `musd:mint:dedup:${splitRecord.txHash}`
+                : `musd:mint:dedup:${walletAddress}:${previousBalance}:${splitRecord.rawAmount}`;
+              const alreadyMinted = await env.KV?.get(dedupKey);
+              if (alreadyMinted) {
+                console.log(`[DepositMonitor] ⏭️ MUSD already transferred for direct deposit, skipping: ${dedupKey}`);
+              } else if (privyUserId && privyUserId !== 'unknown') {
+                await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
+                const mintAmount = BigInt(splitRecord.rawAmount);
+                console.log(`[DepositMonitor] 🪙 Direct mode: transferring ${mintAmount.toString()} MUSD from warm vault for userId=${privyUserId} (${chain} ${symbol})...`);
+                const issuanceTxKey = splitRecord.txHash || `kv:${dedupKey}`;
+                const musdIssueTxKeyD = `musdissue_${issuanceTxKey.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
+                // ⚠️ 必须 await（而非 fire-and-forget .then()）：Cloudflare Workers 的 cron 调用在
+                //    scheduled() 返回后可能回收执行上下文，未 await 的嵌套 Promise 链可能在网络往返
+                //    完成前被终止，导致 musd_deposit 写入（含本文件的诊断日志）静默永不执行。
+                try {
+                  const { txHash: sig, signer, musdAddress: issuedMusdAddrD } = await issueMusdToUser(env, mintAmount, privyUserId, musdIssueTxKeyD);
+                  console.log(`[DepositMonitor] ✅ MUSD issued (direct, ${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
+                  // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
+                  //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
+                  if (env.D1_SAFEHERON_DATABASE && issuedMusdAddrD) {
+                    try {
+                      const { drizzle: drzlMdD } = await import('drizzle-orm/d1');
+                      const mdSchemaD = await import('../database/safeheron-schema');
+                      const mdDbD = drzlMdD(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaD });
+                      const { chainNetwork: cnD, contractAddress: caD, coinKey: ckD } = resolveSourceChainInfo(chain, symbol);
+                      const insD = await mdDbD.insert(mdSchemaD.musdDeposits).values({
+                        tradeAccountId: privyUserId,
+                        musdAddress: issuedMusdAddrD,
+                        musdTxHash: null,
+                        amount: (Number(mintAmount) / 1_000_000).toFixed(6),
+                        coinKey: ckD,
+                        depositTxHash: issuanceTxKey,
+                        safeheronTxKey: musdIssueTxKeyD,
+                        chainNetwork: cnD,
+                        contractAddress: caD,
+                        status: 'pending',
+                      }).onConflictDoNothing().returning({ id: mdSchemaD.musdDeposits.id });
+                      console.log(`[MUSD Deposit] insert (direct) result: ${JSON.stringify(insD)} depositTxHash=${issuanceTxKey}`);
+                    } catch (mdErrD: any) {
+                      console.error('[MUSD Deposit] Failed to insert pending musd_deposit (direct):', mdErrD.message, mdErrD.stack, mdErrD.cause);
+                      await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrD, amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: mdErrD });
+                    }
+                  } else {
+                    console.error(`[MUSD Deposit] skipped insert (direct): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD} depositTxHash=${issuanceTxKey}`);
+                    await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrD ?? '', amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD}` });
+                  }
+                } catch (issueErrD: any) {
+                  console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${mintAmount.toString()} error=${issueErrD.message}`, issueErrD);
+                  await env.KV?.delete(dedupKey);
+                }
+              } else {
+                console.warn(`[DepositMonitor] ⚠️ MUSD transfer skipped (direct): unknown userId for ${walletAddress.slice(0, 12)}`);
+              }
+            } catch (mintErrD: any) {
+              console.error(`[DepositMonitor] ❌ MUSD direct transfer error:`, mintErrD);
+            }
+          }
         }
+
+        // 后续逻辑（零余额冷却清除 / 下方 Solana USDC 直发等）只对非拆分场景/特定链生效；
+        // depositRecordsThisDetection 在非 solana-多笔拆分场景下恒为单条，取它代表本轮
+        // 检测记录，与改动前变量名/语义保持一致。
+        const depositRecord = depositRecordsThisDetection[depositRecordsThisDetection.length - 1]!;
 
         // 🔥 EVM 入金检测到余额增加 → 立即清除零余额冷却 key，让 auto-bridge cron 下次立即扫描
         if (['bsc', 'ethereum', 'polygon', 'base', 'avalanche', 'optimism'].includes(chain)) {
@@ -904,69 +1244,6 @@ export async function checkWalletDeposits(
 
         // ⚠️ TRON 能量租赁已移至 auto-bridge 的 executeTronBridge（桥接转账前才租），
         //    避免在检测时对未达 $20 桥接闸门、不会桥接的入金浪费能量租赁费。
-
-        // 🔥 Direct mode: EVM/TRON 入金 → 从 musd ld 转出等额 MUSD
-        if (['ethereum', 'bsc', 'tron'].includes(chain) && env.DEPOSIT_DEBRIDGE_ENABLED !== 'true') {
-          try {
-            // 无 txHash（TRON/EVM）时用 prevBalance+diff 区分同额多次入金，避免碰撞
-            const dedupKey = depositRecord.txHash
-              ? `musd:mint:dedup:${depositRecord.txHash}`
-              : `musd:mint:dedup:${walletAddress}:${previousBalance}:${diff.toString()}`;
-            const alreadyMinted = await env.KV?.get(dedupKey);
-            if (alreadyMinted) {
-              console.log(`[DepositMonitor] ⏭️ MUSD already transferred for direct deposit, skipping: ${dedupKey}`);
-            } else if (privyUserId && privyUserId !== 'unknown') {
-              await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
-              const mintAmount = diff;
-              console.log(`[DepositMonitor] 🪙 Direct mode: transferring ${mintAmount.toString()} MUSD from warm vault for userId=${privyUserId} (${chain} ${symbol})...`);
-              const issuanceTxKey = depositRecord.txHash || `kv:${dedupKey}`;
-              const musdIssueTxKeyD = `musdissue_${issuanceTxKey.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
-              // ⚠️ 必须 await（而非 fire-and-forget .then()）：Cloudflare Workers 的 cron 调用在
-              //    scheduled() 返回后可能回收执行上下文，未 await 的嵌套 Promise 链可能在网络往返
-              //    完成前被终止，导致 musd_deposit 写入（含本文件的诊断日志）静默永不执行。
-              try {
-                const { txHash: sig, signer, musdAddress: issuedMusdAddrD } = await issueMusdToUser(env, mintAmount, privyUserId, musdIssueTxKeyD);
-                console.log(`[DepositMonitor] ✅ MUSD issued (direct, ${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
-                // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
-                //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
-                if (env.D1_SAFEHERON_DATABASE && issuedMusdAddrD) {
-                  try {
-                    const { drizzle: drzlMdD } = await import('drizzle-orm/d1');
-                    const mdSchemaD = await import('../database/safeheron-schema');
-                    const mdDbD = drzlMdD(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaD });
-                    const { chainNetwork: cnD, contractAddress: caD, coinKey: ckD } = resolveSourceChainInfo(chain, symbol);
-                    const insD = await mdDbD.insert(mdSchemaD.musdDeposits).values({
-                      tradeAccountId: privyUserId,
-                      musdAddress: issuedMusdAddrD,
-                      musdTxHash: null,
-                      amount: (Number(mintAmount) / 1_000_000).toFixed(6),
-                      coinKey: ckD,
-                      depositTxHash: issuanceTxKey,
-                      safeheronTxKey: musdIssueTxKeyD,
-                      chainNetwork: cnD,
-                      contractAddress: caD,
-                      status: 'pending',
-                    }).onConflictDoNothing().returning({ id: mdSchemaD.musdDeposits.id });
-                    console.log(`[MUSD Deposit] insert (direct) result: ${JSON.stringify(insD)} depositTxHash=${issuanceTxKey}`);
-                  } catch (mdErrD: any) {
-                    console.error('[MUSD Deposit] Failed to insert pending musd_deposit (direct):', mdErrD.message, mdErrD.stack, mdErrD.cause);
-                    await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrD, amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: mdErrD });
-                  }
-                } else {
-                  console.error(`[MUSD Deposit] skipped insert (direct): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD} depositTxHash=${issuanceTxKey}`);
-                  await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrD ?? '', amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD}` });
-                }
-              } catch (issueErrD: any) {
-                console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${mintAmount.toString()} error=${issueErrD.message}`, issueErrD);
-                await env.KV?.delete(dedupKey);
-              }
-            } else {
-              console.warn(`[DepositMonitor] ⚠️ MUSD transfer skipped (direct): unknown userId for ${walletAddress.slice(0, 12)}`);
-            }
-          } catch (mintErrD: any) {
-            console.error(`[DepositMonitor] ❌ MUSD direct transfer error:`, mintErrD);
-          }
-        }
 
         // 🔥 Solana USDC 到账 → 铸造等额 MUSD（包含跨链桥到账场景）
         if (chain === 'solana' && symbol === 'USDC' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
