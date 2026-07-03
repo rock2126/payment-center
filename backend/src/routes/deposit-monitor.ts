@@ -2649,7 +2649,14 @@ app.delete('/reset/:chain/:address', async (c) => {
 });
 
 /**
- * 导出扫描函数供 Cron 直接调用
+ * 导出扫描函数供 Cron 直接调用。
+ *
+ * 检测方式和 wallet-sweep.ts 一致：批量查真实链上余额、筛出有钱的钱包，只对这些
+ * 钱包跑 checkWalletDeposits，不看"hot/cold"标记（hot 标记只在前端轮询 /check 时才
+ * 会打上，存完币就不管页面的场景会被漏掉；批量查余额不依赖这个信号，谁有钱查谁）。
+ * 批量余额查询（Solana getMultipleAccounts / EVM multicall / TRON 合约调用）已经在
+ * sweepSolanaTokens/sweepEvmTokens/sweepTronUsdt 里实现，直接复用，不重复造轮子——
+ * 444 个钱包也就几次批量 RPC 调用，不会随钱包数线性增长。
  */
 export async function scanAllWalletDeposits(env: Env): Promise<{
   scanned: number;
@@ -2657,46 +2664,38 @@ export async function scanAllWalletDeposits(env: Env): Promise<{
   duration: number;
 }> {
   const startTime = Date.now();
-  
-  const wallets = await getMonitoredWallets(env);
-  console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 
-  const allDeposits: DepositDetection[] = [];
-  let skipped = 0;
+  const { sweepSolanaTokens, sweepEvmTokens, sweepTronUsdt } = await import('../cron/wallet-sweep');
 
-  // 批量获取所有热钱包标记，再并发扫描热钱包
-  const hotFlags = await kvGetMany(env, wallets.map(wallet => `deposit:hot:${wallet.chain}:${wallet.address}`));
-  const hotWallets = wallets.filter(wallet => hotFlags.has(`deposit:hot:${wallet.chain}:${wallet.address}`));
-  skipped = wallets.length - hotWallets.length;
-
-  const depositResults = await Promise.all(
-    hotWallets.map(wallet =>
-      checkWalletDeposits(env, wallet.chain, wallet.address, wallet.userId)
-        .catch(error => {
-          console.error(`[DepositMonitor] Error scanning ${wallet.chain}:${wallet.address.slice(0, 10)}:`, error);
-          return [] as DepositDetection[];
-        })
-    )
-  );
-  allDeposits.push(...depositResults.flat());
+  const [solResult, evmResult, tronResult] = await Promise.all([
+    sweepSolanaTokens(env).catch(error => {
+      console.error('[DepositMonitor] sweepSolanaTokens failed:', error);
+      return { swept: 0, skipped: 0, failed: 0 };
+    }),
+    sweepEvmTokens(env).catch(error => {
+      console.error('[DepositMonitor] sweepEvmTokens failed:', error);
+      return { swept: 0, skipped: 0, failed: 0 };
+    }),
+    sweepTronUsdt(env).catch(error => {
+      console.error('[DepositMonitor] sweepTronUsdt failed:', error);
+      return { swept: 0, skipped: 0, failed: 0 };
+    }),
+  ]);
 
   const duration = Date.now() - startTime;
-  console.log(`[DepositMonitor] Scanned ${wallets.length - skipped} hot wallets, skipped ${skipped} cold wallets`);
+  const scanned = solResult.swept + solResult.skipped + solResult.failed
+    + evmResult.swept + evmResult.skipped + evmResult.failed
+    + tronResult.swept + tronResult.skipped + tronResult.failed;
+  const swept = solResult.swept + evmResult.swept + tronResult.swept;
 
-  if (allDeposits.length > 0) {
-    console.log(`[DepositMonitor] 🎉 Detected ${allDeposits.length} deposits in ${duration}ms`);
-    
-    for (const deposit of allDeposits) {
-      const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
-      await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
-        expirationTtl: 86400 * 7,
-      });
-    }
-  }
+  console.log(`[DepositMonitor] Scanned ${scanned} funded wallets (sol=${JSON.stringify(solResult)}, evm=${JSON.stringify(evmResult)}, tron=${JSON.stringify(tronResult)}) in ${duration}ms`);
 
+  // 🔥 实际的入账检测+发币+归集已经在 sweep*() 内部通过 checkWalletDeposits 完成，
+  // 这里的 deposits 数组只是为了保持返回类型兼容（调用方目前只读 .length 做日志展示），
+  // 不再重复携带明细记录——明细已经在上面各 sweep 函数自己的日志里打过了。
   return {
-    scanned: wallets.length - skipped,
-    deposits: allDeposits,
+    scanned: swept,
+    deposits: [],
     duration,
   };
 }

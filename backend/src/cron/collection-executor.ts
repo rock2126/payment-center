@@ -19,7 +19,7 @@ import { eq } from 'drizzle-orm';
 import type { Env } from '../index';
 import { collectionStrategies, collectionTasks, collectionTransactions } from '../database/privy-schema';
 import {
-  sweepSolanaUsdc, sweepEvmTokens, sweepTronUsdt, runWalletSweep,
+  sweepSolanaTokens, sweepEvmTokens, sweepTronUsdt, runWalletSweep,
   type SweepRecord, type SweepOpts,
 } from './wallet-sweep';
 
@@ -52,7 +52,7 @@ function chainAliases(chainId: string): Set<string> {
 /** 按链分发到对应的 sweep 原语。 */
 async function sweepForChain(env: Env, chainId: string, opts: SweepOpts): Promise<void> {
   const c = chainId.toUpperCase();
-  if (c === 'SOL' || c === 'SOLANA') { await sweepSolanaUsdc(env, opts); return; }
+  if (c === 'SOL' || c === 'SOLANA') { await sweepSolanaTokens(env, opts); return; }
   if (c === 'TRON')                  { await sweepTronUsdt(env, opts);  return; }
   if (c === 'ETH' || c === 'ETHEREUM' || c === 'BSC' || c === 'BNB' || c === 'BSC_BNB') {
     await sweepEvmTokens(env, opts); return;
