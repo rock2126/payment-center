@@ -2084,11 +2084,24 @@ async function rebuildMonitoredWalletsFromScratch(env: Env): Promise<Array<{ cha
   const wallets: Array<{ chain: string; address: string; userId: string }> = [];
 
   // 🔥 1. 首先从 KV 获取 Privy Server Wallet（使用 trade-account 作为 key）
+  // 账户集合取 solana/evm/tron 三个 trade-account 前缀的并集——只列 solana 前缀会漏掉
+  // "只建了 EVM/TRON 钱包、没建 Solana 钱包"的账户（历史上确实存在这类账户）。
   const privyPrefix = 'solana:wallet:trade-account:';
-  const privyList = await env.KV?.list({ prefix: privyPrefix, limit: 1000 });
+  const evmPrefix = 'evm:wallet:trade-account:';
+  const tronPrefix = 'tron:wallet:trade-account:';
+  const [privyList, evmTradeAccountList, tronTradeAccountList] = await Promise.all([
+    env.KV?.list({ prefix: privyPrefix, limit: 1000 }),
+    env.KV?.list({ prefix: evmPrefix, limit: 1000 }),
+    env.KV?.list({ prefix: tronPrefix, limit: 1000 }),
+  ]);
 
-  if (privyList?.keys && privyList.keys.length > 0) {
-    const tradeAccountIds = privyList.keys.map((key) => key.name.replace(privyPrefix, ''));
+  const tradeAccountIdSet = new Set<string>();
+  privyList?.keys.forEach((key) => tradeAccountIdSet.add(key.name.replace(privyPrefix, '')));
+  evmTradeAccountList?.keys.forEach((key) => tradeAccountIdSet.add(key.name.replace(evmPrefix, '')));
+  tronTradeAccountList?.keys.forEach((key) => tradeAccountIdSet.add(key.name.replace(tronPrefix, '')));
+
+  if (tradeAccountIdSet.size > 0) {
+    const tradeAccountIds = Array.from(tradeAccountIdSet);
     console.log(`[DepositMonitor] Found ${tradeAccountIds.length} Privy wallets in KV`);
 
     // Round 1: batch-fetch solana/evm/tron walletIds for every trade account
