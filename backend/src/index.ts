@@ -563,9 +563,22 @@ export default {
 							console.warn("⚠️ Deposit scan alarm loop was not running — restarted it");
 						}
 					} else {
-						// 兜底：DO 绑定缺失（如本地 dev 未配置）时退回直接扫描，保证功能不丢
+						// 兜底：DO 绑定缺失（如本地 dev 未配置）时退回直接跑一遍，保证功能不丢
+						// （和 DepositScanAlarmDO.alarm() 里的三件套保持一致，只是退化成每分钟一次）
 						const depositScanResult = await scanAllWalletDeposits(env);
 						console.log(`✅ Deposit scan (fallback, no DO binding): scanned ${depositScanResult.scanned} wallets, found ${depositScanResult.deposits.length} deposits in ${depositScanResult.duration}ms`);
+						try {
+							const { pollPendingSafeheronTxs: pollFallback } = await import('./cron/safeheron-tx-poller');
+							await pollFallback(env);
+						} catch (e) {
+							console.error("❌ Safeheron poll (fallback) failed:", e);
+						}
+						try {
+							const { reconcileMusdDeposits } = await import('./cron/musd-deposit-reconcile');
+							await reconcileMusdDeposits(env);
+						} catch (e) {
+							console.error("❌ MUSD deposit reconcile (fallback) failed:", e);
+						}
 					}
 				} catch (error) {
 					console.error("❌ Deposit scan alarm ensure failed:", error);
