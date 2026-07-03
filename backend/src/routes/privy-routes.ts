@@ -1176,19 +1176,20 @@ export function createCoboRoutes() {
         .orderBy(_asc(sch.musdDeposits.createdAt))
         .limit(limit);
 
+      // 累计维度必须是 (tradeAccountId, coinKey) —— 同链不同币种、不同链之间都不能互相累加
+      // （如 TRON 19U + Solana 1U 各自都没到自己链的最低额，两笔都不放行；同理 SOL_USDC
+      //   和 SOL_USDT 即便同链也是两个独立的累计桶）。coinKey 本身就是 CHAIN_TOKEN 格式，直接拿来当 key。
       const groupTotals = new Map<string, number>();
       for (const r of allPendingRows) {
-        const chain = (r.coinKey ?? '').split('_')[0] ?? '';
-        const key = `${r.tradeAccountId}:${chain}`;
+        const key = `${r.tradeAccountId}:${r.coinKey ?? ''}`;
         groupTotals.set(key, (groupTotals.get(key) ?? 0) + parseFloat(r.amount));
       }
       const rows = allPendingRows.filter((r) => {
-        const chain = (r.coinKey ?? '').split('_')[0] ?? '';
-        const key = `${r.tradeAccountId}:${chain}`;
+        const key = `${r.tradeAccountId}:${r.coinKey ?? ''}`;
         const cumulative = groupTotals.get(key) ?? 0;
         const minUsd = getMinDepositUsdForCoinKey(r.coinKey ?? '');
         if (cumulative < minUsd) {
-          console.info(`[musd-deposits/pending] Holding back below cumulative minimum: tradeAccountId=${r.tradeAccountId} chain=${chain} cumulative=${cumulative} min=${minUsd} depositTxHash=${r.depositTxHash}`);
+          console.info(`[musd-deposits/pending] Holding back below cumulative minimum: tradeAccountId=${r.tradeAccountId} coinKey=${r.coinKey} cumulative=${cumulative} min=${minUsd} depositTxHash=${r.depositTxHash}`);
           return false;
         }
         return true;
