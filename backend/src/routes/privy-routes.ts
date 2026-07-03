@@ -2023,6 +2023,28 @@ export function createCoboRoutes() {
     }
   });
 
+  // GET /api/safeheron/transaction-detail?txKey=withdraw:xxx
+  // 诊断用：直接透传 Safeheron /v1/transactions/one 原始返回（含 failReason/auditUser 等我们平时不落库的字段），
+  // 排查"为什么这笔交易失败"时用，不做字段裁剪。
+  app.get('/safeheron/transaction-detail', async (c) => {
+    const auth = c.req.header('X-Api-Key') ?? c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+    const envAny = c.env as any;
+    if (auth !== envAny.TRADE_SERVICE_API_KEY && auth !== envAny.ADMIN_API_KEY) {
+      return c.json({ ok: false, error: 'Unauthorized' }, 401);
+    }
+    const txKey = c.req.query('txKey');
+    if (!txKey) return c.json({ ok: false, error: 'txKey is required' }, 400);
+
+    try {
+      const { createSafeheronClient } = await import('../services/safeheron/client');
+      const client = createSafeheronClient(c.env as any);
+      const raw = await client.post('/v1/transactions/one', { customerRefId: txKey });
+      return c.json({ ok: true, data: raw });
+    } catch (err: any) {
+      return c.json({ ok: false, error: err.message }, 500);
+    }
+  });
+
   return app;
 }
 
