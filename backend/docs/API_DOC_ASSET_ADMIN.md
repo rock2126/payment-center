@@ -607,7 +607,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 
 ## 四、业务说明与状态机
 
-### 归集执行器（cron `2-59/5 * * * *`）
+### 归集执行器（cron `*/5 * * * *`）
 1. 读 `status=active` 策略；**无 active 策略 → 回退全量兜底 sweep**。
 2. 逐策略检查 **间隔**（`last_run_at + intervalMinutes`）→ **Gas 闸门**（EVM 估算打包费 > `maxGasFee` 则本轮暂停）。
 3. 选 `余额 > triggerAmount` 且 `≤ maxWalletsPerTask` 的子钱包 → 建 `collection_task(running)` → 逐钱包归集 → 写 `collection_transaction(task_id)` → 回填任务计数 + 策略 `last_run_at`。
