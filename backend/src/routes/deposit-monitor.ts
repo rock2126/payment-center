@@ -834,9 +834,7 @@ export async function checkWalletDeposits(
     batchBalances = null;
   }
 
-  // 同一钱包的多币种（USDC/USDT）检测彼此无共享可变状态（balanceKey/cursorKey/dedupKey 均按
-  // symbol 命名空间隔离），改成并发而非串行，减少每次扫描的墙钟时间。
-  await Promise.all(Object.entries(tokens).map(async ([symbol, config]) => {
+  for (const [symbol, config] of Object.entries(tokens)) {
     try {
       let balanceResult: { balance: string; formatted: string };
 
@@ -1454,7 +1452,7 @@ export async function checkWalletDeposits(
     } catch (error) {
       console.error(`[DepositMonitor] Error checking ${chain} ${symbol}:`, error);
     }
-  }));
+  }
 
   return deposits;
 }
