@@ -2,7 +2,7 @@
  * Wallet Sweep Cron Job
  *
  * 定时将所有用户 Privy 钱包余额归集到 LB/LD 地址：
- *   - Solana USDC/USDT → LB_LD_SOL_ADDRESS（Solana，见 sweepSolanaTokens）
+ *   - Solana USDC      → LB_LD_SOL_ADDRESS（Solana）
  *   - ETH/BNB 原生币   → LB_LD_EVM_ADDRESS（EVM）
  *   - TRX 原生币       → LB_LD_TRON_ADDRESS（TRON）
  *
@@ -158,10 +158,10 @@ async function getTrxBalanceSun(ankrKey: string, address: string): Promise<numbe
   return parseInt(data?.balance ?? '0') || 0;
 }
 
-// ── Solana USDC/USDT 归集 ─────────────────────────────────────────────────────
+// ── Solana USDC 归集 ──────────────────────────────────────────────────────────
 
 /**
- * 直接用 walletId + walletAddress（来自 D1）构建并广播 SPL 代币转账（USDC/USDT 通用）。
+ * 直接用 walletId + walletAddress（来自 D1）构建并广播 SPL USDC 转账。
  * 绕过 sweepUsdcToLbLd 的 KV 查找（KV key 依赖 tradeAccountId，可能与 userId 不一致）。
  * 使用 faucet 作为 fee payer，Privy 仅签名 transfer authority。
  */
@@ -263,7 +263,7 @@ async function sendSolanaTokenTransfer(
   throw new Error(`Solana broadcast failed after 3 attempts: ${lastErr}`);
 }
 
-export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ swept: number; skipped: number; failed: number }> {
+export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swept: number; skipped: number; failed: number }> {
   // V2.0 §4.2：归集目标优先解析 USDC 冷钱包，未配置则回落 LB/LD（待 6 钱包就绪后自动切换）
   let lbAddress = env.LB_LD_SOL_ADDRESS;
   try {
@@ -276,7 +276,7 @@ export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ s
     return { swept: 0, skipped: 0, failed: 0 };
   }
 
-  const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
+  const rpcUrl = `https://mainnet.helius-rpc.com/?api-key=${(env as any).HELIUS_API_KEY ?? ''}`;
   const db = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
@@ -1078,7 +1078,7 @@ export async function runWalletSweep(env: Env, ctx: ExecutionContext): Promise<v
   console.log('[WalletSweep] Starting scheduled wallet sweep...');
 
   const [sol, evm, tron] = await Promise.all([
-    sweepSolanaTokens(env).catch(e => { console.error('[WalletSweep] sweepSolanaTokens failed:', e); return { swept: 0, skipped: 0, failed: 0 }; }),
+    sweepSolanaUsdc(env).catch(e => { console.error('[WalletSweep] sweepSolanaUsdc failed:', e); return { swept: 0, skipped: 0, failed: 0 }; }),
     sweepEvmTokens(env).catch(e => { console.error('[WalletSweep] sweepEvmTokens failed:', e);  return { swept: 0, skipped: 0, failed: 0 }; }),
     sweepTronUsdt(env).catch(e => { console.error('[WalletSweep] sweepTronUsdt failed:', e);   return { swept: 0, skipped: 0, failed: 0 }; }),
   ]);

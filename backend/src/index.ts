@@ -57,6 +57,7 @@ import { D1KVAdapter } from './services/d1-kv-adapter';
 import { runStrategyDrivenCollection } from './cron/collection-executor';
 import { processTaskRetries } from './cron/task-retry';
 import { runThreeWayReconciliation } from './cron/reconciliation';
+import { pollPendingSafeheronTxs } from './cron/safeheron-tx-poller';
 
 export interface Env {
 	D1_SAFEHERON_DATABASE?: D1Database;
@@ -165,8 +166,6 @@ export interface Env {
 	SAFEHERON_CALLBACK_PRIVATE_KEY?: string;   // 回调服务 RSA 私钥（PEM），用于签名 Co-Signer V3 响应（默认使用 SAFEHERON_RSA_PRIVATE_KEY）
 	// WebSocket Durable Object
 	WEBSOCKET_DO?: DurableObjectNamespace;
-	// 入金检测高频轮询 Durable Object（30 秒一轮，见 src/cron/deposit-scan-do.ts）
-	DEPOSIT_SCAN_DO?: DurableObjectNamespace;
 	// AWS KMS Configuration (for multi-signer support)
 	AWS_KMS_REGION?: string; // AWS region (e.g., 'ap-east-1')
 	AWS_KMS_KEY_ID?: string; // KMS Key ARN
@@ -212,7 +211,6 @@ export interface Env {
 export { D1Agent } from './mcp/routes';
 export { SubstreamsIndexerContainer } from './containers';
 export { WebSocketDO } from './websocket';
-export { DepositScanAlarmDO } from './cron/deposit-scan-do';
 
 // 全局 console.error → Lark 告警（patch 一次即可覆盖后面所有 console.error 调用点）
 installErrorAlertHook();
@@ -548,43 +546,13 @@ export default {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
 			case "*/1 * * * *": // Every 1 minute - 直充上账 + 资金任务重试 + Safeheron 出金轮询（桥接/swap 已禁用）
-				// 🔥 入金检测已经改成挂在 DepositScanAlarmDO 的 alarm() 上，每 30 秒跑一次
-				// （cron 硬性下限是 1 分钟，做不到更高频率，Durable Object alarm 不受此限制）。
-				// 这里只做兜底：DO 内部按"上次真正跑完的时间"判断循环是否停摆（见
-				// deposit-scan-do.ts 的 lastRanAt/STALE_THRESHOLD_MS），不是简单查
-				// getAlarm() 是否为空——真实事故里 alarm 被平台取消后 getAlarm() 不一定
-				// 会变回 null，那样查等于形同虚设。最坏情况下（停摆时长 75s 容忍窗口 +
-				// 最多等 1 分钟下一次 cron）2 分钟多一点会被重新点火，不会永久停摆。
-				console.log("🔍 Ensuring deposit scan alarm loop is alive...");
+				// 🔥 扫描所有钱包的充值
+				console.log("🔍 Scanning wallet deposits...");
 				try {
-					if (env.DEPOSIT_SCAN_DO) {
-						const doId = env.DEPOSIT_SCAN_DO.idFromName('singleton');
-						const doStub = env.DEPOSIT_SCAN_DO.get(doId);
-						const resp = await doStub.fetch('https://deposit-scan-do/ensure-alarm');
-						const body = await resp.json() as { started: boolean; staleMs: number };
-						if (body.started) {
-							console.warn(`⚠️ Deposit scan alarm loop was stale (${body.staleMs}ms since last run) — restarted it`);
-						}
-					} else {
-						// 兜底：DO 绑定缺失（如本地 dev 未配置）时退回直接跑一遍，保证功能不丢
-						// （和 DepositScanAlarmDO.alarm() 里的三件套保持一致，只是退化成每分钟一次）
-						const depositScanResult = await scanAllWalletDeposits(env);
-						console.log(`✅ Deposit scan (fallback, no DO binding): scanned ${depositScanResult.scanned} wallets, found ${depositScanResult.deposits.length} deposits in ${depositScanResult.duration}ms`);
-						try {
-							const { pollPendingSafeheronTxs: pollFallback } = await import('./cron/safeheron-tx-poller');
-							await pollFallback(env);
-						} catch (e) {
-							console.error("❌ Safeheron poll (fallback) failed:", e);
-						}
-						try {
-							const { reconcileMusdDeposits } = await import('./cron/musd-deposit-reconcile');
-							await reconcileMusdDeposits(env);
-						} catch (e) {
-							console.error("❌ MUSD deposit reconcile (fallback) failed:", e);
-						}
-					}
+					const depositScanResult = await scanAllWalletDeposits(env);
+					console.log(`✅ Deposit scan: scanned ${depositScanResult.scanned} wallets, found ${depositScanResult.deposits.length} deposits in ${depositScanResult.duration}ms`);
 				} catch (error) {
-					console.error("❌ Deposit scan alarm ensure failed:", error);
+					console.error("❌ Deposit scan failed:", error);
 				}
 
 				// ⏸️ 以下桥接/swap 4 个任务已注释禁用
@@ -633,8 +601,27 @@ export default {
 					console.error("❌ Task retry failed:", error);
 				}
 
-				// 📡 Safeheron 出金状态轮询 + 🪙 MUSD 到账确认兜底：已经和入金检测一起挪进
-				// DepositScanAlarmDO 的 alarm() 循环，每 30 秒跑一次（见上方 ensure-alarm 调用）。
+				// 📡 Safeheron 出金状态轮询（Webhook 降级补偿）
+				console.log("📡 Polling pending Safeheron transactions...");
+				try {
+					const pollResult = await pollPendingSafeheronTxs(env);
+					if (pollResult.scanned > 0) {
+						console.log(`✅ Safeheron poll: scanned ${pollResult.scanned}, updated ${pollResult.updated}, errors ${pollResult.errors}`);
+					}
+				} catch (error) {
+					console.error("❌ Safeheron poll failed:", error);
+				}
+
+					// 🪙 MUSD 到账确认兜底：safeheron_transactions 已确认 → 传播到 musd_deposit=confirmed（供 Java 回调 trade-core）
+					try {
+						const { reconcileMusdDeposits } = await import('./cron/musd-deposit-reconcile');
+						const mdRecon = await reconcileMusdDeposits(env);
+						if (mdRecon.scanned > 0) {
+							console.log(`✅ MUSD deposit reconcile: scanned ${mdRecon.scanned}, confirmed ${mdRecon.confirmed}, failed ${mdRecon.failed}`);
+						}
+					} catch (error) {
+						console.error("❌ MUSD deposit reconcile failed:", error);
+					}
 
 					// 🏦 策略驱动归集（无 active 策略时回退全量 sweep）——原挂在独立的 */5 分钟 cron，
 					// 合并进 */1 分钟触发，内部按 collection_strategies.interval_minutes 逐策略限流，
