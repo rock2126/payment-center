@@ -11,6 +11,7 @@
 import { Hono } from 'hono';
 import type { Env } from '../index';
 import { runFastCronTasks } from '../cron/fast-tasks';
+import { reconcileMonitoredWallets } from './deposit-monitor';
 
 const adminFastTasksRoutes = new Hono<{ Bindings: Env }>();
 
@@ -43,6 +44,19 @@ adminFastTasksRoutes.post('/run', async (c) => {
     });
   } catch (error: any) {
     console.error('[AdminFastTasks] run failed:', error);
+    return c.json({ success: false, error: error.message }, 500);
+  }
+});
+
+adminFastTasksRoutes.post('/reconcile-wallets', async (c) => {
+  if (!requireAdminKey(c.env, c.req)) {
+    return c.json({ success: false, error: 'Unauthorized' }, 401);
+  }
+  try {
+    const result = await reconcileMonitoredWallets(c.env);
+    return c.json({ success: true, ...result });
+  } catch (error: any) {
+    console.error('[AdminFastTasks] reconcile-wallets failed:', error);
     return c.json({ success: false, error: error.message }, 500);
   }
 });
