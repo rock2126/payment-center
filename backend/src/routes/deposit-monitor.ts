@@ -585,236 +585,6 @@ export async function getSolanaDepositTransaction(
   }
 }
 
-/**
- * 枚举最近 5 分钟内导致该 Token Account 余额增长的**所有**交易（而不是像
- * getSolanaDepositTransaction 那样命中第一笔就返回）。
- *
- * 背景（真实事故）：轮询间隔内如果同一地址收到两笔独立转账（如 4.9U + 1.3U），
- * getSolanaDepositTransaction 按新到旧遍历、找到第一笔"有余额增长"的交易就立即
- * return——命中的是最新那笔（1.3U），更早的一笔（4.9U）的真实 hash 从此丢失且无法
- * 找回；而 MUSD 却是按两笔加总的余额差值（6.2）铸造的，导致"铸了 6.2 MUSD，但只记录
- * 了一笔 1.3U 的 hash"，回查该 hash 得到的金额与实际入账金额对不上。
- *
- * 本函数改为遍历全部候选交易、把每一笔都记下来；调用方按返回的多笔明细逐笔独立建
- * 入金记录、逐笔铸造 MUSD，使每笔 MUSD 发放都能对应回它真实的入金 hash。
- *
- * @param expectedTotal 该轮检测算出的总余额差值，用于校验找齐了没有（仅用于日志提醒，不影响返回）
- */
-async function getSolanaDepositTransactions(
-  rpcUrl: string,
-  walletAddress: string,
-  tokenMint: string,
-  expectedTotal: bigint,
-): Promise<Array<{ signature: string; amount: bigint }>> {
-  try {
-    let tokenAccountAddress: string | null = null;
-    try {
-      const tokenAccountsResponse = await fetch(rpcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0', id: 1, method: 'getTokenAccountsByOwner',
-          params: [walletAddress, { mint: tokenMint }, { encoding: 'jsonParsed' }],
-        }),
-      });
-      const tokenAccountsResult = await tokenAccountsResponse.json() as any;
-      if (tokenAccountsResult.result?.value?.length > 0) {
-        tokenAccountAddress = tokenAccountsResult.result.value[0].pubkey;
-      } else {
-        return [];
-      }
-    } catch (err) {
-      console.error('[getSolanaDepositTransactions] ❌ Failed to get Token Account:', err);
-      return [];
-    }
-
-    const response = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Origin': 'https://api.mulletfinance.xyz' },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 1, method: 'getSignaturesForAddress',
-        params: [tokenAccountAddress, { limit: 10 }],
-      }),
-    });
-    const result = await response.json() as any;
-    if (!result.result || result.result.length === 0) return [];
-
-    const fiveMinutesAgo = Math.floor(Date.now() / 1000) - 300;
-    const found: Array<{ signature: string; amount: bigint }> = [];
-
-    for (const sig of result.result) {
-      if (!sig.blockTime || sig.blockTime < fiveMinutesAgo) continue;
-      try {
-        const txResponse = await fetch(rpcUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            jsonrpc: '2.0', id: 1, method: 'getTransaction',
-            params: [sig.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }],
-          }),
-        });
-        const txResult = await txResponse.json() as any;
-        if (!txResult.result || txResult.result.meta?.err) continue;
-
-        const tx = txResult.result;
-        const postBalances = tx.meta?.postTokenBalances || [];
-        const preBalances = tx.meta?.preTokenBalances || [];
-
-        for (const postBalance of postBalances) {
-          if (postBalance.mint !== tokenMint) continue;
-          const preBalance = preBalances.find((pre: any) => pre.accountIndex === postBalance.accountIndex);
-          const preAmount = BigInt(preBalance?.uiTokenAmount?.amount || '0');
-          const postAmount = BigInt(postBalance.uiTokenAmount?.amount || '0');
-          if (postAmount > preAmount) {
-            found.push({ signature: sig.signature, amount: postAmount - preAmount });
-          }
-        }
-      } catch (txError) {
-        console.error(`[getSolanaDepositTransactions] Error parsing tx ${sig.signature.slice(0, 12)}:`, txError);
-      }
-    }
-
-    const sum = found.reduce((s, f) => s + f.amount, 0n);
-    if (found.length > 1) {
-      console.log(`[getSolanaDepositTransactions] 📋 Found ${found.length} contributing txs summing to ${sum} (expected ${expectedTotal})`);
-    }
-    if (sum !== expectedTotal) {
-      console.warn(`[getSolanaDepositTransactions] ⚠️ Sum mismatch: found=${sum} expected=${expectedTotal} — 可能有交易落在 5 分钟窗口外，按已找到的处理`);
-    }
-    return found;
-  } catch (error) {
-    console.error('[getSolanaDepositTransactions] ❌ Critical error:', error);
-    return [];
-  }
-}
-
-/**
- * 查询 TronGrid 获取最近一笔匹配金额的 TRC20 入账交易哈希（10 分钟内）
- */
-async function getTronDepositTransaction(
-  walletAddress: string,
-  contractAddress: string,
-  expectedAmount: bigint,
-  ankrApiKey: string,
-): Promise<string | null> {
-  // 用 Ankr TRON JSON-RPC（tron_jsonrpc 端点支持 eth_getLogs）扫 TRC20 Transfer 日志，
-  // 按合约 + to=充值地址过滤，命中导致余额增加的那笔，返回真实链上 txid。
-  // 说明：Ankr Premium TRON 不支持 TronGrid 的 /v1/accounts 索引端点（404），但支持 eth_getLogs（与 EVM 同路）；
-  //       Referer/Origin 由全局 ankr-fetch-patch 自动注入（命中 rpc.ankr.com）。
-  if (!ankrApiKey) {
-    console.warn('[getTronDepositTx] ANKR_API_KEY 未配置，无法查询 Tron 充值 txHash');
-    return null;
-  }
-  const url = `https://rpc.ankr.com/tron_jsonrpc/${ankrApiKey}`;
-  const rpc = async (method: string, params: any[]): Promise<any> => {
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    });
-    if (!resp.ok) throw new Error(`tron_jsonrpc ${method} HTTP ${resp.status}`);
-    return resp.json();
-  };
-
-  try {
-    const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
-    // tronAddressToAbiParam 返回 32-byte 左补零 hex：to topic 直接用；合约地址取末 40 hex（20 bytes）
-    const toTopic = '0x' + tronAddressToAbiParam(walletAddress);
-    const contractHex = '0x' + tronAddressToAbiParam(contractAddress).slice(24);
-
-    const bnData = await rpc('eth_blockNumber', []);
-    const latestBlock = parseInt(bnData?.result, 16);
-    if (!latestBlock) {
-      console.warn('[getTronDepositTx] eth_blockNumber 返回空');
-      return null;
-    }
-    // TRON ~3s/块；扫近 1000 块（≈50min，覆盖检测延迟）。已按 to-topic 过滤，结果集很小。
-    const fromBlock = '0x' + Math.max(0, latestBlock - 1000).toString(16);
-    const toBlock = '0x' + latestBlock.toString(16);
-
-    const logsData = await rpc('eth_getLogs', [{
-      fromBlock, toBlock, address: contractHex, topics: [TRANSFER_TOPIC, null, toTopic],
-    }]);
-    const logs = logsData?.result;
-    if (!Array.isArray(logs)) {
-      console.warn(`[getTronDepositTx] eth_getLogs 异常: ${JSON.stringify(logsData).slice(0, 200)}`);
-      return null;
-    }
-    // 优先精确匹配金额（取最近一笔），否则退回最近一笔到本地址的 Transfer
-    for (const log of logs.slice().reverse()) {
-      if (BigInt(log.data ?? '0x0') === expectedAmount) {
-        return normalizeTronTxId(log.transactionHash);
-      }
-    }
-    if (logs.length > 0) {
-      return normalizeTronTxId(logs[logs.length - 1].transactionHash);
-    }
-    console.warn(`[getTronDepositTx] 近 1000 块未找到到 ${walletAddress.slice(0, 10)}... 的 TRC20 Transfer`);
-    return null;
-  } catch (e: any) {
-    console.error(`[getTronDepositTx] error:`, e);
-    return null;
-  }
-}
-
-/**
- * 枚举窗口内导致该地址 TRC20 余额增长的**所有** Transfer 日志（而不是像 getTronDepositTransaction
- * 那样精确匹配失败就退化成"只给最近一笔"）。同一批次窗口内收到多笔转账时用这个拆分，
- * 原理与 getSolanaDepositTransactions 一致，见其顶部注释里的真实事故复盘。
- */
-async function getTronDepositTransactions(
-  walletAddress: string,
-  contractAddress: string,
-  expectedTotal: bigint,
-  ankrApiKey: string,
-): Promise<Array<{ signature: string; amount: bigint }>> {
-  if (!ankrApiKey) return [];
-  const url = `https://rpc.ankr.com/tron_jsonrpc/${ankrApiKey}`;
-  const rpc = async (method: string, params: any[]): Promise<any> => {
-    const resp = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    });
-    if (!resp.ok) throw new Error(`tron_jsonrpc ${method} HTTP ${resp.status}`);
-    return resp.json();
-  };
-
-  try {
-    const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
-    const toTopic = '0x' + tronAddressToAbiParam(walletAddress);
-    const contractHex = '0x' + tronAddressToAbiParam(contractAddress).slice(24);
-
-    const bnData = await rpc('eth_blockNumber', []);
-    const latestBlock = parseInt(bnData?.result, 16);
-    if (!latestBlock) return [];
-    const fromBlock = '0x' + Math.max(0, latestBlock - 1000).toString(16);
-    const toBlock = '0x' + latestBlock.toString(16);
-
-    const logsData = await rpc('eth_getLogs', [{
-      fromBlock, toBlock, address: contractHex, topics: [TRANSFER_TOPIC, null, toTopic],
-    }]);
-    const logs = logsData?.result;
-    if (!Array.isArray(logs)) return [];
-
-    const found = logs
-      .map((log: any) => ({ signature: normalizeTronTxId(log.transactionHash), amount: BigInt(log.data ?? '0x0') }))
-      .filter((f: any): f is { signature: string; amount: bigint } => !!f.signature && f.amount > 0n);
-
-    const sum = found.reduce((s: bigint, f: { amount: bigint }) => s + f.amount, 0n);
-    if (found.length > 1) {
-      console.log(`[getTronDepositTransactions] 📋 Found ${found.length} contributing txs summing to ${sum} (expected ${expectedTotal})`);
-    }
-    if (sum !== expectedTotal) {
-      console.warn(`[getTronDepositTransactions] ⚠️ Sum mismatch: found=${sum} expected=${expectedTotal} — 可能有交易落在扫描窗口外，按已找到的处理`);
-    }
-    return found;
-  } catch (e: any) {
-    console.error('[getTronDepositTransactions] error:', e);
-    return [];
-  }
-}
-
 /** TRON 真实 txid 为 64-hex（无 0x，与区块浏览器/TronGrid 一致）；eth_getLogs 返回带 0x，去掉前缀 */
 function normalizeTronTxId(hash: string | undefined): string | null {
   if (!hash) return null;
@@ -822,35 +592,103 @@ function normalizeTronTxId(hash: string | undefined): string | null {
 }
 
 /**
- * 查询 ERC20 Transfer 事件获取最近一笔匹配金额的入账交易哈希（近 300 个区块）
+ * 按已扫描到的区块号游标扫描该地址名下所有新的 TRC20 Transfer 日志。Transfer 事件按
+ * to=我们的钱包 过滤（topics[2]），只会返回真正转入这个地址的交易。
+ *
+ * 游标持久化在调用方（KV），每次只扫上次结束点之后的新区块，不依赖固定窗口。首次
+ * 运行或游标过旧时封顶回看 24 小时（TRON ~3s/块 ≈ 28800 块），避免一次性拉取过长历史。
  */
-async function getEvmDepositTransaction(
+async function getNewTronTokenTransfers(
+  walletAddress: string,
+  contractAddress: string,
+  ankrApiKey: string,
+  cursorBlock: number | null,
+): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> {
+  if (!ankrApiKey) return { transfers: [], newestBlock: cursorBlock };
+  const url = `https://rpc.ankr.com/tron_jsonrpc/${ankrApiKey}`;
+  const rpc = async (method: string, params: any[]): Promise<any> => {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    if (!resp.ok) throw new Error(`tron_jsonrpc ${method} HTTP ${resp.status}`);
+    return resp.json();
+  };
+  const MAX_LOOKBACK_BLOCKS = 28800; // ~24h @ 3s/block
+
+  try {
+    const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+    const toTopic = '0x' + tronAddressToAbiParam(walletAddress);
+    const contractHex = '0x' + tronAddressToAbiParam(contractAddress).slice(24);
+
+    const bnData = await rpc('eth_blockNumber', []);
+    const latestBlock = parseInt(bnData?.result, 16);
+    if (!latestBlock) return { transfers: [], newestBlock: cursorBlock };
+
+    const earliestAllowed = latestBlock - MAX_LOOKBACK_BLOCKS;
+    const fromBlockNum = cursorBlock != null ? Math.max(cursorBlock + 1, earliestAllowed) : earliestAllowed;
+    if (fromBlockNum > latestBlock) return { transfers: [], newestBlock: latestBlock };
+
+    const fromBlock = '0x' + Math.max(0, fromBlockNum).toString(16);
+    const toBlock = '0x' + latestBlock.toString(16);
+
+    const logsData = await rpc('eth_getLogs', [{
+      fromBlock, toBlock, address: contractHex, topics: [TRANSFER_TOPIC, null, toTopic],
+    }]);
+    const logs = logsData?.result;
+    if (!Array.isArray(logs)) {
+      console.warn(`[getNewTronTokenTransfers] eth_getLogs 异常: ${JSON.stringify(logsData).slice(0, 200)}`);
+      return { transfers: [], newestBlock: cursorBlock };
+    }
+
+    const transfers = logs
+      .map((log: any) => ({ signature: normalizeTronTxId(log.transactionHash), amount: BigInt(log.data ?? '0x0') }))
+      .filter((f: any): f is { signature: string; amount: bigint } => !!f.signature && f.amount > 0n);
+
+    return { transfers, newestBlock: latestBlock };
+  } catch (e: any) {
+    console.error('[getNewTronTokenTransfers] error:', e);
+    return { transfers: [], newestBlock: cursorBlock };
+  }
+}
+
+/**
+ * 按已扫描到的区块号游标扫描该地址名下所有新的 ERC20 Transfer 日志，原理同
+ * getNewTronTokenTransfers。首次运行或游标过旧时封顶回看 24 小时（按 ETH ~12s/块
+ * 估算 ≈ 7200 块；出块更快的链这个块数对应的时间只会更短）。
+ */
+async function getNewEvmTokenTransfers(
   rpcUrl: string,
   walletAddress: string,
   contractAddress: string,
-  expectedAmount: bigint,
+  cursorBlock: number | null,
   ankrFallbackUrl?: string,
-): Promise<string | null> {
-  async function queryEvmLogs(url: string): Promise<string | null> {
+): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> {
+  const MAX_LOOKBACK_BLOCKS = 7200;
+
+  async function scan(url: string): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null } | null> {
     try {
       const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
       const toTopic = '0x' + walletAddress.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 
       const blockNumResp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
       });
       const blockNumData = await blockNumResp.json() as any;
       const latestBlock: number = parseInt(blockNumData.result, 16);
       if (!latestBlock) return null;
 
-      const fromBlock = '0x' + Math.max(0, latestBlock - 300).toString(16);
+      const earliestAllowed = latestBlock - MAX_LOOKBACK_BLOCKS;
+      const fromBlockNum = cursorBlock != null ? Math.max(cursorBlock + 1, earliestAllowed) : earliestAllowed;
+      if (fromBlockNum > latestBlock) return { transfers: [], newestBlock: latestBlock };
+
+      const fromBlock = '0x' + Math.max(0, fromBlockNum).toString(16);
       const toBlock = '0x' + latestBlock.toString(16);
 
       const logsResp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           jsonrpc: '2.0', id: 1, method: 'eth_getLogs',
           params: [{ fromBlock, toBlock, address: contractAddress, topics: [TRANSFER_TOPIC, null, toTopic] }],
@@ -859,91 +697,23 @@ async function getEvmDepositTransaction(
       const logsData = await logsResp.json() as any;
       if (!Array.isArray(logsData?.result)) return null;
 
-      for (const log of logsData.result.slice().reverse()) {
-        if (BigInt(log.data ?? '0x0') === expectedAmount) {
-          return log.transactionHash as string;
-        }
-      }
-      return logsData.result.length > 0 ? logsData.result[logsData.result.length - 1].transactionHash : null;
+      const transfers = logsData.result
+        .map((log: any) => ({ signature: log.transactionHash as string, amount: BigInt(log.data ?? '0x0') }))
+        .filter((f: any) => f.amount > 0n);
+      return { transfers, newestBlock: latestBlock };
     } catch (e: any) {
-      console.warn(`[getEvmDepositTx] ${url.slice(0, 40)} error: ${e.message}`, e);
+      console.warn(`[getNewEvmTokenTransfers] ${url.slice(0, 40)} error: ${e.message}`, e);
       return null;
     }
   }
 
-  // 主：config rpcUrl（通常已是 Ankr）
-  const primary = await queryEvmLogs(rpcUrl);
+  const primary = await scan(rpcUrl);
   if (primary) return primary;
-
-  // 备：Ankr fallback（当 rpcUrl 为第三方时）
   if (ankrFallbackUrl && ankrFallbackUrl !== rpcUrl) {
-    console.log(`[getEvmDepositTx] primary miss，改用 Ankr 备用...`);
-    return queryEvmLogs(ankrFallbackUrl);
+    const fallback = await scan(ankrFallbackUrl);
+    if (fallback) return fallback;
   }
-
-  return null;
-}
-
-/**
- * 枚举窗口内导致该地址 ERC20 余额增长的**所有** Transfer 日志（而不是像 getEvmDepositTransaction
- * 那样精确匹配失败就退化成"只给最近一笔"）。同一批次窗口内收到多笔转账时用这个拆分，
- * 原理与 getSolanaDepositTransactions 一致，见其顶部注释里的真实事故复盘。
- */
-async function getEvmDepositTransactions(
-  rpcUrl: string,
-  walletAddress: string,
-  contractAddress: string,
-  expectedTotal: bigint,
-  ankrFallbackUrl?: string,
-): Promise<Array<{ signature: string; amount: bigint }>> {
-  async function queryLogs(url: string): Promise<Array<{ signature: string; amount: bigint }>> {
-    try {
-      const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
-      const toTopic = '0x' + walletAddress.replace(/^0x/, '').toLowerCase().padStart(64, '0');
-
-      const blockNumResp = await fetch(url, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
-      });
-      const blockNumData = await blockNumResp.json() as any;
-      const latestBlock: number = parseInt(blockNumData.result, 16);
-      if (!latestBlock) return [];
-
-      const fromBlock = '0x' + Math.max(0, latestBlock - 300).toString(16);
-      const toBlock = '0x' + latestBlock.toString(16);
-
-      const logsResp = await fetch(url, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0', id: 1, method: 'eth_getLogs',
-          params: [{ fromBlock, toBlock, address: contractAddress, topics: [TRANSFER_TOPIC, null, toTopic] }],
-        }),
-      });
-      const logsData = await logsResp.json() as any;
-      if (!Array.isArray(logsData?.result)) return [];
-
-      return logsData.result
-        .map((log: any) => ({ signature: log.transactionHash as string, amount: BigInt(log.data ?? '0x0') }))
-        .filter((f: any) => f.amount > 0n);
-    } catch (e: any) {
-      console.warn(`[getEvmDepositTransactions] ${url.slice(0, 40)} error: ${e.message}`, e);
-      return [];
-    }
-  }
-
-  let found = await queryLogs(rpcUrl);
-  if (found.length === 0 && ankrFallbackUrl && ankrFallbackUrl !== rpcUrl) {
-    found = await queryLogs(ankrFallbackUrl);
-  }
-
-  const sum = found.reduce((s, f) => s + f.amount, 0n);
-  if (found.length > 1) {
-    console.log(`[getEvmDepositTransactions] 📋 Found ${found.length} contributing txs summing to ${sum} (expected ${expectedTotal})`);
-  }
-  if (sum !== expectedTotal) {
-    console.warn(`[getEvmDepositTransactions] ⚠️ Sum mismatch: found=${sum} expected=${expectedTotal} — 可能有交易落在扫描窗口外，按已找到的处理`);
-  }
-  return found;
+  return { transfers: [], newestBlock: cursorBlock };
 }
 
 /**
@@ -973,6 +743,87 @@ async function getPrivyWalletIdByAddress(env: Env, walletAddress: string): Promi
   } catch (error) {
     console.error(`[getPrivyWalletIdByAddress] Error:`, error);
     return null;
+  }
+}
+
+/**
+ * 按签名游标扫描该 Solana Token Account 之后的新交易，逐笔核实 postTokenBalances 里
+ * 余额变多的账户 owner 是不是我们自己监控的钱包，是的话才算一笔入账。
+ *
+ * 不依赖余额差值（previousBalance/currentBalance）来判断有没有新入账、也不用它反推
+ * 该找哪笔交易——游标只前进、不依赖时间窗口，每笔入账只认它自己的真实签名+真实金额，
+ * 天然按签名去重，不会漏、也不会把归集转出（金库那头余额变多）误判成用户入金。
+ */
+async function getNewSolanaTokenTransfers(
+  rpcUrl: string,
+  walletAddress: string,
+  tokenMint: string,
+  sinceSignature: string | null,
+): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestSignature: string | null }> {
+  try {
+    let tokenAccountAddress: string | null = null;
+    const tokenAccountsResponse = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0', id: 1, method: 'getTokenAccountsByOwner',
+        params: [walletAddress, { mint: tokenMint }, { encoding: 'jsonParsed' }],
+      }),
+    });
+    const tokenAccountsResult = await tokenAccountsResponse.json() as any;
+    if (!(tokenAccountsResult.result?.value?.length > 0)) {
+      return { transfers: [], newestSignature: sinceSignature };
+    }
+    tokenAccountAddress = tokenAccountsResult.result.value[0].pubkey;
+
+    const sigParams: Record<string, unknown> = { limit: 30 };
+    if (sinceSignature) sigParams.until = sinceSignature;
+    const sigResp = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Origin': 'https://api.mulletfinance.xyz' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getSignaturesForAddress', params: [tokenAccountAddress, sigParams] }),
+    });
+    const sigResult = await sigResp.json() as any;
+    const sigs: Array<{ signature: string; err: unknown }> = sigResult.result || [];
+    if (sigs.length === 0) return { transfers: [], newestSignature: sinceSignature };
+
+    // getSignaturesForAddress 按时间倒序返回（最新在前）；游标记住这一批里最新的一条。
+    const newestSignature = sigs[0]!.signature;
+
+    const transfers: Array<{ signature: string; amount: bigint }> = [];
+    // 按从旧到新处理，方便日志阅读；每笔独立按签名去重，处理顺序不影响正确性。
+    for (const sig of [...sigs].reverse()) {
+      if (sig.err) continue;
+      try {
+        const txResp = await fetch(rpcUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [sig.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }] }),
+        });
+        const txResult = await txResp.json() as any;
+        if (!txResult.result || txResult.result.meta?.err) continue;
+        const tx = txResult.result;
+        const postBalances: any[] = tx.meta?.postTokenBalances || [];
+        const preBalances: any[] = tx.meta?.preTokenBalances || [];
+        for (const post of postBalances) {
+          // 必须校验 owner === 我们自己的钱包，否则归集转出时金库那头的余额增长
+          // 会被误判成我们钱包的新入金。
+          if (post.mint !== tokenMint || post.owner !== walletAddress) continue;
+          const pre = preBalances.find((p: any) => p.accountIndex === post.accountIndex);
+          const preAmt = BigInt(pre?.uiTokenAmount?.amount || '0');
+          const postAmt = BigInt(post.uiTokenAmount?.amount || '0');
+          if (postAmt > preAmt) {
+            transfers.push({ signature: sig.signature, amount: postAmt - preAmt });
+          }
+        }
+      } catch (txError) {
+        console.error(`[getNewSolanaTokenTransfers] Error parsing tx ${sig.signature.slice(0, 12)}:`, txError);
+      }
+    }
+    return { transfers, newestSignature };
+  } catch (error) {
+    console.error('[getNewSolanaTokenTransfers] Critical error:', error);
+    return { transfers: [], newestSignature: sinceSignature };
   }
 }
 
@@ -1029,110 +880,78 @@ export async function checkWalletDeposits(
 
       console.log(`[DepositMonitor] ${chain} ${symbol} balance:`, balanceResult);
 
-      // 从 KV 获取之前的余额
+      // balanceKey 现在只用于管理端点展示/日志，不再参与任何一条链的检测判定——
+      // 三条链统一改成游标扫描真实交易（Solana 按签名游标，TRON/EVM 按区块号游标），
+      // 见 getNewSolanaTokenTransfers/getNewTronTokenTransfers/getNewEvmTokenTransfers
+      // 顶部注释：游标只前进、不依赖时间窗口，不会漏、不会因为余额基线漂移而算错。
       const balanceKey = `deposit:balance:${chain}:${symbol}:${walletAddress}`;
       const previousBalance = await env.KV?.get(balanceKey) || '0';
-
-      console.log(`[DepositMonitor] Previous balance for ${balanceKey}:`, previousBalance);
-
       const currentBalance = balanceResult.balance;
-      const previousBigInt = BigInt(previousBalance);
-      const currentBigInt = BigInt(currentBalance);
+      const currentBigInt = BigInt(currentBalance); // 下方"残留余额兜底归集"用，非检测判定
+      console.log(`[DepositMonitor] ${chain} ${symbol} previous=${previousBalance} current=${currentBalance}`);
 
-      console.log(`[DepositMonitor] Comparing: prev=${previousBigInt}, curr=${currentBigInt}`);
+      let newTransfers: Array<{ signature: string; amount: bigint }> = [];
+      const cursorKey = `deposit:sigcursor:${chain}:${symbol}:${walletAddress}`;
+      if (chain === 'solana') {
+        const cursor = (await env.KV?.get(cursorKey)) || null;
+        const { transfers, newestSignature } = await getNewSolanaTokenTransfers(rpcUrl, walletAddress, config.address, cursor);
+        newTransfers = transfers;
+        // 游标无论本轮有没有发现新入账都要推进，避免下次重复扫描同一批签名（含归集转出）。
+        if (newestSignature && newestSignature !== cursor) {
+          await env.KV?.put(cursorKey, newestSignature);
+        }
+      } else if (chain === 'tron') {
+        const cursorRaw = await env.KV?.get(cursorKey);
+        const cursor = cursorRaw ? parseInt(cursorRaw, 10) : null;
+        const { transfers, newestBlock } = await getNewTronTokenTransfers(walletAddress, config.address, env.ANKR_API_KEY ?? '', cursor);
+        newTransfers = transfers;
+        if (newestBlock != null && newestBlock !== cursor) {
+          await env.KV?.put(cursorKey, String(newestBlock));
+        }
+      } else if (['ethereum', 'bsc'].includes(chain)) {
+        const ankrEvmUrl = env.ANKR_API_KEY
+          ? `https://rpc.ankr.com/${chain === 'ethereum' ? 'eth' : 'bsc'}/${env.ANKR_API_KEY}`
+          : undefined;
+        const cursorRaw = await env.KV?.get(cursorKey);
+        const cursor = cursorRaw ? parseInt(cursorRaw, 10) : null;
+        const { transfers, newestBlock } = await getNewEvmTokenTransfers(rpcUrl, walletAddress, config.address, cursor, ankrEvmUrl);
+        newTransfers = transfers;
+        if (newestBlock != null && newestBlock !== cursor) {
+          await env.KV?.put(cursorKey, String(newestBlock));
+        }
+      }
 
-      // 检测余额增加
-      if (currentBigInt > previousBigInt) {
-        const diff = currentBigInt - previousBigInt;
+      const diff = newTransfers.reduce((s, t) => s + t.amount, 0n);
+
+      // 检测到新入账：三条链都已经是游标扫描出的真实交易，直接用，不需要再靠余额差值
+      // 反推该找哪一笔、也不需要"找不齐就拆一条兜底记录"。
+      if (diff > 0n) {
         const diffFormatted = (Number(diff) / Math.pow(10, config.decimals)).toFixed(config.decimals);
 
         console.log(`[DepositMonitor] ✅ Detected ${chain} ${symbol} deposit:`, {
           address: walletAddress.slice(0, 10) + '...',
           amount: diffFormatted,
-          previous: previousBalance,
-          current: currentBalance,
+          transfers: newTransfers.map(t => `${t.amount}(${t.signature.slice(0, 8)}...)`),
         });
 
-        // 🔥 获取真正的充值交易签名（必须找到导致余额增加的交易）
-        // 三条链都优先按"枚举全部候选交易、核对总额"拆成多笔（同一轮询窗口内收到多笔转账时，
-        // 每笔各自独立建档+铸币，避免只记住最后一笔、弄丢其余真实 hash——见
-        // getSolanaDepositTransactions 顶部注释里的真实事故复盘，TRON/EVM 是同一类问题）。
-        // 找不齐/只有一笔时回退到原来的单笔查找逻辑，行为与改动前完全一致。
-        let txHash: string | null = null;
-        let multiSubTransfers: Array<{ signature: string; amount: bigint }> | null = null;
-        if (chain === 'solana') {
-          const multi = await getSolanaDepositTransactions(rpcUrl, walletAddress, config.address, diff);
-          const sum = multi.reduce((s, f) => s + f.amount, 0n);
-          if (multi.length > 1 && sum === diff) {
-            multiSubTransfers = multi;
-          } else {
-            txHash = await getSolanaDepositTransaction(rpcUrl, walletAddress, config.address);
-            if (!txHash) {
-              console.error(`[DepositMonitor] ❌ CRITICAL: 余额增加但无法找到交易签名！wallet=${walletAddress.slice(0, 12)}...`);
-            }
-          }
-        } else if (chain === 'tron') {
-          const multi = await getTronDepositTransactions(walletAddress, config.address, diff, env.ANKR_API_KEY ?? '');
-          const sum = multi.reduce((s, f) => s + f.amount, 0n);
-          if (multi.length > 1 && sum === diff) {
-            multiSubTransfers = multi;
-          } else {
-            txHash = await getTronDepositTransaction(walletAddress, config.address, diff, env.ANKR_API_KEY ?? '');
-            if (txHash) {
-              console.log(`[DepositMonitor] ✅ TRON tx: ${txHash.slice(0, 12)}...`);
-            } else {
-              console.warn(`[DepositMonitor] ⚠️ TRON: 10min 内未找到匹配 tx，wallet=${walletAddress.slice(0, 12)}`);
-            }
-          }
-        } else if (['ethereum', 'bsc'].includes(chain)) {
-          // Ankr fallback URL（当 rpcUrl 被 env 变量覆盖为第三方时）
-          const ankrEvmUrl = env.ANKR_API_KEY
-            ? `https://rpc.ankr.com/${chain === 'ethereum' ? 'eth' : 'bsc'}/${env.ANKR_API_KEY}`
-            : undefined;
-          const multi = await getEvmDepositTransactions(rpcUrl, walletAddress, config.address, diff, ankrEvmUrl);
-          const sum = multi.reduce((s, f) => s + f.amount, 0n);
-          if (multi.length > 1 && sum === diff) {
-            multiSubTransfers = multi;
-          } else {
-            txHash = await getEvmDepositTransaction(rpcUrl, walletAddress, config.address, diff, ankrEvmUrl);
-            if (txHash) {
-              console.log(`[DepositMonitor] ✅ EVM tx: ${txHash.slice(0, 12)}...`);
-            } else {
-              console.warn(`[DepositMonitor] ⚠️ EVM: 近 300 个区块未找到匹配 tx，wallet=${walletAddress.slice(0, 12)}`);
-            }
-          }
-        }
+        // 正常情况（单笔）：1 条记录；同一轮询窗口内收到多笔转账时：N 条各自独立的记录，
+        // 每条都有自己真实的 amount + txHash（来自游标扫描的真实交易），各自独立走
+        // 下面的建档+铸币流程，不存在"合并总额配错 hash"的问题。
+        const depositRecordsThisDetection: DepositDetection[] = newTransfers.map((t) => ({
+          chain,
+          token: symbol,
+          address: walletAddress,
+          amount: (Number(t.amount) / Math.pow(10, config.decimals)).toFixed(config.decimals),
+          rawAmount: t.amount.toString(),
+          txHash: t.signature,
+          previousBalance,
+          newBalance: currentBalance,
+          timestamp: new Date().toISOString(),
+          privyUserId,
+        }));
 
-        // 正常情况（单笔）：1 条记录；命中多笔拆分时：N 条各自独立的记录，
-        // 每条都有自己真实的 amount + txHash，各自独立走下面的建档+铸币流程。
-        const depositRecordsThisDetection: DepositDetection[] = multiSubTransfers
-          ? multiSubTransfers.map((t) => ({
-              chain,
-              token: symbol,
-              address: walletAddress,
-              amount: (Number(t.amount) / Math.pow(10, config.decimals)).toFixed(config.decimals),
-              rawAmount: t.amount.toString(),
-              txHash: t.signature,
-              previousBalance,
-              newBalance: currentBalance,
-              timestamp: new Date().toISOString(),
-              privyUserId,
-            }))
-          : [{
-              chain,
-              token: symbol,
-              address: walletAddress,
-              amount: diffFormatted,
-              rawAmount: diff.toString(),
-              txHash: txHash || undefined,  // 🔥 余额增加时，txHash不应该为null
-              previousBalance,
-              newBalance: currentBalance,
-              timestamp: new Date().toISOString(),
-              privyUserId,
-            }];
-
-        if (multiSubTransfers) {
-          console.log(`[DepositMonitor] 🔀 ${chain} 拆分为 ${depositRecordsThisDetection.length} 笔独立入金记录: ${depositRecordsThisDetection.map(r => `${r.amount}(${r.txHash?.slice(0, 8)}...)`).join(', ')}`);
+        if (depositRecordsThisDetection.length > 1) {
+          console.log(`[DepositMonitor] 🔀 ${chain} 本轮发现 ${depositRecordsThisDetection.length} 笔独立入金: ${depositRecordsThisDetection.map(r => `${r.amount}(${r.txHash?.slice(0, 8)}...)`).join(', ')}`);
         }
 
         // 🔥 先更新余额，防止重复检测同一笔充值（无论拆成几条记录，最终余额只需写一次）
@@ -1162,11 +981,10 @@ export async function checkWalletDeposits(
           }
 
           // 🔥 Direct mode: EVM/TRON 入金 → 从 musd ld 转出等额 MUSD
-          // 按拆分后的每条记录（各自真实 rawAmount + txHash）独立铸造，而不是用外层合并
-          // 后的 diff——否则窗口内多笔转账只会铸一次合并金额、且只挂最后一笔的 hash
-          // （见 getSolanaDepositTransactions 顶部注释的真实事故复盘，TRON/EVM 同理）。
-          // 非拆分场景（multiSubTransfers 为 null）时 depositRecordsThisDetection 恒为单条，
-          // splitRecord.rawAmount === diff，行为与改动前完全一致。
+          // 按拆分后的每条记录（各自真实 rawAmount + txHash，来自游标扫描的真实交易）
+          // 独立铸造，而不是用外层合并后的 diff——否则窗口内多笔转账只会铸一次合并
+          // 金额、且只挂最后一笔的 hash。单笔场景下 depositRecordsThisDetection 恒为
+          // 单条，splitRecord.rawAmount === diff，行为与单笔时完全一致。
           if (['ethereum', 'bsc', 'tron'].includes(chain) && env.DEPOSIT_DEBRIDGE_ENABLED !== 'true') {
             try {
               // 无 txHash 时用 prevBalance+本条 rawAmount 区分同额多次入金，避免碰撞
@@ -1232,9 +1050,8 @@ export async function checkWalletDeposits(
           // 🔥 Solana USDT 直接到账（swap 关闭时）→ 从 warm vault 发等额 MUSD，不做 swap。
           // 按拆分后的每条记录（各自真实 rawAmount + txHash）独立铸造——同一个坑之前只在
           // TRON/EVM 修过，这里之前仍用循环外的合并 depositRecord（拆分数组最后一条），
-          // 窗口内多笔转账只会铸一次合并金额、且只挂最后一笔的 hash，见本文件顶部
-          // getSolanaDepositTransactions 注释里的事故复盘。归集（consolidateUsdt）不按笔
-          // 拆分，扫的是 token account 当前总余额，放到循环外统一做一次即可，见下方。
+          // 窗口内多笔转账只会铸一次合并金额、且只挂最后一笔的 hash。归集（consolidateUsdt）
+          // 不按笔拆分，用的是本轮游标扫描到的总增量 diff，放到循环外统一做一次即可，见下方。
           if (chain === 'solana' && symbol === 'USDT' && env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
             try {
               const dedupKeyUsdt = splitRecord.txHash
@@ -1295,22 +1112,14 @@ export async function checkWalletDeposits(
         }
 
         // 🔥 Solana USDT：MUSD 已按每笔真实 transfer 独立发放（见上方循环内逻辑），这里只对
-        // 本轮检测到的总余额做一次性归集——归集清空的是 token account 当前全部余额，与拆成
-        // 几笔无关，不需要也不应该按 split 逐笔归集。
-        // ⚠️ 必须 await + 归集后把基线（balanceKey）回退到 previousBalance（对齐 USDC 路径的
-        // 写法）：否则基线会卡在"归集前"的高水位，下一笔新入金到账时，diff = 新余额 - 卡住的
-        // 旧高水位，会被少算成"新余额 - 已被归集走的钱"，少掉的部分永远卡在用户地址、MUSD
-        // 也少发——真实事故：0.21+4.9 两笔入金，第二笔因基线未回退被少算成 4.69，且"找到的
-        // 入金 hash"其实是上一笔的归集转出交易（此时误把余额下降前的最新一笔 tx 当成入金）。
+        // 本轮游标扫描到的总增量 diff 做一次性归集——归集清空的是 token account 当前全部
+        // 余额，与拆成几笔无关，不需要也不应该按 split 逐笔归集。
         if (chain === 'solana' && symbol === 'USDT' && env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false' && privyUserId && privyUserId !== 'unknown') {
           try {
             const res = await consolidateUsdt(env, diff, privyUserId);
             if (res) console.log(`[DepositMonitor] ✅ USDT consolidated → ${res.destType}(${res.destAddress.slice(0,12)}…) txHash=${res.txHash}`);
           } catch (e: any) {
-            console.warn(`[DepositMonitor] ⚠️ USDT consolidation failed (will retry on next sweep): ${e.message}`, e);
-          } finally {
-            // 成功→链上已降回 previousBalance；失败→USDT 留用户子地址，下轮 current>previousBalance 自动重试归集。
-            await env.KV?.put(balanceKey, previousBalance);
+            console.warn(`[DepositMonitor] ⚠️ USDT consolidation failed (will retry via wallet-sweep cron): ${e.message}`, e);
           }
         }
 
