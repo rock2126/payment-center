@@ -9,6 +9,14 @@
  * Requires `kv_store` table (see drizzle/migrations/0009_kv_store.sql).
  */
 
+/** 计算前缀范围扫描的（不含）上界：把最后一个字符的 code point +1。
+ *  用于把 "key LIKE 'prefix%'" 改写成等价的 "key >= prefix AND key < 上界"。 */
+function prefixUpperBound(prefix: string): string {
+  if (prefix.length === 0) return '￿';
+  const lastCharCode = prefix.charCodeAt(prefix.length - 1);
+  return prefix.slice(0, -1) + String.fromCharCode(lastCharCode + 1);
+}
+
 export class D1KVAdapter {
   constructor(private db: D1Database) {}
 
@@ -95,8 +103,12 @@ export class D1KVAdapter {
     const binds: (string | number)[] = [now];
 
     if (options?.prefix) {
-      parts.push('AND key LIKE ?');
-      binds.push(options.prefix.replace(/%/g, '\\%') + '%');
+      // 用主键范围扫描（key >= prefix AND key < 上界）代替 LIKE 'prefix%'：
+      // D1 对 LIKE 模式长度有 ~50 字符的硬限制（超过报 "LIKE or GLOB pattern too complex"），
+      // 而这里的 key 前缀常见形如 `deposit:event:{chain}:{地址}:`，Solana/EVM 地址一拼就轻松超限，
+      // 导致几乎所有真实前缀查询直接 500。范围扫描语义等价、无长度限制，且 key 是主键，走索引更快。
+      parts.push('AND key >= ? AND key < ?');
+      binds.push(options.prefix, prefixUpperBound(options.prefix));
     }
 
     const limit = options?.limit ?? 1000;
