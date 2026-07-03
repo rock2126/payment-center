@@ -1145,6 +1145,11 @@ export function createCoboRoutes() {
 
   // GET /api/v1/musd-deposits/pending - MUSD 到账（已确认、未通知），供 Java 轮询回调 trade-core。
   // 返回【MUSD 钱包地址 + MUSD 发放 tx】：Java 用它回调 trade-core（trade-core 存 MUSD 钱包地址、以此匹配）。
+  //
+  // 累计最低入金：MUSD 按每笔入金独立发放（不受此限制），但通知 trade-core 会按
+  // (tradeAccountId, 链) 累计未通知金额，累计不足最低入金额时暂不释放给 Java——
+  // 用户继续等待，等下一笔到账把累计推过阈值后，本次连同之前攒的几笔一起放行
+  // （trade-core 侧仍是各笔独立的流水记录，只是通知时机被推迟到累计达标）。
   app.get("/musd-deposits/pending", async (c) => {
     const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) return c.json({ success: false, error: "D1_SAFEHERON_DATABASE not configured" }, 500);
@@ -1153,11 +1158,41 @@ export function createCoboRoutes() {
       const { drizzle: drzl } = await import('drizzle-orm/d1');
       const { eq: _eq, and: _and, isNull: _isNull, asc: _asc } = await import('drizzle-orm');
       const sch = await import('../database/safeheron-schema');
+      const { getMinDepositUsd } = await import('../config/payment-limits');
+      // 最低入金额优先读 DB（deposit_withdraw_config，管理后台配置、trade-solana 定时推送）；
+      // DB 为空/异常/该 coinKey 未配置行时回退硬编码静态值，保证轮询永不被打挂。
+      const { loadDepositWithdrawConfig, buildConfigLookup } = await import('../services/deposit-config');
+      const dbConfigRows = await loadDepositWithdrawConfig(c.env);
+      const configLookup = dbConfigRows ? buildConfigLookup(dbConfigRows) : null;
+      const getMinDepositUsdForCoinKey = (coinKey: string): number => {
+        const chain = (coinKey ?? '').split('_')[0] ?? '';
+        const dbRow = configLookup?.byChainToken.get(coinKey.toUpperCase());
+        if (dbRow) return parseFloat(dbRow.minDepositAmount) || 0;
+        return getMinDepositUsd(chain);
+      };
       const db = drzl(d1, { schema: sch });
-      const rows = await db.select().from(sch.musdDeposits)
+      const allPendingRows = await db.select().from(sch.musdDeposits)
         .where(_and(_eq(sch.musdDeposits.status, 'confirmed'), _isNull(sch.musdDeposits.notifiedAt)))
         .orderBy(_asc(sch.musdDeposits.createdAt))
         .limit(limit);
+
+      const groupTotals = new Map<string, number>();
+      for (const r of allPendingRows) {
+        const chain = (r.coinKey ?? '').split('_')[0] ?? '';
+        const key = `${r.tradeAccountId}:${chain}`;
+        groupTotals.set(key, (groupTotals.get(key) ?? 0) + parseFloat(r.amount));
+      }
+      const rows = allPendingRows.filter((r) => {
+        const chain = (r.coinKey ?? '').split('_')[0] ?? '';
+        const key = `${r.tradeAccountId}:${chain}`;
+        const cumulative = groupTotals.get(key) ?? 0;
+        const minUsd = getMinDepositUsdForCoinKey(r.coinKey ?? '');
+        if (cumulative < minUsd) {
+          console.info(`[musd-deposits/pending] Holding back below cumulative minimum: tradeAccountId=${r.tradeAccountId} chain=${chain} cumulative=${cumulative} min=${minUsd} depositTxHash=${r.depositTxHash}`);
+          return false;
+        }
+        return true;
+      });
       const deposits = rows.map((r) => ({
         id: r.id,
         tradeAccountId: r.tradeAccountId,
