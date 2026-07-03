@@ -389,14 +389,16 @@ export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swe
           const amountMicro = BigInt(Math.round(balance * 1_000_000));
           const alreadySwept = await env.KV?.get(consolKey);
           if (!alreadySwept) {
-            consolidateUsdt(env, amountMicro, e.userId).then(async res => {
+            // await（而非 fire-and-forget .then()）：避免 Workers 在归集完成前回收执行上下文
+            try {
+              const res = await consolidateUsdt(env, amountMicro, e.userId);
               if (res) {
                 await env.KV?.put(consolKey, '1', { expirationTtl: 3600 }); // 1h 防重，下次余额变化后自动过期
                 console.log(`[WalletSweep:SOL] ✅ USDT consolidated ${e.address.slice(0,12)}… ${balance} → ${res.destType} txHash=${res.txHash}`);
               }
-            }).catch((e2: any) => {
+            } catch (e2: any) {
               console.warn(`[WalletSweep:SOL] ⚠️ USDT consolidation failed ${e.address.slice(0,12)}…: ${e2.message}`, e2);
-            });
+            }
           }
         }
 

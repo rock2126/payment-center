@@ -183,12 +183,13 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
 }
 
 /**
- * Cron 主入口：策略驱动归集。每 5 分钟触发（cron 对齐整点 :00/:05/…），取代 runWalletSweep。
+ * Cron 主入口：策略驱动归集。挂在每分钟触发的 cron 上（与入金检测同一个 tick），取代 runWalletSweep。
+ * 每个策略自己的执行频率由 collection_strategies.interval_minutes 控制，不是每次 tick 都真的归集。
  */
-// 间隔闸门抖动容差：cron 调度抖动 + 上一轮执行耗时会蚕食「整 5 分钟」间隔，
-// 使 (now - lastRunAt) 在每个 tick 都略小于 interval → 整轮被跳过（实测退化成 ~10 分钟一次）。
-// 留 90s 容差：只要已过 (interval - 90s) 即放行，确保 */5 cron 每个 tick 稳定执行；
-// 因只有 */5 这一个 cron 触发归集、tick 间隔固定 5 分钟，绝不会因此重复执行。
+// 间隔闸门抖动容差：cron 调度抖动 + 上一轮执行耗时会蚕食「整 interval」间隔，
+// 使 (now - lastRunAt) 在某个 tick 略小于 interval → 那一轮被跳过。
+// 留 90s 容差：只要已过 (interval - 90s) 即放行。tick 间隔固定 1 分钟且远小于容差，
+// 门开启后下一个 tick 必然命中，不会因为跳过太多 tick 而拖成两三倍周期。
 const GATE_TOLERANCE_MS = 90_000;
 
 export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContext): Promise<void> {

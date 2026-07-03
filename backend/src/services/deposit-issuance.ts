@@ -46,7 +46,7 @@ function toHumanAmount(baseUnits: bigint): string {
 
 /**
  * 入金 1:1 发放 MUSD 至用户 Solana 子地址。
- * 目标：MUSD 管理钱包(Safeheron 签名)；回落：温钱包 SPL 转账。
+ * 目标：MUSD 管理钱包(Safeheron 签名)。
  *
  * @param amount  MUSD 微单位（6 位精度），与到账 USDC 等额
  */
@@ -73,6 +73,7 @@ export async function issueMusdToUser(
   // 3) Safeheron 签名发放（§2.3 入金 MUSD 发放 = Safeheron 签名）
   assertPlatformWalletSigner(PlatformWalletType.MUSD_MANAGER, 'safeheron');
   const txService = createTransactionService(env);
+  const submitStart = Date.now();
   const tx = await txService.createTransaction({
     ...(txKey ? { txKey } : {}),
     walletId: managerWalletId,
@@ -83,7 +84,8 @@ export async function issueMusdToUser(
     chainType: 'SOL',
     note: `Deposit MUSD issuance for ${tradeAccountId}`,
   });
-  console.log(`[Issuance] MUSD issued via Safeheron musd_manager: user=${userWallet.address} amount=${amount} txKey=${tx.txKey}`);
+  const submitMs = Date.now() - submitStart;
+  console.log(`[Issuance] MUSD issued via Safeheron musd_manager: user=${userWallet.address} amount=${amount} txKey=${tx.txKey} submitMs=${submitMs}`);
   return { txHash: tx.txHash ?? tx.txKey, signer: 'safeheron', musdAddress: userWallet.address, txKey: tx.txKey };
 }
 
@@ -108,8 +110,9 @@ export async function consolidateUsdc(
   const coldAddress = cold?.address;
 
   if (coldAddress) {
+    const sweepStart = Date.now();
     const txHash = await sweepUsdcToAddress(env, amount, tradeAccountId, coldAddress);
-    console.log(`[Consolidate] USDC → sol_collect(${coldAddress}) amount=${amount} txHash=${txHash}`);
+    console.log(`[Consolidate] USDC → sol_collect(${coldAddress}) amount=${amount} txHash=${txHash} submitMs=${Date.now() - sweepStart}`);
     return { txHash, destType: 'sol_collect', destAddress: coldAddress };
   }
 
@@ -117,7 +120,9 @@ export async function consolidateUsdc(
   const lbLd = (env as any).LB_LD_SOL_ADDRESS as string | undefined;
   if (lbLd) {
     console.warn('[Consolidate] sol_collect 未配置，回落到 LB/LD 钱包归集（待 6 钱包初始化后自动切换冷钱包）');
+    const sweepStart = Date.now();
     const txHash = await sweepUsdcToLbLd(env, amount, tradeAccountId);
+    console.log(`[Consolidate] USDC → lb_ld_fallback(${lbLd}) amount=${amount} txHash=${txHash} submitMs=${Date.now() - sweepStart}`);
     return { txHash, destType: 'lb_ld_fallback', destAddress: lbLd };
   }
 
@@ -149,8 +154,9 @@ export async function consolidateUsdt(
   }
 
   const destType = cold?.address ? 'sol_collect' : 'lb_ld_fallback';
+  const sweepStart = Date.now();
   const txHash = await sweepSplTokenToAddress(env, SOL_USDT_MINT, amount, tradeAccountId, destAddress);
-  console.log(`[Consolidate] USDT → ${destType}(${destAddress}) amount=${amount} txHash=${txHash}`);
+  console.log(`[Consolidate] USDT → ${destType}(${destAddress}) amount=${amount} txHash=${txHash} submitMs=${Date.now() - sweepStart}`);
   return { txHash, destType, destAddress };
 }
 

@@ -439,7 +439,9 @@ public class TradeSolanaSyncCron {
                 request.setMemo(compressMemoIfNeeded(memoParam));
             }
 
+            long backendCallStart = System.currentTimeMillis();
             PrivyWithdrawResponse response = cfWorkersApiService.withdraw(request);
+            long backendCallMs = System.currentTimeMillis() - backendCallStart;
 
             if (response != null && response.getSuccess()) {
                 String signature = response.getPrivyTransactionId(); // txHash = signature
@@ -447,14 +449,15 @@ public class TradeSolanaSyncCron {
                 txEntity.setMusdTxHash(response.getMusdTxHash());
                 txEntity.setStatus(PrivyTransactionStatus.SUBMITTED);
                 privyTransactionService.updateById(txEntity);
-                log.info("提现（含 Memo）提交成功: syncId={}, signature={}, musdTxHash={}", syncId, signature, response.getMusdTxHash());
+                log.info("提现（含 Memo）提交成功: syncId={}, signature={}, musdTxHash={}, backendCallMs={}",
+                        syncId, signature, response.getMusdTxHash(), backendCallMs);
                 return signature;
             } else {
                 String err = response != null ? response.getError() : "Unknown error";
                 txEntity.setStatus(PrivyTransactionStatus.RETRY);
                 txEntity.setFailReason(err != null && err.length() > 500 ? err.substring(0, 500) : err);
                 privyTransactionService.updateById(txEntity);
-                log.error("提现提交失败: syncId={}, error={}", syncId, err);
+                log.error("提现提交失败: syncId={}, error={}, backendCallMs={}", syncId, err, backendCallMs);
                 return null;
             }
         } catch (Exception e) {
@@ -590,7 +593,9 @@ public class TradeSolanaSyncCron {
                 request.setMemo(compressMemoIfNeeded(memoParam));
             }
 
+            long backendCallStart = System.currentTimeMillis();
             PrivyTransferResponse response = cfWorkersApiService.transfer(request);
+            long backendCallMs = System.currentTimeMillis() - backendCallStart;
 
             if (response != null && response.getSuccess()) {
                 String signature = response.getPrivyTransactionId();
@@ -609,7 +614,8 @@ public class TradeSolanaSyncCron {
                         entity.getId(), entity.getTradeAccountId(), transferAmount, signature,
                         changeTypeDesc(changeType), shortAddr(finalFromAddress), shortAddr(finalToAddress), dbEx);
                 }
-                log.info("转账（含 Memo）提交成功: syncId={}, changeType={}, signature={}", entity.getId(), changeType, signature);
+                log.info("转账（含 Memo）提交成功: syncId={}, changeType={}, signature={}, backendCallMs={}",
+                        entity.getId(), changeType, signature, backendCallMs);
                 return signature;
             } else {
                 String err = response != null ? response.getError() : "Unknown error";
@@ -627,10 +633,11 @@ public class TradeSolanaSyncCron {
                         "  流向: {}\n" +
                         "  从 {} 到 {}\n" +
                         "  原因: {}\n" +
-                        "  详情: {}",
+                        "  详情: {}\n" +
+                        "  backendCallMs: {}",
                     entity.getId(), entity.getTradeAccountId(), transferAmount, token,
                     changeTypeDesc(changeType), shortAddr(finalFromAddress), shortAddr(finalToAddress),
-                    friendlyReason(err), err);
+                    friendlyReason(err), err, backendCallMs);
                 return null;
             }
         } catch (Exception e) {
@@ -693,14 +700,17 @@ public class TradeSolanaSyncCron {
                             // ✅ 真正链上成功 → 唯一一次终态回调
                             boolean done = tradeCoreCallbackService.callbackRecordStatusSuccess(syncId, realTxHash, fee, slot);
                             if (done) {
+                                long confirmedAt = System.currentTimeMillis();
                                 ptx.setStatus(PrivyTransactionStatus.SUCCESS);
                                 ptx.setTxHash(realTxHash);
                                 ptx.setFee(fee);
                                 ptx.setSlot(slot);
-                                ptx.setUpdatedAt(System.currentTimeMillis());
+                                ptx.setUpdatedAt(confirmedAt);
+                                ptx.setConfirmedAt(confirmedAt);
                                 privyTransactionService.updateById(ptx);
-                                log.info("结算最终成功并回调 trade-core: syncId={}, changeType={}, txHash={}",
-                                        syncId, ptx.getChangeType(), realTxHash);
+                                long elapsedMs = ptx.getCreatedAt() != null ? confirmedAt - ptx.getCreatedAt() : -1;
+                                log.info("结算最终成功并回调 trade-core: syncId={}, changeType={}, txHash={}, elapsedMs={}",
+                                        syncId, ptx.getChangeType(), realTxHash, elapsedMs);
                             } else {
                                 log.warn("结算回调 trade-core 失败(可重试)，下一轮重试: syncId={}, txHash={}", syncId, realTxHash);
                             }
@@ -780,11 +790,14 @@ public class TradeSolanaSyncCron {
                                 syncId, ptx.getMusdTxHash(), realTxHash, ptx.getTradeAccountId());
                         if (done) {
                             // done=true：trade-core 已接受成功，或旧记录已完成（均为终态）→ 真实 hash 落 privy_transaction、置 SUCCESS，停止轮询
+                            long confirmedAt = System.currentTimeMillis();
                             ptx.setStatus(PrivyTransactionStatus.SUCCESS);
                             ptx.setTxHash(realTxHash);
-                            ptx.setUpdatedAt(System.currentTimeMillis());
+                            ptx.setUpdatedAt(confirmedAt);
+                            ptx.setConfirmedAt(confirmedAt);
                             privyTransactionService.updateById(ptx);
-                            log.info("出金最终成功并回调 trade-core 完成: syncId={}, txHash={}", syncId, realTxHash);
+                            long elapsedMs = ptx.getCreatedAt() != null ? confirmedAt - ptx.getCreatedAt() : -1;
+                            log.info("出金最终成功并回调 trade-core 完成: syncId={}, txHash={}, elapsedMs={}", syncId, realTxHash, elapsedMs);
                         } else {
                             log.warn("出金真实 txHash 回调 trade-core 失败(可重试)，下一轮重试: syncId={}, txHash={}", syncId, realTxHash);
                         }

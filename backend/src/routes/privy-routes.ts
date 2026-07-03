@@ -82,6 +82,7 @@ export function createCoboRoutes() {
   // POST /api/v1/withdraw - 提现（用户钱包 → 外部地址）
   // 支持 LB/LD Privy 钱包和用户 Privy 钱包
   app.post("/withdraw", async (c) => {
+    const reqStart = Date.now();
     try {
       const body = await c.req.json() as {
         tradeAccountId?: string | number;
@@ -498,7 +499,7 @@ export function createCoboRoutes() {
             idempotencyKey: `withdraw:${requestId}`,
           });
 
-          console.log('[Withdraw:Safeheron] Submitted:', { requestId, txKey: sfResult.txKey, toAddress, amount, netWithdrawAmount, serviceFee, coinKey, chainType, detectedChain });
+          console.log('[Withdraw:Safeheron] Submitted:', { requestId, txKey: sfResult.txKey, toAddress, amount, netWithdrawAmount, serviceFee, coinKey, chainType, detectedChain, totalMs: Date.now() - reqStart });
 
           return c.json({
             success: true,
@@ -523,6 +524,7 @@ export function createCoboRoutes() {
           requestId,
           memo,
         });
+        console.log(`[Withdraw:Privy] Submitted: requestId=${requestId} tx=${result.txHash} totalMs=${Date.now() - reqStart}`);
 
         return c.json({
           success: true,
@@ -706,6 +708,7 @@ export function createCoboRoutes() {
   // POST /api/v1/transfer - 内部转账（消费/退款）
   // 支持 LB/LD Privy 钱包进行 SPL Token 转账
   app.post("/transfer", async (c) => {
+    const reqStart = Date.now();
     try {
       const body = await c.req.json() as {
         tradeAccountId?: string;
@@ -763,7 +766,7 @@ export function createCoboRoutes() {
         try {
           const r = await payoutMusdFromPlatform(c.env, walletType, String(tradeAccountId), amount, memo || `${bt} payout ${reqId}`, txKey);
           await c.env.KV?.put(dedupKey, r.txHash, { expirationTtl: 86400 * 30 });
-          console.log(`[Transfer] changeType=6 ${bt} → ${walletType}: user=${tradeAccountId} amount=${amount} tx=${r.txHash} reqId=${reqId}`);
+          console.log(`[Transfer] changeType=6 ${bt} → ${walletType}: user=${tradeAccountId} amount=${amount} tx=${r.txHash} reqId=${reqId} totalMs=${Date.now() - reqStart}`);
           return c.json({
             success: true,
             data: { requestId: reqId, privyTransactionId: r.txHash, coboTransactionId: r.txHash, status: 'confirmed', message: `${bt} payout submitted` },
@@ -793,7 +796,7 @@ export function createCoboRoutes() {
         try {
           const r = await payoutMusdFromPlatform(c.env, PlatformWalletType.MUSD_LD, String(tradeAccountId), amount, memo || `settlement profit ${reqId}`, txKey);
           await c.env.KV?.put(dedupKey, r.txHash, { expirationTtl: 86400 * 30 });
-          console.log(`[Transfer] changeType=4 profit → MUSD_LD: user=${tradeAccountId} amount=${amount} tx=${r.txHash} reqId=${reqId}`);
+          console.log(`[Transfer] changeType=4 profit → MUSD_LD: user=${tradeAccountId} amount=${amount} tx=${r.txHash} reqId=${reqId} totalMs=${Date.now() - reqStart}`);
           return c.json({
             success: true,
             data: { requestId: reqId, privyTransactionId: r.txHash, coboTransactionId: r.txHash, status: 'confirmed', message: 'Refund transfer submitted' },
@@ -877,6 +880,7 @@ export function createCoboRoutes() {
 
         // 广播成功后写入幂等键（30 天 TTL，与 changeType=6 一致）
         await c.env.KV?.put(lbDedupKey, txHash, { expirationTtl: 86400 * 30 });
+        console.log(`[Transfer] LB/LD wallet transfer done: requestId=${requestId} changeType=${changeType} tx=${txHash} totalMs=${Date.now() - reqStart}`);
 
         return c.json({
           success: true,
@@ -999,6 +1003,7 @@ export function createCoboRoutes() {
               memo,
             });
             await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
+            console.log(`[Transfer] MUSD settlement (user Privy) done: requestId=${requestId} changeType=${changeType} tx=${result.txHash} totalMs=${Date.now() - reqStart}`);
             return c.json({
               success: true,
               data: {

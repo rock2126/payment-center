@@ -866,6 +866,7 @@ export async function checkWalletDeposits(
 
       let newTransfers: Array<{ signature: string; amount: bigint }> = [];
       const cursorKey = `deposit:sigcursor:${chain}:${symbol}:${walletAddress}`;
+      const scanStart = Date.now();
       if (chain === 'solana') {
         const cursor = (await env.KV?.get(cursorKey)) || null;
         const { transfers, newestSignature } = await getNewSolanaTokenTransfers(rpcUrl, walletAddress, config.address, cursor);
@@ -894,6 +895,7 @@ export async function checkWalletDeposits(
           await env.KV?.put(cursorKey, String(newestBlock));
         }
       }
+      const scanMs = Date.now() - scanStart;
 
       const diff = newTransfers.reduce((s, t) => s + t.amount, 0n);
 
@@ -906,6 +908,7 @@ export async function checkWalletDeposits(
           address: walletAddress.slice(0, 10) + '...',
           amount: diffFormatted,
           transfers: newTransfers.map(t => `${t.amount}(${t.signature.slice(0, 8)}...)`),
+          scanMs,
         });
 
         // 正常情况（单笔）：1 条记录；同一轮询窗口内收到多笔转账时：N 条各自独立的记录，
@@ -933,6 +936,7 @@ export async function checkWalletDeposits(
         await env.KV?.put(balanceKey, currentBalance);
 
         for (const splitRecord of depositRecordsThisDetection) {
+          const splitStart = Date.now();
           deposits.push(splitRecord);
 
           // 记录充值事件到 KV（key 带 txHash 区分同一毫秒内拆出的多条记录）
@@ -942,6 +946,7 @@ export async function checkWalletDeposits(
           });
 
           // 🔥 写入 D1 数据库，供 Java 服务轮询
+          const d1Start = Date.now();
           try {
             await saveDepositToD1(env, splitRecord);
           } catch (error: any) {
@@ -953,6 +958,7 @@ export async function checkWalletDeposits(
             });
             // ⚠️ D1 失败不影响余额更新，避免无限重复检测
           }
+          const d1Ms = Date.now() - d1Start;
 
           // 🔥 Direct mode: EVM/TRON 入金 → 从 musd ld 转出等额 MUSD
           // 按拆分后的每条记录（各自真实 rawAmount + txHash，来自游标扫描的真实交易）
@@ -1083,6 +1089,8 @@ export async function checkWalletDeposits(
               console.error(`[DepositMonitor] ❌ Solana USDT direct mint error:`, usdtMintErr);
             }
           }
+
+          console.log(`[Timing] ${chain} ${symbol} split pipeline done: txHash=${splitRecord.txHash?.slice(0, 12)} amount=${splitRecord.amount} d1Ms=${d1Ms} pipelineMs=${Date.now() - splitStart}`);
         }
 
         // 🔥 Solana USDT：MUSD 已按每笔真实 transfer 独立发放（见上方循环内逻辑），这里只对
@@ -1250,47 +1258,46 @@ export async function checkWalletDeposits(
               // 顺序（用户优先）：先发 MUSD 给用户，成功后再归集 USDC。
               // 归集失败不影响用户已得 MUSD —— USDC 留在平台托管的用户子地址（安全），
               // 回退基线让下轮 cron 重新检测并重试归集（musd:mint:dedup 防 MUSD 双发）。
-              const issuePipeline = doIssueMusd().then(async () => {
+              // ⚠️ 必须全程 await（而非 fire-and-forget .then() 链）：Cloudflare Workers 的 cron
+              //    调用在 scheduled() 返回后可能回收执行上下文，未 await 的嵌套 Promise 链可能在
+              //    发币/归集完成前被终止，导致 MUSD 已扣但用户没收到、或归集/任务状态永远停在 pending。
+              try {
+                await doIssueMusd();
                 if (alreadyConsolidated) {
                   // 之前已归集（仅 MUSD 重试到此）→ 链上 USDC 已转走，基线回退到 post-归集值
                   await env.KV?.put(balanceKey, previousBalance);
-                  return;
+                } else {
+                  try {
+                    const res = await consolidateUsdc(env, diff, privyUserId);
+                    if (res) {
+                      await env.KV?.put(consolDoneKey, '1', { expirationTtl: 86400 * 7 });
+                      console.log(`[DepositMonitor] ✅ USDC consolidated → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${diff.toString()} txHash=${res.txHash}`);
+                    }
+                    // 🔧 回退基线到 post-归集值（=previousBalance），避免 KV 高水位漏检：
+                    // 成功→链上已降回 previousBalance；未执行/失败→保留 USDC，下轮重新检测重试归集。
+                    await env.KV?.put(balanceKey, previousBalance);
+                  } catch (consolErr: any) {
+                    await env.KV?.put(balanceKey, previousBalance); // 归集失败，回退基线下轮重试
+                    console.error(`[DepositMonitor] ❌ 归集失败(MUSD 已发放)，USDC 留用户子地址下轮重试: ${consolErr.message}`, consolErr);
+                  }
                 }
-                try {
-                  const res = await consolidateUsdc(env, diff, privyUserId);
-                  if (res) {
-                    await env.KV?.put(consolDoneKey, '1', { expirationTtl: 86400 * 7 });
-                    console.log(`[DepositMonitor] ✅ USDC consolidated → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${diff.toString()} txHash=${res.txHash}`);
-                  }
-                  // 🔧 回退基线到 post-归集值（=previousBalance），避免 KV 高水位漏检：
-                  // 成功→链上已降回 previousBalance；未执行/失败→保留 USDC，下轮重新检测重试归集。
-                  await env.KV?.put(balanceKey, previousBalance);
-                } catch (consolErr: any) {
-                  await env.KV?.put(balanceKey, previousBalance); // 归集失败，回退基线下轮重试
-                  console.error(`[DepositMonitor] ❌ 归集失败(MUSD 已发放)，USDC 留用户子地址下轮重试: ${consolErr.message}`, consolErr);
+                if (depositTaskNo && env.D1_SAFEHERON_DATABASE) {
+                  try {
+                    const { drizzle: drzlT2 } = await import('drizzle-orm/d1');
+                    await markConfirmed(drzlT2(env.D1_SAFEHERON_DATABASE), depositTaskNo, issuanceTxKey1);
+                  } catch { /* ignore */ }
                 }
-              });
-
-              issuePipeline
-                .then(async () => {
-                  if (depositTaskNo && env.D1_SAFEHERON_DATABASE) {
-                    try {
-                      const { drizzle: drzlT2 } = await import('drizzle-orm/d1');
-                      await markConfirmed(drzlT2(env.D1_SAFEHERON_DATABASE), depositTaskNo, issuanceTxKey1);
-                    } catch { /* ignore */ }
-                  }
-                })
-                .catch(async (err: any) => {
-                  console.error(`[DepositMonitor] ❌ 入金归集/发币失败: userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`, err);
-                  if (depositTaskNo && env.D1_SAFEHERON_DATABASE) {
-                    try {
-                      const { drizzle: drzlT3 } = await import('drizzle-orm/d1');
-                      await markFailedFinal(drzlT3(env.D1_SAFEHERON_DATABASE), depositTaskNo, err.message);
-                    } catch { /* ignore */ }
-                  }
-                  // 失败删除防重 key，允许下次重试（consolDoneKey 保证不重复归集）
-                  env.KV?.delete(dedupKey).catch(() => {});
-                });
+              } catch (err: any) {
+                console.error(`[DepositMonitor] ❌ 入金归集/发币失败: userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`, err);
+                if (depositTaskNo && env.D1_SAFEHERON_DATABASE) {
+                  try {
+                    const { drizzle: drzlT3 } = await import('drizzle-orm/d1');
+                    await markFailedFinal(drzlT3(env.D1_SAFEHERON_DATABASE), depositTaskNo, err.message);
+                  } catch { /* ignore */ }
+                }
+                // 失败删除防重 key，允许下次重试（consolDoneKey 保证不重复归集）
+                await env.KV?.delete(dedupKey).catch(() => {});
+              }
             } else {
               console.warn(`[DepositMonitor] ⚠️ MUSD mint skipped: unknown userId for ${walletAddress.slice(0, 12)}`);
             }

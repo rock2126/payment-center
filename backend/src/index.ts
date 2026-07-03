@@ -622,6 +622,17 @@ export default {
 					} catch (error) {
 						console.error("❌ MUSD deposit reconcile failed:", error);
 					}
+
+					// 🏦 策略驱动归集（无 active 策略时回退全量 sweep）——原挂在独立的 */5 分钟 cron，
+					// 合并进 */1 分钟触发，内部按 collection_strategies.interval_minutes 逐策略限流，
+					// 不会因为 tick 变密就变成每分钟都真正执行一次归集。
+					console.log("🏦 Running strategy-driven collection...");
+					try {
+						await runStrategyDrivenCollection(env, ctx);
+						console.log("✅ Strategy-driven collection completed");
+					} catch (error) {
+						console.error("❌ Strategy-driven collection failed:", error);
+					}
 						break;
 				
 			// case "*/2 * * * *": // Every 2 minutes - Tron bridge processing
@@ -697,16 +708,6 @@ export default {
 					console.log("✅ Hot wallet watch check completed");
 				} catch (error) {
 					console.error("❌ Hot wallet watch check failed:", error);
-				}
-				break;
-
-			case "*/5 * * * *": // Every 5 minutes (aligned :00/:05/…) - 策略驱动归集（无 active 策略时回退全量 sweep）
-				console.log("🏦 Running strategy-driven collection...");
-				try {
-					await runStrategyDrivenCollection(env, ctx);
-					console.log("✅ Strategy-driven collection completed");
-				} catch (error) {
-					console.error("❌ Strategy-driven collection failed:", error);
 				}
 				break;
 
