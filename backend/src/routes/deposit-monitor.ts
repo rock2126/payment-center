@@ -1297,12 +1297,21 @@ export async function checkWalletDeposits(
         // 🔥 Solana USDT：MUSD 已按每笔真实 transfer 独立发放（见上方循环内逻辑），这里只对
         // 本轮检测到的总余额做一次性归集——归集清空的是 token account 当前全部余额，与拆成
         // 几笔无关，不需要也不应该按 split 逐笔归集。
+        // ⚠️ 必须 await + 归集后把基线（balanceKey）回退到 previousBalance（对齐 USDC 路径的
+        // 写法）：否则基线会卡在"归集前"的高水位，下一笔新入金到账时，diff = 新余额 - 卡住的
+        // 旧高水位，会被少算成"新余额 - 已被归集走的钱"，少掉的部分永远卡在用户地址、MUSD
+        // 也少发——真实事故：0.21+4.9 两笔入金，第二笔因基线未回退被少算成 4.69，且"找到的
+        // 入金 hash"其实是上一笔的归集转出交易（此时误把余额下降前的最新一笔 tx 当成入金）。
         if (chain === 'solana' && symbol === 'USDT' && env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false' && privyUserId && privyUserId !== 'unknown') {
-          consolidateUsdt(env, diff, privyUserId).then(res => {
+          try {
+            const res = await consolidateUsdt(env, diff, privyUserId);
             if (res) console.log(`[DepositMonitor] ✅ USDT consolidated → ${res.destType}(${res.destAddress.slice(0,12)}…) txHash=${res.txHash}`);
-          }).catch((e: any) => {
+          } catch (e: any) {
             console.warn(`[DepositMonitor] ⚠️ USDT consolidation failed (will retry on next sweep): ${e.message}`, e);
-          });
+          } finally {
+            // 成功→链上已降回 previousBalance；失败→USDT 留用户子地址，下轮 current>previousBalance 自动重试归集。
+            await env.KV?.put(balanceKey, previousBalance);
+          }
         }
 
         // 后续逻辑（零余额冷却清除 / 下方 Solana USDC 直发等）只对非拆分场景/特定链生效；
