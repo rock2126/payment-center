@@ -32,6 +32,7 @@ import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
 import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkWithdrawalHotWalletBalances, checkMusdWalletBalances } from './cron/wallet-balance-monitor';
+import { checkHotWalletWatchAlerts } from './services/hot-wallet-monitor';
 import swapWithdrawalRoutes, { processSwapOrders, processDepositAutoSwaps } from './routes/swap-withdrawal';
 import fundFlowRoutes from './routes/fund-flow';
 import verifyRoutes from './routes/verify-routes';
@@ -687,6 +688,15 @@ export default {
 					console.log("✅ MUSD wallet balance check completed");
 				} catch (error) {
 					console.error("❌ MUSD wallet balance check failed:", error);
+				}
+
+				// 🔔 热钱包监控（管理后台自助配置的监听币种，见 API_DOC_ASSET_ADMIN.md）
+				console.log("🔔 Checking hot wallet watch alerts...");
+				try {
+					await checkHotWalletWatchAlerts(env);
+					console.log("✅ Hot wallet watch check completed");
+				} catch (error) {
+					console.error("❌ Hot wallet watch check failed:", error);
 				}
 				break;
 

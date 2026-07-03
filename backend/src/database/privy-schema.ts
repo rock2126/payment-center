@@ -515,6 +515,25 @@ export const tokenConfigs = sqliteTable("token_configs", {
   index("idx_tc_chain_token").on(table.chainId, table.tokenSymbol),
 ]);
 
+// 表19: 热钱包监控 —— 监听某个具体钱包(label 标识用途，如"MUSD管理"/"出金热钱包L1")
+// 的某个币种余额，超低/超高各自可选阈值，Lark 告警。唯一键是 (链+地址+币种)，
+// 不是 (链+币种)——同一条链上常有多个不同用途的钱包需要各自独立监控（不能互相覆盖）。
+export const hotWalletWatch = sqliteTable("hot_wallet_watch", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  label: text("label").notNull().default(""),            // 钱包标识/用途，如 "MUSD管理"/"出金热钱包L1"/"归集LB-LD"
+  chainId: text("chain_id").notNull(),                   // ETH, SOL, TRON, BSC
+  token: text("token").notNull(),                        // USDT, USDC
+  walletAddress: text("wallet_address").notNull(),       // 被监控的钱包地址
+  lowThreshold: text("low_threshold"),                   // 超低阈值；null=不监控超低
+  highThreshold: text("high_threshold"),                 // 超高阈值；null=不监控超高
+  lastStatus: text("last_status").notNull().default("normal"), // normal | low | high（用于状态变化去重告警）
+  lastAlertedAt: integer("last_alerted_at", { mode: "timestamp_ms" }),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+}, (table) => [
+  uniqueIndex("idx_hww_chain_addr_token").on(table.chainId, table.walletAddress, table.token),
+]);
+
 // ==================== Types ====================
 
 export type CoboWallet = typeof coboWallets.$inferSelect;

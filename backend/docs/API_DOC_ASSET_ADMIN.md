@@ -1,6 +1,6 @@
 # Mullet 资产管理后台 API 接口文档
 
-> **模块**：归集管理 · 出入金币种配置 · 入金补单
+> **模块**：归集管理 · 热钱包监控 · 入金补单
 > **运行时**：Cloudflare Workers · Hono · Drizzle ORM · TypeScript
 > **数据库**：Cloudflare D1 `d1-safeheron-database`（绑定 `D1_SAFEHERON_DATABASE`）
 > **Base URL**：`https://api.mulletfinance.xyz`
@@ -15,7 +15,7 @@
 ```bash
 curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0" \
      -H "User-Agent: Mozilla/5.0" \
-     "https://api.mulletfinance.xyz/api/trade-payment/paymentApi/tokenConfig/list"
+     "https://api.mulletfinance.xyz/api/trade-payment/paymentApi/hotWalletMonitor/list"
 ```
 
 > ⚠️ **WAF 提示**：`api.mulletfinance.xyz` 自定义域开启了 Cloudflare 浏览器完整性校验，**无 `User-Agent` 的脚本请求会被 403（error 1010）拦截**。脚本/服务端调用务必带上常规 `User-Agent` 头；或直接访问 Worker 源地址 `https://mullet-backend-serverless.jongun2038.workers.dev`（同前缀路径，绕过自定义域 WAF）。
@@ -33,12 +33,12 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
    - [新增归集策略](#16-post-collectionstrategysave)
    - [编辑归集策略](#17-post-collectionstrategyupdate)
    - [启用/禁用归集策略](#18-post-collectionstrategytoggle)
-2. [出入金币种配置 API](#二出入金币种配置-api)
-   - [币种配置列表](#21-get-tokenconfiglist)
-   - [币种配置详情](#22-get-tokenconfigdetail)
-   - [新增币种配置](#23-post-tokenconfigsave)
-   - [更新币种配置](#24-post-tokenconfigupdate)
-   - [开关入金/出金状态](#25-post-tokenconfigupdatestatus)
+2. [热钱包监控 API](#二热钱包监控-api)
+   - [监听列表](#21-get-hotwalletmonitorlist)
+   - [添加监听币种](#22-post-hotwalletmonitoraddtoken)
+   - [设置预警阈值](#23-post-hotwalletmonitorsetalert)
+   - [移除监听币种](#24-post-hotwalletmonitorremovetoken)
+   - [迁移历史监控项](#25-post-hotwalletmonitormigratelegacy)
 3. [入金补单 API](#三入金补单-api)
    - [补单列表](#31-get-depositfillorderlist)
    - [补单详情](#32-get-depositfillorderdetail)
@@ -311,94 +311,137 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 
 ---
 
-## 二、出入金币种配置 API
+## 二、热钱包监控 API
 
-> 对应 `token_configs` 表（按 链+币种 维护合约/限额/费率/开关）。供「出入金配置」表单使用。
+> 对应 D1 `hot_wallet_watch` 表（按 **钱包（label+链+地址）** 维护被监控地址与预警阈值）。供「热钱包监控」
+> 后台面板使用：**同一条链上常有多个不同用途的钱包**（如 SOL 上的 MUSD 管理钱包 / 出金热钱包(L1) /
+> LB-LD 归集金库，地址各不相同），每个钱包各自成卡片、独立监控，互不覆盖——真正的唯一键是
+> `(chainId, walletAddress, token)`，不是单纯 `(chainId, token)`。`label` 是给这张卡片起的人话名字
+> （如「出金热钱包(L1)」「MUSD 结算钱包（成交结算）」），纯展示用，不参与唯一性判断。
+> 余额为**实时链上查询**（不落库缓存），阈值判断与状态徽标全部由后端计算返回，前端直接展示即可。
+> **告警渠道**：暂时复用现有 Lark webhook（`env.LARK_WEBHOOK_URL`），由后台 cron（`*/10 * * * *`）巡检，
+> 状态发生变化（如 正常→超低、超低→正常）时才推送一次，避免同一异常每轮刷屏；查询失败的行本轮跳过、
+> 保留上次状态，下一轮重试。
+> **与 `cron/wallet-balance-monitor.ts` 的关系**：那边是运维写死在代码里的固定巡检（faucet/LB-LD/出金
+> 热钱包/MUSD 四钱包，各自独立 Lark webhook），本模块是同数据来源的**管理后台可自助配置**版本，统一存
+> 同一张 `hot_wallet_watch` 表。新增监控项**不需要改代码**，调 `addToken` 即可；`wallet-balance-monitor.ts`
+> 里已有的写死监控项通过 `migrateLegacy`（见 §2.5）一次性搬进本表，之后按需在本表上继续增删。
 
 ---
 
-### 2.1 GET /tokenConfig/list
+### 2.1 GET /hotWalletMonitor/list
 
-**币种配置列表**
+**监听列表（后台面板主视图）** — 按钱包（label+chainId+walletAddress）分组，每组含该钱包下所有监听币种的实时余额与状态（无需参数）。
 
-**查询参数**：
-
-| 参数 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `chainId` | string | 否 | 按链精确筛选 |
-| `keyword` | string | 否 | 按币种符号 / 合约地址模糊搜索 |
-
-**返回**：`data` 为数组，每项为完整配置行（见下方字段）。
+**返回结构**：
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "label": "出金热钱包(L1)",
+      "chainId": "SOL",
+      "address": "GfCQnKkCcQMJtGzLzpDahC8bro6ewq1FLicgMXgsiyEF",
+      "totalBalance": 49.08,
+      "tokens": [
+        { "token": "USDC", "balance": 33.064803, "status": "low", "lowThreshold": "200", "highThreshold": null },
+        { "token": "USDT", "balance": 16, "status": "low", "lowThreshold": "200", "highThreshold": null },
+        { "token": "SOL", "balance": 0.0199, "status": "low", "lowThreshold": "0.05", "highThreshold": null }
+      ]
+    }
+  ]
+}
+```
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
-| `id` | number | 主键 |
-| `chainId` | string | 链网络 |
-| `tokenSymbol` | string | 币种符号 |
-| `contractAddress` | string\|null | 合约地址（原生币可空） |
-| `contractDecimals` | number | 合约小数位 |
-| `displayDecimals` | number | 展示小数位 |
-| `minDepositAmount` | string | 最低入金数量（小于则不上账） |
-| `minWithdrawalAmount` | string | 最低出金数量 |
-| `maxWithdrawalAmount` | string | 单笔最高出金数量（`0` = 不限） |
-| `withdrawalFeeRate` | string | 出金手续费率（在 Gas/协议费上增加，如 `"0.2"` = 0.2%） |
-| `withdrawalServiceFeeRate` | string | **出金服务费率（用户侧，如 `"0.2"` = 0.2%）** |
-| `withdrawalEnabled` | boolean | 出金开关 |
-| `depositEnabled` | boolean | 入金开关 |
-| `logoUrl` | string | 币种图标 URL |
-| `createdAt` / `updatedAt` | number | 时间（ms） |
+| `label` | string | 钱包人话标识（展示用，如「MUSD 结算钱包（成交结算）」），未设置时为空字符串 |
+| `chainId` | string | 链网络：`ETH` / `BSC` / `SOL` / `TRON` |
+| `address` | string | 该卡片对应的具体钱包地址（同一链上不同钱包各自独立成卡片） |
+| `totalBalance` | number | 该钱包下所有监听币种余额之和（稳定币/原生币混合汇总，仅供卡片顶部粗略展示） |
+| `tokens[].token` | string | 币种：稳定币 `USDT`/`USDC`/`MUSD`，或链的原生 gas 符号 `SOL`/`ETH`/`BNB`/`TRX` |
+| `tokens[].balance` | number | 实时链上余额 |
+| `tokens[].status` | string | `normal`（正常）/ `low`（超低）/ `high`（超高） |
+| `tokens[].lowThreshold` | string\|null | 超低阈值，`null` = 未监控超低方向 |
+| `tokens[].highThreshold` | string\|null | 超高阈值，`null` = 未监控超高方向 |
 
 ---
 
-### 2.2 GET /tokenConfig/detail
+### 2.2 POST /hotWalletMonitor/addToken
 
-**单条配置详情（编辑回显）** — 查询参数 `id`（必填）。返回单个对象。错误：`{"error":"record not found"}`（404）。
+**添加监听币种**（对应表单「添加监听币种」按钮）— 幂等：`(chainId, walletAddress, token)` 已存在则更新 `label` 与阈值，不会产生重复行。可反复调用为同一条链添加多个不同地址的钱包。
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `label` | string | 否 | 钱包人话标识，展示用（如「出金热钱包(L1)」） |
+| `chainId` | string | **是** | `ETH` / `BSC` / `SOL` / `TRON` |
+| `token` | string | **是** | 稳定币 `USDT`/`USDC`/`MUSD`（MUSD 仅 SOL），或原生 gas `SOL`/`ETH`/`BNB`/`TRX`（TRON 稳定币目前仅支持 USDT） |
+| `walletAddress` | string | **是** | 被监控的钱包地址 |
+| `lowThreshold` | number\|string | 否 | 超低阈值，不传 = 不监控超低方向 |
+| `highThreshold` | number\|string | 否 | 超高阈值，不传 = 不监控超高方向 |
+
+**返回**：`{ "success": true }`
 
 ---
 
-### 2.3 POST /tokenConfig/save
+### 2.3 POST /hotWalletMonitor/setAlert
 
-**新增币种配置**
+**设置预警阈值**（对应表单「设置预警」按钮）— 仅更新阈值，钱包须已通过 `addToken` 添加。按 `(chainId, walletAddress, token)` 精确定位——同链多个钱包时必须带上 `walletAddress` 才能改到正确的那一个。
 
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | `chainId` | string | **是** | 链网络 |
-| `tokenSymbol` | string | **是** | 币种符号 |
-| `contractAddress` | string | 否 | 合约地址 |
-| `contractDecimals` | number | 否 | 合约小数位，默认 18 |
-| `displayDecimals` | number | 否 | 展示小数位，默认 4 |
-| `minDepositAmount` | string\|number | 否 | 最低入金数量，默认 `0` |
-| `minWithdrawalAmount` | string\|number | 否 | 最低出金数量，默认 `0` |
-| `maxWithdrawalAmount` | string\|number | 否 | 单笔最高出金，默认 `0`（不限） |
-| `withdrawalFeeRate` | string\|number | 否 | 出金手续费率，默认 `0` |
-| `withdrawalServiceFeeRate` | string\|number | 否 | **出金服务费率，默认 `0`** |
-| `withdrawalEnabled` | boolean | 否 | 出金开关，默认 `true` |
-| `depositEnabled` | boolean | 否 | 入金开关，默认 `true` |
+| `walletAddress` | string | **是** | 钱包地址（区分同链多个钱包） |
+| `token` | string | **是** | 币种 |
+| `lowThreshold` | number\|string\|null | 否 | 超低阈值；传 `null` 取消超低方向监控；不传则保留原值 |
+| `highThreshold` | number\|string\|null | 否 | 超高阈值；传 `null` 取消超高方向监控；不传则保留原值 |
 
-**返回**：`{ "success": true, "data": { ...新建行 } }`
+**返回**：`{ "success": true }`；该 `(chainId, walletAddress, token)` 未监听（未 `addToken`）→ `404`。
 
 ---
 
-### 2.4 POST /tokenConfig/update
+### 2.4 POST /hotWalletMonitor/removeToken
 
-**更新币种配置**：`id`（必填）+ 任意可更新字段。可更新白名单：
-`contractAddress`、`contractDecimals`、`displayDecimals`、`minDepositAmount`、`minWithdrawalAmount`、`maxWithdrawalAmount`、`withdrawalFeeRate`、`withdrawalServiceFeeRate`、`withdrawalEnabled`、`depositEnabled`。
-
-**返回**：`{ "success": true, "data": { ...更新后行 } }`；不存在返回 404。
-
----
-
-### 2.5 POST /tokenConfig/updateStatus
-
-**单独开关入金/出金状态**（对应表单两个开关）
+**移除监听币种**（按 `(chainId, walletAddress, token)` 精确定位）
 
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| `id` | number | **是** | 配置ID |
-| `type` | string | **是** | `deposit`（入金）/ `withdrawal`（出金） |
-| `enabled` | boolean | **是** | 开/关 |
+| `chainId` | string | **是** | 链网络 |
+| `walletAddress` | string | **是** | 钱包地址 |
+| `token` | string | **是** | 币种 |
 
-**返回**：`{ "success": true, "data": { ...更新后行 } }`
+**返回**：`{ "success": true }`；不存在 → `404`。
+
+---
+
+### 2.5 POST /hotWalletMonitor/migrateLegacy
+
+**一次性迁移** `cron/wallet-balance-monitor.ts` 里写死的监控项到本表——Gas 水龙头（ETH/BSC/TRON/SOL 原生 gas）、
+LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)（各链稳定币+gas）、MUSD 四钱包（管理/结算/代理返佣/活动），
+统一起友好 `label` 后灌入 `hot_wallet_watch`。**幂等**（底层按 `addToken` 同一套 upsert 逻辑），重复调用安全，不会重复插入。
+地址读取与 `wallet-balance-monitor.ts` 完全相同的一批 env secrets；某条链未配置对应地址则自动跳过（不报错）。
+
+**请求**：无参数（`POST` 空 body 即可）
+
+**返回**：
+```json
+{
+  "success": true,
+  "data": {
+    "migrated": [ "Gas 水龙头 / ETH ETH", "LB/LD 归集金库 / SOL USDC", "MUSD 结算钱包（成交结算） / SOL MUSD", "..." ],
+    "skipped": [ "LB/LD TRON（LB_LD_TRON_ADDRESS 未配置）" ]
+  }
+}
+```
+
+| 字段 | 说明 |
+|------|------|
+| `data.migrated` | 本次成功写入/更新的项，格式 `"{label} / {chainId} {token}"` |
+| `data.skipped` | 因对应 env 地址未配置而跳过的分组（附原因），不算错误 |
+
+> ⚠️ 迁移后阈值与 `wallet-balance-monitor.ts` 里原有阈值完全一致（如实反映当前真实资金状况）；
+> 如果这些钱包本来就余额偏低，迁移当轮 cron（`*/10 * * * *`）会把大量 `normal→low` 的状态变化当作
+> 首次告警一次性推给 Lark，属预期行为，不是重复刷屏。
 
 ---
 
@@ -575,7 +618,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 |------|------|
 | 400 | 参数缺失/非法（如缺 `actualAmount`、`taskId`、`rows`） |
 | 401 | 缺少或错误的 `X-API-Key` |
-| 404 | 记录不存在（补单/任务/币种配置） |
+| 404 | 记录不存在（补单/任务/热钱包监听币种） |
 | 409 | 补单已发币但上账未完成，需人工核查（防双发） |
 | 429 | 同一 `refTxHash` 补单进行中（120s 并发锁），稍后重试 |
 | 500 | 服务端错误 |

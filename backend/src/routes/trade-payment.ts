@@ -58,6 +58,13 @@
  * 用户资产：
  *   GET  /user/assetSummary          — 用户资产信息卡（userId/tradeAccountId/钱包地址/链上余额/持仓保证金/PnL）
  *   GET  /user/transactionList       — 用户交易明细分页列表（类型/状态筛选）
+ *
+ * 热钱包监控：
+ *   GET  /hotWalletMonitor/list         — 按钱包（label+链+地址）分组的监听币种实时余额+状态（正常/超低/超高）
+ *   POST /hotWalletMonitor/addToken     — 添加监听币种（幂等：(链,地址,币种) 已存在则更新 label/阈值）
+ *   POST /hotWalletMonitor/setAlert     — 设置某监听币种的超低/超高预警阈值
+ *   POST /hotWalletMonitor/removeToken  — 移除监听币种
+ *   POST /hotWalletMonitor/migrateLegacy— 一次性迁移 cron/wallet-balance-monitor.ts 里写死的监控项（幂等，可重复调用）
  */
 
 import { Hono } from 'hono';
@@ -102,6 +109,7 @@ import { musdDeposits } from '../database/safeheron-schema';
 import { recoverMusdFromUser } from '../services/deposit-issuance';
 import { manualCreditMusd } from '../services/manual-credit';
 import { executeCollection } from '../cron/collection-executor';
+import { listHotWalletMonitor, addHotWalletWatch, setHotWalletAlert, removeHotWalletWatch, migrateLegacyMonitors } from '../services/hot-wallet-monitor';
 import { buildUserChainAddresses } from './deposit-address';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
@@ -2810,6 +2818,105 @@ tradePaymentRoutes.post('/tokenConfig/updateStatus', async (c) => {
   } catch (err: any) {
     console.error('[tokenConfig/updateStatus] error:', err);
     return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// 热钱包监控
+// ================================================================
+
+/**
+ * GET /hotWalletMonitor/list
+ * 按链分组的监听币种实时余额+状态（正常/超低/超高）
+ */
+tradePaymentRoutes.get('/hotWalletMonitor/list', async (c) => {
+  try {
+    const data = await listHotWalletMonitor(c.env);
+    return c.json({ success: true, data });
+  } catch (err: any) {
+    console.error('[hotWalletMonitor/list] error:', err);
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /hotWalletMonitor/addToken
+ * 添加监听币种（幂等：(chainId, walletAddress, token) 已存在则更新 label/阈值）。
+ * 同一条链可反复调用此接口添加多个不同用途的钱包（如 SOL 上的 MUSD 管理钱包和出金热钱包
+ * 是两个不同的 walletAddress，各自独立成组，不会互相覆盖）。
+ * Body: { label?, chainId, token, walletAddress, lowThreshold?, highThreshold? }
+ */
+tradePaymentRoutes.post('/hotWalletMonitor/addToken', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { label, chainId, token, walletAddress, lowThreshold, highThreshold } = body;
+    if (!chainId || !token || !walletAddress) {
+      return c.json({ success: false, error: 'chainId, token and walletAddress are required' }, 400);
+    }
+    await addHotWalletWatch(c.env, { label, chainId, token, walletAddress, lowThreshold, highThreshold });
+    return c.json({ success: true });
+  } catch (err: any) {
+    console.error('[hotWalletMonitor/addToken] error:', err);
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /hotWalletMonitor/setAlert
+ * 设置某监听币种的超低/超高预警阈值（该钱包须已通过 addToken 添加）
+ * Body: { chainId, walletAddress, token, lowThreshold?, highThreshold? }（传 null 表示取消该方向监控）
+ */
+tradePaymentRoutes.post('/hotWalletMonitor/setAlert', async (c) => {
+  try {
+    const body = await c.req.json();
+    const { chainId, walletAddress, token, lowThreshold, highThreshold } = body;
+    if (!chainId || !walletAddress || !token) {
+      return c.json({ success: false, error: 'chainId, walletAddress and token are required' }, 400);
+    }
+
+    const ok = await setHotWalletAlert(c.env, { chainId, walletAddress, token, lowThreshold, highThreshold });
+    if (!ok) return c.json({ success: false, error: 'watch not found, call addToken first' }, 404);
+    return c.json({ success: true });
+  } catch (err: any) {
+    console.error('[hotWalletMonitor/setAlert] error:', err);
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /hotWalletMonitor/removeToken
+ * 移除监听币种
+ * Body: { chainId, walletAddress, token }
+ */
+tradePaymentRoutes.post('/hotWalletMonitor/removeToken', async (c) => {
+  try {
+    const { chainId, walletAddress, token } = await c.req.json();
+    if (!chainId || !walletAddress || !token) {
+      return c.json({ success: false, error: 'chainId, walletAddress and token are required' }, 400);
+    }
+    const ok = await removeHotWalletWatch(c.env, chainId, walletAddress, token);
+    if (!ok) return c.json({ success: false, error: 'watch not found' }, 404);
+    return c.json({ success: true });
+  } catch (err: any) {
+    console.error('[hotWalletMonitor/removeToken] error:', err);
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /hotWalletMonitor/migrateLegacy
+ * 一次性迁移：把 cron/wallet-balance-monitor.ts 里写死的监控项（Gas 水龙头 / LB-LD 归集金库 /
+ * 出金热钱包(L1) / MUSD 四钱包）友好命名后灌入 hot_wallet_watch，统一走本套动态配置管理。
+ * 幂等，可重复调用（按 chainId+walletAddress+token upsert，不会产生重复行）。
+ * 无参数。
+ */
+tradePaymentRoutes.post('/hotWalletMonitor/migrateLegacy', async (c) => {
+  try {
+    const result = await migrateLegacyMonitors(c.env);
+    return c.json({ success: true, data: result });
+  } catch (err: any) {
+    console.error('[hotWalletMonitor/migrateLegacy] error:', err);
+    return c.json({ success: false, error: err.message }, 500);
   }
 });
 

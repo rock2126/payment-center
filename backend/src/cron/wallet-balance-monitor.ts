@@ -52,14 +52,14 @@ const ALERT_DEDUP_TTL = 6 * 3600; // 6 小时
 
 // ── 余额查询 ─────────────────────────────────────────────────────────────────
 
-async function getEvmBalance(address: string, rpcUrl: string): Promise<string> {
+export async function getEvmBalance(address: string, rpcUrl: string): Promise<string> {
   const { ethers } = await import('ethers');
   const provider = new ethers.JsonRpcProvider(rpcUrl);
   const balanceWei = await provider.getBalance(address);
   return ethers.formatEther(balanceWei);
 }
 
-async function getTrxBalance(address: string, env: Env): Promise<string> {
+export async function getTrxBalance(address: string, env: Env): Promise<string> {
   const { TronWeb } = await import('tronweb');
   const fullHost = env.ANKR_API_KEY
     ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}`
@@ -70,7 +70,7 @@ async function getTrxBalance(address: string, env: Env): Promise<string> {
   return (balanceSun / 1_000_000).toFixed(2);
 }
 
-async function getSolBalance(address: string, env: Env): Promise<string> {
+export async function getSolBalance(address: string, env: Env): Promise<string> {
   const { Connection, PublicKey } = await import('@solana/web3.js');
   const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
   const connection = new Connection(rpcUrl);
@@ -301,7 +301,7 @@ const LBLD_THRESHOLDS = {
 const LBLD_SUMMARY_TTL = 4 * 3600;
 
 /** ERC-20 balanceOf via eth_call */
-async function getEvmErc20Balance(
+export async function getEvmErc20Balance(
   rpcUrl: string,
   tokenAddress: string,
   walletAddress: string,
@@ -336,7 +336,7 @@ function tronBase58ToAbiHex(base58Address: string): string {
 }
 
 /** TRC-20 balanceOf via TronGrid triggerConstantContract */
-async function getTronTrc20Balance(
+export async function getTronTrc20Balance(
   walletAddress: string,
   tokenAddress: string,
   decimals: number,
@@ -363,7 +363,7 @@ async function getTronTrc20Balance(
   return Number(BigInt('0x' + hexResult)) / Math.pow(10, decimals);
 }
 
-async function getSplTokenBalance(
+export async function getSplTokenBalance(
   rpcUrl: string,
   walletAddress: string,
   mintAddress: string,
