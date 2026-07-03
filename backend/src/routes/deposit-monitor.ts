@@ -1228,6 +1228,81 @@ export async function checkWalletDeposits(
               console.error(`[DepositMonitor] ❌ MUSD direct transfer error:`, mintErrD);
             }
           }
+
+          // 🔥 Solana USDT 直接到账（swap 关闭时）→ 从 warm vault 发等额 MUSD，不做 swap。
+          // 按拆分后的每条记录（各自真实 rawAmount + txHash）独立铸造——同一个坑之前只在
+          // TRON/EVM 修过，这里之前仍用循环外的合并 depositRecord（拆分数组最后一条），
+          // 窗口内多笔转账只会铸一次合并金额、且只挂最后一笔的 hash，见本文件顶部
+          // getSolanaDepositTransactions 注释里的事故复盘。归集（consolidateUsdt）不按笔
+          // 拆分，扫的是 token account 当前总余额，放到循环外统一做一次即可，见下方。
+          if (chain === 'solana' && symbol === 'USDT' && env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
+            try {
+              const dedupKeyUsdt = splitRecord.txHash
+                ? `musd:mint:dedup:${splitRecord.txHash}`
+                : `musd:mint:dedup:${walletAddress}:${previousBalance}:${splitRecord.rawAmount}`;
+              const alreadyMintedUsdt = await env.KV?.get(dedupKeyUsdt);
+              if (alreadyMintedUsdt) {
+                console.log(`[DepositMonitor] ⏭️ MUSD already issued for Solana USDT, skipping: ${dedupKeyUsdt}`);
+              } else if (privyUserId && privyUserId !== 'unknown') {
+                await env.KV?.put(dedupKeyUsdt, '1', { expirationTtl: 86400 * 7 });
+                const mintAmountUsdt = BigInt(splitRecord.rawAmount);
+                console.log(`[DepositMonitor] 🪙 Solana USDT direct: issuing ${mintAmountUsdt.toString()} MUSD for userId=${privyUserId}...`);
+                const issuanceTxKeyUsdt = splitRecord.txHash || `kv:${dedupKeyUsdt}`;
+                const musdIssueTxKeyUsdt = `musdissue_${issuanceTxKeyUsdt.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
+                try {
+                  const { txHash: sig, signer, musdAddress: issuedMusdAddrUsdt } = await issueMusdToUser(env, mintAmountUsdt, privyUserId, musdIssueTxKeyUsdt);
+                  console.log(`[DepositMonitor] ✅ MUSD issued (Solana USDT direct, ${signer}): userId=${privyUserId} amount=${mintAmountUsdt.toString()} sig=${sig}`);
+                  // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
+                  //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
+                  if (env.D1_SAFEHERON_DATABASE && issuedMusdAddrUsdt) {
+                    try {
+                      const { drizzle: drzlMdUsdt } = await import('drizzle-orm/d1');
+                      const mdSchemaUsdt = await import('../database/safeheron-schema');
+                      const mdDbUsdt = drzlMdUsdt(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaUsdt });
+                      const { chainNetwork: cnUsdt, contractAddress: caUsdt, coinKey: ckUsdt } = resolveSourceChainInfo(chain, symbol);
+                      const insUsdt = await mdDbUsdt.insert(mdSchemaUsdt.musdDeposits).values({
+                        tradeAccountId: privyUserId,
+                        musdAddress: issuedMusdAddrUsdt,
+                        musdTxHash: null,
+                        amount: (Number(mintAmountUsdt) / 1_000_000).toFixed(6),
+                        coinKey: ckUsdt,
+                        depositTxHash: issuanceTxKeyUsdt,
+                        safeheronTxKey: musdIssueTxKeyUsdt,
+                        chainNetwork: cnUsdt,
+                        contractAddress: caUsdt,
+                        status: 'pending',
+                      }).onConflictDoNothing().returning({ id: mdSchemaUsdt.musdDeposits.id });
+                      console.log(`[MUSD Deposit] insert (Solana USDT) result: ${JSON.stringify(insUsdt)} depositTxHash=${issuanceTxKeyUsdt}`);
+                    } catch (mdErrUsdt: any) {
+                      console.error('[MUSD Deposit] Failed to insert pending musd_deposit (Solana USDT):', mdErrUsdt.message, mdErrUsdt.stack, mdErrUsdt.cause);
+                      await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrUsdt, amount: (Number(mintAmountUsdt) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKeyUsdt, error: mdErrUsdt });
+                    }
+                  } else {
+                    console.error(`[MUSD Deposit] skipped insert (Solana USDT): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrUsdt=${issuedMusdAddrUsdt} depositTxHash=${issuanceTxKeyUsdt}`);
+                    await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrUsdt ?? '', amount: (Number(mintAmountUsdt) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKeyUsdt, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrUsdt=${issuedMusdAddrUsdt}` });
+                  }
+                } catch (issueErrUsdt: any) {
+                  console.error(`[DepositMonitor] ❌ MUSD issue FAILED (Solana USDT): userId=${privyUserId} error=${issueErrUsdt.message}`, issueErrUsdt);
+                  await env.KV?.delete(dedupKeyUsdt);
+                }
+              } else {
+                console.warn(`[DepositMonitor] ⚠️ MUSD issue skipped (Solana USDT): unknown userId for ${walletAddress.slice(0, 12)}`);
+              }
+            } catch (usdtMintErr: any) {
+              console.error(`[DepositMonitor] ❌ Solana USDT direct mint error:`, usdtMintErr);
+            }
+          }
+        }
+
+        // 🔥 Solana USDT：MUSD 已按每笔真实 transfer 独立发放（见上方循环内逻辑），这里只对
+        // 本轮检测到的总余额做一次性归集——归集清空的是 token account 当前全部余额，与拆成
+        // 几笔无关，不需要也不应该按 split 逐笔归集。
+        if (chain === 'solana' && symbol === 'USDT' && env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false' && privyUserId && privyUserId !== 'unknown') {
+          consolidateUsdt(env, diff, privyUserId).then(res => {
+            if (res) console.log(`[DepositMonitor] ✅ USDT consolidated → ${res.destType}(${res.destAddress.slice(0,12)}…) txHash=${res.txHash}`);
+          }).catch((e: any) => {
+            console.warn(`[DepositMonitor] ⚠️ USDT consolidation failed (will retry on next sweep): ${e.message}`, e);
+          });
         }
 
         // 后续逻辑（零余额冷却清除 / 下方 Solana USDC 直发等）只对非拆分场景/特定链生效；
@@ -1429,72 +1504,6 @@ export async function checkWalletDeposits(
             }
           } catch (mintErr: any) {
             console.error(`[DepositMonitor] ❌ MUSD mint error:`, mintErr);
-          }
-        }
-
-        // 🔥 Solana USDT 直接到账（swap 关闭时）→ 从 warm vault 发等额 MUSD，不做 swap
-        if (chain === 'solana' && symbol === 'USDT' && env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
-          try {
-            // 无 txHash 时用 prevBalance+diff 避免同额多次入金碰撞
-            const dedupKey = depositRecord.txHash
-              ? `musd:mint:dedup:${depositRecord.txHash}`
-              : `musd:mint:dedup:${walletAddress}:${previousBalance}:${diff.toString()}`;
-            const alreadyMinted = await env.KV?.get(dedupKey);
-            if (alreadyMinted) {
-              console.log(`[DepositMonitor] ⏭️ MUSD already issued for Solana USDT, skipping: ${dedupKey}`);
-            } else if (privyUserId && privyUserId !== 'unknown') {
-              await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
-              const mintAmount = diff;
-              console.log(`[DepositMonitor] 🪙 Solana USDT direct: issuing ${mintAmount.toString()} MUSD for userId=${privyUserId}...`);
-              const issuanceTxKey = depositRecord.txHash || `kv:${dedupKey}`;
-              const musdIssueTxKeyUsdt = `musdissue_${issuanceTxKey.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
-              try {
-                const { txHash: sig, signer, musdAddress: issuedMusdAddrUsdt } = await issueMusdToUser(env, mintAmount, privyUserId, musdIssueTxKeyUsdt);
-                console.log(`[DepositMonitor] ✅ MUSD issued (Solana USDT direct, ${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
-                // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
-                //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
-                if (env.D1_SAFEHERON_DATABASE && issuedMusdAddrUsdt) {
-                  try {
-                    const { drizzle: drzlMdUsdt } = await import('drizzle-orm/d1');
-                    const mdSchemaUsdt = await import('../database/safeheron-schema');
-                    const mdDbUsdt = drzlMdUsdt(env.D1_SAFEHERON_DATABASE, { schema: mdSchemaUsdt });
-                    const { chainNetwork: cnUsdt, contractAddress: caUsdt, coinKey: ckUsdt } = resolveSourceChainInfo(chain, symbol);
-                    const insUsdt = await mdDbUsdt.insert(mdSchemaUsdt.musdDeposits).values({
-                      tradeAccountId: privyUserId,
-                      musdAddress: issuedMusdAddrUsdt,
-                      musdTxHash: null,
-                      amount: (Number(mintAmount) / 1_000_000).toFixed(6),
-                      coinKey: ckUsdt,
-                      depositTxHash: issuanceTxKey,
-                      safeheronTxKey: musdIssueTxKeyUsdt,
-                      chainNetwork: cnUsdt,
-                      contractAddress: caUsdt,
-                      status: 'pending',
-                    }).onConflictDoNothing().returning({ id: mdSchemaUsdt.musdDeposits.id });
-                    console.log(`[MUSD Deposit] insert (Solana USDT) result: ${JSON.stringify(insUsdt)} depositTxHash=${issuanceTxKey}`);
-                  } catch (mdErrUsdt: any) {
-                    console.error('[MUSD Deposit] Failed to insert pending musd_deposit (Solana USDT):', mdErrUsdt.message, mdErrUsdt.stack, mdErrUsdt.cause);
-                    await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrUsdt, amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: mdErrUsdt });
-                  }
-                } else {
-                  console.error(`[MUSD Deposit] skipped insert (Solana USDT): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrUsdt=${issuedMusdAddrUsdt} depositTxHash=${issuanceTxKey}`);
-                  await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrUsdt ?? '', amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrUsdt=${issuedMusdAddrUsdt}` });
-                }
-                // MUSD 发放成功后归集 USDT → sol_collect / LB_LD（与 USDC 路径对称）
-                consolidateUsdt(env, mintAmount, privyUserId).then(res => {
-                  if (res) console.log(`[DepositMonitor] ✅ USDT consolidated → ${res.destType}(${res.destAddress.slice(0,12)}…) txHash=${res.txHash}`);
-                }).catch((e: any) => {
-                  console.warn(`[DepositMonitor] ⚠️ USDT consolidation failed (will retry on next sweep): ${e.message}`, e);
-                });
-              } catch (issueErr: any) {
-                console.error(`[DepositMonitor] ❌ MUSD issue FAILED (Solana USDT): userId=${privyUserId} error=${issueErr.message}`, issueErr);
-                await env.KV?.delete(dedupKey);
-              }
-            } else {
-              console.warn(`[DepositMonitor] ⚠️ MUSD issue skipped (Solana USDT): unknown userId for ${walletAddress.slice(0, 12)}`);
-            }
-          } catch (usdtMintErr: any) {
-            console.error(`[DepositMonitor] ❌ Solana USDT direct mint error:`, usdtMintErr);
           }
         }
 
