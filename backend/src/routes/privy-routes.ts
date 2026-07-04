@@ -1679,9 +1679,9 @@ export function createCoboRoutes() {
 
   /**
    * POST /api/v1/admin/drain-wallet-by-id
-   * 将指定用户 Privy 钱包的 USDC 转出到目标地址（管理员批量清仓用）。
-   * Body: { walletId: string, walletAddress: string, toAddress: string, amount?: string }
-   *   amount 省略时转出全部 USDC 余额
+   * 将指定用户 Privy 钱包的 SOL USDC/USDT 转出到目标地址（管理员批量清仓用）。
+   * Body: { walletId: string, walletAddress: string, toAddress: string, token?: 'USDC'|'USDT', amount?: string }
+   *   token 省略默认 USDC（向后兼容）；amount 省略时转出该币种全部余额
    */
   app.post('/admin/drain-wallet-by-id', async (c) => {
     // 高危：抽任意用户钱包资金，强制专用 VAULT_ADMIN_KEY；通用 ADMIN_API_KEY 无权调用。
@@ -1693,16 +1693,24 @@ export function createCoboRoutes() {
     let body: any;
     try { body = await c.req.json(); } catch { return c.json({ success: false, error: 'Invalid JSON body' }, 400); }
     const { walletId, walletAddress, toAddress, amount, authPrivateKey } = body;
+    const token = (body.token as string | undefined)?.toUpperCase() || 'USDC';
     if (!walletId || !walletAddress || !toAddress) {
       return c.json({ success: false, error: 'walletId, walletAddress, toAddress are required' }, 400);
+    }
+    if (token !== 'USDC' && token !== 'USDT') {
+      return c.json({ success: false, error: `Unsupported token: ${token} (only USDC/USDT)` }, 400);
     }
     const rpcUrl = `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
     try {
       const { PublicKey: PK3 } = await import('@solana/web3.js');
       const { getAssociatedTokenAddressSync: gATA3 } = await import('@solana/spl-token');
-      const USDC_MINT3 = new PK3('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
+      const TOKEN_MINTS3: Record<string, string> = {
+        USDC: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+        USDT: 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
+      };
+      const mint3 = new PK3(TOKEN_MINTS3[token]!);
       const fromPk3 = new PK3(walletAddress);
-      const fromAta3 = gATA3(USDC_MINT3, fromPk3);
+      const fromAta3 = gATA3(mint3, fromPk3);
 
       let amountStr = amount as string | undefined;
       if (!amountStr) {
@@ -1713,7 +1721,7 @@ export function createCoboRoutes() {
         });
         const balData = await balResp.json() as any;
         if (balData.error || !balData.result?.value?.amount) {
-          return c.json({ success: false, error: 'No USDC token account or balance is 0' }, 400);
+          return c.json({ success: false, error: `No ${token} token account or balance is 0` }, 400);
         }
         const rawAmt = BigInt(balData.result.value.amount);
         if (rawAmt <= 0n) return c.json({ success: false, error: 'Balance is 0' }, 400);
@@ -1723,14 +1731,14 @@ export function createCoboRoutes() {
       const result = await handleUserPrivyTransfer(c.env, walletId, {
         fromAddress: walletAddress,
         toAddress,
-        token: 'USDC',
+        token,
         amount: amountStr,
         requestId: `drain-${walletId}-${Date.now()}`,
         authPrivateKey: authPrivateKey as string | undefined,
       });
 
-      console.log(`[admin/drain-wallet-by-id] ${walletAddress} → ${toAddress} amount=${amountStr} USDC tx=${result.txHash}`);
-      return c.json({ success: true, data: { walletId, walletAddress, toAddress, amount: amountStr, txHash: result.txHash } });
+      console.log(`[admin/drain-wallet-by-id] ${walletAddress} → ${toAddress} amount=${amountStr} ${token} tx=${result.txHash}`);
+      return c.json({ success: true, data: { walletId, walletAddress, toAddress, token, amount: amountStr, txHash: result.txHash } });
     } catch (err: any) {
       console.error('[admin/drain-wallet-by-id] error:', err);
       return c.json({ success: false, error: err.message }, 500);
