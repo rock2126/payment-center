@@ -401,7 +401,7 @@ export function createCoboRoutes() {
               });
               musdReclaimTxHash = reclaimResult.txHash;
               // 广播成功立刻写幂等键（30 天 TTL，与 usertransfer 一致），封死重试二次回收
-              await c.env.KV?.put(reclaimDedupKey, musdReclaimTxHash, { expirationTtl: 86400 * 30 });
+              await c.env.KV?.put(reclaimDedupKey, musdReclaimTxHash, { expirationTtl: 43200 * 30 });
               console.log('[Withdraw:LbLd] MUSD reclaimed:', { userWalletAddress, reclaimAmount, musdDest, musdReclaimTxHash });
               // 付款金额只信任实际回收量，不信任请求里的原始 amount（防御性冗余：
               // 即便上面的拒绝判断未来被绕过，付款也不会超过真实回收到的 MUSD）。
@@ -766,7 +766,7 @@ export function createCoboRoutes() {
         }
         try {
           const r = await payoutMusdFromPlatform(c.env, walletType, String(tradeAccountId), amount, memo || `${bt} payout ${reqId}`, txKey);
-          await c.env.KV?.put(dedupKey, r.txHash, { expirationTtl: 86400 * 30 });
+          await c.env.KV?.put(dedupKey, r.txHash, { expirationTtl: 43200 * 30 });
           console.log(`[Transfer] changeType=6 ${bt} → ${walletType}: user=${tradeAccountId} amount=${amount} tx=${r.txHash} reqId=${reqId} totalMs=${Date.now() - reqStart}`);
           return c.json({
             success: true,
@@ -796,7 +796,7 @@ export function createCoboRoutes() {
         }
         try {
           const r = await payoutMusdFromPlatform(c.env, PlatformWalletType.MUSD_LD, String(tradeAccountId), amount, memo || `settlement profit ${reqId}`, txKey);
-          await c.env.KV?.put(dedupKey, r.txHash, { expirationTtl: 86400 * 30 });
+          await c.env.KV?.put(dedupKey, r.txHash, { expirationTtl: 43200 * 30 });
           console.log(`[Transfer] changeType=4 profit → MUSD_LD: user=${tradeAccountId} amount=${amount} tx=${r.txHash} reqId=${reqId} totalMs=${Date.now() - reqStart}`);
           return c.json({
             success: true,
@@ -880,7 +880,7 @@ export function createCoboRoutes() {
         const explorerUrl = result.explorerUrl;
 
         // 广播成功后写入幂等键（30 天 TTL，与 changeType=6 一致）
-        await c.env.KV?.put(lbDedupKey, txHash, { expirationTtl: 86400 * 30 });
+        await c.env.KV?.put(lbDedupKey, txHash, { expirationTtl: 43200 * 30 });
         console.log(`[Transfer] LB/LD wallet transfer done: requestId=${requestId} changeType=${changeType} tx=${txHash} totalMs=${Date.now() - reqStart}`);
 
         return c.json({
@@ -957,7 +957,7 @@ export function createCoboRoutes() {
               // 非阻断：USDC 已转出；MUSD 未 burn 会导致源侧 MUSD 多 → 由三方对账兜底
               console.error('[Transfer] ⚠️ 划转源侧 MUSD burn 失败（需对账核查）:', burnErr);
             }
-            await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
+            await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 43200 * 30 });
             return c.json({
               success: true,
               data: {
@@ -1003,7 +1003,7 @@ export function createCoboRoutes() {
               requestId,
               memo,
             });
-            await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
+            await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 43200 * 30 });
             console.log(`[Transfer] MUSD settlement (user Privy) done: requestId=${requestId} changeType=${changeType} tx=${result.txHash} totalMs=${Date.now() - reqStart}`);
             return c.json({
               success: true,
@@ -1090,7 +1090,7 @@ export function createCoboRoutes() {
             }
 
             // 账本副作用全部完成后写幂等键
-            await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
+            await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 43200 * 30 });
 
             return c.json({
               success: true,
@@ -1354,7 +1354,7 @@ export function createCoboRoutes() {
 
         // 标记热钱包（钉钉返回地址，说明用户即将充値）
         if (walletAddress) {
-          await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 86400 });
+          await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 43200 });
         }
 
         // 已有钱包：仅【查询】MUSD 钱包（不创建——只新注册才建，存量用户保持单钱包+回退）
@@ -1434,7 +1434,7 @@ export function createCoboRoutes() {
       await addMonitoredWallet(c.env, 'solana', wallet.address, String(accountId));
 
       // 标记热钱包（新建钱包，说明用户即将充值）
-      await c.env.KV?.put(`deposit:hot:solana:${wallet.address}`, '1', { expirationTtl: 86400 });
+      await c.env.KV?.put(`deposit:hot:solana:${wallet.address}`, '1', { expirationTtl: 43200 });
 
       // 🔥 同时写入 D1 数据库的 userDepositAddresses 表，供 Java 轮询充值使用
       const d1 = c.env.D1_SAFEHERON_DATABASE;

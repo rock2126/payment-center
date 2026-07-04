@@ -961,7 +961,7 @@ export async function checkWalletDeposits(
           // 记录充值事件到 KV（key 带 txHash 区分同一毫秒内拆出的多条记录）
           const eventKey = `deposit:event:${chain}:${walletAddress}:${Date.now()}:${splitRecord.txHash ?? Math.random().toString(36).slice(2)}`;
           await env.KV?.put(eventKey, JSON.stringify(splitRecord), {
-            expirationTtl: 86400 * 30, // 30 天
+            expirationTtl: 43200 * 30, // 30 天
           });
 
           // 🔥 写入 D1 数据库，供 Java 服务轮询
@@ -994,7 +994,7 @@ export async function checkWalletDeposits(
               if (alreadyMinted) {
                 console.log(`[DepositMonitor] ⏭️ MUSD already transferred for direct deposit, skipping: ${dedupKey}`);
               } else if (privyUserId && privyUserId !== 'unknown') {
-                await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
+                await env.KV?.put(dedupKey, '1', { expirationTtl: 43200 * 7 });
                 const mintAmount = BigInt(splitRecord.rawAmount);
                 console.log(`[DepositMonitor] 🪙 Direct mode: transferring ${mintAmount.toString()} MUSD from warm vault for userId=${privyUserId} (${chain} ${symbol})...`);
                 const issuanceTxKey = splitRecord.txHash || `kv:${dedupKey}`;
@@ -1060,7 +1060,7 @@ export async function checkWalletDeposits(
               if (alreadyMintedUsdt) {
                 console.log(`[DepositMonitor] ⏭️ MUSD already issued for Solana USDT, skipping: ${dedupKeyUsdt}`);
               } else if (privyUserId && privyUserId !== 'unknown') {
-                await env.KV?.put(dedupKeyUsdt, '1', { expirationTtl: 86400 * 7 });
+                await env.KV?.put(dedupKeyUsdt, '1', { expirationTtl: 43200 * 7 });
                 const mintAmountUsdt = BigInt(splitRecord.rawAmount);
                 console.log(`[DepositMonitor] 🪙 Solana USDT direct: issuing ${mintAmountUsdt.toString()} MUSD for userId=${privyUserId}...`);
                 const issuanceTxKeyUsdt = splitRecord.txHash || `kv:${dedupKeyUsdt}`;
@@ -1156,7 +1156,7 @@ export async function checkWalletDeposits(
                 try {
                   const cres = await consolidateUsdc(env, diff, privyUserId);
                   if (cres) {
-                    await env.KV?.put(consolDoneKeyR, '1', { expirationTtl: 86400 * 7 });
+                    await env.KV?.put(consolDoneKeyR, '1', { expirationTtl: 43200 * 7 });
                     console.log(`[DepositMonitor] ✅ 残留 USDC 已归集 → ${cres.destType}(${cres.destAddress}): userId=${privyUserId} amount=${diff.toString()} txHash=${cres.txHash}`);
                   }
                   await env.KV?.put(balanceKey, previousBalance); // 成功→链上已降回；未动→下轮重试
@@ -1169,7 +1169,7 @@ export async function checkWalletDeposits(
               }
             } else if (privyUserId && privyUserId !== 'unknown') {
               // 写防重 key（先写防重，再铸造，避免 Worker 超时导致重复入队）
-              await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
+              await env.KV?.put(dedupKey, '1', { expirationTtl: 43200 * 7 });
               // 🔥 若有跨链桥原始入金记录，铸造原始金额（补偿桥接手续费损耗）
               // 只有 EVM/TRON 作为源头时才会存在此 key
               const originKey = `bridge:origin:sol:${walletAddress}`;
@@ -1289,7 +1289,7 @@ export async function checkWalletDeposits(
                   try {
                     const res = await consolidateUsdc(env, diff, privyUserId);
                     if (res) {
-                      await env.KV?.put(consolDoneKey, '1', { expirationTtl: 86400 * 7 });
+                      await env.KV?.put(consolDoneKey, '1', { expirationTtl: 43200 * 7 });
                       console.log(`[DepositMonitor] ✅ USDC consolidated → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${diff.toString()} txHash=${res.txHash}`);
                     }
                     // 🔧 回退基线到 post-归集值（=previousBalance），避免 KV 高水位漏检：
@@ -1771,7 +1771,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           console.log(`[MUSD Mint] ⏭️ Already minted for deposit=${depositId}, completing deposit`);
           await doCompleteDeposit();
         } else {
-          await env.KV?.put(mintDedupKey, '1', { expirationTtl: 86400 * 7 });
+          await env.KV?.put(mintDedupKey, '1', { expirationTtl: 43200 * 7 });
           // Safeheron 发放 txKey（customerRefId，供 webhook 确认时按此匹配 musd_deposit；≤60 字符）
           const musdIssueTxKey = `musdissue_${depositId.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
           try {
@@ -2323,7 +2323,7 @@ export async function checkAllWalletDeposits(env: Env): Promise<{
     const wallets = await getMonitoredWallets(env);
     console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 
-    // 🔥 热钱包过滤：只扫描 24 小时内打开过充值页面的钱包
+    // 🔥 热钱包过滤：只扫描 12 小时内打开过充值页面的钱包
     const hotFlags = await kvGetMany(env, wallets.map(wallet => `deposit:hot:${wallet.chain}:${wallet.address}`));
     const hotWallets = wallets.filter(wallet => hotFlags.has(`deposit:hot:${wallet.chain}:${wallet.address}`));
     const skipped = wallets.length - hotWallets.length;
@@ -2351,7 +2351,7 @@ export async function checkAllWalletDeposits(env: Env): Promise<{
       for (const deposit of allDeposits) {
         const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
         await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
-          expirationTtl: 86400 * 7, // 7 天
+          expirationTtl: 43200 * 7, // 7 天
         });
       }
     }
@@ -2385,7 +2385,7 @@ app.post('/scan', async (c) => {
 
 /**
  * 用户活跃信号（如查询 MUSD 余额）→ 把该用户名下所有链的收款地址标记为"热钱包"
- * （24 小时内被 scanAllWalletDeposits/checkAllWalletDeposits 优先扫描）。
+ * （12 小时内被 scanAllWalletDeposits/checkAllWalletDeposits 优先扫描）。
  * 供"App 打开必调"的接口（如 GET /api/musd/balance/:tradeAccountId）调用，
  * 不必等用户专门打开充值页才热起来——覆盖"打开 App 看余额但没点进充值页"的场景。
  * 用 waitUntil 调用，不阻塞、不影响调用方本身的响应。
@@ -2399,7 +2399,7 @@ export async function markWalletsHotForUser(env: Env, tradeAccountId: string): P
     .all<{ chain: string; address: string }>();
   if (!results || results.length === 0) return;
   await Promise.all(
-    results.map(w => env.KV?.put(`deposit:hot:${w.chain}:${w.address}`, '1', { expirationTtl: 86400 }))
+    results.map(w => env.KV?.put(`deposit:hot:${w.chain}:${w.address}`, '1', { expirationTtl: 43200 }))
   );
 }
 
@@ -2420,8 +2420,8 @@ app.get('/check/:chain/:address', async (c) => {
   }
 
   try {
-    // 用户正在前端主动轮询，标记为热钱包（24 小时内 cron 优先扫描）
-    await env.KV?.put(`deposit:hot:${chain}:${address}`, '1', { expirationTtl: 86400 });
+    // 用户正在前端主动轮询，标记为热钱包（12 小时内 cron 优先扫描）
+    await env.KV?.put(`deposit:hot:${chain}:${address}`, '1', { expirationTtl: 43200 });
 
     // 🔥 解析真实 userId：优先级 KV反向映射 > DB > Privy token > Header > 'unknown'
     let userId = c.req.header('X-Privy-User-Id') || '';
@@ -2507,7 +2507,7 @@ app.get('/check/:chain/:address', async (c) => {
                   const stored = JSON.parse(raw) as DepositDetection;
                   if (stored.txHash === dep.txHash) {
                     stored.privyUserId = userId;
-                    await env.KV?.put(k.name, JSON.stringify(stored), { expirationTtl: 86400 * 30 });
+                    await env.KV?.put(k.name, JSON.stringify(stored), { expirationTtl: 43200 * 30 });
                     // 补写 D1
                     try {
                       await saveDepositToD1(env, stored);
@@ -2655,7 +2655,7 @@ export async function scanAllDeposits(env: Env): Promise<{
   const wallets = await getMonitoredWallets(env);
   console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 
-  // 🔥 热钱包过滤：只扫描 24 小时内打开过充值页面的钱包
+  // 🔥 热钱包过滤：只扫描 12 小时内打开过充值页面的钱包
   const hotFlags = await Promise.all(
     wallets.map(wallet => env.KV?.get(`deposit:hot:${wallet.chain}:${wallet.address}`))
   );
@@ -2684,7 +2684,7 @@ export async function scanAllDeposits(env: Env): Promise<{
     for (const deposit of allDeposits) {
       const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
       await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
-        expirationTtl: 86400 * 7,
+        expirationTtl: 43200 * 7,
       });
     }
   }
@@ -2776,7 +2776,7 @@ export async function scanAllWalletDeposits(env: Env): Promise<{
     for (const deposit of allDeposits) {
       const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
       await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
-        expirationTtl: 86400 * 7,
+        expirationTtl: 43200 * 7,
       });
     }
   }

@@ -120,8 +120,8 @@ app.post('/create', async (c) => {
       // 标记热钱包（EVM 同一地址覆盖 ethereum + bsc）
       if (walletAddress) {
         await Promise.all([
-          c.env.KV?.put(`deposit:hot:ethereum:${walletAddress}`, '1', { expirationTtl: 86400 }),
-          c.env.KV?.put(`deposit:hot:bsc:${walletAddress}`, '1', { expirationTtl: 86400 }),
+          c.env.KV?.put(`deposit:hot:ethereum:${walletAddress}`, '1', { expirationTtl: 43200 }),
+          c.env.KV?.put(`deposit:hot:bsc:${walletAddress}`, '1', { expirationTtl: 43200 }),
         ]);
       }
       return c.json({
@@ -178,14 +178,14 @@ app.post('/create', async (c) => {
         mode: 'server-owned (Mode 2)',
         timestamp: new Date().toISOString(),
       }),
-      { expirationTtl: 86400 * 90 } // 90天保留
+      { expirationTtl: 43200 * 90 } // 90天保留
     );
     console.log(`[Server Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
 
     // 标记热钱包（新建 EVM 钱包，同时标记 ethereum + bsc）
     await Promise.all([
-      c.env.KV?.put(`deposit:hot:ethereum:${wallet.address}`, '1', { expirationTtl: 86400 }),
-      c.env.KV?.put(`deposit:hot:bsc:${wallet.address}`, '1', { expirationTtl: 86400 }),
+      c.env.KV?.put(`deposit:hot:ethereum:${wallet.address}`, '1', { expirationTtl: 43200 }),
+      c.env.KV?.put(`deposit:hot:bsc:${wallet.address}`, '1', { expirationTtl: 43200 }),
     ]);
 
     return c.json({
@@ -258,8 +258,8 @@ app.get('/check', async (c) => {
       // 标记热钱包（EVM 同一地址覆盖 ethereum + bsc）
       if (walletAddress) {
         await Promise.all([
-          c.env.KV?.put(`deposit:hot:ethereum:${walletAddress}`, '1', { expirationTtl: 86400 }),
-          c.env.KV?.put(`deposit:hot:bsc:${walletAddress}`, '1', { expirationTtl: 86400 }),
+          c.env.KV?.put(`deposit:hot:ethereum:${walletAddress}`, '1', { expirationTtl: 43200 }),
+          c.env.KV?.put(`deposit:hot:bsc:${walletAddress}`, '1', { expirationTtl: 43200 }),
         ]);
       }
       

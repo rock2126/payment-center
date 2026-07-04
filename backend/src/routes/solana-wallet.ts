@@ -175,7 +175,7 @@ app.post('/create', async (c) => {
       console.log('[Solana Wallet] TradeAccount already has a Solana wallet:', existingWalletId);
       // 标记热钱包
       if (walletAddress) {
-        await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 86400 });
+        await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 43200 });
       }
       return c.json({
         address: walletAddress,
@@ -242,7 +242,7 @@ app.post('/create', async (c) => {
     }
 
     // 标记热钱包（新建钱包，说明用户即将充值）
-    await c.env.KV?.put(`deposit:hot:solana:${wallet.address}`, '1', { expirationTtl: 86400 });
+    await c.env.KV?.put(`deposit:hot:solana:${wallet.address}`, '1', { expirationTtl: 43200 });
 
     // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
     const eventKey = `server-wallet:created:solana:${Date.now()}`;
@@ -260,7 +260,7 @@ app.post('/create', async (c) => {
         mode: 'server-owned (Mode 2)',
         timestamp: new Date().toISOString(),
       }),
-      { expirationTtl: 86400 * 90 } // 90天保留
+      { expirationTtl: 43200 * 90 } // 90天保留
     );
     console.log(`[Solana Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
 
@@ -328,7 +328,7 @@ app.get('/', async (c) => {
     }
 
     // 查询钱包信息 = App 活跃信号，标记为热钱包
-    await c.env.KV?.put(`deposit:hot:solana:${solanaWallet.address}`, '1', { expirationTtl: 86400 });
+    await c.env.KV?.put(`deposit:hot:solana:${solanaWallet.address}`, '1', { expirationTtl: 43200 });
 
     return c.json({
       address: solanaWallet.address,
@@ -391,7 +391,7 @@ app.get('/check', async (c) => {
       const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
       // 标记热钱包
       if (walletAddress) {
-        await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 86400 });
+        await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 43200 });
       }
       return c.json({
         exists: true,
@@ -887,8 +887,8 @@ app.get('/balance', async (c) => {
       return c.json({ error: 'Wallet address is required' }, 400);
     }
 
-    // 查余额 = App 活跃信号，标记为热钱包（24 小时内入金扫描 cron 优先扫描）
-    await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 86400 });
+    // 查余额 = App 活跃信号，标记为热钱包（12 小时内入金扫描 cron 优先扫描）
+    await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 43200 });
 
     // ⚡ 缓存（存 {payload, ts}，TTL 120s）：
     //   - 新鲜命中(<5s)：直接返回，吸收前端高频轮询。
