@@ -76,7 +76,18 @@ app.post('/transaction', async (c) => {
   const txKey = detail.customerRefId ?? detail.txKey ?? '';
   const txHash = detail.txHash;
   const safeheronStatus = detail.transactionStatus ?? '';
-  const internalStatus = STATUS_MAP[safeheronStatus] ?? 'processing';
+  let internalStatus = STATUS_MAP[safeheronStatus] ?? 'processing';
+
+  // ⚡ 出金加速：达到"自定义确认数"（Safeheron 控制台按链配置，如 ETH=6）时会推 TRANSACTION_CUSTOMIZED_CONFIRMING。
+  // 此时链上已有 6+ 确认、txHash 已最终确定（6 确认的 ETH 交易不会被替换/重组），对【出金】直接按 success 处理：
+  // 复用下方既有的 success 落库路径，让 Java 出金轮询在 ~72s(6确认) 就回调 trade-core 写真实 hash，
+  // 而不必等 Safeheron 默认 ~30 确认的 COMPLETED(~6min)。之后真正的 COMPLETED 会被终态保护 no-op。
+  // 仅对出金（withdraw: 前缀）且已带 txHash 生效，不影响入金/结算等其它流程。
+  // 依赖：需在 Safeheron 控制台「API 管理」为对应链配置自定义确认数，否则此事件不会触发。
+  if (event.eventType === 'TRANSACTION_CUSTOMIZED_CONFIRMING' && txKey.startsWith('withdraw:') && txHash) {
+    console.log(`[Safeheron] 自定义确认数达标→出金提前终态: txKey=${txKey} txHash=${txHash} (safeheronStatus=${safeheronStatus})`);
+    internalStatus = 'success';
+  }
 
   if (!txKey) {
     // 安全事件（NO_MATCHING_TRANSACTION_POLICY / ILLEGAL_IP_REQUEST / GAS_BALANCE_WARNING / AML_KYT_ALERT）无 txKey
