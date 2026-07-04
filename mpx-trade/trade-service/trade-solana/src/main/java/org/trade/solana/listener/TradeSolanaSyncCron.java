@@ -69,15 +69,38 @@ public class TradeSolanaSyncCron {
     private static final int SOLANA_MEMO_MAX_BYTES = 566;
 
     /**
-     * 上链发送冷却时间（毫秒）：5 分钟内同一条记录不重复发送。
-     * 不仅防止状态未更新时重复上链，更关键的是：上链持续失败的"毒丸"记录会被本调度器每 10 秒重新取到，
-     * 若失败不冷却则每 10 秒重发一次（getAccountInfo+getLatestBlockhash+sendTransaction 三连），疯狂烧 Ankr credits。
-     * 因此成功/失败都写冷却，并把窗口从 60s 提到 5min，把毒丸记录的重发频率降到每 5 分钟最多一次（≈降 30 倍）。
+     * 上链发送冷却时间上限（毫秒）：连续失败达上限后，同一条记录最多每 5 分钟重发一次。
+     * 防止上链持续失败的"毒丸"记录被本调度器每 10 秒重新取到、每 10 秒重发一次
+     * （getAccountInfo+getLatestBlockhash+sendTransaction 三连），疯狂烧 Ankr credits。
+     *
+     * ⚠️ 但"一律顶格 5 分钟"会误伤一类正常出金：出金第一步要回收用户 MUSD，若 MUSD 尚未结算上链
+     * （onChain=0，reclaim insufficient），首次提交会失败——顶格 5 分钟冷却意味着"MUSD 到没到"每 5 分钟
+     * 才检查一次，MUSD 早到了也要干等最多 5 分钟，导致出金真实 txHash 延迟数分钟才同步进资金流水。
+     * 因此改为【梯度冷却】：见 {@link #effectiveCooldownMillis(int)}——首次失败很快重试，连续失败才逐步退到上限。
      */
     private static final long COOLDOWN_MILLIS = 300_000L;
 
     /** 已发送记录的冷却表：recordId -> 最后发送时间戳 */
     private final Map<Long, Long> sentCooldown = new ConcurrentHashMap<>();
+
+    /** 连续失败次数表：recordId -> 连续失败次数（成功后清零）。用于梯度冷却，越失败越退避。 */
+    private final Map<Long, Integer> failCounts = new ConcurrentHashMap<>();
+
+    /**
+     * 按连续失败次数计算冷却窗口（毫秒）。
+     *   0 次（刚成功/首次）：{@link #COOLDOWN_MILLIS}——成功后的重发防抖，幂等重发无害，维持 5 分钟即可。
+     *   1 次：30s、2 次：60s、3 次：120s——让"等 MUSD 到账"这类临时失败快速重试。
+     *   ≥4 次：退回 5 分钟上限，压制真·毒丸记录的 Ankr 烧钱。
+     */
+    private long effectiveCooldownMillis(int failCount) {
+        switch (failCount) {
+            case 0:  return COOLDOWN_MILLIS;
+            case 1:  return 30_000L;
+            case 2:  return 60_000L;
+            case 3:  return 120_000L;
+            default: return COOLDOWN_MILLIS;
+        }
+    }
 
     /**
      * 触发 backend 每分钟 cron 任务集合（入金检测/任务重试/Safeheron 出金轮询/
@@ -120,18 +143,27 @@ public class TradeSolanaSyncCron {
             int processSize = pendingList.size();
             int successSize = 0, skipSize = 0, failSize = 0;
 
-            // 清理过期冷却条目，防止内存泄漏
+            // 清理过期冷却条目，防止内存泄漏（按上限清理；failCounts 随之清理，避免残留）
             long now = System.currentTimeMillis();
-            sentCooldown.entrySet().removeIf(e -> now - e.getValue() > COOLDOWN_MILLIS);
+            sentCooldown.entrySet().removeIf(e -> {
+                if (now - e.getValue() > COOLDOWN_MILLIS) {
+                    failCounts.remove(e.getKey());
+                    return true;
+                }
+                return false;
+            });
 
             for (TradeSolanaSyncEntity syncEntity : pendingList) {
                 Long accountId = syncEntity.getTradeAccountId();
 
-                // 冷却期内跳过（状态无法更新时防止重复上链）
+                // 冷却期内跳过（梯度冷却：按连续失败次数决定窗口，避免临时失败被顶格 5 分钟拖住）
                 Long lastSent = sentCooldown.get(syncEntity.getId());
-                if (lastSent != null && System.currentTimeMillis() - lastSent < COOLDOWN_MILLIS) {
-                    skipSize++;
-                    continue;
+                if (lastSent != null) {
+                    long cd = effectiveCooldownMillis(failCounts.getOrDefault(syncEntity.getId(), 0));
+                    if (System.currentTimeMillis() - lastSent < cd) {
+                        skipSize++;
+                        continue;
+                    }
                 }
 
                 // 跳过已被阻塞的账户
@@ -159,16 +191,22 @@ public class TradeSolanaSyncCron {
                     if (result) {
                         successSize++;
                         processedAccounts.add(accountId);
+                        // 成功即清零失败计数：syncToSolana 内部已写 sentCooldown（成功防抖，failCount=0 → 5min），
+                        // 下轮若该记录仍需处理按成功防抖节奏走，不受之前失败次数影响
+                        failCounts.remove(syncEntity.getId());
                     } else {
                         failSize++;
                         blockedAccounts.add(accountId);
-                        // 失败也写冷却：否则状态停在 10 的毒丸记录会被每 10 秒重发，疯狂烧 Ankr credits
+                        // 失败写冷却（梯度）：累加失败次数，effectiveCooldownMillis 首次只冷却 30s，
+                        // 连续失败才逐步退到 5 分钟上限，压制毒丸的同时不拖住"等 MUSD 到账"这类临时失败
+                        failCounts.merge(syncEntity.getId(), 1, Integer::sum);
                         sentCooldown.put(syncEntity.getId(), System.currentTimeMillis());
                     }
                 } catch (Exception e) {
                     failSize++;
                     blockedAccounts.add(accountId);
-                    // 异常同样写冷却，防止毒丸记录每 10 秒重发
+                    // 异常同样按梯度冷却，防止毒丸记录每 10 秒重发
+                    failCounts.merge(syncEntity.getId(), 1, Integer::sum);
                     sentCooldown.put(syncEntity.getId(), System.currentTimeMillis());
                     log.error("上链处理失败: id={}", syncEntity.getId(), e);
                 }
