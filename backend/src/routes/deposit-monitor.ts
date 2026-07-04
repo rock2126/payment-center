@@ -545,20 +545,26 @@ function normalizeTronTxId(hash: string | undefined): string | null {
 }
 
 /**
- * 按已扫描到的区块号游标扫描该地址名下所有新的 TRC20 Transfer 日志。Transfer 事件按
- * to=我们的钱包 过滤（topics[2]），只会返回真正转入这个地址的交易。
- *
- * 游标持久化在调用方（KV），每次只扫上次结束点之后的新区块，不依赖固定窗口。首次
- * 运行或游标过旧时封顶回看 24 小时（TRON ~3s/块 ≈ 28800 块），避免一次性拉取过长历史。
+ * 同一钱包多个币种（USDC/USDT）合并成一次 eth_getLogs（address 传数组），取代
+ * 逐币种各查一次——Ankr 按调用次数计费，跟单次查询的区块跨度无关，合并调用次数
+ * 直接省钱。合并查询的起点取"所有币种里游标最旧的那个"，保证任何币种都不会漏扫；
+ * 查回来的结果按 log.address 分流到对应币种，再用该币种自己的游标过滤掉早于自己
+ * 进度的记录——防止游标较新的币种因为区间取的是"最旧游标"而被重复处理。
  */
-async function getNewTronTokenTransfers(
+async function getNewTronTokenTransfersMulti(
   walletAddress: string,
-  contractAddress: string,
+  tokens: Record<string, { address: string; decimals: number }>,
   ankrApiKey: string,
-  cursorBlock: number | null,
+  cursors: Record<string, number | null>,
   preFetchedLatestBlock?: number | null,
-): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> {
-  if (!ankrApiKey) return { transfers: [], newestBlock: cursorBlock };
+): Promise<Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }>> {
+  const entries = Object.entries(tokens);
+  const fallbackResult = (): Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> => {
+    const out: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> = {};
+    for (const [symbol] of entries) out[symbol] = { transfers: [], newestBlock: cursors[symbol] ?? null };
+    return out;
+  };
+  if (!ankrApiKey) return fallbackResult();
   const url = `https://rpc.ankr.com/tron_jsonrpc/${ankrApiKey}`;
   const rpc = async (method: string, params: any[]): Promise<any> => {
     const resp = await fetchWithTimeout(url, {
@@ -574,34 +580,38 @@ async function getNewTronTokenTransfers(
   try {
     const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
     const toTopic = '0x' + tronAddressToAbiParam(walletAddress);
-    const contractHex = '0x' + tronAddressToAbiParam(contractAddress).slice(24);
+    const addressHexList = entries.map(([, cfg]) => '0x' + tronAddressToAbiParam(cfg.address).slice(24));
+    const addrToSymbol = new Map(entries.map(([symbol, cfg]) => [('0x' + tronAddressToAbiParam(cfg.address).slice(24)).toLowerCase(), symbol]));
 
-    // 同一钱包多个币种共用一次 eth_blockNumber（调用方传入），减少重复请求；
-    // 没传（如独立调用场景）就自己查一次，兼容旧调用方式。
     let latestBlock = preFetchedLatestBlock ?? 0;
     if (!latestBlock) {
       const bnData = await rpc('eth_blockNumber', []);
       latestBlock = parseInt(bnData?.result, 16);
     }
-    if (!latestBlock) return { transfers: [], newestBlock: cursorBlock };
+    if (!latestBlock) return fallbackResult();
 
     const earliestAllowed = latestBlock - MAX_LOOKBACK_BLOCKS;
-    const fromBlockNum = cursorBlock != null ? Math.max(cursorBlock + 1, earliestAllowed) : earliestAllowed;
-    if (fromBlockNum > latestBlock) return { transfers: [], newestBlock: latestBlock };
+    const perSymbolFrom = entries.map(([symbol]) => {
+      const c = cursors[symbol] ?? null;
+      return c != null ? Math.max(c + 1, earliestAllowed) : earliestAllowed;
+    });
+    const combinedFrom = Math.min(...perSymbolFrom);
+    if (combinedFrom > latestBlock) {
+      const out: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> = {};
+      for (const [symbol] of entries) out[symbol] = { transfers: [], newestBlock: latestBlock };
+      return out;
+    }
 
-    // 单次 eth_getLogs 区块跨度过大时 Ankr 会拒绝（"Block range is too large"，无游标的
-    // 首次扫描默认拉 24h≈28800 块，容易超限）。出错就把窗口折半重试，游标只推进到
-    // 实际扫描成功的终点（不是 latestBlock）——不跳过任何区块，历史积压分几轮追上。
-    let windowSize = latestBlock - fromBlockNum + 1;
+    let windowSize = latestBlock - combinedFrom + 1;
     let logs: any[] | null = null;
     let scannedToBlock = latestBlock;
     for (let attempt = 0; attempt < 6; attempt++) {
-      const toBlockNum = Math.min(latestBlock, fromBlockNum + windowSize - 1);
-      const fromBlock = '0x' + Math.max(0, fromBlockNum).toString(16);
+      const toBlockNum = Math.min(latestBlock, combinedFrom + windowSize - 1);
+      const fromBlock = '0x' + Math.max(0, combinedFrom).toString(16);
       const toBlock = '0x' + toBlockNum.toString(16);
 
       const logsData = await rpc('eth_getLogs', [{
-        fromBlock, toBlock, address: contractHex, topics: [TRANSFER_TOPIC, null, toTopic],
+        fromBlock, toBlock, address: addressHexList, topics: [TRANSFER_TOPIC, null, toTopic],
       }]);
       if (Array.isArray(logsData?.result)) {
         logs = logsData.result;
@@ -613,47 +623,58 @@ async function getNewTronTokenTransfers(
         windowSize = Math.max(1, Math.floor(windowSize / 2));
         continue;
       }
-      console.warn(`[getNewTronTokenTransfers] eth_getLogs 异常: ${JSON.stringify(logsData).slice(0, 200)}`);
-      return { transfers: [], newestBlock: cursorBlock };
+      console.warn(`[getNewTronTokenTransfersMulti] eth_getLogs 异常: ${JSON.stringify(logsData).slice(0, 200)}`);
+      return fallbackResult();
     }
     if (!logs) {
-      console.warn(`[getNewTronTokenTransfers] eth_getLogs 折半窗口多次仍失败，本轮跳过`);
-      return { transfers: [], newestBlock: cursorBlock };
+      console.warn(`[getNewTronTokenTransfersMulti] eth_getLogs 折半窗口多次仍失败，本轮跳过`);
+      return fallbackResult();
     }
 
-    const transfers = logs
-      .map((log: any) => ({ signature: normalizeTronTxId(log.transactionHash), amount: BigInt(log.data ?? '0x0') }))
-      .filter((f: any): f is { signature: string; amount: bigint } => !!f.signature && f.amount > 0n);
+    const bucketed: Record<string, Array<{ signature: string; amount: bigint }>> = {};
+    for (const [symbol] of entries) bucketed[symbol] = [];
+    for (const log of logs) {
+      const symbol = addrToSymbol.get(String(log.address ?? '').toLowerCase());
+      if (!symbol) continue;
+      const blockNum = parseInt(log.blockNumber, 16);
+      const ownCursor = cursors[symbol] ?? null;
+      if (ownCursor != null && blockNum <= ownCursor) continue; // 早于自己游标，防止合并区间导致重复处理
+      const sig = normalizeTronTxId(log.transactionHash);
+      const amount = BigInt(log.data ?? '0x0');
+      if (sig && amount > 0n) bucketed[symbol]!.push({ signature: sig, amount });
+    }
 
-    return { transfers, newestBlock: scannedToBlock };
+    const out: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> = {};
+    for (const [symbol] of entries) out[symbol] = { transfers: bucketed[symbol]!, newestBlock: scannedToBlock };
+    return out;
   } catch (e: any) {
-    console.error('[getNewTronTokenTransfers] error:', e);
-    return { transfers: [], newestBlock: cursorBlock };
+    console.error('[getNewTronTokenTransfersMulti] error:', e);
+    return fallbackResult();
   }
 }
 
 /**
- * 按已扫描到的区块号游标扫描该地址名下所有新的 ERC20 Transfer 日志，原理同
- * getNewTronTokenTransfers。首次运行或游标过旧时封顶回看 24 小时（按 ETH ~12s/块
- * 估算 ≈ 7200 块；出块更快的链这个块数对应的时间只会更短）。
+ * 同一钱包多个币种（USDC/USDT）合并成一次 eth_getLogs（address 传数组），原理同
+ * getNewTronTokenTransfersMulti——Ankr 按调用次数计费，合并调用次数直接省钱；起点
+ * 取所有币种里游标最旧的一个，查回来按 log.address 分流、再按各自游标过滤防重复。
  */
-async function getNewEvmTokenTransfers(
+async function getNewEvmTokenTransfersMulti(
   rpcUrl: string,
   walletAddress: string,
-  contractAddress: string,
-  cursorBlock: number | null,
+  tokens: Record<string, { address: string; decimals: number }>,
+  cursors: Record<string, number | null>,
   ankrFallbackUrl?: string,
   preFetchedLatestBlock?: number | null,
-): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> {
+): Promise<Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }>> {
   const MAX_LOOKBACK_BLOCKS = 7200;
+  const entries = Object.entries(tokens);
+  const addrToSymbol = new Map(entries.map(([symbol, cfg]) => [cfg.address.toLowerCase(), symbol]));
 
-  async function scan(url: string, knownLatestBlock?: number | null): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null } | null> {
+  async function scan(url: string, knownLatestBlock?: number | null): Promise<Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> | null> {
     try {
       const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
       const toTopic = '0x' + walletAddress.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 
-      // 同一钱包多个币种共用一次 eth_blockNumber（调用方传入，仅对主 RPC 生效）；
-      // 没传或走的是备用 RPC 就自己查一次。
       let latestBlock = knownLatestBlock ?? 0;
       if (!latestBlock) {
         const blockNumResp = await fetchWithTimeout(url, {
@@ -666,28 +687,48 @@ async function getNewEvmTokenTransfers(
       if (!latestBlock) return null;
 
       const earliestAllowed = latestBlock - MAX_LOOKBACK_BLOCKS;
-      const fromBlockNum = cursorBlock != null ? Math.max(cursorBlock + 1, earliestAllowed) : earliestAllowed;
-      if (fromBlockNum > latestBlock) return { transfers: [], newestBlock: latestBlock };
+      const perSymbolFrom = entries.map(([symbol]) => {
+        const c = cursors[symbol] ?? null;
+        return c != null ? Math.max(c + 1, earliestAllowed) : earliestAllowed;
+      });
+      const combinedFrom = Math.min(...perSymbolFrom);
+      if (combinedFrom > latestBlock) {
+        const out: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> = {};
+        for (const [symbol] of entries) out[symbol] = { transfers: [], newestBlock: latestBlock };
+        return out;
+      }
 
-      const fromBlock = '0x' + Math.max(0, fromBlockNum).toString(16);
+      const fromBlock = '0x' + Math.max(0, combinedFrom).toString(16);
       const toBlock = '0x' + latestBlock.toString(16);
+      const addressList = entries.map(([, cfg]) => cfg.address);
 
       const logsResp = await fetchWithTimeout(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           jsonrpc: '2.0', id: 1, method: 'eth_getLogs',
-          params: [{ fromBlock, toBlock, address: contractAddress, topics: [TRANSFER_TOPIC, null, toTopic] }],
+          params: [{ fromBlock, toBlock, address: addressList, topics: [TRANSFER_TOPIC, null, toTopic] }],
         }),
       });
       const logsData = await logsResp.json() as any;
       if (!Array.isArray(logsData?.result)) return null;
 
-      const transfers = logsData.result
-        .map((log: any) => ({ signature: log.transactionHash as string, amount: BigInt(log.data ?? '0x0') }))
-        .filter((f: any) => f.amount > 0n);
-      return { transfers, newestBlock: latestBlock };
+      const bucketed: Record<string, Array<{ signature: string; amount: bigint }>> = {};
+      for (const [symbol] of entries) bucketed[symbol] = [];
+      for (const log of logsData.result) {
+        const symbol = addrToSymbol.get(String(log.address ?? '').toLowerCase());
+        if (!symbol) continue;
+        const blockNum = parseInt(log.blockNumber, 16);
+        const ownCursor = cursors[symbol] ?? null;
+        if (ownCursor != null && blockNum <= ownCursor) continue; // 早于自己游标，防止合并区间导致重复处理
+        const amount = BigInt(log.data ?? '0x0');
+        if (amount > 0n) bucketed[symbol]!.push({ signature: log.transactionHash as string, amount });
+      }
+
+      const out: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> = {};
+      for (const [symbol] of entries) out[symbol] = { transfers: bucketed[symbol]!, newestBlock: latestBlock };
+      return out;
     } catch (e: any) {
-      console.warn(`[getNewEvmTokenTransfers] ${url.slice(0, 40)} error: ${e.message}`, e);
+      console.warn(`[getNewEvmTokenTransfersMulti] ${url.slice(0, 40)} error: ${e.message}`, e);
       return null;
     }
   }
@@ -698,7 +739,9 @@ async function getNewEvmTokenTransfers(
     const fallback = await scan(ankrFallbackUrl);
     if (fallback) return fallback;
   }
-  return { transfers: [], newestBlock: cursorBlock };
+  const out: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> = {};
+  for (const [symbol] of entries) out[symbol] = { transfers: [], newestBlock: cursors[symbol] ?? null };
+  return out;
 }
 
 /**
@@ -866,6 +909,30 @@ export async function checkWalletDeposits(
     }
   }
 
+  // ⚡ 同一钱包的多个币种（USDC/USDT）合并成一次 eth_getLogs，取代逐币种各查一次——
+  // 见 getNewTronTokenTransfersMulti/getNewEvmTokenTransfersMulti 顶部注释。游标批量
+  // 读一次（kvGetMany），供下面合并查询和每币种循环共用，不再逐币种各自 get。
+  let multiCursors: Record<string, number | null> = {};
+  let precomputedTransfers: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> | null = null;
+  if (chain === 'tron' || chain === 'ethereum' || chain === 'bsc') {
+    const symbols = Object.keys(tokens);
+    const cursorKeys = symbols.map((symbol) => `deposit:sigcursor:${chain}:${symbol}:${walletAddress}`);
+    const cursorMap = await kvGetMany(env, cursorKeys);
+    for (const symbol of symbols) {
+      const raw = cursorMap.get(`deposit:sigcursor:${chain}:${symbol}:${walletAddress}`);
+      multiCursors[symbol] = raw ? parseInt(raw, 10) : null;
+    }
+
+    if (chain === 'tron') {
+      precomputedTransfers = await getNewTronTokenTransfersMulti(walletAddress, tokens as any, env.ANKR_API_KEY ?? '', multiCursors, sharedLatestBlock);
+    } else {
+      const ankrEvmUrl = env.ANKR_API_KEY
+        ? `https://rpc.ankr.com/${chain === 'ethereum' ? 'eth' : 'bsc'}/${env.ANKR_API_KEY}`
+        : undefined;
+      precomputedTransfers = await getNewEvmTokenTransfersMulti(rpcUrl, walletAddress, tokens as any, multiCursors, ankrEvmUrl, sharedLatestBlock);
+    }
+  }
+
   for (const [symbol, config] of Object.entries(tokens)) {
     try {
       let balanceResult: { balance: string; formatted: string };
@@ -888,7 +955,7 @@ export async function checkWalletDeposits(
 
       // balanceKey 现在只用于管理端点展示/日志，不再参与任何一条链的检测判定——
       // 三条链统一改成游标扫描真实交易（Solana 按签名游标，TRON/EVM 按区块号游标），
-      // 见 getNewSolanaTokenTransfers/getNewTronTokenTransfers/getNewEvmTokenTransfers
+      // 见 getNewSolanaTokenTransfers/getNewTronTokenTransfersMulti/getNewEvmTokenTransfersMulti
       // 顶部注释：游标只前进、不依赖时间窗口，不会漏、不会因为余额基线漂移而算错。
       const balanceKey = `deposit:balance:${chain}:${symbol}:${walletAddress}`;
       const previousBalance = await env.KV?.get(balanceKey) || '0';
@@ -907,21 +974,13 @@ export async function checkWalletDeposits(
         if (newestSignature && newestSignature !== cursor) {
           await env.KV?.put(cursorKey, newestSignature);
         }
-      } else if (chain === 'tron') {
-        const cursorRaw = await env.KV?.get(cursorKey);
-        const cursor = cursorRaw ? parseInt(cursorRaw, 10) : null;
-        const { transfers, newestBlock } = await getNewTronTokenTransfers(walletAddress, config.address, env.ANKR_API_KEY ?? '', cursor, sharedLatestBlock);
-        newTransfers = transfers;
-        if (newestBlock != null && newestBlock !== cursor) {
-          await env.KV?.put(cursorKey, String(newestBlock));
-        }
-      } else if (['ethereum', 'bsc'].includes(chain)) {
-        const ankrEvmUrl = env.ANKR_API_KEY
-          ? `https://rpc.ankr.com/${chain === 'ethereum' ? 'eth' : 'bsc'}/${env.ANKR_API_KEY}`
-          : undefined;
-        const cursorRaw = await env.KV?.get(cursorKey);
-        const cursor = cursorRaw ? parseInt(cursorRaw, 10) : null;
-        const { transfers, newestBlock } = await getNewEvmTokenTransfers(rpcUrl, walletAddress, config.address, cursor, ankrEvmUrl, sharedLatestBlock);
+      } else if (chain === 'tron' || chain === 'ethereum' || chain === 'bsc') {
+        // 合并查询的结果（见循环外 getNewTronTokenTransfersMulti/getNewEvmTokenTransfersMulti），
+        // 游标也已经在循环外批量读过一次，这里直接复用，不再逐币种各自 get。
+        const cursor = multiCursors[symbol] ?? null;
+        const precomputed = precomputedTransfers?.[symbol];
+        const transfers = precomputed?.transfers ?? [];
+        const newestBlock = precomputed?.newestBlock ?? null;
         newTransfers = transfers;
         if (newestBlock != null && newestBlock !== cursor) {
           await env.KV?.put(cursorKey, String(newestBlock));
