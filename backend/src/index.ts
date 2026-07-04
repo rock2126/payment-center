@@ -93,6 +93,11 @@ export interface Env {
 	ANKR_WHITELIST_DOMAIN?: string;
 	// TRON Energy Rental (TronSave)
 	TRONSAVE_API_KEY?: string; // Set via: wrangler secret put TRONSAVE_API_KEY
+	// Cloudflare GraphQL Analytics API（查 Worker 自己的请求量/计费额度，见 api-usage-monitor.ts）
+	// Token 权限需要 Account Analytics:Read。Set via: wrangler secret put CLOUDFLARE_API_TOKEN
+	CLOUDFLARE_API_TOKEN?: string;
+	// Workers 付费计划月包含请求数（超出部分按量计费），默认 1000 万（Workers Paid 标准额度）
+	CF_WORKERS_MONTHLY_QUOTA?: string;
 	TRONSAVE_API_URL?: string; // Optional override, default https://api.tronsave.io (testnet: https://api-dev.tronsave.io)
 	TRONSAVE_MIN_TRX?: string; // TronSave 内部余额告警阈值(TRX), 默认 50
 	TRON_ENERGY_FALLBACK_TRX?: string; // 租赁失败时降级发给地址的 TRX 数量, 默认 30

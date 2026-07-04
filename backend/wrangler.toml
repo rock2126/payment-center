@@ -70,6 +70,11 @@ WALLET_OWNER_QUORUM_ID = "jo5r9cjerp19p7qh9f95buu7"  # = Mullet-Owner key quorum
 # Ankr 域名白名单：须与 Ankr 后台 Allowed domains 完全一致；Worker fetch 默认不带 Referer/Origin，代码手动注入
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 
+# ⚠️ CLOUDFLARE_API_TOKEN must be set as a secret（Account Analytics:Read 权限，用于查本 Worker
+# 自己的月请求量/计费额度，见 cron/api-usage-monitor.ts）：
+# wrangler secret put CLOUDFLARE_API_TOKEN
+# CF_WORKERS_MONTHLY_QUOTA 可选覆盖（默认 1000 万，Workers Paid 标准月包含请求数）
+
 # LB/LD 协议金库地址（Solana）— USDC 归集目标 & 余额监控（Safeheron Mullet Collection）
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 # MUSD 托管钱包地址（Solana）— MUSD 余额监控（与 USDC 池地址不同）

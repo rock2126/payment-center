@@ -3,7 +3,8 @@
  *
  * 覆盖：Ankr（自建请求量估算 + 错误计数，官方无 credit/用量查询 API）、
  * Jupiter（SOL/EVM 价格 + 兑换用的限流响应头快照）、TronSave（自建能量租赁每日消耗汇总）、
- * CoinMarketCap（官方 /v1/key/info 剩余额度）、TronGrid（仍保留在 TronGrid 上的两个端点的错误计数）。
+ * CoinMarketCap（官方 /v1/key/info 剩余额度）、TronGrid（仍保留在 TronGrid 上的两个端点的错误计数）、
+ * Cloudflare Workers（官方 GraphQL Analytics API 查本 Worker 自己的月请求量/计费额度，非估算）。
  *
  * Ankr 请求量是近似值：ankr-fetch-patch.ts 里每次请求同步 +1 内存计数（零 I/O，不拖慢热路径），
  * 这里每次 tick 读走+清零、落 D1 累加成当天总量——isolate 被回收会丢未落盘的部分，是已知误差。
@@ -34,6 +35,91 @@ const TRONGRID_ERROR_ALERT_THRESHOLD = 10;
 const TRONSAVE_DAILY_SPEND_ALERT_USD = 200;
 const JUPITER_REMAINING_LOW_RATIO = 0.1;
 const CMC_REMAINING_LOW_RATIO = 0.1;
+
+// wrangler.toml 里的公开标识（非敏密），不是 secret：account_id / Worker 脚本名。
+const CF_ACCOUNT_ID = 'ec9b597fa02615ca6a0e62b7ff35d0cc';
+const CF_WORKER_SCRIPT_NAME = 'mullet-backend-serverless';
+const CF_WORKERS_QUOTA_DEFAULT = 10_000_000; // Workers Paid 标准月包含请求数，超出部分按量计费
+const CF_QUOTA_ALERT_RATIO = 0.9; // 用到 90% 额度就提前告警，留出处理时间
+
+interface CloudflareWorkersUsage {
+  monthRequests: number;
+  monthErrors: number;
+  quota: number;
+}
+
+/**
+ * Cloudflare 官方 GraphQL Analytics API —— 查这个 Worker 本月至今的真实请求量/错误数
+ * （跟 Ankr 那种自建估算不一样，这是 Cloudflare 自己的计费口径，用来对比月度额度）。
+ * 需要 CLOUDFLARE_API_TOKEN（Account Analytics:Read 权限）；未配置直接跳过该行。
+ *
+ * 字段名坑：数据集叫 workersInvocationsAdaptive，不是 workersInvocationsAdaptiveGroups
+ * （后者根本不存在，实测会报 "unknown field"）。这个数据集不选 `dimensions` 时会自动把
+ * 整个时间范围聚合成一行返回（而不是按行采样明细逐条返回再要自己 sum）——一旦加了
+ * `dimensions { datetime }` 就会拆成多行采样点，得自己把每行 sum 加总才是总量，这里
+ * 用不到明细，所以故意不选 dimensions。
+ */
+async function checkCloudflareWorkersUsage(env: Env): Promise<CloudflareWorkersUsage | null> {
+  const token = env.CLOUDFLARE_API_TOKEN;
+  if (!token) return null;
+  try {
+    const now = new Date();
+    const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+    const query = `
+      query WorkersUsage($accountTag: String!, $scriptName: String!, $since: Time!, $until: Time!) {
+        viewer {
+          accounts(filter: { accountTag: $accountTag }) {
+            workersInvocationsAdaptive(
+              filter: { scriptName: $scriptName, datetime_geq: $since, datetime_lt: $until }
+              limit: 1
+            ) {
+              sum { requests errors }
+            }
+          }
+        }
+      }
+    `;
+    const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        query,
+        variables: {
+          accountTag: CF_ACCOUNT_ID,
+          scriptName: CF_WORKER_SCRIPT_NAME,
+          since: monthStart.toISOString(),
+          until: now.toISOString(),
+        },
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      console.error(`[CfWorkersUsage] GraphQL HTTP ${res.status}: ${await res.text()}`);
+      return null;
+    }
+    const body = (await res.json()) as {
+      errors?: Array<{ message: string }>;
+      data?: {
+        viewer?: {
+          accounts?: Array<{
+            workersInvocationsAdaptive?: Array<{ sum?: { requests?: number; errors?: number } }>;
+          }>;
+        };
+      };
+    };
+    if (body.errors?.length) {
+      console.error(`[CfWorkersUsage] GraphQL error: ${JSON.stringify(body.errors).slice(0, 300)}`);
+      return null;
+    }
+    const sum = body.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive?.[0]?.sum;
+    if (!sum) return null;
+    const quota = parseInt(env.CF_WORKERS_MONTHLY_QUOTA ?? '', 10) || CF_WORKERS_QUOTA_DEFAULT;
+    return { monthRequests: sum.requests ?? 0, monthErrors: sum.errors ?? 0, quota };
+  } catch (e) {
+    console.error('[CfWorkersUsage] fetch error:', e);
+    return null;
+  }
+}
 
 /** CoinMarketCap 官方 /v1/key/info —— 免费/低量场景下多数部署不会配 CMC_API_KEY，未配置直接跳过该行。 */
 async function checkCmcKeyInfo(env: Env): Promise<{ remaining: number; total: number } | null> {
@@ -67,7 +153,7 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   // 把内存里攒的 Ankr 调用计数（每次请求同步 +1，零 I/O）落盘，再读当天累计总量。
   await recordAnkrCallVolume(db, drainAnkrCallCounts()).catch(() => {});
 
-  const [ankrErrors, ankrVolume, jupiterSnapshot, jupiter429, tronsaveSpend, trongridErrors, cmcInfo] = await Promise.all([
+  const [ankrErrors, ankrVolume, jupiterSnapshot, jupiter429, tronsaveSpend, trongridErrors, cmcInfo, cfWorkersUsage] = await Promise.all([
     getAnkrErrorCountsToday(db),
     getAnkrCallVolumeToday(db),
     getJupiterUsageSnapshot(db),
@@ -75,6 +161,7 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
     getTronSaveSpendToday(db),
     getTronGridErrorCountToday(db),
     checkCmcKeyInfo(env),
+    checkCloudflareWorkersUsage(env),
   ]);
 
   const ankrTotal = ankrErrors['429'] + ankrErrors['5xx'] + ankrErrors.network + ankrErrors.other;
@@ -128,6 +215,21 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
       name: 'CoinMarketCap 剩余额度',
       value: `${cmcInfo.remaining}/${cmcInfo.total}`,
       ok: ratio > CMC_REMAINING_LOW_RATIO,
+    });
+  }
+
+  if (cfWorkersUsage) {
+    const ratio = cfWorkersUsage.quota > 0 ? cfWorkersUsage.monthRequests / cfWorkersUsage.quota : 0;
+    rows.push({
+      name: 'Cloudflare Workers 本月请求量',
+      value: `${cfWorkersUsage.monthRequests.toLocaleString()} / ${cfWorkersUsage.quota.toLocaleString()}（${(ratio * 100).toFixed(1)}%，错误 ${cfWorkersUsage.monthErrors} 次） —— Cloudflare 官方计费口径，非估算`,
+      ok: ratio < CF_QUOTA_ALERT_RATIO,
+    });
+  } else if (!env.CLOUDFLARE_API_TOKEN) {
+    rows.push({
+      name: 'Cloudflare Workers 本月请求量',
+      value: '未配置 CLOUDFLARE_API_TOKEN，无法查询',
+      ok: true,
     });
   }
 
