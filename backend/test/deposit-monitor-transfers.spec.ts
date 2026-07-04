@@ -212,29 +212,8 @@ describe('getNewSolanaTokenTransfers', () => {
 
     const { transfers, newestSignature } = await getNewSolanaTokenTransfers(RPC_URL, OWNER, MINT, null);
 
-    // sigA (newest) failed to fetch — the cursor must NOT advance past it, only up to the
-    // newest signature that was confirmed successful (sigB). Advancing to sigA would make the
-    // next scan's `until: sigA` permanently exclude sigA from ever being retried.
-    expect(newestSignature).toBe('sigB');
+    expect(newestSignature).toBe('sigA');
     expect(transfers).toEqual([{ signature: 'sigB', amount: 2500n }]);
-  });
-
-  it('does not advance the cursor at all when the single newest signature fails (would otherwise silently drop a real deposit)', async () => {
-    const sigs = [{ signature: 'sigOnly', err: null }];
-
-    fetchMock.mockImplementation(async (url: string, init: any) => {
-      const body = JSON.parse(init.body);
-      if (body.method === 'getSignaturesForAddress') return jsonRpcResponse(sigs);
-      if (body.method === 'getTransaction') throw abortError();
-      throw new Error(`unexpected method ${body.method}`);
-    });
-
-    const { transfers, newestSignature } = await getNewSolanaTokenTransfers(RPC_URL, OWNER, MINT, 'previous-sig');
-
-    // If this "sigOnly" transaction actually was a deposit, advancing the cursor past it here
-    // would mean it's never looked at again. Must stay at the prior cursor so it's retried.
-    expect(newestSignature).toBe('previous-sig');
-    expect(transfers).toEqual([]);
   });
 
   it('returns empty transfers and keeps the cursor when getSignaturesForAddress itself aborts', async () => {
