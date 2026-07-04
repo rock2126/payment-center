@@ -44,8 +44,12 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
    - [补单详情](#32-get-depositfillorderdetail)
    - [TxHash 校验](#33-get-depositfillordervalidatetxhash)
    - [新增补单（发币+上账）](#34-post-depositfillordersave)
-4. [业务说明与状态机](#四业务说明与状态机)
-5. [错误码](#五错误码)
+4. [待上账明细 API](#四待上账明细-api)
+   - [汇总卡片](#41-get-pendingcreditsummary)
+   - [分组列表](#42-get-pendingcreditlist)
+   - [关联链上订单明细](#43-get-pendingcreditdetail)
+5. [业务说明与状态机](#五业务说明与状态机)
+6. [错误码](#六错误码)
 
 ---
 
@@ -605,7 +609,157 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 
 ---
 
-## 四、业务说明与状态机
+## 四、待上账明细 API
+
+> **模块位置**：资产管理 → 待上账明细
+> **数据来源**：`musd_deposit` 表（MUSD 已发放到用户 MUSD 交易钱包地址，等待 Java `trade-core` 轮询
+> `GET /musd-deposits/pending` 回调确认后记入用户交易账户余额，见 `privy-routes.ts`）。
+> **「待上账」定义**：`notified_at IS NULL`（Java 尚未回调确认上账）且 `status != 'failed'`（排除终态失败，需走
+> 入金补单人工处理，非本模块范畴）。包含两种子状态：
+>   - `pending`（MUSD 发放交易已提交，等待 Safeheron 确认上链）
+>   - `confirmed`（MUSD 已确认到账，等待 Java 轮询通知；含因未达 `(交易账户,链+币种)` 累计最低入金额
+>     被暂缓通知的部分）
+> **分组维度**：收款地址（`musdAddress`，即用户 MUSD 交易钱包地址）+ 链网络（`chainNetwork`，已是
+> `Solana`/`Ethereum`/`Tron` 人话值，无需再做 chainId 映射）+ 币种（`coinKey` 去掉链前缀，如
+> `SOL_USDC` → `USDC`）。「关联链上订单数」= 该分组下 `musd_deposit` 行数（每行对应一笔独立的入金
+> → MUSD 发放）。
+> ⚠️ 与「归集管理」的「待归集列表」（§1.1）是完全不同的概念：待归集是**已上账**（`user_balances`
+> 已入账）但尚未从用户子钱包归集到平台金库的余额；待上账明细是**尚未上账**（还没进 `user_balances`）
+> 的在途 MUSD。
+> **顶部卡片集合**（§4.1）另有一个数据源：`token_configs` 表 `deposit_enabled=true` 的链+币种组合，
+> 决定「哪些卡片会出现」；`musd_deposit` 只决定「每张卡片里的金额」。
+
+---
+
+### 4.1 GET /pendingCredit/summary
+
+**顶部汇总卡片** — 按链网络+币种聚合待上账数额（无需参数）。
+
+> ⚠️ **卡片集合固定，不是按有数据的分组动态出现**：返回的 records 固定对应 `token_configs` 表中
+> `deposit_enabled=true` 的全部链+币种组合，即使某组合当前没有任何待上账记录也会展示一张
+> `pendingAmount=0` 的卡片（而不是缺卡）。当前生产环境 `deposit_enabled=true` 的组合共 5 个：
+> `ETH_USDC`、`ETH_USDT`、`SOL_USDC`、`SOL_USDT`、`TRON_USDT`（`ARB_*`、`BSC_*`、`TRON_USDC`
+> 均为 `deposit_enabled=false`，不出现在卡片里）。新增/下线某条链的入金支持只需在「出入金币种配置」
+> （§`/tokenConfig/updateStatus`）里改 `deposit_enabled`，本接口自动同步，无需改代码。
+
+**返回示例**（对齐当前生产 5 个启用组合，`Solana-USDC` 有 2 笔待上账，其余为 0）：
+```json
+{
+  "success": true,
+  "data": {
+    "records": [
+      { "chainNetwork": "Ethereum", "chainId": "ETH", "token": "USDC", "label": "Ethereum-USDC",
+        "pendingAmount": "0.0000", "pendingCount": 0, "addressCount": 0 },
+      { "chainNetwork": "Ethereum", "chainId": "ETH", "token": "USDT", "label": "Ethereum-USDT",
+        "pendingAmount": "0.0000", "pendingCount": 0, "addressCount": 0 },
+      { "chainNetwork": "Solana", "chainId": "SOL", "token": "USDC", "label": "Solana-USDC",
+        "pendingAmount": "0.5660", "pendingCount": 2, "addressCount": 1 },
+      { "chainNetwork": "Solana", "chainId": "SOL", "token": "USDT", "label": "Solana-USDT",
+        "pendingAmount": "0.0000", "pendingCount": 0, "addressCount": 0 },
+      { "chainNetwork": "Tron", "chainId": "TRON", "token": "USDT", "label": "Tron-USDT",
+        "pendingAmount": "0.0000", "pendingCount": 0, "addressCount": 0 }
+    ]
+  }
+}
+```
+
+| 字段 | 说明 |
+|------|------|
+| `chainNetwork` | 链网络（`Solana`/`Ethereum`/`Tron`） |
+| `chainId` | 链短代码（`SOL`/`ETH`/`TRON`，来自 `token_configs.chain_id`） |
+| `token` | 币种符号（`USDC`/`USDT`） |
+| `label` | 卡片标题，`{链网络}-{币种}` |
+| `pendingAmount` | 该链+币种下待上账总额（人类可读，4 位小数；无数据时为 `"0.0000"`） |
+| `pendingCount` | 待上账笔数（关联链上订单数之和；无数据时为 `0`） |
+| `addressCount` | 涉及的收款地址数（无数据时为 `0`） |
+
+---
+
+### 4.2 GET /pendingCredit/list
+
+**分组列表** — 按收款地址+链网络+币种分组的分页表格（对应原型图主表格）。
+
+**查询参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `address` | string | 否 | 按收款钱包地址模糊搜索 |
+| `chainNetwork` | string | 否 | 按链网络精确筛选（`Solana`/`Ethereum`/`Tron`） |
+| `token` | string | 否 | 按币种筛选（`USDC`/`USDT`，大小写不敏感） |
+| `current` / `pageSize` | number | 否 | 分页 |
+
+**返回字段（每条 records）**：
+
+| 字段 | 说明 |
+|------|------|
+| `address` | 收款地址 |
+| `chainNetwork` | 链网络 |
+| `token` | 币种 |
+| `pendingAmount` | 该分组待上账数额（人类可读，4 位小数） |
+| `orderCount` | 关联链上订单数 |
+| `lastUpdated` | 最后更新时间（ms，取 `confirmedAt ?? createdAt` 最大值） |
+
+**返回示例**：
+```json
+{
+  "success": true,
+  "data": {
+    "records": [
+      { "address": "0x4f21...3dgew1", "chainNetwork": "Ethereum", "token": "USDT",
+        "pendingAmount": "0.7100", "orderCount": 4, "lastUpdated": 1767065966000 }
+    ],
+    "total": 43, "current": 1, "pageSize": 20, "pages": 3
+  }
+}
+```
+
+---
+
+### 4.3 GET /pendingCredit/detail
+
+**关联链上订单明细** — 点击表格「详情」展开某一分组下的逐笔记录。
+
+**查询参数**：
+
+| 参数 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `address` | string | **是** | 收款地址（与列表行一致） |
+| `chainNetwork` | string | **是** | 链网络（`Solana`/`Ethereum`/`Tron`） |
+| `token` | string | **是** | 币种（`USDC`/`USDT`） |
+| `current` / `pageSize` | number | 否 | 分页 |
+
+**返回字段（每条 records）**：
+
+| 字段 | 说明 |
+|------|------|
+| `id` | `musd_deposit` 主键 |
+| `depositTxHash` | 关联入金 tx（原始链上交易，唯一防重键） |
+| `musdTxHash` | MUSD 发放交易签名（`pending` 阶段可能为 `null`，确认后回填） |
+| `amount` | 数量（人类可读，4 位小数） |
+| `coinKey` | 原始入金 coinKey（如 `SOL_USDC`） |
+| `status` | `pending` \| `confirmed` |
+| `uiStatus` | `待确认上链` \| `待通知上账` |
+| `createdAt` | MUSD 发放发起时间（ms） |
+| `confirmedAt` | MUSD 上链确认时间（ms，`pending` 阶段为 `null`） |
+
+**返回示例**：
+```json
+{
+  "success": true,
+  "data": {
+    "records": [
+      { "id": 1024, "depositTxHash": "abc123...", "musdTxHash": "5xZ...def", "amount": "0.1800",
+        "coinKey": "TRON_USDT", "status": "confirmed", "uiStatus": "待通知上账",
+        "createdAt": 1767065900000, "confirmedAt": 1767065966000 }
+    ],
+    "total": 4, "current": 1, "pageSize": 20, "pages": 1
+  }
+}
+```
+
+---
+
+## 五、业务说明与状态机
 
 ### 归集执行器（cron `*/5 * * * *`）
 1. 读 `status=active` 策略；**无 active 策略 → 回退全量兜底 sweep**。

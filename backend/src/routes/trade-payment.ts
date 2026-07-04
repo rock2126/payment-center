@@ -65,11 +65,16 @@
  *   POST /hotWalletMonitor/setAlert     — 设置某监听币种的超低/超高预警阈值
  *   POST /hotWalletMonitor/removeToken  — 移除监听币种
  *   POST /hotWalletMonitor/migrateLegacy— 一次性迁移 cron/wallet-monitor.ts 里写死的监控项（幂等，可重复调用）
+ *
+ * 待上账明细（资产管理）：
+ *   GET  /pendingCredit/summary         — 按链网络+币种汇总待上账数额（顶部卡片）
+ *   GET  /pendingCredit/list            — 按收款地址+链网络+币种分组的分页列表
+ *   GET  /pendingCredit/detail          — 单个分组下的关联链上订单明细（点击详情展开）
  */
 
 import { Hono } from 'hono';
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and, like, gte, lte, lt, desc, asc, sql, or, inArray } from 'drizzle-orm';
+import { eq, and, like, gte, lte, lt, desc, asc, sql, or, inArray, isNull, ne } from 'drizzle-orm';
 import { randomBytes } from 'crypto';
 import type { Env } from '../index';
 import {
@@ -5767,6 +5772,212 @@ tradePaymentRoutes.post('/collection/strategy/toggle', async (c) => {
     return c.json({ success: true });
   } catch (err: any) {
     console.error('[collection/strategy/toggle] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+// ================================================================
+// 待上账明细（资产管理）
+// ================================================================
+//
+// 数据来源：musd_deposit 表（MUSD 已发放，等待 Java trade-core 轮询 `/musd-deposits/pending`
+// 回调上账到用户交易账户余额，见 privy-routes.ts 的 getPendingDeposits/musd-deposits/pending）。
+// 「待上账」= notified_at 为空（Java 尚未回调确认上账）且非终态失败（status != 'failed'）：
+//   - status=pending   → MUSD 发放交易已提交，等待 Safeheron 确认上链
+//   - status=confirmed → MUSD 已确认到账，等待 Java 轮询通知 trade-core 记入余额
+//     （含因未达累计最低入金额而被暂缓通知的部分，见 musd-deposits/pending 的 cumulative hold-back 逻辑）
+// 分组维度：收款地址(musdAddress) + 链网络(chainNetwork，已是 Solana/Ethereum/Tron 人话值)
+//          + 币种(coinKey 去掉链前缀，如 SOL_USDC → USDC)
+
+const PENDING_CREDIT_NOT_YET_NOTIFIED = and(
+  isNull(musdDeposits.notifiedAt),
+  ne(musdDeposits.status, 'failed'),
+);
+
+function pendingCreditTokenSymbol(coinKey: string | null): string {
+  if (!coinKey) return '';
+  const parts = coinKey.split('_');
+  return parts.length > 1 ? parts.slice(1).join('_') : coinKey;
+}
+
+/**
+ * GET /pendingCredit/summary
+ * 待上账明细 — 顶部卡片：按链网络+币种汇总待上账数额（无需参数）
+ * 卡片集合固定为 token_configs 中 deposit_enabled=true 的全部链+币种组合（即使某组合当前无待上账记录，
+ * 也展示金额为 0 的卡片，而不是只显示当前有数据的分组）。
+ */
+tradePaymentRoutes.get('/pendingCredit/summary', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+
+    const [enabledTokens, pendingRows] = await Promise.all([
+      db.select({ chainId: tokenConfigs.chainId, tokenSymbol: tokenConfigs.tokenSymbol })
+        .from(tokenConfigs)
+        .where(eq(tokenConfigs.depositEnabled, true))
+        .orderBy(asc(tokenConfigs.chainId), asc(tokenConfigs.tokenSymbol))
+        .all(),
+      db.select({
+        chainNetwork: musdDeposits.chainNetwork,
+        coinKey:      musdDeposits.coinKey,
+        pendingAmount: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
+        pendingCount:  sql<number>`COUNT(*)`,
+        addressCount:  sql<number>`COUNT(DISTINCT musd_address)`,
+      }).from(musdDeposits)
+        .where(PENDING_CREDIT_NOT_YET_NOTIFIED)
+        .groupBy(musdDeposits.chainNetwork, musdDeposits.coinKey)
+        .all(),
+    ]);
+
+    // key = "{链网络人话名}::{币种}"，如 "Ethereum::USDT"
+    const pendingByKey = new Map(pendingRows.map(r => [
+      `${r.chainNetwork ?? ''}::${pendingCreditTokenSymbol(r.coinKey)}`,
+      r,
+    ]));
+
+    const records = enabledTokens.map(t => {
+      const chainNetwork = chainIdToNetwork(t.chainId);
+      const token = t.tokenSymbol;
+      const match = pendingByKey.get(`${chainNetwork}::${token}`);
+      return {
+        chainNetwork,
+        chainId:       t.chainId,
+        token,
+        label:         `${chainNetwork}-${token}`,
+        pendingAmount: parseFloat(match?.pendingAmount ?? '0').toFixed(4),
+        pendingCount:  Number(match?.pendingCount ?? 0),
+        addressCount:  Number(match?.addressCount ?? 0),
+      };
+    });
+
+    return c.json({ success: true, data: { records } });
+  } catch (err: any) {
+    console.error('[pendingCredit/summary] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /pendingCredit/list
+ * 待上账明细 — 按收款地址+链网络+币种分组的分页列表
+ * Query: address（收款地址模糊）、chainNetwork（Solana/Ethereum/Tron 精确）、token（币种，如 USDC/USDT）、current、pageSize
+ */
+tradePaymentRoutes.get('/pendingCredit/list', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q  = c.req.query();
+
+    const addressQ = q.address       || '';
+    const chainQ   = q.chainNetwork  || q.chainId || '';
+    const tokenQ   = (q.token || '').trim().toUpperCase();
+    const current  = Math.max(1, parseInt(q.current  || '1',  10));
+    const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+
+    const conditions: any[] = [PENDING_CREDIT_NOT_YET_NOTIFIED];
+    if (chainQ)   conditions.push(eq(musdDeposits.chainNetwork, chainQ));
+    if (tokenQ)   conditions.push(like(musdDeposits.coinKey, `%_${tokenQ}`));
+    if (addressQ) conditions.push(like(musdDeposits.musdAddress, `%${addressQ}%`));
+    const whereClause = and(...conditions);
+
+    // 分组明细：管理后台待上账队列规模有限，按分组行取全量后在内存分页（同 /pendingBridge/userList 惯例）
+    const grouped = await db.select({
+      address:      musdDeposits.musdAddress,
+      chainNetwork: musdDeposits.chainNetwork,
+      coinKey:      musdDeposits.coinKey,
+      pendingAmount: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
+      orderCount:    sql<number>`COUNT(*)`,
+      lastUpdated:   sql<number>`MAX(COALESCE(confirmed_at, created_at))`,
+    }).from(musdDeposits)
+      .where(whereClause)
+      .groupBy(musdDeposits.musdAddress, musdDeposits.chainNetwork, musdDeposits.coinKey)
+      .all();
+
+    grouped.sort((a, b) => Number(b.lastUpdated) - Number(a.lastUpdated));
+
+    const total  = grouped.length;
+    const offset = (current - 1) * pageSize;
+    const page   = grouped.slice(offset, offset + pageSize);
+
+    const records = page.map(r => ({
+      address:       r.address,
+      chainNetwork:  r.chainNetwork ?? '',
+      coinKey:       r.coinKey,
+      token:         pendingCreditTokenSymbol(r.coinKey),
+      pendingAmount: parseFloat(r.pendingAmount ?? '0').toFixed(4),
+      orderCount:    Number(r.orderCount),
+      lastUpdated:   Number(r.lastUpdated),
+    }));
+
+    return c.json({
+      success: true,
+      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) },
+    });
+  } catch (err: any) {
+    console.error('[pendingCredit/list] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /pendingCredit/detail
+ * 待上账明细 — 单个 收款地址+链网络+币种 分组下的关联链上订单明细（点击「详情」展开）
+ * Query: address（必填）、chainNetwork（必填）、token（必填）、current、pageSize
+ */
+tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q  = c.req.query();
+
+    const address      = q.address      || '';
+    const chainNetwork = q.chainNetwork || q.chainId || '';
+    const token        = (q.token || '').trim().toUpperCase();
+    if (!address || !chainNetwork || !token) {
+      return c.json({ success: false, code: 400, msg: 'address, chainNetwork, token required' }, 400);
+    }
+
+    const current  = Math.max(1, parseInt(q.current  || '1',  10));
+    const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
+    const offset   = (current - 1) * pageSize;
+
+    const whereClause = and(
+      PENDING_CREDIT_NOT_YET_NOTIFIED,
+      eq(musdDeposits.musdAddress, address),
+      eq(musdDeposits.chainNetwork, chainNetwork),
+      like(musdDeposits.coinKey, `%_${token}`),
+    );
+
+    const [rows, countRow] = await Promise.all([
+      db.select().from(musdDeposits).where(whereClause)
+        .orderBy(desc(musdDeposits.createdAt))
+        .limit(pageSize).offset(offset).all(),
+      db.select({ total: sql<number>`COUNT(*)` }).from(musdDeposits).where(whereClause).get(),
+    ]);
+
+    const total = Number(countRow?.total ?? 0);
+    const statusLabel: Record<string, string> = {
+      pending:   '待确认上链',
+      confirmed: '待通知上账',
+    };
+    const toMs = (v: any) => v instanceof Date ? v.getTime() : (v ?? null);
+
+    const records = rows.map(r => ({
+      id:            r.id,
+      depositTxHash: r.depositTxHash,
+      musdTxHash:    r.musdTxHash,
+      amount:        parseFloat(r.amount ?? '0').toFixed(4),
+      coinKey:       r.coinKey,
+      chainNetwork:  r.chainNetwork,
+      status:        r.status,
+      uiStatus:      statusLabel[r.status] ?? r.status,
+      createdAt:     toMs(r.createdAt),
+      confirmedAt:   toMs(r.confirmedAt),
+    }));
+
+    return c.json({
+      success: true,
+      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) },
+    });
+  } catch (err: any) {
+    console.error('[pendingCredit/detail] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
