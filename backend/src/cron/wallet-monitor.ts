@@ -11,7 +11,6 @@
  */
 
 import type { Env } from '../index';
-import { D1KVAdapter } from '../services/d1-kv-adapter';
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
 
@@ -46,9 +45,6 @@ const ALERT_THRESHOLDS = {
   trx: 500,   // 500 TRX
   sol: 0.5,   // 0.5 SOL
 } as const;
-
-/** 告警去重间隔（秒）—— 同一链在此时间内只打一次告警 */
-const ALERT_DEDUP_TTL = 6 * 3600; // 6 小时
 
 // ── 余额查询 ─────────────────────────────────────────────────────────────────
 
@@ -212,71 +208,7 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
     '💡 以上仅为链上地址余额，Privy Dashboard 的 Gas Station 余额也请顺手看一眼，别只盯着这张表。',
   ].filter(Boolean).join('\n');
 
-  const sendNow = () => sendLarkTable(header, timestamp, rows, footer, LARK_WEBHOOK_URL);
-
-  // WALLET_MONITOR_DEDUP=false 时跳过所有去重直接发送
-  const dedupEnabled = env.WALLET_MONITOR_DEDUP !== 'false';
-
-  if (!dedupEnabled) {
-    await sendNow();
-    return;
-  }
-
-  if (!env.D1_SAFEHERON_DATABASE) {
-    await sendNow();
-    return;
-  }
-
-  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
-
-  if (hasAlert) {
-    // 告警：每条链单独去重，6 小时内不重复发
-    const alertChains = results
-      .filter((r) => r.below || r.error)
-      .map((r) => r.chain);
-
-    const newAlerts: string[] = [];
-    for (const chain of alertChains) {
-      const dedupKey = `wallet-monitor:alert:${chain}`;
-      const already = await kv.get(dedupKey);
-      if (!already) {
-        await kv.put(dedupKey, '1', { expirationTtl: ALERT_DEDUP_TTL });
-        newAlerts.push(chain);
-      }
-    }
-
-    if (newAlerts.length > 0) {
-      await sendNow();
-    } else {
-      console.log('[WalletMonitor] Alert deduped, skipping Lark notification.');
-    }
-  } else {
-    // 正常巡检：每 4 小时发一次摘要
-    const summaryKey = 'wallet-monitor:summary';
-    const lastSent = await kv.get(summaryKey);
-    if (!lastSent) {
-      await kv.put(summaryKey, '1', { expirationTtl: 4 * 3600 });
-      await sendNow();
-    }
-  }
-}
-
-/**
- * 清除所有告警去重 KV key，下次 cron 会立即重新发送 Lark 通知。
- * 供 API endpoint 调用。
- */
-export async function resetWalletMonitorDedup(env: Env): Promise<{ cleared: string[] }> {
-  if (!env.D1_SAFEHERON_DATABASE) return { cleared: [] };
-  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
-  const chains = ['ETH', 'BNB', 'TRX', 'SOL'];
-  const cleared: string[] = [];
-  for (const chain of chains) {
-    await kv.delete(`wallet-monitor:alert:${chain}`);
-    cleared.push(`wallet-monitor:alert:${chain}`);
-  }
-  await kv.delete('wallet-monitor:summary');
-  cleared.push('wallet-monitor:summary');
-  return { cleared };
+  await sendLarkTable(header, timestamp, rows, footer, LARK_WEBHOOK_URL);
 }
 
 // ── LB/LD 池 MUSD & USDC 余额监控 ────────────────────────────────────────────
@@ -296,9 +228,6 @@ const LBLD_THRESHOLDS = {
   usdc: 1000,   // 1,000 USDC
   musd: 1000,   // 1,000 MUSD
 };
-
-/** 巡检摘要发送间隔：4 小时 */
-const LBLD_SUMMARY_TTL = 4 * 3600;
 
 /** ERC-20 balanceOf via eth_call */
 export async function getEvmErc20Balance(
@@ -505,27 +434,7 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
 
   console.log(`[LbLdMonitor] hasAlert=${hasAlert}`);
 
-  if (hasAlert) {
-    await sendLarkTable(header, timestamp, rows, footer, LBLD_LARK_WEBHOOK_URL);
-  } else if (env.D1_SAFEHERON_DATABASE) {
-    const summaryKey = 'lbld-monitor:summary';
-    const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
-    const lastSent = await kv.get(summaryKey);
-    if (!lastSent) {
-      await kv.put(summaryKey, '1', { expirationTtl: LBLD_SUMMARY_TTL });
-      await sendLarkTable(header, timestamp, rows, footer, LBLD_LARK_WEBHOOK_URL);
-    }
-  }
-}
-
-/**
- * 清除 LB/LD 监控去重 KV key，下次 cron 立即重发 Lark 通知。
- */
-export async function resetLbLdMonitorDedup(env: Env): Promise<{ cleared: string[] }> {
-  if (!env.D1_SAFEHERON_DATABASE) return { cleared: [] };
-  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
-  await kv.delete('lbld-monitor:summary');
-  return { cleared: ['lbld-monitor:summary'] };
+  await sendLarkTable(header, timestamp, rows, footer, LBLD_LARK_WEBHOOK_URL);
 }
 
 /** 旧 LB/LD MUSD 地址，供外部查询用 */
@@ -618,27 +527,6 @@ export async function checkWithdrawalHotWalletBalances(env: Env): Promise<void> 
   await sendLarkTable(header, timestamp, rows, footer, WITHDRAW_HOT_LARK_WEBHOOK_URL);
 }
 
-/** 清除出金热钱包监控去重 KV key，下次 cron 立即重发 Lark 通知。 */
-export async function resetWithdrawHotMonitorDedup(env: Env): Promise<{ cleared: string[] }> {
-  if (!env.D1_SAFEHERON_DATABASE) return { cleared: [] };
-  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
-  const cleared: string[] = [];
-  // 与巡检项一致：SOL/ETH/BSC 各 USDC+USDT+gas，TRON 仅 USDT+gas
-  const combos = [
-    'SOL:USDC', 'SOL:USDT', 'SOL:gas',
-    'ETH:USDC', 'ETH:USDT', 'ETH:gas',
-    'BSC:USDC', 'BSC:USDT', 'BSC:gas',
-    'TRON:USDT', 'TRON:gas',
-  ];
-  for (const ck of combos) {
-    await kv.delete(`withdraw-hot-monitor:alert:${ck}`);
-    cleared.push(`withdraw-hot-monitor:alert:${ck}`);
-  }
-  await kv.delete('withdraw-hot-monitor:summary');
-  cleared.push('withdraw-hot-monitor:summary');
-  return { cleared };
-}
-
 /**
  * 平台钱包健康度监控（§6.1）：检查 USDC 热钱包余额是否低于 healthCapacity 预警阈值，
  * 低于则 Lark 告警，提示人工从冷钱包审批补仓（/admin/platform-wallets/cold-to-hot）。
@@ -705,17 +593,6 @@ export async function checkTronSaveBalance(env: Env): Promise<void> {
 
   console.log(`[TronSaveMonitor] TronSave 内部余额: ${balanceTrx.toFixed(2)} TRX (阈值 ${minTrx})`);
   if (balanceTrx >= minTrx) return;
-
-  // 去重：6 小时内只告警一次
-  if (env.D1_SAFEHERON_DATABASE) {
-    const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
-    const dedupKey = 'tronsave-monitor:low-balance';
-    if (await kv.get(dedupKey)) {
-      console.log('[TronSaveMonitor] Alert deduped.');
-      return;
-    }
-    await kv.put(dedupKey, '1', { expirationTtl: ALERT_DEDUP_TTL });
-  }
 
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   await sendLarkTable(
@@ -786,16 +663,3 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
   await sendLarkTable(header, timestamp, rows, footer, MUSD_WALLET_LARK_WEBHOOK_URL);
 }
 
-/** 清除 MUSD 四钱包监控去重 KV key，下次 cron 立即重发 Lark 通知。 */
-export async function resetMusdWalletMonitorDedup(env: Env): Promise<{ cleared: string[] }> {
-  if (!env.D1_SAFEHERON_DATABASE) return { cleared: [] };
-  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
-  const cleared: string[] = [];
-  for (const w of MUSD_WALLETS) {
-    await kv.delete(`musd-wallet-monitor:alert:${w.label}`);
-    cleared.push(`musd-wallet-monitor:alert:${w.label}`);
-  }
-  await kv.delete('musd-wallet-monitor:summary');
-  cleared.push('musd-wallet-monitor:summary');
-  return { cleared };
-}

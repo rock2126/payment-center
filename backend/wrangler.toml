@@ -19,6 +19,7 @@ account_id = "ec9b597fa02615ca6a0e62b7ff35d0cc"
 crons = [
   "*/1 * * * *",    # Every 1 minute - Deposit scan, auto-bridge, swap orders, task retries, wallet consolidation sweep (§5.2)
   "*/10 * * * *",   # Every 10 minutes - Faucet wallet balance monitoring + Lark alerts
+  "*/15 * * * *",   # Every 15 minutes - Third-party API usage/billing monitoring (Ankr/Jupiter/TronSave/TronGrid/CMC)
   "0 2 * * 7",      # Every Sunday at 2 AM - Weekly cleanup (0 = Sunday)
   "*/30 * * * *",   # Every 30 minutes - Three-way reconciliation (§7.6)
   "0 3 * * *"       # Daily 03:00 - Full-day reconciliation safety net (§7.6)
@@ -68,9 +69,6 @@ WALLET_OWNER_QUORUM_ID = "jo5r9cjerp19p7qh9f95buu7"  # = Mullet-Owner key quorum
 # wrangler secret put ANKR_API_KEY
 # Ankr 域名白名单：须与 Ankr 后台 Allowed domains 完全一致；Worker fetch 默认不带 Referer/Origin，代码手动注入
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
-
-# Wallet balance monitor dedup: 'true'=出现重复告警6小时内不重发, 'false'=每次都发
-WALLET_MONITOR_DEDUP = "false"
 
 # LB/LD 协议金库地址（Solana）— USDC 归集目标 & 余额监控（Safeheron Mullet Collection）
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"

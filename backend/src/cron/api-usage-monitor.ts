@@ -9,14 +9,11 @@
  * 这里每次 tick 读走+清零、落 D1 累加成当天总量——isolate 被回收会丢未落盘的部分，是已知误差。
  * 不是真实账单，每次日报/告警都带一条提醒：真实 credit 余额仍需人工登录 Ankr 控制台核对。
  *
- * 复用 wallet-monitor.ts 的 sendLarkTable 卡片 + D1KVAdapter 去重，不引入新机制。
- * 独立 webhook（区别于其它巡检用的告警频道），走每 10 分钟 cron 复用 tick：
- *   - 任一指标超阈值 → 立即告警（6h 去重）
- *   - 否则每天发一次routine 日报（~20h 去重）
+ * 复用 wallet-monitor.ts 的 sendLarkTable 卡片，不引入新机制。不做去重——独立 webhook
+ * （区别于其它巡检用的告警频道），独立 cron trigger 每 15 分钟一趟，每次都发最新卡片。
  */
 
 import type { Env } from '../index';
-import { D1KVAdapter } from '../services/d1-kv-adapter';
 import { sendLarkTable, type LarkTableRow } from './wallet-monitor';
 import { drainAnkrCallCounts } from '../ankr-fetch-patch';
 import {
@@ -31,9 +28,6 @@ import {
 
 const BILLING_LARK_WEBHOOK_URL =
   'https://open.larksuite.com/open-apis/bot/v2/hook/c5e73964-f874-4435-92b2-a3c1a32c1061';
-
-const ALERT_DEDUP_TTL = 6 * 3600;
-const DAILY_DIGEST_TTL = 20 * 3600; // 一天内首个 */10 tick 发一次，不是精确 24h 周期
 
 const ANKR_ERROR_ALERT_THRESHOLD = 20;
 const TRONGRID_ERROR_ALERT_THRESHOLD = 10;
@@ -69,7 +63,6 @@ async function checkCmcKeyInfo(env: Env): Promise<{ remaining: number; total: nu
 export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   const db = env.D1_SAFEHERON_DATABASE;
   if (!db) return;
-  const kv = new D1KVAdapter(db);
 
   // 把内存里攒的 Ankr 调用计数（每次请求同步 +1，零 I/O）落盘，再读当天累计总量。
   await recordAnkrCallVolume(db, drainAnkrCallCounts()).catch(() => {});
@@ -143,20 +136,8 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   const footer =
     '📌 提醒：Ankr/TronGrid 官方都没有用量查询接口，以上请求量/错误数是自建近似计数，不是真实账单——请定期登录 https://www.ankr.com 控制台核对真实 credit/账单余额。';
 
-  if (hasAlert) {
-    const alertDedupKey = 'usage-monitor:alert';
-    if (!(await kv.get(alertDedupKey))) {
-      await kv.put(alertDedupKey, '1', { expirationTtl: ALERT_DEDUP_TTL });
-      // 告警已经把当天摘要发了一遍，顺带占掉日报名额，避免同一 tick 内重复推两张卡片
-      await kv.put('usage-monitor:daily-digest', '1', { expirationTtl: DAILY_DIGEST_TTL });
-      await sendLarkTable('🚨 第三方 API 用量告警', timestamp, rows, `⚠️ 至少一项指标超过阈值。${footer}`, BILLING_LARK_WEBHOOK_URL);
-    }
-    return;
-  }
-
-  const digestDedupKey = 'usage-monitor:daily-digest';
-  if (!(await kv.get(digestDedupKey))) {
-    await kv.put(digestDedupKey, '1', { expirationTtl: DAILY_DIGEST_TTL });
-    await sendLarkTable('📊 第三方 API 用量日报', timestamp, rows, footer, BILLING_LARK_WEBHOOK_URL);
-  }
+  // 不做去重：每次 15 分钟 tick 都发一张最新卡片。
+  const title = hasAlert ? '🚨 第三方 API 用量告警' : '💳 第三方 API 用量日报';
+  const finalFooter = hasAlert ? `⚠️ 至少一项指标超过阈值。${footer}` : footer;
+  await sendLarkTable(title, timestamp, rows, finalFooter, BILLING_LARK_WEBHOOK_URL);
 }

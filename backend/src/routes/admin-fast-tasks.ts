@@ -12,6 +12,7 @@ import { Hono } from 'hono';
 import type { Env } from '../index';
 import { runFastCronTasks } from '../cron/fast-tasks';
 import { reconcileMonitoredWallets } from './deposit-monitor';
+import { checkThirdPartyApiUsage } from '../cron/api-usage-monitor';
 
 const adminFastTasksRoutes = new Hono<{ Bindings: Env }>();
 
@@ -57,6 +58,20 @@ adminFastTasksRoutes.post('/reconcile-wallets', async (c) => {
     return c.json({ success: true, ...result });
   } catch (error: any) {
     console.error('[AdminFastTasks] reconcile-wallets failed:', error);
+    return c.json({ success: false, error: error.message }, 500);
+  }
+});
+
+/** 手动触发第三方 API 用量监控（原本挂在每 15 分钟一趟的 cron 上），供本地/远程手测用。 */
+adminFastTasksRoutes.post('/usage-monitor', async (c) => {
+  if (!requireAdminKey(c.env, c.req)) {
+    return c.json({ success: false, error: 'Unauthorized' }, 401);
+  }
+  try {
+    await checkThirdPartyApiUsage(c.env);
+    return c.json({ success: true });
+  } catch (error: any) {
+    console.error('[AdminFastTasks] usage-monitor failed:', error);
     return c.json({ success: false, error: error.message }, 500);
   }
 });
