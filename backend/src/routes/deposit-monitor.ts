@@ -428,34 +428,17 @@ export async function getSolanaDepositTransaction(
   try {
     console.log(`[getSolanaDepositTransaction] 🔍 Querying for wallet=${walletAddress.slice(0, 12)}... token=${tokenMint.slice(0, 12)}...`);
     
-    // 🔥 第一步：获取该钱包的Token Account地址（USDC/USDT等代币账户）
-    let tokenAccountAddress: string | null = null;
+    // 🔥 第一步：ATA 地址本地推导，不需要 getTokenAccountsByOwner 查一次 RPC
+    let tokenAccountAddress: string;
     try {
-      const tokenAccountsResponse = await fetchWithTimeout(rpcUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'getTokenAccountsByOwner',
-          params: [
-            walletAddress,
-            { mint: tokenMint },
-            { encoding: 'jsonParsed' }
-          ],
-        }),
-      });
-      
-      const tokenAccountsResult = await tokenAccountsResponse.json() as any;
-      if (tokenAccountsResult.result?.value?.length > 0) {
-        tokenAccountAddress = tokenAccountsResult.result.value[0].pubkey;
-        console.log(`[getSolanaDepositTransaction] 📍 Found Token Account: ${tokenAccountAddress.slice(0, 12)}...`);
-      } else {
-        console.warn(`[getSolanaDepositTransaction] ⚠️ No Token Account found for ${tokenMint.slice(0, 12)}...`);
-        return null;
-      }
+      const { PublicKey } = await import('@solana/web3.js');
+      const { getAssociatedTokenAddressSync } = await import('@solana/spl-token');
+      tokenAccountAddress = getAssociatedTokenAddressSync(
+        new PublicKey(tokenMint), new PublicKey(walletAddress), true,
+      ).toBase58();
+      console.log(`[getSolanaDepositTransaction] 📍 Token Account: ${tokenAccountAddress.slice(0, 12)}...`);
     } catch (err) {
-      console.error(`[getSolanaDepositTransaction] ❌ Failed to get Token Account:`, err);
+      console.error(`[getSolanaDepositTransaction] ❌ Failed to derive Token Account:`, err);
       return null;
     }
     
@@ -573,6 +556,7 @@ async function getNewTronTokenTransfers(
   contractAddress: string,
   ankrApiKey: string,
   cursorBlock: number | null,
+  preFetchedLatestBlock?: number | null,
 ): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> {
   if (!ankrApiKey) return { transfers: [], newestBlock: cursorBlock };
   const url = `https://rpc.ankr.com/tron_jsonrpc/${ankrApiKey}`;
@@ -592,8 +576,13 @@ async function getNewTronTokenTransfers(
     const toTopic = '0x' + tronAddressToAbiParam(walletAddress);
     const contractHex = '0x' + tronAddressToAbiParam(contractAddress).slice(24);
 
-    const bnData = await rpc('eth_blockNumber', []);
-    const latestBlock = parseInt(bnData?.result, 16);
+    // 同一钱包多个币种共用一次 eth_blockNumber（调用方传入），减少重复请求；
+    // 没传（如独立调用场景）就自己查一次，兼容旧调用方式。
+    let latestBlock = preFetchedLatestBlock ?? 0;
+    if (!latestBlock) {
+      const bnData = await rpc('eth_blockNumber', []);
+      latestBlock = parseInt(bnData?.result, 16);
+    }
     if (!latestBlock) return { transfers: [], newestBlock: cursorBlock };
 
     const earliestAllowed = latestBlock - MAX_LOOKBACK_BLOCKS;
@@ -654,20 +643,26 @@ async function getNewEvmTokenTransfers(
   contractAddress: string,
   cursorBlock: number | null,
   ankrFallbackUrl?: string,
+  preFetchedLatestBlock?: number | null,
 ): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> {
   const MAX_LOOKBACK_BLOCKS = 7200;
 
-  async function scan(url: string): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null } | null> {
+  async function scan(url: string, knownLatestBlock?: number | null): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null } | null> {
     try {
       const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
       const toTopic = '0x' + walletAddress.replace(/^0x/, '').toLowerCase().padStart(64, '0');
 
-      const blockNumResp = await fetchWithTimeout(url, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
-      });
-      const blockNumData = await blockNumResp.json() as any;
-      const latestBlock: number = parseInt(blockNumData.result, 16);
+      // 同一钱包多个币种共用一次 eth_blockNumber（调用方传入，仅对主 RPC 生效）；
+      // 没传或走的是备用 RPC 就自己查一次。
+      let latestBlock = knownLatestBlock ?? 0;
+      if (!latestBlock) {
+        const blockNumResp = await fetchWithTimeout(url, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
+        });
+        const blockNumData = await blockNumResp.json() as any;
+        latestBlock = parseInt(blockNumData.result, 16);
+      }
       if (!latestBlock) return null;
 
       const earliestAllowed = latestBlock - MAX_LOOKBACK_BLOCKS;
@@ -697,7 +692,7 @@ async function getNewEvmTokenTransfers(
     }
   }
 
-  const primary = await scan(rpcUrl);
+  const primary = await scan(rpcUrl, preFetchedLatestBlock);
   if (primary) return primary;
   if (ankrFallbackUrl && ankrFallbackUrl !== rpcUrl) {
     const fallback = await scan(ankrFallbackUrl);
@@ -751,20 +746,14 @@ async function getNewSolanaTokenTransfers(
   sinceSignature: string | null,
 ): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestSignature: string | null }> {
   try {
-    let tokenAccountAddress: string | null = null;
-    const tokenAccountsResponse = await fetchWithTimeout(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 1, method: 'getTokenAccountsByOwner',
-        params: [walletAddress, { mint: tokenMint }, { encoding: 'jsonParsed' }],
-      }),
-    });
-    const tokenAccountsResult = await tokenAccountsResponse.json() as any;
-    if (!(tokenAccountsResult.result?.value?.length > 0)) {
-      return { transfers: [], newestSignature: sinceSignature };
-    }
-    tokenAccountAddress = tokenAccountsResult.result.value[0].pubkey;
+    // ATA 地址是 (mint, owner) 的确定性推导结果，本地算就行，不需要 getTokenAccountsByOwner
+    // 查一次 RPC 才能拿到——入金都打到标准 ATA，与 batchSolanaTokenBalances 用的是同一套推导，
+    // 已验证等价。省下这次 RPC 调用是这条路径 Ankr 成本最大的一块（每钱包每币种每轮都会调）。
+    const { PublicKey } = await import('@solana/web3.js');
+    const { getAssociatedTokenAddressSync } = await import('@solana/spl-token');
+    const tokenAccountAddress = getAssociatedTokenAddressSync(
+      new PublicKey(tokenMint), new PublicKey(walletAddress), true,
+    ).toBase58();
 
     const sigParams: Record<string, unknown> = { limit: 30 };
     if (sinceSignature) sigParams.until = sinceSignature;
@@ -850,6 +839,33 @@ export async function checkWalletDeposits(
     batchBalances = null;
   }
 
+  // ⚡ 同一钱包的多个币种（USDC/USDT）共用同一个"最新区块号"——分开查是纯浪费
+  // （Ankr 账单里 eth_blockNumber 一天几万次的大头）。这里查一次，下面按币种扫转账时传进去。
+  let sharedLatestBlock: number | null = null;
+  if (chain === 'ethereum' || chain === 'bsc') {
+    try {
+      const bnResp = await fetchWithTimeout(rpcUrl, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
+      });
+      const bnData = await bnResp.json() as any;
+      sharedLatestBlock = parseInt(bnData?.result, 16) || null;
+    } catch (e) {
+      console.warn(`[DepositMonitor] 预取 ${chain} blockNumber 失败，逐币种各自查: ${e instanceof Error ? e.message : e}`);
+    }
+  } else if (chain === 'tron' && env.ANKR_API_KEY) {
+    try {
+      const bnResp = await fetchWithTimeout(`https://rpc.ankr.com/tron_jsonrpc/${env.ANKR_API_KEY}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
+      });
+      const bnData = await bnResp.json() as any;
+      sharedLatestBlock = parseInt(bnData?.result, 16) || null;
+    } catch (e) {
+      console.warn(`[DepositMonitor] 预取 tron blockNumber 失败，逐币种各自查: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
   for (const [symbol, config] of Object.entries(tokens)) {
     try {
       let balanceResult: { balance: string; formatted: string };
@@ -894,7 +910,7 @@ export async function checkWalletDeposits(
       } else if (chain === 'tron') {
         const cursorRaw = await env.KV?.get(cursorKey);
         const cursor = cursorRaw ? parseInt(cursorRaw, 10) : null;
-        const { transfers, newestBlock } = await getNewTronTokenTransfers(walletAddress, config.address, env.ANKR_API_KEY ?? '', cursor);
+        const { transfers, newestBlock } = await getNewTronTokenTransfers(walletAddress, config.address, env.ANKR_API_KEY ?? '', cursor, sharedLatestBlock);
         newTransfers = transfers;
         if (newestBlock != null && newestBlock !== cursor) {
           await env.KV?.put(cursorKey, String(newestBlock));
@@ -905,7 +921,7 @@ export async function checkWalletDeposits(
           : undefined;
         const cursorRaw = await env.KV?.get(cursorKey);
         const cursor = cursorRaw ? parseInt(cursorRaw, 10) : null;
-        const { transfers, newestBlock } = await getNewEvmTokenTransfers(rpcUrl, walletAddress, config.address, cursor, ankrEvmUrl);
+        const { transfers, newestBlock } = await getNewEvmTokenTransfers(rpcUrl, walletAddress, config.address, cursor, ankrEvmUrl, sharedLatestBlock);
         newTransfers = transfers;
         if (newestBlock != null && newestBlock !== cursor) {
           await env.KV?.put(cursorKey, String(newestBlock));
