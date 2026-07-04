@@ -806,7 +806,7 @@ public class TradeSolanaSyncCron {
     }
 
     /**
-     * Safeheron 出金最终确认 + 回调 trade-core（每 30 秒执行一次）
+     * Safeheron 出金最终确认 + 回调 trade-core（每 5 秒执行一次）
      *
      * 新出金流程的确认环节。背景：trade-core 收到第一次完成回调后即把记录置"完成态"、之后拒绝任何更新
      * （"上链记录状态已完成"）。所以提交时【不能】把 Safeheron txKey 回调给它，否则真实 txHash 再也写不进去。
@@ -822,7 +822,7 @@ public class TradeSolanaSyncCron {
      * 不会再被用 Privy 端点查 Safeheron txKey 而把状态写乱。不设时间窗（出金可能挂人工审核 >24h 仍需确认），
      * 历史旧记录由"回调被拒已完成→自愈置 SUCCESS"一轮清理。完全信任 Safeheron 状态，不做链上 RPC 确认。
      */
-    @Scheduled(cron = "0/30 * * * * ?")
+    @Scheduled(cron = "0/5 * * * * ?")
     public void pollSafeheronWithdrawAndCallback() {
         try {
             List<PrivyTransactionEntity> list = privyTransactionService.getPendingWithdrawals(50);
