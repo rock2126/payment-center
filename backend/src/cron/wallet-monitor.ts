@@ -217,9 +217,6 @@ const MUSD_MINT_ADDRESS = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
 const USDC_MINT_ADDRESS = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const USDT_MINT_ADDRESS = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'; // SPL USDT (6 decimals)
 
-/** MUSD 托管钱包地址（与 USDC 池地址不同，可用 env.MUSD_WALLET_ADDRESS 覆盖） */
-const MUSD_WALLET_ADDRESS_DEFAULT = '9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y';
-
 /** 旧 LB/LD Privy 钱包 MUSD 地址（额外监控） */
 const MUSD_OLD_LBLD_ADDRESS = 'CB2TLpJBT27b1m1eKFm7ugRNHkx8WmEUa2kyjg8rZw7U';
 
@@ -325,7 +322,6 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
   const solAddress  = env.LB_LD_SOL_ADDRESS;
   const evmAddress  = (env as any).LB_LD_EVM_ADDRESS  as string | undefined;
   const tronAddress = (env as any).LB_LD_TRON_ADDRESS as string | undefined;
-  const musdAddress = env.MUSD_WALLET_ADDRESS || MUSD_WALLET_ADDRESS_DEFAULT;
 
   if (!solAddress) {
     console.warn('[LbLdMonitor] LB_LD_SOL_ADDRESS not configured, skipping');
@@ -342,12 +338,11 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
     (env.ANKR_API_KEY ? `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/bsc');
 
   const [
-    solUsdcRes, solUsdtRes, musdRes, musdOldLbLdRes, ethUsdcRes, ethUsdtRes, bscUsdtRes, tronUsdtRes,
+    solUsdcRes, solUsdtRes, musdOldLbLdRes, ethUsdcRes, ethUsdtRes, bscUsdtRes, tronUsdtRes,
     solGasRes, ethGasRes, bscGasRes, tronGasRes,
   ] = await Promise.allSettled([
     getSplTokenBalance(solRpcUrl, solAddress,           USDC_MINT_ADDRESS),
     getSplTokenBalance(solRpcUrl, solAddress,           USDT_MINT_ADDRESS),
-    getSplTokenBalance(solRpcUrl, musdAddress,          MUSD_MINT_ADDRESS),
     getSplTokenBalance(solRpcUrl, MUSD_OLD_LBLD_ADDRESS, MUSD_MINT_ADDRESS),
     evmAddress   ? getEvmErc20Balance(ethRpcUrl, ETH_USDC_CONTRACT,  evmAddress,  6)  : Promise.resolve(null as null),
     evmAddress   ? getEvmErc20Balance(ethRpcUrl, ETH_USDT_CONTRACT,  evmAddress,  6)  : Promise.resolve(null as null),
@@ -365,7 +360,6 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
 
   const solUsdc      = val(solUsdcRes);
   const solUsdt      = val(solUsdtRes);
-  const musd         = val(musdRes);
   const musdOldLbLd  = val(musdOldLbLdRes);
   const ethUsdc      = val(ethUsdcRes);
   const ethUsdt      = val(ethUsdtRes);
@@ -378,7 +372,6 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
 
   const solUsdcErr     = err(solUsdcRes);
   const solUsdtErr     = err(solUsdtRes);
-  const musdErr        = err(musdRes);
   const musdOldLbLdErr = err(musdOldLbLdRes);
   const ethUsdcErr     = evmAddress  ? err(ethUsdcRes)  : undefined;
   const ethUsdtErr     = evmAddress  ? err(ethUsdtRes)  : undefined;
@@ -398,7 +391,6 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
   const hasAlert =
     below(solUsdc) || !!solUsdcErr ||
     below(solUsdt) || !!solUsdtErr ||
-    (musd !== null && musd < LBLD_THRESHOLDS.musd) || !!musdErr ||
     (musdOldLbLd !== null && musdOldLbLd < LBLD_THRESHOLDS.musd) || !!musdOldLbLdErr ||
     (evmAddress  && (below(ethUsdc) || !!ethUsdcErr || below(ethUsdt) || !!ethUsdtErr || below(bscUsdt) || !!bscUsdtErr)) ||
     (tronAddress && (below(tronUsdt) || !!tronUsdtErr)) ||
@@ -415,7 +407,6 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
   const rows = [
     toRow('SOL USDC',        solUsdc,     solUsdcErr,     solAddress),
     toRow('SOL USDT',        solUsdt,     solUsdtErr,     solAddress),
-    toRow('SOL MUSD',        musd,        musdErr,        musdAddress,          LBLD_THRESHOLDS.musd),
     toRow('SOL MUSD (旧LB)', musdOldLbLd, musdOldLbLdErr, MUSD_OLD_LBLD_ADDRESS, LBLD_THRESHOLDS.musd),
     evmAddress  ? toRow('ETH USDC', ethUsdc,  ethUsdcErr,  evmAddress)  : null,
     evmAddress  ? toRow('ETH USDT', ethUsdt,  ethUsdtErr,  evmAddress)  : null,
