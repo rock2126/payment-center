@@ -87,12 +87,12 @@ export class CoboApiHandler {
         walletId
       );
 
-      // 查询充值地址 = App 活跃信号，标记为热钱包（12 小时内入金扫描 cron 优先扫描）
+      // 查询充值地址 = App 活跃信号，标记为热钱包（4 小时内入金扫描 cron 优先扫描）
       const HOT_CHAIN_MAP: Record<string, string> = { SOL: 'solana', ETH: 'ethereum', TRON: 'tron', BSC: 'bsc' };
       const hotChain = HOT_CHAIN_MAP[chainId.toUpperCase()];
       if (hotChain) {
         this._executionCtx?.waitUntil(
-          Promise.resolve(this.env.KV?.put(`deposit:hot:${hotChain}:${result.address}`, '1', { expirationTtl: 43200 }))
+          Promise.resolve(this.env.KV?.put(`deposit:hot:${hotChain}:${result.address}`, '1', { expirationTtl: 14400 }))
             .catch((err: any) => console.error('[getDepositAddress] mark hot failed:', err))
         );
       }

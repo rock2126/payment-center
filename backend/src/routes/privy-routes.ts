@@ -1354,7 +1354,7 @@ export function createCoboRoutes() {
 
         // 标记热钱包（钉钉返回地址，说明用户即将充値）
         if (walletAddress) {
-          await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 43200 });
+          await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 14400 });
         }
 
         // 已有钱包：仅【查询】MUSD 钱包（不创建——只新注册才建，存量用户保持单钱包+回退）
@@ -1434,7 +1434,7 @@ export function createCoboRoutes() {
       await addMonitoredWallet(c.env, 'solana', wallet.address, String(accountId));
 
       // 标记热钱包（新建钱包，说明用户即将充值）
-      await c.env.KV?.put(`deposit:hot:solana:${wallet.address}`, '1', { expirationTtl: 43200 });
+      await c.env.KV?.put(`deposit:hot:solana:${wallet.address}`, '1', { expirationTtl: 14400 });
 
       // 🔥 同时写入 D1 数据库的 userDepositAddresses 表，供 Java 轮询充值使用
       const d1 = c.env.D1_SAFEHERON_DATABASE;

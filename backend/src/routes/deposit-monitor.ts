@@ -2323,7 +2323,7 @@ export async function checkAllWalletDeposits(env: Env): Promise<{
     const wallets = await getMonitoredWallets(env);
     console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 
-    // 🔥 热钱包过滤：只扫描 12 小时内打开过充值页面的钱包
+    // 🔥 热钱包过滤：只扫描 4 小时内打开过充值页面的钱包
     const hotFlags = await kvGetMany(env, wallets.map(wallet => `deposit:hot:${wallet.chain}:${wallet.address}`));
     const hotWallets = wallets.filter(wallet => hotFlags.has(`deposit:hot:${wallet.chain}:${wallet.address}`));
     const skipped = wallets.length - hotWallets.length;
@@ -2385,7 +2385,7 @@ app.post('/scan', async (c) => {
 
 /**
  * 用户活跃信号（如查询 MUSD 余额）→ 把该用户名下所有链的收款地址标记为"热钱包"
- * （12 小时内被 scanAllWalletDeposits/checkAllWalletDeposits 优先扫描）。
+ * （4 小时内被 scanAllWalletDeposits/checkAllWalletDeposits 优先扫描）。
  * 供"App 打开必调"的接口（如 GET /api/musd/balance/:tradeAccountId）调用，
  * 不必等用户专门打开充值页才热起来——覆盖"打开 App 看余额但没点进充值页"的场景。
  * 用 waitUntil 调用，不阻塞、不影响调用方本身的响应。
@@ -2399,7 +2399,7 @@ export async function markWalletsHotForUser(env: Env, tradeAccountId: string): P
     .all<{ chain: string; address: string }>();
   if (!results || results.length === 0) return;
   await Promise.all(
-    results.map(w => env.KV?.put(`deposit:hot:${w.chain}:${w.address}`, '1', { expirationTtl: 43200 }))
+    results.map(w => env.KV?.put(`deposit:hot:${w.chain}:${w.address}`, '1', { expirationTtl: 14400 }))
   );
 }
 
@@ -2420,8 +2420,8 @@ app.get('/check/:chain/:address', async (c) => {
   }
 
   try {
-    // 用户正在前端主动轮询，标记为热钱包（12 小时内 cron 优先扫描）
-    await env.KV?.put(`deposit:hot:${chain}:${address}`, '1', { expirationTtl: 43200 });
+    // 用户正在前端主动轮询，标记为热钱包（4 小时内 cron 优先扫描）
+    await env.KV?.put(`deposit:hot:${chain}:${address}`, '1', { expirationTtl: 14400 });
 
     // 🔥 解析真实 userId：优先级 KV反向映射 > DB > Privy token > Header > 'unknown'
     let userId = c.req.header('X-Privy-User-Id') || '';
@@ -2655,7 +2655,7 @@ export async function scanAllDeposits(env: Env): Promise<{
   const wallets = await getMonitoredWallets(env);
   console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 
-  // 🔥 热钱包过滤：只扫描 12 小时内打开过充值页面的钱包
+  // 🔥 热钱包过滤：只扫描 4 小时内打开过充值页面的钱包
   const hotFlags = await Promise.all(
     wallets.map(wallet => env.KV?.get(`deposit:hot:${wallet.chain}:${wallet.address}`))
   );
@@ -2749,15 +2749,30 @@ export async function scanAllWalletDeposits(env: Env): Promise<{
   console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 
   const allDeposits: DepositDetection[] = [];
-  let skipped = 0;
 
   // 批量获取所有热钱包标记，再并发扫描热钱包
   const hotFlags = await kvGetMany(env, wallets.map(wallet => `deposit:hot:${wallet.chain}:${wallet.address}`));
   const hotWallets = wallets.filter(wallet => hotFlags.has(`deposit:hot:${wallet.chain}:${wallet.address}`));
-  skipped = wallets.length - hotWallets.length;
+
+  // 🔥 按链分速节流：本函数被 triggerBackendFastTasks 每 ~10s 触发一次。Solana finality 快（十几秒），
+  // 保持每轮都扫；EVM/TRON 入金要 12+ 区块确认（分钟级），每 10s 扫纯粹浪费 Ankr credits
+  // （eth_getLogs/eth_blockNumber/triggerconstantcontract 是账单大头）。用 KV 时间戳把 EVM/TRON
+  // 节流到 ~60s 一轮（env.EVM_TRON_SCAN_INTERVAL_MS 可调）。到账最坏延迟 60s，远小于 EVM/TRON 本身确认耗时。
+  const isEvmTron = (c: string) => c === 'ethereum' || c === 'bsc' || c === 'tron';
+  const evmTronInterval = parseInt((env as any).EVM_TRON_SCAN_INTERVAL_MS ?? '60000', 10);
+  const lastEvmRaw = await env.KV?.get('deposit:evmtron:lastscan');
+  const lastEvm = lastEvmRaw ? parseInt(lastEvmRaw, 10) : 0;
+  const includeEvmTron = (startTime - lastEvm) >= (evmTronInterval - 2000); // 2s 抖动容差
+  if (includeEvmTron) {
+    await env.KV?.put('deposit:evmtron:lastscan', String(startTime));
+  }
+
+  const scanWallets = includeEvmTron ? hotWallets : hotWallets.filter(w => !isEvmTron(w.chain));
+  const coldSkipped = wallets.length - hotWallets.length;
+  const evmTronThrottled = hotWallets.length - scanWallets.length;
 
   const depositResults = await Promise.all(
-    hotWallets.map(wallet =>
+    scanWallets.map(wallet =>
       checkWalletDeposits(env, wallet.chain, wallet.address, wallet.userId)
         .catch(error => {
           console.error(`[DepositMonitor] Error scanning ${wallet.chain}:${wallet.address.slice(0, 10)}:`, error);
@@ -2768,7 +2783,7 @@ export async function scanAllWalletDeposits(env: Env): Promise<{
   allDeposits.push(...depositResults.flat());
 
   const duration = Date.now() - startTime;
-  console.log(`[DepositMonitor] Scanned ${wallets.length - skipped} hot wallets, skipped ${skipped} cold wallets`);
+  console.log(`[DepositMonitor] Scanned ${scanWallets.length} hot wallets (cold skipped ${coldSkipped}, EVM/TRON throttled ${evmTronThrottled}, includeEvmTron=${includeEvmTron})`);
 
   if (allDeposits.length > 0) {
     console.log(`[DepositMonitor] 🎉 Detected ${allDeposits.length} deposits in ${duration}ms`);
@@ -2782,7 +2797,7 @@ export async function scanAllWalletDeposits(env: Env): Promise<{
   }
 
   return {
-    scanned: wallets.length - skipped,
+    scanned: scanWallets.length,
     deposits: allDeposits,
     duration,
   };
