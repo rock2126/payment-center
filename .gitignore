@@ -39,3 +39,6 @@ mullet-solana.pem
 
 # 本地临时脚本/密钥测试目录：全是私钥/API key 相关的一次性脚本，绝不能提交
 misc/
+
+# Ankr 日账单导出（本地分析用，不入库）
+Daily charge for*.csv
