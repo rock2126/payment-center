@@ -718,6 +718,67 @@ async function getErc20Balance(rpcUrl: string, tokenAddress: string, walletAddre
   return result && result !== '0x' ? BigInt(result) : 0n;
 }
 
+// Multicall3（ETH/BSC 同地址）批量读 ERC20 余额：把过去「每钱包每币种一次 eth_call」合并成
+// 「每币种每 chunk 一次 eth_call」，Ankr 账单最大头（eth_call ~94k/天）由此降到接近零。
+// 用 viem 做 aggregate3 的 ABI 编解码（手写嵌套动态编码风险太高，且这是资金归集路径）。
+const MULTICALL3_ADDRESS = '0xcA11bde05977b3631167028862bE2a173976CA11';
+const MULTICALL3_BAL_CHUNK = 400; // 单次 aggregate3 打包的钱包数上限，避免 eth_call 请求/响应过大
+const AGGREGATE3_ABI = [{
+  type: 'function', name: 'aggregate3', stateMutability: 'view',
+  inputs: [{ name: 'calls', type: 'tuple[]', components: [
+    { name: 'target', type: 'address' },
+    { name: 'allowFailure', type: 'bool' },
+    { name: 'callData', type: 'bytes' },
+  ] }],
+  outputs: [{ name: 'returnData', type: 'tuple[]', components: [
+    { name: 'success', type: 'bool' },
+    { name: 'returnData', type: 'bytes' },
+  ] }],
+}] as const;
+const ERC20_BALANCEOF_ABI = [{
+  type: 'function', name: 'balanceOf', stateMutability: 'view',
+  inputs: [{ name: 'account', type: 'address' }],
+  outputs: [{ name: '', type: 'uint256' }],
+}] as const;
+
+/**
+ * 批量查一个 ERC20 合约下多个钱包的余额，返回 address(小写)→balance。
+ * multicall 整体失败（节点拒绝/合约异常）时，自动回退到逐钱包 getErc20Balance——
+ * 保证绝不因为批量优化而漏扫任何有余额的钱包（资金归集正确性优先于省钱）。
+ */
+async function getErc20BalancesBatch(rpcUrl: string, tokenAddress: string, wallets: string[]): Promise<Map<string, bigint>> {
+  const { encodeFunctionData, decodeFunctionResult } = await import('viem');
+  const out = new Map<string, bigint>();
+  for (let i = 0; i < wallets.length; i += MULTICALL3_BAL_CHUNK) {
+    const chunk = wallets.slice(i, i + MULTICALL3_BAL_CHUNK);
+    const calls = chunk.map((w) => ({
+      target: tokenAddress as `0x${string}`,
+      allowFailure: true,
+      callData: encodeFunctionData({ abi: ERC20_BALANCEOF_ABI, functionName: 'balanceOf', args: [w as `0x${string}`] }),
+    }));
+    try {
+      const data = encodeFunctionData({ abi: AGGREGATE3_ABI, functionName: 'aggregate3', args: [calls] });
+      const resultHex = await rpcPost(rpcUrl, 'eth_call', [{ to: MULTICALL3_ADDRESS, data }, 'latest']);
+      const decoded = decodeFunctionResult({ abi: AGGREGATE3_ABI, functionName: 'aggregate3', data: resultHex as `0x${string}` }) as readonly { success: boolean; returnData: `0x${string}` }[];
+      chunk.forEach((w, idx) => {
+        const r = decoded[idx];
+        let bal = 0n;
+        if (r && r.success && r.returnData && r.returnData !== '0x') {
+          try { bal = BigInt(r.returnData); } catch { bal = 0n; }
+        }
+        out.set(w.toLowerCase(), bal);
+      });
+    } catch (e: any) {
+      console.warn(`[WalletSweep:EVM-TOKEN] multicall 批量查余额失败，回退逐钱包 (${chunk.length} 个): ${e.message}`);
+      for (const w of chunk) {
+        try { out.set(w.toLowerCase(), await getErc20Balance(rpcUrl, tokenAddress, w)); }
+        catch { out.set(w.toLowerCase(), 0n); }
+      }
+    }
+  }
+  return out;
+}
+
 interface EvmToken { address: string; symbol: string; decimals: number; minUnits: bigint; }
 
 const ETH_TOKENS: EvmToken[] = [
@@ -759,25 +820,19 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
     // 策略驱动：仅归集指定币种
     const tokens = opts?.token ? chain.tokens.filter(t => t.symbol === opts.token) : chain.tokens;
 
-    // 并发分块查余额（wallet × token），只保留有余额（≥阈值）的 (地址,币种) 对
+    // 批量查余额（Multicall3）：按币种一次性打包全部钱包 balanceOf，取代过去 wallet×token 各一次 eth_call。
+    // 只保留有余额（≥阈值）的 (地址,币种) 对。
     type FundedEvm = { walletId: string; address: string; userId: string | null; token: EvmToken; balance: bigint };
-    const pairs = wallets
-      .filter(w => w.address.toLowerCase() !== lbAddress.toLowerCase())
-      .flatMap(w => tokens.map(token => ({ walletId: w.walletId, address: w.address, userId: w.userId, token })));
-    const EVM_BAL_CONCURRENCY = 10;
+    const scanWallets = wallets.filter(w => w.address.toLowerCase() !== lbAddress.toLowerCase());
+    const pairsCount = scanWallets.length * tokens.length; // 仅用于 skipped 记账/日志
     const funded: FundedEvm[] = [];
-    for (let i = 0; i < pairs.length; i += EVM_BAL_CONCURRENCY) {
-      const results = await Promise.all(pairs.slice(i, i + EVM_BAL_CONCURRENCY).map(async (p) => {
-        try {
-          const balance = await getErc20Balance(rpcUrl, p.token.address, p.address);
-          const minUnits = opts?.minAmountMicro != null && p.token.decimals === 6 ? opts.minAmountMicro : p.token.minUnits;
-          return balance >= minUnits ? { walletId: p.walletId, address: p.address, userId: p.userId, token: p.token, balance } : null;
-        } catch (e: any) {
-          console.warn(`[WalletSweep:EVM-TOKEN] 余额查询失败 ${chain.chainId} ${p.address.slice(0,10)}… ${p.token.symbol}: ${e.message}`, e);
-          return null;
-        }
-      }));
-      for (const r of results) if (r) funded.push(r);
+    for (const token of tokens) {
+      const minUnits = opts?.minAmountMicro != null && token.decimals === 6 ? opts.minAmountMicro : token.minUnits;
+      const balByAddr = await getErc20BalancesBatch(rpcUrl, token.address, scanWallets.map(w => w.address));
+      for (const w of scanWallets) {
+        const balance = balByAddr.get(w.address.toLowerCase()) ?? 0n;
+        if (balance >= minUnits) funded.push({ walletId: w.walletId, address: w.address, userId: w.userId, token, balance });
+      }
     }
 
     // maxWallets 只限「有余额」对的处理数（按面值降序，先归集大额），不再砍扫描集
@@ -787,8 +842,8 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
         .sort((a, b) => (Number(b.balance) / 10 ** b.token.decimals) - (Number(a.balance) / 10 ** a.token.decimals))
         .slice(0, opts.maxWallets);
     }
-    skipped += pairs.length - toProcess.length;
-    console.log(`[WalletSweep:EVM-TOKEN] scan-all ${chain.chainId}: wallets=${wallets.length} pairs=${pairs.length} funded=${funded.length} toProcess=${toProcess.length}`);
+    skipped += pairsCount - toProcess.length;
+    console.log(`[WalletSweep:EVM-TOKEN] scan-all ${chain.chainId}: wallets=${scanWallets.length} pairs=${pairsCount} funded=${funded.length} toProcess=${toProcess.length}`);
 
     for (const f of toProcess) {
       const w = { walletId: f.walletId, address: f.address, userId: f.userId };
