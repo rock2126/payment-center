@@ -17,7 +17,8 @@ import type { Env } from '../../index';
 export type TransactionStatus =
   | 'pending'
   | 'processing'
-  | 'broadcasting'
+  | 'broadcasting'   // 已广播、0 确认（还在内存池）
+  | 'confirming'     // 已上链、≥1 确认，等更多确认
   | 'success'
   | 'failed'
   | 'rejected';
@@ -169,21 +170,29 @@ export class SafeheronTransactionService {
       customerRefId: txKey,
     });
     if (!data) return null;
-    // Map Safeheron status to our internal status
+    // Map Safeheron status to our internal status（区分 BROADCASTING=0确认 / CONFIRMING=已上链≥1确认）
     const statusMap: Record<string, string> = {
       SUBMITTED: 'pending',
       SIGNING: 'processing',
       BROADCASTING: 'broadcasting',
-      CONFIRMING: 'broadcasting',
+      CONFIRMING: 'confirming',
       COMPLETED: 'success',
       CANCELLED: 'failed',
       FAILED: 'failed',
       REJECTED: 'rejected',
     };
+    let mapped = statusMap[data.transactionStatus] ?? 'pending';
+    // ⚡ 出金加速：交易一旦上链（CONFIRMING，≥1 确认）且拿到 txHash，就按 success 处理——
+    // 让 Java 出金轮询提前回调 trade-core 写真实 hash（~30s，1 确认），不必等 Safeheron
+    // 默认 ~30 确认的 COMPLETED（~6min）。已上链的自发出金 tx 极难被替换/重组，hash 已最终确定。
+    // 仅出金（withdraw: 前缀）生效，不影响入金/结算/桥接等其它交易。
+    if (txKey.startsWith('withdraw:') && data.txHash && data.transactionStatus === 'CONFIRMING') {
+      mapped = 'success';
+    }
     return {
       txKey: data.txKey,
       txHash: data.txHash,
-      status: (statusMap[data.transactionStatus] ?? 'pending') as TransactionStatus,
+      status: mapped as TransactionStatus,
       fromAddress: '',
       toAddress: data.destinationAddress ?? '',
       amount: data.txAmount ?? '',
@@ -201,14 +210,25 @@ export class SafeheronTransactionService {
     if (!tx) return 'pending';
 
     if (this.db) {
-      await this.db
-        .update(schema.safeheronTransactions)
-        .set({
-          status: tx.status,
-          txHash: tx.txHash ?? null,
-          updatedAt: new Date(),
-        })
-        .where(eq(schema.safeheronTransactions.txKey, txKey));
+      // 终态保护：已 success/failed/rejected 不回滚（防止本轮询把 webhook 已提前置的 success
+      // 又降级回 confirming/broadcasting —— 出金提前终态后不能被拉回非终态）
+      const TERMINAL = new Set(['success', 'failed', 'rejected']);
+      const existing = await this.db
+        .select({ status: schema.safeheronTransactions.status })
+        .from(schema.safeheronTransactions)
+        .where(eq(schema.safeheronTransactions.txKey, txKey))
+        .limit(1);
+      const cur = existing[0]?.status ?? '';
+      if (!TERMINAL.has(cur)) {
+        await this.db
+          .update(schema.safeheronTransactions)
+          .set({
+            status: tx.status,
+            txHash: tx.txHash ?? null,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.safeheronTransactions.txKey, txKey));
+      }
     }
 
     return tx.status;
