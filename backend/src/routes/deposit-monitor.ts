@@ -170,6 +170,19 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: nu
 }
 
 /**
+ * 给没有备用 RPC provider 的单点调用加一次重试（新起一个 AbortController，不复用超时的旧信号）。
+ * 只重试一次：多数超时是单次抖动，重试一次基本能过；再多重试只会把慢请求拖得更久没意义。
+ */
+async function fetchWithRetry(url: string, options: RequestInit, timeoutMs: number = RPC_TIMEOUT_MS): Promise<Response> {
+  try {
+    return await fetchWithTimeout(url, options, timeoutMs);
+  } catch (e) {
+    console.warn(`[fetchWithRetry] first attempt failed, retrying once: ${e instanceof Error ? e.message : e}`);
+    return await fetchWithTimeout(url, options, timeoutMs);
+  }
+}
+
+/**
  * Tron base58check → 20-byte hex（ABI 参数用）
  * Tron 地址 = version(0x41) + 20 bytes + 4 bytes checksum，base58check 编码
  */
@@ -678,8 +691,9 @@ export async function getNewSolanaTokenTransfers(
       new PublicKey(tokenMint), new PublicKey(walletAddress), true,
     ).toBase58();
 
+    // 唯一没有备用 provider 的单点调用——只打 Ankr，超时/失败重试一次再放弃。
     const fetchSignatures = async (params: Record<string, unknown>) => {
-      const resp = await fetchWithTimeout(rpcUrl, {
+      const resp = await fetchWithRetry(rpcUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Origin': 'https://api.mulletfinance.xyz' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getSignaturesForAddress', params: [tokenAccountAddress, params] }),
@@ -707,12 +721,11 @@ export async function getNewSolanaTokenTransfers(
     const sigs: Array<{ signature: string; err: unknown }> = sigResult.result || [];
     if (sigs.length === 0) return { transfers: [], newestSignature: sinceSignature };
 
-    // getSignaturesForAddress 按时间倒序返回（最新在前）；游标记住这一批里最新的一条。
-    const newestSignature = sigs[0]!.signature;
-
+    // getSignaturesForAddress 按时间倒序返回（最新在前，sigs[0] 最新）。
     // 每笔独立按签名去重，处理顺序不影响正确性——并发查，而不是挨个 await，避免
     // 一批 30 笔时把总耗时/超时风险线性放大成 30 倍（曾经是这条路径 AbortError 的主因）。
-    const perTx = await Promise.all(sigs.filter(sig => !sig.err).map(async (sig) => {
+    const perTx = await Promise.all(sigs.map(async (sig) => {
+      if (sig.err) return { signature: sig.signature, ok: true, found: [] as Array<{ signature: string; amount: bigint }> };
       try {
         const txResp = await fetchWithTimeout(rpcUrl, {
           method: 'POST',
@@ -720,7 +733,7 @@ export async function getNewSolanaTokenTransfers(
           body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [sig.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }] }),
         });
         const txResult = await txResp.json() as any;
-        if (!txResult.result || txResult.result.meta?.err) return [];
+        if (!txResult.result || txResult.result.meta?.err) return { signature: sig.signature, ok: true, found: [] };
         const tx = txResult.result;
         const postBalances: any[] = tx.meta?.postTokenBalances || [];
         const preBalances: any[] = tx.meta?.preTokenBalances || [];
@@ -734,13 +747,24 @@ export async function getNewSolanaTokenTransfers(
           const postAmt = BigInt(post.uiTokenAmount?.amount || '0');
           if (postAmt > preAmt) found.push({ signature: sig.signature, amount: postAmt - preAmt });
         }
-        return found;
+        return { signature: sig.signature, ok: true, found };
       } catch (txError) {
         console.error(`[getNewSolanaTokenTransfers] Error parsing tx ${sig.signature.slice(0, 12)}:`, txError);
-        return [];
+        return { signature: sig.signature, ok: false, found: [] as Array<{ signature: string; amount: bigint }> };
       }
     }));
-    const transfers = perTx.flat();
+
+    // 游标只能推进到"从上次游标起、连续都处理成功"的那一条为止——不能像过去那样无条件
+    // 推到 sigs[0]（批次最新一条）：如果某笔 getTransaction 超时失败，但比它新的那些都成功了，
+    // 无条件推进会让这笔失败的交易永远退出下次扫描窗口（until 是排他的边界），如果它恰好是
+    // 一笔真实入账就永久丢单。按时间从旧到新走，遇到第一个失败就停止推进，未推进的部分下次
+    // 整批重扫——重复处理已成功的签名是安全的（天然按签名去重，见函数顶部注释）。
+    let newestSignature = sinceSignature;
+    for (let i = perTx.length - 1; i >= 0; i--) {
+      if (!perTx[i]!.ok) break;
+      newestSignature = perTx[i]!.signature;
+    }
+    const transfers = perTx.flatMap((p) => p.found);
     return { transfers, newestSignature };
   } catch (error) {
     console.error('[getNewSolanaTokenTransfers] Critical error:', error);
