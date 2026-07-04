@@ -260,7 +260,7 @@ app.post('/create', async (c) => {
         mode: 'server-owned (Mode 2)',
         timestamp: new Date().toISOString(),
       }),
-      { expirationTtl: 43200 * 90 } // 90天保留
+      { expirationTtl: 86400 * 90 } // 90天保留
     );
     console.log(`[Solana Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
 

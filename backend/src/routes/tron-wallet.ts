@@ -154,7 +154,7 @@ app.post('/create', async (c) => {
         funding: null,
         timestamp: new Date().toISOString(),
       }),
-      { expirationTtl: 43200 * 90 } // 90天保留
+      { expirationTtl: 86400 * 90 } // 90天保留
     );
     console.log(`[TRON Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
 

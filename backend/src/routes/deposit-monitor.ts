@@ -961,7 +961,7 @@ export async function checkWalletDeposits(
           // 记录充值事件到 KV（key 带 txHash 区分同一毫秒内拆出的多条记录）
           const eventKey = `deposit:event:${chain}:${walletAddress}:${Date.now()}:${splitRecord.txHash ?? Math.random().toString(36).slice(2)}`;
           await env.KV?.put(eventKey, JSON.stringify(splitRecord), {
-            expirationTtl: 43200 * 30, // 30 天
+            expirationTtl: 86400 * 30, // 30 天
           });
 
           // 🔥 写入 D1 数据库，供 Java 服务轮询
@@ -994,7 +994,7 @@ export async function checkWalletDeposits(
               if (alreadyMinted) {
                 console.log(`[DepositMonitor] ⏭️ MUSD already transferred for direct deposit, skipping: ${dedupKey}`);
               } else if (privyUserId && privyUserId !== 'unknown') {
-                await env.KV?.put(dedupKey, '1', { expirationTtl: 43200 * 7 });
+                await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
                 const mintAmount = BigInt(splitRecord.rawAmount);
                 console.log(`[DepositMonitor] 🪙 Direct mode: transferring ${mintAmount.toString()} MUSD from warm vault for userId=${privyUserId} (${chain} ${symbol})...`);
                 const issuanceTxKey = splitRecord.txHash || `kv:${dedupKey}`;
@@ -1060,7 +1060,7 @@ export async function checkWalletDeposits(
               if (alreadyMintedUsdt) {
                 console.log(`[DepositMonitor] ⏭️ MUSD already issued for Solana USDT, skipping: ${dedupKeyUsdt}`);
               } else if (privyUserId && privyUserId !== 'unknown') {
-                await env.KV?.put(dedupKeyUsdt, '1', { expirationTtl: 43200 * 7 });
+                await env.KV?.put(dedupKeyUsdt, '1', { expirationTtl: 86400 * 7 });
                 const mintAmountUsdt = BigInt(splitRecord.rawAmount);
                 console.log(`[DepositMonitor] 🪙 Solana USDT direct: issuing ${mintAmountUsdt.toString()} MUSD for userId=${privyUserId}...`);
                 const issuanceTxKeyUsdt = splitRecord.txHash || `kv:${dedupKeyUsdt}`;
@@ -1156,7 +1156,7 @@ export async function checkWalletDeposits(
                 try {
                   const cres = await consolidateUsdc(env, diff, privyUserId);
                   if (cres) {
-                    await env.KV?.put(consolDoneKeyR, '1', { expirationTtl: 43200 * 7 });
+                    await env.KV?.put(consolDoneKeyR, '1', { expirationTtl: 86400 * 7 });
                     console.log(`[DepositMonitor] ✅ 残留 USDC 已归集 → ${cres.destType}(${cres.destAddress}): userId=${privyUserId} amount=${diff.toString()} txHash=${cres.txHash}`);
                   }
                   await env.KV?.put(balanceKey, previousBalance); // 成功→链上已降回；未动→下轮重试
@@ -1169,7 +1169,7 @@ export async function checkWalletDeposits(
               }
             } else if (privyUserId && privyUserId !== 'unknown') {
               // 写防重 key（先写防重，再铸造，避免 Worker 超时导致重复入队）
-              await env.KV?.put(dedupKey, '1', { expirationTtl: 43200 * 7 });
+              await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
               // 🔥 若有跨链桥原始入金记录，铸造原始金额（补偿桥接手续费损耗）
               // 只有 EVM/TRON 作为源头时才会存在此 key
               const originKey = `bridge:origin:sol:${walletAddress}`;
@@ -1289,7 +1289,7 @@ export async function checkWalletDeposits(
                   try {
                     const res = await consolidateUsdc(env, diff, privyUserId);
                     if (res) {
-                      await env.KV?.put(consolDoneKey, '1', { expirationTtl: 43200 * 7 });
+                      await env.KV?.put(consolDoneKey, '1', { expirationTtl: 86400 * 7 });
                       console.log(`[DepositMonitor] ✅ USDC consolidated → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${diff.toString()} txHash=${res.txHash}`);
                     }
                     // 🔧 回退基线到 post-归集值（=previousBalance），避免 KV 高水位漏检：
@@ -1771,7 +1771,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           console.log(`[MUSD Mint] ⏭️ Already minted for deposit=${depositId}, completing deposit`);
           await doCompleteDeposit();
         } else {
-          await env.KV?.put(mintDedupKey, '1', { expirationTtl: 43200 * 7 });
+          await env.KV?.put(mintDedupKey, '1', { expirationTtl: 86400 * 7 });
           // Safeheron 发放 txKey（customerRefId，供 webhook 确认时按此匹配 musd_deposit；≤60 字符）
           const musdIssueTxKey = `musdissue_${depositId.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
           try {
@@ -2351,7 +2351,7 @@ export async function checkAllWalletDeposits(env: Env): Promise<{
       for (const deposit of allDeposits) {
         const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
         await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
-          expirationTtl: 43200 * 7, // 7 天
+          expirationTtl: 86400 * 7, // 7 天
         });
       }
     }
@@ -2507,7 +2507,7 @@ app.get('/check/:chain/:address', async (c) => {
                   const stored = JSON.parse(raw) as DepositDetection;
                   if (stored.txHash === dep.txHash) {
                     stored.privyUserId = userId;
-                    await env.KV?.put(k.name, JSON.stringify(stored), { expirationTtl: 43200 * 30 });
+                    await env.KV?.put(k.name, JSON.stringify(stored), { expirationTtl: 86400 * 30 });
                     // 补写 D1
                     try {
                       await saveDepositToD1(env, stored);
@@ -2684,7 +2684,7 @@ export async function scanAllDeposits(env: Env): Promise<{
     for (const deposit of allDeposits) {
       const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
       await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
-        expirationTtl: 43200 * 7,
+        expirationTtl: 86400 * 7,
       });
     }
   }
@@ -2776,7 +2776,7 @@ export async function scanAllWalletDeposits(env: Env): Promise<{
     for (const deposit of allDeposits) {
       const bridgeKey = `bridge:pending:${deposit.chain}:${deposit.address}:${Date.now()}`;
       await env.KV?.put(bridgeKey, JSON.stringify(deposit), {
-        expirationTtl: 43200 * 7,
+        expirationTtl: 86400 * 7,
       });
     }
   }
