@@ -87,7 +87,7 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   const rows: LarkTableRow[] = [
     {
       name: 'Ankr 今日请求量估算',
-      value: `约 ${ankrVolume.total} 次${topChains ? `（${topChains}）` : ''} —— 自数近似值非真实 credit`,
+      value: `约 ${ankrVolume.total} 次${topChains ? `（${topChains}）` : ''} —— 这是请求 API 接口的次数，Ankr 按合约调用计量 credit，两者不是同一维度`,
       ok: true,
     },
     {
