@@ -102,7 +102,7 @@ export class LiFiSwapService {
    */
   private getIntegrator() {
     const index = Math.floor(Date.now() / 60000) % LIFI_INTEGRATORS.length;
-    return LIFI_INTEGRATORS[index];
+    return LIFI_INTEGRATORS[index]!; // index 由 % length 保证落在数组范围内
   }
 
   /**
@@ -179,7 +179,7 @@ export class LiFiSwapService {
 
       // Step 3: 使用 Privy Server Wallet 签名并发送
       const txHash = await this.signAndSendWithPrivy(
-        quote.transactionRequest.data,
+        quote.transactionRequest!.data,
         walletId
       );
 
@@ -320,7 +320,9 @@ export class LiFiSwapService {
       }
 
       // 使用 Privy Node SDK 签名 Solana 交易
-      const privyNode = new PrivyClient(privyAppId, privyAppSecret);
+      // PrivyClient 构造函数吃单个 config 对象，不是两个位置参数（之前这样传参一直是错的，
+      // 参照 jupiterSwapService.ts 的 getPrivyClient() 用法修正）
+      const privyNode = new PrivyClient({ appId: privyAppId, appSecret: privyAppSecret });
 
       // 准备 authorization context（使用 session signer）
       const authContext = {

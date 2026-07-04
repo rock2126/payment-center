@@ -66,6 +66,35 @@ export async function getAnkrErrorCountsToday(db: D1Database): Promise<Record<An
   return { '429': r429, '5xx': r5xx, network, other };
 }
 
+/**
+ * 请求量估算（不是真实 credit 消耗，只是自数的调用次数）——落 D1 的部分，
+ * 累加的是 ankr-fetch-patch.ts 里 drainAnkrCallCounts() 读出的内存计数。
+ */
+export async function recordAnkrCallVolume(db: D1Database, chainCounts: Record<string, number>): Promise<void> {
+  const date = todayKey();
+  const entries = Object.entries(chainCounts).filter(([, n]) => n > 0);
+  if (!entries.length) return;
+  await Promise.all(entries.map(([chain, n]) => incrementUsageCounter(db, `usage:ankr:calls:${date}:${chain}`, n)));
+}
+
+export async function getAnkrCallVolumeToday(db: D1Database): Promise<{ total: number; byChain: Record<string, number> }> {
+  const date = todayKey();
+  const prefix = `usage:ankr:calls:${date}:`;
+  const { results } = await db
+    .prepare(`SELECT key, value FROM kv_store WHERE key >= ? AND key < ?`)
+    .bind(prefix, prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1))
+    .all<{ key: string; value: string }>();
+  const byChain: Record<string, number> = {};
+  let total = 0;
+  for (const row of results ?? []) {
+    const chain = row.key.slice(prefix.length);
+    const n = parseFloat(row.value) || 0;
+    byChain[chain] = n;
+    total += n;
+  }
+  return { total, byChain };
+}
+
 // ── Jupiter ───────────────────────────────────────────────────────────────
 // ⚠️ 2026-07-04 实测：本项目实际调用的免 key `lite-api.jup.ag`（price/v3、swap/v1）
 // 不返回 x-ratelimit-* 响应头——官方文档里的限流头是 dev.jup.ag/api.jup.ag 新开发者

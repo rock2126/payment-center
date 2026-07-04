@@ -58,7 +58,7 @@ function parseAmountToBigInt(amount: bigint | string): bigint {
   if (typeof amount === 'bigint') return amount;
   const s = String(amount).trim();
   if (s.includes('.')) {
-    const [intPart, decPart = ''] = s.split('.');
+    const [intPart = '', decPart = ''] = s.split('.');
     const paddedDec = decPart.padEnd(6, '0').slice(0, 6);
     return BigInt(intPart === '' ? '0' : intPart) * 1_000_000n + BigInt(paddedDec);
   }

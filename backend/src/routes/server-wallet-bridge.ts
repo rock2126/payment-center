@@ -699,6 +699,9 @@ async function broadcastTronTransaction(signedTx: any, ankrKey: string): Promise
  */
 app.post('/bridge-tron-to-bsc', async (c) => {
   try {
+    if (!c.env.ANKR_API_KEY) {
+      return c.json({ error: 'ANKR_API_KEY not configured' }, 500);
+    }
     const privyAuth = getPrivyServerAuthClient(c.env);
     const privyNode = getPrivyNodeClient(c.env);
     
@@ -797,7 +800,7 @@ app.post('/bridge-tron-to-bsc', async (c) => {
       walletAddress,
       debridgeTronContract,
       amount,
-      c.env.ANKR_API_KEY
+      c.env.ANKR_API_KEY!
     );
     
     console.log('[TRON Bridge] Approve tx built:', approveTx.txID?.slice(0, 16) + '...');
@@ -807,7 +810,7 @@ app.post('/bridge-tron-to-bsc', async (c) => {
     
     // 广播 approve 交易
     console.log('[TRON Bridge] Broadcasting approve tx...');
-    const approveTxId = await broadcastTronTransaction(signedApproveTx, c.env.ANKR_API_KEY);
+    const approveTxId = await broadcastTronTransaction(signedApproveTx, c.env.ANKR_API_KEY!);
     console.log('[TRON Bridge] ✅ Approve tx:', approveTxId);
     
     // 等待 approve 确认（约 3 秒）
@@ -837,7 +840,7 @@ app.post('/bridge-tron-to-bsc', async (c) => {
     
     // 广播桥接交易
     console.log('[TRON Bridge] Broadcasting bridge tx...');
-    const bridgeTxId = await broadcastTronTransaction(signedBridgeTx, c.env.ANKR_API_KEY);
+    const bridgeTxId = await broadcastTronTransaction(signedBridgeTx, c.env.ANKR_API_KEY!);
     console.log('[TRON Bridge] ✅ Bridge tx:', bridgeTxId);
     
     // 返回结果

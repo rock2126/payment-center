@@ -1,9 +1,13 @@
 /**
  * 第三方 API 用量/账单监控
  *
- * 覆盖：Ankr（自建错误计数，官方无用量 API）、Jupiter（限流响应头快照）、
- * TronSave（自建每日消耗汇总）、CoinMarketCap（官方 /v1/key/info 剩余额度）、
- * TronGrid（仍保留在 TronGrid 上的两个端点的错误计数）。
+ * 覆盖：Ankr（自建请求量估算 + 错误计数，官方无 credit/用量查询 API）、
+ * Jupiter（SOL/EVM 价格 + 兑换用的限流响应头快照）、TronSave（自建能量租赁每日消耗汇总）、
+ * CoinMarketCap（官方 /v1/key/info 剩余额度）、TronGrid（仍保留在 TronGrid 上的两个端点的错误计数）。
+ *
+ * Ankr 请求量是近似值：ankr-fetch-patch.ts 里每次请求同步 +1 内存计数（零 I/O，不拖慢热路径），
+ * 这里每次 tick 读走+清零、落 D1 累加成当天总量——isolate 被回收会丢未落盘的部分，是已知误差。
+ * 不是真实账单，每次日报/告警都带一条提醒：真实 credit 余额仍需人工登录 Ankr 控制台核对。
  *
  * 复用 wallet-monitor.ts 的 sendLarkTable 卡片 + D1KVAdapter 去重，不引入新机制。
  * 独立 webhook（区别于其它巡检用的告警频道），走每 10 分钟 cron 复用 tick：
@@ -14,8 +18,11 @@
 import type { Env } from '../index';
 import { D1KVAdapter } from '../services/d1-kv-adapter';
 import { sendLarkTable, type LarkTableRow } from './wallet-monitor';
+import { drainAnkrCallCounts } from '../ankr-fetch-patch';
 import {
   getAnkrErrorCountsToday,
+  recordAnkrCallVolume,
+  getAnkrCallVolumeToday,
   getJupiterUsageSnapshot,
   getJupiter429CountToday,
   getTronSaveSpendToday,
@@ -64,8 +71,12 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   if (!db) return;
   const kv = new D1KVAdapter(db);
 
-  const [ankrErrors, jupiterSnapshot, jupiter429, tronsaveSpend, trongridErrors, cmcInfo] = await Promise.all([
+  // 把内存里攒的 Ankr 调用计数（每次请求同步 +1，零 I/O）落盘，再读当天累计总量。
+  await recordAnkrCallVolume(db, drainAnkrCallCounts()).catch(() => {});
+
+  const [ankrErrors, ankrVolume, jupiterSnapshot, jupiter429, tronsaveSpend, trongridErrors, cmcInfo] = await Promise.all([
     getAnkrErrorCountsToday(db),
+    getAnkrCallVolumeToday(db),
     getJupiterUsageSnapshot(db),
     getJupiter429CountToday(db),
     getTronSaveSpendToday(db),
@@ -74,20 +85,30 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   ]);
 
   const ankrTotal = ankrErrors['429'] + ankrErrors['5xx'] + ankrErrors.network + ankrErrors.other;
+  const topChains = Object.entries(ankrVolume.byChain)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([chain, n]) => `${chain}:${n}`)
+    .join(' ');
 
   const rows: LarkTableRow[] = [
+    {
+      name: 'Ankr 今日请求量估算',
+      value: `约 ${ankrVolume.total} 次${topChains ? `（${topChains}）` : ''} —— 自数近似值非真实 credit`,
+      ok: true,
+    },
     {
       name: 'Ankr 今日错误',
       value: `${ankrTotal} 次（429:${ankrErrors['429']} 5xx:${ankrErrors['5xx']} 网络:${ankrErrors.network}）`,
       ok: ankrTotal < ANKR_ERROR_ALERT_THRESHOLD,
     },
     {
-      name: 'TronSave 今日消耗',
+      name: 'TronSave 今日消耗（租赁能量）',
       value: `$${tronsaveSpend.toFixed(2)}`,
       ok: tronsaveSpend < TRONSAVE_DAILY_SPEND_ALERT_USD,
     },
     {
-      name: 'TronGrid 今日错误',
+      name: 'TronGrid 今日错误（查能量/TRX 原生余额）',
       value: env.TRONGRID_API_KEY ? `${trongridErrors} 次` : `${trongridErrors} 次（⚠️ 未配置 TRONGRID_API_KEY，走公共限流）`,
       ok: trongridErrors < TRONGRID_ERROR_ALERT_THRESHOLD && !!env.TRONGRID_API_KEY,
     },
@@ -97,13 +118,13 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
     const bucket = jupiterSnapshot.remaining + jupiterSnapshot.current;
     const ratio = bucket > 0 ? jupiterSnapshot.remaining / bucket : 1;
     rows.push({
-      name: 'Jupiter 限流余量',
+      name: 'Jupiter 限流余量（SOL/EVM 价格 + 兑换）',
       value: `remaining=${jupiterSnapshot.remaining} current=${jupiterSnapshot.current}`,
       ok: ratio > JUPITER_REMAINING_LOW_RATIO,
     });
   }
   rows.push({
-    name: 'Jupiter 今日 429',
+    name: 'Jupiter 今日 429（SOL/EVM 价格 + 兑换）',
     value: `${jupiter429} 次`,
     ok: jupiter429 === 0,
   });
@@ -120,7 +141,7 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const hasAlert = rows.some((r) => !r.ok);
   const footer =
-    'Ankr/TronGrid 没有官方用量查询接口，错误数是自建近似计数；精确额度仍需登录各自控制台核对。';
+    '📌 提醒：Ankr/TronGrid 官方都没有用量查询接口，以上请求量/错误数是自建近似计数，不是真实账单——请定期登录 https://www.ankr.com 控制台核对真实 credit/账单余额。';
 
   if (hasAlert) {
     const alertDedupKey = 'usage-monitor:alert';

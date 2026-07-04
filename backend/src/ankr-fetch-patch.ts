@@ -46,6 +46,26 @@ function trackAnkrOutcome(responsePromise: Promise<Response>): void {
   })().catch(() => {});
 }
 
+/**
+ * 请求量估算 —— Ankr 官方没有 credit/账单查询 API，只能自己数调用次数当近似替代
+ * （不是真实 credit 消耗，只是"打了多少次"）。内存计数，不在热路径写 D1；
+ * 由 api-usage-monitor.ts 每次 10 分钟一趟的 cron 读走+清零后落 D1，避免给最高频依赖加每次请求的 I/O。
+ * isolate 被回收会丢未落盘的计数，属已知的近似误差，可接受。
+ */
+const ankrCallCounts: Record<string, number> = {};
+
+function ankrChainFromUrl(url: string): string {
+  const m = url.match(/rpc\.ankr\.com\/(?:premium-http\/)?([a-z0-9_]+)/i);
+  return m?.[1]?.toLowerCase() ?? 'unknown';
+}
+
+/** 供 api-usage-monitor.ts 调用：读走当前累计并清零。 */
+export function drainAnkrCallCounts(): Record<string, number> {
+  const snapshot = { ...ankrCallCounts };
+  for (const k of Object.keys(ankrCallCounts)) delete ankrCallCounts[k];
+  return snapshot;
+}
+
 const __ankrOriginalFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = function ankrAwareFetch(input: any, init?: any): Promise<Response> {
   const url =
@@ -63,6 +83,10 @@ globalThis.fetch = function ankrAwareFetch(input: any, init?: any): Promise<Resp
   } else {
     result = __ankrOriginalFetch(input as any, init);
   }
-  if (isAnkr) trackAnkrOutcome(result);
+  if (isAnkr) {
+    const chain = ankrChainFromUrl(url);
+    ankrCallCounts[chain] = (ankrCallCounts[chain] ?? 0) + 1;
+    trackAnkrOutcome(result);
+  }
   return result;
 } as typeof fetch;

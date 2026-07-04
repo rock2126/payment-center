@@ -321,7 +321,10 @@ async function sponsorWallet(
         : 'https://api.trongrid.io'; // Fallback to public TronGrid
       const tronWeb = new TronWeb({ fullHost: ankrRpcUrl, privateKey: faucetPrivateKey });
       const faucetAddress = tronWeb.address.fromPrivateKey(faucetPrivateKey);
-      
+      if (!faucetAddress) {
+        throw new Error('Invalid TRON_OKX_FAUCET_PRIVATE_KEY: fromPrivateKey() returned false');
+      }
+
       const amountSun = parseFloat(fundingAmount) * 1_000_000;
       const transaction = await tronWeb.transactionBuilder.sendTrx(address, amountSun, faucetAddress);
       const signedTx = await tronWeb.trx.sign(transaction, faucetPrivateKey);

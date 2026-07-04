@@ -52,6 +52,7 @@ import {
   checkSlippage,
 } from '../services/riskControl';
 import { verifyServiceKey } from '../middleware/service-auth';
+import type { Env } from '../index';
 
 // ─── Bridge sourceAmount 精度归一化 ───────────────────────────────────────────
 // 各链稳定币小数位：只有 BSC USDT/USDC 是 18 dec，其余均 6 dec
@@ -100,14 +101,9 @@ function mapToCoboChainId(chain: string): string {
   return CHAIN_TO_COBO_ID[chain] || chain;
 }
 
-interface Env {
-  D1_SAFEHERON_DATABASE?: D1Database;
-  KV?: KVNamespace;
-  COBO_API_KEY?: string;
-  COBO_API_SECRET?: string;
-  COBO_ENV?: string;
-}
-
+// 之前这里维护一份和 ../index 里的 Env 各自独立、结构相似但不完全相同的本地副本，
+// issueMusdToUser 等接受"真正 Env"的函数被传进这个窄化版本时会报类型不匹配——
+// 直接改成 import 同一个 Env，消除重复定义。
 const app = new Hono<{ Bindings: Env }>();
 
 // ==================== 路由 ====================
@@ -837,7 +833,23 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
 
         const walletId = userWallet[0].walletId;
         const coboChainId = mapToCoboChainId(order.sourceChain);
-        
+
+        // 同 928/1106 行的既有防御：Cobo 未配置时 transactionService 为 null，
+        // 之前这里没做判空，需要 approve 的订单在这种情况下会直接抛 null 引用异常。
+        if (!transactionService) {
+          console.warn(`[DeBridge Monitor] ⚠️ Cobo service not available, skipping approval`);
+          await db
+            .update(schema.bridgeOrders)
+            .set({
+              status: 'failed',
+              lastError: 'Cobo service not configured (approval required)',
+              updatedAt: new Date(),
+            })
+            .where(eq(schema.bridgeOrders.orderId, order.orderId));
+          failed++;
+          continue;
+        }
+
         try {
           const approvalResult = await transactionService.approveToken({
             chainId: coboChainId,

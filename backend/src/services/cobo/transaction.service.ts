@@ -56,12 +56,12 @@ export class TransactionService {
         .where(eq(schema.coboWallets.walletId, walletId))
         .limit(1);
 
-      if (walletInfo.length === 0 || !walletInfo[0].userId) {
+      if (walletInfo.length === 0 || !walletInfo[0]?.userId) {
         console.error(`Unknown wallet_id: ${walletId}`);
         return;
       }
 
-      userId = walletInfo[0].userId;
+      userId = walletInfo[0]!.userId;
       userWalletId = walletId;
     } else {
       // 降级：通过充值地址查找
@@ -76,8 +76,8 @@ export class TransactionService {
         return;
       }
 
-      userId = userMapping[0].userId;
-      userWalletId = userMapping[0].walletId;
+      userId = userMapping[0]!.userId;
+      userWalletId = userMapping[0]!.walletId;
     }
 
     // 2. 检查是否已处理
@@ -99,7 +99,7 @@ export class TransactionService {
         .where(eq(schema.deposits.txHash, txHash));
 
       // 如果是首次确认成功，更新用户余额
-      if (status === "confirmed" && existing[0].status !== "confirmed") {
+      if (status === "confirmed" && existing[0]!.status !== "confirmed") {
         await this.updateUserBalance(userId, chainId, tokenId, amount, "add");
       }
 
@@ -151,7 +151,7 @@ export class TransactionService {
         throw new Error(`No address found for wallet ${walletId} on chain ${chainId}`);
       }
 
-      sourceAddress = addressesResponse.data[0].address;
+      sourceAddress = addressesResponse.data[0]!.address;
       console.log(`[TransactionService] Retrieved source address from Cobo API: ${sourceAddress}`);
     } catch (error) {
       console.error("[TransactionService] Failed to get wallet address from Cobo API:", error);
@@ -333,11 +333,12 @@ export class TransactionService {
   }): Promise<void> {
     const { coboTxId, txHash, status, failReason } = data;
 
-    // 1. 查找提现记录
+    // 1. 查找提现记录（withdrawals 表存 Cobo 交易 ID 的列叫 transactionId，不是 coboTxId——
+    //    之前这里查错了列名，导致这个函数永远查不到记录、状态永远不会被标记为 failed）
     const withdrawal = await this.db
       .select()
       .from(schema.withdrawals)
-      .where(eq(schema.withdrawals.coboTxId, coboTxId))
+      .where(eq(schema.withdrawals.transactionId, coboTxId))
       .limit(1);
 
     if (withdrawal.length === 0) {
@@ -347,16 +348,21 @@ export class TransactionService {
 
     const record = withdrawal[0]!;
 
+    // withdrawals 表没有 failReason 列（最接近的 rejectionReason 是审核驳回专用字段，语义不同），
+    // 这里改成打日志走 lark-error-alert.ts 的全局 console.error 告警，不静默丢失失败原因。
+    if (failReason) {
+      console.error(`[TransactionService] Withdrawal ${coboTxId} failed: ${failReason}`);
+    }
+
     // 2. 更新提现状态
     await this.db
       .update(schema.withdrawals)
       .set({
         status,
         txHash: txHash || record.txHash,
-        failReason: failReason || record.failReason,
         updatedAt: new Date(),
       })
-      .where(eq(schema.withdrawals.coboTxId, coboTxId));
+      .where(eq(schema.withdrawals.transactionId, coboTxId));
 
     // 3. 处理余额 + 写 Ledger 事件
     if (status === "success") {
@@ -425,8 +431,8 @@ export class TransactionService {
       throw new Error(`Unknown source address: ${fromAddress}`);
     }
 
-    const walletId = walletInfo[0].walletId;
-    const userId = walletInfo[0].userId;
+    const walletId = walletInfo[0]!.walletId;
+    const userId = walletInfo[0]!.userId;
 
     // 3. 构造代币 ID
     // 如果 token 已经包含链前缀（如 SOL_USDC），直接使用；否则拼接
@@ -521,17 +527,21 @@ export class TransactionService {
     console.log("[TransactionService] 🔍 getUserBalance result:", result);
 
     if (result.length === 0) {
+      // 虚拟零余额（用户还没有余额行）：id/tradeAccountId 只是满足 UserBalance 类型占位，
+      // 这个对象从不落库，仅作为读路径的默认返回值。
       return {
+        id: 0,
         userId,
         tokenId,
         chainId: "",
         balance: "0",
         frozenBalance: "0",
+        tradeAccountId: null,
         lastUpdated: new Date(),
       };
     }
 
-    return result[0];
+    return result[0]!;
   }
 
   /**
@@ -631,7 +641,7 @@ export class TransactionService {
     txHash: string | null;
     fromAddress: string | null;
     confirmations: number | null;
-    createdAt: Date | null;
+    createdAt: Date | number | null; // D1 timestamp_ms 模式实际有时回退成裸毫秒数字，见下方排序逻辑的 typeof 判断
     confirmedAt: Date | null;
     processed: boolean;
     tradeAccountId: string;  // 🔥 添加 tradeAccountId

@@ -203,9 +203,9 @@ async function getTronNativeBalance(address: string, env?: Env): Promise<bigint>
     if (!response.ok && env?.D1_SAFEHERON_DATABASE) {
       recordTronGridError(env.D1_SAFEHERON_DATABASE).catch(() => {});
     }
-    const data = await response.json();
+    const data = await response.json() as { data?: Array<{ balance?: number }> };
     if (data.data && data.data.length > 0) {
-      return BigInt(data.data[0].balance || 0);
+      return BigInt(data.data[0]?.balance || 0);
     }
     return BigInt(0);
   } catch (error) {
@@ -288,6 +288,9 @@ async function autoSponsorTronWallet(
 
     const tronWeb = new TronWeb({ fullHost: ankrRpcUrl, privateKey });
     const faucetAddress = tronWeb.address.fromPrivateKey(privateKey);
+    if (!faucetAddress) {
+      throw new Error('[AutoSponsor:TRON] Invalid TRON_FAUCET_PRIVATE_KEY: fromPrivateKey() returned false');
+    }
 
     console.log(`[AutoSponsor:TRON] Topping up ${topUpTrx} TRX (current: ${Number(currentBalanceSun)/1e6} TRX → target: ${targetAmount} TRX) from faucet ${faucetAddress} to ${address}`);
 
@@ -1126,7 +1129,7 @@ async function executeBridge(
     solanaAddress: string;
     tradeAccountId?: string;
   }
-): Promise<{ success: boolean; txHash?: string; orderId?: string; error?: string }> {
+): Promise<{ success: boolean; txHash?: string; orderId?: string; dstAmount?: string; error?: string }> {
   const { chain, walletId, walletAddress, amount, token, solanaAddress, tradeAccountId } = params;
   const privyNode = getPrivyNodeClient(env);
   const authContext = getAuthorizationContext(env);
@@ -1910,7 +1913,7 @@ export async function processPendingBridges(env: Env): Promise<{
     const results = await Promise.all(
       tradeAccountIds.map(async (tradeAccountId, i) => {
         // 先获取 solanaWalletId
-        const solanaWalletId = await env.KV!.get(solanaList.keys[i].name);
+        const solanaWalletId = await env.KV!.get(solanaList.keys[i]!.name);
         if (!solanaWalletId) return null;
         
         // 并行获取 solana 地址 + EVM walletId + TRON walletId
@@ -1950,7 +1953,7 @@ export async function processPendingBridges(env: Env): Promise<{
     // 组装数据
     for (let i = 0; i < tradeAccountIds.length; i++) {
       if (results[i]) {
-        tradeAccountWallets[tradeAccountIds[i]] = results[i];
+        tradeAccountWallets[tradeAccountIds[i]!] = results[i];
       }
     }
     
@@ -2679,7 +2682,7 @@ app.get('/debug-kv', async (c) => {
       if (list?.keys) {
         for (const kv of list.keys) {
           const value = await env.KV?.get(kv.name);
-          result[key].push({ key: kv.name, value: value?.slice(0, 200) });
+          result[key]!.push({ key: kv.name, value: value?.slice(0, 200) });
         }
       }
     }

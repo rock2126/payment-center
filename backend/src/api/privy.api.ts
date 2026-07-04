@@ -222,8 +222,8 @@ export class CoboApiHandler {
           .limit(1);
         
         if (addressRecord.length > 0) {
-          walletId = walletId || addressRecord[0].walletId;
-          
+          walletId = walletId || addressRecord[0]?.walletId;
+
           // 通过 walletId 从 coboWallets 表查找 userId
           if (!resolvedUserId && walletId) {
             const walletRecord = await this.db
@@ -231,14 +231,14 @@ export class CoboApiHandler {
               .from(schema.coboWallets)
               .where(eq(schema.coboWallets.walletId, walletId))
               .limit(1);
-            
-            if (walletRecord.length > 0 && walletRecord[0].userId) {
+
+            if (walletRecord.length > 0 && walletRecord[0]?.userId) {
               resolvedUserId = walletRecord[0].userId;
             }
           }
         }
       }
-      
+
       // 如果还没有 walletId，尝试通过 userId 从 coboWallets 查找
       if (!walletId && resolvedUserId) {
         const walletRecord = await this.db
@@ -246,17 +246,30 @@ export class CoboApiHandler {
           .from(schema.coboWallets)
           .where(eq(schema.coboWallets.userId, resolvedUserId))
           .limit(1);
-        
+
         if (walletRecord.length > 0) {
-          walletId = walletRecord[0].walletId;
+          walletId = walletRecord[0]?.walletId;
         }
       }
 
       if (!walletId) {
         return new Response(
-          JSON.stringify({ 
+          JSON.stringify({
             error: "Cannot find wallet for the given fromAddress or tradeAccountId",
-            success: false 
+            success: false
+          }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      // resolvedUserId 是 WithdrawParams 的必需字段（用于余额查询/幂等 requestId 生成），
+      // fromAddress 反查链路在 coboWallets.userId 为空时可能查不到，必须在这里兜底拒绝，
+      // 否则会在 TransactionService.withdraw() 内部因 userId undefined 抛出难懂的运行时异常。
+      if (!resolvedUserId) {
+        return new Response(
+          JSON.stringify({
+            error: "Cannot resolve userId for the given fromAddress or tradeAccountId",
+            success: false
           }),
           { status: 400, headers: { "Content-Type": "application/json" } }
         );
@@ -1211,7 +1224,7 @@ export class CoboApiHandler {
               amount: depositAmount,
               fromAddress: depositAddress,
               targetAddress: solanaAddress,
-              minimumRequired: MIN_BRIDGE_AMOUNT.toString()
+              minimumRequired: MIN_BRIDGE_AMOUNT_USD.toString()
             }),
             processed: false,
             createdAt: new Date()
@@ -1288,7 +1301,6 @@ export class CoboApiHandler {
             secondHopOrderId: requiresTwoHop ? solanaAddress : null, // 存储最终 Solana 地址
             currentHop: 1,
             coboDepositId: depositId || null,
-            coboTransactionId: transactionId || null,
             retryCount: 0,
             createdAt: new Date(),
             updatedAt: new Date(),
@@ -1393,21 +1405,19 @@ export class CoboApiHandler {
    */
   private async handleTransactionFailed(data: any): Promise<void> {
     console.log("Transaction failed:", data);
-    
+
     const {
       transaction_id,
       transaction_type,
-      wallet_id,
       error_message
     } = data;
 
     // 如果是提现交易失败
     if (transaction_type === "withdrawal") {
       await this.transactionService.processWithdrawal({
-        transactionId: transaction_id,
-        walletId: wallet_id,
+        coboTxId: transaction_id,
         status: "failed",
-        errorMessage: error_message
+        failReason: error_message
       });
     }
   }
@@ -1491,7 +1501,7 @@ export class CoboApiHandler {
    */
   async createWallet(request: Request): Promise<Response> {
     try {
-      const body = await request.json();
+      const body = await request.json() as { name?: string; vaultId?: string; enableAutoSweep?: boolean };
       const { name, vaultId, enableAutoSweep } = body;
 
       if (!name || !vaultId) {
@@ -1597,7 +1607,7 @@ export class CoboApiHandler {
    */
   async createAddresses(request: Request): Promise<Response> {
     try {
-      const body = await request.json();
+      const body = await request.json() as { walletId?: string; chainId?: string; count?: number };
       const { walletId, chainId, count } = body;
 
       if (!walletId || !chainId) {
@@ -1753,7 +1763,7 @@ export class CoboApiHandler {
         );
       }
 
-      const wallet = userWallets[0];
+      const wallet = userWallets[0]!;
 
       return new Response(
         JSON.stringify({
@@ -1794,7 +1804,7 @@ export class CoboApiHandler {
    */
   async createUserWallet(request: Request): Promise<Response> {
     try {
-      const body = await request.json();
+      const body = await request.json() as { userId?: string; walletName?: string; vaultId?: string; chainId?: string };
       const { userId, walletName, vaultId, chainId = "SOL" } = body;
 
       if (!userId) {
@@ -1821,7 +1831,7 @@ export class CoboApiHandler {
         const existingAddress = await this.db
           .select()
           .from(schema.coboAddresses)
-          .where(eq(schema.coboAddresses.walletId, existingWallet[0].walletId))
+          .where(eq(schema.coboAddresses.walletId, existingWallet[0]!.walletId))
           .limit(1);
 
         if (existingAddress.length > 0) {
@@ -1832,11 +1842,11 @@ export class CoboApiHandler {
               msg: "操作成功",
               success: true,
               data: {
-                walletAddress: existingAddress[0].address,
+                walletAddress: existingAddress[0]!.address,
                 tradeAccountId: userId,
-                walletId: existingWallet[0].walletId,
-                walletName: existingWallet[0].walletName || `wallet_${userId}`,
-                walletType: existingWallet[0].walletType || "Custodial",
+                walletId: existingWallet[0]!.walletId,
+                walletName: existingWallet[0]!.walletName || `wallet_${userId}`,
+                walletType: existingWallet[0]!.walletType || "Custodial",
                 isNew: false,
                 message: "User already has a wallet address"
               },
@@ -1848,9 +1858,9 @@ export class CoboApiHandler {
 
       // 2. 用户没有钱包，或有钱包但没有地址，需要创建
       let walletId: string;
-      
+
       if (existingWallet.length > 0) {
-        walletId = existingWallet[0].walletId;
+        walletId = existingWallet[0]!.walletId;
       } else {
         // 3. 创建新钱包
         const defaultVaultId = vaultId || process.env.COBO_DEFAULT_VAULT_ID;

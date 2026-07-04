@@ -609,7 +609,7 @@ app.get('/sponsor-stats', async (c) => {
       return c.json({ error: 'Unauthorized' }, 401);
     }
 
-    const today = new Date().toISOString().split('T')[0];
+    const today = new Date().toISOString().split('T')[0]!;
     
     // 统计今日所有用户的赞助次数
     const kvKeys = await c.env.KV?.list({ prefix: `tron:sponsor:ratelimit:` });
@@ -622,8 +622,10 @@ app.get('/sponsor-stats', async (c) => {
           const count = await c.env.KV?.get(key.name);
           if (count) {
             const userId = key.name.split(':')[3]; // Extract user ID
-            userStats[userId] = parseInt(count);
-            totalToday += parseInt(count);
+            if (userId) {
+              userStats[userId] = parseInt(count);
+              totalToday += parseInt(count);
+            }
           }
         }
       }

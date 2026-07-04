@@ -52,7 +52,7 @@ export class WalletService {
 
     if (existing.length > 0) {
       return {
-        address: existing[0].address,
+        address: existing[0]!.address,
         isNew: false,
       };
     }
@@ -65,6 +65,9 @@ export class WalletService {
     });
 
     const newAddress = response.addresses[0];
+    if (!newAddress) {
+      throw new Error(`[WalletService] Cobo createAddress returned empty addresses array for wallet ${walletId}/${chainId}`);
+    }
 
     // 3. 保存地址映射
     await this.db.insert(schema.userDepositAddresses).values({
@@ -104,7 +107,7 @@ export class WalletService {
       .where(eq(schema.userDepositAddresses.address, address))
       .limit(1);
 
-    return result.length > 0 ? result[0].userId : null;
+    return result.length > 0 ? result[0]!.userId : null;
   }
 
   /**
@@ -116,11 +119,11 @@ export class WalletService {
     try {
       console.log("Creating address with params:", params);
       
-      const requestBody = {
+      const requestBody: { chain_id: string; count: number; encoding?: string } = {
         chain_id: params.chainId,
         count: params.count || 1,
       };
-      
+
       // 只有比特币类链需要 encoding
       if (params.encoding) {
         requestBody.encoding = params.encoding;
@@ -192,16 +195,17 @@ export class WalletService {
     walletId: string,
     chainId?: string
   ): Promise<schema.CoboAddress[]> {
-    const query = this.db
+    // Drizzle 的 .where() 只能调用一次（第二次调用在类型上就不存在），
+    // 之前这里对已 .where() 过的 query 再调一次 .where()，chainId 有值时会在运行时抛
+    // "query.where is not a function"——目前没有调用方传 chainId，是个还没被触发的死代码 bug。
+    return this.db
       .select()
       .from(schema.coboAddresses)
-      .where(eq(schema.coboAddresses.walletId, walletId));
-
-    if (chainId) {
-      return query.where(eq(schema.coboAddresses.chainId, chainId));
-    }
-
-    return query;
+      .where(
+        chainId
+          ? and(eq(schema.coboAddresses.walletId, walletId), eq(schema.coboAddresses.chainId, chainId))
+          : eq(schema.coboAddresses.walletId, walletId)
+      );
   }
 
   /**

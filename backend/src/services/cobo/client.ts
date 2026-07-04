@@ -1,3 +1,4 @@
+// @ts-expect-error - @cobo/cobo-waas2 目前没有随包发布类型声明
 import { ApiClient } from "@cobo/cobo-waas2";
 
 export interface CoboConfig {
