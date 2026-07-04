@@ -226,4 +226,45 @@ describe('getNewSolanaTokenTransfers', () => {
     expect(transfers).toEqual([]);
     expect(newestSignature).toBe('previous-sig');
   });
+
+  it('drops `until` and retries once when the RPC node has pruned the cursor signature (JSON-RPC error, HTTP 200) — otherwise the cursor is stuck forever', async () => {
+    // Real production behavior seen from Ankr: HTTP 200 with a JSON-RPC-level error body
+    // (code -32020 "Transaction ... not found") when `until` points at a signature the node
+    // no longer has. `sigResult.result || []` would silently treat this as "no new signatures"
+    // every single call, forever, with zero error logs — a permanent stall, not a transient blip.
+    let callCount = 0;
+    const freshSigs = [{ signature: 'sigFresh', err: null }];
+
+    fetchMock.mockImplementation(async (url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      if (body.method === 'getSignaturesForAddress') {
+        callCount++;
+        if (body.params[1]?.until) {
+          // First call includes `until` (the pruned cursor) — node rejects it.
+          return new Response(
+            JSON.stringify({ jsonrpc: '2.0', id: 1, error: { code: -32020, message: 'Transaction old-pruned-sig not found' } }),
+            { status: 200 },
+          );
+        }
+        // Retry without `until` succeeds with the latest signatures.
+        return jsonRpcResponse(freshSigs);
+      }
+      if (body.method === 'getTransaction') {
+        return jsonRpcResponse({
+          meta: {
+            err: null,
+            preTokenBalances: [{ accountIndex: 0, uiTokenAmount: { amount: '0' } }],
+            postTokenBalances: [{ accountIndex: 0, mint: MINT, owner: OWNER, uiTokenAmount: { amount: '1000' } }],
+          },
+        });
+      }
+      throw new Error(`unexpected method ${body.method}`);
+    });
+
+    const { transfers, newestSignature } = await getNewSolanaTokenTransfers(RPC_URL, OWNER, MINT, 'old-pruned-sig');
+
+    expect(callCount).toBe(2); // one rejected attempt with `until`, one retry without it
+    expect(newestSignature).toBe('sigFresh'); // cursor actually moves instead of staying stuck forever
+    expect(transfers).toEqual([{ signature: 'sigFresh', amount: 1000n }]);
+  });
 });

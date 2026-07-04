@@ -678,14 +678,32 @@ export async function getNewSolanaTokenTransfers(
       new PublicKey(tokenMint), new PublicKey(walletAddress), true,
     ).toBase58();
 
+    const fetchSignatures = async (params: Record<string, unknown>) => {
+      const resp = await fetchWithTimeout(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Origin': 'https://api.mulletfinance.xyz' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getSignaturesForAddress', params: [tokenAccountAddress, params] }),
+      });
+      return await resp.json() as any;
+    };
+
     const sigParams: Record<string, unknown> = { limit: 30 };
     if (sinceSignature) sigParams.until = sinceSignature;
-    const sigResp = await fetchWithTimeout(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Origin': 'https://api.mulletfinance.xyz' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getSignaturesForAddress', params: [tokenAccountAddress, sigParams] }),
-    });
-    const sigResult = await sigResp.json() as any;
+    let sigResult = await fetchSignatures(sigParams);
+
+    // Ankr（或任何 RPC 节点）对较早的签名有留存期限，一旦 until 指向的那笔签名被节点
+    // 裁剪掉，会直接返回 JSON-RPC 错误（如 code -32020 "Transaction ... not found"），
+    // 而不是把 until 当无效值忽略——`sigResult.result` 这时是 undefined，`|| []` 会把
+    // 它悄悄吃成"这批没有新签名"，游标从此永远卡在这个 until 值上、每轮都稳定复现同一个
+    // 错误，而且这个错误从不抛异常、不会被任何 catch/log 捕获。发现是 signature-not-found
+    // 类错误时丢弃 until 重新查一次最新 30 笔（不看游标位置），让游标能重新往前走；
+    // 代价是最坏情况下会漏检 cursor 与最新 30 笔之间、且此次仍未覆盖到的历史入账，
+    // 但相比"永久卡死、后续入账全部检测不到"是远小得多的风险，且下游按签名去重是幂等的。
+    if (sigResult.error && sinceSignature) {
+      console.warn(`[getNewSolanaTokenTransfers] until=${sinceSignature.slice(0, 12)}... rejected by RPC (${JSON.stringify(sigResult.error)}), retrying without until`);
+      sigResult = await fetchSignatures({ limit: 30 });
+    }
+
     const sigs: Array<{ signature: string; err: unknown }> = sigResult.result || [];
     if (sigs.length === 0) return { transfers: [], newestSignature: sinceSignature };
 
