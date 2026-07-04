@@ -49,8 +49,6 @@ JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations
-# ⚠️ HELIUS_API_KEY must be set as a secret:
-# wrangler secret put HELIUS_API_KEY
 SOLANA_CLUSTER = "mainnet-beta"
 
 # Privy Configuration (for TRON wallet creation)
@@ -247,7 +245,6 @@ JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations for Development
-# HELIUS_API_KEY must be set via `wrangler secret put HELIUS_API_KEY` — do not hardcode it here (leaked key must be rotated in the Helius dashboard).
 SOLANA_CLUSTER = "mainnet-beta"
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 
@@ -283,7 +280,6 @@ JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 
 # Network Configurations for Production
-# HELIUS_API_KEY must be set via `wrangler secret put HELIUS_API_KEY` — do not hardcode it here (leaked key must be rotated in the Helius dashboard).
 SOLANA_CLUSTER = "mainnet-beta"
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 

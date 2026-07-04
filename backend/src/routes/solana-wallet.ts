@@ -38,8 +38,8 @@ const app = new Hono<{ Bindings: Env }>();
  */
 /**
  * 可用的 Solana RPC 端点（去重，按可靠性排序）。
- * 顺序：Ankr（主用）→ Helius（兜底，付费额度、对 Worker 出口 IP 稳定）→ public(mainnet-beta)（最后兜底）。
- * 顺序回退而非并行竞速 —— 正常只打 Ankr，失败/超时才回退 Helius，不放大负载、也不平白消耗 Helius credits。
+ * 顺序：Ankr（主用）→ public(mainnet-beta)（最后兜底）。Helius 已下线，全量迁移到 Ankr。
+ * 顺序回退而非并行竞速 —— 正常只打 Ankr，失败/超时才回退 public，不放大负载。
  * 注：Ankr 走 ankrAwareHeaders 注入域名白名单 Referer/Origin（ANKR_WHITELIST_DOMAIN），故主用真实可用，
  * 不再像早期那样对 Worker 出口 IP 返回 403。
  */
@@ -58,9 +58,7 @@ function ankrAwareHeaders(url: string, env: Env): Record<string, string> {
 
 function solanaRpcEndpoints(env: Env): string[] {
   const urls: string[] = [];
-  // 固定 Ankr 主用、Helius 仅兜底，Helius credits 有限、留给真正需要它稳定出口 IP 的场景。
   if (env.ANKR_API_KEY) urls.push(`https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`);
-  if (env.HELIUS_API_KEY) urls.push(`https://mainnet.helius-rpc.com/?api-key=${env.HELIUS_API_KEY}`);
   urls.push('https://api.mainnet-beta.solana.com');
   return [...new Set(urls)];
 }

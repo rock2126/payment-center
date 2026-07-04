@@ -20,3 +20,11 @@ export const getAppRegisterCode = () => {
 
   return code || '123456'
 }
+
+// Solana RPC 配置 —— 全部走 Ankr 免 key 公共端点，避免把付费 key 打进前端构建产物。
+// 不要在这里放 ANKR_API_KEY：客户端 bundle 是公开的，任何嵌入的付费 key 都会像之前的
+// Helius key 一样被扒出来。WS 走 Solana 官方公共端点（Ankr 免费层未确认支持 WSS）。
+export const SOLANA_MAINNET_RPC_URL = 'https://rpc.ankr.com/solana'
+export const SOLANA_MAINNET_WS_URL = 'wss://api.mainnet-beta.solana.com'
+export const SOLANA_DEVNET_RPC_URL = 'https://rpc.ankr.com/solana_devnet'
+export const SOLANA_DEVNET_WS_URL = 'wss://api.devnet.solana.com'

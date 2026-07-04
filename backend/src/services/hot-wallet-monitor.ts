@@ -1,7 +1,7 @@
 /**
  * 热钱包监控（管理后台自助配置）
  *
- * 与 cron/wallet-balance-monitor.ts 的区别：那边是运维写死地址+阈值的固定巡检；
+ * 与 cron/wallet-monitor.ts 的区别：那边是运维写死地址+阈值的固定巡检；
  * 这里是管理后台可自助「添加监听币种」「设置预警」的动态配置（存 D1 hot_wallet_watch），
  * 面向 API_DOC_ASSET_ADMIN.md 描述的热钱包监控后台原型。
  *
@@ -15,12 +15,12 @@ import { hotWalletWatch } from '../database/privy-schema';
 import {
   getEvmErc20Balance, getTronTrc20Balance, getSplTokenBalance,
   getEvmBalance, getTrxBalance, getSolBalance,
-} from '../cron/wallet-balance-monitor';
+} from '../cron/wallet-monitor';
 
 export type HotWalletChainId = 'ETH' | 'BSC' | 'SOL' | 'TRON';
 export type HotWalletStatus = 'normal' | 'low' | 'high';
 
-// 稳定币/MUSD 合约·mint 地址（公开常量，与 cron/wallet-balance-monitor.ts 保持一致值，独立声明
+// 稳定币/MUSD 合约·mint 地址（公开常量，与 cron/wallet-monitor.ts 保持一致值，独立声明
 // 避免强耦合到那个高敏感度的巡检文件——这里只读常量，不涉及任何签名/私钥逻辑）。
 const CONTRACTS: Record<string, { address: string; decimals: number }> = {
   'ETH_USDC':  { address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48', decimals: 6 },
@@ -273,10 +273,10 @@ export async function removeHotWalletWatch(env: Env, chainId: string, walletAddr
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 一次性迁移：把 cron/wallet-balance-monitor.ts 里写死的监控项（Gas 水龙头 / LB-LD 归集金库 /
+// 一次性迁移：把 cron/wallet-monitor.ts 里写死的监控项（Gas 水龙头 / LB-LD 归集金库 /
 // 出金热钱包(L1) / MUSD 四钱包）灌进本表，友好命名后统一走这一套动态配置 API 管理。
 // 幂等（底层 addHotWalletWatch 按 chainId+walletAddress+token upsert），重复调用安全。
-// 地址来自 env secrets（与 wallet-balance-monitor.ts 读的是同一批变量），未配置的链自动跳过。
+// 地址来自 env secrets（与 wallet-monitor.ts 读的是同一批变量），未配置的链自动跳过。
 // ─────────────────────────────────────────────────────────────────────────────
 
 const MUSD_WALLETS_FOR_MIGRATION = [

@@ -329,9 +329,9 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 > **告警渠道**：暂时复用现有 Lark webhook（`env.LARK_WEBHOOK_URL`），由后台 cron（`*/10 * * * *`）巡检，
 > 状态发生变化（如 正常→超低、超低→正常）时才推送一次，避免同一异常每轮刷屏；查询失败的行本轮跳过、
 > 保留上次状态，下一轮重试。
-> **与 `cron/wallet-balance-monitor.ts` 的关系**：那边是运维写死在代码里的固定巡检（faucet/LB-LD/出金
+> **与 `cron/wallet-monitor.ts` 的关系**：那边是运维写死在代码里的固定巡检（faucet/LB-LD/出金
 > 热钱包/MUSD 四钱包，各自独立 Lark webhook），本模块是同数据来源的**管理后台可自助配置**版本，统一存
-> 同一张 `hot_wallet_watch` 表。新增监控项**不需要改代码**，调 `addToken` 即可。`wallet-balance-monitor.ts`
+> 同一张 `hot_wallet_watch` 表。新增监控项**不需要改代码**，调 `addToken` 即可。`wallet-monitor.ts`
 > 里原有的写死监控项已通过 `migrateLegacy`（见 §2.5）**一次性迁移完成**（已验证 16 组卡片、地址与阈值均
 > 与旧巡检一致），之后按需直接在本表上增删即可，`migrateLegacy` 无需再调用。
 
@@ -339,7 +339,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 
 ### 2.1 GET /hotWalletMonitor/list
 
-**监听列表（后台面板主视图）** — 按钱包（chainId+walletAddress）分组，每组含该钱包下所有监听币种的实时余额与状态（无需参数）。已实测验证：当前返回 16 组卡片，地址/阈值与旧版 `wallet-balance-monitor.ts` 逐一核对一致。
+**监听列表（后台面板主视图）** — 按钱包（chainId+walletAddress）分组，每组含该钱包下所有监听币种的实时余额与状态（无需参数）。已实测验证：当前返回 16 组卡片，地址/阈值与旧版 `wallet-monitor.ts` 逐一核对一致。
 
 **返回结构**：
 ```json
@@ -424,10 +424,10 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 
 ### 2.5 POST /hotWalletMonitor/migrateLegacy
 
-**一次性迁移** `cron/wallet-balance-monitor.ts` 里写死的监控项到本表——Gas 水龙头（ETH/BSC/TRON/SOL 原生 gas）、
+**一次性迁移** `cron/wallet-monitor.ts` 里写死的监控项到本表——Gas 水龙头（ETH/BSC/TRON/SOL 原生 gas）、
 LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)（各链稳定币+gas）、MUSD 四钱包（管理/结算/代理返佣/活动），
 统一起友好 `label` 后灌入 `hot_wallet_watch`。**幂等**（底层按 `addToken` 同一套 upsert 逻辑），重复调用安全，不会重复插入。
-地址读取与 `wallet-balance-monitor.ts` 完全相同的一批 env secrets；某条链未配置对应地址则自动跳过（不报错）。
+地址读取与 `wallet-monitor.ts` 完全相同的一批 env secrets；某条链未配置对应地址则自动跳过（不报错）。
 
 **请求**：无参数（`POST` 空 body 即可）
 
@@ -447,7 +447,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 | `data.migrated` | 本次成功写入/更新的项，格式 `"{label} / {chainId} {token}"` |
 | `data.skipped` | 因对应 env 地址未配置而跳过的分组（附原因），不算错误 |
 
-> ⚠️ 迁移后阈值与 `wallet-balance-monitor.ts` 里原有阈值完全一致（如实反映当前真实资金状况）；
+> ⚠️ 迁移后阈值与 `wallet-monitor.ts` 里原有阈值完全一致（如实反映当前真实资金状况）；
 > 如果这些钱包本来就余额偏低，迁移当轮 cron（`*/10 * * * *`）会把大量 `normal→low` 的状态变化当作
 > 首次告警一次性推给 Lark，属预期行为，不是重复刷屏。
 

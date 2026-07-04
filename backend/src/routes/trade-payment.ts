@@ -64,7 +64,7 @@
  *   POST /hotWalletMonitor/addToken     — 添加监听币种（幂等：(链,地址,币种) 已存在则更新 label/阈值）
  *   POST /hotWalletMonitor/setAlert     — 设置某监听币种的超低/超高预警阈值
  *   POST /hotWalletMonitor/removeToken  — 移除监听币种
- *   POST /hotWalletMonitor/migrateLegacy— 一次性迁移 cron/wallet-balance-monitor.ts 里写死的监控项（幂等，可重复调用）
+ *   POST /hotWalletMonitor/migrateLegacy— 一次性迁移 cron/wallet-monitor.ts 里写死的监控项（幂等，可重复调用）
  */
 
 import { Hono } from 'hono';
@@ -2905,7 +2905,7 @@ tradePaymentRoutes.post('/hotWalletMonitor/removeToken', async (c) => {
 
 /**
  * POST /hotWalletMonitor/migrateLegacy
- * 一次性迁移：把 cron/wallet-balance-monitor.ts 里写死的监控项（Gas 水龙头 / LB-LD 归集金库 /
+ * 一次性迁移：把 cron/wallet-monitor.ts 里写死的监控项（Gas 水龙头 / LB-LD 归集金库 /
  * 出金热钱包(L1) / MUSD 四钱包）友好命名后灌入 hot_wallet_watch，统一走本套动态配置管理。
  * 幂等，可重复调用（按 chainId+walletAddress+token upsert，不会产生重复行）。
  * 无参数。

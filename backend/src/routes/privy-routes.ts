@@ -1696,7 +1696,7 @@ export function createCoboRoutes() {
     if (!walletId || !walletAddress || !toAddress) {
       return c.json({ success: false, error: 'walletId, walletAddress, toAddress are required' }, 400);
     }
-    const rpcUrl = `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+    const rpcUrl = `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
     try {
       const { PublicKey: PK3 } = await import('@solana/web3.js');
       const { getAssociatedTokenAddressSync: gATA3 } = await import('@solana/spl-token');
@@ -1755,7 +1755,7 @@ export function createCoboRoutes() {
     if (!walletId || !walletAddress || !toAddress) {
       return c.json({ success: false, error: 'walletId, walletAddress, toAddress are required' }, 400);
     }
-    const rpcUrl = `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+    const rpcUrl = `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
     try {
       const { PublicKey: PK_MUSD } = await import('@solana/web3.js');
       const { getAssociatedTokenAddressSync: gATA_MUSD } = await import('@solana/spl-token');
@@ -1821,7 +1821,7 @@ export function createCoboRoutes() {
     }
     if (!fromAddr) return c.json({ success: false, error: 'walletAddress or LB_LD_SOL_ADDRESS required' }, 500);
 
-    const rpcUrl = `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+    const rpcUrl = `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
     try {
       const { PublicKey: PK_LB } = await import('@solana/web3.js');
       const { getAssociatedTokenAddressSync: gATA_LB } = await import('@solana/spl-token');
@@ -1902,7 +1902,7 @@ export function createCoboRoutes() {
         const { PublicKey: PK2 } = await import('@solana/web3.js');
         const { getAssociatedTokenAddressSync: gATA2 } = await import('@solana/spl-token');
         const USDC_MINT2 = new PK2('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
-        const rpcUrl2 = `https://mainnet.helius-rpc.com/?api-key=${c.env.HELIUS_API_KEY}`;
+        const rpcUrl2 = `https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`;
         const fromAta2 = gATA2(USDC_MINT2, new PK2(lbLdAddress));
         const balResp = await fetch(rpcUrl2, {
           method: 'POST',

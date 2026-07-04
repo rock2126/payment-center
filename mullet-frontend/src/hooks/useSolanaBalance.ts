@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Connection, PublicKey } from '@solana/web3.js'
+import { SOLANA_MAINNET_RPC_URL } from '@/constants/config'
 
 interface TokenBalance {
   symbol: string
@@ -32,8 +33,7 @@ export const useSolanaBalance = (walletAddress?: string) => {
 
   // Helper functions
   const getRpcConnection = () => {
-    const rpcEndpoint = 'https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3'
-    return new Connection(rpcEndpoint, 'confirmed')
+    return new Connection(SOLANA_MAINNET_RPC_URL, 'confirmed')
   }
 
   const createDefaultBalance = (symbol: string, decimals: number): TokenBalance => ({
@@ -50,9 +50,7 @@ export const useSolanaBalance = (walletAddress?: string) => {
   }
 
   const fetchSOLBalance = async (walletPublicKey: PublicKey): Promise<BalanceResult> => {
-    const rpcEndpoint = 'https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3'
-
-    const response = await fetch(rpcEndpoint, {
+    const response = await fetch(SOLANA_MAINNET_RPC_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

@@ -1,15 +1,16 @@
-import { PRIVY_APP_ID, PRIVY_CLIENT_ID } from '@/constants/config'
+import {
+  PRIVY_APP_ID,
+  PRIVY_CLIENT_ID,
+  SOLANA_MAINNET_RPC_URL,
+  SOLANA_MAINNET_WS_URL,
+  SOLANA_DEVNET_RPC_URL,
+  SOLANA_DEVNET_WS_URL,
+} from '@/constants/config'
 import { PrivyProvider as PrivyProviderComp } from '@privy-io/react-auth'
 import { toSolanaWalletConnectors } from '@privy-io/react-auth/solana'
 import { createContext, useContext } from 'react'
 import { useCoboAddressPreload } from '@/hooks/useCoboAddressPreload'
 import { createSolanaRpc, createSolanaRpcSubscriptions } from '@solana/kit'
-
-// Solana RPC 配置 - Helius
-const SOLANA_MAINNET_RPC_URL = 'https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3'
-const SOLANA_MAINNET_WS_URL = 'wss://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3'
-const SOLANA_DEVNET_RPC_URL = 'https://devnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3'
-const SOLANA_DEVNET_WS_URL = 'wss://devnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3'
 
 interface IProps {
   children: JSX.Element

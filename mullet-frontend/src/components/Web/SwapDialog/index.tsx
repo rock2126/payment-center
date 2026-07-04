@@ -13,6 +13,7 @@ import { useSignAndSendTransaction, useWallets as useSolanaWallets } from '@priv
 import { useTronWallet } from '@/hooks/useTronWallet'
 import { useTokenPrices } from '@/hooks/useTokenPrices'
 import { useSolanaServerBalance } from '@/hooks/useSolanaServerBalance'
+import { SOLANA_MAINNET_RPC_URL } from '@/constants/config'
 import usePrivyInfo from '@/hooks/web3/usePrivyInfo'
 import useConnection from '@/hooks/web3/useConnection'
 import { checkBalance } from '@/services/balanceService'
@@ -1059,9 +1060,8 @@ const SwapDialog: React.FC<SwapDialogProps> = ({ open, onClose, onBack, walletAd
         await import('@solana/spl-token')
       const { createMemoInstruction } = await import('@solana/spl-memo')
 
-      // 🔥 使用主网 RPC (Helius)，避免 useConnection 返回的可能是 devnet
-      const MAINNET_RPC = 'https://mainnet.helius-rpc.com/?api-key=3e4462af-f2b9-4a36-9387-a649c63273d3'
-      const mainnetConnection = new Connection(MAINNET_RPC, 'confirmed')
+      // 🔥 使用主网 RPC，避免 useConnection 返回的可能是 devnet
+      const mainnetConnection = new Connection(SOLANA_MAINNET_RPC_URL, 'confirmed')
 
       if (!solanaWallet?.address) {
         throw new Error('Solana wallet not connected')

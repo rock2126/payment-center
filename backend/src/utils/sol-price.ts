@@ -10,6 +10,7 @@
  * 返回 0 表示当前无可用价格。
  */
 import type { Env } from '../index';
+import { recordJupiterRateLimit } from './api-usage-tracker';
 
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
 const PRICE_KV_KEY = 'sol:price:usd';
@@ -21,7 +22,10 @@ export async function getSolPriceUsd(env: Env): Promise<number> {
 
   const fresh = await Promise.race([
     fetch(JUPITER_PRICE_URL)
-      .then((r) => r.json() as Promise<any>)
+      .then((r) => {
+        recordJupiterRateLimit(env.D1_SAFEHERON_DATABASE, r).catch(() => {});
+        return r.json() as Promise<any>;
+      })
       .then((d) => Number(d?.[SOL_MINT]?.usdPrice) || 0)
       .catch(() => 0),
     new Promise<number>((resolve) => setTimeout(() => resolve(0), 1500)),

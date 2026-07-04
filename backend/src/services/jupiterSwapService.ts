@@ -13,6 +13,7 @@ import { Connection } from '@solana/web3.js';
 import { PrivyClient } from '@privy-io/node';
 import type { AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
+import { recordJupiterRateLimit } from '../utils/api-usage-tracker';
 
 const JUPITER_API_URL = 'https://lite-api.jup.ag/swap/v1';
 
@@ -88,6 +89,7 @@ export class JupiterSwapService {
     url.searchParams.set('slippageBps', slippageBps.toString());
 
     const res = await fetch(url.toString());
+    recordJupiterRateLimit(this.env.D1_SAFEHERON_DATABASE, res).catch(() => {});
     if (!res.ok) {
       const text = await res.text();
       throw new Error(`Jupiter quote failed: ${res.status} ${text}`);
@@ -142,6 +144,7 @@ export class JupiterSwapService {
       }),
     });
 
+    recordJupiterRateLimit(this.env.D1_SAFEHERON_DATABASE, swapRes).catch(() => {});
     if (!swapRes.ok) {
       const text = await swapRes.text();
       throw new Error(`Jupiter swap API failed: ${swapRes.status} ${text}`);

@@ -15,6 +15,7 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient, type AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
+import { recordTronGridError } from '../utils/api-usage-tracker';
 import { getMinDepositUsd } from '../config/payment-limits';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -196,9 +197,12 @@ async function estimateGas(rpcUrl: string, from: string, to: string, data: strin
 /**
  * 获取 TRON 原生余额 (TRX in sun, 1 TRX = 1,000,000 sun)
  */
-async function getTronNativeBalance(address: string): Promise<bigint> {
+async function getTronNativeBalance(address: string, env?: Env): Promise<bigint> {
   try {
     const response = await fetch(`https://api.trongrid.io/v1/accounts/${address}`);
+    if (!response.ok && env?.D1_SAFEHERON_DATABASE) {
+      recordTronGridError(env.D1_SAFEHERON_DATABASE).catch(() => {});
+    }
     const data = await response.json();
     if (data.data && data.data.length > 0) {
       return BigInt(data.data[0].balance || 0);
@@ -206,6 +210,7 @@ async function getTronNativeBalance(address: string): Promise<bigint> {
     return BigInt(0);
   } catch (error) {
     console.error(`[AutoBridge] TRON native balance check error:`, error);
+    if (env?.D1_SAFEHERON_DATABASE) recordTronGridError(env.D1_SAFEHERON_DATABASE).catch(() => {});
     return BigInt(0);
   }
 }
@@ -257,7 +262,7 @@ async function autoSponsorTronWallet(
     }
 
     // 先检查当前余额，计算需要补多少
-    const currentBalanceSun = await getTronNativeBalance(address);
+    const currentBalanceSun = await getTronNativeBalance(address, env);
     const targetSun = BigInt(Math.floor(targetAmount * 1_000_000));
 
     if (currentBalanceSun >= targetSun) {
@@ -1392,7 +1397,7 @@ async function executeTronBridge(
     // 🔥 检查 TRX 余额（带宽 + gas）。
     //    租到能量 → 只需少量 TRX 覆盖带宽（TRON_BRIDGE_MIN_TRX，默认 15）；
     //    租赁失败 → 回落全额 TRX 燃烧（TRON_INITIAL_FUNDING，默认 40）。
-    let trxBalance = await getTronNativeBalance(walletAddress);
+    let trxBalance = await getTronNativeBalance(walletAddress, env);
     const fundingAmount = energyReady
       ? (env.TRON_BRIDGE_MIN_TRX || '15')
       : (env.TRON_INITIAL_FUNDING || '40');
@@ -1420,7 +1425,7 @@ async function executeTronBridge(
           await new Promise(resolve => setTimeout(resolve, 10000));
           
           // 重新检查余额
-          trxBalance = await getTronNativeBalance(walletAddress);
+          trxBalance = await getTronNativeBalance(walletAddress, env);
           console.log(`[AutoBridge:TRON] TRX balance after sponsor: ${trxBalance} sun`);
           
           if (trxBalance < requiredTrx) {

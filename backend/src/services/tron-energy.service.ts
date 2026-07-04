@@ -11,6 +11,7 @@
  */
 
 import type { Env } from '../index';
+import { recordTronGridError } from '../utils/api-usage-tracker';
 
 const TRONGRID_BASE = 'https://api.trongrid.io';
 const TRC20_TRANSFER_ENERGY = 65_000;
@@ -51,6 +52,7 @@ export async function checkEnergy(address: string, env: Env): Promise<EnergyStat
 
   if (!res.ok) {
     console.error(`[TronEnergy] checkEnergy failed for ${address}: ${res.status}`);
+    if (env.D1_SAFEHERON_DATABASE) recordTronGridError(env.D1_SAFEHERON_DATABASE).catch(() => {});
     return {
       address,
       energy: 0,
@@ -99,14 +101,11 @@ export async function delegateEnergy(
   trxAmount: number,
   env: Env,
 ): Promise<string> {
-  const apiKey = env.TRONGRID_API_KEY ?? '';
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(apiKey ? { 'TRON-PRO-API-KEY': apiKey } : {}),
-  };
+  const base = env.ANKR_API_KEY ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` : TRONGRID_BASE;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
 
   // 构建 DelegateResource 交易
-  const res = await fetch(`${TRONGRID_BASE}/wallet/delegateresource`, {
+  const res = await fetch(`${base}/wallet/delegateresource`, {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -138,13 +137,10 @@ export async function undelegateEnergy(
   toAddress: string,
   env: Env,
 ): Promise<string> {
-  const apiKey = env.TRONGRID_API_KEY ?? '';
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(apiKey ? { 'TRON-PRO-API-KEY': apiKey } : {}),
-  };
+  const base = env.ANKR_API_KEY ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` : TRONGRID_BASE;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
 
-  const res = await fetch(`${TRONGRID_BASE}/wallet/undelegateresource`, {
+  const res = await fetch(`${base}/wallet/undelegateresource`, {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -247,11 +243,11 @@ export async function ensureBandwidthTrx(
   env: Env,
   trxSun: number = 2_000_000, // 2 TRX：账户激活(~1 TRX) + 一次 TRC-20 带宽(~0.35 TRX) + 余量
 ): Promise<{ sent: boolean; txHash?: string }> {
-  // 直接查账户是否已激活：未激活账户 TronGrid getaccount 返回空对象 {}。
-  const apiKey = env.TRONGRID_API_KEY ?? '';
-  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(apiKey ? { 'TRON-PRO-API-KEY': apiKey } : {}) };
+  // 直接查账户是否已激活：未激活账户 getaccount 返回空对象 {}。
+  const base = env.ANKR_API_KEY ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` : TRONGRID_BASE;
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   try {
-    const res = await fetch(`${TRONGRID_BASE}/wallet/getaccount`, {
+    const res = await fetch(`${base}/wallet/getaccount`, {
       method: 'POST', headers, body: JSON.stringify({ address: userAddress, visible: true }),
     });
     const acc = await res.json() as any;

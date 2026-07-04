@@ -18,17 +18,51 @@ export function setAnkrWhitelistDomain(domain: string | undefined): void {
   ankrWhitelistDomain = domain;
 }
 
+/**
+ * Ankr 用量监控用的 D1 句柄 —— 官方没有用量查询 API，只能在这唯一拦截所有 Ankr 请求的
+ * 地方自己计数错误。由 fetch/scheduled 入口写入，同 ankrWhitelistDomain 的模式。
+ */
+let ankrUsageDb: D1Database | undefined;
+export function setAnkrUsageDb(db: D1Database | undefined): void {
+  ankrUsageDb = db;
+}
+
+/**
+ * 只按 HTTP 状态分类计数（429/5xx/网络错误），不检查 body 里的 JSON-RPC 级错误
+ * （如 -32079 origin not allowed）—— 那需要 clone+读取每个响应体，Ankr 是调用量
+ * 最大的依赖，给热路径加这个开销不划算。计数失败绝不能影响真正的业务调用。
+ */
+function trackAnkrOutcome(responsePromise: Promise<Response>): void {
+  const db = ankrUsageDb;
+  if (!db) return;
+  (async () => {
+    const { recordAnkrError, classifyAnkrErrorStatus } = await import('./utils/api-usage-tracker');
+    try {
+      const res = await responsePromise;
+      if (!res.ok) await recordAnkrError(db, classifyAnkrErrorStatus(res.status));
+    } catch {
+      await recordAnkrError(db, 'network').catch(() => {});
+    }
+  })().catch(() => {});
+}
+
 const __ankrOriginalFetch = globalThis.fetch.bind(globalThis);
 globalThis.fetch = function ankrAwareFetch(input: any, init?: any): Promise<Response> {
   const url =
     typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url ?? '';
-  if (ankrWhitelistDomain && typeof url === 'string' && url.includes('rpc.ankr.com')) {
+  const isAnkr = typeof url === 'string' && url.includes('rpc.ankr.com');
+
+  let result: Promise<Response>;
+  if (ankrWhitelistDomain && isAnkr) {
     const headers = new Headers(
       init?.headers ?? (input instanceof Request ? input.headers : undefined)
     );
     if (!headers.has('Referer')) headers.set('Referer', ankrWhitelistDomain);
     if (!headers.has('Origin')) headers.set('Origin', ankrWhitelistDomain);
-    return __ankrOriginalFetch(input, { ...(init ?? {}), headers });
+    result = __ankrOriginalFetch(input, { ...(init ?? {}), headers });
+  } else {
+    result = __ankrOriginalFetch(input as any, init);
   }
-  return __ankrOriginalFetch(input as any, init);
+  if (isAnkr) trackAnkrOutcome(result);
+  return result;
 } as typeof fetch;

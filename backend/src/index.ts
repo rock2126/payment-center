@@ -1,5 +1,5 @@
 // ⚠️ 必须保持为第一个 import：在 @solana/web3.js 等库加载前装好 Ankr 域名白名单的 fetch 注入
-import { setAnkrWhitelistDomain } from './ankr-fetch-patch';
+import { setAnkrWhitelistDomain, setAnkrUsageDb } from './ankr-fetch-patch';
 import { installErrorAlertHook, flushPendingErrorAlerts } from './utils/lark-error-alert';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -31,8 +31,9 @@ import depositMonitorRoutes, { reconcileMonitoredWallets } from './routes/deposi
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
-import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkWithdrawalHotWalletBalances, checkMusdWalletBalances } from './cron/wallet-balance-monitor';
+import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkWithdrawalHotWalletBalances, checkMusdWalletBalances } from './cron/wallet-monitor';
 import { checkHotWalletWatchAlerts } from './services/hot-wallet-monitor';
+import { checkThirdPartyApiUsage } from './cron/api-usage-monitor';
 import swapWithdrawalRoutes, { processSwapOrders, processDepositAutoSwaps } from './routes/swap-withdrawal';
 import fundFlowRoutes from './routes/fund-flow';
 import verifyRoutes from './routes/verify-routes';
@@ -70,7 +71,6 @@ export interface Env {
 	SUBSTREAMS_ENDPOINT?: string;
 	SUBSTREAMS_JWT_TOKEN?: string;
 	// Solana RPC
-	HELIUS_API_KEY?: string;
 	SOLANA_CLUSTER?: string;
 	// Neon Database direct connection (fallback)
 	NEON_DATABASE_URL?: string;
@@ -515,6 +515,7 @@ app.onError((err, c) => {
 export default {
 	fetch(request: Request, env: Env, ctx: ExecutionContext) {
 		setAnkrWhitelistDomain(env.ANKR_WHITELIST_DOMAIN);
+		setAnkrUsageDb(env.D1_SAFEHERON_DATABASE);
 		const res = app.fetch(request, env, ctx);
 		// 响应返回后 isolate 可能被提前回收，用 waitUntil 兜底冲刷本次请求里攒下的告警 fetch
 		ctx.waitUntil(Promise.resolve(res).then(() => flushPendingErrorAlerts()).catch(() => {}));
@@ -533,6 +534,7 @@ export default {
 
 		// Ankr 域名白名单：cron 入口也注入（全局 fetch 拦截器读取此值）
 		setAnkrWhitelistDomain(env.ANKR_WHITELIST_DOMAIN);
+		setAnkrUsageDb(env.D1_SAFEHERON_DATABASE);
 
 		// Replace Cloudflare KV with D1-backed adapter
 		if (env.D1_SAFEHERON_DATABASE) {
@@ -631,6 +633,15 @@ export default {
 					console.log("✅ Hot wallet watch check completed");
 				} catch (error) {
 					console.error("❌ Hot wallet watch check failed:", error);
+				}
+
+				// 📊 第三方 API 用量/账单监控（Ankr/Jupiter/TronSave/CoinMarketCap/TronGrid）
+				console.log("📊 Checking third-party API usage...");
+				try {
+					await checkThirdPartyApiUsage(env);
+					console.log("✅ Third-party API usage check completed");
+				} catch (error) {
+					console.error("❌ Third-party API usage check failed:", error);
 				}
 				break;
 

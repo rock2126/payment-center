@@ -525,15 +525,15 @@ async function getTronFeeEstimate(
   const fallback = { ...TRON_FEE_FALLBACK, estimatedTime };
 
   try {
+    const base = env.ANKR_API_KEY ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` : 'https://api.trongrid.io';
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (env.TRONGRID_API_KEY) headers['TRON-PRO-API-KEY'] = env.TRONGRID_API_KEY;
 
     const res = await Promise.race([
-      fetch('https://api.trongrid.io/wallet/getchainparameters', { headers }).then((r) => r.json() as Promise<any>),
+      fetch(`${base}/wallet/getchainparameters`, { headers }).then((r) => r.json() as Promise<any>),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000)),
     ]);
     const energyFeeSun = res?.chainParameter?.find((p: any) => p.key === 'getEnergyFee')?.value;
-    if (!energyFeeSun) { console.warn('[GasFee] TronGrid chainparameters failed, using fallback'); return fallback; }
+    if (!energyFeeSun) { console.warn('[GasFee] chainparameters failed, using fallback'); return fallback; }
 
     const feeTrx = (TRC20_TRANSFER_ENERGY * energyFeeSun) / 1_000_000;
 

@@ -198,7 +198,7 @@ const result = await privyNode.wallets().solana().signAndSendTransaction(
 PRIVY_APP_ID=<your-app-id>
 PRIVY_APP_SECRET=<your-secret>
 SESSION_SIGNER_PRIVATE_KEY=<p-256-private-key>
-SOLANA_RPC_URL=<ankr-or-helius-rpc>
+SOLANA_RPC_URL=<ankr-rpc>
 ```
 
 ### KV 存储结构

@@ -13,6 +13,7 @@
  */
 import type { Env } from '../index';
 import { getCmcPriceUsd } from './cmc-price';
+import { recordJupiterRateLimit } from './api-usage-tracker';
 
 // Wormhole 包装版 mint（Solana 上）
 const WRAPPED_MINT: Record<'ETH' | 'BNB', string> = {
@@ -29,7 +30,10 @@ export async function getEvmNativePriceUsd(env: Env, symbol: 'ETH' | 'BNB'): Pro
 
   const fromJupiter = await Promise.race([
     fetch(`https://lite-api.jup.ag/price/v3?ids=${mint}`)
-      .then((r) => r.json() as Promise<any>)
+      .then((r) => {
+        recordJupiterRateLimit(env.D1_SAFEHERON_DATABASE, r).catch(() => {});
+        return r.json() as Promise<any>;
+      })
       .then((d) => Number(d?.[mint]?.usdPrice) || 0)
       .catch(() => 0),
     new Promise<number>((resolve) => setTimeout(() => resolve(0), 1500)),

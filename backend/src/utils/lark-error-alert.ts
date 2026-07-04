@@ -4,7 +4,7 @@
  * 做法：monkey-patch console.error 一次，之后代码里现有的 59+ 处 console.error(...) 调用
  * 自动都会触发告警，不需要逐处改造调用点。
  *
- * 安全设计（对齐 wallet-balance-monitor 的 dedup 思路，避免刷屏/打爆 webhook）：
+ * 安全设计（对齐 wallet-monitor 的 dedup 思路，避免刷屏/打爆 webhook）：
  *   - 同一来源+内容 5 分钟内只报一次
  *   - 每分钟最多发 20 条，超过静默丢弃（错误风暴保护）
  *   - fetch 失败/异常均吞掉，告警链路本身绝不能抛错影响业务

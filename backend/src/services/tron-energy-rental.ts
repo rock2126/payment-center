@@ -19,6 +19,7 @@
 import { drizzle } from 'drizzle-orm/d1';
 import * as schema from '../database/safeheron-schema';
 import type { Env } from '../index';
+import { recordTronSaveSpend } from '../utils/api-usage-tracker';
 
 export type EnergyProvider = 'tronsave';
 
@@ -193,6 +194,11 @@ export async function rentEnergy(params: RentEnergyParams): Promise<RentalResult
     throw new Error(`[TronSave] buy-resource failed: ${body.message ?? JSON.stringify(body)}`);
   }
   const orderId = body.data.orderId;
+
+  // 用量监控：累计当日消耗（仅用于告警/日报，不是精确账单）
+  if (env.D1_SAFEHERON_DATABASE && quote?.costUSD) {
+    await recordTronSaveSpend(env.D1_SAFEHERON_DATABASE, parseFloat(quote.costUSD)).catch(() => {});
+  }
 
   // 写入 D1 记录
   if (env.D1_SAFEHERON_DATABASE) {

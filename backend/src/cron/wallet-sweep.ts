@@ -276,7 +276,7 @@ export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swe
     return { swept: 0, skipped: 0, failed: 0 };
   }
 
-  const rpcUrl = `https://mainnet.helius-rpc.com/?api-key=${(env as any).HELIUS_API_KEY ?? ''}`;
+  const rpcUrl = `https://rpc.ankr.com/solana/${(env as any).ANKR_API_KEY ?? ''}`;
   const db = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 

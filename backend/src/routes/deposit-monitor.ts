@@ -170,42 +170,6 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: nu
 }
 
 /**
- * 检查 EVM 链上的 ERC20 余额
- */
-async function checkEvmTokenBalance(
-  rpcUrl: string,
-  walletAddress: string,
-  tokenAddress: string,
-  decimals: number
-): Promise<{ balance: string; formatted: string }> {
-  // balanceOf(address) selector
-  const data = `0x70a08231000000000000000000000000${walletAddress.slice(2).toLowerCase()}`;
-
-  const response = await fetchWithTimeout(rpcUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      method: 'eth_call',
-      params: [{ to: tokenAddress, data }, 'latest'],
-      id: 1,
-    }),
-  });
-
-  const result = await response.json() as any;
-  
-  if (result.error) {
-    throw new Error(`RPC error: ${result.error.message ?? JSON.stringify(result.error)}`);
-  }
-
-  const balance = result.result || '0x0';
-  const balanceBigInt = BigInt(balance);
-  const formatted = (Number(balanceBigInt) / Math.pow(10, decimals)).toFixed(decimals);
-
-  return { balance, formatted };
-}
-
-/**
  * Tron base58check → 20-byte hex（ABI 参数用）
  * Tron 地址 = version(0x41) + 20 bytes + 4 bytes checksum，base58check 编码
  */
@@ -221,54 +185,6 @@ function tronAddressToAbiParam(base58Address: string): string {
   const hex50 = num.toString(16).padStart(50, '0');
   const addr20 = hex50.slice(2, 42); // 20 bytes
   return '000000000000000000000000' + addr20; // left-pad to 32 bytes for ABI
-}
-
-/**
- * 检查 TRON TRC20 余额 —— 使用 triggerConstantContract 实时调合约
- * 主：TronGrid（TRON-PRO-API-KEY）；备：Ankr RPC（rpcUrl = https://rpc.ankr.com/premium-http/tron/{key}）
- * TronGrid REST /tokens 接口对新账户有索引延迟；balanceOf call 无此问题。
- */
-async function checkTronTokenBalance(
-  rpcUrl: string,
-  walletAddress: string,
-  tokenAddress: string,
-  decimals: number,
-): Promise<{ balance: string; formatted: string }> {
-  const abiParam = tronAddressToAbiParam(walletAddress);
-  const payload = JSON.stringify({
-    owner_address: walletAddress,
-    contract_address: tokenAddress,
-    function_selector: 'balanceOf(address)',
-    parameter: abiParam,
-    visible: true,
-  });
-
-  const parseResult = (data: any): { balance: string; formatted: string } | null => {
-    const hexResult = data?.constant_result?.[0];
-    if (hexResult && hexResult.length === 64) {
-      const balance = BigInt('0x' + hexResult).toString();
-      const formatted = (Number(balance) / Math.pow(10, decimals)).toFixed(decimals);
-      return { balance, formatted };
-    }
-    return null;
-  };
-
-  // Ankr RPC（rpcUrl 已含 API key）
-  try {
-    const resp = await fetchWithTimeout(`${rpcUrl}/wallet/triggerconstantcontract`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: payload,
-    });
-    if (resp.ok) {
-      const parsed = parseResult(await resp.json());
-      if (parsed) return parsed;
-    }
-  } catch (e) {
-    console.warn('[checkTronTokenBalance] Ankr failed:', e);
-  }
-
-  return { balance: '0', formatted: '0.000000' };
 }
 
 /**
@@ -360,57 +276,6 @@ async function batchSolanaTokenBalances(
     const amount = accounts[i]?.data?.parsed?.info?.tokenAmount?.amount ?? '0';
     const formatted = (Number(amount) / Math.pow(10, cfg.decimals)).toFixed(cfg.decimals);
     map[symbol] = { balance: String(amount), formatted };
-  });
-  return map;
-}
-
-// Multicall3：以太/BSC 等绝大多数 EVM 链同一地址
-const MULTICALL3_ADDRESS = '0xcA11bde05977b3631167028862bE2a173976CA11';
-
-/**
- * 批量获取一个钱包所有 ERC20 余额 —— 一次 Multicall3.aggregate3 读完所有 token。
- * 取代「每币种一次 eth_call balanceOf」，把 N 次合并成 1 次（EVM eth_call 是当前 Ankr 第三大开销）。
- * 返回的 balance 与 checkEvmTokenBalance 一致（ABI 编码的 uint256 hex），保证 KV 余额比对格式不变。
- */
-async function batchEvmTokenBalances(
-  rpcUrl: string,
-  walletAddress: string,
-  tokens: Record<string, { address: string; decimals: number }>,
-): Promise<TokenBalanceMap> {
-  const { ethers } = await import('ethers');
-  const erc20 = new ethers.Interface(['function balanceOf(address) view returns (uint256)']);
-  const multicall = new ethers.Interface([
-    'function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[] returnData)',
-  ]);
-  const entries = Object.entries(tokens);
-  const calls = entries.map(([, cfg]) => ({
-    target: cfg.address,
-    allowFailure: true,
-    callData: erc20.encodeFunctionData('balanceOf', [walletAddress]),
-  }));
-  const data = multicall.encodeFunctionData('aggregate3', [calls]);
-
-  const resp = await fetchWithTimeout(rpcUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'eth_call',
-      params: [{ to: MULTICALL3_ADDRESS, data }, 'latest'],
-    }),
-  });
-  const result = (await resp.json()) as any;
-  if (result.error) throw new Error(`multicall eth_call error: ${result.error.message ?? JSON.stringify(result.error)}`);
-
-  const [decoded] = multicall.decodeFunctionResult('aggregate3', result.result);
-  const map: TokenBalanceMap = {};
-  entries.forEach(([symbol, cfg], i) => {
-    const item = decoded[i];
-    const balanceHex = item && item.success && item.returnData && item.returnData !== '0x' ? item.returnData : '0x0';
-    const balanceBigInt = BigInt(balanceHex);
-    const formatted = (Number(balanceBigInt) / Math.pow(10, cfg.decimals)).toFixed(cfg.decimals);
-    map[symbol] = { balance: balanceHex, formatted };
   });
   return map;
 }
@@ -868,14 +733,14 @@ export async function checkWalletDeposits(
 
   const rpcUrl = getRpcUrl(chain, env);
 
-  // ⚡ 批量预取：把同一钱包的多币种余额合并成一次 RPC（Solana→getMultipleAccounts，EVM→Multicall3），
-  // 取代逐币种调用，显著降低 Ankr credits。失败则置 null，逐币种回退保证检测不丢。
+  // ⚡ 批量预取：把同一钱包的多币种余额合并成一次 RPC（Solana→getMultipleAccounts）。
+  // EVM/TRON 不查余额——入金检测全靠下面的游标扫描，余额结果在这两条链上纯粹只进日志，
+  // 没有任何判断/归集逻辑依赖它（Solana 有"非 USDC 自动 swap"/"残留 USDC 兜底归集"两处
+  // 真实依赖，必须保留）。省下 eth_call/triggerconstantcontract 这部分 Ankr 开销。
   let batchBalances: TokenBalanceMap | null = null;
   try {
     if (chain === 'solana') {
       batchBalances = await batchSolanaTokenBalances(rpcUrl, walletAddress, tokens as any);
-    } else if (chain === 'ethereum' || chain === 'bsc') {
-      batchBalances = await batchEvmTokenBalances(rpcUrl, walletAddress, tokens as any);
     }
   } catch (e) {
     console.warn(`[DepositMonitor] 批量取余额失败，回退逐币种 (${chain} ${walletAddress.slice(0, 10)}): ${e instanceof Error ? e.message : e}`);
@@ -939,16 +804,14 @@ export async function checkWalletDeposits(
 
       console.log(`[DepositMonitor] Checking ${chain} ${symbol} for ${walletAddress.slice(0, 10)}...`);
 
-      // 优先用批量结果；缺失则按链类型逐币种查询（回退）
+      // 优先用批量结果；Solana 缺失时逐币种回退查询。EVM/TRON 不查余额（纯日志用途，
+      // 见上方批量预取处的说明），占位值即可。
       if (batchBalances && batchBalances[symbol]) {
         balanceResult = batchBalances[symbol];
-      } else if (chain === 'tron') {
-        balanceResult = await checkTronTokenBalance(rpcUrl, walletAddress, config.address, config.decimals);
       } else if (chain === 'solana') {
         balanceResult = await checkSolanaTokenBalance(rpcUrl, walletAddress, config.address, config.decimals);
       } else {
-        // EVM chains
-        balanceResult = await checkEvmTokenBalance(rpcUrl, walletAddress, config.address, config.decimals);
+        balanceResult = { balance: '0', formatted: '0.000000' };
       }
 
       console.log(`[DepositMonitor] ${chain} ${symbol} balance:`, balanceResult);
@@ -2450,69 +2313,6 @@ app.post('/scan', async (c) => {
   try {
     const result = await checkAllWalletDeposits(c.env);
     return c.json(result);
-  } catch (error: any) {
-    return c.json({ error: error.message }, 500);
-  }
-});
-
-/**
- * GET /api/deposit-monitor/debug/:chain/:address
- * 
- * 调试端点 - 返回详细的余额检查信息
- */
-app.get('/debug/:chain/:address', async (c) => {
-  const env = c.env;
-  const chain = c.req.param('chain');
-  const address = c.req.param('address');
-
-  try {
-    const tokens = TOKEN_CONFIG[chain as keyof typeof TOKEN_CONFIG];
-    if (!tokens) {
-      return c.json({ error: `Unsupported chain: ${chain}` }, 400);
-    }
-
-    const rpcUrl = getRpcUrl(chain, env);
-    const results: any[] = [];
-
-    for (const [symbol, config] of Object.entries(tokens)) {
-      let balanceResult: { balance: string; formatted: string };
-
-      try {
-        if (chain === 'solana') {
-          balanceResult = await checkSolanaTokenBalance(rpcUrl, address, config.address, config.decimals);
-        } else if (chain === 'tron') {
-          balanceResult = await checkTronTokenBalance(rpcUrl, address, config.address, config.decimals);
-        } else {
-          balanceResult = await checkEvmTokenBalance(rpcUrl, address, config.address, config.decimals);
-        }
-      } catch (err: any) {
-        balanceResult = { balance: 'ERROR', formatted: err.message };
-      }
-
-      const balanceKey = `deposit:balance:${chain}:${symbol}:${address}`;
-      const previousBalance = await env.KV?.get(balanceKey);
-
-      results.push({
-        token: symbol,
-        mintAddress: config.address,
-        currentBalance: balanceResult.balance,
-        currentFormatted: balanceResult.formatted,
-        previousBalance: previousBalance || '(not set)',
-        kvKey: balanceKey,
-        wouldDetect: balanceResult.balance !== 'ERROR' && previousBalance 
-          ? BigInt(balanceResult.balance) > BigInt(previousBalance) 
-          : balanceResult.balance !== '0' && balanceResult.balance !== 'ERROR',
-      });
-    }
-
-    return c.json({
-      success: true,
-      chain,
-      address,
-      rpcUrl: rpcUrl.slice(0, 50) + '...',
-      tokens: results,
-    });
-
   } catch (error: any) {
     return c.json({ error: error.message }, 500);
   }

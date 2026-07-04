@@ -11,7 +11,7 @@
  *   - getMusdConfigState — 读取暂停状态
  *
  * 依赖环境变量：
- *   HELIUS_API_KEY          — Helius RPC API key
+ *   ANKR_API_KEY            — Ankr RPC API key
  *   MUSD_AUTHORITY_SECRET_KEY — JSON 数组格式的 Solana 私钥（64 bytes），
  *                               对应 MINT_AUTHORITY = 4AiFD35M6ZmddV9BbG6mKxvABMq8aeqz4usJSsT7c17w
  *                               使用 `wrangler secret put MUSD_AUTHORITY_SECRET_KEY` 配置
@@ -680,7 +680,7 @@ export async function burnMusdDirect(
   tx.recentBlockhash = blockhash;
   tx.lastValidBlockHeight = lastValidBlockHeight;
   // Faucet pays the fee so Privy only needs to sign as instruction authority.
-  // This way we broadcast through the same Helius connection that provided the
+  // This way we broadcast through the same Ankr connection that provided the
   // blockhash, eliminating the "Blockhash not found" error from Privy's RPC.
   tx.feePayer = faucetKeypair.publicKey;
 
@@ -697,7 +697,7 @@ export async function burnMusdDirect(
     },
   );
 
-  // Add faucet signature (fee payer) and broadcast via Helius
+  // Add faucet signature (fee payer) and broadcast via Ankr
   const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
   signedTx.partialSign(faucetKeypair);
 
@@ -794,7 +794,7 @@ export async function transferMusd(
     },
   );
 
-  // Add faucet signature and broadcast via Helius
+  // Add faucet signature and broadcast via Ankr
   const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
   signedTx.partialSign(faucetKeypair);
 

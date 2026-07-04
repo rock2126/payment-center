@@ -80,7 +80,7 @@ export async function getSolBalance(address: string, env: Env): Promise<string> 
 
 // ── Lark 通知 ─────────────────────────────────────────────────────────────────
 
-interface LarkTableRow {
+export interface LarkTableRow {
   name: string;
   value: string;
   ok: boolean;
@@ -93,7 +93,7 @@ interface LarkTableRow {
  * 发送 Lark 交互卡片，正文用 lark_md 表格代替一行行文本 —— 比纯文本紧凑、好读。
  * 每行都带地址列，查询失败时额外附错误原因，避免表格上方/下方两处找信息。
  */
-async function sendLarkTable(
+export async function sendLarkTable(
   headerText: string,
   timestamp: string,
   rows: LarkTableRow[],
@@ -335,7 +335,7 @@ function tronBase58ToAbiHex(base58Address: string): string {
   return '000000000000000000000000' + addr20;
 }
 
-/** TRC-20 balanceOf via TronGrid triggerConstantContract */
+/** TRC-20 balanceOf via triggerConstantContract */
 export async function getTronTrc20Balance(
   walletAddress: string,
   tokenAddress: string,
@@ -343,9 +343,9 @@ export async function getTronTrc20Balance(
   env: Env,
 ): Promise<number> {
   const abiParam = tronBase58ToAbiHex(walletAddress);
+  const base = env.ANKR_API_KEY ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` : 'https://api.trongrid.io';
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (env.TRONGRID_API_KEY) headers['TRON-PRO-API-KEY'] = env.TRONGRID_API_KEY;
-  const resp = await fetch('https://api.trongrid.io/wallet/triggerconstantcontract', {
+  const resp = await fetch(`${base}/wallet/triggerconstantcontract`, {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -356,7 +356,7 @@ export async function getTronTrc20Balance(
       visible: true,
     }),
   });
-  if (!resp.ok) throw new Error(`TronGrid HTTP ${resp.status}`);
+  if (!resp.ok) throw new Error(`Tron RPC HTTP ${resp.status}`);
   const data = await resp.json() as any;
   const hexResult = data?.constant_result?.[0];
   if (!hexResult || hexResult.length !== 64) throw new Error(`Unexpected result: ${hexResult}`);

@@ -40,7 +40,7 @@ function genBatchNo(now: number): string {
 async function verifySolanaSignatures(env: Env, signatures: string[]): Promise<Set<string>> {
   const confirmed = new Set<string>();
   if (signatures.length === 0) return confirmed;
-  const rpcUrl = `https://mainnet.helius-rpc.com/?api-key=${(env as any).HELIUS_API_KEY ?? ''}`;
+  const rpcUrl = `https://rpc.ankr.com/solana/${(env as any).ANKR_API_KEY ?? ''}`;
   // 分批 256
   for (let i = 0; i < signatures.length; i += 256) {
     const batch = signatures.slice(i, i + 256);
