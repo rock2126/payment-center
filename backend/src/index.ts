@@ -635,7 +635,7 @@ export default {
 
 				break;
 
-			case "*/15 * * * *": // Every 15 minutes - 第三方 API 用量/账单监控（Ankr/Jupiter/TronSave/CoinMarketCap/TronGrid）
+			case "0 */2 * * *": // Every 2 hours - 第三方 API 用量/账单监控（Ankr/Jupiter/TronSave/CoinMarketCap/TronGrid）
 				console.log("💳 Checking third-party API usage...");
 				try {
 					await checkThirdPartyApiUsage(env);

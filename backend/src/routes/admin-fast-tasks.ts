@@ -62,7 +62,7 @@ adminFastTasksRoutes.post('/reconcile-wallets', async (c) => {
   }
 });
 
-/** 手动触发第三方 API 用量监控（原本挂在每 15 分钟一趟的 cron 上），供本地/远程手测用。 */
+/** 手动触发第三方 API 用量监控（原本挂在每 2 小时一趟的 cron 上），供本地/远程手测用。 */
 adminFastTasksRoutes.post('/usage-monitor', async (c) => {
   if (!requireAdminKey(c.env, c.req)) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);

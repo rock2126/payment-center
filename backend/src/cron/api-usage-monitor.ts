@@ -10,7 +10,7 @@
  * 不是真实账单，每次日报/告警都带一条提醒：真实 credit 余额仍需人工登录 Ankr 控制台核对。
  *
  * 复用 wallet-monitor.ts 的 sendLarkTable 卡片，不引入新机制。不做去重——独立 webhook
- * （区别于其它巡检用的告警频道），独立 cron trigger 每 15 分钟一趟，每次都发最新卡片。
+ * （区别于其它巡检用的告警频道），独立 cron trigger 每 2 小时一趟，每次都发最新卡片。
  */
 
 import type { Env } from '../index';
@@ -136,7 +136,7 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   const footer =
     '📌 提醒：Ankr/TronGrid 官方都没有用量查询接口，以上请求量/错误数是自建近似计数，不是真实账单——请定期登录 https://www.ankr.com 控制台核对真实 credit/账单余额。';
 
-  // 不做去重：每次 15 分钟 tick 都发一张最新卡片。
+  // 不做去重：每次 tick（2 小时一趟）都发一张最新卡片。
   const title = hasAlert ? '🚨 第三方 API 用量告警' : '💳 第三方 API 用量日报';
   const finalFooter = hasAlert ? `⚠️ 至少一项指标超过阈值。${footer}` : footer;
   await sendLarkTable(title, timestamp, rows, finalFooter, BILLING_LARK_WEBHOOK_URL);
