@@ -96,7 +96,7 @@ app.post('/create', async (c) => {
       console.log('[TRON Wallet] TradeAccount already has a wallet:', existingWalletId);
       // 标记热钱包
       if (walletAddress) {
-        await c.env.KV?.put(`deposit:hot:tron:${walletAddress}`, '1', { expirationTtl: 1800 });
+        await c.env.KV?.put(`deposit:hot:tron:${walletAddress}`, '1', { expirationTtl: 86400 });
       }
       return c.json({
         address: walletAddress,
@@ -159,7 +159,7 @@ app.post('/create', async (c) => {
     console.log(`[TRON Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
 
     // 标记热钱包（新建钱包，说明用户即将充值）
-    await c.env.KV?.put(`deposit:hot:tron:${wallet.address}`, '1', { expirationTtl: 1800 });
+    await c.env.KV?.put(`deposit:hot:tron:${wallet.address}`, '1', { expirationTtl: 86400 });
 
     return c.json({
       address: wallet.address,
@@ -236,7 +236,7 @@ app.get('/', async (c) => {
 
     // 标记热钱包
     if (walletAddress) {
-      await c.env.KV?.put(`deposit:hot:tron:${walletAddress}`, '1', { expirationTtl: 1800 });
+      await c.env.KV?.put(`deposit:hot:tron:${walletAddress}`, '1', { expirationTtl: 86400 });
     }
 
     return c.json({
@@ -294,7 +294,7 @@ app.get('/check', async (c) => {
 
     // 标记热钱包
     if (walletAddress) {
-      await c.env.KV?.put(`deposit:hot:tron:${walletAddress}`, '1', { expirationTtl: 1800 });
+      await c.env.KV?.put(`deposit:hot:tron:${walletAddress}`, '1', { expirationTtl: 86400 });
     }
 
     return c.json({

@@ -5,6 +5,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { drizzle } from "drizzle-orm/d1";
 import { eq, and } from "drizzle-orm";
 import * as schema from "../database/privy-schema";
+import { markWalletsHotForUser } from "../routes/deposit-monitor";
 
 /**
  * Cobo API 路由处理器
@@ -85,6 +86,16 @@ export class CoboApiHandler {
         chainId,
         walletId
       );
+
+      // 查询充值地址 = App 活跃信号，标记为热钱包（24 小时内入金扫描 cron 优先扫描）
+      const HOT_CHAIN_MAP: Record<string, string> = { SOL: 'solana', ETH: 'ethereum', TRON: 'tron', BSC: 'bsc' };
+      const hotChain = HOT_CHAIN_MAP[chainId.toUpperCase()];
+      if (hotChain) {
+        this._executionCtx?.waitUntil(
+          Promise.resolve(this.env.KV?.put(`deposit:hot:${hotChain}:${result.address}`, '1', { expirationTtl: 86400 }))
+            .catch((err: any) => console.error('[getDepositAddress] mark hot failed:', err))
+        );
+      }
 
       return new Response(
         JSON.stringify({
@@ -566,6 +577,12 @@ export class CoboApiHandler {
         offset
       );
 
+      // 查充值历史 = App 活跃信号，标记为热钱包
+      this._executionCtx?.waitUntil(
+        markWalletsHotForUser(this.env, userId).catch((err: any) =>
+          console.error('[getDepositHistory] markWalletsHotForUser failed:', err))
+      );
+
       return new Response(
         JSON.stringify({
           success: true,
@@ -608,6 +625,12 @@ export class CoboApiHandler {
         userId,
         limit,
         offset
+      );
+
+      // 查提现历史 = App 活跃信号，标记为热钱包
+      this._executionCtx?.waitUntil(
+        markWalletsHotForUser(this.env, userId).catch((err: any) =>
+          console.error('[getWithdrawalHistory] markWalletsHotForUser failed:', err))
       );
 
       return new Response(
@@ -1745,6 +1768,12 @@ export class CoboApiHandler {
           { status: 400, headers: { "Content-Type": "application/json" } }
         );
       }
+
+      // 查钱包信息 = App 活跃信号，标记为热钱包
+      this._executionCtx?.waitUntil(
+        markWalletsHotForUser(this.env, userId).catch((err: any) =>
+          console.error('[getUserWallet] markWalletsHotForUser failed:', err))
+      );
 
       // 从数据库查询用户的钱包
       const userWallets = await this.db

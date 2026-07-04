@@ -31,6 +31,7 @@ import type { AuthorizationContext } from '@privy-io/node';
 import * as schema from '../database/privy-schema';
 import type { Env } from '../index';
 import { getSolPriceUsd } from '../utils/sol-price';
+import { markWalletsHotForUser } from './deposit-monitor';
 import {
   freezeBalance,
   deductFrozenBalance,
@@ -1163,6 +1164,12 @@ app.get('/order/:orderId', async (c) => {
     return c.json({ success: false, code: 404, msg: 'Swap 订单不存在' }, 404);
   }
 
+  // 查订单详情 = App 活跃信号，标记为热钱包
+  c.executionCtx?.waitUntil(
+    markWalletsHotForUser(c.env, orders[0]!.userId).catch(err =>
+      console.error('[swap/order] markWalletsHotForUser failed:', err))
+  );
+
   return c.json({ success: true, code: 200, data: orders[0] });
 });
 
@@ -1192,6 +1199,12 @@ app.get('/orders', async (c) => {
     .orderBy(desc(schema.swapOrders.createdAt))
     .limit(limit)
     .offset(offset);
+
+  // 查订单列表 = App 活跃信号，标记为热钱包
+  c.executionCtx?.waitUntil(
+    markWalletsHotForUser(c.env, userId).catch(err =>
+      console.error('[swap/orders] markWalletsHotForUser failed:', err))
+  );
 
   return c.json({ success: true, code: 200, msg: 'ok', data: { data: orders, pagination: { limit, offset } } });
 });

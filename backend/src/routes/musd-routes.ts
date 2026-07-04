@@ -2,7 +2,7 @@
  * MUSD Admin & Integration Routes
  *
  * GET  /api/musd/config                       — 查询 MusdConfig PDA 状态（paused/authority）
- * GET  /api/musd/balance/:tradeAccountId       — 查询链上 MUSD 余额
+ * GET  /api/musd/balance/:tradeAccountId       — 查询链上 MUSD 余额（顺带把该用户标记为热钱包，见 markWalletsHotForUser）
  *
  * POST /api/musd/init-config                  — 【一次性】初始化 MusdConfig PDA（需 ADMIN_API_KEY）
  * POST /api/musd/init-account                 — 初始化用户 MUSD PDA 账户（需 ADMIN_API_KEY）
@@ -16,6 +16,7 @@
 import { Hono } from 'hono';
 import type { Env } from '../index';
 import { manualCreditMusd } from '../services/manual-credit';
+import { markWalletsHotForUser } from './deposit-monitor';
 import {
   initMusdConfig,
   initMusdAccount,
@@ -77,6 +78,12 @@ musdRoutes.get('/balance/:tradeAccountId', async (c) => {
   }
   try {
     const balance = await getMusdBalance(c.env, tradeAccountId);
+    // 查余额 = App 打开/活跃信号，顺带把该用户名下所有链的收款地址标记为"热钱包"，
+    // 不必等用户专门打开充值页才被入金扫描 cron 优先扫描（见 deposit-monitor.ts markWalletsHotForUser）。
+    c.executionCtx?.waitUntil(
+      markWalletsHotForUser(c.env, tradeAccountId).catch(err =>
+        console.error('[musd/balance] markWalletsHotForUser failed:', err))
+    );
     return c.json({ success: true, data: { tradeAccountId, ...balance } });
   } catch (err: any) {
     return c.json({ success: false, error: err.message }, 500);

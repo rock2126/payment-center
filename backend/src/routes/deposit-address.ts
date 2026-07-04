@@ -18,7 +18,7 @@ import { PrivyClient as PrivyNodeClient } from '@privy-io/node';
 import type { Env } from '../index';
 import { loadDepositWithdrawConfig, chainNetworkToId } from '../services/deposit-config';
 import type { DepositWithdrawConfig } from '../database/privy-schema';
-import { addMonitoredWalletForKvPrefix } from './deposit-monitor';
+import { addMonitoredWalletForKvPrefix, markWalletsHotForUser } from './deposit-monitor';
 
 const depositAddressRoutes = new Hono<{ Bindings: Env }>();
 
@@ -710,6 +710,11 @@ depositAddressRoutes.get('/address', async (c) => {
 
     // 三链地址组装（与 admin /user/assetSummary 共用同一函数，保证两边一致）
     const data = await buildUserChainAddresses(c.env, tradeAccountId, chainIdRaw);
+    // 查询充值地址 = App 活跃信号，把该用户名下所有链地址标记为热钱包
+    c.executionCtx?.waitUntil(
+      markWalletsHotForUser(c.env, tradeAccountId).catch(err =>
+        console.error('[DepositAddress] markWalletsHotForUser failed:', err))
+    );
     return c.json({ success: true, data });
 
   } catch (error: any) {

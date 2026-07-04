@@ -25,6 +25,7 @@ import {
   bridgeOrders,
   swapOrders,
 } from '../database/privy-schema';
+import { markWalletsHotForUser } from './deposit-monitor';
 
 const fundFlowRoutes = new Hono<{ Bindings: Env }>();
 
@@ -241,6 +242,12 @@ fundFlowRoutes.get('/history', async (c) => {
       };
     });
 
+    // 查流水 = App 活跃信号，标记为热钱包
+    c.executionCtx?.waitUntil(
+      markWalletsHotForUser(c.env, userId).catch(err =>
+        console.error('[fund-flow/history] markWalletsHotForUser failed:', err))
+    );
+
     return c.json({
       success: true,
       code: 200,
@@ -300,6 +307,12 @@ fundFlowRoutes.get('/summary', async (c) => {
       summary[key].frozen = (parseFloat(summary[key].frozen) + frozen).toString();
       summary[key].total = (parseFloat(summary[key].available) + parseFloat(summary[key].frozen)).toString();
     }
+
+    // 查余额汇总 = App 活跃信号，标记为热钱包
+    c.executionCtx?.waitUntil(
+      markWalletsHotForUser(c.env, tradeAccountId || userId).catch(err =>
+        console.error('[fund-flow/summary] markWalletsHotForUser failed:', err))
+    );
 
     return c.json({
       success: true,

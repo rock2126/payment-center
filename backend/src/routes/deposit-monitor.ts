@@ -2305,7 +2305,7 @@ export async function checkAllWalletDeposits(env: Env): Promise<{
     const wallets = await getMonitoredWallets(env);
     console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 
-    // 🔥 热钱包过滤：只扫描 30 分钟内打开过充值页面的钱包
+    // 🔥 热钱包过滤：只扫描 24 小时内打开过充值页面的钱包
     const hotFlags = await kvGetMany(env, wallets.map(wallet => `deposit:hot:${wallet.chain}:${wallet.address}`));
     const hotWallets = wallets.filter(wallet => hotFlags.has(`deposit:hot:${wallet.chain}:${wallet.address}`));
     const skipped = wallets.length - hotWallets.length;
@@ -2366,8 +2366,28 @@ app.post('/scan', async (c) => {
 });
 
 /**
+ * 用户活跃信号（如查询 MUSD 余额）→ 把该用户名下所有链的收款地址标记为"热钱包"
+ * （24 小时内被 scanAllWalletDeposits/checkAllWalletDeposits 优先扫描）。
+ * 供"App 打开必调"的接口（如 GET /api/musd/balance/:tradeAccountId）调用，
+ * 不必等用户专门打开充值页才热起来——覆盖"打开 App 看余额但没点进充值页"的场景。
+ * 用 waitUntil 调用，不阻塞、不影响调用方本身的响应。
+ */
+export async function markWalletsHotForUser(env: Env, tradeAccountId: string): Promise<void> {
+  const d1 = env.D1_SAFEHERON_DATABASE;
+  if (!d1 || !tradeAccountId) return;
+  const { results } = await d1
+    .prepare('SELECT chain, address FROM monitored_wallets WHERE user_id = ?')
+    .bind(tradeAccountId)
+    .all<{ chain: string; address: string }>();
+  if (!results || results.length === 0) return;
+  await Promise.all(
+    results.map(w => env.KV?.put(`deposit:hot:${w.chain}:${w.address}`, '1', { expirationTtl: 86400 }))
+  );
+}
+
+/**
  * GET /api/deposit-monitor/check/:chain/:address
- * 
+ *
  * 检查特定钱包的充值（前端轮询用）
  */
 app.get('/check/:chain/:address', async (c) => {
@@ -2382,8 +2402,8 @@ app.get('/check/:chain/:address', async (c) => {
   }
 
   try {
-    // 用户正在前端主动轮询，标记为热钱包（30 分钟内 cron 优先扫描）
-    await env.KV?.put(`deposit:hot:${chain}:${address}`, '1', { expirationTtl: 1800 });
+    // 用户正在前端主动轮询，标记为热钱包（24 小时内 cron 优先扫描）
+    await env.KV?.put(`deposit:hot:${chain}:${address}`, '1', { expirationTtl: 86400 });
 
     // 🔥 解析真实 userId：优先级 KV反向映射 > DB > Privy token > Header > 'unknown'
     let userId = c.req.header('X-Privy-User-Id') || '';
@@ -2617,7 +2637,7 @@ export async function scanAllDeposits(env: Env): Promise<{
   const wallets = await getMonitoredWallets(env);
   console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 
-  // 🔥 热钱包过滤：只扫描 30 分钟内打开过充值页面的钱包
+  // 🔥 热钱包过滤：只扫描 24 小时内打开过充值页面的钱包
   const hotFlags = await Promise.all(
     wallets.map(wallet => env.KV?.get(`deposit:hot:${wallet.chain}:${wallet.address}`))
   );
