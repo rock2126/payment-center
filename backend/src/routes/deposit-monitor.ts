@@ -157,7 +157,7 @@ interface DepositDetection {
 // 单次 RPC 请求超时上限——Cloudflare Workers 的 fetch 本身没有默认超时，RPC 提供方
 // 偶尔响应很慢时会一直挂着，拖慢整批 Promise.all 扫描（一个钱包卡住，全部钱包等它）。
 // 超时后按普通失败处理：外层已有的 catch/fallback 逻辑照常走，下一轮 cron 重新扫描即可。
-const RPC_TIMEOUT_MS = 5000;
+const RPC_TIMEOUT_MS = 12000;
 
 async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number = RPC_TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController();
@@ -416,12 +416,13 @@ function normalizeTronTxId(hash: string | undefined): string | null {
  * 查回来的结果按 log.address 分流到对应币种，再用该币种自己的游标过滤掉早于自己
  * 进度的记录——防止游标较新的币种因为区间取的是"最旧游标"而被重复处理。
  */
-async function getNewTronTokenTransfersMulti(
+export async function getNewTronTokenTransfersMulti(
   walletAddress: string,
   tokens: Record<string, { address: string; decimals: number }>,
   ankrApiKey: string,
   cursors: Record<string, number | null>,
   preFetchedLatestBlock?: number | null,
+  tronGridApiKey?: string,
 ): Promise<Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }>> {
   const entries = Object.entries(tokens);
   const fallbackResult = (): Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> => {
@@ -429,16 +430,30 @@ async function getNewTronTokenTransfersMulti(
     for (const [symbol] of entries) out[symbol] = { transfers: [], newestBlock: cursors[symbol] ?? null };
     return out;
   };
-  if (!ankrApiKey) return fallbackResult();
-  const url = `https://rpc.ankr.com/tron_jsonrpc/${ankrApiKey}`;
-  const rpc = async (method: string, params: any[]): Promise<any> => {
+  if (!ankrApiKey && !tronGridApiKey) return fallbackResult();
+  const ankrUrl = ankrApiKey ? `https://rpc.ankr.com/tron_jsonrpc/${ankrApiKey}` : '';
+  // TronGrid 自己的节点也支持 java-tron 的 eth_* JSON-RPC（与 Ankr tron_jsonrpc 同一套协议），
+  // 优先走 TronGrid（专用 TRON 节点，不与 Solana/EVM 共享 Ankr 账号的速率限制）；
+  // 超时/失败再退回 Ankr，两边任一挂了都还能扫到新入账，只是本轮慢一拍。
+  const rpcOnce = async (url: string, headers: Record<string, string>, method: string, params: any[]): Promise<any> => {
     const resp = await fetchWithTimeout(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
     });
-    if (!resp.ok) throw new Error(`tron_jsonrpc ${method} HTTP ${resp.status}`);
+    if (!resp.ok) throw new Error(`${url.includes('trongrid') ? 'trongrid_jsonrpc' : 'tron_jsonrpc'} ${method} HTTP ${resp.status}`);
     return resp.json();
+  };
+  const rpc = async (method: string, params: any[]): Promise<any> => {
+    if (tronGridApiKey) {
+      try {
+        return await rpcOnce('https://api.trongrid.io/jsonrpc', { 'Content-Type': 'application/json', 'TRON-PRO-API-KEY': tronGridApiKey }, method, params);
+      } catch (e) {
+        console.warn(`[getNewTronTokenTransfersMulti] TronGrid JSON-RPC ${method} 失败，回退 Ankr: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+    if (!ankrUrl) throw new Error('[getNewTronTokenTransfersMulti] 无可用 TRON RPC provider');
+    return rpcOnce(ankrUrl, { 'Content-Type': 'application/json' }, method, params);
   };
   const MAX_LOOKBACK_BLOCKS = 28800; // ~24h @ 3s/block
 
@@ -647,7 +662,7 @@ async function getPrivyWalletIdByAddress(env: Env, walletAddress: string): Promi
  * 该找哪笔交易——游标只前进、不依赖时间窗口，每笔入账只认它自己的真实签名+真实金额，
  * 天然按签名去重，不会漏、也不会把归集转出（金库那头余额变多）误判成用户入金。
  */
-async function getNewSolanaTokenTransfers(
+export async function getNewSolanaTokenTransfers(
   rpcUrl: string,
   walletAddress: string,
   tokenMint: string,
@@ -677,10 +692,9 @@ async function getNewSolanaTokenTransfers(
     // getSignaturesForAddress 按时间倒序返回（最新在前）；游标记住这一批里最新的一条。
     const newestSignature = sigs[0]!.signature;
 
-    const transfers: Array<{ signature: string; amount: bigint }> = [];
-    // 按从旧到新处理，方便日志阅读；每笔独立按签名去重，处理顺序不影响正确性。
-    for (const sig of [...sigs].reverse()) {
-      if (sig.err) continue;
+    // 每笔独立按签名去重，处理顺序不影响正确性——并发查，而不是挨个 await，避免
+    // 一批 30 笔时把总耗时/超时风险线性放大成 30 倍（曾经是这条路径 AbortError 的主因）。
+    const perTx = await Promise.all(sigs.filter(sig => !sig.err).map(async (sig) => {
       try {
         const txResp = await fetchWithTimeout(rpcUrl, {
           method: 'POST',
@@ -688,10 +702,11 @@ async function getNewSolanaTokenTransfers(
           body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [sig.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }] }),
         });
         const txResult = await txResp.json() as any;
-        if (!txResult.result || txResult.result.meta?.err) continue;
+        if (!txResult.result || txResult.result.meta?.err) return [];
         const tx = txResult.result;
         const postBalances: any[] = tx.meta?.postTokenBalances || [];
         const preBalances: any[] = tx.meta?.preTokenBalances || [];
+        const found: Array<{ signature: string; amount: bigint }> = [];
         for (const post of postBalances) {
           // 必须校验 owner === 我们自己的钱包，否则归集转出时金库那头的余额增长
           // 会被误判成我们钱包的新入金。
@@ -699,14 +714,15 @@ async function getNewSolanaTokenTransfers(
           const pre = preBalances.find((p: any) => p.accountIndex === post.accountIndex);
           const preAmt = BigInt(pre?.uiTokenAmount?.amount || '0');
           const postAmt = BigInt(post.uiTokenAmount?.amount || '0');
-          if (postAmt > preAmt) {
-            transfers.push({ signature: sig.signature, amount: postAmt - preAmt });
-          }
+          if (postAmt > preAmt) found.push({ signature: sig.signature, amount: postAmt - preAmt });
         }
+        return found;
       } catch (txError) {
         console.error(`[getNewSolanaTokenTransfers] Error parsing tx ${sig.signature.slice(0, 12)}:`, txError);
+        return [];
       }
-    }
+    }));
+    const transfers = perTx.flat();
     return { transfers, newestSignature };
   } catch (error) {
     console.error('[getNewSolanaTokenTransfers] Critical error:', error);
@@ -761,12 +777,19 @@ export async function checkWalletDeposits(
     } catch (e) {
       console.warn(`[DepositMonitor] 预取 ${chain} blockNumber 失败，逐币种各自查: ${e instanceof Error ? e.message : e}`);
     }
-  } else if (chain === 'tron' && env.ANKR_API_KEY) {
+  } else if (chain === 'tron' && (env.TRONGRID_API_KEY || env.ANKR_API_KEY)) {
     try {
-      const bnResp = await fetchWithTimeout(`https://rpc.ankr.com/tron_jsonrpc/${env.ANKR_API_KEY}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
-      });
+      const useTronGrid = !!env.TRONGRID_API_KEY;
+      const bnResp = await fetchWithTimeout(
+        useTronGrid ? 'https://api.trongrid.io/jsonrpc' : `https://rpc.ankr.com/tron_jsonrpc/${env.ANKR_API_KEY}`,
+        {
+          method: 'POST',
+          headers: useTronGrid
+            ? { 'Content-Type': 'application/json', 'TRON-PRO-API-KEY': env.TRONGRID_API_KEY! }
+            : { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
+        },
+      );
       const bnData = await bnResp.json() as any;
       sharedLatestBlock = parseInt(bnData?.result, 16) || null;
     } catch (e) {
@@ -789,7 +812,7 @@ export async function checkWalletDeposits(
     }
 
     if (chain === 'tron') {
-      precomputedTransfers = await getNewTronTokenTransfersMulti(walletAddress, tokens as any, env.ANKR_API_KEY ?? '', multiCursors, sharedLatestBlock);
+      precomputedTransfers = await getNewTronTokenTransfersMulti(walletAddress, tokens as any, env.ANKR_API_KEY ?? '', multiCursors, sharedLatestBlock, env.TRONGRID_API_KEY);
     } else {
       const ankrEvmUrl = env.ANKR_API_KEY
         ? `https://rpc.ankr.com/${chain === 'ethereum' ? 'eth' : 'bsc'}/${env.ANKR_API_KEY}`

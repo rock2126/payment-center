@@ -51,8 +51,11 @@ export async function checkEnergy(address: string, env: Env): Promise<EnergyStat
   });
 
   if (!res.ok) {
-    console.error(`[TronEnergy] checkEnergy failed for ${address}: ${res.status}`);
-    if (env.D1_SAFEHERON_DATABASE) recordTronGridError(env.D1_SAFEHERON_DATABASE).catch(() => {});
+    // 404 是未激活地址的正常响应（从未上链过的新地址），不算 TronGrid 故障，不计入错误监控。
+    if (res.status !== 404) {
+      console.error(`[TronEnergy] checkEnergy failed for ${address}: ${res.status}`);
+      if (env.D1_SAFEHERON_DATABASE) recordTronGridError(env.D1_SAFEHERON_DATABASE).catch(() => {});
+    }
     return {
       address,
       energy: 0,
