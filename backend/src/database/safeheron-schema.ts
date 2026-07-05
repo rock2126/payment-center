@@ -56,9 +56,11 @@ export const musdDeposits = sqliteTable('musd_deposit', {
   safeheronTxKey: text('safeheron_tx_key'),                // MUSD 发放的 Safeheron txKey/customerRefId（webhook 确认时按此匹配）
   chainNetwork: text('chain_network'),                     // 原始入金链网络（Solana/Ethereum/Tron）
   contractAddress: text('contract_address'),               // 原始链上该币合约地址
-  status: text('status').notNull().default('pending'),     // pending | confirmed | failed
+  // pending | confirmed | failed | merged（累计小额并入触发笔发放，终态：
+  // 经济上由触发行的累计总额代表，不进 Java 轮询/webhook/对账，key 记 merged:{txKey} 溯源）
+  status: text('status').notNull().default('pending'),
   // 是否已发放 MUSD：0 = 未达(交易账户,链+币种)累计最低入金额，暂不发放、仅累计
-  //（safeheron_tx_key 为 null，Java/webhook/对账均不会碰）；累计达标时随触发笔一起发放并翻 1。
+  //（safeheron_tx_key 为 null，Java/webhook/对账均不会碰）；累计达标时被原子认领转 merged。
   musdIssued: integer('musd_issued').notNull().default(1),
   notifiedAt: integer('notified_at', { mode: 'timestamp_ms' }), // Java 回调 trade-core 成功的时间（null=未通知）
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()

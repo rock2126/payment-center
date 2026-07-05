@@ -917,8 +917,10 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
   写 `musd_deposit` 行并置 `musd_issued=0`（累计行，无 safeheron_tx_key，Java/webhook/对账均不可见），
   「待上账明细」照常显示（pending）。归集不受影响照常执行。
 - 某笔入金使 **(交易账户, 链+币种) 累计**（本笔 + 全部累计行）≥ 最低额：一笔 Safeheron 交易发放
-  累计总额，累计行翻 `musd_issued=1` 并挂同一 `safeheron_tx_key` → webhook 统一翻 confirmed、
-  回填同一 MUSD txHash，Java 按每行各自金额上账。
+  累计总额；累计行被**原子认领**转入终态 `status='merged'`（key 记 `merged:{txKey}` 溯源，
+  不进 Java 轮询/webhook/对账），**触发行金额 = 累计总额** → Java 单回调、单签名上账总额。
+  ⚠️ 不能让多行共用同一发放签名分别回调——trade-core 上账按签名幂等，会静默吞掉后续行
+  （实测教训：2.0+1.0 合并发放 3.0，两行同签名回调只上账了 2.0）。
 - 防护：累计中的 hash 补单校验返回 `IN_PIPELINE`、manual-credit 返回 409（防双计）；
   MUSD 监控的 mint 任务同步排除累计行。无配置的链币（min=0）保持来一笔发一笔。
 - 实现：`services/musd-min-gate.ts`，接入 deposit-monitor 全部 4 个发放点；闸门异常时放行发币

@@ -1022,7 +1022,9 @@ export async function checkWalletDeposits(
                         tradeAccountId: privyUserId,
                         musdAddress: issuedMusdAddrD,
                         musdTxHash: null,
-                        amount: (Number(mintAmount) / 1_000_000).toFixed(6),
+                        // 触发行金额 = 发放总额（含认领的累计行）：Java 单回调上账总额，
+                        // 认领行已转 merged 终态不再进轮询（单签名多回调会被 trade-core 幂等吞）
+                        amount: (Number(gateD.totalMicro) / 1_000_000).toFixed(6),
                         coinKey: ckD,
                         depositTxHash: issuanceTxKey,
                         safeheronTxKey: musdIssueTxKeyD,
@@ -1089,7 +1091,8 @@ export async function checkWalletDeposits(
                         tradeAccountId: privyUserId,
                         musdAddress: issuedMusdAddrUsdt,
                         musdTxHash: null,
-                        amount: (Number(mintAmountUsdt) / 1_000_000).toFixed(6),
+                        // 触发行金额 = 发放总额（含认领的累计行），见 musd-min-gate 注释
+                        amount: (Number(gateUsdt.totalMicro) / 1_000_000).toFixed(6),
                         coinKey: ckUsdt,
                         depositTxHash: issuanceTxKeyUsdt,
                         safeheronTxKey: musdIssueTxKeyUsdt,
@@ -1222,7 +1225,8 @@ export async function checkWalletDeposits(
                       tradeAccountId: privyUserId,
                       musdAddress: issuedMusdAddr1,
                       musdTxHash: null,
-                      amount: (Number(mintAmount) / 1_000_000).toFixed(6),
+                      // 触发行金额 = 发放总额（含认领的累计行），见 musd-min-gate 注释
+                      amount: (Number(gate1.totalMicro) / 1_000_000).toFixed(6),
                       coinKey: ck1,
                       depositTxHash: issuanceTxKey1,
                       safeheronTxKey: musdIssueTxKey1,
@@ -1811,7 +1815,8 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
                   tradeAccountId,
                   musdAddress: issuedMusdAddr,
                   musdTxHash: null,                 // 确认后由 webhook 回填真实链上 tx
-                  amount: (Number(mintAmountForD1) / 1_000_000).toFixed(6),
+                  // 触发行金额 = 发放总额（含认领的累计行），见 musd-min-gate 注释
+                  amount: (Number(gate2.totalMicro) / 1_000_000).toFixed(6),
                   coinKey: ck4,
                   depositTxHash: issuanceTxKey2,
                   safeheronTxKey: musdIssueTxKey,

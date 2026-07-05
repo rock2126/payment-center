@@ -84,8 +84,14 @@ export async function musdMinDepositGate(env: Env, p: MinGateParams): Promise<Mi
     if (p.amountMicro + accumulatedMicro >= minMicro) {
       // 原子认领：单条条件 UPDATE（D1 串行执行），并发跨阈值时只有一方能把
       // musd_issued=0 的行翻走；输家 claimed=[]，只发自己本笔，不会双计累计行。
+      //
+      // 认领行转入终态 status='merged'（并入触发笔，经济上由触发行的累计总额代表）：
+      // ⚠️ 不能让认领行挂真实 txKey 走 confirmed——合并发放只有一个链上签名，
+      // trade-core 上账按签名幂等，多行同签名回调会被静默去重（实测丢 1.0U 的教训）。
+      // Java 只会看到触发行一条（amount=累计总额），单回调单签名。
+      // key 记为 merged:{txKey} 保留审计链路，且 webhook/对账的精确匹配不会碰到它。
       const claimed = await db.update(musdDeposits)
-        .set({ musdIssued: 1, safeheronTxKey: p.safeheronTxKey })
+        .set({ musdIssued: 1, status: 'merged', safeheronTxKey: `merged:${p.safeheronTxKey}` })
         .where(and(
           eq(musdDeposits.tradeAccountId, p.tradeAccountId),
           eq(musdDeposits.coinKey, coinKey),
@@ -142,11 +148,10 @@ export async function rollbackAccumulatedClaim(env: Env, safeheronTxKey: string)
   try {
     const db = drizzle(env.D1_SAFEHERON_DATABASE);
     const rows = await db.update(musdDeposits)
-      .set({ musdIssued: 0, safeheronTxKey: null })
+      .set({ musdIssued: 0, status: 'pending', safeheronTxKey: null })
       .where(and(
-        eq(musdDeposits.safeheronTxKey, safeheronTxKey),
-        eq(musdDeposits.musdIssued, 1),
-        eq(musdDeposits.status, 'pending'),
+        eq(musdDeposits.safeheronTxKey, `merged:${safeheronTxKey}`),
+        eq(musdDeposits.status, 'merged'),
         isNull(musdDeposits.musdTxHash),
       ))
       .returning({ id: musdDeposits.id });
