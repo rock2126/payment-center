@@ -57,6 +57,9 @@ export const musdDeposits = sqliteTable('musd_deposit', {
   chainNetwork: text('chain_network'),                     // 原始入金链网络（Solana/Ethereum/Tron）
   contractAddress: text('contract_address'),               // 原始链上该币合约地址
   status: text('status').notNull().default('pending'),     // pending | confirmed | failed
+  // 是否已发放 MUSD：0 = 未达(交易账户,链+币种)累计最低入金额，暂不发放、仅累计
+  //（safeheron_tx_key 为 null，Java/webhook/对账均不会碰）；累计达标时随触发笔一起发放并翻 1。
+  musdIssued: integer('musd_issued').notNull().default(1),
   notifiedAt: integer('notified_at', { mode: 'timestamp_ms' }), // Java 回调 trade-core 成功的时间（null=未通知）
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
     .$defaultFn(() => new Date()),

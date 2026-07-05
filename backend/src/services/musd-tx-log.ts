@@ -313,7 +313,8 @@ export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; b
            CASE md.status WHEN 'confirmed' THEN 'confirmed' WHEN 'failed' THEN 'confirmation_failed' ELSE 'on_chain_confirming' END,
            md.confirmed_at, ?1, ?1
     FROM musd_deposit md
-    WHERE NOT EXISTS (SELECT 1 FROM musd_tasks mt WHERE mt.task_id = 'mint:' || md.deposit_tx_hash)
+    WHERE md.musd_issued = 1
+      AND NOT EXISTS (SELECT 1 FROM musd_tasks mt WHERE mt.task_id = 'mint:' || md.deposit_tx_hash)
     LIMIT 50
   `).bind(now).run();
 

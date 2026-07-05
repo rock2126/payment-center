@@ -1,0 +1,131 @@
+/**
+ * 最低入金累计闸门 — 未达 (交易账户, 链+币种) 累计最低入金额时不发 MUSD
+ *
+ * 业务规则（资产文档 §4「待上账明细」注释早有此设计，本服务落地）：
+ *   - 检测到入金 < 累计最低额：写 musd_deposit 行（musd_issued=0，safeheron_tx_key=null），
+ *     不发 MUSD。Java 轮询 /musd-deposits/pending 只取 confirmed，天然不可见；
+ *     管理后台「待上账明细」照常可见（pending），符合文档口径。
+ *   - 某笔入金使 (本笔 + 此前未发累计) ≥ 最低额：发放**累计总额**的 MUSD（一笔 Safeheron 交易），
+ *     此前累计行标记 musd_issued=1 并挂同一 safeheron_tx_key —— webhook/对账按 key 一次性
+ *     把所有行翻 confirmed + 回填同一 musdTxHash，Java 按每行各自 amount 上账，总额恰为累计值。
+ *
+ * 最低额来源：deposit_withdraw_config（Java 定时推送），按 coinKey（如 SOL_USDC）查；
+ * 无配置的链币（如 BSC 暂未配置）min=0 → 保持"来一笔发一笔"的原行为。
+ */
+
+import { drizzle } from 'drizzle-orm/d1';
+import { and, eq, inArray } from 'drizzle-orm';
+import { musdDeposits } from '../database/safeheron-schema';
+import { loadDepositWithdrawConfig, buildConfigLookup } from './deposit-config';
+import { getUserMusdWallet } from './musd';
+import { resolveSourceChainInfo } from '../routes/deposit-monitor';
+import type { Env } from '../index';
+
+export interface MinGateParams {
+  tradeAccountId: string;
+  /** 本笔入金微单位（6 位精度） */
+  amountMicro: bigint;
+  /** 检测链（小写：solana/ethereum/bsc/tron）与币种符号 */
+  chain: string;
+  symbol: string;
+  /** 本笔入金的链上 hash（musd_deposit.deposit_tx_hash 唯一键） */
+  depositTxHash: string;
+}
+
+export interface MinGateResult {
+  /** true = 应发放（金额用 totalMicro）；false = 未达累计最低，已落累计行，跳过发放 */
+  issue: boolean;
+  /** 应发放总额 = 本笔 + 此前未发累计（issue=true 时有效） */
+  totalMicro: bigint;
+  /** 此前未发累计行 id（发放成功后调 markAccumulatedIssued 标记） */
+  priorIds: number[];
+  /** 诊断信息 */
+  minMicro: bigint;
+  accumulatedMicro: bigint;
+}
+
+/**
+ * 发放前调用。issue=false 时已把本笔写成累计行（幂等），调用方直接跳过发放；
+ * issue=true 时调用方按 totalMicro 发放，成功后调 markAccumulatedIssued(priorIds, txKey)。
+ * 任何内部异常 → 放行（issue=true, total=本笔），绝不因闸门故障卡死正常发币。
+ */
+export async function musdMinDepositGate(env: Env, p: MinGateParams): Promise<MinGateResult> {
+  const passThrough: MinGateResult = {
+    issue: true, totalMicro: p.amountMicro, priorIds: [], minMicro: 0n, accumulatedMicro: 0n,
+  };
+  try {
+    if (!env.D1_SAFEHERON_DATABASE) return passThrough;
+
+    const { coinKey, chainNetwork, contractAddress } = resolveSourceChainInfo(p.chain, p.symbol);
+
+    // 最低额（人类可读 → 微单位）；无配置视为 0（不拦）
+    const rows = await loadDepositWithdrawConfig(env);
+    const cfg = rows ? buildConfigLookup(rows).byChainToken.get(coinKey) : undefined;
+    const minMicro = cfg ? BigInt(Math.round(parseFloat(cfg.minDepositAmount || '0') * 1_000_000)) : 0n;
+    if (minMicro <= 0n) return passThrough;
+
+    const db = drizzle(env.D1_SAFEHERON_DATABASE);
+
+    // 此前未发累计行（同账户、同链+币种）
+    const prior = await db.select({ id: musdDeposits.id, amount: musdDeposits.amount })
+      .from(musdDeposits)
+      .where(and(
+        eq(musdDeposits.tradeAccountId, p.tradeAccountId),
+        eq(musdDeposits.coinKey, coinKey),
+        eq(musdDeposits.musdIssued, 0),
+      )).all();
+    const accumulatedMicro = prior.reduce(
+      (s, r) => s + BigInt(Math.round(parseFloat(r.amount) * 1_000_000)), 0n);
+    const totalMicro = p.amountMicro + accumulatedMicro;
+
+    if (totalMicro >= minMicro) {
+      return { issue: true, totalMicro, priorIds: prior.map((r) => r.id), minMicro, accumulatedMicro };
+    }
+
+    // 未达标：落累计行（musd_issued=0，无 safeheronTxKey）。musdAddress 为 NOT NULL，
+    // 预解析用户 MUSD 钱包地址（发放时也是它）；解析失败则放行发币，不做累计（保守）。
+    const musdWallet = await getUserMusdWallet(env, p.tradeAccountId);
+    if (!musdWallet) {
+      console.warn(`[MusdMinGate] 无法解析 MUSD 钱包，放行发币: user=${p.tradeAccountId}`);
+      return passThrough;
+    }
+    await db.insert(musdDeposits).values({
+      tradeAccountId: p.tradeAccountId,
+      musdAddress: musdWallet.address,
+      musdTxHash: null,
+      amount: (Number(p.amountMicro) / 1_000_000).toFixed(6),
+      coinKey,
+      depositTxHash: p.depositTxHash,
+      safeheronTxKey: null,
+      chainNetwork,
+      contractAddress,
+      status: 'pending',
+      musdIssued: 0,
+    }).onConflictDoNothing();
+    console.log(`[MusdMinGate] ⏸️ 未达累计最低入金，暂不发放: user=${p.tradeAccountId} ${coinKey} ` +
+      `本笔=${p.amountMicro} 累计=${totalMicro}/${minMicro} tx=${p.depositTxHash.slice(0, 16)}`);
+    return { issue: false, totalMicro, priorIds: [], minMicro, accumulatedMicro };
+  } catch (e: any) {
+    console.error(`[MusdMinGate] 闸门异常，放行发币: ${e.message}`, e);
+    return passThrough;
+  }
+}
+
+/**
+ * 累计达标发放成功后调用：把此前累计行标记为已随本次发放
+ * （musd_issued=1 + 挂同一 safeheronTxKey，webhook/对账按 key 统一翻 confirmed）。
+ */
+export async function markAccumulatedIssued(env: Env, priorIds: number[], safeheronTxKey: string): Promise<void> {
+  if (!priorIds.length || !env.D1_SAFEHERON_DATABASE) return;
+  try {
+    const db = drizzle(env.D1_SAFEHERON_DATABASE);
+    await db.update(musdDeposits)
+      .set({ musdIssued: 1, safeheronTxKey })
+      .where(inArray(musdDeposits.id, priorIds));
+    console.log(`[MusdMinGate] ✅ ${priorIds.length} 条累计行随本次发放标记: txKey=${safeheronTxKey}`);
+  } catch (e: any) {
+    // 标记失败：累计行仍是未发状态，下笔入金会把它们再次并入 totalMicro → 有重复发放风险，
+    // 打错误日志转人工（概率极低：单条 UPDATE）。
+    console.error(`[MusdMinGate] ❌ 累计行标记失败（需人工核查防重复发放）: ids=${priorIds} key=${safeheronTxKey}: ${e.message}`, e);
+  }
+}

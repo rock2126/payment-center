@@ -82,6 +82,10 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
   if (existingRow?.safeheronTxKey) {
     return { ok: false, status: 409, error: 'MUSD already issued, awaiting webhook confirmation; needs manual review (do NOT re-run to avoid double-issue)', musdTxHash: existingRow.musdTxHash };
   }
+  // 未达最低入金额的累计中入金（musd_issued=0）：达标后随触发笔自动发放，单独补发会双计
+  if (existingRow && existingRow.musdIssued === 0) {
+    return { ok: false, status: 409, error: '该TxHash为未达最低入金额的累计中入金，累计达标后将自动发放，不可单独补发（防双计）' };
+  }
 
   // 短并发锁（120s）：仅防同一 ref 并发双发
   const lockKey = `musd:mc:lock:${refTxHash}`;

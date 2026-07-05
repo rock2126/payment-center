@@ -25,6 +25,7 @@ import { LiFiSwapService } from '../services/lifiSwapService';
 import { recordLedgerEvent, completeDeposit, reportChannelException } from '../services/ledger';
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
 import { issueMusdToUser, consolidateUsdc, consolidateUsdt } from '../services/deposit-issuance';
+import { musdMinDepositGate, markAccumulatedIssued } from '../services/musd-min-gate';
 import { createTask, markConfirmed, markFailedFinal } from '../services/taskLog';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -999,11 +1000,13 @@ export async function checkWalletDeposits(
                 console.log(`[DepositMonitor] 🪙 Direct mode: transferring ${mintAmount.toString()} MUSD from warm vault for userId=${privyUserId} (${chain} ${symbol})...`);
                 const issuanceTxKey = splitRecord.txHash || `kv:${dedupKey}`;
                 const musdIssueTxKeyD = `musdissue_${issuanceTxKey.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
+                // 最低入金累计闸门：未达 (账户,链+币种) 累计最低额 → 只落累计行不发放
+                const gateD = await musdMinDepositGate(env, { tradeAccountId: privyUserId, amountMicro: mintAmount, chain, symbol, depositTxHash: issuanceTxKey });
                 // ⚠️ 必须 await（而非 fire-and-forget .then()）：Cloudflare Workers 的 cron 调用在
                 //    scheduled() 返回后可能回收执行上下文，未 await 的嵌套 Promise 链可能在网络往返
                 //    完成前被终止，导致 musd_deposit 写入（含本文件的诊断日志）静默永不执行。
-                try {
-                  const { txHash: sig, signer, musdAddress: issuedMusdAddrD } = await issueMusdToUser(env, mintAmount, privyUserId, musdIssueTxKeyD);
+                if (gateD.issue) try {
+                  const { txHash: sig, signer, musdAddress: issuedMusdAddrD } = await issueMusdToUser(env, gateD.totalMicro, privyUserId, musdIssueTxKeyD);
                   console.log(`[DepositMonitor] ✅ MUSD issued (direct, ${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
                   // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
                   //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
@@ -1034,8 +1037,10 @@ export async function checkWalletDeposits(
                     console.error(`[MUSD Deposit] skipped insert (direct): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD} depositTxHash=${issuanceTxKey}`);
                     await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrD ?? '', amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD}` });
                   }
+                  // 累计达标随本次发放：把此前累计行挂上本次 txKey（webhook 统一翻 confirmed）
+                  await markAccumulatedIssued(env, gateD.priorIds, musdIssueTxKeyD);
                 } catch (issueErrD: any) {
-                  console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${mintAmount.toString()} error=${issueErrD.message}`, issueErrD);
+                  console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${gateD.totalMicro.toString()} error=${issueErrD.message}`, issueErrD);
                   await env.KV?.delete(dedupKey);
                 }
               } else {
@@ -1065,8 +1070,10 @@ export async function checkWalletDeposits(
                 console.log(`[DepositMonitor] 🪙 Solana USDT direct: issuing ${mintAmountUsdt.toString()} MUSD for userId=${privyUserId}...`);
                 const issuanceTxKeyUsdt = splitRecord.txHash || `kv:${dedupKeyUsdt}`;
                 const musdIssueTxKeyUsdt = `musdissue_${issuanceTxKeyUsdt.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
-                try {
-                  const { txHash: sig, signer, musdAddress: issuedMusdAddrUsdt } = await issueMusdToUser(env, mintAmountUsdt, privyUserId, musdIssueTxKeyUsdt);
+                // 最低入金累计闸门：未达 (账户,链+币种) 累计最低额 → 只落累计行不发放
+                const gateUsdt = await musdMinDepositGate(env, { tradeAccountId: privyUserId, amountMicro: mintAmountUsdt, chain, symbol, depositTxHash: issuanceTxKeyUsdt });
+                if (gateUsdt.issue) try {
+                  const { txHash: sig, signer, musdAddress: issuedMusdAddrUsdt } = await issueMusdToUser(env, gateUsdt.totalMicro, privyUserId, musdIssueTxKeyUsdt);
                   console.log(`[DepositMonitor] ✅ MUSD issued (Solana USDT direct, ${signer}): userId=${privyUserId} amount=${mintAmountUsdt.toString()} sig=${sig}`);
                   // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
                   //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
@@ -1097,6 +1104,8 @@ export async function checkWalletDeposits(
                     console.error(`[MUSD Deposit] skipped insert (Solana USDT): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrUsdt=${issuedMusdAddrUsdt} depositTxHash=${issuanceTxKeyUsdt}`);
                     await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrUsdt ?? '', amount: (Number(mintAmountUsdt) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKeyUsdt, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrUsdt=${issuedMusdAddrUsdt}` });
                   }
+                  // 累计达标随本次发放：把此前累计行挂上本次 txKey（webhook 统一翻 confirmed）
+                  await markAccumulatedIssued(env, gateUsdt.priorIds, musdIssueTxKeyUsdt);
                 } catch (issueErrUsdt: any) {
                   console.error(`[DepositMonitor] ❌ MUSD issue FAILED (Solana USDT): userId=${privyUserId} error=${issueErrUsdt.message}`, issueErrUsdt);
                   await env.KV?.delete(dedupKeyUsdt);
@@ -1194,7 +1203,10 @@ export async function checkWalletDeposits(
 
               // 发放 MUSD（归集成功后调用）
               const doIssueMusd = async () => {
-                const { txHash: sig, signer, musdAddress: issuedMusdAddr1 } = await issueMusdToUser(env, mintAmount, privyUserId, musdIssueTxKey1);
+                // 最低入金累计闸门：未达 (账户,链+币种) 累计最低额 → 只落累计行不发放（归集已完成）
+                const gate1 = await musdMinDepositGate(env, { tradeAccountId: privyUserId, amountMicro: mintAmount, chain, symbol, depositTxHash: issuanceTxKey1 });
+                if (!gate1.issue) return;
+                const { txHash: sig, signer, musdAddress: issuedMusdAddr1 } = await issueMusdToUser(env, gate1.totalMicro, privyUserId, musdIssueTxKey1);
                 console.log(`[DepositMonitor] ✅ MUSD issued (${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
                 // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
                 //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
@@ -1225,6 +1237,8 @@ export async function checkWalletDeposits(
                   console.error(`[MUSD Deposit] skipped insert: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddr1=${issuedMusdAddr1} depositTxHash=${issuanceTxKey1}`);
                   await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddr1 ?? '', amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey1, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddr1=${issuedMusdAddr1}` });
                 }
+                // 累计达标随本次发放：把此前累计行挂上本次 txKey（webhook 统一翻 confirmed）
+                await markAccumulatedIssued(env, gate1.priorIds, musdIssueTxKey1);
                 // 有补偿金额时写入 depositCompensations
                 const compensationAmt = mintAmount - diff;
                 if (compensationAmt > 0n && env.D1_SAFEHERON_DATABASE) {
@@ -1774,9 +1788,12 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           await env.KV?.put(mintDedupKey, '1', { expirationTtl: 86400 * 7 });
           // Safeheron 发放 txKey（customerRefId，供 webhook 确认时按此匹配 musd_deposit；≤60 字符）
           const musdIssueTxKey = `musdissue_${depositId.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
-          try {
+          // 最低入金累计闸门：未达累计最低额 → 只落累计行，不发放、不上账（doCompleteDeposit 一并跳过，
+          // 保持"任何一侧都未入账"的一致性；达标笔会连同累计一起发放+上账）
+          const gate2 = await musdMinDepositGate(env, { tradeAccountId, amountMicro: mintAmountForD1, chain: deposit.chain, symbol: deposit.token, depositTxHash: issuanceTxKey2 });
+          if (gate2.issue) try {
             // ── 发币（await：成功才上账）──
-            const { txHash: mintSig, signer, musdAddress: issuedMusdAddr } = await issueMusdToUser(env, mintAmountForD1, tradeAccountId, musdIssueTxKey);
+            const { txHash: mintSig, signer, musdAddress: issuedMusdAddr } = await issueMusdToUser(env, gate2.totalMicro, tradeAccountId, musdIssueTxKey);
             console.log(
               `[MUSD Mint] (${signer}) deposit=${depositId} tradeAccountId=${tradeAccountId}`,
               `amount=${mintAmountForD1.toString()} sig=${mintSig} musdWallet=${issuedMusdAddr}`,
@@ -1810,6 +1827,8 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
               console.error(`[MUSD Deposit] skipped insert: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddr=${issuedMusdAddr} depositTxHash=${issuanceTxKey2}`);
               await logMusdDepositInsertFailure(env, { tradeAccountId, toAddr: issuedMusdAddr ?? '', amount: (Number(mintAmountForD1) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey2, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddr=${issuedMusdAddr}` });
             }
+            // 累计达标随本次发放：把此前累计行挂上本次 txKey（webhook 统一翻 confirmed）
+            await markAccumulatedIssued(env, gate2.priorIds, musdIssueTxKey);
             // 🔥 发币成功 → 上账（user_balances + deposit_completed + trading_enabled）
             await doCompleteDeposit();
             // 🔥 有补偿金额时写入 depositCompensations

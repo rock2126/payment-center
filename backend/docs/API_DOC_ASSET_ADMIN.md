@@ -911,6 +911,19 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 4. **单笔**：每钱包一笔独立交易（当前实现）。`多笔` 暂与单笔同路径（Privy 逐钱包签名模型下无法真正合并为一笔）。
 5. EVM 策略：底层会同时扫 ETH+BSC，执行器按策略链过滤只把本链记录写入该任务。
 
+### 最低入金累计发放（musd_deposit.musd_issued）
+
+- 检测到入金 < `deposit_withdraw_config` 该链币的 `min_deposit_amount`（当前 2.5）时**不发 MUSD**：
+  写 `musd_deposit` 行并置 `musd_issued=0`（累计行，无 safeheron_tx_key，Java/webhook/对账均不可见），
+  「待上账明细」照常显示（pending）。归集不受影响照常执行。
+- 某笔入金使 **(交易账户, 链+币种) 累计**（本笔 + 全部累计行）≥ 最低额：一笔 Safeheron 交易发放
+  累计总额，累计行翻 `musd_issued=1` 并挂同一 `safeheron_tx_key` → webhook 统一翻 confirmed、
+  回填同一 MUSD txHash，Java 按每行各自金额上账。
+- 防护：累计中的 hash 补单校验返回 `IN_PIPELINE`、manual-credit 返回 409（防双计）；
+  MUSD 监控的 mint 任务同步排除累计行。无配置的链币（min=0）保持来一笔发一笔。
+- 实现：`services/musd-min-gate.ts`，接入 deposit-monitor 全部 4 个发放点；闸门异常时放行发币
+  （fail-open，绝不因闸门故障卡死正常入金）。
+
 ### 补单上账幂等
 - 幂等键 = `txHash`（`musd_issuances.deposit_tx_hash` 唯一）。
 - `confirmed` → 直接返回 `alreadyDone`；`有 musdTxHash 但未 confirmed` → 409 转人工；`无行/pending` → 安全重试。

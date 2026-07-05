@@ -102,6 +102,13 @@ async function checkAlreadyCredited(db: DrizzleD1Database, txHash: string): Prom
     db.select().from(musdDeposits).where(eq(musdDeposits.depositTxHash, txHash)).limit(1).all(),
   ]);
   const iss = issRows[0];
+  // 未达最低入金额、累计中的入金（musd_issued=0）：达标后自动发放，补单会双计
+  if (iss && iss.musdIssued === 0) {
+    return {
+      valid: false, reason: 'IN_PIPELINE',
+      msg: '该TxHash为未达最低入金额的累计中入金，累计达标后将自动发放，勿补单',
+    };
+  }
   const credited = depRows.some((d) => d.status === 'completed')
     || (!!iss && (iss.status === 'confirmed' || !!iss.musdTxHash || !!iss.safeheronTxKey));
   if (credited) {
