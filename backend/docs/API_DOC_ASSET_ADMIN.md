@@ -519,10 +519,20 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 | 场景 | `data.valid` | `data.reason` | 说明 |
 |------|-------------|--------------|------|
 | TxHash 属于该账户且未上账 | `true` | — | 校验通过，可补单，返回入金详情 |
-| TxHash 属于其他账户 | `false` | `WRONG_ACCOUNT` | 该TxHash非交易账户地址所产生 |
-| TxHash 不在系统中 | `false` | `NOT_IN_DB` | 系统未检测到该记录，需人工核实 |
+| **不在系统内的 Solana Hash，链上取证通过** | `true` | `ONCHAIN_VERIFIED` | **补单核心场景（检测服务漏抓）**：链上确认转入本账户收款地址的 USDC/USDT 且未上账；返回 `toAddress`/`amount`（应回填表单）/`tokenId` |
+| TxHash 属于其他账户 | `false` | `WRONG_ACCOUNT` | 链上/库内接收地址与该账户收款地址不一致 |
 | **TxHash 已上账/已发币** | `false` | `ALREADY_CREDITED` | **已执行入金流程，不可重复补单（防双发）** |
+| 检测服务已抓到、自动处理中 | `false` | `IN_PIPELINE` | 勿补单，防与自动上账赛跑双发；卡死可走原始 manual-credit 强推 |
+| 链上无此交易 / 签名格式无效 | `false` | `NOT_FOUND_ONCHAIN` | Hash 编造/输错/链选错 |
+| 交易不含 USDC/USDT 转账 | `false` | `NO_STABLE_TRANSFER` | 如误填了 MUSD 发放等其他交易 |
+| RPC 故障（Ankr+公共节点均失败） | `false` | `RPC_ERROR` | 稍后重试；save 侧 fail-closed 拒绝发币 |
+| 非 Solana 签名（0x 等）且不在系统 | `false` | `NOT_IN_DB` | EVM/TRON 暂不支持链上取证，人工核实 |
 | 账户无入金地址 | `false` | — | 404 |
+
+> **链上取证**：Solana Hash 走 `getTransaction`（Ankr 优先，历史缺失自动回退官方公共 RPC——Ankr
+> 节点不保留几天前的交易），按 pre/post token balances 解析 USDC/USDT 入账增量与接收 owner，
+> 比对用户 Privy 收款钱包 + `user_deposit_addresses` 全部 SOL 地址。实现见
+> `services/deposit-tx-verify.ts`。
 
 **校验通过示例**：
 ```json
@@ -560,6 +570,13 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 ### 3.4 POST /depositFillOrder/save
 
 **新增补单（校验通过即发币+上账）**
+
+> ⚠️ **发币前强制链上取证（fail-closed）**：带 `txHash`（Solana 签名）的新版表单，服务端会
+> 重跑 3.3 的链上校验——接收地址不属于该账户 / 已上账 / 自动处理中 / 链上查不到 / RPC 故障，
+> **一律 400 拒绝发币**（`msg` 含具体 reason）；且 `actualAmount` 必须与链上实际到账完全一致，
+> 不一致返回 `AMOUNT_MISMATCH` 并在 `data.onChainAmount` 给出链上金额。前端校验只是体验优化，
+> 安全闸门在服务端。特殊场景需绕过校验强推时走原始 `POST /api/musd/manual-credit`（仅
+> refTxHash 幂等，无链上校验，慎用）。
 
 **Content-Type**：`application/json`
 

@@ -4145,23 +4145,34 @@ tradePaymentRoutes.get('/depositFillOrder/validateTxHash', async (c) => {
       .limit(5);
 
     if (depositRows.length === 0) {
-      // txHash not yet in system — check if account has any registered addresses at all
-      const addrRows = await db.select({ address: userDepositAddresses.address })
-        .from(userDepositAddresses)
-        .where(eq(userDepositAddresses.userId, tradeAccountId))
-        .limit(1);
-      if (addrRows.length === 0) {
+      // txHash 不在系统内 —— 正是补单的典型场景（检测服务漏抓）。
+      // Solana hash 直接链上取证：接收地址是否属于该账户 + 是否已执行过上账。
+      const { verifySolDepositTx, looksLikeSolSignature } = await import('../services/deposit-tx-verify');
+      if (looksLikeSolSignature(txHash)) {
+        const v = await verifySolDepositTx(c.env, txHash, tradeAccountId);
+        if (v.valid) {
+          return c.json({
+            success: true,
+            data: {
+              valid: true,
+              reason: 'ONCHAIN_VERIFIED',
+              msg: '链上校验通过：该交易转入本账户收款地址且未上账，可补单',
+              toAddress: v.toAddress,
+              amount: (Number(v.amountMicro) / 1e6).toFixed(6),   // 补单表单应回填此到账额
+              chainId: 'SOL',
+              tokenId: `SOL_${v.tokenSymbol}`,
+            },
+          });
+        }
         return c.json({
-          success: false,
-          code: 404,
-          msg: '该交易账户暂无入金地址记录',
-          valid: false,
+          success: true,
+          data: { valid: false, reason: v.reason, msg: v.msg, musdTxHash: v.musdTxHash ?? undefined },
         });
       }
-      // TxHash not in our DB yet — cannot verify on-chain, return unverified
+      // 非 Solana 签名（EVM/TRON 等）暂不支持链上取证，保持人工核实
       return c.json({
         success: true,
-        data: { valid: false, reason: 'NOT_IN_DB', msg: '系统暂未检测到该TxHash对应入金记录，请人工核实' },
+        data: { valid: false, reason: 'NOT_IN_DB', msg: '系统暂未检测到该TxHash对应入金记录，且非Solana签名无法链上取证，请人工核实' },
       });
     }
 
@@ -4305,10 +4316,38 @@ tradePaymentRoutes.post('/depositFillOrder/save', async (c) => {
     // 旧版（仅 userOrderNo、无 txHash）保持只落库行为，无 refTxHash 无法幂等发币。
     if (txHash && resolvedTradeAccountId) {
       const microAmount = String(Math.round(parseFloat(String(actualAmount)) * 1e6));
+
+      // ── 发币前强制链上取证（Solana，fail-closed）──
+      // 证明两件事才放行：① Hash 接收地址属于该账户；② 该 Hash 未执行过上账。
+      // RPC 异常同样拒绝（宁可让客服重试，不可能凭空发币）；运维确有特殊场景可走
+      // 原始 POST /api/musd/manual-credit（无链上校验，仅幂等）兜底。
+      let creditTokenId: string | undefined;
+      const { verifySolDepositTx, looksLikeSolSignature } = await import('../services/deposit-tx-verify');
+      if (looksLikeSolSignature(txHash)) {
+        const v = await verifySolDepositTx(c.env, txHash, resolvedTradeAccountId);
+        if (!v.valid) {
+          return c.json({
+            success: false, code: 400,
+            msg: `补单校验未通过（${v.reason}）：${v.msg}`,
+            data: { fillOrderNo, status: 'WAIT_CALLBACK', reason: v.reason },
+          }, 400);
+        }
+        // 金额必须与链上实际到账一致（表单填错直接打回并告知链上值）
+        if (v.amountMicro !== microAmount) {
+          return c.json({
+            success: false, code: 400,
+            msg: `补单金额与链上到账不一致：表单 ${actualAmount}，链上实际到账 ${(Number(v.amountMicro) / 1e6).toFixed(6)} ${v.tokenSymbol}，请按链上金额填写`,
+            data: { fillOrderNo, status: 'WAIT_CALLBACK', reason: 'AMOUNT_MISMATCH', onChainAmount: (Number(v.amountMicro) / 1e6).toFixed(6) },
+          }, 400);
+        }
+        creditTokenId = `SOL_${v.tokenSymbol}`;
+      }
+
       const credit = await manualCreditMusd(c.env, {
         tradeAccountId: resolvedTradeAccountId,
         amount: microAmount,
         refTxHash: txHash,
+        ...(creditTokenId ? { tokenId: creditTokenId } : {}),
         note: `depositFillOrder ${fillOrderNo}`,
       });
 
