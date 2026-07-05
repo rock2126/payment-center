@@ -290,17 +290,18 @@ export async function recordMusdTask(env: Env, t: RecordMusdTaskEntry): Promise<
 }
 
 /**
- * cron：同步 musd_tasks（四条原生 SQL，各一次 D1 round-trip）
+ * cron：同步 musd_tasks（五条原生 SQL，各一次 D1 round-trip）
  *   1) mint 增量插入：musd_deposit → 'mint:{depositTxHash}' 任务（含历史存量，50 条/轮）
  *   2) burn 增量插入：musd_transactions(type='recycle') → 'burn:{signature}' 任务。
  *      兜底所有回收路径（出金金库分支 handleUserPrivyTransfer 不落任务，只写
  *      musd_transactions）；广播点已落任务的（transferMusd/burnMusdDirect）靠
  *      task_id 幂等跳过。此路径无单号/用户ID，仅用户地址。
  *   3) mint 状态推进：musd_deposit 状态翻转（pending→confirmed/failed）回写任务 + txHash
- *   4) burn 状态推进：按 txHash 从 musd_transactions 同步终态 + 执行时间
+ *   4) burn 单号升级：requestId → 出金链上 hash（safeheron_transactions webhook 回填后）
+ *   5) burn 状态推进：按 txHash 从 musd_transactions 同步终态 + 执行时间
  */
-export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; burnInserted: number; mintUpdated: number; burnPromoted: number }> {
-  if (!env.D1_SAFEHERON_DATABASE) return { mintInserted: 0, burnInserted: 0, mintUpdated: 0, burnPromoted: 0 };
+export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; burnInserted: number; mintUpdated: number; burnOrderUpgraded: number; burnPromoted: number }> {
+  if (!env.D1_SAFEHERON_DATABASE) return { mintInserted: 0, burnInserted: 0, mintUpdated: 0, burnOrderUpgraded: 0, burnPromoted: 0 };
   const d1 = env.D1_SAFEHERON_DATABASE;
   const now = Date.now();
 
@@ -351,7 +352,23 @@ export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; b
       AND (SELECT md.status FROM musd_deposit md WHERE 'mint:' || md.deposit_tx_hash = musd_tasks.task_id) IN ('confirmed', 'failed')
   `).bind(now).run();
 
-  // 4) burn 状态推进（musd_transactions 终态由 confirmPendingMusdTxs 维护）
+  // 4) burn 单号升级：出金回收的 related_order_id 从 requestId(UUID) 升级为出金链上 hash，
+  //    与 mint 行（related=入金链上hash）口径对齐。出金 hash 由 Safeheron webhook 回填到
+  //    safeheron_transactions（tx_key='withdraw:{requestId}'），到位即替换；
+  //    Privy 出金通道/结算扣收无此映射，保持原值
+  const updOrder = await d1.prepare(`
+    UPDATE musd_tasks SET
+      related_order_id = (SELECT sf.tx_hash FROM safeheron_transactions sf
+        WHERE sf.tx_key = 'withdraw:' || musd_tasks.related_order_id
+          AND sf.tx_hash IS NOT NULL AND sf.tx_hash != ''),
+      updated_at = ?1
+    WHERE type = 'burn' AND related_order_id IS NOT NULL
+      AND EXISTS (SELECT 1 FROM safeheron_transactions sf
+        WHERE sf.tx_key = 'withdraw:' || musd_tasks.related_order_id
+          AND sf.tx_hash IS NOT NULL AND sf.tx_hash != '')
+  `).bind(now).run();
+
+  // 5) burn 状态推进（musd_transactions 终态由 confirmPendingMusdTxs 维护）
   const prom = await d1.prepare(`
     UPDATE musd_tasks SET
       status = (SELECT t.status FROM musd_transactions t WHERE t.signature = musd_tasks.tx_hash),
@@ -367,8 +384,9 @@ export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; b
     mintInserted: ins.meta.changes ?? 0,
     burnInserted: insBurn.meta.changes ?? 0,
     mintUpdated: upd.meta.changes ?? 0,
+    burnOrderUpgraded: updOrder.meta.changes ?? 0,
     burnPromoted: prom.meta.changes ?? 0,
   };
-  if (r.mintInserted || r.burnInserted || r.mintUpdated || r.burnPromoted) console.log(`[MusdTxLog] syncMusdTasks: ${JSON.stringify(r)}`);
+  if (r.mintInserted || r.burnInserted || r.mintUpdated || r.burnOrderUpgraded || r.burnPromoted) console.log(`[MusdTxLog] syncMusdTasks: ${JSON.stringify(r)}`);
   return r;
 }
