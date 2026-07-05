@@ -1,6 +1,6 @@
 # Mullet 资产管理后台 API 接口文档
 
-> **模块**：归集管理 · 热钱包监控 · 入金补单
+> **模块**：归集管理 · 热钱包监控 · 入金补单 · 待上账明细 · MUSD 管理
 > **运行时**：Cloudflare Workers · Hono · Drizzle ORM · TypeScript
 > **数据库**：Cloudflare D1 `d1-safeheron-database`（绑定 `D1_SAFEHERON_DATABASE`）
 > **Base URL**：`https://api.mulletfinance.xyz`
@@ -48,8 +48,14 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
    - [汇总卡片](#41-get-pendingcreditsummary)
    - [分组列表](#42-get-pendingcreditlist)
    - [关联链上订单明细](#43-get-pendingcreditdetail)
-5. [业务说明与状态机](#五业务说明与状态机)
-6. [错误码](#六错误码)
+5. [MUSD 管理 API](#五musd-管理-api)
+   - [监控概览](#51-get-assetsmusd)
+   - [交易记录](#52-get-assetsmusdtransactions)
+   - [持有列表](#53-get-assetsmusdholders)
+   - [发放/回收任务明细](#54-get-musdtasklist)
+   - [数据链路说明](#55-数据链路cron-同步)
+6. [业务说明与状态机](#六业务说明与状态机)
+7. [错误码](#七错误码)
 
 ---
 
@@ -759,7 +765,124 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 
 ---
 
-## 五、业务说明与状态机
+## 五、MUSD 管理 API
+
+> 「MUSD 监控」页面（概览 KPI + Tab1 交易记录 + Tab2 持有列表）与「发放/回收任务明细」页面。
+> 数据源：`musd_transactions`（链上交易流水）与 `musd_tasks`（发放/回收任务），均由
+> 每分钟 cron（`fast-tasks` → `musd-tx-log.ts`）自动写入与推进，详见 [5.5 数据链路](#55-数据链路cron-同步)。
+
+### 5.1 GET /assets/musd
+
+**MUSD 监控概览**（页面顶部 KPI）。无参数。
+
+| 字段 | 说明 |
+|------|------|
+| `walletAddress` | MUSD 合约/钱包地址 |
+| `circulation` | 平台流通总量（= 累计发放 − 累计回收） |
+| `totalMinted` | 累计发放（`musd_tasks` confirmed mint 合计） |
+| `totalBurned` | 累计回收（`musd_tasks` confirmed burn 合计） |
+| `pendingBurn` | 待回收（burn 任务处于 pending/confirming 的合计） |
+| `holderCount` | 持有用户数（confirmed mint 去重用户） |
+| `updatedAt` | 更新时间（ms） |
+
+```json
+{ "success": true, "data": { "walletAddress": "MUSDdJr...", "circulation": "2271.3999",
+  "totalMinted": "2271.3999", "totalBurned": "0.0000", "pendingBurn": "0.0000",
+  "holderCount": 7, "updatedAt": 1783241503965 } }
+```
+
+### 5.2 GET /assets/musd/transactions
+
+**MUSD 交易记录分页列表（Tab1）**。
+
+**查询参数**（均可选）：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `signature` | string | 按签名模糊搜索 |
+| `txHash` | string | 按 TxHash 模糊搜索 |
+| `fromAddress` | string | 按发起地址模糊搜索 |
+| `toAddress` | string | 按接收地址模糊搜索 |
+| `type` | string | `issue`(发放) / `recycle`(回收) / `agent_rebate`(代理商返佣提现) / `activity`(活动支出) / `other`(其他) |
+| `status` | string | `pending_packing` / `packing_failed` / `packing_success` / `on_chain_confirming` / `confirmed` / `confirmation_failed` |
+| `current` / `pageSize` | number | 分页 |
+
+**返回字段（每条记录）**：
+
+| 字段 | 说明 |
+|------|------|
+| `signature` / `txHash` | Solana 交易签名（两字段同值） |
+| `fromAddress` | 发起地址（铸造 mint 为 `null`） |
+| `toAddress` | 接收地址（销毁 burn 为 `null`） |
+| `amount` | 交易数量（MUSD，已折算小数） |
+| `gasFee` | Gas 费（SOL，链上确认后回填；Safeheron 代付的流水为 `null`） |
+| `type` / `uiType` | 类型（英文 / 中文：发放、回收、代理商返佣提现、活动支出、其他） |
+| `status` / `uiStatus` | 状态（英文 / 中文：待打包…确认完成/确认失败） |
+| `tradedAt` | 交易时间（ms，链上 blockTime 优先） |
+
+### 5.3 GET /assets/musd/holders
+
+**MUSD 持有列表（Tab2）**。按用户聚合 `musd_tasks`：confirmed mint − confirmed burn = 持有量，仅返回持有量 > 0 的用户，按持有量倒序。
+
+**查询参数**：`userId`（模糊）、`walletAddress`（模糊）、`current`、`pageSize`。
+
+| 字段 | 说明 |
+|------|------|
+| `userId` | 用户ID（tradeAccountId） |
+| `walletAddress` | 用户 MUSD 交易钱包地址 |
+| `holdingAmount` | 当前持有量（MUSD） |
+| `totalMinted` / `totalBurned` | 该用户累计发放 / 累计回收（MUSD） |
+
+### 5.4 GET /musd/taskList
+
+**发放/回收任务明细分页列表**。
+
+**查询参数**：`relatedOrderId`（模糊）、`userAddress`（模糊）、`type`（`mint` 发放 / `burn` 回收）、`status`（同 5.2）、`current`、`pageSize`。
+
+| 字段 | 说明 |
+|------|------|
+| `taskId` | 任务ID（mint: `mint:{入金TxHash}`；burn: `burn:{签名}`） |
+| `ledgerFlowId` | 关联流水单ID（暂为 null） |
+| `relatedOrderId` | 关联出/入金单（mint = 入金 TxHash） |
+| `userId` / `userAddress` | 用户ID / 用户 MUSD 钱包地址 |
+| `type` / `uiType` | `mint` 发放 / `burn` 回收 |
+| `txHash` | 链上 TxHash |
+| `executedAt` | 执行时间（ms，链上确认时间） |
+| `amount` | 执行数量（MUSD） |
+| `status` / `uiStatus` | 状态机同 5.2（中文「确认成功/确认失败」） |
+
+### 5.5 数据链路（cron 同步）
+
+每分钟 cron 按序执行（`fast-tasks.ts` → `services/musd-tx-log.ts`），全部幂等增量：
+
+1. **广播即落**：Worker 内所有 MUSD 上链函数（铸造/销毁/回收/温钱包调拨，`musd.ts`；
+   结算扣费/划转，`privy-routes.ts handleUserPrivyTransfer`）广播后立即写
+   `musd_transactions(on_chain_confirming)`；回收类同时落 `musd_tasks(burn)`。
+2. **Safeheron 流水回填**：平台钱包转出（入金发放/结算盈利/代理返佣/活动支出）走 Safeheron
+   不经过 Worker 直发，由 cron 从 `safeheron_transactions(coin=MUSD)` 增量搬入。
+3. **状态推进**：`getSignatureStatuses` 批量把 confirming 推到 `confirmed`（回填 `gasFee`、
+   链上时间）或 `confirmation_failed`（链上报错，或广播 30 分钟无踪迹）。
+4. **类型分类**：按四个 MUSD 平台钱包地址给 `type IS NULL` 的交易分类：
+
+| 平台钱包 | 地址 | 分类规则 |
+|----------|------|----------|
+| `musd_manager`（入金发放/出金回收） | `SAaD16fti2HyNj4M7rAkzWyw2jJmCLKxyUsgRo6Tkck` | from → `issue`；to → `recycle` |
+| `musd_ld`（成交结算） | `52qD88kH84yqGtWeZcn4bSVZKfJVinevwpPXpE3uCM9i` | from → `issue`；to → `recycle` |
+| `musd_agent`（代理返佣） | `9SkJZ8dDaarerjPEn6WibD6SckSZjV25KzRvvF5DH2uY` | from → `agent_rebate` |
+| `musd_activity`（活动/赠金） | `GyZgpqGGvudXnqsctbHz58UgWFT5c7Z8oMCjtvQC9Wzr` | from → `activity` |
+
+   另：链上 mint（from 空）→ `issue`；链上 burn（to 空）→ `recycle`；其余（用户间划转、
+   温钱包调拨）→ `other`。**地址取自 `platform_wallets` 表实时解析**，金库迁移后自动生效。
+5. **mint 任务同步**：`musd_tasks(mint)` 唯一来源是 `musd_deposit`（所有发放路径先写该表），
+   cron `INSERT...SELECT NOT EXISTS` 增量同步并推进状态（防调用点重复落任务双计）。
+
+> **历史数据边界**：历史入金发放（101 笔）与 Safeheron 平台钱包流水已全量回填；
+> 历史出金 MUSD 回收无任何表记录过（`withdrawals.musd_reclaim_tx_hash` 全空），
+> **累计回收从本功能上线（2026-07-05）起累计**。
+
+---
+
+## 六、业务说明与状态机
 
 ### 归集执行器（cron `*/5 * * * *`）
 1. 读 `status=active` 策略；**无 active 策略 → 回退全量兜底 sweep**。
@@ -774,7 +897,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 
 ---
 
-## 五、错误码
+## 七、错误码
 
 | code | 含义 |
 |------|------|
