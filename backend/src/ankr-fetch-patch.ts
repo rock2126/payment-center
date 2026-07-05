@@ -49,8 +49,10 @@ function trackAnkrOutcome(responsePromise: Promise<Response>): void {
 /**
  * 请求量估算 —— Ankr 官方没有 credit/账单查询 API，只能自己数调用次数当近似替代
  * （不是真实 credit 消耗，只是"打了多少次"）。内存计数，不在热路径写 D1；
- * 由 api-usage-monitor.ts 每次 2 小时一趟的 cron 读走+清零后落 D1，避免给最高频依赖加每次请求的 I/O。
- * isolate 被回收会丢未落盘的计数，属已知的近似误差，可接受。
+ * 由 fetch/scheduled 入口在【每次调用结束时】经 flushAnkrCallVolume() 读走+清零落 D1
+ * （fetch 走 waitUntil）。⚠️ 不能只靠用量 cron 来 drain：scheduled 和 fetch 流量往往
+ * 在不同 isolate，cron 那个 isolate 的计数恒近 0，有流量的 isolate 计数随回收丢光——
+ * 2026-07-05/06 日报"请求量≈0"的根因。isolate 崩溃丢最后一次未落盘的增量仍可能，误差很小。
  */
 const ankrCallCounts: Record<string, number> = {};
 

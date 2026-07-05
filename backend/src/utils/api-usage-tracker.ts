@@ -10,6 +10,8 @@
  * 没有用量 API，精确额度仍需人工登录控制台核对（见 checkThirdPartyApiUsage 的 footer 提示）。
  */
 
+import { drainAnkrCallCounts } from '../ankr-fetch-patch';
+
 const COUNTER_TTL = 2 * 24 * 3600; // 48h：够跨日读「今天」，又不会无限堆积
 const SNAPSHOT_TTL = 3600; // 1h：限流快照只关心最新值
 
@@ -75,6 +77,21 @@ export async function recordAnkrCallVolume(db: D1Database, chainCounts: Record<s
   const entries = Object.entries(chainCounts).filter(([, n]) => n > 0);
   if (!entries.length) return;
   await Promise.all(entries.map(([chain, n]) => incrementUsageCounter(db, `usage:ankr:calls:${date}:${chain}`, n)));
+}
+
+/**
+ * 把本 isolate 内存里攒的 Ankr 调用计数落盘（drain + 累加 D1）。
+ *
+ * 必须由 fetch / scheduled 入口在【每次调用结束时】调用（fetch 走 ctx.waitUntil），
+ * 即"承接流量的 isolate 自己负责落盘"。不能指望 2 小时一趟的用量 cron 来 drain——
+ * scheduled 事件和 fetch 流量往往跑在不同 isolate 上，cron 那个 isolate 的内存计数
+ * 几乎恒为 0，而真正有流量的 isolate 攒的计数会随 isolate 回收整体丢失
+ * （2026-07-05/06 日报"Ankr 请求量≈0"的根因就是这个）。
+ * 没有待落盘计数时 recordAnkrCallVolume 直接早退，零 I/O。
+ */
+export async function flushAnkrCallVolume(db: D1Database | undefined): Promise<void> {
+  if (!db) return;
+  await recordAnkrCallVolume(db, drainAnkrCallCounts());
 }
 
 export async function getAnkrCallVolumeToday(db: D1Database): Promise<{ total: number; byChain: Record<string, number> }> {

@@ -199,9 +199,14 @@ async function estimateGas(rpcUrl: string, from: string, to: string, data: strin
  */
 async function getTronNativeBalance(address: string, env?: Env): Promise<bigint> {
   try {
-    const response = await fetch(`https://api.trongrid.io/v1/accounts/${address}`);
-    if (!response.ok && env?.D1_SAFEHERON_DATABASE) {
-      recordTronGridError(env.D1_SAFEHERON_DATABASE).catch(() => {});
+    // 必须带 TRON-PRO-API-KEY：Workers 出口 IP 是共享的，裸调公共限流几乎必然被 429/403
+    //（2026-07-05 日报 TronGrid 错误 57 次的主要来源就是这里漏了 key）。
+    const headers: Record<string, string> = {};
+    if (env?.TRONGRID_API_KEY) headers['TRON-PRO-API-KEY'] = env.TRONGRID_API_KEY;
+    const response = await fetch(`https://api.trongrid.io/v1/accounts/${address}`, { headers });
+    if (!response.ok) {
+      console.error(`[AutoBridge] TronGrid balance query failed for ${address}: HTTP ${response.status}`);
+      if (env?.D1_SAFEHERON_DATABASE) recordTronGridError(env.D1_SAFEHERON_DATABASE).catch(() => {});
     }
     const data = await response.json() as { data?: Array<{ balance?: number }> };
     if (data.data && data.data.length > 0) {

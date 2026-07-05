@@ -34,6 +34,7 @@ import { processTronBridgeTasks } from './cron/tron-bridge-processor';
 import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkWithdrawalHotWalletBalances, checkMusdWalletBalances } from './cron/wallet-monitor';
 import { checkHotWalletWatchAlerts } from './services/hot-wallet-monitor';
 import { checkThirdPartyApiUsage } from './cron/api-usage-monitor';
+import { flushAnkrCallVolume } from './utils/api-usage-tracker';
 import swapWithdrawalRoutes, { processSwapOrders, processDepositAutoSwaps } from './routes/swap-withdrawal';
 import fundFlowRoutes from './routes/fund-flow';
 import verifyRoutes from './routes/verify-routes';
@@ -144,6 +145,7 @@ export interface Env {
 	SAFEHERON_PLATFORM_PUBLIC_KEY?: string;      // Safeheron platform public key (API request encryption + response verification)
 	SAFEHERON_WEBHOOK_PUBLIC_KEY?: string;       // Safeheron webhook signing public key (if different from SAFEHERON_PLATFORM_PUBLIC_KEY)
 	SAFEHERON_API_BASE_URL?: string;
+	MPC_SIGN_PAYOUT_ENABLED?: string;    // 'true' → changeType=4/6 平台发放走自拼交易+MPC Sign(memo 上链)；9028 未开通自动回落托管转账
 	WITHDRAWAL_PROVIDER?: string;        // 'privy' (default) | 'safeheron' — controls Step 2 chain-out in /api/v1/withdraw
 	SAFEHERON_HOT_WALLET_ID?: string;
 	SAFEHERON_HOT_WALLET_ADDRESS?: string;
@@ -522,6 +524,9 @@ export default {
 		const res = app.fetch(request, env, ctx);
 		// 响应返回后 isolate 可能被提前回收，用 waitUntil 兜底冲刷本次请求里攒下的告警 fetch
 		ctx.waitUntil(Promise.resolve(res).then(() => flushPendingErrorAlerts()).catch(() => {}));
+		// Ankr 调用量内存计数由承接流量的 isolate 自己落盘（无待落盘计数时零 I/O），
+		// 不能指望用量 cron 恰好跑在同一个 isolate 上——见 flushAnkrCallVolume 注释。
+		ctx.waitUntil(Promise.resolve(res).then(() => flushAnkrCallVolume(env.D1_SAFEHERON_DATABASE)).catch(() => {}));
 		return res;
 	},
 	/**
@@ -691,6 +696,8 @@ export default {
 		} finally {
 			// scheduled() 本身就是被平台 await 到底的入口，直接 await 冲刷即可，不需要 waitUntil
 			await flushPendingErrorAlerts();
+			// cron 任务（入金检测/归集等）是 Ankr 调用的大头，同样在本 isolate 结束时落盘计数
+			await flushAnkrCallVolume(env.D1_SAFEHERON_DATABASE).catch(() => {});
 		}
 	},
 } satisfies ExportedHandler<Env>;

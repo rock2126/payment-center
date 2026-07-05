@@ -7,7 +7,8 @@
  * Cloudflare Workers（官方 GraphQL Analytics API 查本 Worker 自己的月请求量/计费额度，非估算）。
  *
  * Ankr 请求量是近似值：ankr-fetch-patch.ts 里每次请求同步 +1 内存计数（零 I/O，不拖慢热路径），
- * 这里每次 tick 读走+清零、落 D1 累加成当天总量——isolate 被回收会丢未落盘的部分，是已知误差。
+ * 由 index.ts 的 fetch/scheduled 入口在每次调用结束时 flushAnkrCallVolume() 落 D1 累加成当天总量
+ * （这里 tick 时也顺手 drain 一次本 isolate 的，让报表包含最新增量）。
  * 不是真实账单，每次日报/告警都带一条提醒：真实 credit 余额仍需人工登录 Ankr 控制台核对。
  *
  * 复用 wallet-monitor.ts 的 sendLarkTable 卡片，不引入新机制。不做去重——独立 webhook
@@ -16,10 +17,9 @@
 
 import type { Env } from '../index';
 import { sendLarkTable, type LarkTableRow } from './wallet-monitor';
-import { drainAnkrCallCounts } from '../ankr-fetch-patch';
 import {
   getAnkrErrorCountsToday,
-  recordAnkrCallVolume,
+  flushAnkrCallVolume,
   getAnkrCallVolumeToday,
   getJupiterUsageSnapshot,
   getJupiter429CountToday,
@@ -150,8 +150,8 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   const db = env.D1_SAFEHERON_DATABASE;
   if (!db) return;
 
-  // 把内存里攒的 Ankr 调用计数（每次请求同步 +1，零 I/O）落盘，再读当天累计总量。
-  await recordAnkrCallVolume(db, drainAnkrCallCounts()).catch(() => {});
+  // 把本 isolate 内存里攒的 Ankr 调用计数（每次请求同步 +1，零 I/O）落盘，再读当天累计总量。
+  await flushAnkrCallVolume(db).catch(() => {});
 
   const [ankrErrors, ankrVolume, jupiterSnapshot, jupiter429, tronsaveSpend, trongridErrors, cmcInfo, cfWorkersUsage] = await Promise.all([
     getAnkrErrorCountsToday(db),
