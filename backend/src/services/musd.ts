@@ -34,7 +34,7 @@ import { ASSOCIATED_TOKEN_PROGRAM_ID as SPL_ASSOCIATED_TOKEN_PROGRAM_ID } from '
 import { PrivyClient } from '@privy-io/node';
 import type { AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
-import { recordMusdTx } from './musd-tx-log';
+import { recordMusdTx, recordMusdTask } from './musd-tx-log';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 合约常量
@@ -713,6 +713,11 @@ export async function burnMusdDirect(
   });
   console.log(`[MUSD Direct] burn userAta=${userAta.toBase58()} user=${userWallet.address} amount=${amountBn} txHash=${txHash}`);
   await recordMusdTx(env, { signature: txHash, fromAddress: userWallet.address, amountMicro: amountBn });
+  // 回收任务（划转/出金源侧销毁；mint 任务统一由 musd_deposit cron 同步，此处不落防双计）
+  await recordMusdTask(env, {
+    taskId: `burn:${txHash}`, type: 'burn', txHash,
+    userId: tradeAccountId, userAddress: userWallet.address, amountMicro: amountBn,
+  });
   return txHash;
 }
 
@@ -811,6 +816,11 @@ export async function transferMusd(
   });
   console.log(`[MUSD Transfer] from=${userWallet.address} to=${toSolanaAddress} amount=${amountBn} txHash=${txHash}`);
   await recordMusdTx(env, { signature: txHash, fromAddress: userWallet.address, toAddress: toSolanaAddress, amountMicro: amountBn });
+  // transferMusd 仅用于 MUSD 回收（用户 → 管理钱包/温钱包），落回收任务
+  await recordMusdTask(env, {
+    taskId: `burn:${txHash}`, type: 'burn', txHash,
+    userId: fromTradeAccountId, userAddress: userWallet.address, amountMicro: amountBn,
+  });
   return txHash;
 }
 

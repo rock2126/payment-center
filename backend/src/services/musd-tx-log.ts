@@ -17,7 +17,7 @@
 import { Connection } from '@solana/web3.js';
 import { drizzle } from 'drizzle-orm/d1';
 import { and, eq, inArray, isNotNull, notExists, sql } from 'drizzle-orm';
-import { musdTransactions } from '../database/privy-schema';
+import { musdTransactions, musdTasks } from '../database/privy-schema';
 import { musdDeposits } from '../database/safeheron-schema';
 import { getPlatformWallet, PlatformWalletType } from './platform-wallet';
 import type { Env } from '../index';
@@ -174,4 +174,104 @@ export async function backfillMusdIssuanceTxs(env: Env): Promise<{ scanned: numb
   }
   if (inserted > 0) console.log(`[MusdTxLog] backfilled ${inserted} issuance tx(s) from musd_deposit`);
   return { scanned: deposits.length, inserted };
+}
+
+// ════════════════════════════════════════════════════════════════
+// musd_tasks（发放/回收任务）——概览 KPI / 持有列表 / 任务明细的数据源
+//   mint（发放）：唯一来源是 musd_deposit（所有发放路径——Safeheron 正常发放、
+//                bridge、手动补单——都先写 musd_deposit），由 cron 增量同步，
+//                避免在多个发放调用点重复落任务导致双计。
+//   burn（回收）：出金回收(transferMusd)/划转销毁(burnMusdDirect) 广播时落任务
+//                （见 musd.ts），状态由 cron 从 musd_transactions 按 txHash 推进。
+// ════════════════════════════════════════════════════════════════
+
+export interface RecordMusdTaskEntry {
+  /** 确定性任务ID（幂等键），如 `burn:{signature}` */
+  taskId: string;
+  type: 'mint' | 'burn';
+  userId?: string | null;
+  userAddress?: string | null;
+  txHash?: string | null;
+  amountMicro: bigint | string;
+  relatedOrderId?: string | null;
+  status?: string;
+  executedAt?: number | null;
+}
+
+/** 落一条发放/回收任务。幂等（taskId 唯一）、失败不抛，不阻断链上主流程。 */
+export async function recordMusdTask(env: Env, t: RecordMusdTaskEntry): Promise<void> {
+  try {
+    if (!env.D1_SAFEHERON_DATABASE) return;
+    const db = drizzle(env.D1_SAFEHERON_DATABASE);
+    await db.insert(musdTasks).values({
+      taskId: t.taskId,
+      type: t.type,
+      userId: t.userId ?? null,
+      userAddress: t.userAddress ?? null,
+      txHash: t.txHash ?? null,
+      amount: t.amountMicro.toString(),
+      relatedOrderId: t.relatedOrderId ?? null,
+      status: t.status ?? 'on_chain_confirming',
+      executedAt: t.executedAt ?? null,
+    }).onConflictDoNothing();
+  } catch (e: any) {
+    console.error(`[MusdTxLog] recordTask failed taskId=${t.taskId}: ${e.message}`, e);
+  }
+}
+
+/**
+ * cron：同步 musd_tasks（三条原生 SQL，各一次 D1 round-trip）
+ *   1) mint 增量插入：musd_deposit → 'mint:{depositTxHash}' 任务（含历史存量，50 条/轮）
+ *   2) mint 状态推进：musd_deposit 状态翻转（pending→confirmed/failed）回写任务 + txHash
+ *   3) burn 状态推进：按 txHash 从 musd_transactions 同步终态 + 执行时间
+ */
+export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; mintUpdated: number; burnPromoted: number }> {
+  if (!env.D1_SAFEHERON_DATABASE) return { mintInserted: 0, mintUpdated: 0, burnPromoted: 0 };
+  const d1 = env.D1_SAFEHERON_DATABASE;
+  const now = Date.now();
+
+  // 1) mint 增量插入（musd_deposit.amount 是人类可读单位 → 微单位；状态映射到任务状态机）
+  const ins = await d1.prepare(`
+    INSERT INTO musd_tasks (task_id, related_order_id, user_id, user_address, type, tx_hash, amount, status, executed_at, created_at, updated_at)
+    SELECT 'mint:' || md.deposit_tx_hash, md.deposit_tx_hash, md.trade_account_id, md.musd_address, 'mint', md.musd_tx_hash,
+           CAST(CAST(ROUND(CAST(md.amount AS REAL) * 1000000) AS INTEGER) AS TEXT),
+           CASE md.status WHEN 'confirmed' THEN 'confirmed' WHEN 'failed' THEN 'confirmation_failed' ELSE 'on_chain_confirming' END,
+           md.confirmed_at, ?1, ?1
+    FROM musd_deposit md
+    WHERE NOT EXISTS (SELECT 1 FROM musd_tasks mt WHERE mt.task_id = 'mint:' || md.deposit_tx_hash)
+    LIMIT 50
+  `).bind(now).run();
+
+  // 2) mint 状态推进（发放确认/失败后回写；txHash 由 webhook/对账回填到 musd_deposit）
+  const upd = await d1.prepare(`
+    UPDATE musd_tasks SET
+      status = CASE (SELECT md.status FROM musd_deposit md WHERE 'mint:' || md.deposit_tx_hash = musd_tasks.task_id)
+                 WHEN 'confirmed' THEN 'confirmed' WHEN 'failed' THEN 'confirmation_failed' ELSE musd_tasks.status END,
+      tx_hash = COALESCE((SELECT md.musd_tx_hash FROM musd_deposit md WHERE 'mint:' || md.deposit_tx_hash = musd_tasks.task_id), tx_hash),
+      executed_at = COALESCE((SELECT md.confirmed_at FROM musd_deposit md WHERE 'mint:' || md.deposit_tx_hash = musd_tasks.task_id), executed_at),
+      updated_at = ?1
+    WHERE type = 'mint'
+      AND status IN ('pending_packing', 'packing_success', 'on_chain_confirming')
+      AND (SELECT md.status FROM musd_deposit md WHERE 'mint:' || md.deposit_tx_hash = musd_tasks.task_id) IN ('confirmed', 'failed')
+  `).bind(now).run();
+
+  // 3) burn 状态推进（musd_transactions 终态由 confirmPendingMusdTxs 维护）
+  const prom = await d1.prepare(`
+    UPDATE musd_tasks SET
+      status = (SELECT t.status FROM musd_transactions t WHERE t.signature = musd_tasks.tx_hash),
+      executed_at = COALESCE((SELECT t.traded_at FROM musd_transactions t WHERE t.signature = musd_tasks.tx_hash), executed_at),
+      updated_at = ?1
+    WHERE type = 'burn'
+      AND status IN ('pending_packing', 'packing_success', 'on_chain_confirming')
+      AND tx_hash IS NOT NULL
+      AND (SELECT t.status FROM musd_transactions t WHERE t.signature = musd_tasks.tx_hash) IN ('confirmed', 'confirmation_failed')
+  `).bind(now).run();
+
+  const r = {
+    mintInserted: ins.meta.changes ?? 0,
+    mintUpdated: upd.meta.changes ?? 0,
+    burnPromoted: prom.meta.changes ?? 0,
+  };
+  if (r.mintInserted || r.mintUpdated || r.burnPromoted) console.log(`[MusdTxLog] syncMusdTasks: ${JSON.stringify(r)}`);
+  return r;
 }

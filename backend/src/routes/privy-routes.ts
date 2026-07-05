@@ -2615,6 +2615,25 @@ async function handleUserPrivyTransfer(
 
   console.log('[User Transfer] ✅ Transaction broadcast:', txHash);
 
+  // MUSD 链上交易记录（musd_transactions，管理后台 MUSD 监控 Tab1）：
+  // 本函数承载三种 MUSD 场景——纯 MUSD 转账（结算扣费 user→MUSD_LD）、
+  // 原子随转 MUSD（划转）、原子 burn MUSD。记录失败不阻断（recordMusdTx 内部吞错）。
+  try {
+    const { recordMusdTx } = await import('../services/musd-tx-log');
+    if (token === 'MUSD') {
+      await recordMusdTx(env, {
+        signature: txHash, fromAddress, toAddress,
+        amountMicro: String(Math.round(parseFloat(amount) * 1_000_000)),
+      });
+    } else if (musdTransferAmountMicro) {
+      await recordMusdTx(env, { signature: txHash, fromAddress, toAddress, amountMicro: musdTransferAmountMicro });
+    } else if (burnAmountMicro) {
+      await recordMusdTx(env, { signature: txHash, fromAddress, toAddress: null, amountMicro: burnAmountMicro });
+    }
+  } catch (e: any) {
+    console.error('[User Transfer] recordMusdTx failed (non-blocking):', e?.message);
+  }
+
   return {
     txHash,
     explorerUrl: `https://solscan.io/tx/${txHash}`,
