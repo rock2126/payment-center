@@ -402,6 +402,14 @@ export function createCoboRoutes() {
               musdReclaimTxHash = reclaimResult.txHash;
               // 广播成功立刻写幂等键（30 天 TTL，与 usertransfer 一致），封死重试二次回收
               await c.env.KV?.put(reclaimDedupKey, musdReclaimTxHash, { expirationTtl: 86400 * 30 });
+              // 落回收任务（管理后台「MUSD发放回收」页）：此处带单号/用户ID；
+              // 漏落时 syncMusdTasks cron 从 musd_transactions(recycle) 兜底（无单号）
+              const { recordMusdTask } = await import('../services/musd-tx-log');
+              await recordMusdTask(c.env, {
+                taskId: `burn:${musdReclaimTxHash}`, type: 'burn', txHash: musdReclaimTxHash,
+                userId: String(tradeAccountId), userAddress: userWalletAddress,
+                amountMicro: reclaimMicro, relatedOrderId: requestId,
+              });
               console.log('[Withdraw:LbLd] MUSD reclaimed:', { userWalletAddress, reclaimAmount, musdDest, musdReclaimTxHash });
               // 付款金额只信任实际回收量，不信任请求里的原始 amount（防御性冗余：
               // 即便上面的拒绝判断未来被绕过，付款也不会超过真实回收到的 MUSD）。
