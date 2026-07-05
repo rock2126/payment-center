@@ -4274,6 +4274,34 @@ tradePaymentRoutes.post('/depositFillOrder/save', async (c) => {
       resolvedOrderAmount    = orig?.amount ?? null;
     }
 
+    // ── 发币前强制链上取证（SOL/ETH/BSC/TRON，fail-closed），放在落单之前：
+    // 被拒的尝试不留 WAIT_CALLBACK 孤儿单据（此前先插后验，错一次金额就多一条死单）。
+    // 证明两件事才放行：① Hash 接收地址属于该账户；② 该 Hash 未执行过上账。
+    // RPC 异常/无法识别的 Hash 形态同样拒绝（宁可让客服重试，不可凭空发币）；
+    // 运维确有特殊场景可走原始 POST /api/musd/manual-credit（无链上校验，仅幂等）兜底。
+    let verified: import('../services/deposit-tx-verify').DepositVerifyResult | null = null;
+    if (txHash && resolvedTradeAccountId) {
+      const microAmount = String(Math.round(parseFloat(String(actualAmount)) * 1e6));
+      const { verifyDepositTxOnChain } = await import('../services/deposit-tx-verify');
+      const v = await verifyDepositTxOnChain(c.env, txHash, resolvedTradeAccountId);
+      if (!v.valid) {
+        return c.json({
+          success: false, code: 400,
+          msg: `补单校验未通过（${v.reason}）：${v.msg}`,
+          data: { reason: v.reason },
+        }, 400);
+      }
+      // 金额必须与链上实际到账一致（表单填错直接打回并告知链上值）
+      if (v.amountMicro !== microAmount) {
+        return c.json({
+          success: false, code: 400,
+          msg: `补单金额与链上到账不一致：表单 ${actualAmount}，链上实际到账 ${(Number(v.amountMicro) / 1e6).toFixed(6)} ${v.tokenSymbol}（${v.chainId}），请按链上金额填写`,
+          data: { reason: 'AMOUNT_MISMATCH', onChainAmount: (Number(v.amountMicro) / 1e6).toFixed(6) },
+        }, 400);
+      }
+      verified = v;
+    }
+
     const now = new Date();
     const fillOrderNo = genId('DFO');
 
@@ -4304,40 +4332,18 @@ tradePaymentRoutes.post('/depositFillOrder/save', async (c) => {
 
     await db.insert(depositFillOrders).values(newRecord);
 
-    // 新版表单（带 txHash + tradeAccountId）：校验通过即发放 MUSD + 通知交易系统上账。
+    // 新版表单（带 txHash + tradeAccountId）：上方链上取证已通过，发放 MUSD + 通知交易系统上账。
     // 走与 /api/musd/manual-credit 同一条幂等闭环（refTxHash 为唯一键，防双发）。
     // 旧版（仅 userOrderNo、无 txHash）保持只落库行为，无 refTxHash 无法幂等发币。
-    if (txHash && resolvedTradeAccountId) {
+    if (txHash && resolvedTradeAccountId && verified) {
       const microAmount = String(Math.round(parseFloat(String(actualAmount)) * 1e6));
-
-      // ── 发币前强制链上取证（SOL/ETH/BSC/TRON，fail-closed）──
-      // 证明两件事才放行：① Hash 接收地址属于该账户；② 该 Hash 未执行过上账。
-      // RPC 异常/无法识别的 Hash 形态同样拒绝（宁可让客服重试，不可凭空发币）；
-      // 运维确有特殊场景可走原始 POST /api/musd/manual-credit（无链上校验，仅幂等）兜底。
-      const { verifyDepositTxOnChain } = await import('../services/deposit-tx-verify');
-      const v = await verifyDepositTxOnChain(c.env, txHash, resolvedTradeAccountId);
-      if (!v.valid) {
-        return c.json({
-          success: false, code: 400,
-          msg: `补单校验未通过（${v.reason}）：${v.msg}`,
-          data: { fillOrderNo, status: 'WAIT_CALLBACK', reason: v.reason },
-        }, 400);
-      }
-      // 金额必须与链上实际到账一致（表单填错直接打回并告知链上值）
-      if (v.amountMicro !== microAmount) {
-        return c.json({
-          success: false, code: 400,
-          msg: `补单金额与链上到账不一致：表单 ${actualAmount}，链上实际到账 ${(Number(v.amountMicro) / 1e6).toFixed(6)} ${v.tokenSymbol}（${v.chainId}），请按链上金额填写`,
-          data: { fillOrderNo, status: 'WAIT_CALLBACK', reason: 'AMOUNT_MISMATCH', onChainAmount: (Number(v.amountMicro) / 1e6).toFixed(6) },
-        }, 400);
-      }
 
       const credit = await manualCreditMusd(c.env, {
         tradeAccountId: resolvedTradeAccountId,
         amount: microAmount,
         refTxHash: txHash,
-        tokenId: `${v.chainId}_${v.tokenSymbol}`,
-        chainId: v.chainId,
+        tokenId: `${verified.chainId}_${verified.tokenSymbol}`,
+        chainId: verified.chainId,
         note: `depositFillOrder ${fillOrderNo}`,
       });
 
