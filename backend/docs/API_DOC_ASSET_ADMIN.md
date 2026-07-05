@@ -104,6 +104,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 | `pendingAmount` | 待归集数量（人类可读，4 位小数） |
 
 **返回示例**：
+
 ```json
 {
   "success": true,
@@ -143,6 +144,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 | `chainId` | string | 是（单个） | 链网络 |
 
 **返回示例**：
+
 ```json
 {
   "success": true,
@@ -204,6 +206,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 | `current` / `pageSize` | number | 否 | 分页 |
 
 **返回结构**：
+
 ```json
 {
   "success": true,
@@ -352,6 +355,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 **监听列表（后台面板主视图）** — 按钱包（chainId+walletAddress）分组，每组含该钱包下所有监听币种的实时余额与状态（无需参数）。已实测验证：当前返回 16 组卡片，地址/阈值与旧版 `wallet-monitor.ts` 逐一核对一致。
 
 **返回结构**：
+
 ```json
 {
   "success": true,
@@ -442,6 +446,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 **请求**：无参数（`POST` 空 body 即可）
 
 **返回**：
+
 ```json
 {
   "success": true,
@@ -538,6 +543,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 > （BSC 稳定币 18 位精度自动换算）。实现见 `services/deposit-tx-verify.ts`。
 
 **校验通过示例**：
+
 ```json
 {
   "success": true,
@@ -554,6 +560,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 ```
 
 **已上账拦截示例**：
+
 ```json
 {
   "success": true,
@@ -597,12 +604,14 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 **请求体（旧版兼容）**：`userOrderNo`（必填）、`voucherPicture`。旧版无 txHash，仅落库不发币。
 
 **行为**：
+
 1. 落 `deposit_fill_orders` 记录（`WAIT_CALLBACK`）。
 2. 若带 `txHash` + `tradeAccountId`：调用统一发币上账闭环（幂等键 = `txHash`）——
    发放 MUSD → 建 `deposits` 行（Java `getPendingDeposits` 轮询上账背书）→ `completeDeposit` 上账（`user_balances` + ledger 事件）。
 3. 成功 → 补单置 `RECEIPT`，回填 `receiptAmount`、`channelOrderNo`(=musdTxHash)。
 
 **成功返回（已发币上账）**：
+
 ```json
 {
   "success": true,
@@ -617,11 +626,13 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 ```
 
 **仅落库返回（旧版 / 无 txHash）**：
+
 ```json
 { "success": true, "data": { "fillOrderNo": "DFO_...", "status": "WAIT_CALLBACK" } }
 ```
 
 **发币/上账失败返回**（补单保留 `WAIT_CALLBACK`，转人工，绝不重复发币）：
+
 ```json
 {
   "success": false,
@@ -642,8 +653,9 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 > `GET /musd-deposits/pending` 回调确认后记入用户交易账户余额，见 `privy-routes.ts`）。
 > **「待上账」定义**：`notified_at IS NULL`（Java 尚未回调确认上账）且 `status != 'failed'`（排除终态失败，需走
 > 入金补单人工处理，非本模块范畴）。包含两种子状态：
->   - `pending`（MUSD 发放交易已提交，等待 Safeheron 确认上链）
->   - `confirmed`（MUSD 已确认到账，等待 Java 轮询通知；含因未达 `(交易账户,链+币种)` 累计最低入金额
+>
+> - `pending`（MUSD 发放交易已提交，等待 Safeheron 确认上链）
+> - `confirmed`（MUSD 已确认到账，等待 Java 轮询通知；含因未达 `(交易账户,链+币种)` 累计最低入金额
 >     被暂缓通知的部分）
 > **分组维度**：收款地址（`musdAddress`，即用户 MUSD 交易钱包地址）+ 链网络（`chainNetwork`，已是
 > `Solana`/`Ethereum`/`Tron` 人话值，无需再做 chainId 映射）+ 币种（`coinKey` 去掉链前缀，如
@@ -669,6 +681,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 > （§`/tokenConfig/updateStatus`）里改 `deposit_enabled`，本接口自动同步，无需改代码。
 
 **返回示例**（对齐当前生产 5 个启用组合，`Solana-USDC` 有 2 笔待上账，其余为 0）：
+
 ```json
 {
   "success": true,
@@ -726,6 +739,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 | `lastUpdated` | 最后更新时间（ms，取 `confirmedAt ?? createdAt` 最大值） |
 
 **返回示例**：
+
 ```json
 {
   "success": true,
@@ -761,14 +775,20 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 | `id` | `musd_deposit` 主键 |
 | `depositTxHash` | 关联入金 tx（原始链上交易，唯一防重键） |
 | `musdTxHash` | MUSD 发放交易签名（`pending` 阶段可能为 `null`，确认后回填） |
+| `fromAddress` | 发起地址 = MUSD 管理钱包（发放方，实时从 `platform_wallets` 解析） |
+| `toAddress` | 接收地址 = 用户 MUSD 交易钱包 |
 | `amount` | 数量（人类可读，4 位小数） |
 | `coinKey` | 原始入金 coinKey（如 `SOL_USDC`） |
 | `status` | `pending` \| `confirmed` |
+
+> **merged 行不出现在待上账**：小额累计并入触发笔发放的终态行（`status='merged'`）金额已由
+> 触发行（累计总额）代表并上账，汇总/列表/明细均排除——否则数额虚高且「手动上账」会双计。
 | `uiStatus` | `待确认上链` \| `待通知上账` |
 | `createdAt` | MUSD 发放发起时间（ms） |
 | `confirmedAt` | MUSD 上链确认时间（ms，`pending` 阶段为 `null`） |
 
 **返回示例**：
+
 ```json
 {
   "success": true,
@@ -905,6 +925,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 ## 六、业务说明与状态机
 
 ### 归集执行器（cron `*/5 * * * *`）
+
 1. 读 `status=active` 策略；**无 active 策略 → 回退全量兜底 sweep**。
 2. 逐策略检查 **间隔**（`last_run_at + intervalMinutes`）→ **Gas 闸门**（EVM 估算打包费 > `maxGasFee` 则本轮暂停）。
 3. 选 `余额 > triggerAmount` 且 `≤ maxWalletsPerTask` 的子钱包 → 建 `collection_task(running)` → 逐钱包归集 → 写 `collection_transaction(task_id)` → 回填任务计数 + 策略 `last_run_at`。
@@ -927,6 +948,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
   （fail-open，绝不因闸门故障卡死正常入金）。
 
 ### 补单上账幂等
+
 - 幂等键 = `txHash`（`musd_issuances.deposit_tx_hash` 唯一）。
 - `confirmed` → 直接返回 `alreadyDone`；`有 musdTxHash 但未 confirmed` → 409 转人工；`无行/pending` → 安全重试。
 

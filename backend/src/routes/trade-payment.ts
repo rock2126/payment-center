@@ -5843,6 +5843,9 @@ tradePaymentRoutes.post('/collection/strategy/toggle', async (c) => {
 const PENDING_CREDIT_NOT_YET_NOTIFIED = and(
   isNull(musdDeposits.notifiedAt),
   ne(musdDeposits.status, 'failed'),
+  // merged = 小额累计并入触发笔发放的终态行：金额已由触发行（累计总额）代表并上账，
+  // 不算待上账（否则汇总虚高，且"手动上账"按钮点了就是双计）
+  ne(musdDeposits.status, 'merged'),
 );
 
 function pendingCreditTokenSymbol(coinKey: string | null): string {
@@ -6010,10 +6013,17 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
     };
     const toMs = (v: any) => v instanceof Date ? v.getTime() : (v ?? null);
 
+    // 发起地址 = MUSD 管理钱包（发放方，Safeheron 托管）；行内无此字段，实时解析平台钱包
+    const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
+    const manager = await getPlatformWallet(c.env, PlatformWalletType.MUSD_MANAGER).catch(() => null);
+    const managerAddress = manager?.address ?? null;
+
     const records = rows.map(r => ({
       id:            r.id,
       depositTxHash: r.depositTxHash,
       musdTxHash:    r.musdTxHash,
+      fromAddress:   managerAddress,   // 发放方：MUSD 管理钱包
+      toAddress:     r.musdAddress,    // 接收方：用户 MUSD 交易钱包
       amount:        parseFloat(r.amount ?? '0').toFixed(4),
       coinKey:       r.coinKey,
       chainNetwork:  r.chainNetwork,
