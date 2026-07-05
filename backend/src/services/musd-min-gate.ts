@@ -14,7 +14,7 @@
  */
 
 import { drizzle } from 'drizzle-orm/d1';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { musdDeposits } from '../database/safeheron-schema';
 import { loadDepositWithdrawConfig, buildConfigLookup } from './deposit-config';
 import { getUserMusdWallet } from './musd';
@@ -30,28 +30,32 @@ export interface MinGateParams {
   symbol: string;
   /** 本笔入金的链上 hash（musd_deposit.deposit_tx_hash 唯一键） */
   depositTxHash: string;
+  /** 本次发放的 Safeheron txKey：达标时原子认领累计行（挂 key + 翻 musd_issued=1） */
+  safeheronTxKey: string;
 }
 
 export interface MinGateResult {
   /** true = 应发放（金额用 totalMicro）；false = 未达累计最低，已落累计行，跳过发放 */
   issue: boolean;
-  /** 应发放总额 = 本笔 + 此前未发累计（issue=true 时有效） */
+  /** 应发放总额 = 本笔 + 原子认领到的累计行合计（issue=true 时有效） */
   totalMicro: bigint;
-  /** 此前未发累计行 id（发放成功后调 markAccumulatedIssued 标记） */
-  priorIds: number[];
+  /** 认领到的累计行数（诊断用） */
+  claimedCount: number;
   /** 诊断信息 */
   minMicro: bigint;
-  accumulatedMicro: bigint;
 }
 
 /**
  * 发放前调用。issue=false 时已把本笔写成累计行（幂等），调用方直接跳过发放；
- * issue=true 时调用方按 totalMicro 发放，成功后调 markAccumulatedIssued(priorIds, txKey)。
+ * issue=true 时调用方按 totalMicro 发放——累计行已**原子认领**（单条条件 UPDATE，
+ * 并发两笔同时跨阈值时只有一方能领到，从根上消除累计行双发）。
+ * 发放（issueMusdToUser）失败时调用方必须调 rollbackAccumulatedClaim(env, safeheronTxKey)
+ * 释放认领，否则累计行会挂在一个不存在的 Safeheron 交易上。
  * 任何内部异常 → 放行（issue=true, total=本笔），绝不因闸门故障卡死正常发币。
  */
 export async function musdMinDepositGate(env: Env, p: MinGateParams): Promise<MinGateResult> {
   const passThrough: MinGateResult = {
-    issue: true, totalMicro: p.amountMicro, priorIds: [], minMicro: 0n, accumulatedMicro: 0n,
+    issue: true, totalMicro: p.amountMicro, claimedCount: 0, minMicro: 0n,
   };
   try {
     if (!env.D1_SAFEHERON_DATABASE) return passThrough;
@@ -66,8 +70,8 @@ export async function musdMinDepositGate(env: Env, p: MinGateParams): Promise<Mi
 
     const db = drizzle(env.D1_SAFEHERON_DATABASE);
 
-    // 此前未发累计行（同账户、同链+币种）
-    const prior = await db.select({ id: musdDeposits.id, amount: musdDeposits.amount })
+    // 预读未发累计（仅作阈值判断；实际并入金额以下方原子认领结果为准）
+    const prior = await db.select({ amount: musdDeposits.amount })
       .from(musdDeposits)
       .where(and(
         eq(musdDeposits.tradeAccountId, p.tradeAccountId),
@@ -76,10 +80,26 @@ export async function musdMinDepositGate(env: Env, p: MinGateParams): Promise<Mi
       )).all();
     const accumulatedMicro = prior.reduce(
       (s, r) => s + BigInt(Math.round(parseFloat(r.amount) * 1_000_000)), 0n);
-    const totalMicro = p.amountMicro + accumulatedMicro;
 
-    if (totalMicro >= minMicro) {
-      return { issue: true, totalMicro, priorIds: prior.map((r) => r.id), minMicro, accumulatedMicro };
+    if (p.amountMicro + accumulatedMicro >= minMicro) {
+      // 原子认领：单条条件 UPDATE（D1 串行执行），并发跨阈值时只有一方能把
+      // musd_issued=0 的行翻走；输家 claimed=[]，只发自己本笔，不会双计累计行。
+      const claimed = await db.update(musdDeposits)
+        .set({ musdIssued: 1, safeheronTxKey: p.safeheronTxKey })
+        .where(and(
+          eq(musdDeposits.tradeAccountId, p.tradeAccountId),
+          eq(musdDeposits.coinKey, coinKey),
+          eq(musdDeposits.musdIssued, 0),
+        ))
+        .returning({ id: musdDeposits.id, amount: musdDeposits.amount });
+      const claimedMicro = claimed.reduce(
+        (s, r) => s + BigInt(Math.round(parseFloat(r.amount) * 1_000_000)), 0n);
+      const totalMicro = p.amountMicro + claimedMicro;
+      if (claimed.length > 0) {
+        console.log(`[MusdMinGate] ✅ 累计达标，原子认领 ${claimed.length} 行(${claimedMicro} micro) 随本笔发放: ` +
+          `user=${p.tradeAccountId} ${coinKey} total=${totalMicro} txKey=${p.safeheronTxKey}`);
+      }
+      return { issue: true, totalMicro, claimedCount: claimed.length, minMicro };
     }
 
     // 未达标：落累计行（musd_issued=0，无 safeheronTxKey）。musdAddress 为 NOT NULL，
@@ -103,8 +123,8 @@ export async function musdMinDepositGate(env: Env, p: MinGateParams): Promise<Mi
       musdIssued: 0,
     }).onConflictDoNothing();
     console.log(`[MusdMinGate] ⏸️ 未达累计最低入金，暂不发放: user=${p.tradeAccountId} ${coinKey} ` +
-      `本笔=${p.amountMicro} 累计=${totalMicro}/${minMicro} tx=${p.depositTxHash.slice(0, 16)}`);
-    return { issue: false, totalMicro, priorIds: [], minMicro, accumulatedMicro };
+      `本笔=${p.amountMicro} 累计=${p.amountMicro + accumulatedMicro}/${minMicro} tx=${p.depositTxHash.slice(0, 16)}`);
+    return { issue: false, totalMicro: p.amountMicro + accumulatedMicro, claimedCount: 0, minMicro };
   } catch (e: any) {
     console.error(`[MusdMinGate] 闸门异常，放行发币: ${e.message}`, e);
     return passThrough;
@@ -112,20 +132,28 @@ export async function musdMinDepositGate(env: Env, p: MinGateParams): Promise<Mi
 }
 
 /**
- * 累计达标发放成功后调用：把此前累计行标记为已随本次发放
- * （musd_issued=1 + 挂同一 safeheronTxKey，webhook/对账按 key 统一翻 confirmed）。
+ * 发放（issueMusdToUser）失败时释放原子认领：把挂在该 txKey 上、尚未确认的累计行
+ * 恢复为未发状态（musd_issued=0 + 清 key），下笔入金可重新并入。
+ * 条件含 musd_tx_hash IS NULL + status='pending'：若 Safeheron 实际已受理（仅调用方
+ * 在发放后的其它步骤抛错），webhook 回填后行不满足条件 → 不会误释放导致双发。
  */
-export async function markAccumulatedIssued(env: Env, priorIds: number[], safeheronTxKey: string): Promise<void> {
-  if (!priorIds.length || !env.D1_SAFEHERON_DATABASE) return;
+export async function rollbackAccumulatedClaim(env: Env, safeheronTxKey: string): Promise<void> {
+  if (!env.D1_SAFEHERON_DATABASE) return;
   try {
     const db = drizzle(env.D1_SAFEHERON_DATABASE);
-    await db.update(musdDeposits)
-      .set({ musdIssued: 1, safeheronTxKey })
-      .where(inArray(musdDeposits.id, priorIds));
-    console.log(`[MusdMinGate] ✅ ${priorIds.length} 条累计行随本次发放标记: txKey=${safeheronTxKey}`);
+    const rows = await db.update(musdDeposits)
+      .set({ musdIssued: 0, safeheronTxKey: null })
+      .where(and(
+        eq(musdDeposits.safeheronTxKey, safeheronTxKey),
+        eq(musdDeposits.musdIssued, 1),
+        eq(musdDeposits.status, 'pending'),
+        isNull(musdDeposits.musdTxHash),
+      ))
+      .returning({ id: musdDeposits.id });
+    if (rows.length > 0) console.log(`[MusdMinGate] ↩️ 发放失败，释放 ${rows.length} 条累计行认领: txKey=${safeheronTxKey}`);
   } catch (e: any) {
-    // 标记失败：累计行仍是未发状态，下笔入金会把它们再次并入 totalMicro → 有重复发放风险，
-    // 打错误日志转人工（概率极低：单条 UPDATE）。
-    console.error(`[MusdMinGate] ❌ 累计行标记失败（需人工核查防重复发放）: ids=${priorIds} key=${safeheronTxKey}: ${e.message}`, e);
+    // 释放失败：累计行停留在 issued=1 + 无效 txKey → 永不 confirmed，会滞留「待上账明细」
+    // 供人工发现处理（不会双发，只会少发），打日志即可。
+    console.error(`[MusdMinGate] ❌ 释放认领失败（累计行将滞留待上账明细，需人工处理）: key=${safeheronTxKey}: ${e.message}`, e);
   }
 }

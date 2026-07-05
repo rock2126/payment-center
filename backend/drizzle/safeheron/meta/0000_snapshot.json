@@ -4938,6 +4938,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "musd_issued": {
+          "name": "musd_issued",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
         }
       },
       "indexes": {
@@ -4974,6 +4982,15 @@
           "name": "idx_musddep_sf_txkey",
           "columns": [
             "safeheron_tx_key"
+          ],
+          "isUnique": false
+        },
+        "idx_musddep_unissued": {
+          "name": "idx_musddep_unissued",
+          "columns": [
+            "trade_account_id",
+            "coin_key",
+            "musd_issued"
           ],
           "isUnique": false
         }

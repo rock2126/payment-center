@@ -758,6 +758,7 @@ CREATE TABLE `musd_deposit` (
 	`chain_network` text,
 	`contract_address` text,
 	`status` text DEFAULT 'pending' NOT NULL,
+	`musd_issued` integer DEFAULT 1 NOT NULL,
 	`notified_at` integer,
 	`created_at` integer NOT NULL,
 	`confirmed_at` integer
@@ -768,6 +769,7 @@ CREATE INDEX `idx_musddep_trade_acc` ON `musd_deposit` (`trade_account_id`);--> 
 CREATE UNIQUE INDEX `idx_musddep_deposit_tx` ON `musd_deposit` (`deposit_tx_hash`);--> statement-breakpoint
 CREATE INDEX `idx_musddep_status_notified` ON `musd_deposit` (`status`,`notified_at`);--> statement-breakpoint
 CREATE INDEX `idx_musddep_sf_txkey` ON `musd_deposit` (`safeheron_tx_key`);--> statement-breakpoint
+CREATE INDEX `idx_musddep_unissued` ON `musd_deposit` (`trade_account_id`,`coin_key`,`musd_issued`);--> statement-breakpoint
 CREATE TABLE `partner_api_keys` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`partner_id` text NOT NULL,
