@@ -1208,19 +1208,46 @@ export function createCoboRoutes() {
         }
         return true;
       });
-      const deposits = rows.map((r) => ({
-        id: r.id,
-        tradeAccountId: r.tradeAccountId,
-        address: r.musdAddress,        // 🔥 MUSD 钱包地址（回调 trade-core 的地址）
-        txHash: r.musdTxHash,          // 🔥 MUSD 发放交易签名
-        amount: r.amount,              // 人类可读金额（= 入金额 1:1）
-        token: r.coinKey,              // coinKey（trade-core 区分链/币）
-        coinKey: r.coinKey,
-        chainNetwork: r.chainNetwork,
-        contractAddress: r.contractAddress,
-        depositTxHash: r.depositTxHash,
-        createdAt: r.createdAt instanceof Date ? r.createdAt.getTime() : r.createdAt,
-      }));
+
+      // 🔥 同组（tradeAccountId, coinKey）多行合并为**单条**记录再放行：
+      // trade-core 对单个回调也有最低入金校验（实测 0.21/0.1 单独回调返回"成功"但被
+      // 静默忽略），累计达标后逐行放行的旧行为对 <min 的行永远上不了账。
+      // 合并后：amount=组合计（≥min）、签名/字段取组内最新一行（其签名未回调过，唯一），
+      // 组成员 ids 存 KV，mark-notified 收到该 depositTxHash 时连带标记整组（Java 零改动）。
+      const groups = new Map<string, typeof rows>();
+      for (const r of rows) {
+        const key = `${r.tradeAccountId}:${r.coinKey ?? ''}`;
+        if (!groups.has(key)) groups.set(key, [] as typeof rows);
+        groups.get(key)!.push(r);
+      }
+      const deposits: any[] = [];
+      for (const group of groups.values()) {
+        const newest = group[group.length - 1]!;   // allPendingRows 按 createdAt 升序
+        const sum = group.reduce((s, r) => s + parseFloat(r.amount), 0);
+        deposits.push({
+          id: newest.id,
+          tradeAccountId: newest.tradeAccountId,
+          address: newest.musdAddress,     // 🔥 MUSD 钱包地址（回调 trade-core 的地址）
+          txHash: newest.musdTxHash,       // 🔥 MUSD 发放交易签名（组内最新，未回调过）
+          amount: sum.toFixed(6),          // 🔥 组合计（≥ 最低入金额）
+          token: newest.coinKey,
+          coinKey: newest.coinKey,
+          chainNetwork: newest.chainNetwork,
+          contractAddress: newest.contractAddress,
+          depositTxHash: newest.depositTxHash,
+          mergedIds: group.map((r) => r.id),   // 诊断用；标记走 KV
+          createdAt: newest.createdAt instanceof Date ? newest.createdAt.getTime() : newest.createdAt,
+        });
+        if (group.length > 1) {
+          // 组成员快照存 KV：mark-notified(depositTxHash) 时连带标记，防未标记行下轮重复放行双计
+          await c.env.KV?.put(
+            `musd:notify:group:${newest.depositTxHash}`,
+            JSON.stringify(group.map((r) => r.id)),
+            { expirationTtl: 3600 },
+          );
+          console.log(`[musd-deposits/pending] 合并放行 ${group.length} 行为单回调: ids=${group.map((r) => r.id)} sum=${sum.toFixed(6)} sig=${(newest.musdTxHash ?? '').slice(0, 14)}`);
+        }
+      }
       return c.json({ success: true, deposits });
     } catch (e: any) {
       console.error('[musd-deposits/pending] error:', e);
@@ -1243,6 +1270,18 @@ export function createCoboRoutes() {
         await db.update(sch.musdDeposits).set({ notifiedAt: new Date() }).where(_inArray(sch.musdDeposits.id, body.ids));
       } else if (body.depositTxHash) {
         await db.update(sch.musdDeposits).set({ notifiedAt: new Date() }).where(_eq(sch.musdDeposits.depositTxHash, body.depositTxHash));
+        // 合并放行的组：连带标记全部成员（见 pending 端点的 KV 快照），防下轮重复放行双计
+        const groupRaw = await c.env.KV?.get(`musd:notify:group:${body.depositTxHash}`);
+        if (groupRaw) {
+          try {
+            const groupIds = JSON.parse(groupRaw) as number[];
+            await db.update(sch.musdDeposits).set({ notifiedAt: new Date() }).where(_inArray(sch.musdDeposits.id, groupIds));
+            await c.env.KV?.delete(`musd:notify:group:${body.depositTxHash}`);
+            console.log(`[musd-deposits/mark-notified] 连带标记合并组: ${groupIds}`);
+          } catch (ge: any) {
+            console.error('[musd-deposits/mark-notified] group mark failed:', ge.message);
+          }
+        }
       } else {
         return c.json({ success: false, error: "ids or depositTxHash required" }, 400);
       }
