@@ -317,9 +317,19 @@ export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; b
   `).bind(now).run();
 
   // 2) burn 增量插入（musd_transactions.amount 已是微单位；含历史存量，50 条/轮）
+  //    user_id 用 musd_deposit(用户地址↔trade_account_id) 反查——钱包映射在 KV，
+  //    但持有 MUSD 的用户必然有过发放记录；
+  //    related_order_id 用出金回收幂等键 kv_store('musdreclaim:{单号}'→txHash) 反查
+  //    （30 天 TTL，cron 每分钟跑足够新鲜；过期的历史单号无处可查，留空）
   const insBurn = await d1.prepare(`
     INSERT INTO musd_tasks (task_id, related_order_id, user_id, user_address, type, tx_hash, amount, status, executed_at, created_at, updated_at)
-    SELECT 'burn:' || t.signature, NULL, NULL, t.from_address, 'burn', t.signature, t.amount,
+    SELECT 'burn:' || t.signature,
+           (SELECT REPLACE(k.key, 'musdreclaim:', '') FROM kv_store k
+             WHERE k.key LIKE 'musdreclaim:%' AND k.value = t.signature LIMIT 1),
+           (SELECT md.trade_account_id FROM musd_deposit md
+             WHERE md.musd_address = t.from_address AND md.trade_account_id IS NOT NULL
+             ORDER BY md.created_at DESC LIMIT 1),
+           t.from_address, 'burn', t.signature, t.amount,
            CASE t.status WHEN 'confirmed' THEN 'confirmed' WHEN 'confirmation_failed' THEN 'confirmation_failed' ELSE 'on_chain_confirming' END,
            t.traded_at, ?1, ?1
     FROM musd_transactions t
