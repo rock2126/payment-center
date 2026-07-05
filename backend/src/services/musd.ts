@@ -34,6 +34,7 @@ import { ASSOCIATED_TOKEN_PROGRAM_ID as SPL_ASSOCIATED_TOKEN_PROGRAM_ID } from '
 import { PrivyClient } from '@privy-io/node';
 import type { AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
+import { recordMusdTx } from './musd-tx-log';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 合约常量
@@ -390,6 +391,7 @@ export async function mintMusd(
   const tx = new Transaction().add(ix);
   const sig = await sendAndWait(connection, tx, [authority]);
   console.log(`[MUSD] mintMusd tradeAccountId=${tradeAccountId} amount=${amountBn} tx=${sig}`);
+  await recordMusdTx(env, { signature: sig, toAddress: musdTokenAccount.toBase58(), amountMicro: amountBn });
   return sig;
 }
 
@@ -439,6 +441,7 @@ export async function burnMusd(
   const tx = new Transaction().add(ix);
   const sig = await sendAndWait(connection, tx, [authority]);
   console.log(`[MUSD] burnMusd tradeAccountId=${tradeAccountId} amount=${amountBn} tx=${sig}`);
+  await recordMusdTx(env, { signature: sig, fromAddress: musdTokenAccount.toBase58(), amountMicro: amountBn });
   return sig;
 }
 
@@ -562,6 +565,7 @@ export async function mintMusdDirect(
   tx.add(buildSplMintToIx(userAta, authority.publicKey, amountBn));
   const sig = await sendAndWait(connection, tx, [authority]);
   console.log(`[MUSD Direct] mintTo userAta=${userAta.toBase58()} user=${userWallet.address} amount=${amountBn} sig=${sig}`);
+  await recordMusdTx(env, { signature: sig, toAddress: userWallet.address, amountMicro: amountBn });
   return sig;
 }
 
@@ -597,6 +601,7 @@ export async function mintMusdToAddress(
   tx.add(buildSplMintToIx(targetAta, authority.publicKey, amountBn));
   const sig = await sendAndWait(connection, tx, [authority]);
   console.log(`[MUSD Direct] mintToAddress targetAta=${targetAta.toBase58()} target=${targetAddress} amount=${amountBn} sig=${sig}`);
+  await recordMusdTx(env, { signature: sig, toAddress: targetAddress, amountMicro: amountBn });
   return sig;
 }
 
@@ -628,6 +633,7 @@ export async function burnMusdFromAddress(
   tx.add(buildSplBurnIx(sourceAta, authority.publicKey, amountBn));
   const sig = await sendAndWait(connection, tx, [authority]);
   console.log(`[MUSD Direct] burnFromAddress sourceAta=${sourceAta.toBase58()} source=${sourceAddress} amount=${amountBn} sig=${sig}`);
+  await recordMusdTx(env, { signature: sig, fromAddress: sourceAddress, amountMicro: amountBn });
   return sig;
 }
 
@@ -706,6 +712,7 @@ export async function burnMusdDirect(
     preflightCommitment: 'confirmed',
   });
   console.log(`[MUSD Direct] burn userAta=${userAta.toBase58()} user=${userWallet.address} amount=${amountBn} txHash=${txHash}`);
+  await recordMusdTx(env, { signature: txHash, fromAddress: userWallet.address, amountMicro: amountBn });
   return txHash;
 }
 
@@ -803,6 +810,7 @@ export async function transferMusd(
     preflightCommitment: 'confirmed',
   });
   console.log(`[MUSD Transfer] from=${userWallet.address} to=${toSolanaAddress} amount=${amountBn} txHash=${txHash}`);
+  await recordMusdTx(env, { signature: txHash, fromAddress: userWallet.address, toAddress: toSolanaAddress, amountMicro: amountBn });
   return txHash;
 }
 
@@ -894,6 +902,7 @@ export async function transferMusdFromWarmVaultToAddress(
 
   const sig = await sendAndWait(connection, tx, [warmVault]);
   console.log(`[MUSD Vault] transferFromWarmVault→address dest=${toAddress} amount=${amountBn} sig=${sig}`);
+  await recordMusdTx(env, { signature: sig, fromAddress: warmVaultAddr.toBase58(), toAddress, amountMicro: amountBn });
   return sig;
 }
 
