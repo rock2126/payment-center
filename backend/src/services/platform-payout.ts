@@ -19,6 +19,7 @@ import {
 } from './platform-wallet';
 import { transferMusd, getUserMusdWallet } from './musd';
 import { createTransactionService } from './safeheron/transaction.service';
+import { createMpcSignEd25519, pollMpcSignSig, isMpcSignNotEnabled } from './safeheron/mpcsign.service';
 
 /** 微单位(6 位精度) bigint → Safeheron 人类可读金额字符串 */
 function toHumanAmount(baseUnits: bigint): string {
@@ -34,6 +35,149 @@ function normalizeToBaseUnits(amount: bigint | string): bigint {
 
 export interface PayoutResult { txHash: string; walletType: PlatformWalletType; toAddress: string; }
 export interface ChargeResult { txHash: string; walletType: PlatformWalletType; fromUser: string; }
+
+/** 广播时 blockhash 已过期（MPC 审批/轮询耗时超过 ~60-90s 窗口）——外层换新 blockhash 重签一次 */
+class BlockhashExpiredError extends Error {}
+
+const MUSD_MINT_ADDR = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
+const MEMO_PROGRAM_ID_ADDR = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
+
+/**
+ * 平台金库发放 MUSD（自拼交易 + 链上 memo + Safeheron MPC Sign Ed25519 签名）。
+ *
+ * 与托管转账路径的区别：交易由我们自己拼（SPL transfer + Memo Program），
+ * Safeheron 只负责对序列化 message 做 Ed25519 托管签名，广播走 Ankr。
+ * faucet 本地签作 fee payer + ATA 租金，金库地址只作 token authority。
+ *
+ * 幂等设计（无 KV/D1，靠两层确定性）：
+ *   1. customerRefId 由 txKey 确定派生 → 崩溃重试撞 9001 时从 Safeheron 取回
+ *      原 message + 原签名（pollMpcSignSig 返回记录里的 dataHex），不产生第二份签名；
+ *   2. Ed25519 签名确定性（同 key 同 message 同 sig）→ 重试重建出的交易签名（txHash）
+ *      与上次完全一致，广播前先查 getSignatureStatuses，已落地直接返回；
+ *      即使重复广播，Solana 也按签名去重。
+ * 仅当 blockhash 过期需换新 message 重签时才启用新 customerRefId（_r2 后缀）。
+ */
+export async function payoutMusdWithMemoMpcSign(
+  env: Env,
+  params: {
+    txKey: string;             // 幂等根：customerRefId 从它派生
+    sourceAccountKey: string;  // Safeheron vault accountKey（= 平台钱包 safeheronWalletId）
+    vaultAddress: string;      // 金库 Solana 地址（token authority）
+    toAddress: string;         // 用户 MUSD 子地址
+    baseUnits: bigint;         // MUSD 微单位
+    memo: string;              // 上链的业务明细（Memo Program，≤566 字节）
+  },
+): Promise<string> {
+  const MAX_ATTEMPTS = 2;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await mpcSignPayoutAttempt(env, params, attempt);
+    } catch (err) {
+      if (err instanceof BlockhashExpiredError && attempt < MAX_ATTEMPTS) {
+        console.warn(`[MpcPayout] ${params.txKey} attempt ${attempt} blockhash 过期，换新 blockhash 重签 (attempt ${attempt + 1})`);
+        continue;
+      }
+      throw err;
+    }
+  }
+}
+
+async function mpcSignPayoutAttempt(
+  env: Env,
+  p: { txKey: string; sourceAccountKey: string; vaultAddress: string; toAddress: string; baseUnits: bigint; memo: string },
+  attempt: number,
+): Promise<string> {
+  const {
+    PublicKey, VersionedTransaction, VersionedMessage, TransactionMessage, TransactionInstruction, Keypair,
+  } = await import('@solana/web3.js');
+  const {
+    getAssociatedTokenAddressSync, createTransferInstruction,
+    createAssociatedTokenAccountIdempotentInstruction, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID,
+  } = await import('@solana/spl-token');
+  const bs58 = (await import('bs58')).default;
+
+  if (!env.SOLANA_FAUCET_PRIVATE_KEY) throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for MPC Sign payout');
+  if (!env.ANKR_API_KEY) throw new Error('ANKR_API_KEY not configured – required for MPC Sign payout broadcast');
+  const faucet = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+  const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
+  const rpc = async (method: string, rpcParams: unknown[]): Promise<any> => {
+    const res = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: rpcParams }),
+    });
+    return res.json();
+  };
+
+  const vaultPubkey = new PublicKey(p.vaultAddress);
+  const destPubkey = new PublicKey(p.toAddress);
+  const mintPubkey = new PublicKey(MUSD_MINT_ADDR);
+  const sourceATA = getAssociatedTokenAddressSync(mintPubkey, vaultPubkey);
+  const destATA = getAssociatedTokenAddressSync(mintPubkey, destPubkey);
+
+  // 与 handlePrivyTransfer 同款：ATA 无条件幂等预置（消 TOCTOU 竞态），faucet 承担租金
+  const instructions: InstanceType<typeof TransactionInstruction>[] = [
+    createAssociatedTokenAccountIdempotentInstruction(faucet.publicKey, sourceATA, vaultPubkey, mintPubkey, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID),
+    createAssociatedTokenAccountIdempotentInstruction(faucet.publicKey, destATA, destPubkey, mintPubkey, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID),
+    createTransferInstruction(sourceATA, destATA, vaultPubkey, p.baseUnits),
+  ];
+  const memoBytes = Buffer.from(p.memo, 'utf-8');
+  if (memoBytes.length > 0) {
+    instructions.push(new TransactionInstruction({
+      keys: [{ pubkey: vaultPubkey, isSigner: true, isWritable: false }],
+      programId: new PublicKey(MEMO_PROGRAM_ID_ADDR),
+      data: memoBytes.length > 566 ? memoBytes.subarray(0, 566) : memoBytes,
+    }));
+  }
+
+  const blockhashData = await rpc('getLatestBlockhash', [{ commitment: 'confirmed' }]);
+  const recentBlockhash = blockhashData.result?.value?.blockhash;
+  if (!recentBlockhash) throw new Error(`Failed to fetch blockhash: ${JSON.stringify(blockhashData)}`);
+
+  const message = new TransactionMessage({ payerKey: faucet.publicKey, instructions, recentBlockhash }).compileToV0Message();
+  const dataHex = Buffer.from(message.serialize()).toString('hex');
+
+  // customerRefId 确定派生：同 txKey 重试命中 9001 → 复用 Safeheron 已存的原 message+签名
+  const customerRefId = attempt === 1 ? `mpc_${p.txKey}` : `mpc_${p.txKey}_r${attempt}`;
+  const { txKey: shTxKey, reused } = await createMpcSignEd25519(env, {
+    customerRefId,
+    sourceAccountKey: p.sourceAccountKey,
+    dataHex,
+    note: p.memo,
+  });
+  console.log(`[MpcPayout] ${p.txKey} mpcsign ${reused ? 'reused(9001)' : 'created'} shTxKey=${shTxKey} attempt=${attempt}`);
+
+  const { sigHex, dataHex: signedDataHex } = await pollMpcSignSig(env, shTxKey);
+
+  // 一律以 Safeheron 记录里的被签数据重建交易：9001 复用时它是「上次的」message
+  // （含上次的 blockhash），与签名严格一致；非复用时与本次 dataHex 相同。
+  const signedMessage = VersionedMessage.deserialize(Buffer.from(signedDataHex, 'hex'));
+  const tx = new VersionedTransaction(signedMessage);
+  tx.addSignature(vaultPubkey, Buffer.from(sigHex, 'hex'));
+  tx.sign([faucet]);
+
+  // 交易签名 = fee payer(faucet) 的签名；Ed25519 确定性 ⇒ 跨重试稳定，可用于查重
+  const txHash = bs58.encode(tx.signatures[0]!);
+  const statusResp = await rpc('getSignatureStatuses', [[txHash], { searchTransactionHistory: true }]);
+  const prior = statusResp.result?.value?.[0];
+  if (prior && !prior.err) {
+    console.log(`[MpcPayout] ${p.txKey} tx ${txHash} already landed (${prior.confirmationStatus}), idempotent return`);
+    return txHash;
+  }
+
+  const broadcast = await rpc('sendTransaction', [
+    Buffer.from(tx.serialize()).toString('base64'),
+    { encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed' },
+  ]);
+  if (broadcast.error) {
+    const msg: string = broadcast.error.message || JSON.stringify(broadcast.error);
+    if (/[Bb]lockhash not found/.test(msg)) throw new BlockhashExpiredError(msg);
+    if (/already been processed/i.test(msg)) return txHash;
+    throw new Error(`[MpcPayout] broadcast failed: ${msg}`);
+  }
+  console.log(`[MpcPayout] ✅ ${p.txKey} broadcast tx=${broadcast.result} memoLen=${memoBytes.length}`);
+  return broadcast.result as string;
+}
 
 /**
  * 平台钱包发放 MUSD 给用户（Safeheron 签名）。
@@ -67,6 +211,53 @@ export async function payoutMusdFromPlatform(
 
   const user = await getUserMusdWallet(env, tradeAccountId);
   if (!user) throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
+
+  // ── 优先走 MPC Sign 路径（自拼交易，Java 传的 memo/明细上链）──
+  // 开关：MPC_SIGN_PAYOUT_ENABLED=true。Safeheron 未开通 policy（9028）时自动回落
+  // 托管转账（链上无 memo）；一旦签名请求已创建成功则不再回落（避免双发），直接抛错
+  // 交由上游以同 txKey 重试 —— customerRefId 幂等会恢复同一笔。
+  //
+  // 串道防双发：同 txKey 若已在托管路径建过单（如上次 9028 回落后 Java 超时重试，
+  // 期间 policy 恰好开通/flag 翻转），必须继续走托管路径的 D1 幂等续单，
+  // 不能让 MPC 路径对同一笔业务再发第二笔。
+  let custodialRowExists = false;
+  if (txKey && env.D1_SAFEHERON_DATABASE) {
+    const { drizzle } = await import('drizzle-orm/d1');
+    const { eq } = await import('drizzle-orm');
+    const schema = await import('../database/safeheron-schema');
+    const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
+    const existing = await db
+      .select({ txKey: schema.safeheronTransactions.txKey })
+      .from(schema.safeheronTransactions)
+      .where(eq(schema.safeheronTransactions.txKey, txKey))
+      .limit(1);
+    custodialRowExists = existing.length > 0;
+    if (custodialRowExists) {
+      console.log(`[Payout] txKey=${txKey} 已有托管路径记录，跳过 MPC Sign 走托管幂等续单`);
+    }
+  }
+  if (env.MPC_SIGN_PAYOUT_ENABLED === 'true' && !custodialRowExists) {
+    const memoText = note ?? `Payout from ${walletType} to ${tradeAccountId}`;
+    const mpcTxKey = txKey ?? crypto.randomUUID().replace(/-/g, '');
+    try {
+      const txHash = await payoutMusdWithMemoMpcSign(env, {
+        txKey: mpcTxKey,
+        sourceAccountKey: walletId,
+        vaultAddress: fromAddress,
+        toAddress: user.address,
+        baseUnits,
+        memo: memoText,
+      });
+      console.log(`[Payout] ${walletType}(MPC Sign) → user=${user.address} amount=${baseUnits} tx=${txHash} memo 已上链`);
+      return { txHash, walletType, toAddress: user.address };
+    } catch (err) {
+      if (isMpcSignNotEnabled(err)) {
+        console.warn(`[Payout] MPC Sign policy 未开通(9028)，回落 Safeheron 托管转账（链上无 memo）txKey=${mpcTxKey}`);
+      } else {
+        throw err;
+      }
+    }
+  }
 
   const txService = createTransactionService(env);
   const tx = await txService.createTransaction({

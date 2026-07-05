@@ -2086,6 +2086,27 @@ export function createCoboRoutes() {
         .limit(1);
     }
 
+    // 3) MPC Sign 直发路径（MPC_SIGN_PAYOUT_ENABLED）：提交时返回给 Java 的已是真实
+    //    Solana 签名（base58 ~87-88 字符，区别于 Safeheron txKey 的 "tx..." 34 字符），
+    //    且不写 safeheron_transactions（无托管单）。直接按 success+txHash 回给 Java，
+    //    Java 侧仍会做 Solana RPC 二次确认（fee/slot + meta.err）后才回调 trade-core 终态。
+    if (rows.length === 0 && safeheronTxId && /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(safeheronTxId)) {
+      return c.json({
+        ok: true,
+        data: {
+          requestId: requestId ?? null,
+          txKey: null,
+          safeheronTxId,
+          txHash: safeheronTxId,
+          status: 'success',
+          toAddress: null,
+          amount: null,
+          coin: 'MUSD_SPLTOKEN_SOLANA_MAINNET',
+          chainType: 'SOL',
+        },
+      });
+    }
+
     if (rows.length === 0) {
       return c.json({ ok: false, error: 'Transaction not found', requestId, safeheronTxId }, 404);
     }

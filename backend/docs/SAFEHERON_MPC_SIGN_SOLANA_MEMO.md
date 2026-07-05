@@ -58,12 +58,12 @@ policy not configured）。官方渠道与模板：
 | 项 | 我们的值 |
 | --- | --- |
 | **Team ID** | Safeheron 控制台 → Settings → 点团队名可见 |
-| **业务描述** | Solana SPL Token（MUSD）结算发放，需在转账交易中附加 Memo Program 指令把成交明细写上链；Safeheron 托管转账不支持 Solana memo，故需 MPC Sign（ed25519）对自拼交易签名。源账户仅限 MUSD_LD 结算金库 |
-| **Policy 配置** | Initiator：我们的 API Key；Source：MUSD_LD vault account（限定单一账户，最小权限）；Priority：数字优先级；Approval node：API Co-Signer（自动审批，见 §5.1 时效原因） |
+| **业务描述** | Solana SPL Token（MUSD）结算/返佣/赠金发放，需在转账交易中附加 Memo Program 指令把明细写上链；Safeheron 托管转账不支持 Solana memo，故需 MPC Sign（ed25519）对自拼交易签名 |
+| **Policy 配置** | Initiator：我们的 API Key；Source：**三个金库 vault account 都要包含**——musd_ld（changeType=4 结算）+ musd_agent（返佣）+ musd_activity（赠金），policy 按账户生效，漏一个该业务就仍走 9028 回落；Priority：数字优先级；Approval node：API Co-Signer（自动审批，见 §5.1 时效原因） |
 
 参考邮件骨架：
 
-```
+```text
 Subject: MPC Sign Policy Request
 
 Team ID: <team id>
@@ -74,10 +74,46 @@ Description of Business Setting:
   transaction ourselves and need MPC Sign (ed25519) for the vault signature.
 Policies requested:
   - Initiator: API Key <apiKey>
-  - Source: Vault account <MUSD_LD accountKey>
+  - Source: Vault accounts <musd_ld accountKey>, <musd_agent accountKey>,
+            <musd_activity accountKey>   (settlement / commission / gift payouts)
   - Approval node: API Co-Signer <cosigner id> (auto-approval via callback)
   - Priority: 1
 ```
+
+### 3.1.1 直接找 Safeheron 对接人开通（可代替正式邮件）
+
+三个源金库的 vault accountKey（2026-07-06 从 D1 platform_wallets 核实）：
+
+| 金库 | Solana 地址 | Safeheron accountKey |
+| --- | --- | --- |
+| musd_ld（结算，changeType=4） | 52qD88kH…uCM9i | `accountsitio3b8qtlylhz7h7e0e779f62af001` |
+| musd_agent（返佣，changeType=6） | 9SkJZ8dD…DH2uY | `accountsivpn3b8qqjjqjv6m7e0e71a42aaf003` |
+| musd_activity（赠金，changeType=6） | GyZgpqGG…QC9Wzr | `accountszrnh3b8rlmroom5y7e0c8f83d169001` |
+
+可直接发给对接人的话术：
+
+```text
+你好，我们想开通 MPC Sign（签名算法 ed25519，Solana 链）。
+
+用途：我们的 MUSD（Solana SPL Token）结算/返佣/赠金发放需要在转账交易里
+附加 Memo Program 指令，把业务明细写上链。托管转账接口在 Solana 上带不了
+memo，所以需要用 MPC Sign 对我们自己构造的交易做签名。
+
+Policy 配置：
+- Initiator：我们 API 对接用的 API Key
+- Source（三个 vault account 都要）：
+  accountsitio3b8qtlylhz7h7e0e779f62af001（LD 交易结算钱包）
+  accountsivpn3b8qqjjqjv6m7e0e71a42aaf003（代理商返佣钱包）
+  accountszrnh3b8rlmroom5y7e0c8f83d169001（活动支出钱包）
+- Approval node：我们已配对运行的 API Co-Signer（自动审批）
+- Team ID：<控制台 Settings 里查>
+
+风控我们知悉：MPC Sign 属于盲签，交易内容风控由我们 Co-Signer 回调
+和业务系统自行承担。
+```
+
+注意：Safeheron 侧改 policy 通常需要团队 admin 按决策模式（M/N）确认，
+对接人会走内部流程，让在群里的 admin 配合点确认即可。
 
 ### 3.2 Safeheron 侧审核
 
@@ -87,7 +123,7 @@ Web3 Sign 就别用 MPC Sign"（MPC Sign 是盲签，Safeheron 无法解析内�
 
 ### 3.3 端到端开通流程
 
-```
+```text
 1. 收紧 co-signer 对 MPC_SIGN 的审批逻辑（§5.2，先于开通完成）
 2. 发申请邮件（§3.1）→ 团队 admin 按决策模式回复确认
 3. Safeheron 审核通过，policy 生效
@@ -103,7 +139,7 @@ Web3 Sign 就别用 MPC Sign"（MPC Sign 是盲签，Safeheron 无法解析内�
 字节）+ faucet 本地签作 fee payer + Ankr 广播。changeType=4 只需把中间「Privy
 sign-only」一步换成 Safeheron MPC Sign：
 
-```
+```text
 1. 拼 VersionedTransaction
      - fee payer  = faucet（本地密钥，付 gas + ATA 租金）
      - authority  = LD 金库地址（Safeheron MPC 托管，只作 token authority）
@@ -125,8 +161,25 @@ sign-only」一步换成 Safeheron MPC Sign：
 `sourceAccountKey` 用的就是同一个值，无需新增配置。
 
 改造后 `payoutMusdFromPlatform` 从「托管转账」变为「自拼交易 + MPC 托管签名」，
-Java 传的 memo 原样上链，与 changeType=3 对齐。建议加 feature flag 切换，开通前
-走旧路径。
+Java 传的 memo 原样上链，与 changeType=3 对齐。
+
+### 4.1 代码已落地（2026-07-06）
+
+- `services/safeheron/mpcsign.service.ts` — MPC Sign API 封装
+  （create ed25519 / one / 轮询；9001 复用、9028 识别）
+- `services/platform-payout.ts` — `payoutMusdWithMemoMpcSign`
+  （拼交易 + MPC 签名 + Ankr 广播 + blockhash 过期重签一次），并接入
+  `payoutMusdFromPlatform`：**changeType=4 和 6（返佣/赠金）共用此入口**，
+  三个金库（musd_ld / musd_agent / musd_activity）自动生效
+- 开关：`MPC_SIGN_PAYOUT_ENABLED=true`（Worker 环境变量）。
+  未开 flag 或 Safeheron 返回 9028（policy 未开通）→ 自动回落托管转账（无 memo），
+  发放不中断；**签名请求一旦创建成功则不再回落**（防双发），抛错交上游同 txKey 重试
+- 幂等（无 KV/D1，两层确定性）：customerRefId 从 txKey 确定派生，崩溃重试撞 9001
+  → 从 Safeheron 记录取回原 message+签名重建同一笔交易；Ed25519 签名确定性 ⇒
+  重建交易的 txHash 跨重试稳定，广播前 getSignatureStatuses 查重，Solana 亦按签名去重。
+  仅 blockhash 过期换 message 时才启用 `_r2` 新 refId
+- 已验证：tsc 0 报错；web3.js 层 message hex 往返 / addSignature 部分签名 /
+  Ed25519 确定性 / 序列化广播格式 5 项 node 实测通过
 
 ## 5. 必须处理的两个坑
 
@@ -134,8 +187,15 @@ Java 传的 memo 原样上链，与 changeType=3 对齐。建议加 feature flag
 
 Solana blockhash 有效期约 60–90 秒，而每笔 MPC Sign 都过 Safeheron 审批流。
 
-- 好消息：API Co-Signer 已部署，且现在对 MPC_SIGN 类型自动批
-  （`cosigner.ts:107-109`），自动审批下签名一般 10–30 秒返回
+- 好消息：API Co-Signer 已在生产运行（2026-07-05 核实）：
+  - 部署位置：Java 服务器 `95.40.93.57`，`/home/ubuntu/docker-compose/cosigner/`
+  - 容器：`safeheron-api-cosigner`（官方镜像 2.1.3）+ MySQL 8 + AWS KMS，已配对
+  - 审批回调指向 Worker 路由 `/webhook/safeheron/cosigner`
+    （webhook.handler.ts:352），日志可见 TRANSACTION 类型审批实时走通
+    （Initiate Approval Callback → Worker 返回签名 APPROVE → Received the
+    approval result，单次 ~0.5s）
+  - 即 MPC Sign 的审批基础设施已就绪，开通 policy 时 Approval node 直接指定
+    这个 Co-Signer；自动审批下签名一般 10–30 秒返回
 - 仍需**过期兜底**：签名返回后广播失败（blockhash expired）→ 重建交易 + 新
   customerRefId 重新请求签名
 - 不想赌时效可上 durable nonce，但复杂度高；建议先「自动批 + 过期重签」
