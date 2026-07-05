@@ -13,7 +13,7 @@ import { eq, and, sql, gte, lte, inArray } from 'drizzle-orm';
 import {
   ledgerEvents,
   userBalances,
-  deposits,
+  chainDeposits,
   withdrawals,
   channelExceptions,
   type NewLedgerEvent,
@@ -381,9 +381,9 @@ export async function completeDeposit(params: {
   // 1. 更新 deposit 记录状态（有 depositId 时才更新）
   if (depositId) {
     await db
-      .update(deposits)
+      .update(chainDeposits)
       .set({ status: 'completed', completedAt: new Date(), updatedAt: new Date() })
-      .where(eq(deposits.depositId, depositId));
+      .where(eq(chainDeposits.depositId, depositId));
   }
 
   // 2. 原子性更新用户余额

@@ -20,7 +20,7 @@ import { getEvmNativePriceUsd } from '../utils/evm-price';
 import { getTrxPriceUsd } from '../utils/trx-price';
 import {
   userBalances,
-  deposits,
+  chainDeposits,
   withdrawals,
   bridgeOrders,
   swapOrders,
@@ -30,7 +30,7 @@ import { markWalletsHotForUser } from './deposit-monitor';
 const fundFlowRoutes = new Hono<{ Bindings: Env }>();
 
 // ----------------------------------------------------------------
-// Helpers: UI status & timeline for deposits
+// Helpers: UI status & timeline for chainDeposits
 // ----------------------------------------------------------------
 function computeDepositUiStatus(status: string): { uiStatus: string; uiStatusLabel: string } {
   const map: Record<string, { uiStatus: string; uiStatusLabel: string }> = {
@@ -178,12 +178,12 @@ fundFlowRoutes.get('/history', async (c) => {
     const [depositRows, withdrawalRows] = await Promise.all([
       depositIds.length > 0
         ? db.select({
-            depositId: deposits.depositId,
-            fromAddress: deposits.fromAddress,
-            toAddress: deposits.toAddress,
-            transactionId: deposits.transactionId,
-            status: deposits.status,
-          }).from(deposits).where(inArray(deposits.depositId, depositIds))
+            depositId: chainDeposits.depositId,
+            fromAddress: chainDeposits.fromAddress,
+            toAddress: chainDeposits.toAddress,
+            transactionId: chainDeposits.transactionId,
+            status: chainDeposits.status,
+          }).from(chainDeposits).where(inArray(chainDeposits.depositId, depositIds))
         : Promise.resolve([]),
       withdrawalIds.length > 0
         ? db.select({
@@ -340,8 +340,8 @@ fundFlowRoutes.get('/deposit/:depositId', async (c) => {
   try {
     const [row] = await db
       .select()
-      .from(deposits)
-      .where(eq(deposits.depositId, depositId))
+      .from(chainDeposits)
+      .where(eq(chainDeposits.depositId, depositId))
       .limit(1);
 
     if (!row) {

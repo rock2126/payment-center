@@ -78,7 +78,7 @@ import { eq, and, like, gte, lte, lt, desc, asc, sql, or, inArray, isNull, ne } 
 import { randomBytes } from 'crypto';
 import type { Env } from '../index';
 import {
-  deposits,
+  chainDeposits,
   withdrawals,
   userBalances,
   userDepositAddresses,
@@ -205,12 +205,12 @@ tradePaymentRoutes.get('/deposit/depositOrderListPage', async (c) => {
   const offset       = (current - 1) * pageSize;
 
   const conditions: any[] = [];
-  if (account)    conditions.push(eq(deposits.userId, account));
-  if (orderNo)    conditions.push(eq(deposits.depositId, orderNo));
-  if (status)     conditions.push(eq(deposits.status, status));
-  if (tradeAccId) conditions.push(eq(deposits.tradeAccountId, tradeAccId));
-  if (startTime)  conditions.push(gte(deposits.createdAt, new Date(startTime)));
-  if (endTime)    conditions.push(lte(deposits.createdAt, new Date(endTime)));
+  if (account)    conditions.push(eq(chainDeposits.userId, account));
+  if (orderNo)    conditions.push(eq(chainDeposits.depositId, orderNo));
+  if (status)     conditions.push(eq(chainDeposits.status, status));
+  if (tradeAccId) conditions.push(eq(chainDeposits.tradeAccountId, tradeAccId));
+  if (startTime)  conditions.push(gte(chainDeposits.createdAt, new Date(startTime)));
+  if (endTime)    conditions.push(lte(chainDeposits.createdAt, new Date(endTime)));
 
   const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
@@ -218,30 +218,30 @@ tradePaymentRoutes.get('/deposit/depositOrderListPage', async (c) => {
     const [rows, countRows] = await Promise.all([
       db
         .select({
-          depositId:          deposits.depositId,
-          transactionId:      deposits.transactionId,
-          chainId:            deposits.chainId,
-          tokenId:            deposits.tokenId,
-          amount:             deposits.amount,
-          status:             deposits.status,
-          tradeAccountId:     deposits.tradeAccountId,
-          userId:             deposits.userId,
-          fromAddress:        deposits.fromAddress,
-          toAddress:          deposits.toAddress,
-          txHash:             deposits.txHash,
-          createdAt:          deposits.createdAt,
-          completedAt:        deposits.completedAt,
+          depositId:          chainDeposits.depositId,
+          transactionId:      chainDeposits.transactionId,
+          chainId:            chainDeposits.chainId,
+          tokenId:            chainDeposits.tokenId,
+          amount:             chainDeposits.amount,
+          status:             chainDeposits.status,
+          tradeAccountId:     chainDeposits.tradeAccountId,
+          userId:             chainDeposits.userId,
+          fromAddress:        chainDeposits.fromAddress,
+          toAddress:          chainDeposits.toAddress,
+          txHash:             chainDeposits.txHash,
+          createdAt:          chainDeposits.createdAt,
+          completedAt:        chainDeposits.completedAt,
           compensationAmount: depositCompensations.compensationAmount,
         })
-        .from(deposits)
+        .from(chainDeposits)
         .leftJoin(
           depositCompensations,
-          eq(deposits.depositId, depositCompensations.depositId),
+          eq(chainDeposits.depositId, depositCompensations.depositId),
         )
         .where(whereClause)
-        .orderBy(desc(deposits.createdAt))
+        .orderBy(desc(chainDeposits.createdAt))
         .limit(pageSize).offset(offset),
-      db.select({ count: sql<number>`count(*)` }).from(deposits).where(whereClause),
+      db.select({ count: sql<number>`count(*)` }).from(chainDeposits).where(whereClause),
     ]);
 
     const total = countRows[0]?.count ?? 0;
@@ -307,8 +307,8 @@ tradePaymentRoutes.get('/deposit/getDepositOrderByOrderNo', async (c) => {
   try {
     const rows = await db
       .select()
-      .from(deposits)
-      .where(eq(deposits.depositId, orderNo))
+      .from(chainDeposits)
+      .where(eq(chainDeposits.depositId, orderNo))
       .limit(1);
 
     if (!rows.length) {
@@ -405,9 +405,9 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
     }
 
     // ── If channel filter points to bridge/swap-only type, resolve deposiIDs ──
-    // bridge channels: debridge, rango, rocketx → only deposits that have a bridgeOrder
-    // swap channels: jupiter, lifi, orca → only deposits that have a swapOrder
-    // privy → direct deposits (no related bridge/swap order, chainId=SOL)
+    // bridge channels: debridge, rango, rocketx → only chainDeposits that have a bridgeOrder
+    // swap channels: jupiter, lifi, orca → only chainDeposits that have a swapOrder
+    // privy → direct chainDeposits (no related bridge/swap order, chainId=SOL)
     const bridgeChannels = ['debridge', 'rango', 'rocketx'];
     const swapChannels   = ['jupiter', 'lifi', 'orca', 'raydium'];
 
@@ -445,35 +445,35 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
 
     // ── Build deposit query conditions ──
     const conditions: any[] = [];
-    if (orderNo)      conditions.push(eq(deposits.depositId, orderNo));
-    if (userId)       conditions.push(eq(deposits.userId, userId));
-    if (tradeAccId)   conditions.push(eq(deposits.tradeAccountId, tradeAccId));
-    if (fromAddress)  conditions.push(eq(deposits.fromAddress, fromAddress));
-    if (fromChain)    conditions.push(eq(deposits.chainId, fromChain));
-    if (fromToken)    conditions.push(like(deposits.tokenId, `%${fromToken}%`));
+    if (orderNo)      conditions.push(eq(chainDeposits.depositId, orderNo));
+    if (userId)       conditions.push(eq(chainDeposits.userId, userId));
+    if (tradeAccId)   conditions.push(eq(chainDeposits.tradeAccountId, tradeAccId));
+    if (fromAddress)  conditions.push(eq(chainDeposits.fromAddress, fromAddress));
+    if (fromChain)    conditions.push(eq(chainDeposits.chainId, fromChain));
+    if (fromToken)    conditions.push(like(chainDeposits.tokenId, `%${fromToken}%`));
     if (statusFilter) {
       // 'confirmed' is a legacy alias for 'completed' — treat them as the same
       if (statusFilter === 'completed') {
-        conditions.push(inArray(deposits.status, ['completed', 'confirmed']));
+        conditions.push(inArray(chainDeposits.status, ['completed', 'confirmed']));
       } else {
-        conditions.push(eq(deposits.status, statusFilter));
+        conditions.push(eq(chainDeposits.status, statusFilter));
       }
     }
-    if (startTime)    conditions.push(gte(deposits.createdAt, new Date(startTime)));
-    if (endTime)      conditions.push(lte(deposits.createdAt, new Date(endTime)));
+    if (startTime)    conditions.push(gte(chainDeposits.createdAt, new Date(startTime)));
+    if (endTime)      conditions.push(lte(chainDeposits.createdAt, new Date(endTime)));
     if (requiredDepositIds) {
       // D1 limit: 100 bound variables total; stay well under with slice(0, 50)
-      conditions.push(inArray(deposits.depositId, requiredDepositIds.slice(0, 50)));
+      conditions.push(inArray(chainDeposits.depositId, requiredDepositIds.slice(0, 50)));
     }
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
     // Count + page fetch
     const [rows, countRows] = await Promise.all([
-      db.select().from(deposits).where(whereClause)
-        .orderBy(desc(deposits.updatedAt), desc(deposits.depositId))
+      db.select().from(chainDeposits).where(whereClause)
+        .orderBy(desc(chainDeposits.updatedAt), desc(chainDeposits.depositId))
         .limit(pageSize).offset((current - 1) * pageSize),
-      db.select({ count: sql<number>`count(*)` }).from(deposits).where(whereClause),
+      db.select({ count: sql<number>`count(*)` }).from(chainDeposits).where(whereClause),
     ]);
 
     const total = countRows[0]?.count ?? 0;
@@ -545,7 +545,7 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
             network:     chainIdToNetwork(bridge.destinationChain),
           });
         }
-        // Fallback: if neither hash in bridge table, try deposits.txHash
+        // Fallback: if neither hash in bridge table, try chainDeposits.txHash
         if (txList.length === 0 && r.txHash) {
           txList.push({ txHash: r.txHash, fromAddress: r.fromAddress ?? null, toAddress: r.toAddress ?? null, network: chainIdToNetwork(r.chainId) });
         }
@@ -1822,7 +1822,7 @@ tradePaymentRoutes.get('/channel/orderPageList', async (c) => {
  *   token        — 币种（USDT / USDC / SOL 等，不填=全部）
  *   kind         — 类型：bridge / swap（不填=全部）
  *   userId       — 用户 ID（模糊搜索）
- *   tradeAccountId — 交易账户 ID（精确匹配，通过 deposits 关联过滤）
+ *   tradeAccountId — 交易账户 ID（精确匹配，通过 chainDeposits 关联过滤）
  *   current      — 页码（默认 1）
  *   pageSize     — 每页条数（默认 20，最大 100）
  */
@@ -1873,12 +1873,12 @@ tradePaymentRoutes.get('/pendingBridge/userList', async (c) => {
     ];
     merged.sort((a, b) => Number(b.lastUpdated) - Number(a.lastUpdated));
 
-    // tradeAccountId filter: collect allowed userIds from deposits table
+    // tradeAccountId filter: collect allowed userIds from chainDeposits table
     if (tradeAccountId) {
       const depositRows = await db
-        .select({ userId: deposits.userId })
-        .from(deposits)
-        .where(eq(deposits.tradeAccountId, tradeAccountId))
+        .select({ userId: chainDeposits.userId })
+        .from(chainDeposits)
+        .where(eq(chainDeposits.tradeAccountId, tradeAccountId))
         .limit(500);
       const allowed = new Set(depositRows.map(r => r.userId));
       merged = merged.filter(r => allowed.has(r.userId));
@@ -1889,10 +1889,10 @@ tradePaymentRoutes.get('/pendingBridge/userList', async (c) => {
     const tradeAccountMap: Record<string, string | null> = {};
     if (uniqueUserIds.length > 0) {
       const latestDeposits = await db
-        .select({ userId: deposits.userId, tradeAccountId: deposits.tradeAccountId })
-        .from(deposits)
-        .where(inArray(deposits.userId, uniqueUserIds.slice(0, 200)))
-        .orderBy(desc(deposits.createdAt))
+        .select({ userId: chainDeposits.userId, tradeAccountId: chainDeposits.tradeAccountId })
+        .from(chainDeposits)
+        .where(inArray(chainDeposits.userId, uniqueUserIds.slice(0, 200)))
+        .orderBy(desc(chainDeposits.createdAt))
         .limit(2000);
       for (const d of latestDeposits) {
         if (!(d.userId in tradeAccountMap)) {
@@ -2110,22 +2110,22 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
       curSubsidies,  prevSubsidies,
       curGas,        prevGas,
     ] = await Promise.all([
-      // Current period deposits (full cols: timeseries + token/channel breakdown)
+      // Current period chainDeposits (full cols: timeseries + token/channel breakdown)
       db.select({
-        depositId: deposits.depositId,
-        amount:    deposits.amount,
-        tokenId:   deposits.tokenId,
-        chainId:   deposits.chainId,
-        status:    deposits.status,
-        createdAt: deposits.createdAt,
+        depositId: chainDeposits.depositId,
+        amount:    chainDeposits.amount,
+        tokenId:   chainDeposits.tokenId,
+        chainId:   chainDeposits.chainId,
+        status:    chainDeposits.status,
+        createdAt: chainDeposits.createdAt,
       })
-        .from(deposits)
+        .from(chainDeposits)
         .where(and(
-          eq(deposits.status, 'completed'),
-          gte(deposits.createdAt, new Date(startTime)),
-          lte(deposits.createdAt, new Date(endTime)),
+          eq(chainDeposits.status, 'completed'),
+          gte(chainDeposits.createdAt, new Date(startTime)),
+          lte(chainDeposits.createdAt, new Date(endTime)),
         ))
-        .orderBy(asc(deposits.createdAt))
+        .orderBy(asc(chainDeposits.createdAt))
         .limit(5000),
 
       // Current period withdrawals
@@ -2146,13 +2146,13 @@ tradePaymentRoutes.get('/stats/overview', async (c) => {
         .orderBy(asc(withdrawals.createdAt))
         .limit(5000),
 
-      // Previous period deposits (amount only for KPI comparison)
-      db.select({ amount: deposits.amount })
-        .from(deposits)
+      // Previous period chainDeposits (amount only for KPI comparison)
+      db.select({ amount: chainDeposits.amount })
+        .from(chainDeposits)
         .where(and(
-          eq(deposits.status, 'completed'),
-          gte(deposits.createdAt, new Date(prevStart)),
-          lt(deposits.createdAt,  new Date(prevEnd)),
+          eq(chainDeposits.status, 'completed'),
+          gte(chainDeposits.createdAt, new Date(prevStart)),
+          lt(chainDeposits.createdAt,  new Date(prevEnd)),
         ))
         .limit(10000),
 
@@ -2987,8 +2987,8 @@ tradePaymentRoutes.get('/assets/healthMonitor', async (c) => {
       // 2. 全量已完成入金总金额
       db.select({
         total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)`,
-      }).from(deposits)
-        .where(eq(deposits.status, 'completed'))
+      }).from(chainDeposits)
+        .where(eq(chainDeposits.status, 'completed'))
         .all(),
 
       // 3. 全量已完成出金总金额
@@ -3001,10 +3001,10 @@ tradePaymentRoutes.get('/assets/healthMonitor', async (c) => {
       // 4. 24h 已完成入金
       db.select({
         total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)`,
-      }).from(deposits)
+      }).from(chainDeposits)
         .where(and(
-          eq(deposits.status, 'completed'),
-          gte(deposits.completedAt, new Date(ts24hAgo))
+          eq(chainDeposits.status, 'completed'),
+          gte(chainDeposits.completedAt, new Date(ts24hAgo))
         ))
         .all(),
 
@@ -3041,10 +3041,10 @@ tradePaymentRoutes.get('/assets/healthMonitor', async (c) => {
       // 9. 近 30d 热钱包入金
       db.select({
         total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)`,
-      }).from(deposits)
+      }).from(chainDeposits)
         .where(and(
-          eq(deposits.status, 'completed'),
-          gte(deposits.completedAt, new Date(ts30dAgo))
+          eq(chainDeposits.status, 'completed'),
+          gte(chainDeposits.completedAt, new Date(ts30dAgo))
         ))
         .all(),
 
@@ -3261,7 +3261,7 @@ tradePaymentRoutes.get('/assets/lpMonitor', async (c) => {
     ] = await Promise.all([
       // 全量已完成入金
       db.select({ total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)` })
-        .from(deposits).where(eq(deposits.status, 'completed')).all(),
+        .from(chainDeposits).where(eq(chainDeposits.status, 'completed')).all(),
 
       // 全量已完成出金
       db.select({ total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)` })
@@ -3269,8 +3269,8 @@ tradePaymentRoutes.get('/assets/lpMonitor', async (c) => {
 
       // 24h 已完成入金
       db.select({ total: sql<string>`CAST(SUM(CAST(amount AS REAL)) AS TEXT)` })
-        .from(deposits)
-        .where(and(eq(deposits.status, 'completed'), gte(deposits.completedAt, new Date(ts24hAgo))))
+        .from(chainDeposits)
+        .where(and(eq(chainDeposits.status, 'completed'), gte(chainDeposits.completedAt, new Date(ts24hAgo))))
         .all(),
 
       // 24h 已完成出金
@@ -3377,14 +3377,14 @@ tradePaymentRoutes.get('/reconciliation/summary', async (c) => {
       return sum + Math.abs(Number(b.difference ?? '0'));
     }, 0);
 
-    // 今日入金总额（deposits, completed, today）
+    // 今日入金总额（chainDeposits, completed, today）
     const todayDeposits = await db
-      .select({ total: sql<number>`COALESCE(SUM(CAST(${deposits.amount} AS REAL)), 0)` })
-      .from(deposits)
+      .select({ total: sql<number>`COALESCE(SUM(CAST(${chainDeposits.amount} AS REAL)), 0)` })
+      .from(chainDeposits)
       .where(
         and(
-          eq(deposits.status, 'completed'),
-          gte(deposits.createdAt, new Date(todayMs))
+          eq(chainDeposits.status, 'completed'),
+          gte(chainDeposits.createdAt, new Date(todayMs))
         )
       )
       .get();
@@ -3551,11 +3551,11 @@ tradePaymentRoutes.get('/user/assetSummary', async (c) => {
     const primaryAddress =
       addresses.find((a) => a.chainId === 'SOL')?.address ?? addresses[0]?.address ?? null;
 
-    // 累计入金（completed deposits）
+    // 累计入金（completed chainDeposits）
     const totalDepositRow = await db
       .select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
-      .from(deposits)
-      .where(and(eq(deposits.userId, userId), eq(deposits.status, 'completed')))
+      .from(chainDeposits)
+      .where(and(eq(chainDeposits.userId, userId), eq(chainDeposits.status, 'completed')))
       .get();
 
     // 从 user_transactions 获取控制信息快照
@@ -4139,9 +4139,9 @@ tradePaymentRoutes.get('/depositFillOrder/validateTxHash', async (c) => {
   if (!tradeAccountId) return c.json({ success: false, code: 400, msg: 'Missing tradeAccountId' }, 400);
 
   try {
-    // Step 1: look up the txHash in deposits table
-    const depositRows = await db.select().from(deposits)
-      .where(eq(deposits.txHash, txHash))
+    // Step 1: look up the txHash in chainDeposits table
+    const depositRows = await db.select().from(chainDeposits)
+      .where(eq(chainDeposits.txHash, txHash))
       .limit(5);
 
     if (depositRows.length === 0) {
@@ -4169,14 +4169,14 @@ tradePaymentRoutes.get('/depositFillOrder/validateTxHash', async (c) => {
       });
     }
 
-    // Step 2: check if any of the found deposits belong to this tradeAccountId
+    // Step 2: check if any of the found chainDeposits belong to this tradeAccountId
     const matched = depositRows.find(
       d => d.tradeAccountId === tradeAccountId || d.userId === tradeAccountId
     );
 
     if (matched) {
       // 未上账校验（需求 #3「未执行入金流程」）：
-      //  - deposits.status=completed         → 已上账
+      //  - chainDeposits.status=completed         → 已上账
       //  - musd_deposit 存在该 txHash 且已发币 → 已发放 MUSD（补单/正常入金都会写）
       // 命中任一即视为「已执行入金流程」，禁止补单以防双发。
       const issRow = await db.select().from(musdDeposits)
@@ -4266,8 +4266,8 @@ tradePaymentRoutes.post('/depositFillOrder/save', async (c) => {
 
     if (userOrderNo && !bodyTradeAccountId) {
       // 旧版：从原始入金单获取账户信息
-      const depositRows = await db.select().from(deposits)
-        .where(eq(deposits.depositId, userOrderNo))
+      const depositRows = await db.select().from(chainDeposits)
+        .where(eq(chainDeposits.depositId, userOrderNo))
         .limit(1);
       const orig = depositRows[0] ?? null;
       resolvedTradeAccountId = orig?.tradeAccountId ?? orig?.userId ?? null;
@@ -5831,12 +5831,12 @@ tradePaymentRoutes.post('/collection/strategy/toggle', async (c) => {
 // 待上账明细（资产管理）
 // ================================================================
 //
-// 数据来源：musd_deposit 表（MUSD 已发放，等待 Java trade-core 轮询 `/musd-deposits/pending`
-// 回调上账到用户交易账户余额，见 privy-routes.ts 的 getPendingDeposits/musd-deposits/pending）。
+// 数据来源：musd_deposit 表（MUSD 已发放，等待 Java trade-core 轮询 `/musd-chainDeposits/pending`
+// 回调上账到用户交易账户余额，见 privy-routes.ts 的 getPendingDeposits/musd-chainDeposits/pending）。
 // 「待上账」= notified_at 为空（Java 尚未回调确认上账）且非终态失败（status != 'failed'）：
 //   - status=pending   → MUSD 发放交易已提交，等待 Safeheron 确认上链
 //   - status=confirmed → MUSD 已确认到账，等待 Java 轮询通知 trade-core 记入余额
-//     （含因未达累计最低入金额而被暂缓通知的部分，见 musd-deposits/pending 的 cumulative hold-back 逻辑）
+//     （含因未达累计最低入金额而被暂缓通知的部分，见 musd-chainDeposits/pending 的 cumulative hold-back 逻辑）
 // 分组维度：收款地址(musdAddress) + 链网络(chainNetwork，已是 Solana/Ethereum/Tron 人话值)
 //          + 币种(coinKey 去掉链前缀，如 SOL_USDC → USDC)
 

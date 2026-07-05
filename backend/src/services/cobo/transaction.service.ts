@@ -83,20 +83,20 @@ export class TransactionService {
     // 2. 检查是否已处理
     const existing = await this.db
       .select()
-      .from(schema.deposits)
-      .where(eq(schema.deposits.txHash, txHash))
+      .from(schema.chainDeposits)
+      .where(eq(schema.chainDeposits.txHash, txHash))
       .limit(1);
 
     if (existing.length > 0) {
       // 更新确认数和状态
       await this.db
-        .update(schema.deposits)
+        .update(schema.chainDeposits)
         .set({
           confirmations,
           status,
           updatedAt: new Date(),
         })
-        .where(eq(schema.deposits.txHash, txHash));
+        .where(eq(schema.chainDeposits.txHash, txHash));
 
       // 如果是首次确认成功，更新用户余额
       if (status === "confirmed" && existing[0]!.status !== "confirmed") {
@@ -109,7 +109,7 @@ export class TransactionService {
     // 3. 创建充值记录
     const depositId = `dep_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
     
-    await this.db.insert(schema.deposits).values({
+    await this.db.insert(schema.chainDeposits).values({
       depositId,
       userId,
       chainId,
@@ -614,9 +614,9 @@ export class TransactionService {
   ): Promise<schema.Deposit[]> {
     return this.db
       .select()
-      .from(schema.deposits)
-      .where(eq(schema.deposits.userId, userId))
-      .orderBy(desc(schema.deposits.createdAt))
+      .from(schema.chainDeposits)
+      .where(eq(schema.chainDeposits.userId, userId))
+      .orderBy(desc(schema.chainDeposits.createdAt))
       .limit(limit)
       .offset(offset);
   }
@@ -658,33 +658,33 @@ export class TransactionService {
       
       const results = await this.db
         .select({
-          id: schema.deposits.depositId,
-          coboTransactionId: schema.deposits.transactionId,
-          address: schema.deposits.toAddress,
-          amount: schema.deposits.amount,
-          token: schema.deposits.tokenId,
-          chainId: schema.deposits.chainId,
-          status: schema.deposits.status,
-          txHash: schema.deposits.txHash,
-          fromAddress: schema.deposits.fromAddress,
-          confirmations: schema.deposits.confirmations,
-          createdAt: schema.deposits.createdAt,
-          confirmedAt: schema.deposits.updatedAt,
-          userId: schema.deposits.userId,
-          sourceChainNetwork: schema.deposits.sourceChainNetwork,
-          sourceContractAddress: schema.deposits.sourceContractAddress,
+          id: schema.chainDeposits.depositId,
+          coboTransactionId: schema.chainDeposits.transactionId,
+          address: schema.chainDeposits.toAddress,
+          amount: schema.chainDeposits.amount,
+          token: schema.chainDeposits.tokenId,
+          chainId: schema.chainDeposits.chainId,
+          status: schema.chainDeposits.status,
+          txHash: schema.chainDeposits.txHash,
+          fromAddress: schema.chainDeposits.fromAddress,
+          confirmations: schema.chainDeposits.confirmations,
+          createdAt: schema.chainDeposits.createdAt,
+          confirmedAt: schema.chainDeposits.updatedAt,
+          userId: schema.chainDeposits.userId,
+          sourceChainNetwork: schema.chainDeposits.sourceChainNetwork,
+          sourceContractAddress: schema.chainDeposits.sourceContractAddress,
         })
-        .from(schema.deposits)
+        .from(schema.chainDeposits)
         .where(
           and(
-            inArray(schema.deposits.toAddress, batchAddresses),
+            inArray(schema.chainDeposits.toAddress, batchAddresses),
             // 🔥 使用原始 SQL 直接比较数字，避免 Drizzle 的类型转换问题
             sinceTimestamp
-              ? sql`${schema.deposits.createdAt} > ${sinceTimestamp}`
+              ? sql`${schema.chainDeposits.createdAt} > ${sinceTimestamp}`
               : undefined
           )
         )
-        .orderBy(asc(schema.deposits.createdAt))
+        .orderBy(asc(schema.chainDeposits.createdAt))
         .limit(limit);
 
       allResults.push(...results);

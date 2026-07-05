@@ -82,9 +82,9 @@ export const userBalances = sqliteTable("user_balances", {
 ]);
 
 // 表5: 充值记录表
-// 物理表名 2026-07-05 由 deposits 改为 chain_deposits（原始链上入金检测/上账记录，
-// 与 musd_deposit(MUSD 发放) 对仗防混淆）；drizzle 导出标识符保留 deposits，17 个引用文件零改动。
-export const deposits = sqliteTable("chain_deposits", {
+// 2026-07-05 由 deposits 改名 chain_deposits（原始链上入金检测/上账记录，
+// 与 musd_deposit(MUSD 发放) 对仗防混淆）；物理表与 drizzle 标识符已同步更名。
+export const chainDeposits = sqliteTable("chain_deposits", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   depositId: text("deposit_id").notNull().unique(), // Internal ID
   transactionId: text("transaction_id").unique(), // Cobo transaction ID
@@ -553,7 +553,7 @@ export type CoboWallet = typeof coboWallets.$inferSelect;
 export type CoboAddress = typeof coboAddresses.$inferSelect;
 export type UserDepositAddress = typeof userDepositAddresses.$inferSelect;
 export type UserBalance = typeof userBalances.$inferSelect;
-export type Deposit = typeof deposits.$inferSelect;
+export type Deposit = typeof chainDeposits.$inferSelect;
 export type Withdrawal = typeof withdrawals.$inferSelect;
 export type TransactionLog = typeof transactionLogs.$inferSelect;
 export type BridgeOrder = typeof bridgeOrders.$inferSelect;
@@ -600,7 +600,7 @@ export type NewCoboWallet = typeof coboWallets.$inferInsert;
 export type NewCoboAddress = typeof coboAddresses.$inferInsert;
 export type NewUserDepositAddress = typeof userDepositAddresses.$inferInsert;
 export type NewUserBalance = typeof userBalances.$inferInsert;
-export type NewDeposit = typeof deposits.$inferInsert;
+export type NewDeposit = typeof chainDeposits.$inferInsert;
 export type NewWithdrawal = typeof withdrawals.$inferInsert;
 export type NewTransactionLog = typeof transactionLogs.$inferInsert;
 export type NewBridgeOrder = typeof bridgeOrders.$inferInsert;

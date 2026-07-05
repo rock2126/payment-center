@@ -5,7 +5,7 @@
  * （检测服务漏抓），客服/财务拿用户提供的真实 TxHash 补单。发币前必须证明两件事：
  *   1) 该 Hash 在链上真实存在、执行成功，且**接收地址属于该交易账户**
  *      （Privy 收款钱包 + user_deposit_addresses 登记的充值地址）；
- *   2) 该 Hash **没执行过上账**（deposits 已 completed / musd_deposit 已发币 / 自动链路处理中）。
+ *   2) 该 Hash **没执行过上账**（chainDeposits 已 completed / musd_deposit 已发币 / 自动链路处理中）。
  *
  * 按 Hash 形态路由：base58(64-90) → Solana；0x+64hex → EVM（先 ETH 后 BSC，按 receipt 命中）；
  * 裸 64hex → TRON（走 Ankr tron_jsonrpc，EVM 风格 receipt，与 EVM 共用解析器）。
@@ -16,7 +16,7 @@
 import { drizzle } from 'drizzle-orm/d1';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
-import { deposits, userDepositAddresses } from '../database/privy-schema';
+import { chainDeposits, userDepositAddresses } from '../database/privy-schema';
 import { musdDeposits } from '../database/safeheron-schema';
 import { getUserSolanaWallet } from './musd';
 import type { Env } from '../index';
@@ -98,7 +98,7 @@ export type SolDepositVerifyResult = DepositVerifyResult;
 /** 未上账校验（纯 DB，不依赖 RPC 历史深度）；返回 null 表示未执行过上账 */
 async function checkAlreadyCredited(db: DrizzleD1Database, txHash: string): Promise<DepositVerifyResult | null> {
   const [depRows, issRows] = await Promise.all([
-    db.select({ status: deposits.status }).from(deposits).where(eq(deposits.txHash, txHash)).limit(5).all(),
+    db.select({ status: chainDeposits.status }).from(chainDeposits).where(eq(chainDeposits.txHash, txHash)).limit(5).all(),
     db.select().from(musdDeposits).where(eq(musdDeposits.depositTxHash, txHash)).limit(1).all(),
   ]);
   const iss = issRows[0];

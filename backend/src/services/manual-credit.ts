@@ -140,7 +140,7 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
     const depositId = `DEP-MANUAL-${refTxHash}`.slice(0, 64);
     const depDb = drizzle(env.D1_SAFEHERON_DATABASE, { schema: privySchema });
     const nowDt = new Date();
-    await depDb.insert(privySchema.deposits).values({
+    await depDb.insert(privySchema.chainDeposits).values({
       depositId,
       transactionId: refTxHash,
       userId: tradeAccountId,

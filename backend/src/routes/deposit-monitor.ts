@@ -1341,10 +1341,10 @@ export async function checkWalletDeposits(
                   const coboSch = await import('../database/privy-schema');
                   const dbInner = drizzleImport(env.D1_SAFEHERON_DATABASE, { schema: coboSch });
                   const found = await dbInner
-                    .select({ depositId: coboSch.deposits.depositId })
-                    .from(coboSch.deposits)
-                    .where(eq(coboSch.deposits.toAddress, walletAddress))
-                    .orderBy(coboSch.deposits.createdAt)
+                    .select({ depositId: coboSch.chainDeposits.depositId })
+                    .from(coboSch.chainDeposits)
+                    .where(eq(coboSch.chainDeposits.toAddress, walletAddress))
+                    .orderBy(coboSch.chainDeposits.createdAt)
                     .limit(1);
                   if (found.length > 0) linkedDepositId = found[0]!.depositId;
                 } catch (lookupErr) {
@@ -1647,7 +1647,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     const sourceChainNetwork   = SOURCE_CHAIN_NETWORK[chainId] ?? chainId;
     const sourceContractAddress = SOURCE_CONTRACT_ADDRESS[`${chainId}_${deposit.token}`] ?? null;
 
-    await db.insert(coboSchema.deposits).values({
+    await db.insert(coboSchema.chainDeposits).values({
       depositId,
       transactionId: effectiveTxHash,
       userId: tradeAccountId,
@@ -1667,7 +1667,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       updatedAt: now,
       completedAt: now,
     }).onConflictDoUpdate({
-      target: coboSchema.deposits.transactionId,
+      target: coboSchema.chainDeposits.transactionId,
       set: {
         userId: tradeAccountId,
         walletId,
@@ -1685,9 +1685,9 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     // 查一次实际入库的 depositId，确保 ledger 事件与 deposits 表一致
     if (deposit.txHash) {
       const actualDeposit = await db
-        .select({ depositId: coboSchema.deposits.depositId })
-        .from(coboSchema.deposits)
-        .where(eq(coboSchema.deposits.transactionId, deposit.txHash))
+        .select({ depositId: coboSchema.chainDeposits.depositId })
+        .from(coboSchema.chainDeposits)
+        .where(eq(coboSchema.chainDeposits.transactionId, deposit.txHash))
         .limit(1);
       if (actualDeposit[0]?.depositId && actualDeposit[0].depositId !== depositId) {
         console.log(`[DepositMonitor] depositId corrected: ${depositId} → ${actualDeposit[0].depositId}`);
@@ -1736,9 +1736,9 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           await env.KV?.delete(solOriginKey);
           // 🔥 同步更新 D1 deposits.amount 为原始金额，Java 后端通知金额正确
           try {
-            await db.update(coboSchema.deposits)
+            await db.update(coboSchema.chainDeposits)
               .set({ amount: mintAmountForD1.toString(), updatedAt: new Date() })
-              .where(eq(coboSchema.deposits.depositId, depositId));
+              .where(eq(coboSchema.chainDeposits.depositId, depositId));
           } catch (updErr: any) {
             console.warn(`[MUSD Mint] Failed to update deposits.amount:`, updErr);
           }
@@ -1851,9 +1851,9 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
             env.KV?.delete(mintDedupKey).catch(() => {});
             // 发币失败：把 deposit 置回非终态，避免 Java 轮询把它当"已完成"回调 trade-core 上账
             try {
-              await db.update(coboSchema.deposits)
+              await db.update(coboSchema.chainDeposits)
                 .set({ status: 'confirming', updatedAt: new Date() })
-                .where(eq(coboSchema.deposits.depositId, depositId));
+                .where(eq(coboSchema.chainDeposits.depositId, depositId));
             } catch (stErr: any) {
               console.warn('[MUSD Mint] 置 deposit=confirming 失败:', stErr);
             }

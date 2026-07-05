@@ -2371,7 +2371,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               const depositId = `DEP-${Date.now()}-${order.toAddress.slice(0, 8)}`;
               const now = new Date();
               
-              await db.insert(coboSchema.deposits).values({
+              await db.insert(coboSchema.chainDeposits).values({
                 depositId,
                 transactionId: order.bscToSolanaOrderId || null,
                 userId: order.userId || 'unknown',
@@ -2457,7 +2457,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
             const depositId = `DEP-${Date.now()}-${order.toAddress.slice(0, 8)}`;
             const now = new Date();
             
-            await db.insert(coboSchema.deposits).values({
+            await db.insert(coboSchema.chainDeposits).values({
               depositId,
               transactionId: order.orderId || null,
               userId: order.userId || 'unknown',
