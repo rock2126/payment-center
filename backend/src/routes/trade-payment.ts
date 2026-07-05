@@ -4584,23 +4584,30 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
 /**
  * GET /assets/musd/transactions
  * MUSD 交易记录分页列表（Tab1: 交易记录）
- * Query: signature, txHash, status, current, pageSize
+ * Query: signature, txHash, fromAddress, toAddress, type, status, current, pageSize
+ *   type: issue(发放) | recycle(回收) | agent_rebate(代理商返佣提现) | activity(活动支出) | other(其他)
  */
 tradePaymentRoutes.get('/assets/musd/transactions', async (c) => {
   try {
     const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const q  = c.req.query();
 
-    const signatureQ = q.signature || '';
-    const txHashQ    = q.txHash    || '';
-    const statusQ    = q.status    || '';
+    const signatureQ = q.signature   || '';
+    const txHashQ    = q.txHash      || '';
+    const fromQ      = q.fromAddress || '';
+    const toQ        = q.toAddress   || '';
+    const typeQ      = q.type        || '';
+    const statusQ    = q.status      || '';
     const current    = Math.max(1, parseInt(q.current  || '1',  10));
     const pageSize   = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
     const offset     = (current - 1) * pageSize;
 
     const conditions: any[] = [];
-    if (signatureQ) conditions.push(like(musdTransactions.signature, `%${signatureQ}%`));
-    if (txHashQ)    conditions.push(like(musdTransactions.txHash,    `%${txHashQ}%`));
+    if (signatureQ) conditions.push(like(musdTransactions.signature,   `%${signatureQ}%`));
+    if (txHashQ)    conditions.push(like(musdTransactions.txHash,      `%${txHashQ}%`));
+    if (fromQ)      conditions.push(like(musdTransactions.fromAddress, `%${fromQ}%`));
+    if (toQ)        conditions.push(like(musdTransactions.toAddress,   `%${toQ}%`));
+    if (typeQ)      conditions.push(eq(musdTransactions.type,   typeQ));
     if (statusQ)    conditions.push(eq(musdTransactions.status, statusQ));
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
@@ -4621,6 +4628,13 @@ tradePaymentRoutes.get('/assets/musd/transactions', async (c) => {
       confirmed:            '确认完成',
       confirmation_failed:  '确认失败',
     };
+    const typeLabel: Record<string, string> = {
+      issue:        '发放',
+      recycle:      '回收',
+      agent_rebate: '代理商返佣提现',
+      activity:     '活动支出',
+      other:        '其他',
+    };
 
     const records = rows.map((r) => ({
       id:          r.id,
@@ -4630,6 +4644,8 @@ tradePaymentRoutes.get('/assets/musd/transactions', async (c) => {
       toAddress:   r.toAddress,
       amount:      (parseFloat(r.amount ?? '0') / 1e6).toFixed(4),
       gasFee:      r.gasFee,
+      type:        r.type,
+      uiType:      r.type ? (typeLabel[r.type] ?? r.type) : null,
       status:      r.status,
       uiStatus:    statusLabel[r.status] ?? r.status,
       tradedAt:    r.tradedAt,

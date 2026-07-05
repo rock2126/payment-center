@@ -39,6 +39,8 @@ export interface RecordMusdTxEntry {
   /** 交易数量，MUSD 微单位（6 位精度整数） */
   amountMicro: bigint | string;
   status?: 'on_chain_confirming' | 'confirmed' | 'confirmation_failed';
+  /** 业务类型 issue/recycle/agent_rebate/activity/other；缺省 null，由 cron 按平台钱包地址分类 */
+  type?: string | null;
   /** 交易时间 ms，缺省取当前时间 */
   tradedAt?: number;
 }
@@ -58,6 +60,7 @@ export async function recordMusdTx(env: Env, entry: RecordMusdTxEntry): Promise<
       toAddress: entry.toAddress ?? null,
       amount: entry.amountMicro.toString(),
       status: entry.status ?? 'on_chain_confirming',
+      type: entry.type ?? null,
       tradedAt: entry.tradedAt ?? Date.now(),
     }).onConflictDoNothing();
   } catch (e: any) {
@@ -174,6 +177,73 @@ export async function backfillMusdIssuanceTxs(env: Env): Promise<{ scanned: numb
   }
   if (inserted > 0) console.log(`[MusdTxLog] backfilled ${inserted} issuance tx(s) from musd_deposit`);
   return { scanned: deposits.length, inserted };
+}
+
+/**
+ * 回填 Safeheron 侧全部 MUSD 流水（safeheron_transactions，coin=MUSD）：
+ * 覆盖入金发放（musd_manager）、结算盈利（musd_ld）、代理返佣（musd_agent）、
+ * 活动支出（musd_activity）——这些平台钱包转出都走 Safeheron，不经过 musd.ts。
+ * NOT EXISTS 增量；类型留 null 由 classifyMusdTxTypes 统一分类。
+ */
+export async function backfillSafeheronMusdTxs(env: Env): Promise<{ inserted: number }> {
+  if (!env.D1_SAFEHERON_DATABASE) return { inserted: 0 };
+  const now = Date.now();
+  const r = await env.D1_SAFEHERON_DATABASE.prepare(`
+    INSERT INTO musd_transactions (signature, tx_hash, from_address, to_address, amount, status, traded_at, created_at, updated_at)
+    SELECT sf.tx_hash, sf.tx_hash, sf.from_address, sf.to_address,
+           CAST(CAST(ROUND(CAST(sf.amount AS REAL) * 1000000) AS INTEGER) AS TEXT),
+           CASE sf.status WHEN 'success' THEN 'confirmed' WHEN 'failed' THEN 'confirmation_failed'
+                          WHEN 'rejected' THEN 'confirmation_failed' ELSE 'on_chain_confirming' END,
+           sf.updated_at, ?1, ?1
+    FROM safeheron_transactions sf
+    WHERE sf.coin LIKE '%MUSD%' AND sf.tx_hash IS NOT NULL AND sf.tx_hash != ''
+      AND NOT EXISTS (SELECT 1 FROM musd_transactions t WHERE t.signature = sf.tx_hash)
+    LIMIT 50
+  `).bind(now).run();
+  const inserted = r.meta.changes ?? 0;
+  if (inserted > 0) console.log(`[MusdTxLog] backfilled ${inserted} Safeheron MUSD tx(s)`);
+  return { inserted };
+}
+
+/**
+ * 按平台钱包地址给 type IS NULL 的交易分类（一次 UPDATE）：
+ *   from=musd_agent → agent_rebate（代理商返佣提现）
+ *   from=musd_activity → activity（活动支出）
+ *   to IS NULL（burn）/ to=musd_manager|musd_ld（出金回收/结算扣费）→ recycle（回收）
+ *   from IS NULL（mint）/ from=musd_manager|musd_ld（入金发放/盈利发放）→ issue（发放）
+ *   其余（用户间划转、温钱包调拨）→ other
+ */
+export async function classifyMusdTxTypes(env: Env): Promise<{ classified: number }> {
+  if (!env.D1_SAFEHERON_DATABASE) return { classified: 0 };
+
+  const [manager, ld, agent, activity] = await Promise.all([
+    getPlatformWallet(env, PlatformWalletType.MUSD_MANAGER).catch(() => null),
+    getPlatformWallet(env, PlatformWalletType.MUSD_LD).catch(() => null),
+    getPlatformWallet(env, PlatformWalletType.MUSD_AGENT).catch(() => null),
+    getPlatformWallet(env, PlatformWalletType.MUSD_ACTIVITY).catch(() => null),
+  ]);
+  // 平台钱包未配置时用占位符（不可能匹配任何地址），保证 SQL 绑定位齐全
+  const addr = (w: { address?: string | null } | null, ph: string) => w?.address || ph;
+
+  const r = await env.D1_SAFEHERON_DATABASE.prepare(`
+    UPDATE musd_transactions SET type = CASE
+        WHEN from_address = ?1 THEN 'agent_rebate'
+        WHEN from_address = ?2 THEN 'activity'
+        WHEN to_address IS NULL OR to_address IN (?3, ?4) THEN 'recycle'
+        WHEN from_address IS NULL OR from_address IN (?3, ?4) THEN 'issue'
+        ELSE 'other' END,
+      updated_at = ?5
+    WHERE type IS NULL
+  `).bind(
+    addr(agent, '__NO_AGENT__'),
+    addr(activity, '__NO_ACTIVITY__'),
+    addr(manager, '__NO_MANAGER__'),
+    addr(ld, '__NO_LD__'),
+    Date.now(),
+  ).run();
+  const classified = r.meta.changes ?? 0;
+  if (classified > 0) console.log(`[MusdTxLog] classified ${classified} tx type(s)`);
+  return { classified };
 }
 
 // ════════════════════════════════════════════════════════════════

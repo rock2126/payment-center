@@ -766,12 +766,16 @@ export const musdTransactions = sqliteTable("musd_transactions", {
   gasFee:      text("gas_fee"),                          // Gas费（SOL）
   // status: pending_packing | packing_failed | packing_success | on_chain_confirming | confirmed | confirmation_failed
   status:      text("status").notNull().default("pending_packing"),
+  // type: issue(发放) | recycle(回收) | agent_rebate(代理商返佣提现) | activity(活动支出) | other(其他)
+  // 广播时可为 null，由 cron classifyMusdTxTypes 按平台钱包地址分类
+  type:        text("type"),
   tradedAt:    integer("traded_at"),                     // 交易时间 ms
   createdAt:   integer("created_at").notNull().$defaultFn(() => Date.now()),
   updatedAt:   integer("updated_at").notNull().$defaultFn(() => Date.now()),
 }, (t) => ({
   idxSignature: index("idx_musd_tx_signature").on(t.signature),
   idxStatus:    index("idx_musd_tx_status").on(t.status),
+  idxType:      index("idx_musd_tx_type").on(t.type),
   idxTradedAt:  index("idx_musd_tx_traded_at").on(t.tradedAt),
 }));
 
