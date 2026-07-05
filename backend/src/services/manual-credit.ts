@@ -129,7 +129,10 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
     const privySchema = await import('../database/privy-schema');
     const uw = await getUserSolanaWallet(env, tradeAccountId);
     if (!uw) throw new Error(`No Privy Solana wallet for tradeAccountId=${tradeAccountId}`);
-    const depositId = `DEP-MANUAL-${refTxHash.slice(0, 16)}`;
+    // depositId 必须含 refTxHash 的唯一部分。历史 bug：slice(0,16) 对 manual_{userId}_{ts}
+    // 形式刚好截掉时间戳 → 同一用户多次补单撞同一 depositId，deposits 审计行被
+    // onConflictDoNothing 吞掉（余额上账不受影响，completeDeposit 无条件执行）。
+    const depositId = `DEP-MANUAL-${refTxHash}`.slice(0, 64);
     const depDb = drizzle(env.D1_SAFEHERON_DATABASE, { schema: privySchema });
     const nowDt = new Date();
     await depDb.insert(privySchema.deposits).values({
