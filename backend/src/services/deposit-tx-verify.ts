@@ -182,9 +182,11 @@ export async function verifySolDepositTx(
   if (credited) return credited;
 
   // 链上取交易。Ankr 优先（快、有 key），但其 Solana 节点不保留全量历史（几天前的交易查不到），
-  // result=null 时回退官方公共 RPC（全历史；补单是低频人工操作，公共限流足够）
+  // result=null 时依次回退：Tatum 免费网关（有全历史、数据中心 IP 可达）→ 官方公共 RPC
+  // （全历史，但封 Cloudflare Workers IP 段，仅作最后兜底）。补单是低频人工操作，免费限流足够。
   const RPC_URLS = [
     `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`,
+    'https://api.tatum.io/v3/blockchain/node/solana-mainnet',
     'https://api.mainnet-beta.solana.com',
   ];
   let tx: any = null;
