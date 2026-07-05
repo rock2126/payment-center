@@ -15,7 +15,7 @@
  */
 
 import { drizzle } from 'drizzle-orm/d1';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull, lt, or } from 'drizzle-orm';
 import type { Env } from '../index';
 import { collectionStrategies, collectionTasks, collectionTransactions } from '../database/privy-schema';
 import {
@@ -105,6 +105,9 @@ export interface ExecuteCollectionParams {
   addresses?: string[];      // 仅归集这些地址（手动归集勾选行）
   source: string;            // 来源标记：strategy:xxx | manual
   taskId?: string;           // 复用已建任务（手动归集预创建）
+  // false 时空轮（0 笔归集）不写 collection_tasks，避免策略巡检把任务列表刷满 0 金额记录；
+  // 默认 true（手动归集即使 0 笔也保留任务，给管理员反馈）。传了 taskId 则任务已预建，恒记录。
+  recordEmptyTask?: boolean;
 }
 
 /**
@@ -116,16 +119,20 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
 }> {
   const db = drizzle(env.D1_SAFEHERON_DATABASE!);
   const taskId = params.taskId ?? genTaskId();
-  const now = Date.now();
+  const recordEmpty = params.recordEmptyTask !== false || !!params.taskId;
 
-  await db.insert(collectionTasks).values({
-    taskId, chainId: params.chainId, token: params.token,
-    totalWallets: 0, totalAmount: '0', successCount: 0, failCount: 0,
-    status: 'running', createdAt: now, updatedAt: now,
-  }).onConflictDoUpdate({
-    target: collectionTasks.taskId,
-    set: { status: 'running', updatedAt: now },
-  });
+  const upsertTask = async () => {
+    const now = Date.now();
+    await db.insert(collectionTasks).values({
+      taskId, chainId: params.chainId, token: params.token,
+      totalWallets: 0, totalAmount: '0', successCount: 0, failCount: 0,
+      status: 'running', createdAt: now, updatedAt: now,
+    }).onConflictDoUpdate({
+      target: collectionTasks.taskId,
+      set: { status: 'running', updatedAt: now },
+    });
+  };
+  if (recordEmpty) await upsertTask();
 
   const allowChains = chainAliases(params.chainId);
   const records: SweepRecord[] = [];
@@ -145,6 +152,12 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
   } catch (e: any) {
     console.error(`[CollectionExec] task=${taskId} sweep error: ${e.message}`, e);
   }
+
+  if (!records.length && !recordEmpty) {
+    console.log(`[CollectionExec] task=${taskId} ${params.chainId}/${params.token} src=${params.source} 空轮（0 笔归集），不落任务记录`);
+    return { taskId, totalWallets: 0, successCount: 0, failCount: 0, totalAmount: '0' };
+  }
+  if (!recordEmpty) await upsertTask(); // 有归集记录才落任务（策略巡检空轮不刷任务列表）
 
   let success = 0, fail = 0;
   let totalMicro = 0n;
@@ -186,11 +199,9 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
  * Cron 主入口：策略驱动归集。挂在每分钟触发的 cron 上（与入金检测同一个 tick），取代 runWalletSweep。
  * 每个策略自己的执行频率由 collection_strategies.interval_minutes 控制，不是每次 tick 都真的归集。
  */
-// 间隔闸门抖动容差：cron 调度抖动 + 上一轮执行耗时会蚕食「整 interval」间隔，
-// 使 (now - lastRunAt) 在某个 tick 略小于 interval → 那一轮被跳过。
-// 留 90s 容差：只要已过 (interval - 90s) 即放行。tick 间隔固定 1 分钟且远小于容差，
-// 门开启后下一个 tick 必然命中，不会因为跳过太多 tick 而拖成两三倍周期。
-const GATE_TOLERANCE_MS = 90_000;
+// 间隔闸门不留提前量：last_run_at 在执行前占位时写入（执行耗时不蚕食间隔），
+// 且 fast-tasks 外部触发 ~10s 一次，到期后最多晚 10s 命中。历史上曾留 90s 容差
+// 抵消「执行后回写 + 1 分钟 tick」的间隔蚕食，副作用是 5min 策略实跑 ~3.5min，已随占位式闸门移除。
 
 export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContext): Promise<void> {
   if (!env.D1_SAFEHERON_DATABASE) { console.warn('[CollectionExec] D1 未配置，skip'); return; }
@@ -204,16 +215,30 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
     return runWalletSweep(env, ctx);
   }
 
-  const now = Date.now();
   for (const s of strategies) {
-    // 间隔闸门（带抖动容差，防止 5 分钟边界被整轮跳过）
-    if (s.lastRunAt && now - s.lastRunAt < (s.intervalMinutes || 3) * 60_000 - GATE_TOLERANCE_MS) {
+    const gateMs = (s.intervalMinutes || 3) * 60_000;
+    // 便宜预筛（读到的 lastRunAt 可能已被并发调用推进，最终以下面的原子占位为准）：
+    // 未到期的策略直接跳过，避免每个 tick 都为它打 gas 闸门 RPC
+    if (s.lastRunAt && Date.now() - s.lastRunAt < gateMs) {
       continue;
     }
-    // Gas 闸门
+    // Gas 闸门（只读、无副作用）放在占位前：占位后才发现 gas 高会白白吃掉一轮间隔
     if (!(await gasGateOk(env, s.chainId, s.maxGasFee))) {
       continue;
     }
+    // 原子占位：条件 UPDATE 推进 last_run_at，只有一个并发调用能改到行。
+    // 消除旧「读 lastRunAt → sweep → 写回」的 check-then-act 竞态——原生每分钟 cron 与
+    // trade-solana 每 ~10s 打 /api/admin/fast-tasks/run 撞车时，曾在同一秒建出成对重复任务。
+    const now = Date.now();
+    const claimed = await db.update(collectionStrategies)
+      .set({ lastRunAt: now, updatedAt: now })
+      .where(and(
+        eq(collectionStrategies.strategyId, s.strategyId),
+        eq(collectionStrategies.status, 'active'),
+        or(isNull(collectionStrategies.lastRunAt), lt(collectionStrategies.lastRunAt, now - gateMs)),
+      ))
+      .returning({ strategyId: collectionStrategies.strategyId });
+    if (!claimed.length) continue; // 已被并发调用占位，本轮让出
 
     await executeCollection(env, {
       chainId:        s.chainId,
@@ -221,10 +246,7 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
       minAmountMicro: s.triggerAmount ? BigInt(s.triggerAmount) : undefined,
       maxWallets:     s.maxWalletsPerTask ?? undefined,
       source:         `strategy:${s.strategyId}`,
+      recordEmptyTask: false, // 空轮巡检不落任务，任务列表只留真实归集
     }).catch(e => console.error(`[CollectionExec] strategy=${s.strategyId} failed: ${e.message}`));
-
-    await db.update(collectionStrategies)
-      .set({ lastRunAt: now, updatedAt: now })
-      .where(eq(collectionStrategies.strategyId, s.strategyId));
   }
 }
