@@ -325,7 +325,7 @@ CREATE TABLE `deposit_withdraw_config` (
 --> statement-breakpoint
 CREATE UNIQUE INDEX `idx_dwc_chain_contract` ON `deposit_withdraw_config` (`chain_network`,`contract_address`);--> statement-breakpoint
 CREATE INDEX `idx_dwc_chain` ON `deposit_withdraw_config` (`chain_network`);--> statement-breakpoint
-CREATE TABLE `deposits` (
+CREATE TABLE `chain_deposits` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`deposit_id` text NOT NULL,
 	`transaction_id` text,
@@ -348,13 +348,13 @@ CREATE TABLE `deposits` (
 	`completed_at` integer
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `deposits_deposit_id_unique` ON `deposits` (`deposit_id`);--> statement-breakpoint
-CREATE UNIQUE INDEX `deposits_transaction_id_unique` ON `deposits` (`transaction_id`);--> statement-breakpoint
-CREATE INDEX `idx_deposit_user` ON `deposits` (`user_id`);--> statement-breakpoint
-CREATE INDEX `idx_deposit_to_addr` ON `deposits` (`to_address`);--> statement-breakpoint
-CREATE INDEX `idx_deposit_tx` ON `deposits` (`transaction_id`);--> statement-breakpoint
-CREATE INDEX `idx_deposit_status` ON `deposits` (`status`);--> statement-breakpoint
-CREATE INDEX `idx_deposit_created` ON `deposits` (`created_at`);--> statement-breakpoint
+CREATE UNIQUE INDEX `deposits_deposit_id_unique` ON `chain_deposits` (`deposit_id`);--> statement-breakpoint
+CREATE UNIQUE INDEX `deposits_transaction_id_unique` ON `chain_deposits` (`transaction_id`);--> statement-breakpoint
+CREATE INDEX `idx_deposit_user` ON `chain_deposits` (`user_id`);--> statement-breakpoint
+CREATE INDEX `idx_deposit_to_addr` ON `chain_deposits` (`to_address`);--> statement-breakpoint
+CREATE INDEX `idx_deposit_tx` ON `chain_deposits` (`transaction_id`);--> statement-breakpoint
+CREATE INDEX `idx_deposit_status` ON `chain_deposits` (`status`);--> statement-breakpoint
+CREATE INDEX `idx_deposit_created` ON `chain_deposits` (`created_at`);--> statement-breakpoint
 CREATE TABLE `gas_transactions` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`tx_id` text NOT NULL,
