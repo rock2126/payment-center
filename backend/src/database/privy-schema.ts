@@ -82,7 +82,9 @@ export const userBalances = sqliteTable("user_balances", {
 ]);
 
 // 表5: 充值记录表
-export const deposits = sqliteTable("deposits", {
+// 物理表名 2026-07-05 由 deposits 改为 chain_deposits（原始链上入金检测/上账记录，
+// 与 musd_deposit(MUSD 发放) 对仗防混淆）；drizzle 导出标识符保留 deposits，17 个引用文件零改动。
+export const deposits = sqliteTable("chain_deposits", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   depositId: text("deposit_id").notNull().unique(), // Internal ID
   transactionId: text("transaction_id").unique(), // Cobo transaction ID
