@@ -90,6 +90,11 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
   }
   await env.KV?.put(lockKey, '1', { expirationTtl: 120 });
 
+  // 抢占入金扫描器的发币去重键（deposit-monitor 按 musd:mint:dedup:{txHash} 幂等）：
+  // 补单的是"近期真实交易"时，扫描器稍后扫到同一笔会因 KV 命中而跳过，消除
+  // 补单 ↔ 自动上账的双发竞态（扫描器先跑则本函数会被 musd_deposit 幂等/IN_PIPELINE 拦住）。
+  await env.KV?.put(`musd:mint:dedup:${refTxHash}`, '1', { expirationTtl: 86400 * 7 });
+
   const musdWallet = await getUserMusdWallet(env, tradeAccountId);
   if (!musdWallet) {
     await env.KV?.delete(lockKey);
