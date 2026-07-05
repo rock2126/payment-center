@@ -519,20 +519,23 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 | 场景 | `data.valid` | `data.reason` | 说明 |
 |------|-------------|--------------|------|
 | TxHash 属于该账户且未上账 | `true` | — | 校验通过，可补单，返回入金详情 |
-| **不在系统内的 Solana Hash，链上取证通过** | `true` | `ONCHAIN_VERIFIED` | **补单核心场景（检测服务漏抓）**：链上确认转入本账户收款地址的 USDC/USDT 且未上账；返回 `toAddress`/`amount`（应回填表单）/`tokenId` |
+| **不在系统内的 Hash，链上取证通过** | `true` | `ONCHAIN_VERIFIED` | **补单核心场景（检测服务漏抓）**：链上确认转入本账户收款地址的 USDC/USDT 且未上账；返回 `toAddress`/`amount`（应回填表单）/`chainId`/`tokenId` |
 | TxHash 属于其他账户 | `false` | `WRONG_ACCOUNT` | 链上/库内接收地址与该账户收款地址不一致 |
 | **TxHash 已上账/已发币** | `false` | `ALREADY_CREDITED` | **已执行入金流程，不可重复补单（防双发）** |
 | 检测服务已抓到、自动处理中 | `false` | `IN_PIPELINE` | 勿补单，防与自动上账赛跑双发；卡死可走原始 manual-credit 强推 |
 | 链上无此交易 / 签名格式无效 | `false` | `NOT_FOUND_ONCHAIN` | Hash 编造/输错/链选错 |
 | 交易不含 USDC/USDT 转账 | `false` | `NO_STABLE_TRANSFER` | 如误填了 MUSD 发放等其他交易 |
-| RPC 故障（Ankr+公共节点均失败） | `false` | `RPC_ERROR` | 稍后重试；save 侧 fail-closed 拒绝发币 |
-| 非 Solana 签名（0x 等）且不在系统 | `false` | `NOT_IN_DB` | EVM/TRON 暂不支持链上取证，人工核实 |
+| 交易在链上执行失败（reverted） | `false` | `TX_FAILED` | 无实际到账 |
+| RPC 故障 | `false` | `RPC_ERROR` | 稍后重试；save 侧 fail-closed 拒绝发币 |
+| 无法识别的 Hash 格式 | `false` | `UNSUPPORTED_HASH` | 非 SOL 签名/0x EVM 哈希/TRON 交易ID |
 | 账户无入金地址 | `false` | — | 404 |
 
-> **链上取证**：Solana Hash 走 `getTransaction`（Ankr 优先，历史缺失自动回退官方公共 RPC——Ankr
-> 节点不保留几天前的交易），按 pre/post token balances 解析 USDC/USDT 入账增量与接收 owner，
-> 比对用户 Privy 收款钱包 + `user_deposit_addresses` 全部 SOL 地址。实现见
-> `services/deposit-tx-verify.ts`。
+> **链上取证（SOL / ETH / BSC / TRON）**：按 Hash 形态路由——base58 → Solana
+> `getTransaction`（Ankr 优先，历史缺失自动回退官方公共 RPC——Ankr 节点不保留几天前的交易），
+> 解析 pre/post token balances 入账增量；`0x`+64hex → EVM（先 ETH 后 BSC 找 receipt）、
+> 裸 64hex → TRON（Ankr `tron_jsonrpc`），解析 Transfer 事件日志。均比对用户
+> `user_deposit_addresses` 登记地址（SOL 另含 Privy 收款钱包），金额统一归一 6 位微单位
+> （BSC 稳定币 18 位精度自动换算）。实现见 `services/deposit-tx-verify.ts`。
 
 **校验通过示例**：
 ```json
