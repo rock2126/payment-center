@@ -17,6 +17,7 @@ import { Hono } from 'hono';
 import type { Env } from '../index';
 import { manualCreditMusd } from '../services/manual-credit';
 import { markWalletsHotForUser } from './deposit-monitor';
+import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 import {
   initMusdConfig,
   initMusdAccount,
@@ -37,17 +38,15 @@ const musdRoutes = new Hono<{ Bindings: Env }>();
 // ─────────────────────────────────────────────────────────────────────────────
 // 鉴权中间件（写操作）
 // ─────────────────────────────────────────────────────────────────────────────
-function requireAdminKey(env: Env, req: { header: (name: string) => string | undefined }): boolean {
+async function requireAdminKey(env: Env, req: { header: (name: string) => string | undefined; method: string; path: string }): Promise<boolean> {
   if (!env.ADMIN_API_KEY) return false; // 未配置则拒绝所有请求
   // Accept X-API-Key, X-Admin-Key, or Authorization: Bearer <key>
   const provided = req.header('X-API-Key')
     || req.header('X-Admin-Key')
     || req.header('Authorization')?.replace(/^Bearer\s+/i, '');
-  if (!provided) return false;
-  // 常量时间比较，防止时序攻击逐字节猜出 ADMIN_API_KEY
-  const a = new TextEncoder().encode(provided);
-  const b = new TextEncoder().encode(env.ADMIN_API_KEY);
-  return a.length === b.length && crypto.subtle.timingSafeEqual(a, b);
+  const ok = timingSafeEqualStr(provided, env.ADMIN_API_KEY);
+  await logAdminAudit({ method: req.method, path: req.path }, provided, ok ? 'allow' : 'deny');
+  return ok;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -100,7 +99,7 @@ musdRoutes.get('/balance/:tradeAccountId', async (c) => {
  * Body: {}
  */
 musdRoutes.post('/init-config', async (c) => {
-  if (!requireAdminKey(c.env, c.req)) {
+  if (!(await requireAdminKey(c.env, c.req))) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   try {
@@ -118,7 +117,7 @@ musdRoutes.post('/init-config', async (c) => {
  * Body: { tradeAccountId: string }
  */
 musdRoutes.post('/init-account', async (c) => {
-  if (!requireAdminKey(c.env, c.req)) {
+  if (!(await requireAdminKey(c.env, c.req))) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;
@@ -144,7 +143,7 @@ musdRoutes.post('/init-account', async (c) => {
  * Body: { tradeAccountId: string, amount: string } // amount 为 raw unit（6位小数整数）
  */
 musdRoutes.post('/mint', async (c) => {
-  if (!requireAdminKey(c.env, c.req)) {
+  if (!(await requireAdminKey(c.env, c.req))) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;
@@ -170,7 +169,7 @@ musdRoutes.post('/mint', async (c) => {
  * Body: { address: string, amount: string } // amount 为 raw unit（6位小数整数）
  */
 musdRoutes.post('/mint-by-address', async (c) => {
-  if (!requireAdminKey(c.env, c.req)) {
+  if (!(await requireAdminKey(c.env, c.req))) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;
@@ -205,7 +204,7 @@ musdRoutes.post('/mint-by-address', async (c) => {
  * Body: { tradeAccountId, amount (6位微单位,如"21400000"=21.4), refTxHash, tokenId?=SOL_USDC, chainId?=SOL, note? }
  */
 musdRoutes.post('/manual-credit', async (c) => {
-  if (!requireAdminKey(c.env, c.req)) {
+  if (!(await requireAdminKey(c.env, c.req))) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;
@@ -235,7 +234,7 @@ musdRoutes.post('/manual-credit', async (c) => {
  * Body: { tradeAccountId: string, amount: string }
  */
 musdRoutes.post('/burn', async (c) => {
-  if (!requireAdminKey(c.env, c.req)) {
+  if (!(await requireAdminKey(c.env, c.req))) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;
@@ -261,7 +260,7 @@ musdRoutes.post('/burn', async (c) => {
  *   targetAddress — 目标 Solana 地址（默认使用 SAFEHERON_WARM_WALLET_SOLANA_ADDRESS）
  */
 musdRoutes.post('/warm-mint', async (c) => {
-  if (!requireAdminKey(c.env, c.req)) {
+  if (!(await requireAdminKey(c.env, c.req))) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;
@@ -294,7 +293,7 @@ musdRoutes.post('/warm-mint', async (c) => {
  * Body: { toAddress: string, amount: string }  amount 支持微单位整数或人类可读小数
  */
 musdRoutes.post('/warm-transfer', async (c) => {
-  if (!requireAdminKey(c.env, c.req)) {
+  if (!(await requireAdminKey(c.env, c.req))) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;
@@ -322,7 +321,7 @@ musdRoutes.post('/warm-transfer', async (c) => {
  * 注意：此操作要求温钱包 ATA 的 token account owner 是 MUSD mint authority。
  */
 musdRoutes.post('/warm-burn', async (c) => {
-  if (!requireAdminKey(c.env, c.req)) {
+  if (!(await requireAdminKey(c.env, c.req))) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;
@@ -353,7 +352,7 @@ musdRoutes.post('/warm-burn', async (c) => {
  * Body: { paused: boolean }
  */
 musdRoutes.post('/set-paused', async (c) => {
-  if (!requireAdminKey(c.env, c.req)) {
+  if (!(await requireAdminKey(c.env, c.req))) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   let body: any;
@@ -371,6 +370,5 @@ musdRoutes.post('/set-paused', async (c) => {
   }
 });
 
-// drain-lbld-usdc 已迁移到 privy-routes.ts → POST /api/privy/admin/drain-lbld-usdc
 
 export default musdRoutes;

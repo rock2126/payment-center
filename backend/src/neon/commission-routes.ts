@@ -6,6 +6,7 @@
 import { Hono } from 'hono';
 import { withDatabase } from '../database/postgres';
 import type { Env } from '../index';
+import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 
 export function createNeonCommissionRoutes() {
   const app = new Hono<{ Bindings: Env }>();
@@ -18,17 +19,8 @@ export function createNeonCommissionRoutes() {
     }
     const provided = c.req.header('X-API-Key') ||
       c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
-    const enc = (s: string) => new TextEncoder().encode(s);
-    let equal = false;
-    try {
-      const a = enc(provided ?? '');
-      const b = enc(requiredKey);
-      if (a.length === b.length) {
-        equal = !!(crypto.subtle.timingSafeEqual(a, b));
-      }
-    } catch {
-      equal = false;
-    }
+    const equal = timingSafeEqualStr(provided, requiredKey);
+    await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, equal ? 'allow' : 'deny');
     if (!equal) {
       return c.json({ error: 'Unauthorized' }, 401);
     }

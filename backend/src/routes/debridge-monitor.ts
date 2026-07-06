@@ -10,6 +10,7 @@
 
 import { Hono } from 'hono'
 import type { Context } from 'hono'
+import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth'
 
 // Solana base58 address pattern (32-44 alphanumeric chars, no 0/O/I/l)
 const SOLANA_ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -25,17 +26,8 @@ async function requireAdmin(c: Context, next: () => Promise<void>): Promise<Resp
   }
   const provided = c.req.header('X-API-Key') ||
     c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
-  const enc = (s: string) => new TextEncoder().encode(s);
-  let equal = false;
-  try {
-    const a = enc(provided ?? '');
-    const b = enc(requiredKey);
-    if (a.length === b.length) {
-      equal = !!(crypto.subtle.timingSafeEqual(a, b));
-    }
-  } catch {
-    equal = false;
-  }
+  const equal = timingSafeEqualStr(provided, requiredKey);
+  await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, equal ? 'allow' : 'deny');
   if (!equal) {
     return c.json({ error: 'Unauthorized' }, 401);
   }

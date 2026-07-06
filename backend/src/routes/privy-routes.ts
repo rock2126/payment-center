@@ -23,6 +23,7 @@ import {
 import { buildMusdBurnIx } from '../services/musd';
 import { freezeBalance, deductFrozenBalance, unfreezeBalance } from '../services/ledger';
 import { addMonitoredWallet } from './deposit-monitor';
+import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 
 // Initialize Privy Node client (for wallets)
 function getPrivyNodeClient(env: Env) {
@@ -48,9 +49,11 @@ export function createCoboRoutes() {
     }
     const provided = c.req.header('X-API-Key') || c.req.header('X-Admin-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
     // 通用 ADMIN_API_KEY 或 专用 VAULT_ADMIN_KEY 均可通过全局门；
-    // drain 类抽资金接口在各自端点内单独强制 VAULT_ADMIN_KEY（通用 key 无权）。
+    // sweep 类抽资金接口在各自端点内单独强制 VAULT_ADMIN_KEY（通用 key 无权）。
     const vaultKey = c.env.VAULT_ADMIN_KEY;
-    if (provided !== adminKey && !(vaultKey && provided === vaultKey)) {
+    const ok = timingSafeEqualStr(provided, adminKey) || timingSafeEqualStr(provided, vaultKey);
+    await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+    if (!ok) {
       return c.json({ success: false, error: 'Unauthorized' }, 401);
     }
     return next();
@@ -1725,16 +1728,18 @@ export function createCoboRoutes() {
   });
 
   /**
-   * POST /api/v1/admin/drain-wallet-by-id
+   * POST /api/v1/admin/sweep-wallet-by-id
    * 将指定用户 Privy 钱包的 SOL USDC/USDT 转出到目标地址（管理员批量清仓用）。
    * Body: { walletId: string, walletAddress: string, toAddress: string, token?: 'USDC'|'USDT', amount?: string }
    *   token 省略默认 USDC（向后兼容）；amount 省略时转出该币种全部余额
    */
-  app.post('/admin/drain-wallet-by-id', async (c) => {
-    // 高危：抽任意用户钱包资金，强制专用 VAULT_ADMIN_KEY；通用 ADMIN_API_KEY 无权调用。
+  app.post('/admin/sweep-wallet-by-id', async (c) => {
+    // FIXME：抽任意用户钱包资金，强制专用 VAULT_ADMIN_KEY；通用 ADMIN_API_KEY 无权调用。
     const vaultKey = c.env.VAULT_ADMIN_KEY;
     const provided = c.req.header('X-Vault-Key') || c.req.header('X-Admin-Key') || c.req.header('X-API-Key');
-    if (!vaultKey || provided !== vaultKey) {
+    const ok = timingSafeEqualStr(provided, vaultKey);
+    await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+    if (!ok) {
       return c.json({ success: false, error: 'Unauthorized: VAULT_ADMIN_KEY required' }, 401);
     }
     let body: any;
@@ -1780,28 +1785,30 @@ export function createCoboRoutes() {
         toAddress,
         token,
         amount: amountStr,
-        requestId: `drain-${walletId}-${Date.now()}`,
+        requestId: `sweep-${walletId}-${Date.now()}`,
         authPrivateKey: authPrivateKey as string | undefined,
       });
 
-      console.log(`[admin/drain-wallet-by-id] ${walletAddress} → ${toAddress} amount=${amountStr} ${token} tx=${result.txHash}`);
+      console.log(`[admin/sweep-wallet-by-id] ${walletAddress} → ${toAddress} amount=${amountStr} ${token} tx=${result.txHash}`);
       return c.json({ success: true, data: { walletId, walletAddress, toAddress, token, amount: amountStr, txHash: result.txHash } });
     } catch (err: any) {
-      console.error('[admin/drain-wallet-by-id] error:', err);
+      console.error('[admin/sweep-wallet-by-id] error:', err);
       return c.json({ success: false, error: err.message }, 500);
     }
   });
 
   /**
-   * POST /api/v1/admin/drain-musd-by-id
+   * POST /api/v1/admin/sweep-musd-by-id
    * 将指定用户 Privy 钱包的 MUSD 转出到目标地址（管理员批量归集用）。
    * Body: { walletId: string, walletAddress: string, toAddress: string, amount?: string }
    *   amount 省略时转出全部 MUSD 余额
    */
-  app.post('/admin/drain-musd-by-id', async (c) => {
+  app.post('/admin/sweep-musd-by-id', async (c) => {
     const adminKey = c.env.ADMIN_API_KEY;
     const provided = c.req.header('X-Admin-Key') || c.req.header('X-API-Key');
-    if (!adminKey || provided !== adminKey) {
+    const ok = timingSafeEqualStr(provided, adminKey);
+    await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+    if (!ok) {
       return c.json({ success: false, error: 'Unauthorized' }, 401);
     }
     let body: any;
@@ -1839,27 +1846,29 @@ export function createCoboRoutes() {
         toAddress,
         token: 'MUSD',
         amount: amountStr,
-        requestId: `drain-musd-${walletId}-${Date.now()}`,
+        requestId: `sweep-musd-${walletId}-${Date.now()}`,
         authPrivateKey: authPrivateKey as string | undefined,
       });
 
-      console.log(`[admin/drain-musd-by-id] ${walletAddress} → ${toAddress} amount=${amountStr} MUSD tx=${result.txHash}`);
+      console.log(`[admin/sweep-musd-by-id] ${walletAddress} → ${toAddress} amount=${amountStr} MUSD tx=${result.txHash}`);
       return c.json({ success: true, data: { walletId, walletAddress, toAddress, amount: amountStr, txHash: result.txHash } });
     } catch (err: any) {
-      console.error('[admin/drain-musd-by-id] error:', err);
+      console.error('[admin/sweep-musd-by-id] error:', err);
       return c.json({ success: false, error: err.message }, 500);
     }
   });
 
   /**
-   * POST /api/v1/admin/drain-lbld-musd
+   * POST /api/v1/admin/sweep-lbld-musd
    * 将旧 LB/LD Privy 钱包的 MUSD 转出到目标地址，使用 LB_LD_AUTH_ID + LB_LD_PRIVATE_KEY 签名。
    * Body: { toAddress: string, walletAddress?: string, amount?: string }
    */
-  app.post('/admin/drain-lbld-musd', async (c) => {
+  app.post('/admin/sweep-lbld-musd', async (c) => {
     const adminKey = c.env.ADMIN_API_KEY;
     const provided = c.req.header('X-Admin-Key') || c.req.header('X-API-Key');
-    if (!adminKey || provided !== adminKey) {
+    const ok = timingSafeEqualStr(provided, adminKey);
+    await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+    if (!ok) {
       return c.json({ success: false, error: 'Unauthorized' }, 401);
     }
     let body: any;
@@ -1904,31 +1913,33 @@ export function createCoboRoutes() {
         toAddress,
         token: 'MUSD',
         amount: amountStr,
-        requestId: `drain-lbld-musd-${Date.now()}`,
+        requestId: `sweep-lbld-musd-${Date.now()}`,
         authPrivateKey: lbLdPrivKey,
       });
 
-      console.log(`[admin/drain-lbld-musd] ${fromAddr} → ${toAddress} amount=${amountStr} MUSD tx=${result.txHash}`);
+      console.log(`[admin/sweep-lbld-musd] ${fromAddr} → ${toAddress} amount=${amountStr} MUSD tx=${result.txHash}`);
       return c.json({ success: true, data: { from: fromAddr, to: toAddress, amount: amountStr, txHash: result.txHash } });
     } catch (err: any) {
-      console.error('[admin/drain-lbld-musd] error:', err);
+      console.error('[admin/sweep-lbld-musd] error:', err);
       return c.json({ success: false, error: err.message }, 500);
     }
   });
 
   /**
-   * POST /api/privy/admin/drain-lbld-usdc
+   * POST /api/privy/admin/sweep-lbld-usdc
    * 将 LB/LD Privy 钱包的 USDC 转出到指定地址（管理员操作）。
    * 使用 LB_LD_AUTH_ID（Privy walletId）+ LB_LD_PRIVATE_KEY（authorization key）签名。
    *
    * Body: { toAddress: string, amount?: string }
    *   amount — USDC 小数字符串（如 "0.46"），省略时转出全部余额
    */
-  app.post('/admin/drain-lbld-usdc', async (c) => {
+  app.post('/admin/sweep-lbld-usdc', async (c) => {
     // 高危：抽 LB/LD 金库资金，强制专用 VAULT_ADMIN_KEY；通用 ADMIN_API_KEY 无权调用。
     const vaultKey = c.env.VAULT_ADMIN_KEY;
     const provided = c.req.header('X-Vault-Key') || c.req.header('X-Admin-Key') || c.req.header('X-API-Key');
-    if (!vaultKey || provided !== vaultKey) {
+    const ok = timingSafeEqualStr(provided, vaultKey);
+    await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+    if (!ok) {
       return c.json({ success: false, error: 'Unauthorized: VAULT_ADMIN_KEY required' }, 401);
     }
     let body: any;
@@ -1976,14 +1987,14 @@ export function createCoboRoutes() {
         toAddress,
         token,
         amount: amountStr,
-        requestId: `drain-lbld-${Date.now()}`,
+        requestId: `sweep-lbld-${Date.now()}`,
       });
 
       const txHash = result.txHash;
-      console.log(`[Privy Route] drain-lbld-usdc: ${lbLdAddress} → ${toAddress} amount=${amountStr} USDC sig=${txHash}`);
+      console.log(`[Privy Route] sweep-lbld-usdc: ${lbLdAddress} → ${toAddress} amount=${amountStr} USDC sig=${txHash}`);
       return c.json({ success: true, data: { from: lbLdAddress, to: toAddress, amount: amountStr, txHash } });
     } catch (err: any) {
-      console.error('[Privy Route] drain-lbld-usdc error:', err);
+      console.error('[Privy Route] sweep-lbld-usdc error:', err);
       return c.json({ success: false, error: err.message }, 500);
     }
   });
@@ -1997,7 +2008,9 @@ export function createCoboRoutes() {
 
     const auth = c.req.header('X-Api-Key') ?? c.req.header('Authorization')?.replace('Bearer ', '');
     const envAny = c.env as any;
-    if (auth !== envAny.TRADE_SERVICE_API_KEY && auth !== envAny.ADMIN_API_KEY) {
+    const authOk = timingSafeEqualStr(auth, envAny.TRADE_SERVICE_API_KEY) || timingSafeEqualStr(auth, envAny.ADMIN_API_KEY);
+    await logAdminAudit({ method: c.req.method, path: c.req.path }, auth, authOk ? 'allow' : 'deny');
+    if (!authOk) {
       return c.json({ ok: false, error: 'Unauthorized' }, 401);
     }
 

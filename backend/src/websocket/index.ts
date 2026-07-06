@@ -11,6 +11,7 @@
 
 import { Hono } from 'hono';
 import type { Env } from '../index';
+import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 
 // WebSocket 消息类型
 export interface WSMessage {
@@ -364,15 +365,8 @@ export function createWebSocketRoutes() {
     }
     {
       const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
-      const enc = (s: string) => new TextEncoder().encode(s);
-      let authorized = false;
-      try {
-        const a = enc(provided ?? '');
-        const b = enc(adminKey);
-        if (a.length === b.length) {
-          authorized = !!(crypto.subtle as any).timingSafeEqual(a, b);
-        }
-      } catch { authorized = false; }
+      const authorized = timingSafeEqualStr(provided, adminKey);
+      await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, authorized ? 'allow' : 'deny');
       if (!authorized) {
         return c.json({ error: 'Unauthorized' }, 401);
       }

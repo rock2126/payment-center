@@ -590,7 +590,7 @@ app.get('/status/:chain/:address', async (c) => {
  */
 app.post('/set-vip', async (c) => {
   // 🔒 设置 VIP 等级直接决定 faucet 单次放款上限，只能由运营/服务端调用，不能自助
-  if (!verifyServiceKey(c)) {
+  if (!(await verifyServiceKey(c))) {
     return c.json({ success: false, message: 'Unauthorized' }, 401);
   }
   try {

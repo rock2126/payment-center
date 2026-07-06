@@ -32,6 +32,7 @@ import * as schema from '../database/privy-schema';
 import type { Env } from '../index';
 import { getSolPriceUsd } from '../utils/sol-price';
 import { markWalletsHotForUser } from './deposit-monitor';
+import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 import {
   freezeBalance,
   deductFrozenBalance,
@@ -659,19 +660,8 @@ app.post('/deposit', async (c) => {
     c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
   const tradeKey = c.env.TRADE_SERVICE_API_KEY;
   const adminKey = c.env.ADMIN_API_KEY;
-  const enc = (s: string) => new TextEncoder().encode(s);
-  let authorized = false;
-  for (const requiredKey of [tradeKey, adminKey]) {
-    if (!requiredKey) continue;
-    try {
-      const a = enc(provided ?? '');
-      const b = enc(requiredKey);
-      if (a.length === b.length && !!(crypto.subtle.timingSafeEqual(a, b))) {
-        authorized = true;
-        break;
-      }
-    } catch { /* continue */ }
-  }
+  const authorized = timingSafeEqualStr(provided, tradeKey) || timingSafeEqualStr(provided, adminKey);
+  await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, authorized ? 'allow' : 'deny');
   if (!authorized) {
     return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
   }

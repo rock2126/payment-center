@@ -20,7 +20,7 @@ import { createTask, markProcessing, markFailed } from '../services/taskLog';
 const app = new Hono<{ Bindings: Env }>();
 
 app.use('*', async (c, next) => {
-  if (!verifyServiceKey(c)) return c.json({ success: false, msg: 'Unauthorized' }, 401);
+  if (!(await verifyServiceKey(c))) return c.json({ success: false, msg: 'Unauthorized' }, 401);
   return next();
 });
 

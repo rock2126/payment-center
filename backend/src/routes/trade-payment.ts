@@ -116,6 +116,7 @@ import { manualCreditMusd } from '../services/manual-credit';
 import { executeCollection } from '../cron/collection-executor';
 import { listHotWalletMonitor, addHotWalletWatch, setHotWalletAlert, removeHotWalletWatch, migrateLegacyMonitors } from '../services/hot-wallet-monitor';
 import { buildUserChainAddresses } from './deposit-address';
+import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
@@ -128,7 +129,9 @@ tradePaymentRoutes.use('*', async (c, next) => {
     return c.json({ success: false, code: 503, msg: 'Service unavailable (ADMIN_API_KEY not configured)' }, 503);
   }
   const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
-  if (provided !== requiredKey) {
+  const ok = timingSafeEqualStr(provided, requiredKey);
+  await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+  if (!ok) {
     return c.json({ success: false, code: 401, msg: 'Unauthorized: invalid API key' }, 401);
   }
   return next();

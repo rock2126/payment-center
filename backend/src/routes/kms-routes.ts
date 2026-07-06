@@ -10,6 +10,7 @@ import type { Env } from '../index';
 import { createKMSSigner, KMSSigner } from '../services/kms-signer';
 import { createMultiSignerManager, MultiSignerManager } from '../services/multi-signer';
 import { PrivyClient as PrivyServerClient } from '@privy-io/server-auth';
+import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -22,7 +23,9 @@ app.use('*', async (c, next) => {
     return c.json({ error: 'Service unavailable (ADMIN_API_KEY not configured)' }, 503);
   }
   const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
-  if (provided !== requiredKey) {
+  const ok = timingSafeEqualStr(provided, requiredKey);
+  await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+  if (!ok) {
     return c.json({ error: 'Unauthorized' }, 401);
   }
   return next();

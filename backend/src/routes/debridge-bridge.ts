@@ -1638,7 +1638,7 @@ async function updateUserBalance(
 // 仅限内部/运维调用：暴露用户桥接订单数据，且 /debug/check 会触发真实的
 // Cobo 合约调用，必须挡在服务间鉴权后面，不能匿名可达。
 app.use('/debug/*', async (c: Context, next) => {
-  if (!verifyServiceKey(c)) {
+  if (!(await verifyServiceKey(c))) {
     return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
   }
   return next();

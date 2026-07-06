@@ -3,18 +3,13 @@
  * 用于结算 / 返佣 / 活动等由 Java 交易服务或运营后台调用的内部接口。
  */
 import type { Context } from 'hono';
+import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 
-export function verifyServiceKey(c: Context): boolean {
+export async function verifyServiceKey(c: Context): Promise<boolean> {
   const provided = c.req.header('X-API-Key') ||
     c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
   const candidates = [c.env.TRADE_SERVICE_API_KEY, c.env.ADMIN_API_KEY].filter(Boolean) as string[];
-  const enc = (s: string) => new TextEncoder().encode(s);
-  for (const requiredKey of candidates) {
-    try {
-      const a = enc(provided ?? '');
-      const b = enc(requiredKey);
-      if (a.length === b.length && !!(crypto.subtle.timingSafeEqual(a, b))) return true;
-    } catch { /* continue */ }
-  }
-  return false;
+  const ok = candidates.some((requiredKey) => timingSafeEqualStr(provided, requiredKey));
+  await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+  return ok;
 }

@@ -37,7 +37,7 @@ interface IncomingConfig {
  * 全量替换：清空后批量写入（payload 为空时不清空，避免误删）。
  */
 depositConfigRoutes.post('/sync', async (c) => {
-  if (!verifyServiceKey(c)) return c.json({ success: false, error: 'Unauthorized' }, 401);
+  if (!(await verifyServiceKey(c))) return c.json({ success: false, error: 'Unauthorized' }, 401);
   if (!c.env.D1_SAFEHERON_DATABASE) return c.json({ success: false, error: 'D1 not configured' }, 503);
 
   let body: any;

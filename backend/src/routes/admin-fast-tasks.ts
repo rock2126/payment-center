@@ -13,22 +13,22 @@ import type { Env } from '../index';
 import { runFastCronTasks } from '../cron/fast-tasks';
 import { reconcileMonitoredWallets } from './deposit-monitor';
 import { checkThirdPartyApiUsage } from '../cron/api-usage-monitor';
+import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 
 const adminFastTasksRoutes = new Hono<{ Bindings: Env }>();
 
-function requireAdminKey(env: Env, req: { header: (name: string) => string | undefined }): boolean {
+async function requireAdminKey(env: Env, req: { header: (name: string) => string | undefined; method: string; path: string }): Promise<boolean> {
   if (!env.ADMIN_API_KEY) return false; // 未配置则拒绝所有请求
   const provided = req.header('X-API-Key')
     || req.header('X-Admin-Key')
     || req.header('Authorization')?.replace(/^Bearer\s+/i, '');
-  if (!provided) return false;
-  const a = new TextEncoder().encode(provided);
-  const b = new TextEncoder().encode(env.ADMIN_API_KEY);
-  return a.length === b.length && crypto.subtle.timingSafeEqual(a, b);
+  const ok = timingSafeEqualStr(provided, env.ADMIN_API_KEY);
+  await logAdminAudit({ method: req.method, path: req.path }, provided, ok ? 'allow' : 'deny');
+  return ok;
 }
 
 adminFastTasksRoutes.post('/run', async (c) => {
-  if (!requireAdminKey(c.env, c.req)) {
+  if (!(await requireAdminKey(c.env, c.req))) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
 
@@ -50,7 +50,7 @@ adminFastTasksRoutes.post('/run', async (c) => {
 });
 
 adminFastTasksRoutes.post('/reconcile-wallets', async (c) => {
-  if (!requireAdminKey(c.env, c.req)) {
+  if (!(await requireAdminKey(c.env, c.req))) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   try {
@@ -64,7 +64,7 @@ adminFastTasksRoutes.post('/reconcile-wallets', async (c) => {
 
 /** 手动触发第三方 API 用量监控（原本挂在每 2 小时一趟的 cron 上），供本地/远程手测用。 */
 adminFastTasksRoutes.post('/usage-monitor', async (c) => {
-  if (!requireAdminKey(c.env, c.req)) {
+  if (!(await requireAdminKey(c.env, c.req))) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
   }
   try {

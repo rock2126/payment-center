@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerClient } from '@privy-io/server-auth';
 import { PrivyClient, type AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
+import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -164,7 +165,9 @@ app.post('/broadcast', async (c) => {
     return c.json({ error: 'Service unavailable (ADMIN_API_KEY not configured)' }, 503);
   }
   const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
-  if (provided !== requiredKey) {
+  const ok = timingSafeEqualStr(provided, requiredKey);
+  await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+  if (!ok) {
     return c.json({ error: 'Unauthorized' }, 401);
   }
 
