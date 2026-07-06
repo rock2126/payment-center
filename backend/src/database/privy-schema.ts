@@ -913,6 +913,24 @@ export const collectionTasks = sqliteTable("collection_tasks", {
 export type CollectionTask    = typeof collectionTasks.$inferSelect;
 export type NewCollectionTask = typeof collectionTasks.$inferInsert;
 
+// 归集失败熔断计数（按 链+币种+地址 连续失败计数；成功清零，达阈值跳过后续尝试+告警一次）
+export const collectionFailStreaks = sqliteTable("collection_fail_streaks", {
+  id:           integer("id").primaryKey({ autoIncrement: true }),
+  chainId:      text("chain_id").notNull(),
+  token:        text("token").notNull(),
+  address:      text("address").notNull(),
+  streak:       integer("streak").notNull().default(0),      // 连续失败次数
+  lastFailedAt: integer("last_failed_at"),                    // 最近一次失败时间 ms
+  alertedAt:    integer("alerted_at"),                        // 达阈值告警时间 ms（防重复刷屏，只告警一次）
+  createdAt:    integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt:    integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => ({
+  uniqAddr:  uniqueIndex("idx_cfs_chain_token_addr").on(t.chainId, t.token, t.address),
+  idxStreak: index("idx_cfs_streak").on(t.streak),
+}));
+
+export type CollectionFailStreak = typeof collectionFailStreaks.$inferSelect;
+
 // 归集策略表
 export const collectionStrategies = sqliteTable("collection_strategies", {
   id:               integer("id").primaryKey({ autoIncrement: true }),

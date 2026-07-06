@@ -15,13 +15,73 @@
  */
 
 import { drizzle } from 'drizzle-orm/d1';
-import { and, eq, isNull, lt, or } from 'drizzle-orm';
+import { and, eq, gte, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Env } from '../index';
-import { collectionStrategies, collectionTasks, collectionTransactions } from '../database/privy-schema';
+import { collectionStrategies, collectionTasks, collectionTransactions, collectionFailStreaks } from '../database/privy-schema';
+import { sendLarkAlert } from '../services/hot-wallet-monitor';
 import {
-  sweepSolanaUsdc, sweepEvmTokens, sweepTronUsdt, runWalletSweep,
+  sweepSolanaUsdc, sweepEvmTokens, sweepTronUsdt, sweepEvmNative, sweepTronNative, runWalletSweep,
   type SweepRecord, type SweepOpts,
 } from './wallet-sweep';
+
+// 连续失败达此次数即熔断：自动路径跳过该地址（不再耗 RPC/gas 重试），并推一次 Lark 告警。
+// 24h 内不重复告警；24h 后允许再给一次重试机会（问题可能已被人工修复，避免永久拉黑）。
+const FAIL_STREAK_LIMIT = 3;
+const FAIL_STREAK_RESET_MS = 24 * 3600_000;
+
+/** 读取某 (链,币种) 下已熔断的地址集合，供自动归集跳过（手动归集允许管理员强制重试，不受此限制）。 */
+async function loadExcludedAddresses(env: Env, chainId: string, token: string): Promise<Set<string>> {
+  const db = drizzle(env.D1_SAFEHERON_DATABASE!);
+  const rows = await db.select({ address: collectionFailStreaks.address, alertedAt: collectionFailStreaks.alertedAt })
+    .from(collectionFailStreaks)
+    .where(and(
+      eq(collectionFailStreaks.chainId, chainId),
+      eq(collectionFailStreaks.token, token),
+      gte(collectionFailStreaks.streak, FAIL_STREAK_LIMIT),
+    )).all();
+  const now = Date.now();
+  const excluded = new Set<string>();
+  for (const r of rows) {
+    if (r.alertedAt && now - r.alertedAt > FAIL_STREAK_RESET_MS) continue; // 冷却期已过，给一次重试机会
+    excluded.add(r.address);
+  }
+  return excluded;
+}
+
+/** 按本轮归集结果更新失败熔断计数：成功清零，失败自增；首次达阈值推 Lark 告警（只告警一次）。 */
+async function applyFailStreakUpdates(env: Env, chainId: string, token: string, records: SweepRecord[]): Promise<void> {
+  if (!records.length) return;
+  const db = drizzle(env.D1_SAFEHERON_DATABASE!);
+  const now = Date.now();
+  for (const r of records) {
+    if (r.status === 'confirmed') {
+      await db.delete(collectionFailStreaks).where(and(
+        eq(collectionFailStreaks.chainId, chainId), eq(collectionFailStreaks.token, token), eq(collectionFailStreaks.address, r.fromAddress),
+      )).catch(() => {});
+      continue;
+    }
+    try {
+      const updated = await db.insert(collectionFailStreaks)
+        .values({ chainId, token, address: r.fromAddress, streak: 1, lastFailedAt: now, createdAt: now, updatedAt: now })
+        .onConflictDoUpdate({
+          target: [collectionFailStreaks.chainId, collectionFailStreaks.token, collectionFailStreaks.address],
+          set: { streak: sql`${collectionFailStreaks.streak} + 1`, lastFailedAt: now, updatedAt: now },
+        })
+        .returning({ streak: collectionFailStreaks.streak });
+      const streak = updated[0]?.streak ?? 1;
+      if (streak === FAIL_STREAK_LIMIT) {
+        await db.update(collectionFailStreaks).set({ alertedAt: now }).where(and(
+          eq(collectionFailStreaks.chainId, chainId), eq(collectionFailStreaks.token, token), eq(collectionFailStreaks.address, r.fromAddress),
+        ));
+        await sendLarkAlert(env,
+          `🔴 归集熔断：${chainId} ${token} 地址 ${r.fromAddress}\n连续 ${FAIL_STREAK_LIMIT} 次归集失败，自动归集已暂停对其重试（24h 后恢复尝试）。请人工排查后可在后台手动归集强制重试。`,
+        ).catch(() => {});
+      }
+    } catch (e: any) {
+      console.error(`[CollectionExec] fail-streak upsert error: ${e.message}`, e);
+    }
+  }
+}
 
 const ERC20_GAS_LIMIT = 80_000n;
 
@@ -49,21 +109,66 @@ function chainAliases(chainId: string): Set<string> {
   return new Set([c]);
 }
 
-/** 按链分发到对应的 sweep 原语。 */
+/** 按链+币种分发到对应的 sweep 原语（原生 gas 币种走 native sweep，稳定币走 token sweep）。 */
 async function sweepForChain(env: Env, chainId: string, opts: SweepOpts): Promise<void> {
   const c = chainId.toUpperCase();
+  const token = (opts.token || '').toUpperCase();
   if (c === 'SOL' || c === 'SOLANA') { await sweepSolanaUsdc(env, opts); return; }
-  if (c === 'TRON')                  { await sweepTronUsdt(env, opts);  return; }
+  if (c === 'TRON') {
+    if (token === 'TRX') { await sweepTronNative(env, opts); return; }
+    await sweepTronUsdt(env, opts); return;
+  }
   if (c === 'ETH' || c === 'ETHEREUM' || c === 'BSC' || c === 'BNB' || c === 'BSC_BNB') {
+    if (token === 'ETH' || token === 'BNB') { await sweepEvmNative(env, opts); return; }
     await sweepEvmTokens(env, opts); return;
   }
   console.warn(`[CollectionExec] 未知链 ${chainId}，跳过`);
 }
 
+async function rpcCall(url: string, method: string, params: any[]): Promise<any> {
+  const resp = await fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  const data = await resp.json() as any;
+  if (data.error) throw new Error(`RPC ${method} error: ${JSON.stringify(data.error)}`);
+  return data.result;
+}
+
+// Solana 归集交易固定 2 个签名（用户转账权限 + faucet fee payer），保守按 base fee 估算；
+// 拥堵时叠加最近优先费中位数（按 SPL transfer ~20000 CU 估算）。
+const SOL_BASE_FEE_LAMPORTS = 10_000n; // 2 签名 × 5000 lamports
+const SOL_ESTIMATED_CU = 20_000;
+async function solGasFeeSol(env: Env): Promise<number> {
+  const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
+  let priorityLamports = 0n;
+  try {
+    const fees = await rpcCall(rpcUrl, 'getRecentPrioritizationFees', []);
+    const vals = (fees ?? []).map((f: any) => Number(f.prioritizationFee || 0)).sort((a: number, b: number) => a - b);
+    const median = vals.length ? vals[Math.floor(vals.length / 2)] : 0;
+    priorityLamports = BigInt(Math.ceil((median * SOL_ESTIMATED_CU) / 1_000_000));
+  } catch { /* 查询失败按 base fee 计（几乎不会超阈值，fail-open 合理） */ }
+  return Number(SOL_BASE_FEE_LAMPORTS + priorityLamports) / 1e9;
+}
+
+// TRON：无委托能量场景下按当前链参数 getEnergyFee（sun/energy）估算一笔 TRC20 transfer 成本，
+// 用保守能量上限 130000（实测 TRC20 transfer 常见耗能量级）估算最坏情况。
+const TRON_ESTIMATED_ENERGY = 130_000n;
+async function tronGasFeeTrx(env: Env): Promise<number> {
+  const ankrKey = env.ANKR_API_KEY || '';
+  const resp = await fetch(`https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/getchainparameters`, { method: 'POST' });
+  const data = await resp.json() as any;
+  const param = (data?.chainParameter ?? []).find((p: any) => p.key === 'getEnergyFee');
+  const feePerEnergySun = BigInt(param?.value ?? 420); // 查不到时用当前网络常见值兜底
+  return Number(feePerEnergySun * TRON_ESTIMATED_ENERGY) / 1e6;
+}
+
 /**
- * Gas 闸门（best-effort）：当前打包成本是否在策略可接受范围内。
- * - EVM：估算一笔 ERC-20 转账的 native 费用，与 maxGasFee（按 native 单位，如 ETH）比较。
- * - SOL/TRON：费用极低或由 faucet/能量租赁覆盖，不做闸门，返回 true（仅记录）。
+ * Gas 闸门（best-effort）：当前打包成本是否在策略可接受范围内，四条链均生效。
+ * - EVM：估算一笔 ERC-20 转账的 native 费用。
+ * - SOL：base fee + 最近优先费中位数估算。
+ * - TRON：按链参数 getEnergyFee 估算无委托能量时的最坏成本。
+ * 任何查询失败一律 fail-open（放行，仅记录警告）——闸门是节流优化，不应阻塞归集主流程。
  */
 async function gasGateOk(env: Env, chainId: string, maxGasFee: string | null): Promise<boolean> {
   if (!maxGasFee) return true;
@@ -71,30 +176,54 @@ async function gasGateOk(env: Env, chainId: string, maxGasFee: string | null): P
   if (!isFinite(max) || max <= 0) return true;
 
   const c = chainId.toUpperCase();
-  const rpc =
-    c === 'ETH' || c === 'ETHEREUM' ? `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}` :
-    c === 'BSC' || c === 'BNB' || c === 'BSC_BNB' ? `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}` :
-    null;
-  if (!rpc) return true; // SOL/TRON 不设闸门
 
-  try {
-    const resp = await fetch(rpc, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_gasPrice', params: [] }),
-    });
-    const data = await resp.json() as any;
-    const gasPriceWei = BigInt(data?.result ?? '0');
-    const feeWei = gasPriceWei * ERC20_GAS_LIMIT;
-    const feeNative = Number(feeWei) / 1e18;
-    if (feeNative > max) {
-      console.log(`[CollectionExec] gas 闸门：${chainId} 当前费 ${feeNative} > 上限 ${max}，暂停`);
-      return false;
+  if (c === 'ETH' || c === 'ETHEREUM' || c === 'BSC' || c === 'BNB' || c === 'BSC_BNB') {
+    const rpc = (c === 'ETH' || c === 'ETHEREUM')
+      ? `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}`
+      : `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}`;
+    try {
+      const gasPriceWei = BigInt(await rpcCall(rpc, 'eth_gasPrice', []));
+      const feeNative = Number(gasPriceWei * ERC20_GAS_LIMIT) / 1e18;
+      if (feeNative > max) {
+        console.log(`[CollectionExec] gas 闸门：${chainId} 当前费 ${feeNative} > 上限 ${max}，暂停`);
+        return false;
+      }
+      return true;
+    } catch (e: any) {
+      console.warn(`[CollectionExec] gas 闸门查询失败（放行）: ${e.message}`, e);
+      return true;
     }
-    return true;
-  } catch (e: any) {
-    console.warn(`[CollectionExec] gas 闸门查询失败（放行）: ${e.message}`, e);
-    return true;
   }
+
+  if (c === 'SOL' || c === 'SOLANA') {
+    try {
+      const feeSol = await solGasFeeSol(env);
+      if (feeSol > max) {
+        console.log(`[CollectionExec] gas 闸门：SOL 当前费 ${feeSol} > 上限 ${max}，暂停`);
+        return false;
+      }
+      return true;
+    } catch (e: any) {
+      console.warn(`[CollectionExec] SOL gas 闸门查询失败（放行）: ${e.message}`, e);
+      return true;
+    }
+  }
+
+  if (c === 'TRON') {
+    try {
+      const feeTrx = await tronGasFeeTrx(env);
+      if (feeTrx > max) {
+        console.log(`[CollectionExec] gas 闸门：TRON 当前费 ${feeTrx} > 上限 ${max}，暂停`);
+        return false;
+      }
+      return true;
+    } catch (e: any) {
+      console.warn(`[CollectionExec] TRON gas 闸门查询失败（放行）: ${e.message}`, e);
+      return true;
+    }
+  }
+
+  return true;
 }
 
 export interface ExecuteCollectionParams {
@@ -141,12 +270,20 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
     if (allowChains.has(r.chainId) && (!params.token || r.token === params.token)) records.push(r);
   };
 
+  // 熔断名单只约束自动路径；手动归集（管理员点名地址）视为明确的重试意图，不受限制。
+  const isManual = params.source === 'manual';
+  const excludeAddresses = isManual ? undefined : await loadExcludedAddresses(env, params.chainId, params.token).catch((e) => {
+    console.warn(`[CollectionExec] 熔断名单查询失败（放行）: ${e.message}`);
+    return undefined;
+  });
+
   try {
     await sweepForChain(env, params.chainId, {
       token: params.token,
       minAmountMicro: params.minAmountMicro,
       maxWallets: params.maxWallets,
       addresses: params.addresses,
+      excludeAddresses,
       sink,
     });
   } catch (e: any) {
@@ -190,6 +327,9 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
     status:       'completed',
     updatedAt:    Date.now(),
   }).where(eq(collectionTasks.taskId, taskId));
+
+  await applyFailStreakUpdates(env, params.chainId, params.token, records).catch((e) =>
+    console.error(`[CollectionExec] fail-streak update error: ${e.message}`, e));
 
   console.log(`[CollectionExec] task=${taskId} ${params.chainId}/${params.token} src=${params.source} wallets=${records.length} ok=${success} fail=${fail} total=${(Number(totalMicro) / 1e6).toFixed(4)}`);
   return { taskId, totalWallets: records.length, successCount: success, failCount: fail, totalAmount: totalMicro.toString() };

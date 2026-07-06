@@ -88,7 +88,7 @@ export function computeHotWalletStatus(
   return 'normal';
 }
 
-async function sendLarkAlert(env: Env, text: string): Promise<void> {
+export async function sendLarkAlert(env: Env, text: string): Promise<void> {
   const webhookUrl = (env as any).LARK_WEBHOOK_URL;
   if (!webhookUrl) return;
   await fetch(webhookUrl, {

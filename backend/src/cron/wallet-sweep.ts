@@ -39,11 +39,12 @@ export interface SweepRecord {
   status:      'confirmed' | 'confirmation_failed';
 }
 export interface SweepOpts {
-  token?:          string;
-  minAmountMicro?: bigint;
-  maxWallets?:     number;
-  addresses?:      string[];        // 仅归集这些地址（手动归集勾选行）；不传=全量
-  sink?:           (r: SweepRecord) => void;
+  token?:            string;
+  minAmountMicro?:   bigint;
+  maxWallets?:       number;
+  addresses?:        string[];        // 仅归集这些地址（手动归集勾选行）；不传=全量
+  excludeAddresses?: Set<string>;     // 失败熔断名单：跳过这些地址（自动路径专用，手动归集不传）
+  sink?:             (r: SweepRecord) => void;
 }
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
@@ -308,7 +309,7 @@ export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swe
   // （status='invalid'）仍可能收到用户入金（实测 4 个失效地址上躺了 60+ U），
   // 自动扫描不含它们，管理员点名勾选时必须能扫；自动路径仍只扫 active。
   const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
-  const wallets = addrSet
+  let wallets = addrSet
     ? await db.select({
         walletId: userDepositAddresses.walletId,
         address: userDepositAddresses.address,
@@ -318,6 +319,7 @@ export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swe
         .groupBy(userDepositAddresses.address)
         .all()
     : await fetchAllActiveWallets(db, 'SOL');
+  if (opts?.excludeAddresses?.size) wallets = wallets.filter((w) => !opts.excludeAddresses!.has(w.address));
 
   const destAddress = lbAddress; // 已确认非空
   let SOL_TOKENS = [
@@ -509,31 +511,35 @@ const EVM_CHAINS: EvmChainConfig[] = [
   },
 ];
 
-export async function sweepEvmNative(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
+export async function sweepEvmNative(env: Env, opts?: SweepOpts): Promise<{ swept: number; skipped: number; failed: number }> {
   const privy  = getPrivyClient(env);
   const auth   = getAuthContext(env);
   const db     = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
+  // 策略驱动：token='ETH' 只处理 ETH 链，token='BNB' 只处理 BSC_BNB 链；不传则两条链都跑（保留旧行为）
+  const wantSymbol = opts?.token?.toUpperCase();
+  const chains = wantSymbol
+    ? EVM_CHAINS.filter((c) => (c.chainId === 'ETH' ? 'ETH' : 'BNB') === wantSymbol)
+    : EVM_CHAINS;
+  const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
+
   let swept = 0, skipped = 0, failed = 0;
 
-  for (const chain of EVM_CHAINS) {
+  for (const chain of chains) {
     const lbAddress = (env as any)[chain.lbAddressKey] as string | undefined;
     if (!lbAddress) {
-      console.warn(`[WalletSweep:EVM] ${chain.lbAddressKey} not configured, skipping ${chain.chainId}`);
+      console.warn(`[WalletSweep:EVM-NATIVE] ${chain.lbAddressKey} not configured, skipping ${chain.chainId}`);
       skipped++;
       continue;
     }
+    const symbol = chain.chainId === 'ETH' ? 'ETH' : 'BNB';
+    const minWei = opts?.minAmountMicro ?? chain.minWei;
 
-    const wallets = await db.select({
-      walletId: userDepositAddresses.walletId,
-      address:  userDepositAddresses.address,
-    }).from(userDepositAddresses)
-      .where(and(
-        eq(userDepositAddresses.chainId, chain.chainId),
-        eq(userDepositAddresses.status, 'active'),
-      ))
-      .limit(SWEEP_BATCH);
+    const allWallets = await fetchAllActiveWallets(db, chain.chainId);
+    let wallets = addrSet ? allWallets.filter((w) => addrSet.has(w.address)) : allWallets;
+    if (opts?.excludeAddresses?.size) wallets = wallets.filter((w) => !opts.excludeAddresses!.has(w.address));
+    if (!opts?.maxWallets && wallets.length > SWEEP_BATCH && !addrSet) wallets = wallets.slice(0, SWEEP_BATCH);
 
     const rpcUrl = chain.rpcUrl(env);
 
@@ -543,10 +549,13 @@ export async function sweepEvmNative(env: Env): Promise<{ swept: number; skipped
       return { ...w, balance };
     }));
 
-    for (const w of withBalance) {
-      if (w.balance < chain.minWei)    { skipped++; continue; }
-      if (w.address.toLowerCase() === lbAddress.toLowerCase()) { skipped++; continue; }
+    let funded = withBalance.filter((w) => w.balance >= minWei && w.address.toLowerCase() !== lbAddress.toLowerCase());
+    if (opts?.maxWallets != null && funded.length > opts.maxWallets) {
+      funded = funded.sort((a, b) => (b.balance > a.balance ? 1 : b.balance < a.balance ? -1 : 0)).slice(0, opts.maxWallets);
+    }
+    skipped += withBalance.length - funded.length;
 
+    for (const w of funded) {
       try {
         const gasPrice    = await getEvmGasPriceWei(rpcUrl);
         const effectiveGp = gasPrice > chain.minGasWei ? gasPrice : chain.minGasWei;
@@ -569,10 +578,25 @@ export async function sweepEvmNative(env: Env): Promise<{ swept: number; skipped
           }
         );
 
-        console.log(`[WalletSweep:EVM] ✅ ${chain.chainId} ${w.address.slice(0,12)}… ${Number(sendWei) / 1e18} native → LB tx=${result.hash}`);
-        swept++;
+        // 按链上回执落账（与 sweepEvmTokens 一致，防广播成功但 reverted 的假成功）
+        const receiptStatus = await waitEvmStyleReceiptStatus(rpcUrl, result.hash);
+        console.log(`[WalletSweep:EVM-NATIVE] ${receiptStatus === 'confirmed' ? '✅' : '❌ reverted'} ${chain.chainId} ${w.address.slice(0,12)}… ${Number(sendWei) / 1e18} ${symbol} → LB tx=${result.hash}`);
+        opts?.sink?.({
+          chainId: chain.chainId, token: symbol, userId: w.userId ?? undefined,
+          fromAddress: w.address, toWallet: lbAddress,
+          amountMicro: (sendWei / 10n ** 12n).toString(), // 18位折算6位微单位，与稳定币记账口径一致
+          txHash: result.hash ?? null, gasFee: fee.toString(),
+          status: receiptStatus,
+        });
+        if (receiptStatus === 'confirmed') swept++; else failed++;
       } catch (e: any) {
-        console.error(`[WalletSweep:EVM] ❌ ${chain.chainId} ${w.address.slice(0,12)}… error=${e.message}`, e);
+        console.error(`[WalletSweep:EVM-NATIVE] ❌ ${chain.chainId} ${w.address.slice(0,12)}… error=${e.message}`, e);
+        opts?.sink?.({
+          chainId: chain.chainId, token: symbol, userId: w.userId ?? undefined,
+          fromAddress: w.address, toWallet: lbAddress,
+          amountMicro: '0', txHash: null, gasFee: null,
+          status: 'confirmation_failed',
+        });
         failed++;
       }
       await new Promise(r => setTimeout(r, 1000));
@@ -584,14 +608,15 @@ export async function sweepEvmNative(env: Env): Promise<{ swept: number; skipped
 
 // ── TRON TRX 归集 ────────────────────────────────────────────────────────────
 
-export async function sweepTronNative(env: Env): Promise<{ swept: number; skipped: number; failed: number }> {
+export async function sweepTronNative(env: Env, opts?: SweepOpts): Promise<{ swept: number; skipped: number; failed: number }> {
+  if (opts?.token && opts.token !== 'TRX') return { swept: 0, skipped: 0, failed: 0 };
   const lbAddress = (env as any).LB_LD_TRON_ADDRESS as string | undefined;
   if (!lbAddress) {
-    console.warn('[WalletSweep:TRON] LB_LD_TRON_ADDRESS not configured, skipping');
+    console.warn('[WalletSweep:TRON-NATIVE] LB_LD_TRON_ADDRESS not configured, skipping');
     return { swept: 0, skipped: 0, failed: 0 };
   }
   if (!TRON_ALLOWED_DESTINATIONS.has(lbAddress)) {
-    console.error(`[WalletSweep:TRON] Destination ${lbAddress} is NOT in whitelist, aborting`);
+    console.error(`[WalletSweep:TRON-NATIVE] Destination ${lbAddress} is NOT in whitelist, aborting`);
     return { swept: 0, skipped: 0, failed: 0 };
   }
 
@@ -601,15 +626,13 @@ export async function sweepTronNative(env: Env): Promise<{ swept: number; skippe
   const db      = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
-  const wallets = await db.select({
-    walletId: userDepositAddresses.walletId,
-    address:  userDepositAddresses.address,
-  }).from(userDepositAddresses)
-    .where(and(
-      eq(userDepositAddresses.chainId, 'TRON'),
-      eq(userDepositAddresses.status, 'active'),
-    ))
-    .limit(SWEEP_BATCH);
+  const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
+  const allWallets = await fetchAllActiveWallets(db, 'TRON');
+  let wallets = addrSet ? allWallets.filter((w) => addrSet.has(w.address)) : allWallets;
+  if (opts?.excludeAddresses?.size) wallets = wallets.filter((w) => !opts.excludeAddresses!.has(w.address));
+  if (!opts?.maxWallets && wallets.length > SWEEP_BATCH && !addrSet) wallets = wallets.slice(0, SWEEP_BATCH);
+
+  const minSun = opts?.minAmountMicro != null ? Number(opts.minAmountMicro) : MIN_TRX_SUN;
 
   // 并发检查余额
   const withBalance = await Promise.all(wallets.map(async (w) => {
@@ -617,12 +640,14 @@ export async function sweepTronNative(env: Env): Promise<{ swept: number; skippe
     return { ...w, balanceSun };
   }));
 
-  let swept = 0, skipped = 0, failed = 0;
+  let funded = withBalance.filter((w) => w.balanceSun >= minSun && w.address !== lbAddress);
+  if (opts?.maxWallets != null && funded.length > opts.maxWallets) {
+    funded = funded.sort((a, b) => b.balanceSun - a.balanceSun).slice(0, opts.maxWallets);
+  }
+  let swept = 0, failed = 0;
+  let skipped = withBalance.length - funded.length;
 
-  for (const w of withBalance) {
-    if (w.balanceSun < MIN_TRX_SUN)  { skipped++; continue; }
-    if (w.address === lbAddress)     { skipped++; continue; }
-
+  for (const w of funded) {
     const sendSun = w.balanceSun - TRX_FEE_SUN;
     if (sendSun <= 0) { skipped++; continue; }
 
@@ -674,10 +699,25 @@ export async function sweepTronNative(env: Env): Promise<{ swept: number; skippe
       }
       if (!txid) throw new Error('TRON broadcast failed for both 1b and 1c recovery IDs');
 
-      console.log(`[WalletSweep:TRON] ✅ ${w.address.slice(0,12)}… ${sendSun / 1e6} TRX → LB txid=${txid}`);
-      swept++;
+      // 按链上回执落账（tron_jsonrpc 支持 EVM 风格回执；防 OUT_OF_ENERGY 假成功）
+      const tronReceiptStatus = await waitEvmStyleReceiptStatus(
+        `https://rpc.ankr.com/tron_jsonrpc/${ankrKey}`, `0x${txid}`, 8, 4000);
+      console.log(`[WalletSweep:TRON-NATIVE] ${tronReceiptStatus === 'confirmed' ? '✅' : '❌ reverted'} ${w.address.slice(0,12)}… ${sendSun / 1e6} TRX → LB txid=${txid}`);
+      opts?.sink?.({
+        chainId: 'TRON', token: 'TRX', userId: w.userId ?? undefined,
+        fromAddress: w.address, toWallet: lbAddress,
+        amountMicro: sendSun.toString(), txHash: txid, gasFee: null,
+        status: tronReceiptStatus,
+      });
+      if (tronReceiptStatus === 'confirmed') swept++; else failed++;
     } catch (e: any) {
-      console.error(`[WalletSweep:TRON] ❌ ${w.address.slice(0,12)}… error=${e.message}`, e);
+      console.error(`[WalletSweep:TRON-NATIVE] ❌ ${w.address.slice(0,12)}… error=${e.message}`, e);
+      opts?.sink?.({
+        chainId: 'TRON', token: 'TRX', userId: w.userId ?? undefined,
+        fromAddress: w.address, toWallet: lbAddress,
+        amountMicro: '0', txHash: null, gasFee: null,
+        status: 'confirmation_failed',
+      });
       failed++;
     }
     await new Promise(r => setTimeout(r, 1200));
@@ -867,7 +907,8 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
   for (const chain of chainTokenMap) {
     // 全量扫描：取所有活跃地址（不再用 maxWallets 砍扫描集），与 SOL sweep 模型对齐
     const allWallets = await fetchAllActiveWallets(db, chain.chainId);
-    const wallets = addrSet ? allWallets.filter(w => addrSet.has(w.address)) : allWallets;
+    let wallets = addrSet ? allWallets.filter(w => addrSet.has(w.address)) : allWallets;
+    if (opts?.excludeAddresses?.size) wallets = wallets.filter((w) => !opts.excludeAddresses!.has(w.address));
 
     const rpcUrl = chain.rpcUrlFn(env);
     const chainName = chain.evmId === 1 ? 'ethereum' : 'bsc';
@@ -1036,7 +1077,8 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
   // 全量扫描：取所有活跃 TRON 地址（不再用 maxWallets 砍扫描集），与 SOL sweep 模型对齐
   const allWallets = await fetchAllActiveWallets(db, 'TRON');
   const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
-  const scanWallets = addrSet ? allWallets.filter(w => addrSet.has(w.address)) : allWallets;
+  let scanWallets = addrSet ? allWallets.filter(w => addrSet.has(w.address)) : allWallets;
+  if (opts?.excludeAddresses?.size) scanWallets = scanWallets.filter((w) => !opts.excludeAddresses!.has(w.address));
 
   const minTrc20 = opts?.minAmountMicro ?? MIN_TRC20_USDT;
   let swept = 0, failed = 0;

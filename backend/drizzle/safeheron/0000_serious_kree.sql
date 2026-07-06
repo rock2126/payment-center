@@ -221,6 +221,20 @@ CREATE UNIQUE INDEX `collection_tasks_task_id_unique` ON `collection_tasks` (`ta
 CREATE INDEX `idx_ctask_task_id` ON `collection_tasks` (`task_id`);--> statement-breakpoint
 CREATE INDEX `idx_ctask_chain` ON `collection_tasks` (`chain_id`);--> statement-breakpoint
 CREATE INDEX `idx_ctask_status` ON `collection_tasks` (`status`);--> statement-breakpoint
+CREATE TABLE `collection_fail_streaks` (
+	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
+	`chain_id` text NOT NULL,
+	`token` text NOT NULL,
+	`address` text NOT NULL,
+	`streak` integer DEFAULT 0 NOT NULL,
+	`last_failed_at` integer,
+	`alerted_at` integer,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `idx_cfs_chain_token_addr` ON `collection_fail_streaks` (`chain_id`,`token`,`address`);--> statement-breakpoint
+CREATE INDEX `idx_cfs_streak` ON `collection_fail_streaks` (`streak`);--> statement-breakpoint
 CREATE TABLE `collection_transactions` (
 	`id` integer PRIMARY KEY AUTOINCREMENT NOT NULL,
 	`tx_id` text NOT NULL,
