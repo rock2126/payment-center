@@ -6085,6 +6085,7 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
         id:            r.id,
         depositTxHash: r.depositTxHash,
         musdTxHash:    r.musdTxHash,
+        tradeAccountId: r.tradeAccountId, // 用户交易账户 ID
         fromAddress:   managerAddress,   // 发放方：MUSD 管理钱包
         toAddress:     r.musdAddress,    // 接收方：用户 MUSD 交易钱包
         amount:        parseFloat(r.amount ?? '0').toFixed(4),

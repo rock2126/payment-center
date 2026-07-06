@@ -799,6 +799,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 | `id` | `musd_deposit` 主键 |
 | `depositTxHash` | 关联入金 tx（原始链上交易，唯一防重键） |
 | `musdTxHash` | MUSD 发放交易签名（`pending` 阶段可能为 `null`，确认后回填） |
+| `tradeAccountId` | 用户交易账户 ID（回调 trade-core 用） |
 | `fromAddress` | 发起地址 = MUSD 管理钱包（发放方，实时从 `platform_wallets` 解析） |
 | `toAddress` | 接收地址 = 用户 MUSD 交易钱包 |
 | `amount` | 数量（人类可读，4 位小数） |
@@ -820,7 +821,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
   "data": {
     "records": [
       { "id": 1024, "depositTxHash": "abc123...", "musdTxHash": "5xZ...def", "amount": "0.1800",
-        "coinKey": "TRON_USDT", "status": "confirmed", "uiStatus": "待通知上账",
+        "tradeAccountId": "10086", "coinKey": "TRON_USDT", "status": "confirmed", "uiStatus": "待通知上账",
         "createdAt": 1767065900000, "confirmedAt": 1767065966000 }
     ],
     "total": 4, "current": 1, "pageSize": 20, "pages": 1
