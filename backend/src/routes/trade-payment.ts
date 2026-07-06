@@ -5490,6 +5490,28 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
 });
 
 /**
+ * POST /wallet/reportActive
+ * 用户活跃上报：前端在用户登录/打开 App 时触发，把该用户名下所有链的收款地址
+ * （SOL / ETH+BSC 同地址 / TRON）标记为"热钱包"，4 小时内被入金检测扫描。
+ * 解决"用户从交易所直接提现到入金地址、不打开充值页"时地址不热、检测不到的洞
+ * Body: { tradeAccountId }（兼容 userId 字段名）
+ */
+tradePaymentRoutes.post('/wallet/reportActive', async (c) => {
+  try {
+    const body = await c.req.json().catch(() => ({} as any));
+    const tradeAccountId = String(body.tradeAccountId ?? body.userId ?? '').trim();
+    if (!tradeAccountId) return c.json({ success: false, code: 400, msg: 'tradeAccountId required' }, 400);
+
+    const { markWalletsHotForUser } = await import('./deposit-monitor');
+    const marked = await markWalletsHotForUser(c.env, tradeAccountId);
+    return c.json({ success: true, data: { tradeAccountId, marked, ttlSeconds: 14400 } });
+  } catch (err: any) {
+    console.error('[wallet/reportActive] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
  * POST /collection/manualCollect
  * 手动归集（待归集页勾选行 → 立即建任务并执行）。
  * Body（批量，推荐）：{ rows: [{ address, chainId, token }] }

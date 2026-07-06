@@ -2346,17 +2346,35 @@ app.post('/scan', async (c) => {
  * 不必等用户专门打开充值页才热起来——覆盖"打开 App 看余额但没点进充值页"的场景。
  * 用 waitUntil 调用，不阻塞、不影响调用方本身的响应。
  */
-export async function markWalletsHotForUser(env: Env, tradeAccountId: string): Promise<void> {
+export async function markWalletsHotForUser(env: Env, tradeAccountId: string): Promise<number> {
   const d1 = env.D1_SAFEHERON_DATABASE;
-  if (!d1 || !tradeAccountId) return;
+  if (!d1 || !tradeAccountId) return 0;
+
+  // 两个地址来源合并去重：monitored_wallets（检测巡检表）+ user_deposit_addresses（权威地址簿）。
+  // 只用前者会漏（实测 TRON 地址 TUx3Sw… 有 5.123 USDT 入金，因不热+TRON 归集被 gas 闸门
+  // 暂停而无人检测）；ETH 地址同时标 ethereum/bsc 两条链（同一把 EVM 私钥两条网络）。
+  const keys = new Set<string>();
   const { results } = await d1
     .prepare('SELECT chain, address FROM monitored_wallets WHERE user_id = ?')
     .bind(tradeAccountId)
     .all<{ chain: string; address: string }>();
-  if (!results || results.length === 0) return;
-  await Promise.all(
-    results.map(w => env.KV?.put(`deposit:hot:${w.chain}:${w.address}`, '1', { expirationTtl: 14400 }))
-  );
+  for (const w of results ?? []) keys.add(`deposit:hot:${w.chain}:${w.address}`);
+
+  const { results: uda } = await d1
+    .prepare("SELECT chain_id as chainId, address FROM user_deposit_addresses WHERE user_id = ? AND status = 'active' GROUP BY chain_id, address")
+    .bind(tradeAccountId)
+    .all<{ chainId: string; address: string }>();
+  for (const w of uda ?? []) {
+    const c = (w.chainId || '').toUpperCase();
+    if (c === 'SOL') keys.add(`deposit:hot:solana:${w.address}`);
+    else if (c === 'TRON') keys.add(`deposit:hot:tron:${w.address}`);
+    else if (c === 'ETH') { keys.add(`deposit:hot:ethereum:${w.address}`); keys.add(`deposit:hot:bsc:${w.address}`); }
+    else if (c === 'BSC' || c === 'BSC_BNB') keys.add(`deposit:hot:bsc:${w.address}`);
+  }
+
+  if (!keys.size) return 0;
+  await Promise.all([...keys].map(k => env.KV?.put(k, '1', { expirationTtl: 14400 })));
+  return keys.size;
 }
 
 /**

@@ -33,6 +33,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
    - [新增归集策略](#16-post-collectionstrategysave)
    - [编辑归集策略](#17-post-collectionstrategyupdate)
    - [启用/禁用归集策略](#18-post-collectionstrategytoggle)
+   - [用户活跃上报（标热收款地址）](#19-post-walletreportactive)
 2. [热钱包监控 API](#二热钱包监控-api)
    - [监听列表](#21-get-hotwalletmonitorlist)
    - [添加监听币种](#22-post-hotwalletmonitoraddtoken)
@@ -339,6 +340,33 @@ SOL/ETH/TRON）× 该链支持的币种组合（ETH 地址额外叠加 BSC，同
 **返回**：`data: { strategyId, status, uiStatus }`（更新后的状态，前端可直接用，无需再拉 list）；`strategyId` 不存在时返回 404。
 
 > 禁用后该 `(chainId, token)` 策略不再触发自动归集。**若某条链一条 active 策略都没有，执行器回退到全量兜底 sweep**（防止资金停止归集）。
+
+---
+
+### 1.9 POST /wallet/reportActive
+
+**用户活跃上报（标热收款地址）** — 前端在**用户登录 / 打开 App** 时调用一次，后端把该用户名下所有链的收款地址（SOL、ETH——同地址自动含 BSC、TRON 共三个地址）标记为"热钱包"，**4 小时**内被入金检测（每 ~10s 一轮）优先扫描。
+
+> **为什么需要**：入金检测只扫"热"地址（控制 RPC 成本）。此前热标记只在用户打开充值页时写入——用户**从交易所直接提现到入金地址、不打开充值页**时地址不热，入金长时间检测不到（实测 TRON 一笔 5.123 USDT 因此滞留半天）。登录即上报后，这个洞被堵上：用户只要打开过 App，4 小时内到账的入金都会被秒级检测。
+
+**请求体**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `tradeAccountId` | string | **是** | 交易账户ID |
+
+**返回示例**：
+
+```json
+{ "success": true, "data": { "tradeAccountId": "113135599", "marked": 5, "ttlSeconds": 14400 } }
+```
+
+| 字段 | 说明 |
+|------|------|
+| `marked` | 本次标热的 (链, 地址) 数量（ETH 地址会同时标 ethereum/bsc 两条链，故通常 ≥ 地址数） |
+| `ttlSeconds` | 热标记有效期（秒），到期后需再次上报（用户重新打开 App 自然触发） |
+
+> 幂等，可重复调用（重复调用相当于续期 4 小时）。频率建议：登录/回到前台时各一次即可，无需轮询。
 
 ---
 

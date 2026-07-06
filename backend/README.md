@@ -5,39 +5,46 @@ Mullet Finance 后端服务是一个基于 Cloudflare Workers 构建的高性能
 ## 核心功能
 
 ### 🔐 用户认证与钱包
+
 - **Privy 集成**: 社交登录（Google/Twitter/Email）+ Privy 托管钱包
 - **多链钱包**: Solana、EVM（Ethereum/BSC/Arbitrum）、Tron 钱包生成与管理
 - **Session Signer**: 无 Gas 交易签名代理
 - **Webhook 处理**: Privy 事件实时处理（钱包创建、交易回调）
 
 ### 💸 出入金系统
+
 - **入金监控**: 实时监控 Solana/EVM/Tron 链上入金，自动写账
 - **出金流程**: 大额双签审批、风控检查、链上执行
 - **自动换汇**: Jupiter（Solana）、deBridge（跨链）自动兑换 USDC
 - **资金流管理**: 全链路资金流水追踪与对账
 
 ### 🌉 跨链桥接
+
 - **deBridge 集成**: Solana ↔ EVM 跨链桥接报价与执行
 - **LI.FI 集成**: Solana 链内跨代币 Swap（非 USDC 入金自动兑换）
 - **Auto-Bridge**: 服务端自动桥接（非 Solana USDC → Solana）
 - **Server Wallet Bridge**: 服务端钱包自动汇聚资金
 
 ### 🏦 机构托管 (Cobo)
+
 - **出金托管**: Cobo MPC 钱包机构级出金
 - **余额管理**: Cobo Vault 余额查询与充值
 - **交易状态追踪**: Cobo 出金请求全生命周期管理
 
 ### 🔑 KMS 多签
+
 - **AWS KMS 集成**: 多签密钥管理，支持硬件级安全
 - **双签审批**: 大额出金（≥10,000 USDC）需要运营 + KMS 双签
 - **Privy 服务端签名**: Privy Server Wallet MPC 签名
 
 ### ⛽ Gas 赞助
+
 - **Solana Gas 赞助**: 用户 USDC 交易免 SOL 手续费
 - **Tron Energy 赞助**: TRX 质押 Energy 赞助 USDT 转账
 - **GasZip 集成（EVM）**: EVM 链 Gas 赞助
 
 ### 📊 数据基础设施
+
 - **Cloudflare D1**: 核心业务数据（用户钱包、交易记录、对账数据）
 - **MCP 协议**: Model Context Protocol D1 数据库代理
 - **定时任务**: 资金监控、自动桥接、Tron Gas 补充
@@ -204,6 +211,7 @@ crons = [
 ## 📡 API 端点概览
 
 ### 健康检查
+
 - `GET /` — 服务信息（`Mullet Finance Backend API`）
 - `GET /health` — 服务健康状态
 
@@ -222,41 +230,50 @@ crons = [
 - ...（共 32 个端点，详见 [API_DOC_FRONTEND.md](./API_DOC_FRONTEND.md)）
 
 ### 资金流 (`/api/fund-flow`)
+
 - `GET /deposit-monitor` — 入金监控状态
 - `POST /process-deposit` — 处理链上入金
 
 ### 用户钱包 (`/api/privy`)
+
 - `GET /user/:userId/wallets` — 获取用户所有链钱包
 - `POST /user/create` — 创建用户
 - `GET /wallet/:address/balance` — 查询钱包余额
 
 ### Solana 钱包 (`/api/solana-wallet`)
+
 - `GET /balance/:address` — SOL/SPL Token 余额
 - `POST /transfer` — USDC 转账
 - `GET /transactions/:address` — 交易历史
 
 ### Tron 钱包 (`/api/tron`)
+
 - `GET /balance/:address` — TRX/TRC20 余额
 - `POST /transfer` — USDT 转账（含 Energy 赞助）
 - `POST /approve` — TRC20 授权
 
 ### 跨链桥接 (`/api/debridge`)
+
 - `GET /quote` — 跨链报价（Solana ↔ EVM）
 - `POST /bridge` — 发起跨链转账
 - `GET /status/:txHash` — 跨链交易状态
 
 ### Gas 赞助 (`/api/sponsor`)
+
 - `POST /solana` — Solana 交易 Gas 赞助
 - `POST /tron` — Tron Energy 赞助
 
 ### KMS 签名 (`/api/kms`)
+
 - `POST /sign` — KMS 多签签名
 - `GET /status` — KMS 服务状态
 
 ### 数据库 MCP (`/mcp`, `/v1/api/d1`)
+
 - `ALL /mcp/*` — Model Context Protocol D1 代理
 
 ### Webhook (`/api/privy/webhook`)
+
 - `POST /privy/webhook` — Privy 事件回调处理
 
 ## 🏗️ 技术架构
