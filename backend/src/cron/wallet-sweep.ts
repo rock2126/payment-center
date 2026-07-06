@@ -148,6 +148,26 @@ async function getEvmGasPriceWei(rpcUrl: string): Promise<bigint> {
   return BigInt(hex);
 }
 
+/**
+ * 广播后轮询回执，返回真实上链状态（EVM 与 TRON tron_jsonrpc 通用）。
+ * ⚠️ 归集明细必须按回执落账——此前广播成功即记 confirmed，实测 ETH 一笔 50.01 USDT
+ * 链上 reverted 却被记成功。回执超时保守记失败（资金若稍后上链已入金库，
+ * 下轮扫描该地址余额为 0 自然不再重试；记录可人工核正）。
+ */
+async function waitEvmStyleReceiptStatus(
+  rpcUrl: string, txHash: string, attempts = 6, intervalMs = 6000,
+): Promise<'confirmed' | 'confirmation_failed'> {
+  for (let i = 0; i < attempts; i++) {
+    await new Promise(r => setTimeout(r, intervalMs));
+    try {
+      const rec = await rpcPost(rpcUrl, 'eth_getTransactionReceipt', [txHash]);
+      if (rec) return (rec.status === '0x1' || rec.status === 1) ? 'confirmed' : 'confirmation_failed';
+    } catch { /* 节点瞬时错误，下一轮重试 */ }
+  }
+  console.warn(`[WalletSweep] receipt 超时未见回执，保守记失败: ${txHash}`);
+  return 'confirmation_failed';
+}
+
 async function getTrxBalanceSun(ankrKey: string, address: string): Promise<number> {
   const resp = await fetch(`https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/getaccount`, {
     method: 'POST',
@@ -925,16 +945,18 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
             authorization_context: auth,
           });
 
-          console.log(`[WalletSweep:EVM-TOKEN] ✅ ${chain.chainId} ${w.address.slice(0,10)}… ${Number(balance) / 10 ** token.decimals} ${token.symbol} → LB tx=${result.hash}`);
+          // 按链上回执落账（防 reverted 假成功）
+          const receiptStatus = await waitEvmStyleReceiptStatus(rpcUrl, result.hash);
+          console.log(`[WalletSweep:EVM-TOKEN] ${receiptStatus === 'confirmed' ? '✅' : '❌ reverted'} ${chain.chainId} ${w.address.slice(0,10)}… ${Number(balance) / 10 ** token.decimals} ${token.symbol} → LB tx=${result.hash}`);
           opts?.sink?.({
             chainId: chain.chainId, token: token.symbol, userId: w.userId ?? undefined,
             fromAddress: w.address, toWallet: lbAddress,
             // 统一折算成 6 位微单位记账（token.decimals 可能为 18，按地板除）
             amountMicro: String(token.decimals >= 6 ? balance / 10n ** BigInt(token.decimals - 6) : balance * 10n ** BigInt(6 - token.decimals)),
             txHash: result.hash ?? null, gasFee: null,
-            status: 'confirmed',
+            status: receiptStatus,
           });
-          swept++;
+          if (receiptStatus === 'confirmed') swept++; else failed++;
         } catch (e: any) {
           console.error(`[WalletSweep:EVM-TOKEN] ❌ ${chain.chainId} ${w.address.slice(0,10)}… ${token.symbol} err=${e.message}`, e);
           opts?.sink?.({
@@ -1137,14 +1159,17 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       }
       if (!txid) throw new Error('TRON USDT broadcast failed for both 1b and 1c');
 
-      console.log(`[WalletSweep:TRON-USDT] ✅ ${w.address.slice(0,12)}… ${Number(balance) / 1e6} USDT → LB txid=${txid}`);
+      // 按链上回执落账（tron_jsonrpc 支持 EVM 风格回执；防 REVERT/OUT_OF_ENERGY 假成功）
+      const tronReceiptStatus = await waitEvmStyleReceiptStatus(
+        `https://rpc.ankr.com/tron_jsonrpc/${ankrKey}`, `0x${txid}`, 8, 4000);
+      console.log(`[WalletSweep:TRON-USDT] ${tronReceiptStatus === 'confirmed' ? '✅' : '❌ reverted'} ${w.address.slice(0,12)}… ${Number(balance) / 1e6} USDT → LB txid=${txid}`);
       opts?.sink?.({
         chainId: 'TRON', token: 'USDT', userId: w.userId ?? undefined,
         fromAddress: w.address, toWallet: lbTronAddress,
         amountMicro: balance.toString(), txHash: txid, gasFee: null,
-        status: 'confirmed',
+        status: tronReceiptStatus,
       });
-      swept++;
+      if (tronReceiptStatus === 'confirmed') swept++; else failed++;
     } catch (e: any) {
       console.error(`[WalletSweep:TRON-USDT] ❌ ${w.address.slice(0,12)}… err=${e.message}`, e);
       opts?.sink?.({
