@@ -367,6 +367,8 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 
 **监听列表（后台面板主视图）** — 按钱包（chainId+walletAddress）分组，每组含该钱包下所有监听币种的实时余额与状态（无需参数）。已实测验证：当前返回 16 组卡片，地址/阈值与旧版 `wallet-monitor.ts` 逐一核对一致。
 
+**排序**：底层查询按 `lastAlertedAt` 降序（最近一次状态变化告警的行排最前；从未触发过告警的行 `lastAlertedAt=null`，排最后）。分组卡片的先后顺序、以及前端展平成「实时预警」明细表时的行顺序，均随之呈现"最新触发在上面"，不再是裸的建表插入顺序。
+
 **返回结构**：
 
 ```json
@@ -379,9 +381,9 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
       "address": "GfCQnKkCcQMJtGzLzpDahC8bro6ewq1FLicgMXgsiyEF",
       "totalBalance": 49.08,
       "tokens": [
-        { "token": "USDC", "balance": 33.064803, "status": "low", "lowThreshold": "200", "highThreshold": null },
-        { "token": "USDT", "balance": 16, "status": "low", "lowThreshold": "200", "highThreshold": null },
-        { "token": "SOL", "balance": 0.0199, "status": "low", "lowThreshold": "0.05", "highThreshold": null }
+        { "token": "USDC", "balance": 33.064803, "status": "low", "lowThreshold": "200", "highThreshold": null, "lastAlertedAt": 1783670400000 },
+        { "token": "USDT", "balance": 16, "status": "low", "lowThreshold": "200", "highThreshold": null, "lastAlertedAt": 1783670400000 },
+        { "token": "SOL", "balance": 0.0199, "status": "low", "lowThreshold": "0.05", "highThreshold": null, "lastAlertedAt": null }
       ]
     }
   ]
@@ -399,6 +401,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 | `tokens[].status` | string | `normal`（正常）/ `low`（超低）/ `high`（超高） |
 | `tokens[].lowThreshold` | string\|null | 超低阈值，`null` = 未监控超低方向 |
 | `tokens[].highThreshold` | string\|null | 超高阈值，`null` = 未监控超高方向 |
+| `tokens[].lastAlertedAt` | number\|null | 最近一次状态变化（如 正常→超低）的时间戳（毫秒），由后台 cron 巡检时写入；从未变化过 = `null` |
 
 ---
 

@@ -5,11 +5,11 @@
  * 这里是管理后台可自助「添加监听币种」「设置预警」的动态配置（存 D1 hot_wallet_watch），
  * 面向 API_DOC_ASSET_ADMIN.md 描述的热钱包监控后台原型。
  *
- * 告警渠道：暂时复用现有 env.LARK_WEBHOOK_URL（同 safeheron/webhook.handler.ts 用的那个），
+ * 告警渠道：复用现有 env.LARK_WEBHOOK_URL（同 safeheron/webhook.handler.ts 用的那个），
  * 后续如需独立频道再拆分。
  */
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, desc } from 'drizzle-orm';
 import type { Env } from '../index';
 import { hotWalletWatch } from '../database/privy-schema';
 import {
@@ -155,10 +155,12 @@ export async function listHotWalletMonitor(env: Env): Promise<Array<{
   chainId: string;
   address: string;
   totalBalance: number;
-  tokens: Array<{ token: string; balance: number; status: HotWalletStatus; lowThreshold: string | null; highThreshold: string | null }>;
+  tokens: Array<{ token: string; balance: number; status: HotWalletStatus; lowThreshold: string | null; highThreshold: string | null; lastAlertedAt: number | null }>;
 }>> {
   const db = drizzle(env.D1_SAFEHERON_DATABASE!);
-  const rows = await db.select().from(hotWalletWatch).all();
+  // 按 lastAlertedAt 降序：最近触发预警的行排最前；从未触发过（null）的排最后
+  // （SQLite DESC 排序 NULL 在最后，与 ASC 时 NULL 在最前正好相反，无需再手写 NULLS LAST）。
+  const rows = await db.select().from(hotWalletWatch).orderBy(desc(hotWalletWatch.lastAlertedAt)).all();
 
   const byWallet = new Map<string, typeof rows>();
   for (const r of rows) {
@@ -182,6 +184,7 @@ export async function listHotWalletMonitor(env: Env): Promise<Array<{
         status: computeHotWalletStatus(balance, r.lowThreshold, r.highThreshold),
         lowThreshold: r.lowThreshold,
         highThreshold: r.highThreshold,
+        lastAlertedAt: r.lastAlertedAt ? r.lastAlertedAt.getTime() : null,
       };
     }));
     result.push({
