@@ -5383,68 +5383,59 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
     const userIdQ    = q.userId         || '';
     const accountQ   = q.tradeAccountId || '';
     const addressQ   = q.address        || '';
-    const chainIdQ   = q.chainId        || '';
+    // BSC_BNB 是 wallet-sweep.ts 内部历史命名；本接口对外统一用 BSC（与 collection_strategies/
+    // collection_tasks 一致），BSC_BNB 当兼容别名接受。
+    const chainIdQ   = q.chainId === 'BSC_BNB' ? 'BSC' : (q.chainId || '');
     const tokenQ     = q.token          || '';
     const current    = Math.max(1, parseInt(q.current  || '1',  10));
     const pageSize   = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
     const offset     = (current - 1) * pageSize;
 
-    // 从 userBalances 找出余额 > 0 的用户账户（作为待归集候选）
-    const conditions: any[] = [
-      sql`CAST(${userBalances.balance} AS REAL) > 0`,
-    ];
-    if (userIdQ)  conditions.push(like(userBalances.userId,         `%${userIdQ}%`));
-    if (accountQ) conditions.push(like(userBalances.tradeAccountId, `%${accountQ}%`));
-    if (chainIdQ) conditions.push(eq(userBalances.chainId, chainIdQ));
-    // token 兼容：user_balances.token_id 存为带链前缀格式（SOL_USDC）。
-    // 传纯符号（USDC）按后缀匹配，传完整值（SOL_USDC）也能精确命中。
-    if (tokenQ)   conditions.push(or(
-      eq(userBalances.tokenId, tokenQ),
-      like(userBalances.tokenId, `%${tokenQ}`),
-    ));
-    const whereClause = and(...conditions);
+    // 候选池：全量活跃存款地址（SOL/ETH/TRON）× 该链支持的币种，不再依赖 user_balances。
+    // ⚠️ 账本(user_balances) 只有 SOL_USDC 一条入金路径会写（deposit-monitor.ts 的
+    // isSolanaUsdc 分支）；ETH/BSC/TRON/SOL_USDT 全部走"direct 模式"只发 MUSD 不上账本，
+    // 之前按账本选候选会导致这些链的存款永远不出现在待归集列表——哪怕链上明明有余额、
+    // 且归集执行器（不依赖账本，直接扫活跃地址）照常能收走。改为跟归集执行器同源。
+    const addrConditions: any[] = [eq(userDepositAddresses.status, 'active')];
+    if (userIdQ)  addrConditions.push(like(userDepositAddresses.userId, `%${userIdQ}%`));
+    if (addressQ) addrConditions.push(like(userDepositAddresses.address, `%${addressQ}%`));
+    // BSC 稳定币复用 ETH 地址（同一把 EVM 私钥，链上是两条独立网络），按 chainId=BSC 筛时
+    // 要查 ETH 地址表再在下方按币种组合筛回 BSC，这里先放行 ETH 行。
+    if (chainIdQ) addrConditions.push(eq(userDepositAddresses.chainId, chainIdQ === 'BSC' ? 'ETH' : chainIdQ));
 
-    // 候选池全量取出（账本>0 的地址集，上限 500）：待归集数量必须链上实查，
-    // 且要按"链上>0"过滤后再分页——账本(user_balances)只加不减，绝大多数候选链上已归集清零
-    const rows = await db.select({
-        userId:         userBalances.userId,
-        tradeAccountId: userBalances.tradeAccountId,
-        chainId:        userBalances.chainId,
-        tokenId:        userBalances.tokenId,
-        balance:        userBalances.balance,
-      }).from(userBalances)
-        .where(whereClause)
-        .orderBy(desc(userBalances.lastUpdated))
-        .limit(500).all();
-
-    // 补充用户存款地址（用于显示地址列）
-    const userIds = [...new Set(rows.map(r => r.userId))];
-    let addrMap: Record<string, string> = {};
-    if (userIds.length > 0) {
-      const addrs = await db.select({
+    const addrRows = await db.select({
         userId:  userDepositAddresses.userId,
         chainId: userDepositAddresses.chainId,
         address: userDepositAddresses.address,
       }).from(userDepositAddresses)
-        .where(inArray(userDepositAddresses.userId, userIds))
+        .where(and(...addrConditions))
+        .groupBy(userDepositAddresses.address)
         .all();
-      for (const a of addrs) {
-        addrMap[`${a.userId}_${a.chainId}`] = a.address;
-      }
-    }
 
-    const baseRecords = rows
-      .filter(r => !addressQ || (addrMap[`${r.userId}_${r.chainId}`] ?? '').includes(addressQ))
-      .map(r => ({
-        userId:         r.userId,
-        tradeAccountId: r.tradeAccountId ?? r.userId,
-        address:        addrMap[`${r.userId}_${r.chainId}`] ?? '',
-        chainId:        r.chainId,
-        token:          r.tokenId,
-        // 账本值（user_balances 只加不减的入金上账账本）仅作候选/参考，
-        // 待归集数量必须用链上实查覆盖——否则归集清零后仍显示历史累计（曾经的假数据问题）
-        ledgerAmount:   (parseFloat(r.balance ?? '0') / 1e6).toFixed(4),
+    // 每条活跃地址 × 该链支持的币种组合出候选；ETH 地址额外叠加 BSC（同地址不同网络）
+    const CHAIN_TOKEN_COMBOS: Record<string, { chainId: string; symbol: string }[]> = {
+      SOL:  [{ chainId: 'SOL', symbol: 'USDC' }, { chainId: 'SOL', symbol: 'USDT' }],
+      ETH:  [
+        { chainId: 'ETH', symbol: 'USDC' }, { chainId: 'ETH', symbol: 'USDT' },
+        { chainId: 'BSC', symbol: 'USDC' }, { chainId: 'BSC', symbol: 'USDT' },
+      ],
+      TRON: [{ chainId: 'TRON', symbol: 'USDT' }, { chainId: 'TRON', symbol: 'USDC' }],
+    };
+
+    let baseRecords = addrRows.flatMap((a) => {
+      const combos = CHAIN_TOKEN_COMBOS[a.chainId] ?? [];
+      return combos.map((cb) => ({
+        userId:         a.userId,
+        tradeAccountId: a.userId,
+        address:        a.address,
+        chainId:        cb.chainId,
+        token:          `${cb.chainId}_${cb.symbol}`,
+        ledgerAmount:   '0.0000', // 账本口径覆盖不全（见上），不再作为参考值来源
       }));
+    });
+    if (accountQ) baseRecords = baseRecords.filter(r => r.tradeAccountId.includes(accountQ));
+    if (chainIdQ) baseRecords = baseRecords.filter(r => r.chainId === chainIdQ);
+    if (tokenQ)   baseRecords = baseRecords.filter(r => r.token === tokenQ || r.token.endsWith(`_${tokenQ}`));
 
     // 全量候选实查链上余额（SOL 合并 getMultipleAccounts / EVM Multicall3 / TRON eth_call），
     // 过滤链上>0 的行后内存分页——这才是"待归集"的真实口径（与归集执行器同源）。
@@ -5472,16 +5463,14 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
         c.env,
         baseRecords.filter(r => r.address).map(r => ({ chainId: r.chainId, tokenId: r.token, address: r.address })),
       );
-      enriched = baseRecords.map(r => {
-        const chain = onchain.get(balanceKey({ chainId: r.chainId, tokenId: r.token, address: r.address }));
-        return {
-          ...r,
-          pendingAmount: chain != null ? parseFloat(chain).toFixed(4) : r.ledgerAmount,
-          source: chain != null ? 'onchain' : 'ledger',   // ledger = 链上查询失败的回退（数值可能虚高）
-        };
-      })
-        // 链上实查为 0 的不算待归集；查询失败(ledger 回退)的保留展示，防 RPC 抖动把真待归集行藏掉
-        .filter(r => parseFloat(r.pendingAmount) > 0);
+      enriched = baseRecords
+        .map(({ ledgerAmount, ...r }) => {
+          const chain = onchain.get(balanceKey({ chainId: r.chainId, tokenId: r.token, address: r.address }));
+          return { ...r, pendingAmount: chain != null ? parseFloat(chain).toFixed(4) : null, source: 'onchain' as const };
+        })
+        // pendingAmount=null 是查询失败（不是"确认为 0"），本轮不展示；下一轮（60s 后或手动
+        // ?refresh=1）重新全量扫。
+        .filter((r) => r.pendingAmount != null && parseFloat(r.pendingAmount) > 0);
       scannedAt = Date.now();
       await c.env.KV?.put(snapKey, JSON.stringify({ scannedAt, rows: enriched }), { expirationTtl: 60 })
         .catch((e: any) => console.warn('[pendingList] snapshot cache put failed:', e?.message));
@@ -5513,12 +5502,19 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
     const body = await c.req.json() as any;
     const db   = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
+    // token 归一化：待归集列表返回的是带链前缀的 token（如 ETH_USDT），前端勾选行原样回传时
+    // 必须剥掉前缀成裸符号（USDT）——sweep 按裸符号过滤，'ETH_USDT' 匹配不到任何币种会静默空跑。
+    const normToken = (t: any) => {
+      const s = String(t ?? 'USDC');
+      return s.includes('_') ? s.split('_').pop()! : s;
+    };
+
     // 归一化为 rows: [{ address, chainId, token }]
     let rows: Array<{ address: string; chainId: string; token: string }> = [];
     if (Array.isArray(body.rows) && body.rows.length) {
       rows = body.rows
         .filter((r: any) => r?.address && r?.chainId)
-        .map((r: any) => ({ address: String(r.address), chainId: String(r.chainId), token: String(r.token ?? 'USDC') }));
+        .map((r: any) => ({ address: String(r.address), chainId: String(r.chainId), token: normToken(r.token) }));
     } else if (body.userId && body.chainId) {
       // 兼容：单用户 → 解析其在该链的存款地址
       const addrRows = await db.select({ address: userDepositAddresses.address })
@@ -5528,7 +5524,7 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
           eq(userDepositAddresses.chainId, String(body.chainId)),
         )).limit(1);
       if (addrRows[0]?.address) {
-        rows = [{ address: addrRows[0].address, chainId: String(body.chainId), token: String(body.token ?? 'USDC') }];
+        rows = [{ address: addrRows[0].address, chainId: String(body.chainId), token: normToken(body.token) }];
       }
     }
 
@@ -5596,11 +5592,14 @@ tradePaymentRoutes.get('/collection/taskList', async (c) => {
     ]);
 
     const total = Number(countRow?.total ?? 0);
+
     const records = rows.map(r => ({
       taskId:       r.taskId,
       totalWallets: r.totalWallets,
       chainId:      r.chainId,
       token:        r.token,
+      // totalAmount 是本任务尝试归集的总金额（成功+失败都计入，复用同一字段）——
+      // 具体多少成功多少失败看 successCount/failCount，失败明细去 collection_transactions 查。
       totalAmount:  (parseFloat(r.totalAmount ?? '0') / 1e6).toFixed(4),
       successCount: r.successCount,
       failCount:    r.failCount,
@@ -5692,13 +5691,22 @@ tradePaymentRoutes.get('/collection/taskDetail', async (c) => {
       confirmation_failed: '确认失败',
     };
 
+    // Gas 费落库是链上原生最小单位（EVM=wei，18位小数）；本任务全部行同一条链，
+    // 用 task.chainId 统一换算成人类可读单位：EVM 是 wei(1e18)，SOL 是 lamports(1e9)，
+    // TRON 是 sun(1e6)。查不到时保持 null 让前端显示"--"，不显示一个位数对不上的假数字。
+    const GAS_DIVISOR: Record<string, number> = {
+      ETH: 1e18, BSC: 1e18, BSC_BNB: 1e18,
+      SOL: 1e9,
+      TRON: 1e6,
+    };
+    const gasDivisor = GAS_DIVISOR[task.chainId] ?? null;
     const txRecords = txRows.map(r => ({
       txId:        r.txId,
       txHash:      r.txHash,
       fromAddress: r.fromAddress,
       toWallet:    r.toWallet,
       amount:      (parseFloat(r.amount ?? '0') / 1e6).toFixed(4),
-      gasFee:      r.gasFee,
+      gasFee:      (r.gasFee != null && gasDivisor) ? (parseFloat(r.gasFee) / gasDivisor).toFixed(8) : null,
       status:      r.status,
       uiStatus:    statusLabel[r.status] ?? r.status,
       collectedAt: r.collectedAt,

@@ -35,14 +35,19 @@ adminFastTasksRoutes.post('/run', async (c) => {
   const startedAt = Date.now();
   try {
     // Hono 的 executionCtx 类型和 Cloudflare Workers 原生 ExecutionContext 类型不完全一致
-    // （缺 tracing 字段），但 runStrategyDrivenCollection 等下游函数从不实际使用 ctx 的任何
-    // 方法，只是按惯例透传，直接 cast 过去即可。
-    const result = await runFastCronTasks(c.env, c.executionCtx as unknown as ExecutionContext);
-    return c.json({
-      success: true,
-      durationMs: Date.now() - startedAt,
-      result,
-    });
+    // （缺 tracing 字段），但下游函数从不实际使用 ctx 的任何方法，直接 cast 过去即可。
+    //
+    // ⚠️ 必须 waitUntil + 立即响应，不能 await 完再返回：调用方 trade-solana 的 HTTP 客户端
+    // 有超时，超时断开后 Workers 会取消整个执行——实测 2026-07-06 归集广播成功后、记账
+    // 完成前被截断，两笔 ETH USDT 归集台账全丢。waitUntil 让任务在响应返回/客户端断开后
+    // 继续跑完。调用方本来就只当触发器用，不消费 result。
+    const ctx = c.executionCtx as unknown as ExecutionContext;
+    ctx.waitUntil(
+      runFastCronTasks(c.env, ctx)
+        .then((r) => console.log(`✅ Fast cron task set completed (async, ${Date.now() - startedAt}ms):`, JSON.stringify(r)))
+        .catch((e) => console.error('[AdminFastTasks] async run failed:', e)),
+    );
+    return c.json({ success: true, accepted: true });
   } catch (error: any) {
     console.error('[AdminFastTasks] run failed:', error);
     return c.json({ success: false, error: error.message }, 500);

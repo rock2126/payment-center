@@ -49,7 +49,7 @@ async function loadExcludedAddresses(env: Env, chainId: string, token: string): 
 }
 
 /** 按本轮归集结果更新失败熔断计数：成功清零，失败自增；首次达阈值推 Lark 告警（只告警一次）。 */
-async function applyFailStreakUpdates(env: Env, chainId: string, token: string, records: SweepRecord[]): Promise<void> {
+export async function applyFailStreakUpdates(env: Env, chainId: string, token: string, records: SweepRecord[]): Promise<void> {
   if (!records.length) return;
   const db = drizzle(env.D1_SAFEHERON_DATABASE!);
   const now = Date.now();
@@ -240,7 +240,13 @@ export interface ExecuteCollectionParams {
 }
 
 /**
- * 执行一次归集：建任务 → 调 sweep（带 sink 回收每笔结果）→ 写 collection_transactions → 回填任务计数。
+ * 执行一次归集：建任务 → 调 sweep → 回填任务计数。
+ *
+ * ⚠️ 记录是"写穿式"（write-through）：sink 在 sweep 广播后**立刻**把该笔明细写进
+ * collection_transactions（状态多为 on_chain_confirming），任务行也在第一笔明细出现时
+ * 才建（策略空轮不刷任务列表）。这样即使执行中途被截断（实测：trade-solana 触发的
+ * HTTP tick 在客户端超时断开后被 Workers 取消，2026-07-06 两笔 ETH USDT 归集广播成功
+ * 但账全丢），已广播的记录也已持久化，回执由 collection-receipt-reconciler 异步推进。
  * 同时被策略执行器与手动归集调用。
  */
 export async function executeCollection(env: Env, params: ExecuteCollectionParams): Promise<{
@@ -250,7 +256,9 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
   const taskId = params.taskId ?? genTaskId();
   const recordEmpty = params.recordEmptyTask !== false || !!params.taskId;
 
+  let taskRowCreated = false;
   const upsertTask = async () => {
+    if (taskRowCreated) return;
     const now = Date.now();
     await db.insert(collectionTasks).values({
       taskId, chainId: params.chainId, token: params.token,
@@ -260,14 +268,33 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
       target: collectionTasks.taskId,
       set: { status: 'running', updatedAt: now },
     });
+    taskRowCreated = true;
   };
   if (recordEmpty) await upsertTask();
 
   const allowChains = chainAliases(params.chainId);
   const records: SweepRecord[] = [];
-  const sink = (r: SweepRecord) => {
+  const sink = async (r: SweepRecord) => {
     // 任务内只收本策略链 + 本币种的记录（sweepEvmTokens 会同时扫 ETH/BSC，需过滤保证任务一致）
-    if (allowChains.has(r.chainId) && (!params.token || r.token === params.token)) records.push(r);
+    if (!(allowChains.has(r.chainId) && (!params.token || r.token === params.token))) return;
+    records.push(r);
+    try {
+      await upsertTask(); // 策略路径：首笔明细出现才建任务行（空轮不刷屏）
+      await db.insert(collectionTransactions).values({
+        txId:           genTxId(),
+        taskId,
+        tradeAccountId: r.userId ?? null,
+        txHash:         r.txHash,
+        fromAddress:    r.fromAddress,
+        toWallet:       r.toWallet,
+        amount:         r.amountMicro,
+        gasFee:         r.gasFee,
+        status:         r.status,
+        collectedAt:    Date.now(),
+      });
+    } catch (e: any) {
+      console.error(`[CollectionExec] write tx failed (task=${taskId}): ${e.message}`, e);
+    }
   };
 
   // 熔断名单只约束自动路径；手动归集（管理员点名地址）视为明确的重试意图，不受限制。
@@ -294,29 +321,15 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
     console.log(`[CollectionExec] task=${taskId} ${params.chainId}/${params.token} src=${params.source} 空轮（0 笔归集），不落任务记录`);
     return { taskId, totalWallets: 0, successCount: 0, failCount: 0, totalAmount: '0' };
   }
-  if (!recordEmpty) await upsertTask(); // 有归集记录才落任务（策略巡检空轮不刷任务列表）
 
+  // totalAmount 复用同一字段记录尝试归集的总金额（成功+失败+确认中都计入）：0.0000 曾经会被
+  // 误读成"啥也没干"。成功/失败笔数由 reconciler 按最终回执推进，这里只统计已知终态。
   let success = 0, fail = 0;
   let totalMicro = 0n;
   for (const r of records) {
-    try {
-      await db.insert(collectionTransactions).values({
-        txId:           genTxId(),
-        taskId,
-        tradeAccountId: r.userId ?? null,
-        txHash:         r.txHash,
-        fromAddress:    r.fromAddress,
-        toWallet:       r.toWallet,
-        amount:         r.amountMicro,
-        gasFee:         r.gasFee,
-        status:         r.status === 'confirmed' ? 'confirmed' : 'confirmation_failed',
-        collectedAt:    Date.now(),
-      });
-    } catch (e: any) {
-      console.error(`[CollectionExec] write tx failed: ${e.message}`, e);
-    }
-    if (r.status === 'confirmed') { success++; try { totalMicro += BigInt(r.amountMicro || '0'); } catch {} }
-    else fail++;
+    try { totalMicro += BigInt(r.amountMicro || '0'); } catch {}
+    if (r.status === 'confirmed') success++;
+    else if (r.status === 'confirmation_failed') fail++;
   }
 
   await db.update(collectionTasks).set({
@@ -328,10 +341,12 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
     updatedAt:    Date.now(),
   }).where(eq(collectionTasks.taskId, taskId));
 
-  await applyFailStreakUpdates(env, params.chainId, params.token, records).catch((e) =>
+  // 熔断计数只看终态：confirming 的等 reconciler 拿到回执后再计
+  const finalRecords = records.filter((r) => r.status !== 'on_chain_confirming');
+  await applyFailStreakUpdates(env, params.chainId, params.token, finalRecords).catch((e) =>
     console.error(`[CollectionExec] fail-streak update error: ${e.message}`, e));
 
-  console.log(`[CollectionExec] task=${taskId} ${params.chainId}/${params.token} src=${params.source} wallets=${records.length} ok=${success} fail=${fail} total=${(Number(totalMicro) / 1e6).toFixed(4)}`);
+  console.log(`[CollectionExec] task=${taskId} ${params.chainId}/${params.token} src=${params.source} wallets=${records.length} ok=${success} fail=${fail} confirming=${records.length - success - fail} total=${(Number(totalMicro) / 1e6).toFixed(4)}`);
   return { taskId, totalWallets: records.length, successCount: success, failCount: fail, totalAmount: totalMicro.toString() };
 }
 

@@ -79,11 +79,14 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 
 ### 1.1 GET /collection/pendingList
 
-**待归集列表（Tab：待归集）** — **链上实查口径**：候选池取自 `user_balances > 0` 的地址（上限
-500），逐一实查链上余额（SOL 合并 `getMultipleAccounts` / EVM Multicall3 / TRON `eth_call`），
-**仅返回链上余额 > 0 的行**，过滤后内存分页。
-> ⚠️ `user_balances` 是只加不减的入金上账账本，直接当待归集数量必然虚高（归集清零后仍显示
-> 历史累计）——待归集唯一真实口径是链上余额，与归集执行器同源。
+**待归集列表（Tab：待归集）** — **链上实查口径**：候选池取自全量活跃存款地址（`user_deposit_addresses`，
+SOL/ETH/TRON）× 该链支持的币种组合（ETH 地址额外叠加 BSC，同地址不同网络），逐一实查链上余额
+（SOL 合并 `getMultipleAccounts` / EVM Multicall3 / TRON 分块 `eth_call`），**仅返回链上余额 > 0 的行**，
+过滤后内存分页。
+> ⚠️ **2026-07-06 起不再用 `user_balances` 选候选**：那张账本只有 SOL_USDC 一条入金路径会写
+> （`deposit-monitor.ts` 的 `isSolanaUsdc` 分支），ETH/BSC/TRON/SOL_USDT 全部走"direct 模式"只发
+> MUSD 不上账本——按账本选候选会导致这些链的存款永远不出现在待归集列表里，哪怕链上明明有余额、
+> 归集执行器（本就不依赖账本）照常能收走。改为跟归集执行器同源，直接扫活跃地址。
 > **快照缓存**：实查结果按筛选条件缓存 60s（KV），刷新/翻页复用不重复扫链；`?refresh=1` 强制重扫；
 > 响应 `data.scannedAt` 为快照时间戳。
 
@@ -94,7 +97,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 | `userId` | string | 否 | 按用户ID模糊搜索 |
 | `tradeAccountId` | string | 否 | 按交易账户ID模糊搜索 |
 | `address` | string | 否 | 按钱包地址模糊搜索 |
-| `chainId` | string | 否 | 按链网络精确筛选（`SOL`/`ETH`/`BSC_BNB`/`TRON`） |
+| `chainId` | string | 否 | 按链网络精确筛选（`SOL`/`ETH`/`BSC`/`TRON`；`BSC_BNB` 当兼容别名接受） |
 | `token` | string | 否 | 按币种筛选。后端**自动兼容**：传纯符号 `USDC`/`USDT` 即可（自动后缀匹配底层 `SOL_USDC`/`SOL_USDT`），传完整值 `SOL_USDC` 也能精确命中。 |
 | `current` / `pageSize` | number | 否 | 分页 |
 
@@ -108,8 +111,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 | `chainId` | 链网络 |
 | `token` | 币种 |
 | `pendingAmount` | 待归集数量 = **链上实查余额**（人类可读，4 位小数） |
-| `ledgerAmount` | 账本值（`user_balances`，仅供对照，可能虚高） |
-| `source` | `onchain`（实查）\| `ledger`（该行链上查询失败的回退，数值可能虚高） |
+| `source` | 恒为 `onchain`（查询失败的行直接不返回，下一轮/`?refresh=1` 重新全量扫，不再有可能虚高的账本回退值） |
 
 **返回示例**：
 
@@ -129,7 +131,8 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 
 ### 1.2 POST /collection/manualCollect
 
-**手动归集（批量）** — 待归集页勾选行后触发，按 `(chainId, token)` 分组，每组建一个归集任务并**立即执行**（不受策略阈值限制，`minAmount=0`）。
+**手动归集（批量）** — 待归集页勾选行后触发，按 `(chainId, token)` 分组，每组建一个归集任务并**立即执行**（不受策略阈值限制，`minAmount=0`）。`token` 传裸符号（`USDT`）或带链前缀（`ETH_USDT`，即待归集列表原样回传）均可，后端自动剥前缀。
+> ⚠️ 响应里的 `successCount` 是"已确认成功"数——广播刚完成的笔目处于 `on_chain_confirming`（链上确认中），由后台对账器在数秒~1分钟内推进成 确认完成/确认失败，任务列表/明细稍后刷新即可看到终态。
 
 **请求体（批量，推荐）**：
 
@@ -190,7 +193,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 | `totalWallets` | 归集账户数 |
 | `chainId` | 链网络 |
 | `token` | 币种 |
-| `totalAmount` | 归集数量（4 位小数） |
+| `totalAmount` | 尝试归集的总数量（4 位小数）——成功 + 失败都计入同一字段，避免 `failCount>0` 时显示 0 被误读成"啥也没干"；具体成功/失败各多少看 `successCount`/`failCount`，失败明细去归集明细接口按 `status=confirmation_failed` 查 |
 | `successCount` | 归集成功笔数 |
 | `failCount` | 失败笔数 |
 | `status` | `pending` / `running` / `completed` / `failed` |
@@ -254,6 +257,8 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
   }
 }
 ```
+
+> `gasFee`：按链换算成人类可读单位（8 位小数）——ETH/BSC 取链上回执 `gasUsed × effectiveGasPrice`（ETH/BNB）；SOL 取 `getTransaction` 的 `meta.fee`（SOL）；TRON 取原生 `wallet/gettransactioninfobyid` 的 `fee` 字段（TRX，非 tron_jsonrpc 的 EVM 兼容层，量纲明确）。查询失败或广播未成功时为 `null`，前端应显示 `--` 而非 0。
 
 **明细状态枚举（`status` → `uiStatus`）**：
 

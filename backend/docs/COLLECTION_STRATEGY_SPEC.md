@@ -113,7 +113,7 @@
 | `gas_fee` | 实付 Gas 费（目前仅原生币 sweep 填充，稳定币 sweep 为 null） |
 | `status` | `confirmed`（链上回执确认成功）/ `confirmation_failed`（广播失败或链上 revert） |
 
-**真实性保证**：所有 `confirmed` 状态都经过链上回执轮询（`waitEvmStyleReceiptStatus`），不存在"广播成功就记确认"的假成功。
+**真实性保证（两段式，2026-07-06 起）**：sweep 广播后**立刻**落一条 `on_chain_confirming` 明细（写穿式，不在线等回执），后台对账器（`cron/collection-receipt-reconciler.ts`，挂 fast tick）按链上真实回执把它推进成 `confirmed`/`confirmation_failed` 并回填实付手续费（EVM 取回执 `gasUsed×effectiveGasPrice`、SOL 取 `meta.fee`、TRON 取原生 `gettransactioninfobyid.fee`）。超时无回执（SOL 10min / 其他 30min）保守判失败。所有 `confirmed` 均来自真实回执，不存在"广播成功就记确认"的假成功；同时广播成功的记录**先于任何等待持久化**，执行被截断也不丢账——此前 sweep 内嵌 6~36s 回执轮询，trade-solana 触发的 HTTP tick 被客户端超时断开时 Workers 取消执行，实测连丢两笔 ETH USDT 归集台账（钱到了金库、账查无此单），已修。
 
 ### 4.4 `collection_fail_streaks`（失败熔断计数，新增）
 

@@ -17,6 +17,7 @@ export interface FastCronTaskResult {
   musdReconcile?: { scanned: number; confirmed: number; failed: number; error?: string };
   musdTxLog?: { scanned: number; confirmed: number; failed: number; backfilled: number; tasksSynced?: { mintInserted: number; mintUpdated: number; burnPromoted: number }; error?: string };
   strategyCollection?: { ok: boolean; error?: string };
+  receiptReconcile?: { scanned: number; confirmed: number; failed: number; pending: number; error?: string };
 }
 
 export async function runFastCronTasks(env: Env, ctx: ExecutionContext): Promise<FastCronTaskResult> {
@@ -128,6 +129,18 @@ export async function runFastCronTasks(env: Env, ctx: ExecutionContext): Promise
     result.strategyCollection = { ok: false, error: error.message };
   }
   stepMs.strategyCollection = Date.now() - t;
+
+  // 归集回执对账：把 sweep 广播后落的 on_chain_confirming 明细按链上真实回执推进终态
+  //（本 tick 刚广播的大概率还没回执，由下一个 ~10s tick 拾起）
+  t = Date.now();
+  try {
+    const { reconcileCollectionReceipts } = await import('./collection-receipt-reconciler');
+    result.receiptReconcile = await reconcileCollectionReceipts(env);
+  } catch (error: any) {
+    console.error("❌ Collection receipt reconcile failed:", error);
+    result.receiptReconcile = { scanned: 0, confirmed: 0, failed: 0, pending: 0, error: error.message };
+  }
+  stepMs.receiptReconcile = Date.now() - t;
 
   stepMs.total = Date.now() - totalStart;
   console.log(`[FastCronTasks] step timing (ms): ${JSON.stringify(stepMs)}`);

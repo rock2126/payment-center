@@ -897,7 +897,7 @@ export const collectionTasks = sqliteTable("collection_tasks", {
   chainId:        text("chain_id").notNull(),              // SOL | ETH | TRON | BNB
   token:          text("token").notNull(),                 // USDC | USDT
   totalWallets:   integer("total_wallets").notNull().default(0),    // 归集账户数
-  totalAmount:    text("total_amount").notNull().default("0"),       // 归集数量（微单位存储）
+  totalAmount:    text("total_amount").notNull().default("0"),       // 归集数量（微单位存储，成功+失败都计入——失败也算"尝试归集了这么多"）
   successCount:   integer("success_count").notNull().default(0),    // 归集成功笔数
   failCount:      integer("fail_count").notNull().default(0),       // 失败笔数
   // status: pending | running | completed | failed

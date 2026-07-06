@@ -1,0 +1,168 @@
+/**
+ * Collection Receipt Reconciler — 归集回执对账
+ *
+ * sweep 广播后只落 on_chain_confirming 明细（不在线等回执——回执轮询 6~36s 曾让
+ * trade-solana 触发的 HTTP tick 被客户端超时截断，广播成功但账全丢，2026-07-06
+ * 两笔 ETH USDT 连续复现）。本模块挂在 fast tick 上，把 confirming 明细按链上
+ * 真实回执推进成 confirmed / confirmation_failed，回填实付手续费（EVM: gasUsed×
+ * effectiveGasPrice wei；SOL: getTransaction meta.fee lamports；TRON: 原生
+ * wallet/gettransactioninfobyid 的 fee 字段 sun），并同步父任务成功/失败计数与
+ * 失败熔断计数。
+ *
+ * 超时判定：长时间（SOL 10min / 其他 30min）仍无回执 → 保守判失败（EVM pending
+ * 池丢弃 / SOL blockhash 过期 / TRON 未打包）。资金若稍后实际上链，链上余额已清零，
+ * 下轮扫描自然不再重试；记录可人工核正——保守失败优于假成功。
+ */
+
+import { drizzle } from 'drizzle-orm/d1';
+import { eq } from 'drizzle-orm';
+import type { Env } from '../index';
+import { collectionTasks, collectionTransactions } from '../database/privy-schema';
+import { applyFailStreakUpdates } from './collection-executor';
+import type { SweepRecord } from './wallet-sweep';
+
+const BATCH = 25;
+const STALE_MS_SOL = 10 * 60_000;
+const STALE_MS_DEFAULT = 30 * 60_000;
+
+type Verdict = { final: 'confirmed' | 'confirmation_failed'; gasFee: string | null } | null; // null = 回执未到
+
+async function rpcPost(url: string, method: string, params: any[]): Promise<any> {
+  const resp = await fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+  });
+  const data = await resp.json() as any;
+  if (data.error) throw new Error(`RPC ${method}: ${JSON.stringify(data.error)}`);
+  return data.result;
+}
+
+async function checkEvm(env: Env, chainId: string, txHash: string): Promise<Verdict> {
+  const rpc = chainId === 'ETH'
+    ? `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}`
+    : `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}`;
+  const rec = await rpcPost(rpc, 'eth_getTransactionReceipt', [txHash]);
+  if (!rec) return null;
+  const ok = rec.status === '0x1' || rec.status === 1;
+  let gasFee: string | null = null;
+  try {
+    if (rec.gasUsed && rec.effectiveGasPrice) gasFee = (BigInt(rec.gasUsed) * BigInt(rec.effectiveGasPrice)).toString();
+  } catch { /* 字段格式异常，费用留空 */ }
+  return { final: ok ? 'confirmed' : 'confirmation_failed', gasFee };
+}
+
+async function checkSol(env: Env, signature: string): Promise<Verdict> {
+  const rpc = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
+  const res = await rpcPost(rpc, 'getTransaction', [signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }]);
+  if (!res) return null;
+  const gasFee = res.meta?.fee != null ? String(res.meta.fee) : null;
+  return { final: res.meta?.err == null ? 'confirmed' : 'confirmation_failed', gasFee };
+}
+
+async function checkTron(env: Env, txid: string): Promise<Verdict> {
+  // 原生 API：fee 直接是实付 sun，receipt.result 是执行结果（TRC20 转账 REVERT/OUT_OF_ENERGY 可见；
+  // TRX 原生转账无 receipt.result 字段，进块即成功）
+  const resp = await fetch(`https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}/wallet/gettransactioninfobyid`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ value: txid }),
+  });
+  const data = await resp.json() as any;
+  if (!data?.id || data.blockNumber == null) return null; // 空对象/未打包
+  const result = data.receipt?.result;
+  const ok = result == null || result === 'SUCCESS';
+  return { final: ok ? 'confirmed' : 'confirmation_failed', gasFee: data.fee != null ? String(data.fee) : '0' };
+}
+
+/** 重算父任务成功/失败计数（从明细表按状态聚合，天然幂等）。 */
+async function recomputeTaskCounts(db: ReturnType<typeof drizzle>, taskId: string): Promise<void> {
+  const rows = await db.select({ status: collectionTransactions.status })
+    .from(collectionTransactions)
+    .where(eq(collectionTransactions.taskId, taskId)).all();
+  const success = rows.filter((r) => r.status === 'confirmed').length;
+  const fail = rows.filter((r) => r.status === 'confirmation_failed' || r.status === 'packing_failed').length;
+  await db.update(collectionTasks)
+    .set({ successCount: success, failCount: fail, updatedAt: Date.now() })
+    .where(eq(collectionTasks.taskId, taskId));
+}
+
+export async function reconcileCollectionReceipts(env: Env): Promise<{ scanned: number; confirmed: number; failed: number; pending: number }> {
+  const out = { scanned: 0, confirmed: 0, failed: 0, pending: 0 };
+  if (!env.D1_SAFEHERON_DATABASE || !env.ANKR_API_KEY) return out;
+  const db = drizzle(env.D1_SAFEHERON_DATABASE);
+
+  const rows = await db.select({
+    txId:        collectionTransactions.txId,
+    taskId:      collectionTransactions.taskId,
+    txHash:      collectionTransactions.txHash,
+    fromAddress: collectionTransactions.fromAddress,
+    collectedAt: collectionTransactions.collectedAt,
+    chainId:     collectionTasks.chainId,
+    token:       collectionTasks.token,
+  }).from(collectionTransactions)
+    .innerJoin(collectionTasks, eq(collectionTransactions.taskId, collectionTasks.taskId))
+    .where(eq(collectionTransactions.status, 'on_chain_confirming'))
+    .limit(BATCH).all();
+
+  out.scanned = rows.length;
+  if (!rows.length) return out;
+
+  const touchedTasks = new Set<string>();
+  const finalizedByGroup = new Map<string, SweepRecord[]>(); // `${chainId}|${token}` → 终态记录（熔断计数用）
+
+  for (const r of rows) {
+    const chain = (r.chainId || '').toUpperCase();
+    let verdict: Verdict = null;
+    try {
+      if (!r.txHash) verdict = { final: 'confirmation_failed', gasFee: null }; // confirming 却无 hash，异常数据直接判失败
+      else if (chain === 'SOL') verdict = await checkSol(env, r.txHash);
+      else if (chain === 'TRON') verdict = await checkTron(env, r.txHash);
+      else verdict = await checkEvm(env, chain, r.txHash); // ETH / BSC / BSC_BNB
+    } catch (e: any) {
+      console.warn(`[ReceiptReconcile] ${chain} ${r.txHash?.slice(0, 12)}… 回执查询失败（下轮重试）: ${e.message}`);
+      out.pending++;
+      continue;
+    }
+
+    if (!verdict) {
+      const staleMs = chain === 'SOL' ? STALE_MS_SOL : STALE_MS_DEFAULT;
+      if (r.collectedAt && Date.now() - r.collectedAt > staleMs) {
+        verdict = { final: 'confirmation_failed', gasFee: null };
+        console.warn(`[ReceiptReconcile] ${chain} ${r.txHash?.slice(0, 12)}… 超 ${Math.round(staleMs / 60000)}min 无回执，保守判失败`);
+      } else {
+        out.pending++;
+        continue;
+      }
+    }
+
+    try {
+      await db.update(collectionTransactions)
+        .set({ status: verdict.final, ...(verdict.gasFee != null ? { gasFee: verdict.gasFee } : {}), updatedAt: Date.now() })
+        .where(eq(collectionTransactions.txId, r.txId));
+    } catch (e: any) {
+      console.error(`[ReceiptReconcile] 状态回写失败 txId=${r.txId}: ${e.message}`, e);
+      continue;
+    }
+
+    if (verdict.final === 'confirmed') out.confirmed++; else out.failed++;
+    touchedTasks.add(r.taskId!);
+    const gk = `${r.chainId}|${r.token}`;
+    if (!finalizedByGroup.has(gk)) finalizedByGroup.set(gk, []);
+    finalizedByGroup.get(gk)!.push({
+      chainId: r.chainId!, token: r.token!, fromAddress: r.fromAddress ?? '',
+      toWallet: '', amountMicro: '0', txHash: r.txHash, gasFee: null, status: verdict.final,
+    });
+    console.log(`[ReceiptReconcile] ${verdict.final === 'confirmed' ? '✅' : '❌'} ${chain}/${r.token} ${r.txHash?.slice(0, 16)}… → ${verdict.final}`);
+  }
+
+  for (const taskId of touchedTasks) {
+    await recomputeTaskCounts(db, taskId).catch((e) =>
+      console.error(`[ReceiptReconcile] 任务计数重算失败 ${taskId}: ${e.message}`, e));
+  }
+  for (const [gk, recs] of finalizedByGroup) {
+    const [chainId, token] = gk.split('|');
+    await applyFailStreakUpdates(env, chainId!, token!, recs).catch((e) =>
+      console.error(`[ReceiptReconcile] 熔断计数更新失败 ${gk}: ${e.message}`, e));
+  }
+
+  return out;
+}

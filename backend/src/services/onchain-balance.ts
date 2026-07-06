@@ -122,23 +122,30 @@ export async function fetchOnChainBalances(env: Env, items: BalanceQueryItem[]):
     }
   }
 
-  // ── TRON：eth_call balanceOf 逐地址（页内并发） ──
+  // ── TRON：eth_call balanceOf 逐地址（分块并发）──
+  // TRON 未部署 Multicall3（实测标准地址 eth_getCode 返回 0x），批不了，只能逐地址查；
+  // 候选池扩大后（待归集列表改按全量活跃地址扫）单次可能上千个，不分块会把 Ankr 端点
+  // 瞬时打爆、也容易撞 Workers 单次请求的 subrequest 上限。
+  const TRON_BAL_CONCURRENCY = 20;
   const tronItems = items.filter((i) => CHAIN_ALIAS[i.chainId?.toUpperCase()] === 'tron' && i.address);
   if (tronItems.length) {
     const rpcUrl = `https://rpc.ankr.com/tron_jsonrpc/${ankr}`;
-    await Promise.all(tronItems.map(async (i) => {
-      const cfg = (TOKEN_CONFIG.tron as any)[tokenSymbol(i.tokenId)];
-      if (!cfg) return;
-      try {
-        const [ownerHex, contractHex] = await Promise.all([tronHex20(i.address), tronHex20(cfg.address)]);
-        if (!ownerHex || !contractHex) return;
-        const data = '0x70a08231' + ownerHex.padStart(64, '0');
-        const res = await rpcPost(rpcUrl, 'eth_call', [{ to: `0x${contractHex}`, data }, 'latest']);
-        out.set(balanceKey(i), (parseInt(res || '0x0', 16) / 10 ** cfg.decimals).toFixed(6));
-      } catch (e: any) {
-        console.warn(`[OnchainBalance] TRON ${i.address.slice(0, 8)} 查询失败: ${e.message}`);
-      }
-    }));
+    for (let off = 0; off < tronItems.length; off += TRON_BAL_CONCURRENCY) {
+      const chunk = tronItems.slice(off, off + TRON_BAL_CONCURRENCY);
+      await Promise.all(chunk.map(async (i) => {
+        const cfg = (TOKEN_CONFIG.tron as any)[tokenSymbol(i.tokenId)];
+        if (!cfg) return;
+        try {
+          const [ownerHex, contractHex] = await Promise.all([tronHex20(i.address), tronHex20(cfg.address)]);
+          if (!ownerHex || !contractHex) return;
+          const data = '0x70a08231' + ownerHex.padStart(64, '0');
+          const res = await rpcPost(rpcUrl, 'eth_call', [{ to: `0x${contractHex}`, data }, 'latest']);
+          out.set(balanceKey(i), (parseInt(res || '0x0', 16) / 10 ** cfg.decimals).toFixed(6));
+        } catch (e: any) {
+          console.warn(`[OnchainBalance] TRON ${i.address.slice(0, 8)} 查询失败: ${e.message}`);
+        }
+      }));
+    }
   }
 
   return out;
