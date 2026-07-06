@@ -5401,8 +5401,9 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
     ));
     const whereClause = and(...conditions);
 
-    const [rows, countRow] = await Promise.all([
-      db.select({
+    // 候选池全量取出（账本>0 的地址集，上限 500）：待归集数量必须链上实查，
+    // 且要按"链上>0"过滤后再分页——账本(user_balances)只加不减，绝大多数候选链上已归集清零
+    const rows = await db.select({
         userId:         userBalances.userId,
         tradeAccountId: userBalances.tradeAccountId,
         chainId:        userBalances.chainId,
@@ -5411,11 +5412,7 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
       }).from(userBalances)
         .where(whereClause)
         .orderBy(desc(userBalances.lastUpdated))
-        .limit(pageSize).offset(offset).all(),
-      db.select({ total: sql<number>`COUNT(*)` }).from(userBalances).where(whereClause).get(),
-    ]);
-
-    const total = Number(countRow?.total ?? 0);
+        .limit(500).all();
 
     // 补充用户存款地址（用于显示地址列）
     const userIds = [...new Set(rows.map(r => r.userId))];
@@ -5433,7 +5430,7 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
       }
     }
 
-    const records = rows
+    const baseRecords = rows
       .filter(r => !addressQ || (addrMap[`${r.userId}_${r.chainId}`] ?? '').includes(addressQ))
       .map(r => ({
         userId:         r.userId,
@@ -5441,12 +5438,58 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
         address:        addrMap[`${r.userId}_${r.chainId}`] ?? '',
         chainId:        r.chainId,
         token:          r.tokenId,
-        pendingAmount:  (parseFloat(r.balance ?? '0') / 1e6).toFixed(4),
+        // 账本值（user_balances 只加不减的入金上账账本）仅作候选/参考，
+        // 待归集数量必须用链上实查覆盖——否则归集清零后仍显示历史累计（曾经的假数据问题）
+        ledgerAmount:   (parseFloat(r.balance ?? '0') / 1e6).toFixed(4),
       }));
+
+    // 全量候选实查链上余额（SOL 合并 getMultipleAccounts / EVM Multicall3 / TRON eth_call），
+    // 过滤链上>0 的行后内存分页——这才是"待归集"的真实口径（与归集执行器同源）。
+    //
+    // 快照缓存（KV，TTL 60s，按筛选条件为键）：刷新/翻页复用同一份实查结果不再扫链，
+    // 省 Ankr credits；current/pageSize 不进键（翻页=快照切片）。?refresh=1 强制重扫。
+    const snapKey = `collection:pendinglist:snap:${userIdQ}|${accountQ}|${addressQ}|${chainIdQ}|${tokenQ}`;
+    const forceRefresh = q.refresh === '1';
+    let enriched: any[] | null = null;
+    let scannedAt: number | null = null;
+    if (!forceRefresh) {
+      try {
+        const cached = await c.env.KV?.get(snapKey);
+        if (cached) {
+          const snap = JSON.parse(cached);
+          enriched = snap.rows;
+          scannedAt = snap.scannedAt;
+        }
+      } catch { /* 缓存损坏视为未命中 */ }
+    }
+
+    if (!enriched) {
+      const { fetchOnChainBalances, balanceKey } = await import('../services/onchain-balance');
+      const onchain = await fetchOnChainBalances(
+        c.env,
+        baseRecords.filter(r => r.address).map(r => ({ chainId: r.chainId, tokenId: r.token, address: r.address })),
+      );
+      enriched = baseRecords.map(r => {
+        const chain = onchain.get(balanceKey({ chainId: r.chainId, tokenId: r.token, address: r.address }));
+        return {
+          ...r,
+          pendingAmount: chain != null ? parseFloat(chain).toFixed(4) : r.ledgerAmount,
+          source: chain != null ? 'onchain' : 'ledger',   // ledger = 链上查询失败的回退（数值可能虚高）
+        };
+      })
+        // 链上实查为 0 的不算待归集；查询失败(ledger 回退)的保留展示，防 RPC 抖动把真待归集行藏掉
+        .filter(r => parseFloat(r.pendingAmount) > 0);
+      scannedAt = Date.now();
+      await c.env.KV?.put(snapKey, JSON.stringify({ scannedAt, rows: enriched }), { expirationTtl: 60 })
+        .catch((e: any) => console.warn('[pendingList] snapshot cache put failed:', e?.message));
+    }
+
+    const total = enriched.length;
+    const records = enriched.slice(offset, offset + pageSize);
 
     return c.json({
       success: true,
-      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) },
+      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize), scannedAt },
     });
   } catch (err: any) {
     console.error('[collection/pendingList] error:', err);
@@ -6033,20 +6076,26 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
     const manager = await getPlatformWallet(c.env, PlatformWalletType.MUSD_MANAGER).catch(() => null);
     const managerAddress = manager?.address ?? null;
 
-    const records = rows.map(r => ({
-      id:            r.id,
-      depositTxHash: r.depositTxHash,
-      musdTxHash:    r.musdTxHash,
-      fromAddress:   managerAddress,   // 发放方：MUSD 管理钱包
-      toAddress:     r.musdAddress,    // 接收方：用户 MUSD 交易钱包
-      amount:        parseFloat(r.amount ?? '0').toFixed(4),
-      coinKey:       r.coinKey,
-      chainNetwork:  r.chainNetwork,
-      status:        r.status,
-      uiStatus:      statusLabel[r.status] ?? r.status,
-      createdAt:     toMs(r.createdAt),
-      confirmedAt:   toMs(r.confirmedAt),
-    }));
+    const records = rows.map(r => {
+      // musd_issued=0：最低入金累计行——尚未发放 MUSD（无发起方/无发放交易），
+      // 待同 (账户,链+币种) 累计 ≥ 最低额后随触发笔合并发放，不可手动上账
+      const accumulating = r.musdIssued === 0;
+      return {
+        id:            r.id,
+        depositTxHash: r.depositTxHash,
+        musdTxHash:    r.musdTxHash,
+        fromAddress:   accumulating ? null : managerAddress,   // 发放方：MUSD 管理钱包（累计行尚未发放）
+        toAddress:     r.musdAddress,    // 接收方：用户 MUSD 交易钱包
+        amount:        parseFloat(r.amount ?? '0').toFixed(4),
+        coinKey:       r.coinKey,
+        chainNetwork:  r.chainNetwork,
+        status:        r.status,
+        musdIssued:    r.musdIssued,     // 0=累计中（前端应禁用「手动上账」）
+        uiStatus:      accumulating ? '累计中（未达最低入金额）' : (statusLabel[r.status] ?? r.status),
+        createdAt:     toMs(r.createdAt),
+        confirmedAt:   toMs(r.confirmedAt),
+      };
+    });
 
     return c.json({
       success: true,

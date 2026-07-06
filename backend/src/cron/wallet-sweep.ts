@@ -13,11 +13,11 @@
 
 import { PrivyClient } from '@privy-io/node';
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, inArray } from 'drizzle-orm';
 import type { Env } from '../index';
 import { userDepositAddresses } from '../database/privy-schema';
 import { checkWalletDeposits } from '../routes/deposit-monitor';
-import { consolidateUsdt } from '../services/deposit-issuance';
+import { consolidateUsdt, consolidateUsdc } from '../services/deposit-issuance';
 
 // ── 策略驱动归集：每钱包结果回收（sink）+ 选择条件 ───────────────────────────
 //
@@ -284,11 +284,20 @@ export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swe
   // 关键提效——不再每地址单独发 2 次 RPC，而是本地推导各 (地址×USDC/USDT) 的 ATA，
   // 再用 getMultipleAccounts 一次查 100 个账户余额：余额查询从 2N 次降到 ⌈2N/100⌉ 次。
   // 随后只对「有余额」的地址并行归集（绝大多数空地址零归集开销）。
-  const allWallets = await fetchAllActiveWallets(db, 'SOL');
-
-  // 手动归集：仅扫勾选的地址
+  // 手动归集（opts.addresses）：按地址直查、**不过滤 status**——地址轮换后的旧地址
+  // （status='invalid'）仍可能收到用户入金（实测 4 个失效地址上躺了 60+ U），
+  // 自动扫描不含它们，管理员点名勾选时必须能扫；自动路径仍只扫 active。
   const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
-  const wallets = addrSet ? allWallets.filter(w => addrSet.has(w.address)) : allWallets;
+  const wallets = addrSet
+    ? await db.select({
+        walletId: userDepositAddresses.walletId,
+        address: userDepositAddresses.address,
+        userId: userDepositAddresses.userId,
+      }).from(userDepositAddresses)
+        .where(and(eq(userDepositAddresses.chainId, 'SOL'), inArray(userDepositAddresses.address, [...addrSet])))
+        .groupBy(userDepositAddresses.address)
+        .all()
+    : await fetchAllActiveWallets(db, 'SOL');
 
   const destAddress = lbAddress; // 已确认非空
   let SOL_TOKENS = [
@@ -372,28 +381,50 @@ export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swe
       }
       try {
         // 走入账管线：检测余额 → 发 MUSD → 归集到金库（consolidateUsdc）。幂等。
+        // ⚠️ 归集明细只记真实链上转账（真 txHash）——此前管线一返回就 sink confirmed
+        //    （txHash=null），存量余额（检测游标已越过）实际零转账也被记成功。
         const detected = await checkWalletDeposits(env, 'solana', e.address, e.userId);
         console.log(`[WalletSweep:SOL] ✅ ${e.address.slice(0,12)}… ${balance} ${e.symbol} 已入账管线 detected=${detected.length}`);
-        opts?.sink?.({
-          chainId: 'SOL', token: e.symbol, userId: e.userId,
-          fromAddress: e.address, toWallet: destAddress,
-          amountMicro: amountMicroStr, txHash: null, gasFee: null,
-          status: 'confirmed',
-        });
 
-        // USDT 额外兜底归集：checkWalletDeposits 只在检测到新增余额时调 consolidateUsdt，
-        // 历史已处理存量（KV 水位已匹配）不会触发。此处直接对链上余额再归集一次，
-        // 保证 KV 水位追上后仍能把 USDT 扫进金库。consol:done:usdt: key 防重。
-        if (e.symbol === 'USDT' && balance > 0) {
+        if (addrSet) {
+          // 手动归集（管理员点名地址）：管线跑完后重读余额，把剩余存量直接归集转账。
+          // consolidateUsdc/Usdt 返回真实 txHash；余额已被管线归集清零则无转账、不落明细。
+          const remainResp = await fetch(rpcUrl, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTokenAccountBalance', params: [e.ata] }),
+          });
+          const remainData = await remainResp.json() as any;
+          const remainMicro = BigInt(remainData?.result?.value?.amount ?? '0');
+          if (remainMicro > 0n) {
+            const res = e.symbol === 'USDT'
+              ? await consolidateUsdt(env, remainMicro, e.userId)
+              : await consolidateUsdc(env, remainMicro, e.userId);
+            if (res) {
+              console.log(`[WalletSweep:SOL] ✅ 手动归集存量 ${e.address.slice(0,12)}… ${Number(remainMicro) / 1e6} ${e.symbol} → ${res.destType} txHash=${res.txHash}`);
+              opts?.sink?.({
+                chainId: 'SOL', token: e.symbol, userId: e.userId,
+                fromAddress: e.address, toWallet: res.destAddress ?? destAddress,
+                amountMicro: remainMicro.toString(), txHash: res.txHash, gasFee: null,
+                status: 'confirmed',
+              });
+            } else {
+              console.warn(`[WalletSweep:SOL] ⚠️ 手动归集无可用目标金库，跳过 ${e.address.slice(0,12)}…`);
+            }
+          } else if (detected.length > 0) {
+            console.log(`[WalletSweep:SOL] 存量已被入账管线归集清零，无需二次转账 ${e.address.slice(0,12)}…`);
+          }
+        } else if (e.symbol === 'USDT' && balance > 0) {
+          // 自动路径 USDT 兜底归集：checkWalletDeposits 只在检测到新增余额时调 consolidateUsdt，
+          // 历史已处理存量（KV 水位已匹配）不会触发。此处直接对链上余额再归集一次。
+          // consol:done:usdt: key 防重。自动路径不落归集明细（真实转账审计在入金链路 taskLog）。
           const consolKey = `consol:done:usdt:sweep:${e.address}`;
           const amountMicro = BigInt(Math.round(balance * 1_000_000));
           const alreadySwept = await env.KV?.get(consolKey);
           if (!alreadySwept) {
-            // await（而非 fire-and-forget .then()）：避免 Workers 在归集完成前回收执行上下文
             try {
               const res = await consolidateUsdt(env, amountMicro, e.userId);
               if (res) {
-                await env.KV?.put(consolKey, '1', { expirationTtl: 3600 }); // 1h 防重，下次余额变化后自动过期
+                await env.KV?.put(consolKey, '1', { expirationTtl: 3600 });
                 console.log(`[WalletSweep:SOL] ✅ USDT consolidated ${e.address.slice(0,12)}… ${balance} → ${res.destType} txHash=${res.txHash}`);
               }
             } catch (e2: any) {
@@ -405,12 +436,15 @@ export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swe
         swept++;
       } catch (err: any) {
         console.error(`[WalletSweep:SOL] ❌ ${e.address.slice(0,12)}… ${e.symbol} error=${err.message}`, err);
-        opts?.sink?.({
-          chainId: 'SOL', token: e.symbol, userId: e.userId,
-          fromAddress: e.address, toWallet: destAddress,
-          amountMicro: amountMicroStr, txHash: null, gasFee: null,
-          status: 'confirmation_failed',
-        });
+        // 真实失败才落失败明细（仅手动归集需要给管理员反馈；自动路径审计在入金链路）
+        if (addrSet) {
+          opts?.sink?.({
+            chainId: 'SOL', token: e.symbol, userId: e.userId,
+            fromAddress: e.address, toWallet: destAddress,
+            amountMicro: amountMicroStr, txHash: null, gasFee: null,
+            status: 'confirmation_failed',
+          });
+        }
         failed++;
       }
     }));
@@ -746,7 +780,7 @@ const ERC20_BALANCEOF_ABI = [{
  * multicall 整体失败（节点拒绝/合约异常）时，自动回退到逐钱包 getErc20Balance——
  * 保证绝不因为批量优化而漏扫任何有余额的钱包（资金归集正确性优先于省钱）。
  */
-async function getErc20BalancesBatch(rpcUrl: string, tokenAddress: string, wallets: string[]): Promise<Map<string, bigint>> {
+export async function getErc20BalancesBatch(rpcUrl: string, tokenAddress: string, wallets: string[]): Promise<Map<string, bigint>> {
   const { encodeFunctionData, decodeFunctionResult } = await import('viem');
   const out = new Map<string, bigint>();
   for (let i = 0; i < wallets.length; i += MULTICALL3_BAL_CHUNK) {

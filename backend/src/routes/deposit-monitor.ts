@@ -30,8 +30,8 @@ import { createTask, markConfirmed, markFailedFinal } from '../services/taskLog'
 
 const app = new Hono<{ Bindings: Env }>();
 
-// Token 配置
-const TOKEN_CONFIG = {
+// Token 配置（export：collection/pendingList 链上实查复用同一套 mint/合约/精度）
+export const TOKEN_CONFIG = {
   tron: {
     USDT: { address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', decimals: 6 },
     USDC: { address: 'TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8', decimals: 6 },
