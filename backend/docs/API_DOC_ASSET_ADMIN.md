@@ -804,13 +804,13 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 | `amount` | 数量（人类可读，4 位小数） |
 | `coinKey` | 原始入金 coinKey（如 `SOL_USDC`） |
 | `status` | `pending` \| `confirmed` |
-
-> **merged 行不出现在待上账**：小额累计并入触发笔发放的终态行（`status='merged'`）金额已由
-> 触发行（累计总额）代表并上账，汇总/列表/明细均排除——否则数额虚高且「手动上账」会双计。
-| `musdIssued` | `1`=已发放；`0`=**累计中**（未达最低入金额，MUSD 未发放，此时 `fromAddress=null`） |
+| `musdIssued` | `1`=已发放；`0`=**累计中**（未达最低入金额，MUSD 未发放，前端应禁用「手动上账」；`fromAddress` 仍返回管理钱包地址） |
 | `uiStatus` | `累计中（未达最低入金额）` \| `待确认上链` \| `待通知上账` |
 | `createdAt` | MUSD 发放发起时间（ms） |
 | `confirmedAt` | MUSD 上链确认时间（ms，`pending` 阶段为 `null`） |
+
+> **merged 行不出现在待上账**：小额累计并入触发笔发放的终态行（`status='merged'`）金额已由
+> 触发行（累计总额）代表并上账，汇总/列表/明细均排除——否则数额虚高且「手动上账」会双计。
 
 **返回示例**：
 

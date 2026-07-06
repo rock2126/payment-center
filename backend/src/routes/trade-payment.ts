@@ -6077,14 +6077,15 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
     const managerAddress = manager?.address ?? null;
 
     const records = rows.map(r => {
-      // musd_issued=0：最低入金累计行——尚未发放 MUSD（无发起方/无发放交易），
-      // 待同 (账户,链+币种) 累计 ≥ 最低额后随触发笔合并发放，不可手动上账
+      // musd_issued=0：最低入金累计行——尚未发放 MUSD（无发放交易），
+      // 待同 (账户,链+币种) 累计 ≥ 最低额后随触发笔合并发放，不可手动上账。
+      // 发起地址统一填管理钱包：累计行将来发放时发放方也是它，避免前端展示空值
       const accumulating = r.musdIssued === 0;
       return {
         id:            r.id,
         depositTxHash: r.depositTxHash,
         musdTxHash:    r.musdTxHash,
-        fromAddress:   accumulating ? null : managerAddress,   // 发放方：MUSD 管理钱包（累计行尚未发放）
+        fromAddress:   managerAddress,   // 发放方：MUSD 管理钱包
         toAddress:     r.musdAddress,    // 接收方：用户 MUSD 交易钱包
         amount:        parseFloat(r.amount ?? '0').toFixed(4),
         coinKey:       r.coinKey,
@@ -6105,6 +6106,32 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
     console.error('[pendingCredit/detail] error:', err);
     return c.json({ error: err.message }, 500);
   }
+});
+
+/**
+ * POST /musd/manual-credit
+ * 待上账明细「手动上账」按钮 —— POST /api/musd/manual-credit 的 paymentApi 别名。
+ * 后台前端 base 前缀为 /api/trade-payment/paymentApi（生产网关也只转发该前缀），故在此挂同款路由；
+ * 底层同一条发币上账闭环（services/manual-credit.ts），幂等口径见 musd-routes.ts 同名接口注释。
+ * Body: { tradeAccountId, amount (6位微单位), refTxHash, tokenId?=SOL_USDC, chainId?=SOL, note? }
+ */
+tradePaymentRoutes.post('/musd/manual-credit', async (c) => {
+  let body: any;
+  try { body = await c.req.json(); } catch { return c.json({ success: false, code: 400, msg: 'Invalid JSON body' }, 400); }
+  const { tradeAccountId, amount, refTxHash } = body;
+  const tokenId = body.tokenId || 'SOL_USDC';
+  const chainId = body.chainId || 'SOL';
+  const note = body.note || 'manual-credit remediation';
+
+  const r = await manualCreditMusd(c.env, { tradeAccountId, amount, refTxHash, tokenId, chainId, note });
+  if (r.ok) {
+    return c.json({
+      success: true,
+      alreadyDone: r.alreadyDone,
+      data: { tradeAccountId, amount, tokenId, chainId, musdTxHash: r.musdTxHash, signer: r.signer, depositId: r.depositId, refTxHash },
+    });
+  }
+  return c.json({ success: false, code: r.status, msg: r.error, error: r.error, musdTxHash: r.musdTxHash, hint: r.hint }, r.status as any);
 });
 
 export default tradePaymentRoutes;
