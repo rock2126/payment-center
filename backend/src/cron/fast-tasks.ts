@@ -20,7 +20,14 @@ export interface FastCronTaskResult {
   receiptReconcile?: { scanned: number; confirmed: number; failed: number; pending: number; error?: string };
 }
 
-export async function runFastCronTasks(env: Env, ctx: ExecutionContext): Promise<FastCronTaskResult> {
+/**
+ * @param source 触发来源。'http'（trade-solana 每 ~10s 打的管理接口）跑在 waitUntil 里，
+ *   响应返回后只有 ~30s 硬顶预算——**不跑策略归集**（发MUSD+广播+落库的完整链路可能超时
+ *   被截断，实测 2026-07-06 一笔 5.26 USDT 归集在 waitUntil 里广播成功但落库前被砍）。
+ *   策略归集只在 'cron'（原生每分钟 scheduled，15 分钟预算）上跑：策略间隔本就 ≥5min，
+ *   1 分钟粒度足够；轻量任务（检测/重试/对账）两个来源都跑。
+ */
+export async function runFastCronTasks(env: Env, ctx: ExecutionContext, source: 'cron' | 'http' = 'cron'): Promise<FastCronTaskResult> {
   const result: FastCronTaskResult = {};
   const stepMs: Record<string, number> = {};
   const totalStart = Date.now();
@@ -120,15 +127,17 @@ export async function runFastCronTasks(env: Env, ctx: ExecutionContext): Promise
   }
   stepMs.musdTxLog = Date.now() - t;
 
-  t = Date.now();
-  try {
-    await runStrategyDrivenCollection(env, ctx);
-    result.strategyCollection = { ok: true };
-  } catch (error: any) {
-    console.error("❌ Strategy-driven collection failed:", error);
-    result.strategyCollection = { ok: false, error: error.message };
+  if (source === 'cron') {
+    t = Date.now();
+    try {
+      await runStrategyDrivenCollection(env, ctx);
+      result.strategyCollection = { ok: true };
+    } catch (error: any) {
+      console.error("❌ Strategy-driven collection failed:", error);
+      result.strategyCollection = { ok: false, error: error.message };
+    }
+    stepMs.strategyCollection = Date.now() - t;
   }
-  stepMs.strategyCollection = Date.now() - t;
 
   // 归集回执对账：把 sweep 广播后落的 on_chain_confirming 明细按链上真实回执推进终态
   //（本 tick 刚广播的大概率还没回执，由下一个 ~10s tick 拾起）

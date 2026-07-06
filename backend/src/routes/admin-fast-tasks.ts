@@ -43,7 +43,7 @@ adminFastTasksRoutes.post('/run', async (c) => {
     // 继续跑完。调用方本来就只当触发器用，不消费 result。
     const ctx = c.executionCtx as unknown as ExecutionContext;
     ctx.waitUntil(
-      runFastCronTasks(c.env, ctx)
+      runFastCronTasks(c.env, ctx, 'http')
         .then((r) => console.log(`✅ Fast cron task set completed (async, ${Date.now() - startedAt}ms):`, JSON.stringify(r)))
         .catch((e) => console.error('[AdminFastTasks] async run failed:', e)),
     );

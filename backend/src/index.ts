@@ -564,7 +564,9 @@ export default {
 				console.log("🔁 Running fast cron task set (deposit scan + task retry + Safeheron poll + MUSD reconcile + collection)...");
 				try {
 					const { runFastCronTasks } = await import('./cron/fast-tasks');
-					const result = await runFastCronTasks(env, ctx);
+					// source='cron'：策略归集只在这里跑（15 分钟预算不会被截断）；
+					// HTTP 触发（trade-solana ~10s）只跑轻量任务，见 runFastCronTasks 注释
+					const result = await runFastCronTasks(env, ctx, 'cron');
 					console.log("✅ Fast cron task set completed:", JSON.stringify(result));
 				} catch (error) {
 					console.error("❌ Fast cron task set failed:", error);
