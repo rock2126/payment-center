@@ -281,6 +281,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 | `maxGasFee` | Gas 费最大可接受值 |
 | `status` | `active` / `disabled` |
 | `uiStatus` | 启用 / 禁用 |
+| `enabled` | boolean，`status === 'active'`（前端状态列兼容字段） |
 | `createdAt` / `updatedAt` | 时间（ms） |
 
 ---
@@ -309,6 +310,8 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 
 **编辑归集策略**：`strategyId`（必填）+ 任意可更新字段（同 save，均可选）。
 
+**返回**：`data: { strategyId, status, uiStatus }`（更新后的状态）；`strategyId` 不存在时返回 404。
+
 ---
 
 ### 1.8 POST /collection/strategy/toggle
@@ -319,6 +322,8 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
 |------|------|------|
 | `strategyId` | string | 策略ID |
 | `action` | string | `enable` / `disable` |
+
+**返回**：`data: { strategyId, status, uiStatus }`（更新后的状态，前端可直接用，无需再拉 list）；`strategyId` 不存在时返回 404。
 
 > 禁用后该 `(chainId, token)` 策略不再触发自动归集。**若某条链一条 active 策略都没有，执行器回退到全量兜底 sweep**（防止资金停止归集）。
 

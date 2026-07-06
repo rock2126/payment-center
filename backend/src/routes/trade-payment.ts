@@ -5711,6 +5711,7 @@ tradePaymentRoutes.get('/collection/strategy/list', async (c) => {
       maxGasFee:         r.maxGasFee,
       status:            r.status,
       uiStatus:          r.status === 'active' ? '启用' : '禁用',
+      enabled:           r.status === 'active',
       createdAt:         r.createdAt,
       updatedAt:         r.updatedAt,
     }));
@@ -5791,10 +5792,17 @@ tradePaymentRoutes.post('/collection/strategy/update', async (c) => {
     if (maxGasFee         !== undefined) patch.maxGasFee         = String(maxGasFee);
     if (enabled           !== undefined) patch.status            = enabled ? 'active' : 'disabled';
 
-    await db.update(collectionStrategies).set(patch)
-      .where(eq(collectionStrategies.strategyId, strategyId));
+    const updated = await db.update(collectionStrategies).set(patch)
+      .where(eq(collectionStrategies.strategyId, strategyId))
+      .returning({ status: collectionStrategies.status });
+    const row = updated[0];
+    if (!row)
+      return c.json({ success: false, code: 404, msg: `strategy not found: ${strategyId}` }, 404);
 
-    return c.json({ success: true });
+    return c.json({
+      success: true,
+      data: { strategyId, status: row.status, uiStatus: row.status === 'active' ? '启用' : '禁用' },
+    });
   } catch (err: any) {
     console.error('[collection/strategy/update] error:', err);
     return c.json({ error: err.message }, 500);
@@ -5816,11 +5824,18 @@ tradePaymentRoutes.post('/collection/strategy/toggle', async (c) => {
     if (action !== 'enable' && action !== 'disable')
       return c.json({ success: false, code: 400, msg: 'action must be enable or disable' }, 400);
 
-    await db.update(collectionStrategies)
-      .set({ status: action === 'enable' ? 'active' : 'disabled', updatedAt: Date.now() })
-      .where(eq(collectionStrategies.strategyId, strategyId));
+    const status  = action === 'enable' ? 'active' : 'disabled';
+    const updated = await db.update(collectionStrategies)
+      .set({ status, updatedAt: Date.now() })
+      .where(eq(collectionStrategies.strategyId, strategyId))
+      .returning({ strategyId: collectionStrategies.strategyId });
+    if (!updated.length)
+      return c.json({ success: false, code: 404, msg: `strategy not found: ${strategyId}` }, 404);
 
-    return c.json({ success: true });
+    return c.json({
+      success: true,
+      data: { strategyId, status, uiStatus: status === 'active' ? '启用' : '禁用' },
+    });
   } catch (err: any) {
     console.error('[collection/strategy/toggle] error:', err);
     return c.json({ error: err.message }, 500);
