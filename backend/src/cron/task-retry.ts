@@ -14,7 +14,7 @@ import { chainTaskLog, type ChainTask } from '../database/privy-schema';
 import { TaskStatus, beginRetry, markProcessing, markConfirmed, markFailed } from '../services/taskLog';
 import { PlatformWalletType } from '../services/platform-wallet';
 import { chargeMusdToPlatform, payoutMusdFromPlatform } from '../services/platform-payout';
-import { issueMusdToUser, recoverMusdFromUser, consolidateUsdc } from '../services/deposit-issuance';
+import { issueMusdToUser, recoverMusdFromUser } from '../services/deposit-issuance';
 import { resolveSourceChainInfo, logMusdDepositInsertFailure } from '../routes/deposit-monitor';
 import type { Env } from '../index';
 
@@ -122,12 +122,6 @@ async function dispatchByType(env: Env, task: ChainTask): Promise<string> {
     case 'recycle': {
       if (!tradeAccountId) throw new Error('recycle retry: missing tradeAccountId');
       const r = await recoverMusdFromUser(env, BigInt(amount), tradeAccountId);
-      return r.txHash;
-    }
-    case 'collection': {
-      if (!tradeAccountId) throw new Error('collection retry: missing tradeAccountId');
-      const r = await consolidateUsdc(env, BigInt(amount), tradeAccountId);
-      if (!r) throw new Error('collection retry: no consolidation destination');
       return r.txHash;
     }
     default:

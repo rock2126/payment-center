@@ -24,7 +24,7 @@ import type { D1KVAdapter } from '../services/d1-kv-adapter';
 import { LiFiSwapService } from '../services/lifiSwapService';
 import { recordLedgerEvent, completeDeposit, reportChannelException } from '../services/ledger';
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
-import { issueMusdToUser, consolidateUsdc, consolidateUsdt } from '../services/deposit-issuance';
+import { issueMusdToUser } from '../services/deposit-issuance';
 import { musdMinDepositGate, rollbackAccumulatedClaim } from '../services/musd-min-gate';
 import { createTask, markConfirmed, markFailedFinal } from '../services/taskLog';
 
@@ -1056,8 +1056,8 @@ export async function checkWalletDeposits(
           // 🔥 Solana USDT 直接到账（swap 关闭时）→ 从 warm vault 发等额 MUSD，不做 swap。
           // 按拆分后的每条记录（各自真实 rawAmount + txHash）独立铸造——同一个坑之前只在
           // TRON/EVM 修过，这里之前仍用循环外的合并 depositRecord（拆分数组最后一条），
-          // 窗口内多笔转账只会铸一次合并金额、且只挂最后一笔的 hash。归集（consolidateUsdt）
-          // 不按笔拆分，用的是本轮游标扫描到的总增量 diff，放到循环外统一做一次即可，见下方。
+          // 窗口内多笔转账只会铸一次合并金额、且只挂最后一笔的 hash。归集不在此处做，
+          // 统一收口到策略执行器（collection-executor.ts）。
           if (chain === 'solana' && symbol === 'USDT' && env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
             try {
               const dedupKeyUsdt = splitRecord.txHash
@@ -1124,17 +1124,10 @@ export async function checkWalletDeposits(
           console.log(`[Timing] ${chain} ${symbol} split pipeline done: txHash=${splitRecord.txHash?.slice(0, 12)} amount=${splitRecord.amount} d1Ms=${d1Ms} pipelineMs=${Date.now() - splitStart}`);
         }
 
-        // 🔥 Solana USDT：MUSD 已按每笔真实 transfer 独立发放（见上方循环内逻辑），这里只对
-        // 本轮游标扫描到的总增量 diff 做一次性归集——归集清空的是 token account 当前全部
-        // 余额，与拆成几笔无关，不需要也不应该按 split 逐笔归集。
-        if (chain === 'solana' && symbol === 'USDT' && env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false' && privyUserId && privyUserId !== 'unknown') {
-          try {
-            const res = await consolidateUsdt(env, diff, privyUserId);
-            if (res) console.log(`[DepositMonitor] ✅ USDT consolidated → ${res.destType}(${res.destAddress.slice(0,12)}…) txHash=${res.txHash}`);
-          } catch (e: any) {
-            console.warn(`[DepositMonitor] ⚠️ USDT consolidation failed (will retry via wallet-sweep cron): ${e.message}`, e);
-          }
-        }
+        // 🔥 Solana USDT：MUSD 已按每笔真实 transfer 独立发放（见上方循环内逻辑）。
+        // 归集不在检测时立即做——统一收口到策略执行器（collection-executor.ts），
+        // 按 collection_strategies 配置的触发阈值/批次/Gas 闸门执行，链上余额留在用户
+        // 子地址等下一轮归集巡检（最长 5 分钟），不再有"检测到即无条件立即扫走"的旁路。
 
         // 后续逻辑（零余额冷却清除 / 下方 Solana USDC 直发等）只对非拆分场景/特定链生效；
         // depositRecordsThisDetection 在非 solana-多笔拆分场景下恒为单条，取它代表本轮
@@ -1161,24 +1154,8 @@ export async function checkWalletDeposits(
             // 防重命中：swap 流程在广播时已写入 musd:mint:dedup:<txHash>，拦截 swap 产出 USDC 的重复铸造
             const alreadyMinted = await env.KV?.get(dedupKey);
             if (alreadyMinted) {
-              // MUSD 已发放；但仍需确认 USDC 是否归集——否则残留 USDC 会永远卡在用户子地址。
-              // （历史 bug：deBridge 完成回调铸了 MUSD 但不归集，此分支又跳过归集 → USDC 孤儿）
-              const consolDoneKeyR = `consol:done:${depositRecord.txHash || `kv:${dedupKey}`}`;
-              if (privyUserId && privyUserId !== 'unknown' && !(await env.KV?.get(consolDoneKeyR))) {
-                try {
-                  const cres = await consolidateUsdc(env, diff, privyUserId);
-                  if (cres) {
-                    await env.KV?.put(consolDoneKeyR, '1', { expirationTtl: 86400 * 7 });
-                    console.log(`[DepositMonitor] ✅ 残留 USDC 已归集 → ${cres.destType}(${cres.destAddress}): userId=${privyUserId} amount=${diff.toString()} txHash=${cres.txHash}`);
-                  }
-                  await env.KV?.put(balanceKey, previousBalance); // 成功→链上已降回；未动→下轮重试
-                } catch (cre: any) {
-                  await env.KV?.put(balanceKey, previousBalance); // 归集失败，下轮重试
-                  console.error(`[DepositMonitor] ❌ 残留 USDC 归集失败，下轮重试: ${cre.message}`, cre);
-                }
-              } else {
-                console.log(`[DepositMonitor] ⏭️ MUSD 已发放且已归集，skip: ${dedupKey}`);
-              }
+              // MUSD 已发放；归集不在检测时做，统一收口到策略执行器巡检，此处无需处理。
+              console.log(`[DepositMonitor] ⏭️ MUSD 已发放，skip: ${dedupKey}`);
             } else if (privyUserId && privyUserId !== 'unknown') {
               // 写防重 key（先写防重，再铸造，避免 Worker 超时导致重复入队）
               await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
@@ -1200,9 +1177,6 @@ export async function checkWalletDeposits(
               console.log(`[DepositMonitor] 🪙 Transferring ${mintAmount.toString()} MUSD from warm vault for userId=${privyUserId}...`);
               const issuanceTxKey1 = depositRecord.txHash || `kv:${dedupKey}`;
               const musdIssueTxKey1 = `musdissue_${issuanceTxKey1.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
-              // §4.2 顺序：先归集 USDC 至冷钱包，确认成功后再发放 MUSD（§5.3 归集失败不发 MUSD）。
-              // 用 consolDoneKey 标记归集完成，保证重试时不重复归集、也不丢失用户资产。
-              const consolDoneKey = `consol:done:${issuanceTxKey1}`;
 
               // 发放 MUSD（归集成功后调用）
               const doIssueMusd = async () => {
@@ -1291,33 +1265,17 @@ export async function checkWalletDeposits(
                 } catch { /* 任务日志失败不阻断入金 */ }
               }
 
-              const alreadyConsolidated = await env.KV?.get(consolDoneKey);
-              // 顺序（用户优先）：先发 MUSD 给用户，成功后再归集 USDC。
-              // 归集失败不影响用户已得 MUSD —— USDC 留在平台托管的用户子地址（安全），
-              // 回退基线让下轮 cron 重新检测并重试归集（musd:mint:dedup 防 MUSD 双发）。
-              // ⚠️ 必须全程 await（而非 fire-and-forget .then() 链）：Cloudflare Workers 的 cron
+              // 只发 MUSD，不在检测时归集——归集统一收口到策略执行器（collection-executor.ts），
+              // 按 collection_strategies 配置的触发阈值/批次/Gas 闸门执行；链上 USDC 留在用户
+              // 子地址等下一轮归集巡检（最长 5 分钟）。
+              // ⚠️ 必须 await（而非 fire-and-forget .then() 链）：Cloudflare Workers 的 cron
               //    调用在 scheduled() 返回后可能回收执行上下文，未 await 的嵌套 Promise 链可能在
-              //    发币/归集完成前被终止，导致 MUSD 已扣但用户没收到、或归集/任务状态永远停在 pending。
+              //    发币完成前被终止，导致 MUSD 已扣但用户没收到。
               try {
                 await doIssueMusd();
-                if (alreadyConsolidated) {
-                  // 之前已归集（仅 MUSD 重试到此）→ 链上 USDC 已转走，基线回退到 post-归集值
-                  await env.KV?.put(balanceKey, previousBalance);
-                } else {
-                  try {
-                    const res = await consolidateUsdc(env, diff, privyUserId);
-                    if (res) {
-                      await env.KV?.put(consolDoneKey, '1', { expirationTtl: 86400 * 7 });
-                      console.log(`[DepositMonitor] ✅ USDC consolidated → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${diff.toString()} txHash=${res.txHash}`);
-                    }
-                    // 🔧 回退基线到 post-归集值（=previousBalance），避免 KV 高水位漏检：
-                    // 成功→链上已降回 previousBalance；未执行/失败→保留 USDC，下轮重新检测重试归集。
-                    await env.KV?.put(balanceKey, previousBalance);
-                  } catch (consolErr: any) {
-                    await env.KV?.put(balanceKey, previousBalance); // 归集失败，回退基线下轮重试
-                    console.error(`[DepositMonitor] ❌ 归集失败(MUSD 已发放)，USDC 留用户子地址下轮重试: ${consolErr.message}`, consolErr);
-                  }
-                }
+                // 基线回退到 previousBalance：本轮增量已处理完毕（发币或跳过均已终结），
+                // 避免高水位卡住导致漏检；不再依赖归集是否成功来决定基线（归集已解耦）。
+                await env.KV?.put(balanceKey, previousBalance);
                 if (depositTaskNo && env.D1_SAFEHERON_DATABASE) {
                   try {
                     const { drizzle: drzlT2 } = await import('drizzle-orm/d1');
@@ -1325,14 +1283,14 @@ export async function checkWalletDeposits(
                   } catch { /* ignore */ }
                 }
               } catch (err: any) {
-                console.error(`[DepositMonitor] ❌ 入金归集/发币失败: userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`, err);
+                console.error(`[DepositMonitor] ❌ 入金发币失败: userId=${privyUserId} amount=${mintAmount.toString()} error=${err.message}`, err);
                 if (depositTaskNo && env.D1_SAFEHERON_DATABASE) {
                   try {
                     const { drizzle: drzlT3 } = await import('drizzle-orm/d1');
                     await markFailedFinal(drzlT3(env.D1_SAFEHERON_DATABASE), depositTaskNo, err.message);
                   } catch { /* ignore */ }
                 }
-                // 失败删除防重 key，允许下次重试（consolDoneKey 保证不重复归集）
+                // 失败删除防重 key，允许下次重试
                 await env.KV?.delete(dedupKey).catch(() => {});
               }
             } else {
@@ -1455,35 +1413,9 @@ export async function checkWalletDeposits(
           }
         }
 
-        // 🔥 Solana USDC 残留兜底归集（解耦于 delta 检测）：
-        // 用户子地址的 USDC 应在入金处理后归零；若上一轮「铸了 MUSD 但没归集」
-        //（旧代码 alreadyMinted 分支跳过 / 归集失败 / 进程中断），KV 基线会卡在高水位，
-        // delta 门 (current>previous) 永远进不去 → USDC 永久孤儿。这里以「链上余额>0」为准
-        // 把残留全额扫到金库，自愈这类卡单、也兜底未来任何归集缺口。
-        // 安全性：①不铸 MUSD（铸币由 delta 路径 + musd:mint:dedup 负责，此处只搬 USDC）；
-        //        ②不写 deposits/ledger（避免重复记账）；③进入 else 分支意味着该余额在更早一轮
-        //          已被 delta 门检测并入账过（已铸 MUSD），不会出现「未上账先扫走」的竞态吞单；
-        //        ④不改 balanceKey，以链上余额为唯一真相（成功→下轮 current=0 自动跳过；失败→保留重试）。
-        if (chain === 'solana' && symbol === 'USDC' && currentBigInt > 0n
-            && privyUserId && privyUserId !== 'unknown'
-            && env.DEPOSIT_DIRECT_ENABLED !== 'false') {
-          // 短锁防与 delta 路径的后台异步归集竞态（避免同一笔残留被重复广播）
-          const residualLockKey = `consol:residual:solana:USDC:${walletAddress}`;
-          if (await env.KV?.get(residualLockKey)) {
-            console.log(`[DepositMonitor] ⏭️ 残留 USDC 归集冷却中，skip: ${walletAddress.slice(0, 12)}…`);
-          } else {
-            await env.KV?.put(residualLockKey, '1', { expirationTtl: 180 });
-            try {
-              console.log(`[DepositMonitor] 🧹 检测到未归集残留 USDC ${balanceResult.formatted}，兜底归集 userId=${privyUserId}...`);
-              const res = await consolidateUsdc(env, currentBigInt, privyUserId);
-              if (res) {
-                console.log(`[DepositMonitor] ✅ 残留 USDC 兜底归集 → ${res.destType}(${res.destAddress}): userId=${privyUserId} amount=${currentBigInt} txHash=${res.txHash}`);
-              }
-            } catch (residualErr: any) {
-              console.error(`[DepositMonitor] ❌ 残留 USDC 兜底归集失败，下轮重试: ${residualErr.message}`, residualErr);
-            }
-          }
-        }
+        // 归集不再在检测时兜底做——任何链上余额>0 的活跃地址都会被策略执行器
+        // （collection-executor.ts）每轮全量扫到，按 collection_strategies 配置的
+        // 触发阈值/批次/Gas 闸门执行，此处不再需要单独的"残留兜底归集"分支。
       }
 
     } catch (error) {
@@ -1648,11 +1580,12 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     //   2) 非 Solana 链（ETH/TRON 等）且 DeBridge 开启 → 跨链桥到 Solana USDC
     // 审计仍记 Ledger 事件。注：DeBridge 关闭时(direct 模式)ETH/TRON 为最终入账，仍需写表。
     // Direct 模式下 Solana USDT 也是最终入账（直接发 MUSD），不是中间态。
+    // ⚠️ 不重命名 effectiveTokenId：trade-core 的 mullet_deposit_withdraw_config 已注册
+    // Solana/USDT 为独立生效币种（与 Solana/USDC 同级），此前把它强制记成 SOL_USDC 只是
+    // chain_deposits 这张表自己的历史遗留，与 musd_deposit.coin_key（走 resolveSourceChainInfo，
+    // 一直如实记 SOL_USDT）不一致，会让同一行 token_id 和 sourceContractAddress 自相矛盾。
     const isSolanaUsdtDirect = chainId === 'SOL' && deposit.token === 'USDT' &&
       env.DEPOSIT_SWAP_ENABLED === 'false' && env.DEPOSIT_DIRECT_ENABLED !== 'false';
-    if (isSolanaUsdtDirect) {
-      effectiveTokenId = 'SOL_USDC'; // Solana USDT direct 模式：Java 以 coinKey=SOL_USDC 回调 trade-core
-    }
     const isConversionIntermediate =
       (chainId === 'SOL' && deposit.token !== 'USDC' && !isSolanaUsdtDirect) ||
       (chainId !== 'SOL' && env.DEPOSIT_DEBRIDGE_ENABLED === 'true');

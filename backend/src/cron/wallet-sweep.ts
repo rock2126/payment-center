@@ -402,71 +402,55 @@ export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swe
         return;
       }
       try {
-        // 走入账管线：检测余额 → 发 MUSD → 归集到金库（consolidateUsdc）。幂等。
-        // ⚠️ 归集明细只记真实链上转账（真 txHash）——此前管线一返回就 sink confirmed
-        //    （txHash=null），存量余额（检测游标已越过）实际零转账也被记成功。
+        // 走入账管线：检测余额 → 发 MUSD（不归集——归集统一在这里做，遵守策略的触发阈值/
+        // 批次/Gas 闸门，不再有入账管线内置的即时归集旁路）。
         const detected = await checkWalletDeposits(env, 'solana', e.address, e.userId);
         console.log(`[WalletSweep:SOL] ✅ ${e.address.slice(0,12)}… ${balance} ${e.symbol} 已入账管线 detected=${detected.length}`);
 
-        if (addrSet) {
-          // 手动归集（管理员点名地址）：管线跑完后重读余额，把剩余存量直接归集转账。
-          // consolidateUsdc/Usdt 返回真实 txHash；余额已被管线归集清零则无转账、不落明细。
-          const remainResp = await fetch(rpcUrl, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTokenAccountBalance', params: [e.ata] }),
-          });
-          const remainData = await remainResp.json() as any;
-          const remainMicro = BigInt(remainData?.result?.value?.amount ?? '0');
-          if (remainMicro > 0n) {
-            const res = e.symbol === 'USDT'
-              ? await consolidateUsdt(env, remainMicro, e.userId)
-              : await consolidateUsdc(env, remainMicro, e.userId);
-            if (res) {
-              console.log(`[WalletSweep:SOL] ✅ 手动归集存量 ${e.address.slice(0,12)}… ${Number(remainMicro) / 1e6} ${e.symbol} → ${res.destType} txHash=${res.txHash}`);
-              opts?.sink?.({
-                chainId: 'SOL', token: e.symbol, userId: e.userId,
-                fromAddress: e.address, toWallet: res.destAddress ?? destAddress,
-                amountMicro: remainMicro.toString(), txHash: res.txHash, gasFee: null,
-                status: 'confirmed',
-              });
-            } else {
-              console.warn(`[WalletSweep:SOL] ⚠️ 手动归集无可用目标金库，跳过 ${e.address.slice(0,12)}…`);
-            }
-          } else if (detected.length > 0) {
-            console.log(`[WalletSweep:SOL] 存量已被入账管线归集清零，无需二次转账 ${e.address.slice(0,12)}…`);
-          }
-        } else if (e.symbol === 'USDT' && balance > 0) {
-          // 自动路径 USDT 兜底归集：checkWalletDeposits 只在检测到新增余额时调 consolidateUsdt，
-          // 历史已处理存量（KV 水位已匹配）不会触发。此处直接对链上余额再归集一次。
-          // consol:done:usdt: key 防重。自动路径不落归集明细（真实转账审计在入金链路 taskLog）。
-          const consolKey = `consol:done:usdt:sweep:${e.address}`;
-          const amountMicro = BigInt(Math.round(balance * 1_000_000));
-          const alreadySwept = await env.KV?.get(consolKey);
-          if (!alreadySwept) {
-            try {
-              const res = await consolidateUsdt(env, amountMicro, e.userId);
-              if (res) {
-                await env.KV?.put(consolKey, '1', { expirationTtl: 3600 });
-                console.log(`[WalletSweep:SOL] ✅ USDT consolidated ${e.address.slice(0,12)}… ${balance} → ${res.destType} txHash=${res.txHash}`);
-              }
-            } catch (e2: any) {
-              console.warn(`[WalletSweep:SOL] ⚠️ USDT consolidation failed ${e.address.slice(0,12)}…: ${e2.message}`, e2);
-            }
-          }
+        // 管线跑完后重读链上真实余额再归集（而非用批量预取的旧值），
+        // consolidateUsdc/Usdt 返回真实 txHash；余额已被并发的其他路径清零则跳过、不落明细。
+        const remainResp = await fetch(rpcUrl, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTokenAccountBalance', params: [e.ata] }),
+        });
+        const remainData = await remainResp.json() as any;
+        const remainMicro = BigInt(remainData?.result?.value?.amount ?? '0');
+
+        if (remainMicro <= 0n) {
+          console.log(`[WalletSweep:SOL] 存量已被清零，无需转账 ${e.address.slice(0,12)}…`);
+          return;
         }
 
-        swept++;
-      } catch (err: any) {
-        console.error(`[WalletSweep:SOL] ❌ ${e.address.slice(0,12)}… ${e.symbol} error=${err.message}`, err);
-        // 真实失败才落失败明细（仅手动归集需要给管理员反馈；自动路径审计在入金链路）
-        if (addrSet) {
+        const res = e.symbol === 'USDT'
+          ? await consolidateUsdt(env, remainMicro, e.userId)
+          : await consolidateUsdc(env, remainMicro, e.userId);
+        if (res) {
+          console.log(`[WalletSweep:SOL] ✅ 归集 ${e.address.slice(0,12)}… ${Number(remainMicro) / 1e6} ${e.symbol} → ${res.destType} txHash=${res.txHash}`);
+          opts?.sink?.({
+            chainId: 'SOL', token: e.symbol, userId: e.userId,
+            fromAddress: e.address, toWallet: res.destAddress ?? destAddress,
+            amountMicro: remainMicro.toString(), txHash: res.txHash, gasFee: null,
+            status: 'confirmed',
+          });
+          swept++;
+        } else {
+          console.warn(`[WalletSweep:SOL] ⚠️ 无可用目标金库，跳过 ${e.address.slice(0,12)}…`);
           opts?.sink?.({
             chainId: 'SOL', token: e.symbol, userId: e.userId,
             fromAddress: e.address, toWallet: destAddress,
-            amountMicro: amountMicroStr, txHash: null, gasFee: null,
+            amountMicro: remainMicro.toString(), txHash: null, gasFee: null,
             status: 'confirmation_failed',
           });
+          failed++;
         }
+      } catch (err: any) {
+        console.error(`[WalletSweep:SOL] ❌ ${e.address.slice(0,12)}… ${e.symbol} error=${err.message}`, err);
+        opts?.sink?.({
+          chainId: 'SOL', token: e.symbol, userId: e.userId,
+          fromAddress: e.address, toWallet: destAddress,
+          amountMicro: amountMicroStr, txHash: null, gasFee: null,
+          status: 'confirmation_failed',
+        });
         failed++;
       }
     }));
