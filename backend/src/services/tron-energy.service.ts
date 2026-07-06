@@ -201,29 +201,10 @@ export async function ensureEnergyForCollection(
     console.log(`[TronEnergy] Rented ${need} energy for ${userAddress} via ${result.provider}, orderId=${result.orderId}`);
     return { action: 'rented', txHash: result.orderId };
   } catch (e) {
-    console.error('[TronEnergy] Rental failed, falling back to TRX transfer:', e);
-  }
-
-  // 降级：第三方租赁失败 → 用平台 sponsor 钱包直接发 TRX 给该地址，
-  // 让其自行烧 TRX 完成 TRC-20 归集/桥接（比租赁贵，仅作兜底）。
-  const sponsorKey = env.TRON_SPONSOR_PRIVATE_KEY;
-  if (!sponsorKey) {
-    console.error('[TronEnergy] TRON_SPONSOR_PRIVATE_KEY 未配置，无法降级发 TRX');
-    return { action: 'none' };
-  }
-  try {
-    const { TronWeb } = await import('tronweb');
-    const fallbackTrx = parseFloat((env as any).TRON_ENERGY_FALLBACK_TRX ?? '') || 30;
-    const fullHost = env.ANKR_API_KEY
-      ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}`
-      : 'https://api.trongrid.io';
-    const tronWeb = new TronWeb({ fullHost, privateKey: sponsorKey });
-    const tx = await tronWeb.trx.sendTransaction(userAddress, Math.round(fallbackTrx * 1_000_000));
-    const txHash = (tx as any)?.txid || (tx as any)?.transaction?.txID || '';
-    console.log(`[TronEnergy] Fallback: sent ${fallbackTrx} TRX to ${userAddress}, tx=${txHash}`);
-    return { action: 'trx_sent', txHash };
-  } catch (e) {
-    console.error('[TronEnergy] Fallback TRX transfer failed:', e);
+    // 租赁失败不降级发 TRX 自烧：自烧 ~15 TRX/笔，比租赁贵 3 倍，
+    // 且 TronSave 余额不足时兜底会连带掏空 Gas 水龙头。本轮跳过该地址即可——币留在
+    // 用户子地址（平台托管，无风险），TronSave 余额恢复后下一轮巡检自动重试。
+    console.error('[TronEnergy] Rental failed, skip this round:', e);
     return { action: 'none' };
   }
 }
@@ -231,7 +212,6 @@ export async function ensureEnergyForCollection(
 /**
  * 激活 + 补带宽 TRX：给「未激活」的子地址发一笔小额 TRX。
  *
- * 根治背景：
  *  1. TronSave 对「未激活地址」直接拒租能量（TSAS:466 RECEIVER_ADDRESS_NOT_ACTIVE），
  *     所以必须先激活账户、再租能量 —— 本函数须在 ensureEnergyForCollection 之前调用。
  *  2. 未激活账户没有任何免费带宽，TRC-20 转账既缺能量又缺带宽，根本发不出。
