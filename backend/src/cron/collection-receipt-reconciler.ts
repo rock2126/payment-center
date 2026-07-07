@@ -17,8 +17,8 @@
 import { drizzle } from 'drizzle-orm/d1';
 import { eq } from 'drizzle-orm';
 import type { Env } from '../index';
-import { collectionTasks, collectionTransactions } from '../database/privy-schema';
-import { applyFailStreakUpdates } from './collection-executor';
+import { collectionTasks, collectionTransactions, gasTransactions } from '../database/privy-schema';
+import { applyFailStreakUpdates, toGasDisplay } from './collection-executor';
 import type { SweepRecord } from './wallet-sweep';
 
 const BATCH = 25;
@@ -105,6 +105,7 @@ export async function reconcileCollectionReceipts(env: Env): Promise<{ scanned: 
     txHash:      collectionTransactions.txHash,
     fromAddress: collectionTransactions.fromAddress,
     collectedAt: collectionTransactions.collectedAt,
+    gasFee:      collectionTransactions.gasFee,
     chainId:     collectionTasks.chainId,
     token:       collectionTasks.token,
   }).from(collectionTransactions)
@@ -143,13 +144,30 @@ export async function reconcileCollectionReceipts(env: Env): Promise<{ scanned: 
       }
     }
 
+    // TRON：广播时已写入能量租赁成本（链下付给 TronSave，链上查不到），checkTron 拿到的
+    // fee 只是带宽/净额烧损部分——两者来源不同，须相加而非覆盖，否则能量成本会被冲掉。
+    let gasFeeUpdate: string | null = verdict.gasFee;
+    if (chain === 'TRON' && verdict.gasFee != null && r.gasFee) {
+      try { gasFeeUpdate = (BigInt(r.gasFee) + BigInt(verdict.gasFee)).toString(); } catch { /* 既有值非数字，退回原始覆盖 */ }
+    }
+
     try {
       await db.update(collectionTransactions)
-        .set({ status: verdict.final, ...(verdict.gasFee != null ? { gasFee: verdict.gasFee } : {}), updatedAt: Date.now() })
+        .set({ status: verdict.final, ...(gasFeeUpdate != null ? { gasFee: gasFeeUpdate } : {}), updatedAt: Date.now() })
         .where(eq(collectionTransactions.txId, r.txId));
     } catch (e: any) {
       console.error(`[ReceiptReconcile] 状态回写失败 txId=${r.txId}: ${e.message}`, e);
       continue;
+    }
+
+    // 同步「Gas费钱包管理」的 gas_transactions：txId 与 collection_transactions 共用同一个值。
+    try {
+      const disp = gasFeeUpdate != null ? toGasDisplay(chain, gasFeeUpdate) : null;
+      await db.update(gasTransactions)
+        .set({ status: verdict.final, ...(disp ? { gasAmount: disp.amount } : {}), updatedAt: Date.now() })
+        .where(eq(gasTransactions.txId, r.txId));
+    } catch (e: any) {
+      console.error(`[ReceiptReconcile] gas_transactions 回写失败 txId=${r.txId}: ${e.message}`, e);
     }
 
     if (verdict.final === 'confirmed') out.confirmed++; else out.failed++;

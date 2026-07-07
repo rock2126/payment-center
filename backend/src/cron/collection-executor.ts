@@ -18,7 +18,7 @@
 import { drizzle } from 'drizzle-orm/d1';
 import { and, eq, gte, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Env } from '../index';
-import { collectionStrategies, collectionTasks, collectionTransactions, collectionFailStreaks } from '../database/privy-schema';
+import { collectionStrategies, collectionTasks, collectionTransactions, collectionFailStreaks, gasTransactions } from '../database/privy-schema';
 import { sendLarkAlert } from '../services/hot-wallet-monitor';
 import {
   sweepSolanaTokens, sweepEvmTokens, sweepTronUsdt, sweepEvmNative, sweepTronNative,
@@ -109,9 +109,27 @@ export function genTaskId(): string {
   return `DCRJ${stamp}${p(rand, 4)}`;
 }
 
-/** 生成内部交易 ID */
+/** 生成内部交易 ID。用 randomUUID 而非 Date.now()+弱随机数——sink() 可能被并发调用
+ * （EVM 归集改批量并发广播后），毫秒级时间戳 + 1e6 随机数在并发下有真实碰撞概率，
+ * 会导致 collection_transactions 唯一键冲突、整条记录被静默丢弃。 */
 function genTxId(): string {
-  return `ct_${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+  return `ct_${crypto.randomUUID().replace(/-/g, '')}`;
+}
+
+// gas_transactions 展示用：链 → Gas 币种 + 最小单位换算基数（与 trade-payment.ts 的 GAS_DIVISOR 保持一致）。
+// ⚠️ BSC 在本仓库有两种拼法并存：collection_tasks.chainId/对账巡检用外部约定 'BSC'，
+// wallet-sweep 的 SweepRecord/EVM_CHAINS 内部用 'BSC_BNB'——两个 key 都要收，否则从
+// collection_tasks 一侧读到 chainId='BSC' 的调用点会查不到导致金额不换算、币种错标。
+const CHAIN_GAS_CURRENCY: Record<string, string> = { SOL: 'SOL', TRON: 'TRX', ETH: 'ETH', BSC_BNB: 'BNB', BSC: 'BNB' };
+const CHAIN_GAS_DIVISOR: Record<string, number> = { SOL: 1e9, TRON: 1e6, ETH: 1e18, BSC_BNB: 1e18, BSC: 1e18 };
+
+/** 把归集 gasFee（链上最小单位字符串，sun/lamports/wei）换算成 gas_transactions 展示用的（币种, 可读数量）。 */
+export function toGasDisplay(chainId: string, gasFeeSmallestUnits: string | null): { currency: string; amount: string | null } {
+  const currency = CHAIN_GAS_CURRENCY[chainId] ?? chainId;
+  if (gasFeeSmallestUnits == null) return { currency, amount: null };
+  const divisor = CHAIN_GAS_DIVISOR[chainId];
+  if (!divisor) return { currency, amount: gasFeeSmallestUnits };
+  return { currency, amount: (parseFloat(gasFeeSmallestUnits) / divisor).toFixed(8) };
 }
 
 /** chainId 归一化别名集合（策略链 → sweep 记录可能出现的 chainId）。 */
@@ -134,8 +152,12 @@ async function sweepForChain(env: Env, chainId: string, opts: SweepOpts): Promis
     await sweepTronUsdt(env, opts); return;
   }
   if (c === 'ETH' || c === 'ETHEREUM' || c === 'BSC' || c === 'BNB' || c === 'BSC_BNB') {
-    if (token === 'ETH' || token === 'BNB') { await sweepEvmNative(env, opts); return; }
-    await sweepEvmTokens(env, opts); return;
+    // 显式限定到调用方本来要的那条 EVM 子链——不传的话 sweepEvmTokens/sweepEvmNative
+    // 会把 ETH+BSC 都扫一遍，另一条链广播成功的记录会被 sink() 的 chainId 过滤器丢弃。
+    const evmChainId = (c === 'BSC' || c === 'BNB' || c === 'BSC_BNB') ? 'BSC_BNB' : 'ETH';
+    const evmOpts = { ...opts, chainId: evmChainId };
+    if (token === 'ETH' || token === 'BNB') { await sweepEvmNative(env, evmOpts); return; }
+    await sweepEvmTokens(env, evmOpts); return;
   }
   console.warn(`[CollectionExec] 未知链 ${chainId}，跳过`);
 }
@@ -312,10 +334,11 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
     // 任务内只收本策略链 + 本币种的记录（sweepEvmTokens 会同时扫 ETH/BSC，需过滤保证任务一致）
     if (!(allowChains.has(r.chainId) && (!params.token || r.token === params.token))) return;
     records.push(r);
+    const txId = genTxId();
     try {
       await upsertTask(); // 策略路径：首笔明细出现才建任务行（空轮不刷屏）
       await db.insert(collectionTransactions).values({
-        txId:           genTxId(),
+        txId,
         taskId,
         tradeAccountId: r.userId ?? null,
         txHash:         r.txHash,
@@ -328,6 +351,19 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
       });
     } catch (e: any) {
       console.error(`[CollectionExec] write tx failed (task=${taskId}): ${e.message}`, e);
+      return; // collection_transactions 都没写成功，gas_transactions 用同一个 txId 关联也没有意义
+    }
+    // 同步写「Gas费钱包管理」页依赖的 gas_transactions；
+    // 复用同一个 txId，供 reconciler 拿到最终回执后按 txId 回写 status/gasAmount。
+    try {
+      const disp = toGasDisplay(r.chainId, r.gasFee);
+      await db.insert(gasTransactions).values({
+        txId, txHash: r.txHash, chainId: r.chainId, txType: 'collection', token: r.token,
+        gasCurrency: disp.currency, gasAmount: disp.amount,
+        fromAddress: r.fromAddress, toWallet: r.toWallet, status: r.status, tradedAt: Date.now(),
+      });
+    } catch (e: any) {
+      console.error(`[CollectionExec] write gas_transactions failed (task=${taskId}): ${e.message}`, e);
     }
   };
 

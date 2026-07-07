@@ -45,6 +45,11 @@ export interface SweepRecord {
 }
 export interface SweepOpts {
   token?:            string;
+  // 限定只处理这条 EVM 子链（'ETH' | 'BSC_BNB'）。sweepEvmTokens/sweepEvmNative 内部会
+  // 同时持有 ETH+BSC 两条链的配置，不传时会两条都扫——若调用方（executeCollection）本身
+  // 是按单链建的任务，另一条链扫出来的记录会被 sink() 的 chainId 过滤器静默丢弃（广播已
+  // 上链但两边任务都不会建账）。sweepForChain 现在总是显式传入，关掉这个串链风险。
+  chainId?:          string;
   minAmountMicro?:   bigint;
   maxWallets?:       number;
   addresses?:        string[];        // 仅归集这些地址（手动归集勾选行）；不传=全量
@@ -414,7 +419,7 @@ export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ s
   //（安全，下轮重试），绝不会出现「未入账先扫走」。
   // ⚠️ balance>0 是硬条件，不能只靠 >=minToken：手动归集传 minAmountMicro=0n 时 0>=0 恒真，
   // 会把已经被并发/更早一轮归集清零的钱包也当"待归集"选进来，白白广播一笔 0 转账
-  // （之前实测 ETH USDT 撞过：钱早被扫走，manualCollect 还在传 0 转账，回执超时又记成失败）。
+  // 钱早被扫走，manualCollect 还在传 0 转账，回执超时又记成失败。
   let funded = entries.filter(e => { const b = balanceByAta.get(e.ata) ?? 0; return b > 0 && b >= minToken; });
   // 策略驱动：单次最多处理 maxWallets 个钱包（按余额降序，先归集大额）
   if (opts?.maxWallets != null && funded.length > opts.maxWallets) {
@@ -541,9 +546,12 @@ export async function sweepEvmNative(env: Env, opts?: SweepOpts): Promise<{ swep
   const db     = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   if (!db) return { swept: 0, skipped: 0, failed: 0 };
 
-  // 策略驱动：token='ETH' 只处理 ETH 链，token='BNB' 只处理 BSC_BNB 链；不传则两条链都跑（保留旧行为）
+  // 优先按 opts.chainId 精确限定（sweepForChain 现在总是传）；没传时按 token 兜底
+  // （token='ETH' 只处理 ETH 链，token='BNB' 只处理 BSC_BNB 链），都不传则两条链都跑。
   const wantSymbol = opts?.token?.toUpperCase();
-  const chains = wantSymbol
+  const chains = opts?.chainId
+    ? EVM_CHAINS.filter((c) => c.chainId === opts.chainId)
+    : wantSymbol
     ? EVM_CHAINS.filter((c) => (c.chainId === 'ETH' ? 'ETH' : 'BNB') === wantSymbol)
     : EVM_CHAINS;
   const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
@@ -932,10 +940,16 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
     return { swept: 0, skipped: 0, failed: 0 };
   }
 
-  const chainTokenMap = [
+  // ⚠️ USDC/USDT 在 ETH 和 BSC 上 symbol 相同，opts.token 无法区分链——必须用 opts.chainId
+  // 精确限定，否则一次调用会把两条链都扫了：调用方（executeCollection）按单链建任务，
+  // sink() 只收自己链的记录，另一条链广播成功的记录会被静默丢弃（钱上链、账本无单）。
+  const allChainTokenMap = [
     { chainId: 'ETH', caip2: 'eip155:1',  evmId: 1,  rpcUrlFn: (e: Env) => `https://rpc.ankr.com/eth/${e.ANKR_API_KEY}`, tokens: ETH_TOKENS },
     { chainId: 'BSC_BNB', caip2: 'eip155:56', evmId: 56, rpcUrlFn: (e: Env) => `https://rpc.ankr.com/bsc/${e.ANKR_API_KEY}`, tokens: BSC_TOKENS },
   ];
+  const chainTokenMap = opts?.chainId
+    ? allChainTokenMap.filter((c) => c.chainId === opts.chainId)
+    : allChainTokenMap;
 
   let swept = 0, skipped = 0, failed = 0;
   const addrSet = opts?.addresses?.length ? new Set(opts.addresses) : null;
@@ -988,18 +1002,23 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
     }
     const cursorMaxLag = chain.evmId === 1 ? 25 : 100;
 
-    for (const f of toProcess) {
-      const w = { walletId: f.walletId, address: f.address, userId: f.userId };
-      const token = f.token;
-      const balance = f.balance;
-      {
+    // 小批次并发广播（与 SOL sweep 模型对齐）：去掉逐钱包串行 + 1s sleep，缩短单轮耗时，
+    // 降低整轮撞 Cron Trigger 墙钟上限、导致广播已成功但 sink() 未执行到的概率。
+    // 不同钱包各自独立 nonce（Privy 按 walletId 管理），并发广播互不冲突。
+    const CONCURRENCY = 5;
+    for (let i = 0; i < toProcess.length; i += CONCURRENCY) {
+      await Promise.all(toProcess.slice(i, i + CONCURRENCY).map(async (f) => {
+        const w = { walletId: f.walletId, address: f.address, userId: f.userId };
+        const token = f.token;
+        const balance = f.balance;
+
         // 并发触发（原生 cron 与 fast-tasks 撞车）防重：同一 (链,币种,地址) 拿不到锁就跳过，
         // 避免背靠背广播两笔转账（第一笔清零余额、第二笔必 revert，归集记录假失败）。
         const lockOk = await acquireSweepBroadcastLock(env, `${chain.chainId}:${token.symbol}:${w.address}`);
         if (!lockOk) {
           console.log(`[WalletSweep:EVM-TOKEN] ⏭️ ${chain.chainId} ${w.address.slice(0,10)}… ${token.symbol} 并发归集进行中，跳过`);
           skipped++;
-          continue;
+          return;
         }
         try {
           // ⚠️ 先入账再归集，防止 sweep 抢先把币扫走导致 deposit-monitor 检测不到。
@@ -1009,7 +1028,7 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
           if (!w.userId || w.userId === 'unknown') {
             console.warn(`[WalletSweep:EVM-TOKEN] ⏭️ ${chain.chainId} ${w.address.slice(0,10)}… 无 userId，跳过（避免未上账扫走）`);
             skipped++;
-            continue;
+            return;
           }
           try {
             const detected = await checkWalletDeposits(env, chainName, w.address, w.userId);
@@ -1019,12 +1038,12 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
           } catch (depositErr: any) {
             console.warn(`[WalletSweep:EVM-TOKEN] ⏭️ ${chain.chainId} ${w.address.slice(0,10)}… 入账检测失败，本轮不扫: ${depositErr.message}`, depositErr);
             skipped++;
-            continue;
+            return;
           }
           if (!(await depositCursorFresh(env, chainName, token.symbol, w.address, latestBlockRound, cursorMaxLag))) {
             console.warn(`[WalletSweep:EVM-TOKEN] ⏭️ ${chain.chainId} ${w.address.slice(0,10)}… ${token.symbol} 检测游标未追平链头，本轮不扫`);
             skipped++;
-            continue;
+            return;
           }
 
           // 检查 native 余额是否足够 gas；不足则从 faucet 自动补充（参考 auto-bridge autoSponsorWallet）
@@ -1037,7 +1056,7 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
             if (!gasFunded) {
               console.warn(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… auto-fund failed, skip ${token.symbol}`);
               skipped++;
-              continue;
+              return;
             }
           }
 
@@ -1076,8 +1095,7 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
           });
           failed++;
         }
-        await new Promise(r => setTimeout(r, 1000));
-      }
+      }));
     }
   }
 
@@ -1197,6 +1215,9 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       skipped++;
       continue;
     }
+    // 提到 try 外层：TronSave 能量租赁实付（sun）——一旦租成功钱就已经付了，即使后面
+    // 广播失败也要能在 catch 里把这笔真实成本记下来，不能让 let 作用域困在 try 块内。
+    let energyCostSun = '0';
     try {
       // 先入账再归集，防止 sweep 抢先扫走导致 deposit-monitor 检测不到。
       // ① userId 未知 → 不扫（检测/发币都做不了，扫走=必吞单，与 SOL 路径对齐）
@@ -1245,6 +1266,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         const er = await ensureEnergyForCollection(w.address, env);
         const st = await checkEnergy(w.address, env).catch(() => null);
         energyReady = er.action === 'rented' || !!st?.hasEnoughEnergy;
+        if (er.action === 'rented' && er.costTrxSun) energyCostSun = er.costTrxSun;
 
         // 3) 带宽两个来源任一即可：地址自持 ≥1 TRX 烧带宽，或已激活账户的每日免费带宽
         //   （600 > 一次 TRC-20 的 268）。不能一刀切要求持有 TRX——0 TRX 但免费带宽满额的
@@ -1304,20 +1326,24 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       if (!txid) throw new Error('TRON USDT broadcast failed for both 1b and 1c');
 
       // 广播后立刻落库（confirming），回执/手续费由 reconciler 用 TRON 原生 API 异步推进
-      console.log(`[WalletSweep:TRON-USDT] 📤 已广播 ${w.address.slice(0,12)}… ${Number(balance) / 1e6} USDT → LB txid=${txid}`);
+      console.log(`[WalletSweep:TRON-USDT] 📤 已广播 ${w.address.slice(0,12)}… ${Number(balance) / 1e6} USDT → LB txid=${txid} energyCostSun=${energyCostSun}`);
+      // gasFee 先写入能量租赁成本（sun）；带宽/净额烧损部分由 reconciler 用链上真实
+      // fee 字段累加补齐（checkTron 只查得到带宽部分，能量走链下 TronSave 支付查不到）。
       await opts?.sink?.({
         chainId: 'TRON', token: 'USDT', userId: w.userId ?? undefined,
         fromAddress: w.address, toWallet: lbTronAddress,
-        amountMicro: balance.toString(), txHash: txid, gasFee: null,
+        amountMicro: balance.toString(), txHash: txid, gasFee: energyCostSun !== '0' ? energyCostSun : null,
         status: 'on_chain_confirming',
       });
       swept++;
     } catch (e: any) {
       console.error(`[WalletSweep:TRON-USDT] ❌ ${w.address.slice(0,12)}… err=${e.message}`, e);
+      // 能量租赁一旦成功钱就已花掉——即使后面广播/签名失败，这笔真实成本也不能丢，
+      // 否则 TronSave 账单和归集 Gas 费统计对不上（花了钱却查无此单）。
       await opts?.sink?.({
         chainId: 'TRON', token: 'USDT', userId: w.userId ?? undefined,
         fromAddress: w.address, toWallet: lbTronAddress ?? '',
-        amountMicro: '0', txHash: null, gasFee: null,
+        amountMicro: '0', txHash: null, gasFee: energyCostSun !== '0' ? energyCostSun : null,
         status: 'confirmation_failed',
       });
       failed++;

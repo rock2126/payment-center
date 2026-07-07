@@ -27,9 +27,9 @@
 import { drizzle } from 'drizzle-orm/d1';
 import { eq } from 'drizzle-orm';
 import type { Env } from '../index';
-import { collectionTasks, collectionTransactions, userDepositAddresses } from '../database/privy-schema';
+import { collectionTasks, collectionTransactions, gasTransactions, userDepositAddresses } from '../database/privy-schema';
 import { sendLarkAlert } from '../services/hot-wallet-monitor';
-import { genTaskId } from './collection-executor';
+import { genTaskId, toGasDisplay } from './collection-executor';
 import { checkEvm, checkSol, checkTron } from './collection-receipt-reconciler';
 import { TOKEN_CONFIG, getNewTronTokenTransfersMulti, getNewSolanaTokenTransfers } from '../routes/deposit-monitor';
 
@@ -292,11 +292,20 @@ async function backfillMissingCollection(
     status: 'completed', createdAt: eventTimeMs, updatedAt: eventTimeMs,
   }).onConflictDoNothing();
 
+  const txId = `ct_vaultrecon_${c.txHash.replace(/^0x/, '').slice(0, 10)}`;
   await db.insert(collectionTransactions).values({
-    txId: `ct_vaultrecon_${c.txHash.replace(/^0x/, '').slice(0, 10)}`,
+    txId,
     taskId, tradeAccountId, txHash: c.txHash, fromAddress, toWallet: c.toWallet,
     amount: amountStr, gasFee, status: 'confirmed',
     collectedAt: eventTimeMs, createdAt: eventTimeMs, updatedAt: eventTimeMs,
+  }).onConflictDoNothing();
+
+  const disp = toGasDisplay(c.chainId, gasFee);
+  await db.insert(gasTransactions).values({
+    txId, txHash: c.txHash, chainId: c.chainId, txType: 'collection', token: c.token,
+    gasCurrency: disp.currency, gasAmount: disp.amount,
+    fromAddress, toWallet: c.toWallet, status: 'confirmed',
+    tradedAt: eventTimeMs, createdAt: eventTimeMs, updatedAt: eventTimeMs,
   }).onConflictDoNothing();
 
   const amountDisplay = (Number(c.amountMicro) / 1e6).toFixed(6);

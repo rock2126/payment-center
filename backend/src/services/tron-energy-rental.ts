@@ -48,6 +48,7 @@ export interface RentalResult {
   orderId: string;
   energyGranted: number;
   provider: EnergyProvider;
+  costTRX?: string; // 本次租赁实付 TRX（估价，来自 quote），供归集 Gas费统计并入能量成本
 }
 
 const DEFAULT_BASE_URL = 'https://api.tronsave.io';
@@ -226,6 +227,7 @@ export async function rentEnergy(params: RentEnergyParams): Promise<RentalResult
     orderId,
     energyGranted: energyAmount,
     provider: 'tronsave',
+    costTRX: quote?.costTRX,
   };
 }
 
