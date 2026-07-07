@@ -24,8 +24,7 @@ import type { D1KVAdapter } from '../services/d1-kv-adapter';
 import { LiFiSwapService } from '../services/lifiSwapService';
 import { recordLedgerEvent, completeDeposit, reportChannelException } from '../services/ledger';
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
-import { issueMusdToUser } from '../services/deposit-issuance';
-import { musdMinDepositGate, rollbackAccumulatedClaim } from '../services/musd-min-gate';
+import { musdMinDepositGate, issueGatedMusdItems } from '../services/musd-min-gate';
 import { createTask, markConfirmed, markFailedFinal } from '../services/taskLog';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -1006,10 +1005,9 @@ export async function checkWalletDeposits(
                 //    scheduled() 返回后可能回收执行上下文，未 await 的嵌套 Promise 链可能在网络往返
                 //    完成前被终止，导致 musd_deposit 写入（含本文件的诊断日志）静默永不执行。
                 if (gateD.issue) try {
-                  // 发放失败须立即释放累计行认领（窄捕获：只在 issueMusdToUser 本身失败时回滚）
-                  const { txHash: sig, signer, musdAddress: issuedMusdAddrD } = await issueMusdToUser(env, gateD.totalMicro, privyUserId, musdIssueTxKeyD)
-                    .catch(async (e) => { await rollbackAccumulatedClaim(env, musdIssueTxKeyD); throw e; });
-                  console.log(`[DepositMonitor] ✅ MUSD issued (direct, ${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
+                  // 逐笔独立发放（本笔 + 认领到的累计行各自一笔 Safeheron 交易）；
+                  // 失败的累计行自动回滚认领，本笔失败会在此统一抛出。
+                  const { currentTxHash: sig, currentMusdAddress: issuedMusdAddrD } = await issueGatedMusdItems(env, gateD, privyUserId, 'direct');
                   // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
                   //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
                   if (env.D1_SAFEHERON_DATABASE && issuedMusdAddrD) {
@@ -1022,9 +1020,7 @@ export async function checkWalletDeposits(
                         tradeAccountId: privyUserId,
                         musdAddress: issuedMusdAddrD,
                         musdTxHash: null,
-                        // 触发行金额 = 发放总额（含认领的累计行）：Java 单回调上账总额，
-                        // 认领行已转 merged 终态不再进轮询（单签名多回调会被 trade-core 幂等吞）
-                        amount: (Number(gateD.totalMicro) / 1_000_000).toFixed(6),
+                        amount: (Number(mintAmount) / 1_000_000).toFixed(6),
                         coinKey: ckD,
                         depositTxHash: issuanceTxKey,
                         safeheronTxKey: musdIssueTxKeyD,
@@ -1042,7 +1038,7 @@ export async function checkWalletDeposits(
                     await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrD ?? '', amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD}` });
                   }
                 } catch (issueErrD: any) {
-                  console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${gateD.totalMicro.toString()} error=${issueErrD.message}`, issueErrD);
+                  console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${mintAmount.toString()} error=${issueErrD.message}`, issueErrD);
                   await env.KV?.delete(dedupKey);
                 }
               } else {
@@ -1075,10 +1071,8 @@ export async function checkWalletDeposits(
                 // 最低入金累计闸门：未达 (账户,链+币种) 累计最低额 → 只落累计行不发放
                 const gateUsdt = await musdMinDepositGate(env, { tradeAccountId: privyUserId, amountMicro: mintAmountUsdt, chain, symbol, depositTxHash: issuanceTxKeyUsdt, safeheronTxKey: musdIssueTxKeyUsdt });
                 if (gateUsdt.issue) try {
-                  // 发放失败须立即释放累计行认领（窄捕获）
-                  const { txHash: sig, signer, musdAddress: issuedMusdAddrUsdt } = await issueMusdToUser(env, gateUsdt.totalMicro, privyUserId, musdIssueTxKeyUsdt)
-                    .catch(async (e) => { await rollbackAccumulatedClaim(env, musdIssueTxKeyUsdt); throw e; });
-                  console.log(`[DepositMonitor] ✅ MUSD issued (Solana USDT direct, ${signer}): userId=${privyUserId} amount=${mintAmountUsdt.toString()} sig=${sig}`);
+                  // 逐笔独立发放（本笔 + 认领到的累计行各自一笔 Safeheron 交易）
+                  const { currentTxHash: sig, currentMusdAddress: issuedMusdAddrUsdt } = await issueGatedMusdItems(env, gateUsdt, privyUserId, 'Solana USDT direct');
                   // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
                   //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
                   if (env.D1_SAFEHERON_DATABASE && issuedMusdAddrUsdt) {
@@ -1091,8 +1085,7 @@ export async function checkWalletDeposits(
                         tradeAccountId: privyUserId,
                         musdAddress: issuedMusdAddrUsdt,
                         musdTxHash: null,
-                        // 触发行金额 = 发放总额（含认领的累计行），见 musd-min-gate 注释
-                        amount: (Number(gateUsdt.totalMicro) / 1_000_000).toFixed(6),
+                        amount: (Number(mintAmountUsdt) / 1_000_000).toFixed(6),
                         coinKey: ckUsdt,
                         depositTxHash: issuanceTxKeyUsdt,
                         safeheronTxKey: musdIssueTxKeyUsdt,
@@ -1183,10 +1176,8 @@ export async function checkWalletDeposits(
                 // 最低入金累计闸门：未达 (账户,链+币种) 累计最低额 → 只落累计行不发放（归集已完成）
                 const gate1 = await musdMinDepositGate(env, { tradeAccountId: privyUserId, amountMicro: mintAmount, chain, symbol, depositTxHash: issuanceTxKey1, safeheronTxKey: musdIssueTxKey1 });
                 if (!gate1.issue) return;
-                // 发放失败须立即释放累计行认领（窄捕获），再向上抛给外层任务日志
-                const { txHash: sig, signer, musdAddress: issuedMusdAddr1 } = await issueMusdToUser(env, gate1.totalMicro, privyUserId, musdIssueTxKey1)
-                  .catch(async (e) => { await rollbackAccumulatedClaim(env, musdIssueTxKey1); throw e; });
-                console.log(`[DepositMonitor] ✅ MUSD issued (${signer}): userId=${privyUserId} amount=${mintAmount.toString()} sig=${sig}`);
+                // 逐笔独立发放（本笔 + 认领到的累计行各自一笔 Safeheron 交易），再向上抛给外层任务日志
+                const { currentTxHash: sig, currentMusdAddress: issuedMusdAddr1 } = await issueGatedMusdItems(env, gate1, privyUserId, 'Solana USDC');
                 // 🔥 写 musd_deposit(pending)：供 Java 轮询回调 trade-core（MUSD 钱包地址+MUSD tx）；
                 //    webhook/兜底轮询按 safeheronTxKey 翻 confirmed。
                 if (env.D1_SAFEHERON_DATABASE && issuedMusdAddr1) {
@@ -1199,8 +1190,7 @@ export async function checkWalletDeposits(
                       tradeAccountId: privyUserId,
                       musdAddress: issuedMusdAddr1,
                       musdTxHash: null,
-                      // 触发行金额 = 发放总额（含认领的累计行），见 musd-min-gate 注释
-                      amount: (Number(gate1.totalMicro) / 1_000_000).toFixed(6),
+                      amount: (Number(mintAmount) / 1_000_000).toFixed(6),
                       coinKey: ck1,
                       depositTxHash: issuanceTxKey1,
                       safeheronTxKey: musdIssueTxKey1,
@@ -1729,11 +1719,10 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
           // 保持"任何一侧都未入账"的一致性；达标笔会连同累计一起发放+上账）
           const gate2 = await musdMinDepositGate(env, { tradeAccountId, amountMicro: mintAmountForD1, chain: deposit.chain, symbol: deposit.token, depositTxHash: issuanceTxKey2, safeheronTxKey: musdIssueTxKey });
           if (gate2.issue) try {
-            // ── 发币（await：成功才上账；失败立即释放累计行认领——窄捕获）──
-            const { txHash: mintSig, signer, musdAddress: issuedMusdAddr } = await issueMusdToUser(env, gate2.totalMicro, tradeAccountId, musdIssueTxKey)
-              .catch(async (e) => { await rollbackAccumulatedClaim(env, musdIssueTxKey); throw e; });
+            // ── 逐笔独立发币（本笔 + 认领到的累计行各自一笔 Safeheron 交易；成功才上账）──
+            const { currentTxHash: mintSig, currentMusdAddress: issuedMusdAddr } = await issueGatedMusdItems(env, gate2, tradeAccountId, 'MUSD Mint');
             console.log(
-              `[MUSD Mint] (${signer}) deposit=${depositId} tradeAccountId=${tradeAccountId}`,
+              `[MUSD Mint] deposit=${depositId} tradeAccountId=${tradeAccountId}`,
               `amount=${mintAmountForD1.toString()} sig=${mintSig} musdWallet=${issuedMusdAddr}`,
             );
             // 🔥 写 musd_deposit(pending)：MUSD 到账表，供 Java 轮询回调 trade-core（用 MUSD 钱包地址+MUSD tx）。
@@ -1748,8 +1737,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
                   tradeAccountId,
                   musdAddress: issuedMusdAddr,
                   musdTxHash: null,                 // 确认后由 webhook 回填真实链上 tx
-                  // 触发行金额 = 发放总额（含认领的累计行），见 musd-min-gate 注释
-                  amount: (Number(gate2.totalMicro) / 1_000_000).toFixed(6),
+                  amount: (Number(mintAmountForD1) / 1_000_000).toFixed(6),
                   coinKey: ck4,
                   depositTxHash: issuanceTxKey2,
                   safeheronTxKey: musdIssueTxKey,
