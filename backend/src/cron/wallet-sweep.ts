@@ -159,6 +159,29 @@ async function getEvmGasPriceWei(rpcUrl: string): Promise<bigint> {
 // 广播+落 confirming 记录，绝不在广播后做任何长等待（截断丢账的根源）。
 
 /**
+ * 归集前置对账闸：入金检测游标必须已追平链头，才允许扫走该地址的余额。
+ *
+ * checkWalletDeposits 内部把扫描 RPC 错误按币种 catch 吞掉，
+ * 对外返回空数组——sweep 无法区分"确实没有新入金"和"检测刚才失败了"。
+ * 入金后 4 分钟，sweep 的前置检测恰好 RPC 抖动返回空、游标冻结在入金块之前，sweep 照扫 →
+ * 币进金库但入金单/MUSD 全无此单；扫完余额归零，地址不再被任何路径扫描，游标永久冻结。
+ * 游标滞后 = 最近一次检测没有成功推进 = 链上余额里可能藏着"已到账未上账"的入金，扫走即吞单。
+ */
+async function depositCursorFresh(
+  env: Env,
+  chain: 'tron' | 'ethereum' | 'bsc',
+  symbol: string,
+  address: string,
+  latestBlock: number | null,
+  maxLagBlocks: number,
+): Promise<boolean> {
+  if (latestBlock == null) return false; // 连链头都拿不到，保守不扫
+  const raw = await env.KV?.get(`deposit:sigcursor:${chain}:${symbol}:${address}`);
+  const cursor = raw ? parseInt(raw, 10) : 0;
+  return cursor > 0 && latestBlock - cursor <= maxLagBlocks;
+}
+
+/**
  * 归集广播前置锁：防止同一 (链,币种,地址) 在并发触发（原生每分钟 cron 与 trade-solana
  * 每 ~10s 打 fast-tasks）重叠时被重复扫、背靠背广播两笔转账。实测 ETH USDC 撞过一次：
  * 第一笔成功清零余额，第二笔因此在链上 revert——归集记录卡在"确认失败"，但钱其实已经
@@ -380,7 +403,7 @@ export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swe
 
   // 3) 只对有余额（≥阈值）的地址走「入账管线」而非盲转。
   //
-  // ⚠️ 竞态修复（§ deposit-pipeline-pitfalls）：旧实现直接 sendSolanaTokenTransfer 把 USDC 扫进金库，
+  // ⚠️ § deposit-pipeline-pitfalls：旧实现直接 sendSolanaTokenTransfer 把 USDC 扫进金库，
   // 与 deposit-monitor 的入账检测无协调。检测只扫「hot」地址（deposit:hot: TTL 仅 1h），而归集扫「全部」
   // 活跃地址 —— 当桥接到账晚于 hot TTL 过期、或检测尚未轮询时，归集会抢先把币扫走 → 用户拿不到 MUSD、
   // 业务不上账，但币已进池（静默吞单）。
@@ -954,6 +977,16 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
     skipped += pairsCount - toProcess.length;
     console.log(`[WalletSweep:EVM-TOKEN] scan-all ${chain.chainId}: wallets=${scanWallets.length} pairs=${pairsCount} funded=${funded.length} toProcess=${toProcess.length}`);
 
+    // 轮前取一次链头，供逐钱包的游标健康度判断（ETH ~12s/块给 50 块 ≈ 10min；BSC ~3s/块给 200 块）
+    let latestBlockRound: number | null = null;
+    if (toProcess.length > 0) {
+      try {
+        const bn = await rpcPost(rpcUrl, 'eth_blockNumber', []);
+        latestBlockRound = parseInt(bn, 16) || null;
+      } catch { latestBlockRound = null; }
+    }
+    const cursorMaxLag = chain.evmId === 1 ? 25 : 100;
+
     for (const f of toProcess) {
       const w = { walletId: f.walletId, address: f.address, userId: f.userId };
       const token = f.token;
@@ -968,17 +1001,29 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
           continue;
         }
         try {
-          // ⚠️ 竞态修复：先入账再归集，防止 sweep 抢先把币扫走导致 deposit-monitor 检测不到
-          // 与 SOL sweep 同逻辑：checkWalletDeposits → 发 MUSD → 再做链上 ERC20 转账
-          if (w.userId && w.userId !== 'unknown') {
-            try {
-              const detected = await checkWalletDeposits(env, chainName, w.address, w.userId);
-              if (detected.length > 0) {
-                console.log(`[WalletSweep:EVM-TOKEN] 🪙 ${chain.chainId} ${w.address.slice(0,10)}… deposit detected & MUSD issued before sweep, count=${detected.length}`);
-              }
-            } catch (depositErr: any) {
-              console.warn(`[WalletSweep:EVM-TOKEN] ⚠️ ${chain.chainId} ${w.address.slice(0,10)}… deposit check failed (will still sweep): ${depositErr.message}`, depositErr);
+          // ⚠️ 先入账再归集，防止 sweep 抢先把币扫走导致 deposit-monitor 检测不到。
+          // 三道闸与 TRON 路径一致：① userId 未知不扫；② 检测抛错不扫；③ 检测游标未追平
+          // 链头不扫（checkWalletDeposits 把扫描 RPC 错误吞成空数组，游标滞后是唯一能暴露
+          // "检测刚才失败、余额里可能有未上账入金"的信号——TRON 5.258 吞单事故同款豁口）。
+          if (!w.userId || w.userId === 'unknown') {
+            console.warn(`[WalletSweep:EVM-TOKEN] ⏭️ ${chain.chainId} ${w.address.slice(0,10)}… 无 userId，跳过（避免未上账扫走）`);
+            skipped++;
+            continue;
+          }
+          try {
+            const detected = await checkWalletDeposits(env, chainName, w.address, w.userId);
+            if (detected.length > 0) {
+              console.log(`[WalletSweep:EVM-TOKEN] 🪙 ${chain.chainId} ${w.address.slice(0,10)}… deposit detected & MUSD issued before sweep, count=${detected.length}`);
             }
+          } catch (depositErr: any) {
+            console.warn(`[WalletSweep:EVM-TOKEN] ⏭️ ${chain.chainId} ${w.address.slice(0,10)}… 入账检测失败，本轮不扫: ${depositErr.message}`, depositErr);
+            skipped++;
+            continue;
+          }
+          if (!(await depositCursorFresh(env, chainName, token.symbol, w.address, latestBlockRound, cursorMaxLag))) {
+            console.warn(`[WalletSweep:EVM-TOKEN] ⏭️ ${chain.chainId} ${w.address.slice(0,10)}… ${token.symbol} 检测游标未追平链头，本轮不扫`);
+            skipped++;
+            continue;
           }
 
           // 检查 native 余额是否足够 gas；不足则从 faucet 自动补充（参考 auto-bridge autoSponsorWallet）
@@ -1134,6 +1179,15 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
   let skipped = scanWallets.length - toProcess.length;
   console.log(`[WalletSweep:TRON-USDT] scan-all: wallets=${scanWallets.length} funded=${funded.length} toProcess=${toProcess.length}`);
 
+  // 轮前取一次链头，供逐钱包的游标健康度判断（TRON ~3s/块，200 块 ≈ 10 分钟容差）
+  let latestBlockRound: number | null = null;
+  if (toProcess.length > 0) {
+    try {
+      const bn = await rpcPost(`https://rpc.ankr.com/tron_jsonrpc/${ankrKey}`, 'eth_blockNumber', []);
+      latestBlockRound = parseInt(bn, 16) || null;
+    } catch { latestBlockRound = null; }
+  }
+
   for (const w of toProcess) {
     const balance = w.balance;
     const lockOk = await acquireSweepBroadcastLock(env, `TRON:USDT:${w.address}`);
@@ -1143,20 +1197,34 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       continue;
     }
     try {
-      // 先入账再归集，防止 sweep 抢先扫走导致 deposit-monitor 检测不到
-      if (w.userId && w.userId !== 'unknown') {
-        try {
-          const detected = await checkWalletDeposits(env, 'tron', w.address, w.userId);
-          if (detected.length > 0) {
-            console.log(`[WalletSweep:TRON-USDT] 🪙 ${w.address.slice(0,12)}… deposit detected & MUSD issued before sweep, count=${detected.length}`);
-          }
-        } catch (depositErr: any) {
-          console.warn(`[WalletSweep:TRON-USDT] ⚠️ ${w.address.slice(0,12)}… deposit check failed (will still sweep): ${depositErr.message}`, depositErr);
+      // 先入账再归集，防止 sweep 抢先扫走导致 deposit-monitor 检测不到。
+      // ① userId 未知 → 不扫（检测/发币都做不了，扫走=必吞单，与 SOL 路径对齐）
+      // ② 检测抛错 → 不扫（此前"will still sweep"是吞单豁口）
+      // ③ 检测游标未追平链头 → 不扫（checkWalletDeposits 把 RPC 错误吞成空数组，
+      //    游标滞后是唯一能暴露"检测刚才失败"的信号；实测 5.258 USDT 吞单即此因）
+      if (!w.userId || w.userId === 'unknown') {
+        console.warn(`[WalletSweep:TRON-USDT] ⏭️ ${w.address.slice(0,12)}… 无 userId，跳过（避免未上账扫走）`);
+        skipped++;
+        continue;
+      }
+      try {
+        const detected = await checkWalletDeposits(env, 'tron', w.address, w.userId);
+        if (detected.length > 0) {
+          console.log(`[WalletSweep:TRON-USDT] 🪙 ${w.address.slice(0,12)}… deposit detected & MUSD issued before sweep, count=${detected.length}`);
         }
+      } catch (depositErr: any) {
+        console.warn(`[WalletSweep:TRON-USDT] ⏭️ ${w.address.slice(0,12)}… 入账检测失败，本轮不扫: ${depositErr.message}`, depositErr);
+        skipped++;
+        continue;
+      }
+      if (!(await depositCursorFresh(env, 'tron', 'USDT', w.address, latestBlockRound, 100))) {
+        console.warn(`[WalletSweep:TRON-USDT] ⏭️ ${w.address.slice(0,12)}… 检测游标未追平链头（最近一次检测未成功推进），本轮不扫`);
+        skipped++;
+        continue;
       }
 
       // 能量/带宽准备：一律先确保能量（TronSave 租 / 地址已有代理·手动租），拿不到能量
-      // 一律跳过本轮——**不走"地址自持 TRX 自烧"**（2026-07-07 移除：自烧 ~13 TRX/笔比
+      // 一律跳过本轮——**不走"地址自持 TRX 自烧"**（自烧 ~13 TRX/笔比
       // 租赁贵 3 倍，烧的还是用户子地址上的资产；币留在链上无风险，能量就绪下轮自动收）。
       let energyReady = false;
       let bandwidthOk = false;
