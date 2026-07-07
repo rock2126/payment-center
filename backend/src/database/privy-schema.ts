@@ -902,6 +902,8 @@ export const collectionTasks = sqliteTable("collection_tasks", {
   failCount:      integer("fail_count").notNull().default(0),       // 失败笔数
   // status: pending | running | completed | failed
   status:         text("status").notNull().default("pending"),
+  // 触发来源：strategy:{strategyId} | fallback | manual | vaultrecon（对账巡检自动补账
+  source:         text("source"),
   createdAt:      integer("created_at").notNull().$defaultFn(() => Date.now()),
   updatedAt:      integer("updated_at").notNull().$defaultFn(() => Date.now()),
 }, (t) => ({

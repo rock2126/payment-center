@@ -34,6 +34,11 @@ const FALLBACK_STRATEGY_PAIRS: Array<{ chainId: string; token: string }> = [
   { chainId: 'TRON', token: 'USDT' },
 ];
 
+// 兜底路径统一阈值：不传 minAmountMicro 时，各 sweep 函数各自的默认最小值差异很大
+// （SOL 0.01U、ETH/BSC/TRON 也各不相同，都是"扫这笔划不划算"的 gas 经济学下限，不是
+// "值不值得触发一次归集"的业务阈值）——策略实际配置在 1U~5U 之间，统一按 5U顶格。
+const FALLBACK_MIN_AMOUNT_MICRO = 5_000_000n;
+
 // 连续失败达此次数即熔断：自动路径跳过该地址（不再耗 RPC/gas 重试），并推一次 Lark 告警。
 // 24h 内不重复告警；24h 后允许再给一次重试机会（问题可能已被人工修复，避免永久拉黑）。
 const FAIL_STREAK_LIMIT = 3;
@@ -288,11 +293,13 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
     if (taskRowCreated) return;
     const now = Date.now();
     await db.insert(collectionTasks).values({
-      taskId, chainId: params.chainId, token: params.token,
+      taskId, chainId: params.chainId, token: params.token, source: params.source,
       totalWallets: 0, totalAmount: '0', successCount: 0, failCount: 0,
       status: 'running', createdAt: now, updatedAt: now,
     }).onConflictDoUpdate({
       target: collectionTasks.taskId,
+      // 不覆盖 source：任务行可能已被 manualCollect 预建（source='manual'），
+      // 这里只是 sink 首次写明细时补建/续跑，不应该用后到的 source 覆盖先到的。
       set: { status: 'running', updatedAt: now },
     });
     taskRowCreated = true;
@@ -401,6 +408,7 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
     for (const p of FALLBACK_STRATEGY_PAIRS) {
       await executeCollection(env, {
         chainId: p.chainId, token: p.token, source: 'fallback', recordEmptyTask: false,
+        minAmountMicro: FALLBACK_MIN_AMOUNT_MICRO,
       }).catch(e => console.error(`[CollectionExec] fallback ${p.chainId}/${p.token} failed: ${e.message}`, e));
     }
     return;

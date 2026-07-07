@@ -5376,6 +5376,8 @@ tradePaymentRoutes.get('/gas/transactionList', async (c) => {
  * Query: userId, tradeAccountId, address, current, pageSize
  */
 tradePaymentRoutes.get('/collection/pendingList', async (c) => {
+  const stepMs: Record<string, number> = {};
+  const tStart = Date.now();
   try {
     const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const q  = c.req.query();
@@ -5411,6 +5413,7 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
         .where(and(...addrConditions))
         .groupBy(userDepositAddresses.address)
         .all();
+    stepMs.addrQuery = Date.now() - tStart;
 
     // 每条活跃地址 × 该链支持的币种组合出候选；ETH 地址额外叠加 BSC（同地址不同网络）
     const CHAIN_TOKEN_COMBOS: Record<string, { chainId: string; symbol: string }[]> = {
@@ -5457,12 +5460,14 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
       } catch { /* 缓存损坏视为未命中 */ }
     }
 
+    stepMs.cacheCheck = Date.now() - tStart - stepMs.addrQuery!;
     if (!enriched) {
       const { fetchOnChainBalances, balanceKey } = await import('../services/onchain-balance');
       const onchain = await fetchOnChainBalances(
         c.env,
         baseRecords.filter(r => r.address).map(r => ({ chainId: r.chainId, tokenId: r.token, address: r.address })),
       );
+      stepMs.onchainScan = Date.now() - tStart - stepMs.addrQuery! - stepMs.cacheCheck;
       enriched = baseRecords
         .map(({ ledgerAmount, ...r }) => {
           const chain = onchain.get(balanceKey({ chainId: r.chainId, tokenId: r.token, address: r.address }));
@@ -5475,6 +5480,60 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
       await c.env.KV?.put(snapKey, JSON.stringify({ scannedAt, rows: enriched }), { expirationTtl: 60 })
         .catch((e: any) => console.warn('[pendingList] snapshot cache put failed:', e?.message));
     }
+
+    // 按"最近一次真实入账时间"降序排序——顺序取决于地址表的查询返回顺序，
+    // 管理员看不出哪些是最近新增的待归集。
+    // 时间来源分两段查、按 (地址,币种) / (交易账户,币种) 两种键合并，任一命中即可：
+    //   1) chain_deposits：按 (to_address, token_id) 记账，覆盖 SOL/ETH，唯独 TRON 全程不写
+    //      这张表（TRON 走纯 direct 模式，从不落账本）；
+    //   2) musd_deposit：按 (trade_account_id, coin_key) 记录 MUSD 发放，TRON 也会写（发
+    //      MUSD 本身就需要认领入账），补上 chain_deposits 漏掉的 TRON 那一段。
+    // 两边都查不到才是真没有时间数据，排最后——不能让"数据源缺口"看起来像"很久以前的旧单"。
+    if (enriched.length) {
+      const addrList = [...new Set(enriched.map((r: any) => r.address as string))];
+      const acctList = [...new Set(enriched.map((r: any) => r.tradeAccountId as string))];
+      const lastDepositMap = new Map<string, number>();
+      if (addrList.length) {
+        try {
+          const depRows = await db.select({
+            toAddress: chainDeposits.toAddress,
+            tokenId:   chainDeposits.tokenId,
+            lastAt:    sql<number>`MAX(${chainDeposits.createdAt})`,
+          }).from(chainDeposits)
+            .where(inArray(chainDeposits.toAddress, addrList))
+            .groupBy(chainDeposits.toAddress, chainDeposits.tokenId)
+            .all();
+          for (const r of depRows) lastDepositMap.set(`addr:${r.toAddress}|${r.tokenId}`, Number(r.lastAt));
+        } catch (e: any) {
+          console.warn('[pendingList] chain_deposits 最近入账时间查询失败（不影响列表本身）:', e?.message);
+        }
+      }
+      if (acctList.length) {
+        try {
+          const musdRows = await db.select({
+            tradeAccountId: musdDeposits.tradeAccountId,
+            coinKey:        musdDeposits.coinKey,
+            lastAt:         sql<number>`MAX(${musdDeposits.createdAt})`,
+          }).from(musdDeposits)
+            .where(inArray(musdDeposits.tradeAccountId, acctList))
+            .groupBy(musdDeposits.tradeAccountId, musdDeposits.coinKey)
+            .all();
+          for (const r of musdRows) lastDepositMap.set(`acct:${r.tradeAccountId}|${r.coinKey}`, Number(r.lastAt));
+        } catch (e: any) {
+          console.warn('[pendingList] musd_deposit 最近入账时间查询失败（不影响列表本身）:', e?.message);
+        }
+      }
+      enriched = enriched
+        .map((r: any) => {
+          const byAddr = lastDepositMap.get(`addr:${r.address}|${r.token}`);
+          const byAcct = lastDepositMap.get(`acct:${r.tradeAccountId}|${r.token}`);
+          const lastDepositAt = Math.max(byAddr ?? 0, byAcct ?? 0) || null;
+          return { ...r, lastDepositAt };
+        })
+        .sort((a: any, b: any) => (b.lastDepositAt ?? 0) - (a.lastDepositAt ?? 0));
+    }
+    stepMs.total = Date.now() - tStart;
+    console.log(`[pendingList] candidates=${baseRecords.length} enriched=${enriched.length} cacheHit=${!!scannedAt && stepMs.onchainScan == null} timing(ms): ${JSON.stringify(stepMs)}`);
 
     const total = enriched.length;
     const records = enriched.slice(offset, offset + pageSize);
@@ -5576,7 +5635,7 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
       const taskId = genTaskId();
       tasks.push({ taskId, chainId: g.chainId, token: g.token });
       await db.insert(collectionTasks).values({
-        taskId, chainId: g.chainId, token: g.token,
+        taskId, chainId: g.chainId, token: g.token, source: 'manual',
         totalWallets: 0, totalAmount: '0', successCount: 0, failCount: 0,
         status: 'running', createdAt: now, updatedAt: now,
       }).onConflictDoNothing();
@@ -5655,6 +5714,9 @@ tradePaymentRoutes.get('/collection/taskList', async (c) => {
       successCount: r.successCount,
       failCount:    r.failCount,
       status:       r.status,
+      // 触发来源：strategy:{id}（自动策略）| fallback（策略表异常时的兜底）| manual（管理后台
+      // 手动归集）| vaultrecon（对账巡检自动补账）。
+      source:       r.source,
       createdAt:    r.createdAt,
       updatedAt:    r.updatedAt,
     }));
@@ -5770,6 +5832,7 @@ tradePaymentRoutes.get('/collection/taskDetail', async (c) => {
           taskId:    task.taskId,
           chainId:   task.chainId,
           token:     task.token,
+          source:    task.source,
           createdAt: task.createdAt,
           updatedAt: task.updatedAt,
           status:    task.status,

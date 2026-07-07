@@ -287,7 +287,7 @@ async function backfillMissingCollection(
   }
 
   await db.insert(collectionTasks).values({
-    taskId, chainId: c.chainId, token: c.token,
+    taskId, chainId: c.chainId, token: c.token, source: 'vaultrecon',
     totalWallets: 1, totalAmount: amountStr, successCount: 1, failCount: 0,
     status: 'completed', createdAt: eventTimeMs, updatedAt: eventTimeMs,
   }).onConflictDoNothing();

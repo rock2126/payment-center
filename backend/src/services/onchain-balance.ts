@@ -57,47 +57,40 @@ async function tronHex20(addr: string): Promise<string | null> {
   } catch { return null; }
 }
 
-/**
- * 批量查链上余额。返回 Map<balanceKey, 人类可读余额字符串>；查询失败的键缺失。
- */
-export async function fetchOnChainBalances(env: Env, items: BalanceQueryItem[]): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  const ankr = env.ANKR_API_KEY;
-  if (!items.length || !ankr) return out;
-
-  // ── Solana：合并一次 getMultipleAccounts ──
-  const solItems = items.filter((i) => CHAIN_ALIAS[i.chainId?.toUpperCase()] === 'solana' && i.address);
-  if (solItems.length) {
-    try {
-      const { PublicKey } = await import('@solana/web3.js');
-      const { getAssociatedTokenAddressSync } = await import('@solana/spl-token');
-      const withAta = solItems.flatMap((i) => {
-        const cfg = (TOKEN_CONFIG.solana as any)[tokenSymbol(i.tokenId)];
-        if (!cfg) return [];
-        try {
-          const ata = getAssociatedTokenAddressSync(new PublicKey(cfg.address), new PublicKey(i.address), true).toBase58();
-          return [{ item: i, ata, decimals: cfg.decimals as number }];
-        } catch { return []; }
+/** Solana：合并一次（每 100 个）getMultipleAccounts。 */
+async function scanSolana(ankr: string, solItems: BalanceQueryItem[], out: Map<string, string>): Promise<void> {
+  if (!solItems.length) return;
+  try {
+    const { PublicKey } = await import('@solana/web3.js');
+    const { getAssociatedTokenAddressSync } = await import('@solana/spl-token');
+    const withAta = solItems.flatMap((i) => {
+      const cfg = (TOKEN_CONFIG.solana as any)[tokenSymbol(i.tokenId)];
+      if (!cfg) return [];
+      try {
+        const ata = getAssociatedTokenAddressSync(new PublicKey(cfg.address), new PublicKey(i.address), true).toBase58();
+        return [{ item: i, ata, decimals: cfg.decimals as number }];
+      } catch { return []; }
+    });
+    for (let off = 0; off < withAta.length; off += 100) {
+      const chunk = withAta.slice(off, off + 100);
+      const res = await rpcPost(`https://rpc.ankr.com/solana/${ankr}`, 'getMultipleAccounts',
+        [chunk.map((c) => c.ata), { encoding: 'jsonParsed' }]);
+      (res?.value ?? []).forEach((acc: any, idx: number) => {
+        const c = chunk[idx]!;
+        const amt = acc?.data?.parsed?.info?.tokenAmount?.uiAmountString ?? '0';
+        out.set(balanceKey(c.item), parseFloat(amt || '0').toFixed(6));
       });
-      for (let off = 0; off < withAta.length; off += 100) {
-        const chunk = withAta.slice(off, off + 100);
-        const res = await rpcPost(`https://rpc.ankr.com/solana/${ankr}`, 'getMultipleAccounts',
-          [chunk.map((c) => c.ata), { encoding: 'jsonParsed' }]);
-        (res?.value ?? []).forEach((acc: any, idx: number) => {
-          const c = chunk[idx]!;
-          const amt = acc?.data?.parsed?.info?.tokenAmount?.uiAmountString ?? '0';
-          out.set(balanceKey(c.item), parseFloat(amt || '0').toFixed(6));
-        });
-      }
-    } catch (e: any) {
-      console.warn(`[OnchainBalance] Solana 批量查询失败（回退账本值）: ${e.message}`);
     }
+  } catch (e: any) {
+    console.warn(`[OnchainBalance] Solana 批量查询失败（回退账本值）: ${e.message}`);
   }
+}
 
-  // ── EVM（ethereum / bsc）：按 (链,币) 分组各一次 Multicall3 ──
-  for (const chain of ['ethereum', 'bsc'] as const) {
+/** EVM（ethereum / bsc）：按 (链,币) 分组各一次 Multicall3。两条链互不依赖，内部再并发跑。 */
+async function scanEvm(env: Env, ankr: string, items: BalanceQueryItem[], out: Map<string, string>): Promise<void> {
+  await Promise.all((['ethereum', 'bsc'] as const).map(async (chain) => {
     const group = items.filter((i) => CHAIN_ALIAS[i.chainId?.toUpperCase()] === chain && i.address);
-    if (!group.length) continue;
+    if (!group.length) return;
     const rpcUrl = chain === 'ethereum'
       ? ((env as any).ETHEREUM_RPC_URL || `https://rpc.ankr.com/eth/${ankr}`)
       : ((env as any).BSC_MAINNET_RPC_URL || `https://rpc.ankr.com/bsc/${ankr}`);
@@ -107,9 +100,9 @@ export async function fetchOnChainBalances(env: Env, items: BalanceQueryItem[]):
       if (!bySymbol.has(s)) bySymbol.set(s, []);
       bySymbol.get(s)!.push(i);
     }
-    for (const [symbol, rows] of bySymbol) {
+    await Promise.all([...bySymbol.entries()].map(async ([symbol, rows]) => {
       const cfg = (TOKEN_CONFIG as any)[chain]?.[symbol];
-      if (!cfg) continue;
+      if (!cfg) return;
       try {
         const balMap = await getErc20BalancesBatch(rpcUrl, cfg.address, rows.map((r) => r.address));
         for (const r of rows) {
@@ -119,34 +112,61 @@ export async function fetchOnChainBalances(env: Env, items: BalanceQueryItem[]):
       } catch (e: any) {
         console.warn(`[OnchainBalance] ${chain} ${symbol} Multicall 失败（回退账本值）: ${e.message}`);
       }
-    }
-  }
+    }));
+  }));
+}
 
-  // ── TRON：eth_call balanceOf 逐地址（分块并发）──
-  // TRON 未部署 Multicall3（实测标准地址 eth_getCode 返回 0x），批不了，只能逐地址查；
-  // 候选池扩大后（待归集列表改按全量活跃地址扫）单次可能上千个，不分块会把 Ankr 端点
-  // 瞬时打爆、也容易撞 Workers 单次请求的 subrequest 上限。
-  const TRON_BAL_CONCURRENCY = 20;
-  const tronItems = items.filter((i) => CHAIN_ALIAS[i.chainId?.toUpperCase()] === 'tron' && i.address);
-  if (tronItems.length) {
-    const rpcUrl = `https://rpc.ankr.com/tron_jsonrpc/${ankr}`;
-    for (let off = 0; off < tronItems.length; off += TRON_BAL_CONCURRENCY) {
-      const chunk = tronItems.slice(off, off + TRON_BAL_CONCURRENCY);
-      await Promise.all(chunk.map(async (i) => {
-        const cfg = (TOKEN_CONFIG.tron as any)[tokenSymbol(i.tokenId)];
-        if (!cfg) return;
-        try {
-          const [ownerHex, contractHex] = await Promise.all([tronHex20(i.address), tronHex20(cfg.address)]);
-          if (!ownerHex || !contractHex) return;
-          const data = '0x70a08231' + ownerHex.padStart(64, '0');
-          const res = await rpcPost(rpcUrl, 'eth_call', [{ to: `0x${contractHex}`, data }, 'latest']);
-          out.set(balanceKey(i), (parseInt(res || '0x0', 16) / 10 ** cfg.decimals).toFixed(6));
-        } catch (e: any) {
-          console.warn(`[OnchainBalance] TRON ${i.address.slice(0, 8)} 查询失败: ${e.message}`);
-        }
-      }));
-    }
+// TRON 未部署 Multicall3（实测标准地址 eth_getCode 返回 0x），批不了，只能逐地址查 eth_call
+// balanceOf；候选池可能上千，不分块会把 Ankr 端点瞬时打爆、也容易撞 Workers 单次请求的
+// subrequest 上限。
+const TRON_BAL_CONCURRENCY = 40;
+
+/** TRON：eth_call balanceOf 逐地址（分块并发）。 */
+async function scanTron(ankr: string, tronItems: BalanceQueryItem[], out: Map<string, string>): Promise<void> {
+  if (!tronItems.length) return;
+  const rpcUrl = `https://rpc.ankr.com/tron_jsonrpc/${ankr}`;
+  for (let off = 0; off < tronItems.length; off += TRON_BAL_CONCURRENCY) {
+    const chunk = tronItems.slice(off, off + TRON_BAL_CONCURRENCY);
+    await Promise.all(chunk.map(async (i) => {
+      const cfg = (TOKEN_CONFIG.tron as any)[tokenSymbol(i.tokenId)];
+      if (!cfg) return;
+      try {
+        const [ownerHex, contractHex] = await Promise.all([tronHex20(i.address), tronHex20(cfg.address)]);
+        if (!ownerHex || !contractHex) return;
+        const data = '0x70a08231' + ownerHex.padStart(64, '0');
+        const res = await rpcPost(rpcUrl, 'eth_call', [{ to: `0x${contractHex}`, data }, 'latest']);
+        out.set(balanceKey(i), (parseInt(res || '0x0', 16) / 10 ** cfg.decimals).toFixed(6));
+      } catch (e: any) {
+        console.warn(`[OnchainBalance] TRON ${i.address.slice(0, 8)} 查询失败: ${e.message}`);
+      }
+    }));
   }
+}
+
+/**
+ * 批量查链上余额。返回 Map<balanceKey, 人类可读余额字符串>；查询失败的键缺失。
+ *
+ * 三条链完全独立（互不依赖对方结果，写入 out 的 key 也互不重叠），之前却是 sol→evm→tron
+ * 顺序 await，总耗时=三者之和；实测 2026-07-07 sol+evm+tron≈1.4+1.6+4.2≈7.2s。改成
+ * Promise.all 并发跑，总耗时降为三者中最慢的那个（通常是 TRON），而不是三者相加。
+ */
+export async function fetchOnChainBalances(env: Env, items: BalanceQueryItem[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const ankr = env.ANKR_API_KEY;
+  if (!items.length || !ankr) return out;
+  const t0 = Date.now();
+
+  const solItems  = items.filter((i) => CHAIN_ALIAS[i.chainId?.toUpperCase()] === 'solana' && i.address);
+  const tronItems = items.filter((i) => CHAIN_ALIAS[i.chainId?.toUpperCase()] === 'tron' && i.address);
+  const evmCount  = items.length - solItems.length - tronItems.length;
+
+  await Promise.all([
+    scanSolana(ankr, solItems, out),
+    scanEvm(env, ankr, items, out),
+    scanTron(ankr, tronItems, out),
+  ]);
+
+  console.log(`[OnchainBalance] items=${items.length} (sol=${solItems.length} evm=${evmCount} tron=${tronItems.length}) 并发扫描 total=${Date.now() - t0}ms`);
 
   return out;
 }
