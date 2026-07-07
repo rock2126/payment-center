@@ -118,6 +118,7 @@ import { MUSD_MINT_ADDRESS, MUSD_WALLETS } from '../cron/wallet-monitor';
 import { listHotWalletMonitor, addHotWalletWatch, setHotWalletAlert, removeHotWalletWatch, migrateLegacyMonitors } from '../services/hot-wallet-monitor';
 import { buildUserChainAddresses } from './deposit-address';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
+import { CHAIN_DISPLAY_NAME, CHAIN_GAS_CURRENCY, CHAIN_GAS_DIVISOR } from '../utils/chain-gas-display';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
@@ -5324,26 +5325,19 @@ tradePaymentRoutes.get('/gas/overview', async (c) => {
       .orderBy(asc(platformWallets.chainId))
       .all();
 
-    const chainDisplayName: Record<string, string> = {
-      SOL: 'Solna链', ETH: 'Ethereum链', TRON: 'Tron链', BNB: 'BNB Chain链',
-    };
-    const chainCurrency: Record<string, string> = {
-      SOL: 'SOL', ETH: 'ETH', TRON: 'TRX', BNB: 'BNB',
-    };
-
     const gasSpending = gasByChain.map(r => ({
       chainId:     r.chainId,
-      chainName:   chainDisplayName[r.chainId] ?? r.chainId,
-      gasCurrency: r.gasCurrency ?? chainCurrency[r.chainId] ?? r.chainId,
+      chainName:   CHAIN_DISPLAY_NAME[r.chainId] ?? r.chainId,
+      gasCurrency: r.gasCurrency ?? CHAIN_GAS_CURRENCY[r.chainId] ?? r.chainId,
       totalSpent:  parseFloat(r.total ?? '0').toFixed(4),
     }));
 
     const walletList = gasWallets.map(r => ({
       chainId:    r.chainId,
-      chainName:  chainDisplayName[r.chainId ?? ''] ?? r.chainId,
+      chainName:  CHAIN_DISPLAY_NAME[r.chainId ?? ''] ?? r.chainId,
       address:    r.address,
       balance:    r.balance,
-      currency:   chainCurrency[r.chainId ?? ''] ?? r.chainId,
+      currency:   CHAIN_GAS_CURRENCY[r.chainId ?? ''] ?? r.chainId,
       lastSyncAt: r.lastSyncAt,
     }));
 
@@ -5880,14 +5874,9 @@ tradePaymentRoutes.get('/collection/taskDetail', async (c) => {
     };
 
     // Gas 费落库是链上原生最小单位（EVM=wei，18位小数）；本任务全部行同一条链，
-    // 用 task.chainId 统一换算成人类可读单位：EVM 是 wei(1e18)，SOL 是 lamports(1e9)，
-    // TRON 是 sun(1e6)。查不到时保持 null 让前端显示"--"，不显示一个位数对不上的假数字。
-    const GAS_DIVISOR: Record<string, number> = {
-      ETH: 1e18, BSC: 1e18, BSC_BNB: 1e18,
-      SOL: 1e9,
-      TRON: 1e6,
-    };
-    const gasDivisor = GAS_DIVISOR[task.chainId] ?? null;
+    // 用 task.chainId 统一换算成人类可读单位。查不到时保持 null 让前端显示"--"，
+    // 不显示一个位数对不上的假数字。
+    const gasDivisor = CHAIN_GAS_DIVISOR[task.chainId] ?? null;
     const txRecords = txRows.map(r => ({
       txId:        r.txId,
       txHash:      r.txHash,

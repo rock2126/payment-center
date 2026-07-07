@@ -29,7 +29,8 @@ import { eq } from 'drizzle-orm';
 import type { Env } from '../index';
 import { collectionTasks, collectionTransactions, gasTransactions, userDepositAddresses } from '../database/privy-schema';
 import { sendLarkAlert } from '../services/hot-wallet-monitor';
-import { genTaskId, toGasDisplay } from './collection-executor';
+import { toGasDisplay } from '../utils/chain-gas-display';
+import { genTaskId } from './collection-executor';
 import { checkEvm, checkSol, checkTron } from './collection-receipt-reconciler';
 import { TOKEN_CONFIG, getNewTronTokenTransfersMulti, getNewSolanaTokenTransfers } from '../routes/deposit-monitor';
 

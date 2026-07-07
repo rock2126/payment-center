@@ -140,15 +140,25 @@ function getAuthContext(env: Env) {
 
 // ── RPC 工具函数 ──────────────────────────────────────────────────────────────
 
+// EVM 归集改批量并发广播后（CONCURRENCY=5），去掉了原来逐钱包串行时天然形成的 1s 请求间隔，
+// 一个批次可能同时打出 ~20 个 Ankr 请求；Ankr 限流(429) 下这里原来会直接抛错，被外层 try/catch
+// 误判成"广播失败"而跳过整个钱包（其实什么都没发生）。429 短退避重试 2 次，其他错误不重试
+// （避免把真实的链上/参数错误也拖慢）。
 async function rpcPost(url: string, method: string, params: any[]): Promise<any> {
-  const resp = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-  });
-  const data = await resp.json() as any;
-  if (data.error) throw new Error(`RPC ${method} error: ${JSON.stringify(data.error)}`);
-  return data.result;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    if (resp.status === 429 && attempt < 3) {
+      await new Promise((res) => setTimeout(res, 250 * attempt));
+      continue;
+    }
+    const data = await resp.json() as any;
+    if (data.error) throw new Error(`RPC ${method} error: ${JSON.stringify(data.error)}`);
+    return data.result;
+  }
 }
 
 async function getEvmBalanceWei(rpcUrl: string, address: string): Promise<bigint> {

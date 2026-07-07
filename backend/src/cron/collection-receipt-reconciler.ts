@@ -18,7 +18,8 @@ import { drizzle } from 'drizzle-orm/d1';
 import { eq } from 'drizzle-orm';
 import type { Env } from '../index';
 import { collectionTasks, collectionTransactions, gasTransactions } from '../database/privy-schema';
-import { applyFailStreakUpdates, toGasDisplay } from './collection-executor';
+import { toGasDisplay } from '../utils/chain-gas-display';
+import { applyFailStreakUpdates } from './collection-executor';
 import type { SweepRecord } from './wallet-sweep';
 
 const BATCH = 25;
@@ -161,13 +162,23 @@ export async function reconcileCollectionReceipts(env: Env): Promise<{ scanned: 
     }
 
     // 同步「Gas费钱包管理」的 gas_transactions：txId 与 collection_transactions 共用同一个值。
-    try {
-      const disp = gasFeeUpdate != null ? toGasDisplay(chain, gasFeeUpdate) : null;
-      await db.update(gasTransactions)
-        .set({ status: verdict.final, ...(disp ? { gasAmount: disp.amount } : {}), updatedAt: Date.now() })
-        .where(eq(gasTransactions.txId, r.txId));
-    } catch (e: any) {
-      console.error(`[ReceiptReconcile] gas_transactions 回写失败 txId=${r.txId}: ${e.message}`, e);
+    // collection_transactions 一旦转终态就永远退出本函数顶部的 on_chain_confirming 查询，
+    // 之后不会再有任何代码路径重新访问这一行——写失败必须当场重试几次，否则这条 gas_transactions
+    // 记录会永久卡在 on_chain_confirming，没有后续巡检能发现并纠正。
+    const disp = gasFeeUpdate != null ? toGasDisplay(chain, gasFeeUpdate) : null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await db.update(gasTransactions)
+          .set({ status: verdict.final, ...(disp ? { gasAmount: disp.amount } : {}), updatedAt: Date.now() })
+          .where(eq(gasTransactions.txId, r.txId));
+        break;
+      } catch (e: any) {
+        if (attempt === 3) {
+          console.error(`[ReceiptReconcile] gas_transactions 回写失败（已重试 3 次）txId=${r.txId}: ${e.message}`, e);
+        } else {
+          await new Promise((res) => setTimeout(res, 200 * attempt));
+        }
+      }
     }
 
     if (verdict.final === 'confirmed') out.confirmed++; else out.failed++;

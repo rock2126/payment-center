@@ -20,6 +20,7 @@ import { and, eq, gte, isNull, lt, or, sql } from 'drizzle-orm';
 import type { Env } from '../index';
 import { collectionStrategies, collectionTasks, collectionTransactions, collectionFailStreaks, gasTransactions } from '../database/privy-schema';
 import { sendLarkAlert } from '../services/hot-wallet-monitor';
+import { toGasDisplay } from '../utils/chain-gas-display';
 import {
   sweepSolanaTokens, sweepEvmTokens, sweepTronUsdt, sweepEvmNative, sweepTronNative,
   type SweepRecord, type SweepOpts,
@@ -114,22 +115,6 @@ export function genTaskId(): string {
  * 会导致 collection_transactions 唯一键冲突、整条记录被静默丢弃。 */
 function genTxId(): string {
   return `ct_${crypto.randomUUID().replace(/-/g, '')}`;
-}
-
-// gas_transactions 展示用：链 → Gas 币种 + 最小单位换算基数（与 trade-payment.ts 的 GAS_DIVISOR 保持一致）。
-// ⚠️ BSC 在本仓库有两种拼法并存：collection_tasks.chainId/对账巡检用外部约定 'BSC'，
-// wallet-sweep 的 SweepRecord/EVM_CHAINS 内部用 'BSC_BNB'——两个 key 都要收，否则从
-// collection_tasks 一侧读到 chainId='BSC' 的调用点会查不到导致金额不换算、币种错标。
-const CHAIN_GAS_CURRENCY: Record<string, string> = { SOL: 'SOL', TRON: 'TRX', ETH: 'ETH', BSC_BNB: 'BNB', BSC: 'BNB' };
-const CHAIN_GAS_DIVISOR: Record<string, number> = { SOL: 1e9, TRON: 1e6, ETH: 1e18, BSC_BNB: 1e18, BSC: 1e18 };
-
-/** 把归集 gasFee（链上最小单位字符串，sun/lamports/wei）换算成 gas_transactions 展示用的（币种, 可读数量）。 */
-export function toGasDisplay(chainId: string, gasFeeSmallestUnits: string | null): { currency: string; amount: string | null } {
-  const currency = CHAIN_GAS_CURRENCY[chainId] ?? chainId;
-  if (gasFeeSmallestUnits == null) return { currency, amount: null };
-  const divisor = CHAIN_GAS_DIVISOR[chainId];
-  if (!divisor) return { currency, amount: gasFeeSmallestUnits };
-  return { currency, amount: (parseFloat(gasFeeSmallestUnits) / divisor).toFixed(8) };
 }
 
 /** chainId 归一化别名集合（策略链 → sweep 记录可能出现的 chainId）。 */

@@ -151,7 +151,7 @@ export async function rentEnergy(params: RentEnergyParams): Promise<RentalResult
   const durationSec = Math.round(durationHours * 3600);
 
   // 估价（用于大额告警 + D1 成本记录；失败不阻断下单）
-  const quote = await getRentalQuote(env, energyAmount, durationHours, toAddress, unitPrice);
+  let quote = await getRentalQuote(env, energyAmount, durationHours, toAddress, unitPrice);
 
   if (quote && parseFloat(quote.costUSD) > 50) {
     console.warn(`[TronSave] Large rental: $${quote.costUSD} for ${energyAmount} energy → ${toAddress}`);
@@ -195,6 +195,14 @@ export async function rentEnergy(params: RentEnergyParams): Promise<RentalResult
     throw new Error(`[TronSave] buy-resource failed: ${body.message ?? JSON.stringify(body)}`);
   }
   const orderId = body.data.orderId;
+
+  // 下单前的估价若失败（quote===null），订单本身已经真实扣费——重试一次估价，
+  // 尽量别让这笔已发生的支出在 D1/归集 Gas 费统计里完全消失（估价与下单各自独立失败，
+  // 下单成功不代表估价一定能成功，反之亦然）。
+  if (!quote) {
+    quote = await getRentalQuote(env, energyAmount, durationHours, toAddress, unitPrice).catch(() => null);
+    if (!quote) console.warn(`[TronSave] 下单成功但估价两次均失败，orderId=${orderId} 的实付成本将缺失于 Gas 费统计`);
+  }
 
   // 用量监控：累计当日消耗（仅用于告警/日报，不是精确账单）
   if (env.D1_SAFEHERON_DATABASE && quote?.costUSD) {
