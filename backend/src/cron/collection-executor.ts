@@ -95,8 +95,8 @@ export async function applyFailStreakUpdates(env: Env, chainId: string, token: s
 
 const ERC20_GAS_LIMIT = 80_000n;
 
-/** 生成归集任务 ID：DCRJ + yyyymmddHHMM + 4 位随机 */
-function genTaskId(): string {
+/** 生成归集任务 ID：DCRJ + yyyymmddHHMM + 4 位随机（供 manualCollect 预生成 taskId 使用） */
+export function genTaskId(): string {
   const d = new Date();
   const p = (n: number, w = 2) => String(n).padStart(w, '0');
   const stamp = `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}`;

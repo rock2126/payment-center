@@ -113,7 +113,7 @@ import { withdrawalApprovals } from '../database/privy-schema';
 import { musdDeposits } from '../database/safeheron-schema';
 import { recoverMusdFromUser } from '../services/deposit-issuance';
 import { manualCreditMusd } from '../services/manual-credit';
-import { executeCollection } from '../cron/collection-executor';
+import { executeCollection, genTaskId } from '../cron/collection-executor';
 import { listHotWalletMonitor, addHotWalletWatch, setHotWalletAlert, removeHotWalletWatch, migrateLegacyMonitors } from '../services/hot-wallet-monitor';
 import { buildUserChainAddresses } from './deposit-address';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
@@ -5560,22 +5560,51 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
       groups.get(key)!.addresses.push(r.address);
     }
 
-    // 每组建任务并执行（minAmountMicro=0n：手动归集不受策略阈值限制）
-    const results = [];
+    // ⚠️ 2026-07-07 实测两次真实事故：ETH 5.258/5.361 USDT/USDC 手动归集广播成功、链上真实
+    // 到账金库，但 collection_tasks/collection_transactions 完全空白。两次时间点都不对齐
+    // 策略 5 分钟节奏（自动路径产生的记录全部完整），指向手动触发——本接口此前是裸 await
+    // 完整执行链路（发MUSD+Privy签名+RPC广播+D1写库可能耗时数秒到十几秒）才返回响应，
+    // 若管理后台前端网络超时/断开，Cloudflare Workers 会取消尚未用 waitUntil 保护的执行，
+    // 可能正卡在"广播已成功、sink 写库还没跑完"那一刻——与 fast-tasks 当年那个 bug 同类，
+    // 只是换了个没做 waitUntil 保护的入口。
+    //
+    // 修复：taskId 同步预生成 + 立即建 'running' 任务行（写库这一步足够快，不怕断连），
+    // 实际 sweep 广播丢进 ctx.waitUntil 后台跑，响应只带 taskId 供前端轮询查明细/结果。
+    const now = Date.now();
+    const tasks: Array<{ taskId: string; chainId: string; token: string }> = [];
     for (const g of groups.values()) {
-      const res = await executeCollection(c.env, {
-        chainId:        g.chainId,
-        token:          g.token,
-        addresses:      g.addresses,
-        minAmountMicro: 0n,
-        source:         'manual',
-      });
-      results.push(res);
+      const taskId = genTaskId();
+      tasks.push({ taskId, chainId: g.chainId, token: g.token });
+      await db.insert(collectionTasks).values({
+        taskId, chainId: g.chainId, token: g.token,
+        totalWallets: 0, totalAmount: '0', successCount: 0, failCount: 0,
+        status: 'running', createdAt: now, updatedAt: now,
+      }).onConflictDoNothing();
     }
+
+    const execCtx = c.executionCtx as unknown as ExecutionContext;
+    execCtx.waitUntil((async () => {
+      for (const g of groups.values()) {
+        const t = tasks.find(x => x.chainId === g.chainId && x.token === g.token)!;
+        try {
+          const res = await executeCollection(c.env, {
+            chainId:        g.chainId,
+            token:          g.token,
+            addresses:      g.addresses,
+            minAmountMicro: 0n,
+            source:         'manual',
+            taskId:         t.taskId,
+          });
+          console.log(`[manualCollect] task=${t.taskId} done: ${JSON.stringify(res)}`);
+        } catch (e: any) {
+          console.error(`[manualCollect] task=${t.taskId} failed: ${e.message}`, e);
+        }
+      }
+    })());
 
     return c.json({
       success: true,
-      data: { tasks: results, message: `已创建 ${results.length} 个归集任务并执行` },
+      data: { tasks, message: `已创建 ${tasks.length} 个归集任务，正在后台执行——请稍后查看归集明细获取最终结果` },
     });
   } catch (err: any) {
     console.error('[collection/manualCollect] error:', err);

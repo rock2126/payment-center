@@ -132,8 +132,9 @@ SOL/ETH/TRON）× 该链支持的币种组合（ETH 地址额外叠加 BSC，同
 
 ### 1.2 POST /collection/manualCollect
 
-**手动归集（批量）** — 待归集页勾选行后触发，按 `(chainId, token)` 分组，每组建一个归集任务并**立即执行**（不受策略阈值限制，`minAmount=0`）。`token` 传裸符号（`USDT`）或带链前缀（`ETH_USDT`，即待归集列表原样回传）均可，后端自动剥前缀。
-> ⚠️ 响应里的 `successCount` 是"已确认成功"数——广播刚完成的笔目处于 `on_chain_confirming`（链上确认中），由后台对账器在数秒~1分钟内推进成 确认完成/确认失败，任务列表/明细稍后刷新即可看到终态。
+**手动归集（批量）** — 待归集页勾选行后触发，按 `(chainId, token)` 分组，每组建一个归集任务，任务行**同步立即创建**（`status=running`），实际广播+归集在后台异步执行（不受策略阈值限制，`minAmount=0`）。`token` 传裸符号（`USDT`）或带链前缀（`ETH_USDT`，即待归集列表原样回传）均可，后端自动剥前缀。
+
+> ⚠️ **2026-07-07 起改为异步执行，响应不再带最终结果**：此前是同步 `await` 完整链路（发MUSD+Privy签名+RPC广播+D1写库，耗时可达数秒~十几秒）才返回响应——若调用方网络超时/断开，Workers 会取消尚未受 `waitUntil` 保护的执行，可能正卡在"链上广播已成功、账本还没来得及写"那一刻，造成真实成交但归集台账空白。现改为 `taskId` 同步预生成 + 任务行立即落库（这一步足够快，不受断连影响），真正的 sweep 丢进 `ctx.waitUntil` 后台跑。**响应里的 `tasks` 只是任务 ID 占位，不含 `successCount`/`totalAmount`——前端需轮询 [1.4 归集任务明细](#14-get-collectiontaskdetail) 获取最终结果**（通常几秒到几十秒内跑完，多地址会更久）。
 
 **请求体（批量，推荐）**：
 
@@ -162,14 +163,12 @@ SOL/ETH/TRON）× 该链支持的币种组合（ETH 地址额外叠加 BSC，同
   "success": true,
   "data": {
     "tasks": [
-      { "taskId": "DCRJ202606291230_0042", "totalWallets": 3, "successCount": 3, "failCount": 0, "totalAmount": "120500000" }
+      { "taskId": "DCRJ202606291230_0042", "chainId": "SOL", "token": "USDC" }
     ],
-    "message": "已创建 1 个归集任务并执行"
+    "message": "已创建 1 个归集任务，正在后台执行——请稍后查看归集明细获取最终结果"
   }
 }
 ```
-
-> ⚠️ `totalAmount` 为微单位字符串（与任务表存储一致）。
 
 ---
 
