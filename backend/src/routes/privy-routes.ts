@@ -1166,9 +1166,6 @@ export function createCoboRoutes() {
   // 每行独立放行、独立回调，不做 (tradeAccountId, coinKey) 累计/合并——每行本就是各自独立的
   // Safeheron 交易 + 各自独立的 MUSD txHash（见 musd-min-gate.ts 的逐笔独立发放），
   // Java 按各行各自原始金额上账，行数、金额与用户实际入金笔数一一对应。
-  // ⚠️ 已知风险：trade-core 对单笔回调有最低入金校验，金额低于该币种最低入金额的单笔
-  // 回调会被其静默忽略（返回"成功"但不上账）——这是 trade-core 侧的行为，需其自行放开或
-  // 接受该风险；本接口不再代为拦截/合并掩盖。
   app.get("/musd-deposits/pending", async (c) => {
     const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) return c.json({ success: false, error: "D1_SAFEHERON_DATABASE not configured" }, 500);
