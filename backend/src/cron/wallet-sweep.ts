@@ -21,8 +21,9 @@ import { consolidateUsdt, consolidateUsdc } from '../services/deposit-issuance';
 
 // ── 策略驱动归集：每钱包结果回收（sink）+ 选择条件 ───────────────────────────
 //
-// 设计：以下三个 sweep 函数全部「向后兼容」—— 不传 opts 时行为与改造前逐字节一致
-// （runWalletSweep 全量兜底路径仍走老逻辑）。传 opts 时进入策略驱动模式：
+// 设计：以下三个 sweep 函数全部「向后兼容」—— 不传 opts 时行为与改造前逐字节一致。
+// 传 opts 时进入策略驱动模式（唯一调用方，2026-07-07 起 collection-executor 的
+// 兜底分支也统一走 executeCollection→opts 传参，不再有裸调不传 opts 的旁路）：
 //   - token        只归集指定币种
 //   - minAmountMicro 触发阈值（余额 < 此值跳过）；不传用各链默认最小值
 //   - maxWallets   单次最多处理多少钱包
@@ -313,7 +314,7 @@ async function sendSolanaTokenTransfer(
   throw new Error(`Solana broadcast failed after 3 attempts: ${lastErr}`);
 }
 
-export async function sweepSolanaUsdc(env: Env, opts?: SweepOpts): Promise<{ swept: number; skipped: number; failed: number }> {
+export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ swept: number; skipped: number; failed: number }> {
   // V2.0 §4.2：归集目标优先解析 USDC 冷钱包，未配置则回落 LB/LD（待 6 钱包就绪后自动切换）
   let lbAddress = env.LB_LD_SOL_ADDRESS;
   try {
@@ -1329,19 +1330,3 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
 
 // ── 主入口 ────────────────────────────────────────────────────────────────────
 
-export async function runWalletSweep(env: Env, ctx: ExecutionContext): Promise<void> {
-  console.log('[WalletSweep] Starting scheduled wallet sweep...');
-
-  const [sol, evm, tron] = await Promise.all([
-    sweepSolanaUsdc(env).catch(e => { console.error('[WalletSweep] sweepSolanaUsdc failed:', e); return { swept: 0, skipped: 0, failed: 0 }; }),
-    sweepEvmTokens(env).catch(e => { console.error('[WalletSweep] sweepEvmTokens failed:', e);  return { swept: 0, skipped: 0, failed: 0 }; }),
-    sweepTronUsdt(env).catch(e => { console.error('[WalletSweep] sweepTronUsdt failed:', e);   return { swept: 0, skipped: 0, failed: 0 }; }),
-  ]);
-
-  console.log(
-    `[WalletSweep] Done` +
-    ` | SOL USDC/USDT: swept=${sol.swept} skip=${sol.skipped} fail=${sol.failed}` +
-    ` | EVM tokens: swept=${evm.swept} skip=${evm.skipped} fail=${evm.failed}` +
-    ` | TRON USDT: swept=${tron.swept} skip=${tron.skipped} fail=${tron.failed}`
-  );
-}

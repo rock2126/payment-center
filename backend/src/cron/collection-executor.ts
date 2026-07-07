@@ -9,7 +9,8 @@
  *   - 单次最大钱包数（max_wallets_per_task）
  * 触发归集，并把每笔结果写入 collection_tasks / collection_transactions，供后台「归集任务/归集明细」展示。
  *
- * 安全兜底：若一条 active 策略都没有，回退到旧的全量 runWalletSweep，避免资金「悄无声息地停止归集」。
+ * 安全兜底：若一条 active 策略都没有，按默认 (chainId,token) 组合逐个走 executeCollection
+ * 全量归集（FALLBACK_STRATEGY_PAIRS），同样走完整审计，
  *
  * 复用：executeCollection() 同时被「手动归集」（管理后台批量勾选）调用，立即建任务执行。
  */
@@ -20,7 +21,7 @@ import type { Env } from '../index';
 import { collectionStrategies, collectionTasks, collectionTransactions, collectionFailStreaks } from '../database/privy-schema';
 import { sendLarkAlert } from '../services/hot-wallet-monitor';
 import {
-  sweepSolanaUsdc, sweepEvmTokens, sweepTronUsdt, sweepEvmNative, sweepTronNative,
+  sweepSolanaTokens, sweepEvmTokens, sweepTronUsdt, sweepEvmNative, sweepTronNative,
   type SweepRecord, type SweepOpts,
 } from './wallet-sweep';
 
@@ -122,7 +123,7 @@ function chainAliases(chainId: string): Set<string> {
 async function sweepForChain(env: Env, chainId: string, opts: SweepOpts): Promise<void> {
   const c = chainId.toUpperCase();
   const token = (opts.token || '').toUpperCase();
-  if (c === 'SOL' || c === 'SOLANA') { await sweepSolanaUsdc(env, opts); return; }
+  if (c === 'SOL' || c === 'SOLANA') { await sweepSolanaTokens(env, opts); return; }
   if (c === 'TRON') {
     if (token === 'TRX') { await sweepTronNative(env, opts); return; }
     await sweepTronUsdt(env, opts); return;
@@ -377,7 +378,7 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
 }
 
 /**
- * Cron 主入口：策略驱动归集。挂在每分钟触发的 cron 上（与入金检测同一个 tick），取代 runWalletSweep。
+ * Cron 主入口：策略驱动归集。挂在每分钟触发的 cron 上（与入金检测同一个 tick）。
  * 每个策略自己的执行频率由 collection_strategies.interval_minutes 控制，不是每次 tick 都真的归集。
  */
 // 间隔闸门不留提前量：last_run_at 在执行前占位时写入（执行耗时不蚕食间隔），
