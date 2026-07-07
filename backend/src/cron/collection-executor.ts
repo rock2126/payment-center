@@ -20,9 +20,18 @@ import type { Env } from '../index';
 import { collectionStrategies, collectionTasks, collectionTransactions, collectionFailStreaks } from '../database/privy-schema';
 import { sendLarkAlert } from '../services/hot-wallet-monitor';
 import {
-  sweepSolanaUsdc, sweepEvmTokens, sweepTronUsdt, sweepEvmNative, sweepTronNative, runWalletSweep,
+  sweepSolanaUsdc, sweepEvmTokens, sweepTronUsdt, sweepEvmNative, sweepTronNative,
   type SweepRecord, type SweepOpts,
 } from './wallet-sweep';
+
+// 兜底路径覆盖的 (chainId, token) 组合——与生产已配置的 7 条策略保持一致，
+// 策略表清空/查询异常时至少能按这个默认组合继续归集，同时走完整审计。
+const FALLBACK_STRATEGY_PAIRS: Array<{ chainId: string; token: string }> = [
+  { chainId: 'SOL',  token: 'USDC' }, { chainId: 'SOL',  token: 'USDT' },
+  { chainId: 'ETH',  token: 'USDC' }, { chainId: 'ETH',  token: 'USDT' },
+  { chainId: 'BSC',  token: 'USDC' }, { chainId: 'BSC',  token: 'USDT' },
+  { chainId: 'TRON', token: 'USDT' },
+];
 
 // 连续失败达此次数即熔断：自动路径跳过该地址（不再耗 RPC/gas 重试），并推一次 Lark 告警。
 // 24h 内不重复告警；24h 后允许再给一次重试机会（问题可能已被人工修复，避免永久拉黑）。
@@ -383,8 +392,17 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
     .where(eq(collectionStrategies.status, 'active')).all();
 
   if (!strategies.length) {
-    console.warn('[CollectionExec] 无 active 归集策略 → 回退全量兜底 sweep（防止资金停止归集）');
-    return runWalletSweep(env, ctx);
+    // 旧兜底直接裸调 sweepEvmTokens(env) 不传 opts，
+    // opts?.sink?.() 恒为 no-op——广播/成交是真的，collection_tasks/collection_transactions
+    // 却完全空白，账本零记录。改为逐 (chainId,token) 走
+    // executeCollection，复用同一套写穿式落库/熔断/闸门，任何触发路径都有完整审计。
+    console.warn('[CollectionExec] 无 active 归集策略 → 回退全量兜底 sweep（防止资金停止归集），走完整审计路径');
+    for (const p of FALLBACK_STRATEGY_PAIRS) {
+      await executeCollection(env, {
+        chainId: p.chainId, token: p.token, source: 'fallback', recordEmptyTask: false,
+      }).catch(e => console.error(`[CollectionExec] fallback ${p.chainId}/${p.token} failed: ${e.message}`, e));
+    }
+    return;
   }
 
   for (const s of strategies) {
