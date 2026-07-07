@@ -876,20 +876,26 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 
 **MUSD 监控概览**（页面顶部 KPI）。无参数。
 
+
 | 字段 | 说明 |
 |------|------|
-| `walletAddress` | MUSD 合约/钱包地址 |
-| `circulation` | 平台流通总量（= 累计发放 − 累计回收） |
-| `totalMinted` | 累计发放（`musd_tasks` confirmed mint 合计） |
-| `totalBurned` | 累计回收（`musd_tasks` confirmed burn 合计） |
+| `walletAddress` | MUSD 代币 mint 地址 |
+| `circulation` | 链上真实流通总量 = 全部持有者链上余额之和（不含 999,990,000 从未发行的创世储备地址，也不含 mint 授权账户本身） |
+| `totalMinted` | 累计发放（`musd_tasks` confirmed mint 合计，历史流水，非当前余额） |
+| `totalBurned` | 累计回收（`musd_tasks` confirmed burn 合计，历史流水，非当前余额） |
 | `pendingBurn` | 待回收（burn 任务处于 pending/confirming 的合计） |
-| `holderCount` | 持有用户数（confirmed mint 去重用户） |
+| `holderCount` | 链上真实持有人数（不含平台四个备付金钱包，`balance>0` 的地址数） |
+| `agentRebate` | 代理商返佣支出累计（`musd_transactions` confirmed 且 `type=agent_rebate` 合计，历史流水） |
+| `activityIssued` | 活动发放累计（`musd_transactions` confirmed 且 `type=activity` 合计，历史流水） |
+| `userWalletBalance` | 用户钱包余额 = `circulation` − 平台四个备付金钱包（musd_manager/musd_ld/musd_agent/musd_activity）当前链上余额之和 |
 | `updatedAt` | 更新时间（ms） |
 
 ```json
-{ "success": true, "data": { "walletAddress": "MUSDdJr...", "circulation": "2271.3999",
-  "totalMinted": "2271.3999", "totalBurned": "0.0000", "pendingBurn": "0.0000",
-  "holderCount": 7, "updatedAt": 1783241503965 } }
+{ "success": true, "data": { "walletAddress": "MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd",
+  "circulation": "9989.8000", "totalMinted": "3239.3010", "totalBurned": "463.8704",
+  "pendingBurn": "0.0000", "holderCount": 17, "agentRebate": "0.4700",
+  "activityIssued": "184.6800", "userWalletBalance": "1478.2730",
+  "updatedAt": 1783440302207 } }
 ```
 
 ### 5.2 GET /assets/musd/transactions
@@ -923,16 +929,21 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 
 ### 5.3 GET /assets/musd/holders
 
-**MUSD 持有列表（Tab2）**。按用户聚合 `musd_tasks`：confirmed mint − confirmed burn = 持有量，仅返回持有量 > 0 的用户，按持有量倒序。
+**MUSD 持有列表（Tab2）**。Solana `getProgramAccounts` 直接枚举 MUSD mint 的全部链上持有者
+（不再按 `musd_tasks` 账本推算，原因见 5.1 顶部说明），排除平台四个备付金钱包
+（musd_manager/musd_ld/musd_agent/musd_activity，它们的余额展示在 5.1 概览里，不算"用户
+持有"）和创世未发行储备地址，仅返回 `balance > 0` 的地址，按持有量倒序。
 
-**查询参数**：`userId`（模糊）、`walletAddress`（模糊）、`current`、`pageSize`。
+**查询参数**：`userId`（子串匹配）、`walletAddress`（子串匹配）、`current`、`pageSize`。
 
 | 字段 | 说明 |
 |------|------|
-| `userId` | 用户ID（tradeAccountId） |
-| `walletAddress` | 用户 MUSD 交易钱包地址 |
-| `holdingAmount` | 当前持有量（MUSD） |
-| `totalMinted` / `totalBurned` | 该用户累计发放 / 累计回收（MUSD） |
+| `userId` / `tradeAccountId` | 用户ID（两字段同值，与本后台其它列表字段命名对齐）；反查自 `musd_tasks.userAddress`，查不到归属用户时为 `null`（地址链上真实持有 MUSD，只是账本没留下是谁——常见于通过 `activity`/`issue` 直接转账到账、从未有过 mint 记录的地址，不能因为查不到用户就假装它不存在） |
+| `walletAddress` | 链上持有该余额的钱包地址 |
+| `createdAt` | 该用户首次发放 MUSD 的时间（ms，近似"成为持有人"的时间，取自 `musd_tasks` 最早一条 confirmed mint 的 `executedAt`）；查不到归属用户时为 `null` |
+| `holdingAmount` | 当前持有量（MUSD，链上真实余额） |
+| `holdingPercent` | 持有量占本次返回的全部持有人总量的百分比（两位小数，如 `"15.36"` 表示 15.36%） |
+| `totalMinted` / `totalBurned` | 该用户历史累计发放 / 累计回收（MUSD，`musd_tasks` 流水口径，仅供参考——跟 `holdingAmount` 这个链上真实余额不是同一套口径，两者之差正是本条记录未被账本记录到的部分） |
 
 ### 5.4 GET /musd/taskList
 

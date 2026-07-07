@@ -114,7 +114,7 @@ import { musdDeposits } from '../database/safeheron-schema';
 import { recoverMusdFromUser } from '../services/deposit-issuance';
 import { manualCreditMusd } from '../services/manual-credit';
 import { executeCollection, genTaskId } from '../cron/collection-executor';
-import { MUSD_MINT_ADDRESS } from '../cron/wallet-monitor';
+import { MUSD_MINT_ADDRESS, MUSD_WALLETS } from '../cron/wallet-monitor';
 import { listHotWalletMonitor, addHotWalletWatch, setHotWalletAlert, removeHotWalletWatch, migrateLegacyMonitors } from '../services/hot-wallet-monitor';
 import { buildUserChainAddresses } from './deposit-address';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
@@ -4563,6 +4563,74 @@ tradePaymentRoutes.get('/assets/lpMonitor/timeSeries', async (c) => {
   }
 });
 
+// 创世/未发行储备账户——999,999,989.8 总供应量里 999,990,000 从未动过，躺在这个地址，
+// 不是"流通"的一部分。
+const MUSD_GENESIS_RESERVE_ADDRESS = '8UbHfAezAciyHJpJDDHK5WV6ipngyf228HBxPzvhv54y';
+
+interface MusdOnchainHolder {
+  address: string; balance: number;
+  userId: string | null; firstMintAt: number | null;
+  totalMinted: number; totalBurned: number;
+}
+
+/**
+ * 枚举链上全部 MUSD 持有者（getProgramAccounts 按 mint 过滤 Token Program 账户），
+ * 而不是从 musd_tasks 反推"谁应该持有"。
+ * 现至少 2 个地址持有的
+ * MUSD（496.75、25.0）完全来自 activity/issue 类型的直接转账，从未在 musd_tasks。
+ * userId 归属：从 musd_tasks.userAddress 反查，查不到的地址仍然保留在列表里
+ */
+async function fetchAllMusdOnchainHolders(env: Env, db: ReturnType<typeof drizzle>): Promise<MusdOnchainHolder[]> {
+  const solRpcUrl = env.ANKR_API_KEY ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}` : 'https://api.mainnet-beta.solana.com';
+  const resp = await fetch(solRpcUrl, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0', id: 1, method: 'getProgramAccounts',
+      params: [
+        'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA',
+        { encoding: 'jsonParsed', filters: [{ dataSize: 165 }, { memcmp: { offset: 0, bytes: MUSD_MINT_ADDRESS } }] },
+      ],
+    }),
+  });
+  const data = await resp.json() as any;
+  if (data.error) throw new Error(`getProgramAccounts: ${JSON.stringify(data.error)}`);
+
+  const onchain: Array<{ owner: string; balance: number }> = (data.result ?? [])
+    .map((acc: any) => ({
+      owner: acc.account?.data?.parsed?.info?.owner as string,
+      balance: parseFloat(acc.account?.data?.parsed?.info?.tokenAmount?.uiAmountString ?? '0'),
+    }))
+    .filter((x: any) => x.owner && x.owner !== MUSD_GENESIS_RESERVE_ADDRESS && x.balance > 0);
+
+  // musd_tasks 反查 userId + 首次发放时间 + 历史 mint/burn（仅作展示参考，不再是余额来源）
+  const taskRows = await db.select({
+    userId: musdTasks.userId, userAddress: musdTasks.userAddress,
+    type: musdTasks.type, executedAt: musdTasks.executedAt, amount: musdTasks.amount,
+  }).from(musdTasks).where(eq(musdTasks.status, 'confirmed')).all();
+  const byAddress: Record<string, { userId: string | null; minted: number; burned: number; firstMintAt: number | null }> = {};
+  for (const r of taskRows) {
+    const addr = r.userAddress ?? '';
+    if (!addr) continue;
+    if (!byAddress[addr]) byAddress[addr] = { userId: r.userId, minted: 0, burned: 0, firstMintAt: null };
+    const b = byAddress[addr]!;
+    const amt = parseFloat(r.amount ?? '0') || 0;
+    if (r.type === 'mint') {
+      b.minted += amt;
+      if (r.executedAt != null && (b.firstMintAt == null || r.executedAt < b.firstMintAt)) b.firstMintAt = r.executedAt;
+    }
+    if (r.type === 'burn') b.burned += amt;
+  }
+
+  return onchain.map((h) => {
+    const meta = byAddress[h.owner];
+    return {
+      address: h.owner, balance: h.balance,
+      userId: meta?.userId ?? null, firstMintAt: meta?.firstMintAt ?? null,
+      totalMinted: meta?.minted ?? 0, totalBurned: meta?.burned ?? 0,
+    };
+  });
+}
+
 // ================================================================
 // MUSD 监控
 // ================================================================
@@ -4576,7 +4644,7 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
   try {
     const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
-    const [mintedRows, burnedRows, pendingBurnRows, holderRows, agentRebateRows, activityRows] = await Promise.all([
+    const [mintedRows, burnedRows, pendingBurnRows, agentRebateRows, activityRows] = await Promise.all([
       // 累计发放（confirmed mint）
       db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
         .from(musdTasks).where(and(eq(musdTasks.type, 'mint'), eq(musdTasks.status, 'confirmed'))).all(),
@@ -4594,10 +4662,6 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
         ))
         .all(),
 
-      // 持有用户数（曾 confirmed mint 的不重复用户）
-      db.select({ count: sql<number>`COUNT(DISTINCT user_id)` })
-        .from(musdTasks).where(and(eq(musdTasks.type, 'mint'), eq(musdTasks.status, 'confirmed'))).all(),
-
       // 代理商返佣支出（confirmed agent_rebate 流水合计）
       db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
         .from(musdTransactions).where(and(eq(musdTransactions.type, 'agent_rebate'), eq(musdTransactions.status, 'confirmed'))).all(),
@@ -4613,45 +4677,31 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
     const totalMinted   = toNum(mintedRows[0]?.total);
     const totalBurned   = toNum(burnedRows[0]?.total);
     const pendingBurn   = toNum(pendingBurnRows[0]?.total);
-    const circulation   = Math.max(0, totalMinted - totalBurned);
-    const holderCount   = Number(holderRows[0]?.count ?? 0);
     const agentRebate   = toNum(agentRebateRows[0]?.total);
     const activityIssued = toNum(activityRows[0]?.total);
 
-    // 用户钱包余额：用系统里已经在用、已经过验证的口径——跟 5.3 持有
-    // 列表（/assets/musd/holders）同一套「按用户聚合 confirmed mint − confirmed burn，
-    // 负值不计入」的计算，只是这里要全量聚合而不分页，两处口径保持一致，。
-    const holdingRows = await db.select({
-      userId:   musdTasks.userId,
-      type:     musdTasks.type,
-      totalAmt: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
-    }).from(musdTasks)
-      .where(eq(musdTasks.status, 'confirmed'))
-      .groupBy(musdTasks.userId, musdTasks.type)
-      .all();
-    const perUser: Record<string, { minted: number; burned: number }> = {};
-    for (const r of holdingRows) {
-      const uid = r.userId ?? '';
-      if (!perUser[uid]) perUser[uid] = { minted: 0, burned: 0 };
-      const v = parseFloat(r.totalAmt ?? '0') || 0;
-      if (r.type === 'mint') perUser[uid]!.minted += v;
-      if (r.type === 'burn') perUser[uid]!.burned += v;
-    }
-    const userWalletBalanceMicro = Object.values(perUser)
-      .reduce((sum, h) => sum + Math.max(0, h.minted - h.burned), 0);
+    // 流通总量/用户钱包余额/持有人数：全部改用链上真实持有者枚举（getProgramAccounts
+    // 按 mint 过滤），不再依赖 musd_tasks 账本推算——账本会漏记 activity/issue
+    // 类直接转账的收款地址。
+    const allHolders = await fetchAllMusdOnchainHolders(c.env, db);
+    const platformAddrSet = new Set(MUSD_WALLETS.map((w) => w.address));
+    const platformTotal = allHolders.filter((h) => platformAddrSet.has(h.address)).reduce((s, h) => s + h.balance, 0);
+    const userWalletBalance = allHolders.filter((h) => !platformAddrSet.has(h.address)).reduce((s, h) => s + h.balance, 0);
+    const circulation = platformTotal + userWalletBalance; // = 全部持有者（不含创世未发行储备）之和
+    const holderCount = allHolders.filter((h) => !platformAddrSet.has(h.address)).length;
 
     return c.json({
       success: true,
       data: {
         walletAddress:       MUSD_MINT_ADDRESS,
-        circulation:         fmt6(circulation),
+        circulation:         circulation.toFixed(4), // 链上真实持有者总和（不含创世未发行储备）
         totalMinted:         fmt6(totalMinted),
         totalBurned:         fmt6(totalBurned),
         pendingBurn:         fmt6(pendingBurn),
         holderCount,
         agentRebate:         fmt6(agentRebate),
         activityIssued:      fmt6(activityIssued),
-        userWalletBalance:   fmt6(userWalletBalanceMicro),
+        userWalletBalance:   userWalletBalance.toFixed(4), // 链上真实持有者总和 − 四个平台钱包
         updatedAt:           Date.now(),
       },
     });
@@ -4757,45 +4807,28 @@ tradePaymentRoutes.get('/assets/musd/holders', async (c) => {
     const pageSize   = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
     const offset     = (current - 1) * pageSize;
 
-    // 按用户聚合 confirmed mint - confirmed burn = 持有量
-    const conditions: any[] = [eq(musdTasks.status, 'confirmed')];
-    if (userIdQ) conditions.push(likeOrExact(musdTasks.userId, userIdQ));
-    if (walletQ) conditions.push(likeOrExact(musdTasks.userAddress, walletQ));
+    // 持有量改用链上全量持有者枚举（getProgramAccounts），不用 musd_tasks 账本推算——
+    // 见 fetchAllMusdOnchainHolders 顶部注释。四个平台备付金钱包不算"用户持有"，
+    // 已经在概览的四钱包监控里单独展示，这里排除掉；查不到 userId 的地址仍然保留
+    // （链上真实持有，只是账本里没留下是谁，不能因为对不上用户就假装它不存在）。
+    const platformAddrSet = new Set(MUSD_WALLETS.map((w) => w.address));
+    let holders = (await fetchAllMusdOnchainHolders(c.env, db))
+      .filter((h) => !platformAddrSet.has(h.address));
+    if (userIdQ) holders = holders.filter((h) => (h.userId ?? '').includes(userIdQ));
+    if (walletQ) holders = holders.filter((h) => h.address.includes(walletQ));
+    holders.sort((a, b) => b.balance - a.balance);
 
-    const allRows = await db
-      .select({
-        userId:      musdTasks.userId,
-        userAddress: musdTasks.userAddress,
-        type:        musdTasks.type,
-        totalAmt:    sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
-      })
-      .from(musdTasks)
-      .where(and(...conditions))
-      .groupBy(musdTasks.userId, musdTasks.type)
-      .all();
-
-    // 合并 mint / burn 计算持有量
-    const holderMap: Record<string, { userId: string; userAddress: string | null; minted: number; burned: number }> = {};
-    for (const r of allRows) {
-      const uid = r.userId!;
-      if (!holderMap[uid]) holderMap[uid] = { userId: uid, userAddress: r.userAddress, minted: 0, burned: 0 };
-      const holder = holderMap[uid]!;
-      const v = parseFloat(r.totalAmt ?? '0') || 0;
-      if (r.type === 'mint') holder.minted += v;
-      if (r.type === 'burn') holder.burned += v;
-    }
-
-    const allHolders = Object.values(holderMap)
-      .filter(h => h.minted - h.burned > 0)
-      .sort((a, b) => (b.minted - b.burned) - (a.minted - a.burned));
-
-    const total = allHolders.length;
-    const records = allHolders.slice(offset, offset + pageSize).map((h) => ({
-      userId:       h.userId,
-      walletAddress: h.userAddress,
-      holdingAmount: ((h.minted - h.burned) / 1e6).toFixed(4),
-      totalMinted:   (h.minted / 1e6).toFixed(4),
-      totalBurned:   (h.burned / 1e6).toFixed(4),
+    const totalHolding = holders.reduce((s, h) => s + h.balance, 0);
+    const total = holders.length;
+    const records = holders.slice(offset, offset + pageSize).map((h) => ({
+      userId:        h.userId,
+      tradeAccountId: h.userId, // 与本后台其它列表（如待归集列表）的字段命名保持一致；查不到归属用户时为 null
+      walletAddress: h.address,
+      createdAt:     h.firstMintAt, // 该用户首次发放 MUSD 的时间（近似）；查不到归属用户时为 null
+      holdingAmount: h.balance.toFixed(4),
+      holdingPercent: totalHolding > 0 ? ((h.balance / totalHolding) * 100).toFixed(2) : '0.00',
+      totalMinted:   (h.totalMinted / 1e6).toFixed(4),
+      totalBurned:   (h.totalBurned / 1e6).toFixed(4),
     }));
 
     return c.json({

@@ -597,7 +597,7 @@ interface MusdWalletSpec {
   initialReserve: number;
 }
 
-const MUSD_WALLETS: MusdWalletSpec[] = [
+export const MUSD_WALLETS: MusdWalletSpec[] = [
   { label: 'musd_manager（入金发放/出金回收）', address: 'SAaD16fti2HyNj4M7rAkzWyw2jJmCLKxyUsgRo6Tkck', initialReserve: 1000 },
   { label: 'musd_ld（成交结算）',               address: '52qD88kH84yqGtWeZcn4bSVZKfJVinevwpPXpE3uCM9i', initialReserve: 1000 },
   { label: 'musd_agent（代理返佣）',             address: '9SkJZ8dDaarerjPEn6WibD6SckSZjV25KzRvvF5DH2uY', initialReserve: 500 },
