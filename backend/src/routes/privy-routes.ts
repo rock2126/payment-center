@@ -1163,10 +1163,12 @@ export function createCoboRoutes() {
   // GET /api/v1/musd-deposits/pending - MUSD 到账（已确认、未通知），供 Java 轮询回调 trade-core。
   // 返回【MUSD 钱包地址 + MUSD 发放 tx】：Java 用它回调 trade-core（trade-core 存 MUSD 钱包地址、以此匹配）。
   //
-  // 累计最低入金：MUSD 按每笔入金独立发放（不受此限制），但通知 trade-core 会按
-  // (tradeAccountId, 链) 累计未通知金额，累计不足最低入金额时暂不释放给 Java——
-  // 用户继续等待，等下一笔到账把累计推过阈值后，本次连同之前攒的几笔一起放行
-  // （trade-core 侧仍是各笔独立的流水记录，只是通知时机被推迟到累计达标）。
+  // 每行独立放行、独立回调，不做 (tradeAccountId, coinKey) 累计/合并——每行本就是各自独立的
+  // Safeheron 交易 + 各自独立的 MUSD txHash（见 musd-min-gate.ts 的逐笔独立发放），
+  // Java 按各行各自原始金额上账，行数、金额与用户实际入金笔数一一对应。
+  // ⚠️ 已知风险：trade-core 对单笔回调有最低入金校验，金额低于该币种最低入金额的单笔
+  // 回调会被其静默忽略（返回"成功"但不上账）——这是 trade-core 侧的行为，需其自行放开或
+  // 接受该风险；本接口不再代为拦截/合并掩盖。
   app.get("/musd-deposits/pending", async (c) => {
     const d1 = c.env.D1_SAFEHERON_DATABASE;
     if (!d1) return c.json({ success: false, error: "D1_SAFEHERON_DATABASE not configured" }, 500);
@@ -1175,82 +1177,25 @@ export function createCoboRoutes() {
       const { drizzle: drzl } = await import('drizzle-orm/d1');
       const { eq: _eq, and: _and, isNull: _isNull, asc: _asc } = await import('drizzle-orm');
       const sch = await import('../database/safeheron-schema');
-      const { getMinDepositUsd } = await import('../config/payment-limits');
-      // 最低入金额优先读 DB（deposit_withdraw_config，管理后台配置、trade-solana 定时推送）；
-      // DB 为空/异常/该 coinKey 未配置行时回退硬编码静态值，保证轮询永不被打挂。
-      const { loadDepositWithdrawConfig, buildConfigLookup } = await import('../services/deposit-config');
-      const dbConfigRows = await loadDepositWithdrawConfig(c.env);
-      const configLookup = dbConfigRows ? buildConfigLookup(dbConfigRows) : null;
-      const getMinDepositUsdForCoinKey = (coinKey: string): number => {
-        const chain = (coinKey ?? '').split('_')[0] ?? '';
-        const dbRow = configLookup?.byChainToken.get(coinKey.toUpperCase());
-        if (dbRow) return parseFloat(dbRow.minDepositAmount) || 0;
-        return getMinDepositUsd(chain);
-      };
       const db = drzl(d1, { schema: sch });
-      const allPendingRows = await db.select().from(sch.musdDeposits)
+      const rows = await db.select().from(sch.musdDeposits)
         .where(_and(_eq(sch.musdDeposits.status, 'confirmed'), _isNull(sch.musdDeposits.notifiedAt)))
         .orderBy(_asc(sch.musdDeposits.createdAt))
         .limit(limit);
 
-      // 累计维度必须是 (tradeAccountId, coinKey) —— 同链不同币种、不同链之间都不能互相累加
-      // （如 TRON 19U + Solana 1U 各自都没到自己链的最低额，两笔都不放行；同理 SOL_USDC
-      //   和 SOL_USDT 即便同链也是两个独立的累计桶）。coinKey 本身就是 CHAIN_TOKEN 格式，直接拿来当 key。
-      const groupTotals = new Map<string, number>();
-      for (const r of allPendingRows) {
-        const key = `${r.tradeAccountId}:${r.coinKey ?? ''}`;
-        groupTotals.set(key, (groupTotals.get(key) ?? 0) + parseFloat(r.amount));
-      }
-      const rows = allPendingRows.filter((r) => {
-        const key = `${r.tradeAccountId}:${r.coinKey ?? ''}`;
-        const cumulative = groupTotals.get(key) ?? 0;
-        const minUsd = getMinDepositUsdForCoinKey(r.coinKey ?? '');
-        if (cumulative < minUsd) {
-          console.info(`[musd-deposits/pending] Holding back below cumulative minimum: tradeAccountId=${r.tradeAccountId} coinKey=${r.coinKey} cumulative=${cumulative} min=${minUsd} depositTxHash=${r.depositTxHash}`);
-          return false;
-        }
-        return true;
-      });
-
-      // 🔥 同组（tradeAccountId, coinKey）多行合并为**单条**记录再放行：
-      // trade-core 对单个回调也有最低入金校验（实测 0.21/0.1 单独回调返回"成功"但被
-      // 静默忽略），累计达标后逐行放行的旧行为对 <min 的行永远上不了账。
-      // 合并后：amount=组合计（≥min）、签名/字段取组内最新一行（其签名未回调过，唯一），
-      // 组成员 ids 存 KV，mark-notified 收到该 depositTxHash 时连带标记整组（Java 零改动）。
-      const groups = new Map<string, typeof rows>();
-      for (const r of rows) {
-        const key = `${r.tradeAccountId}:${r.coinKey ?? ''}`;
-        if (!groups.has(key)) groups.set(key, [] as typeof rows);
-        groups.get(key)!.push(r);
-      }
-      const deposits: any[] = [];
-      for (const group of groups.values()) {
-        const newest = group[group.length - 1]!;   // allPendingRows 按 createdAt 升序
-        const sum = group.reduce((s, r) => s + parseFloat(r.amount), 0);
-        deposits.push({
-          id: newest.id,
-          tradeAccountId: newest.tradeAccountId,
-          address: newest.musdAddress,     // 🔥 MUSD 钱包地址（回调 trade-core 的地址）
-          txHash: newest.musdTxHash,       // 🔥 MUSD 发放交易签名（组内最新，未回调过）
-          amount: sum.toFixed(6),          // 🔥 组合计（≥ 最低入金额）
-          token: newest.coinKey,
-          coinKey: newest.coinKey,
-          chainNetwork: newest.chainNetwork,
-          contractAddress: newest.contractAddress,
-          depositTxHash: newest.depositTxHash,
-          mergedIds: group.map((r) => r.id),   // 诊断用；标记走 KV
-          createdAt: newest.createdAt instanceof Date ? newest.createdAt.getTime() : newest.createdAt,
-        });
-        if (group.length > 1) {
-          // 组成员快照存 KV：mark-notified(depositTxHash) 时连带标记，防未标记行下轮重复放行双计
-          await c.env.KV?.put(
-            `musd:notify:group:${newest.depositTxHash}`,
-            JSON.stringify(group.map((r) => r.id)),
-            { expirationTtl: 3600 },
-          );
-          console.log(`[musd-deposits/pending] 合并放行 ${group.length} 行为单回调: ids=${group.map((r) => r.id)} sum=${sum.toFixed(6)} sig=${(newest.musdTxHash ?? '').slice(0, 14)}`);
-        }
-      }
+      const deposits = rows.map((r) => ({
+        id: r.id,
+        tradeAccountId: r.tradeAccountId,
+        address: r.musdAddress,     // 🔥 MUSD 钱包地址（回调 trade-core 的地址）
+        txHash: r.musdTxHash,       // 🔥 该笔独立的 MUSD 发放交易签名
+        amount: parseFloat(r.amount).toFixed(6),   // 🔥 该笔原始金额（不合并）
+        token: r.coinKey,
+        coinKey: r.coinKey,
+        chainNetwork: r.chainNetwork,
+        contractAddress: r.contractAddress,
+        depositTxHash: r.depositTxHash,
+        createdAt: r.createdAt instanceof Date ? r.createdAt.getTime() : r.createdAt,
+      }));
       return c.json({ success: true, deposits });
     } catch (e: any) {
       console.error('[musd-deposits/pending] error:', e);
