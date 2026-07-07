@@ -213,7 +213,7 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
 
 // ── LB/LD 池 MUSD & USDC 余额监控 ────────────────────────────────────────────
 
-const MUSD_MINT_ADDRESS = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
+export const MUSD_MINT_ADDRESS = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd'; // 已验证真实值，见 trade-payment.ts assets/musd 展示用
 const USDC_MINT_ADDRESS = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const USDT_MINT_ADDRESS = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'; // SPL USDT (6 decimals)
 

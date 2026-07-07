@@ -114,6 +114,7 @@ import { musdDeposits } from '../database/safeheron-schema';
 import { recoverMusdFromUser } from '../services/deposit-issuance';
 import { manualCreditMusd } from '../services/manual-credit';
 import { executeCollection, genTaskId } from '../cron/collection-executor';
+import { MUSD_MINT_ADDRESS } from '../cron/wallet-monitor';
 import { listHotWalletMonitor, addHotWalletWatch, setHotWalletAlert, removeHotWalletWatch, migrateLegacyMonitors } from '../services/hot-wallet-monitor';
 import { buildUserChainAddresses } from './deposit-address';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
@@ -139,6 +140,14 @@ tradePaymentRoutes.use('*', async (c, next) => {
 
 function genId(prefix: string): string {
   return `${prefix}_${Date.now()}_${randomBytes(6).toString('hex')}`;
+}
+
+// D1 的 SQLite 对 LIKE '%...%' 的模式长度有内部上限40 字符能查，
+// 50 字符起报 "LIKE or GLOB pattern too complex" 500——完整 Solana 签名/地址 87~88 字符
+// 必然触发）。粘贴完整哈希/地址本就该精确匹配，比模糊搜索更准；只有短的部分输入才用
+// LIKE 模糊搜索，两者用同一个阈值切换，调用方不用关心这个 D1 限制。
+function likeOrExact(column: any, value: string) {
+  return value.length >= 40 ? eq(column, value) : like(column, `%${value}%`);
 }
 
 // ── 模块级常量：链图标 & 链展示名 ──────────────────────────────────────────
@@ -2687,8 +2696,8 @@ tradePaymentRoutes.get('/tokenConfig/list', async (c) => {
     if (chainId) conds.push(eq(tokenConfigs.chainId, chainId));
     if (keyword) {
       conds.push(or(
-        like(tokenConfigs.tokenSymbol,    `%${keyword}%`),
-        like(tokenConfigs.contractAddress, `%${keyword}%`),
+        likeOrExact(tokenConfigs.tokenSymbol,    keyword),
+        likeOrExact(tokenConfigs.contractAddress, keyword),
       ));
     }
 
@@ -3459,7 +3468,7 @@ tradePaymentRoutes.get('/reconciliation/batchList', async (c) => {
     const conditions: any[] = [];
     if (userId)       conditions.push(like(reconciliationBatches.userId,        `%${userId}%`));
     if (tradeAcctId)  conditions.push(like(reconciliationBatches.tradeAccountId, `%${tradeAcctId}%`));
-    if (walletAddr)   conditions.push(like(reconciliationBatches.walletAddress,  `%${walletAddr}%`));
+    if (walletAddr)   conditions.push(likeOrExact(reconciliationBatches.walletAddress,  walletAddr));
     if (typeFilter)   conditions.push(eq(reconciliationBatches.type,   typeFilter));
     if (statusFilter) conditions.push(eq(reconciliationBatches.status, statusFilter));
 
@@ -3639,7 +3648,7 @@ tradePaymentRoutes.get('/user/transactionList', async (c) => {
 
     const conditions: any[] = [eq(userTransactions.userId, userId)];
     if (orderId)      conditions.push(like(userTransactions.orderId, `%${orderId}%`));
-    if (txHashQ)      conditions.push(like(userTransactions.txHash, `%${txHashQ}%`));
+    if (txHashQ)      conditions.push(likeOrExact(userTransactions.txHash, txHashQ));
     if (typeFilter)   conditions.push(eq(userTransactions.type, typeFilter));
     if (statusFilter) conditions.push(eq(userTransactions.status, statusFilter));
 
@@ -4418,9 +4427,9 @@ tradePaymentRoutes.get('/user/assetList', async (c) => {
 
     // 分页查询 user_balances
     const conditions: any[] = [];
-    if (userIdQ)     conditions.push(like(userBalances.userId,         `%${userIdQ}%`));
-    if (tradeAcctQ)  conditions.push(like(userBalances.tradeAccountId, `%${tradeAcctQ}%`));
-    if (walletAddrQ) conditions.push(like(userBalances.tradeAccountId, `%${walletAddrQ}%`));
+    if (userIdQ)     conditions.push(likeOrExact(userBalances.userId,         userIdQ));
+    if (tradeAcctQ)  conditions.push(likeOrExact(userBalances.tradeAccountId, tradeAcctQ));
+    if (walletAddrQ) conditions.push(likeOrExact(userBalances.tradeAccountId, walletAddrQ));
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
     const [rows, countRow] = await Promise.all([
@@ -4560,13 +4569,14 @@ tradePaymentRoutes.get('/assets/lpMonitor/timeSeries', async (c) => {
 
 /**
  * GET /assets/musd
- * MUSD 监控概览：钱包地址、流通量、累计发放/回收、待回收、持有用户数
+ * MUSD 监控概览：钱包地址、流通量、累计发放/回收、待回收、持有用户数、
+ * 代理商返佣支出、活动发放、用户钱包余额
  */
 tradePaymentRoutes.get('/assets/musd', async (c) => {
   try {
     const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
-    const [mintedRows, burnedRows, pendingBurnRows, holderRows] = await Promise.all([
+    const [mintedRows, burnedRows, pendingBurnRows, holderRows, agentRebateRows, activityRows] = await Promise.all([
       // 累计发放（confirmed mint）
       db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
         .from(musdTasks).where(and(eq(musdTasks.type, 'mint'), eq(musdTasks.status, 'confirmed'))).all(),
@@ -4587,30 +4597,62 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
       // 持有用户数（曾 confirmed mint 的不重复用户）
       db.select({ count: sql<number>`COUNT(DISTINCT user_id)` })
         .from(musdTasks).where(and(eq(musdTasks.type, 'mint'), eq(musdTasks.status, 'confirmed'))).all(),
+
+      // 代理商返佣支出（confirmed agent_rebate 流水合计）
+      db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
+        .from(musdTransactions).where(and(eq(musdTransactions.type, 'agent_rebate'), eq(musdTransactions.status, 'confirmed'))).all(),
+
+      // 活动发放（confirmed activity 流水合计）
+      db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
+        .from(musdTransactions).where(and(eq(musdTransactions.type, 'activity'), eq(musdTransactions.status, 'confirmed'))).all(),
     ]);
 
     const toNum = (v: string | null | undefined) => parseFloat(v ?? '0') || 0;
     const fmt6  = (n: number) => (n / 1e6).toFixed(4);
 
-    const totalMinted  = toNum(mintedRows[0]?.total);
-    const totalBurned  = toNum(burnedRows[0]?.total);
-    const pendingBurn  = toNum(pendingBurnRows[0]?.total);
-    const circulation  = Math.max(0, totalMinted - totalBurned);
-    const holderCount  = Number(holderRows[0]?.count ?? 0);
+    const totalMinted   = toNum(mintedRows[0]?.total);
+    const totalBurned   = toNum(burnedRows[0]?.total);
+    const pendingBurn   = toNum(pendingBurnRows[0]?.total);
+    const circulation   = Math.max(0, totalMinted - totalBurned);
+    const holderCount   = Number(holderRows[0]?.count ?? 0);
+    const agentRebate   = toNum(agentRebateRows[0]?.total);
+    const activityIssued = toNum(activityRows[0]?.total);
 
-    // MUSD 合约钱包地址从环境变量读取，或使用固定地址
-    const musdWalletAddress = (c.env as any).MUSD_MINT_ADDRESS ?? 'MUSDdJr6kFkw2Jyk3uwogzGqmGqEcwv8sVU5oDEg7JR';
+    // 用户钱包余额：用系统里已经在用、已经过验证的口径——跟 5.3 持有
+    // 列表（/assets/musd/holders）同一套「按用户聚合 confirmed mint − confirmed burn，
+    // 负值不计入」的计算，只是这里要全量聚合而不分页，两处口径保持一致，。
+    const holdingRows = await db.select({
+      userId:   musdTasks.userId,
+      type:     musdTasks.type,
+      totalAmt: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
+    }).from(musdTasks)
+      .where(eq(musdTasks.status, 'confirmed'))
+      .groupBy(musdTasks.userId, musdTasks.type)
+      .all();
+    const perUser: Record<string, { minted: number; burned: number }> = {};
+    for (const r of holdingRows) {
+      const uid = r.userId ?? '';
+      if (!perUser[uid]) perUser[uid] = { minted: 0, burned: 0 };
+      const v = parseFloat(r.totalAmt ?? '0') || 0;
+      if (r.type === 'mint') perUser[uid]!.minted += v;
+      if (r.type === 'burn') perUser[uid]!.burned += v;
+    }
+    const userWalletBalanceMicro = Object.values(perUser)
+      .reduce((sum, h) => sum + Math.max(0, h.minted - h.burned), 0);
 
     return c.json({
       success: true,
       data: {
-        walletAddress:   musdWalletAddress,
-        circulation:     fmt6(circulation),
-        totalMinted:     fmt6(totalMinted),
-        totalBurned:     fmt6(totalBurned),
-        pendingBurn:     fmt6(pendingBurn),
+        walletAddress:       MUSD_MINT_ADDRESS,
+        circulation:         fmt6(circulation),
+        totalMinted:         fmt6(totalMinted),
+        totalBurned:         fmt6(totalBurned),
+        pendingBurn:         fmt6(pendingBurn),
         holderCount,
-        updatedAt:       Date.now(),
+        agentRebate:         fmt6(agentRebate),
+        activityIssued:      fmt6(activityIssued),
+        userWalletBalance:   fmt6(userWalletBalanceMicro),
+        updatedAt:           Date.now(),
       },
     });
   } catch (err: any) {
@@ -4641,10 +4683,10 @@ tradePaymentRoutes.get('/assets/musd/transactions', async (c) => {
     const offset     = (current - 1) * pageSize;
 
     const conditions: any[] = [];
-    if (signatureQ) conditions.push(like(musdTransactions.signature,   `%${signatureQ}%`));
-    if (txHashQ)    conditions.push(like(musdTransactions.txHash,      `%${txHashQ}%`));
-    if (fromQ)      conditions.push(like(musdTransactions.fromAddress, `%${fromQ}%`));
-    if (toQ)        conditions.push(like(musdTransactions.toAddress,   `%${toQ}%`));
+    if (signatureQ) conditions.push(likeOrExact(musdTransactions.signature,   signatureQ));
+    if (txHashQ)    conditions.push(likeOrExact(musdTransactions.txHash,      txHashQ));
+    if (fromQ)      conditions.push(likeOrExact(musdTransactions.fromAddress, fromQ));
+    if (toQ)        conditions.push(likeOrExact(musdTransactions.toAddress,   toQ));
     if (typeQ)      conditions.push(eq(musdTransactions.type,   typeQ));
     if (statusQ)    conditions.push(eq(musdTransactions.status, statusQ));
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -4717,8 +4759,8 @@ tradePaymentRoutes.get('/assets/musd/holders', async (c) => {
 
     // 按用户聚合 confirmed mint - confirmed burn = 持有量
     const conditions: any[] = [eq(musdTasks.status, 'confirmed')];
-    if (userIdQ) conditions.push(like(musdTasks.userId, `%${userIdQ}%`));
-    if (walletQ) conditions.push(like(musdTasks.userAddress, `%${walletQ}%`));
+    if (userIdQ) conditions.push(likeOrExact(musdTasks.userId, userIdQ));
+    if (walletQ) conditions.push(likeOrExact(musdTasks.userAddress, walletQ));
 
     const allRows = await db
       .select({
@@ -4789,8 +4831,8 @@ tradePaymentRoutes.get('/musd/taskList', async (c) => {
     const offset    = (current - 1) * pageSize;
 
     const conditions: any[] = [];
-    if (orderQ)  conditions.push(like(musdTasks.relatedOrderId, `%${orderQ}%`));
-    if (walletQ) conditions.push(like(musdTasks.userAddress,    `%${walletQ}%`));
+    if (orderQ)  conditions.push(likeOrExact(musdTasks.relatedOrderId, orderQ));
+    if (walletQ) conditions.push(likeOrExact(musdTasks.userAddress,    walletQ));
     if (typeQ)   conditions.push(eq(musdTasks.type,   typeQ));
     if (statusQ) conditions.push(eq(musdTasks.status, statusQ));
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -4960,11 +5002,11 @@ tradePaymentRoutes.get('/assets/usdc/collectionList', async (c) => {
     const offset      = (current - 1) * pageSize;
 
     const conditions: any[] = [];
-    if (signatureQ) conditions.push(like(collectionTransactions.signature,   `%${signatureQ}%`));
-    if (txHashQ)    conditions.push(like(collectionTransactions.txHash,       `%${txHashQ}%`));
+    if (signatureQ) conditions.push(likeOrExact(collectionTransactions.signature,   signatureQ));
+    if (txHashQ)    conditions.push(likeOrExact(collectionTransactions.txHash,       txHashQ));
     if (walletQ)    conditions.push(or(
-      like(collectionTransactions.fromAddress, `%${walletQ}%`),
-      like(collectionTransactions.toWallet,    `%${walletQ}%`),
+      likeOrExact(collectionTransactions.fromAddress, walletQ),
+      likeOrExact(collectionTransactions.toWallet,    walletQ),
     ));
     if (statusQ)    conditions.push(eq(collectionTransactions.status, statusQ));
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -5028,10 +5070,10 @@ tradePaymentRoutes.get('/assets/usdc/withdrawalList', async (c) => {
     const offset    = (current - 1) * pageSize;
 
     const conditions: any[] = [];
-    if (txHashQ)  conditions.push(like(withdrawals.txHash,       `%${txHashQ}%`));
+    if (txHashQ)  conditions.push(likeOrExact(withdrawals.txHash,       txHashQ));
     if (walletQ)  conditions.push(or(
-      like(withdrawals.fromAddress, `%${walletQ}%`),
-      like(withdrawals.toAddress,   `%${walletQ}%`),
+      likeOrExact(withdrawals.fromAddress, walletQ),
+      likeOrExact(withdrawals.toAddress,   walletQ),
     ));
     if (statusQ)  conditions.push(eq(withdrawals.status, statusQ));
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -5299,10 +5341,10 @@ tradePaymentRoutes.get('/gas/transactionList', async (c) => {
     const offset    = (current - 1) * pageSize;
 
     const conditions: any[] = [];
-    if (txHashQ)  conditions.push(like(gasTransactions.txHash,      `%${txHashQ}%`));
+    if (txHashQ)  conditions.push(likeOrExact(gasTransactions.txHash,      txHashQ));
     if (walletQ)  conditions.push(or(
-      like(gasTransactions.fromAddress, `%${walletQ}%`),
-      like(gasTransactions.toWallet,    `%${walletQ}%`),
+      likeOrExact(gasTransactions.fromAddress, walletQ),
+      likeOrExact(gasTransactions.toWallet,    walletQ),
     ));
     if (chainQ)   conditions.push(eq(gasTransactions.chainId,  chainQ));
     if (typeQ)    conditions.push(eq(gasTransactions.txType,   typeQ));
@@ -5399,8 +5441,8 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
     // 之前按账本选候选会导致这些链的存款永远不出现在待归集列表——哪怕链上明明有余额、
     // 且归集执行器（不依赖账本，直接扫活跃地址）照常能收走。改为跟归集执行器同源。
     const addrConditions: any[] = [eq(userDepositAddresses.status, 'active')];
-    if (userIdQ)  addrConditions.push(like(userDepositAddresses.userId, `%${userIdQ}%`));
-    if (addressQ) addrConditions.push(like(userDepositAddresses.address, `%${addressQ}%`));
+    if (userIdQ)  addrConditions.push(likeOrExact(userDepositAddresses.userId, userIdQ));
+    if (addressQ) addrConditions.push(likeOrExact(userDepositAddresses.address, addressQ));
     // BSC 稳定币复用 ETH 地址（同一把 EVM 私钥，链上是两条独立网络），按 chainId=BSC 筛时
     // 要查 ETH 地址表再在下方按币种组合筛回 BSC，这里先放行 ETH 行。
     if (chainIdQ) addrConditions.push(eq(userDepositAddresses.chainId, chainIdQ === 'BSC' ? 'ETH' : chainIdQ));
@@ -5757,10 +5799,10 @@ tradePaymentRoutes.get('/collection/taskDetail', async (c) => {
 
     // 明细过滤：⚠️ 必须按 task_id 限定到本任务（修复此前串全表 BUG）
     const txConditions: any[] = [eq(collectionTransactions.taskId, taskId)];
-    if (txHashQ)  txConditions.push(like(collectionTransactions.txHash,      `%${txHashQ}%`));
+    if (txHashQ)  txConditions.push(likeOrExact(collectionTransactions.txHash,      txHashQ));
     if (walletQ)  txConditions.push(or(
-      like(collectionTransactions.fromAddress, `%${walletQ}%`),
-      like(collectionTransactions.toWallet,    `%${walletQ}%`),
+      likeOrExact(collectionTransactions.fromAddress, walletQ),
+      likeOrExact(collectionTransactions.toWallet,    walletQ),
     ));
     if (statusQ)  txConditions.push(eq(collectionTransactions.status, statusQ));
     const txWhere = and(...txConditions);
@@ -6112,7 +6154,7 @@ tradePaymentRoutes.get('/pendingCredit/list', async (c) => {
     const conditions: any[] = [PENDING_CREDIT_NOT_YET_NOTIFIED];
     if (chainQ)   conditions.push(eq(musdDeposits.chainNetwork, chainQ));
     if (tokenQ)   conditions.push(like(musdDeposits.coinKey, `%_${tokenQ}`));
-    if (addressQ) conditions.push(like(musdDeposits.musdAddress, `%${addressQ}%`));
+    if (addressQ) conditions.push(likeOrExact(musdDeposits.musdAddress, addressQ));
     const whereClause = and(...conditions);
 
     // 分组明细：管理后台待上账队列规模有限，按分组行取全量后在内存分页（同 /pendingBridge/userList 惯例）
