@@ -25,7 +25,7 @@ const BATCH = 25;
 const STALE_MS_SOL = 10 * 60_000;
 const STALE_MS_DEFAULT = 30 * 60_000;
 
-type Verdict = { final: 'confirmed' | 'confirmation_failed'; gasFee: string | null } | null; // null = 回执未到
+export type Verdict = { final: 'confirmed' | 'confirmation_failed'; gasFee: string | null } | null; // null = 回执未到
 
 async function rpcPost(url: string, method: string, params: any[]): Promise<any> {
   const resp = await fetch(url, {
@@ -37,7 +37,8 @@ async function rpcPost(url: string, method: string, params: any[]): Promise<any>
   return data.result;
 }
 
-async function checkEvm(env: Env, chainId: string, txHash: string): Promise<Verdict> {
+// 导出供 collection-vault-reconciler 复用：同一套回执/手续费判定逻辑。
+export async function checkEvm(env: Env, chainId: string, txHash: string): Promise<Verdict> {
   const rpc = chainId === 'ETH'
     ? `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}`
     : `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}`;
@@ -51,7 +52,7 @@ async function checkEvm(env: Env, chainId: string, txHash: string): Promise<Verd
   return { final: ok ? 'confirmed' : 'confirmation_failed', gasFee };
 }
 
-async function checkSol(env: Env, signature: string): Promise<Verdict> {
+export async function checkSol(env: Env, signature: string): Promise<Verdict> {
   const rpc = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
   const res = await rpcPost(rpc, 'getTransaction', [signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }]);
   if (!res) return null;
@@ -59,7 +60,7 @@ async function checkSol(env: Env, signature: string): Promise<Verdict> {
   return { final: res.meta?.err == null ? 'confirmed' : 'confirmation_failed', gasFee };
 }
 
-async function checkTron(env: Env, txid: string): Promise<Verdict> {
+export async function checkTron(env: Env, txid: string): Promise<Verdict> {
   // 原生 API：fee 直接是实付 sun，receipt.result 是执行结果（TRC20 转账 REVERT/OUT_OF_ENERGY 可见；
   // TRX 原生转账无 receipt.result 字段，进块即成功）
   const resp = await fetch(`https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}/wallet/gettransactioninfobyid`, {

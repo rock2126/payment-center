@@ -18,6 +18,7 @@ export interface FastCronTaskResult {
   musdTxLog?: { scanned: number; confirmed: number; failed: number; backfilled: number; tasksSynced?: { mintInserted: number; mintUpdated: number; burnPromoted: number }; error?: string };
   strategyCollection?: { ok: boolean; error?: string };
   receiptReconcile?: { scanned: number; confirmed: number; failed: number; pending: number; error?: string };
+  vaultReconcile?: { scanned: number; missing: number; backfilled: number; error?: string };
 }
 
 /**
@@ -137,6 +138,19 @@ export async function runFastCronTasks(env: Env, ctx: ExecutionContext, source: 
       result.strategyCollection = { ok: false, error: error.message };
     }
     stepMs.strategyCollection = Date.now() - t;
+
+    // 归集金库对账巡检：独立扫描金库地址链上真实转入，核对 collection_transactions 有没有
+    // 对应记录——不管归集本身走了哪条路径（策略/兜底/手动），这里是最后一道"钱有没有被
+    // 记下来"的独立检查网，不依赖任何 sweep 触发路径本身有没有正确接上 sink()。
+    t = Date.now();
+    try {
+      const { reconcileCollectionVaultInflows } = await import('./collection-vault-reconciler');
+      result.vaultReconcile = await reconcileCollectionVaultInflows(env);
+    } catch (error: any) {
+      console.error("❌ Collection vault reconcile failed:", error);
+      result.vaultReconcile = { scanned: 0, missing: 0, backfilled: 0, error: error.message };
+    }
+    stepMs.vaultReconcile = Date.now() - t;
   }
 
   // 归集回执对账：把 sweep 广播后落的 on_chain_confirming 明细按链上真实回执推进终态
