@@ -271,35 +271,41 @@ async function backfillMissingCollection(
   }
 
   // 日志本身已证明转账成功执行（失败/revert 不会 emit Transfer 事件），直接查一次真实回执把
-  // 手续费也带上——比留空更完整，成本只在"确认漏账"这一笔上出现，不影响批量扫描的开销。
+  // 手续费和真实成交时间也带上——比留空更完整，成本只在"确认漏账"这一笔上出现，不影响
+  // 批量扫描的开销。时间必须用链上真实时间，不能用"发现漏账的这一刻"：漏账可能是几天前
+  // 发生的，用 now 会让任务列表显示成"刚刚归集"，误导管理员以为是新发生的异常。
   let gasFee: string | null = null;
+  let eventTimeMs = now;
   try {
     const verdict = c.chainId === 'SOL' ? await checkSol(env, c.txHash)
       : c.chainId === 'TRON' ? await checkTron(env, c.txHash)
       : await checkEvm(env, c.chainId, c.txHash);
     if (verdict?.gasFee != null) gasFee = verdict.gasFee;
+    if (verdict?.blockTimeMs != null) eventTimeMs = verdict.blockTimeMs;
   } catch (e: any) {
-    console.warn(`[VaultReconcile] gas fee 回查失败（留空，不阻塞补账）: ${e.message}`);
+    console.warn(`[VaultReconcile] 回执/时间回查失败（gas 留空、时间退化为发现时刻，不阻塞补账）: ${e.message}`);
   }
 
   await db.insert(collectionTasks).values({
     taskId, chainId: c.chainId, token: c.token,
     totalWallets: 1, totalAmount: amountStr, successCount: 1, failCount: 0,
-    status: 'completed', createdAt: now, updatedAt: now,
+    status: 'completed', createdAt: eventTimeMs, updatedAt: eventTimeMs,
   }).onConflictDoNothing();
 
   await db.insert(collectionTransactions).values({
     txId: `ct_vaultrecon_${c.txHash.replace(/^0x/, '').slice(0, 10)}`,
     taskId, tradeAccountId, txHash: c.txHash, fromAddress, toWallet: c.toWallet,
     amount: amountStr, gasFee, status: 'confirmed',
-    collectedAt: now, createdAt: now, updatedAt: now,
+    collectedAt: eventTimeMs, createdAt: eventTimeMs, updatedAt: eventTimeMs,
   }).onConflictDoNothing();
 
   const amountDisplay = (Number(c.amountMicro) / 1e6).toFixed(6);
+  const lagMin = Math.round((now - eventTimeMs) / 60000);
   await sendLarkAlert(env,
     `🛡️ 归集对账巡检：发现漏账，已自动补账\n` +
     `链: ${c.chainId}  币种: ${c.token}\n金额: ${amountDisplay}\ntx: ${c.txHash}\n` +
     `from: ${fromAddress ?? '未知（链上解析失败，需人工核对）'}\n` +
+    `实际归集时间: ${new Date(eventTimeMs).toISOString()}（发现时已滞后 ${lagMin} 分钟）\n` +
     `任务ID: ${taskId}（对账巡检自动补账，非正常归集流程产生，请人工复核原因）`,
   ).catch(() => {});
 }
