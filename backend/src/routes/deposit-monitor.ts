@@ -148,6 +148,7 @@ interface DepositDetection {
   amount: string;
   rawAmount: string;
   txHash?: string;
+  fromAddress?: string; // 真实链上发起地址（转出方）——三条链从各自的转账原语里顺带取，取不到就留空
   previousBalance: string;
   newBalance: string;
   timestamp: string;
@@ -198,6 +199,32 @@ function tronAddressToAbiParam(base58Address: string): string {
   const hex50 = num.toString(16).padStart(50, '0');
   const addr20 = hex50.slice(2, 42); // 20 bytes
   return '000000000000000000000000' + addr20; // left-pad to 32 bytes for ABI
+}
+
+/**
+ * tronAddressToAbiParam 的逆运算：20-byte hex（不带 41 前缀）→ TRON base58check 地址。
+ * 用于把 eth_getLogs Transfer 日志 topics[1]（32 字节 padded 的转出方地址）解回真实 TRON 地址——
+ * 这笔数据本就在 RPC 返回里，不需要额外查询。
+ */
+async function tronHexToBase58(addr20Hex: string): Promise<string> {
+  const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  const fullHex = '41' + addr20Hex.toLowerCase(); // version(0x41) + 20-byte address
+  const bytes = new Uint8Array(fullHex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(fullHex.slice(i * 2, i * 2 + 2), 16);
+  const hash1 = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const hash2 = new Uint8Array(await crypto.subtle.digest('SHA-256', hash1));
+  const full = new Uint8Array(bytes.length + 4);
+  full.set(bytes, 0);
+  full.set(hash2.slice(0, 4), bytes.length);
+  let num = BigInt(0);
+  for (const b of full) num = num * BigInt(256) + BigInt(b);
+  let out = '';
+  while (num > BigInt(0)) {
+    out = ALPHABET[Number(num % BigInt(58))] + out;
+    num = num / BigInt(58);
+  }
+  for (const b of full) { if (b === 0) out = '1' + out; else break; } // 前导 0 字节 → 前导 '1'
+  return out;
 }
 
 /**
@@ -436,9 +463,9 @@ export async function getNewTronTokenTransfersMulti(
   cursors: Record<string, number | null>,
   preFetchedLatestBlock?: number | null,
   tronGridApiKey?: string,
-): Promise<Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }>> {
+): Promise<Record<string, { transfers: Array<{ signature: string; amount: bigint; fromAddress?: string }>; newestBlock: number | null }>> {
   const entries = Object.entries(tokens);
-  const fallbackResult = (): Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> => {
+  const fallbackResult = (): Record<string, { transfers: Array<{ signature: string; amount: bigint; fromAddress?: string }>; newestBlock: number | null }> => {
     const out: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> = {};
     for (const [symbol] of entries) out[symbol] = { transfers: [], newestBlock: cursors[symbol] ?? null };
     return out;
@@ -524,7 +551,7 @@ export async function getNewTronTokenTransfersMulti(
       return fallbackResult();
     }
 
-    const bucketed: Record<string, Array<{ signature: string; amount: bigint }>> = {};
+    const bucketed: Record<string, Array<{ signature: string; amount: bigint; fromAddress?: string }>> = {};
     for (const [symbol] of entries) bucketed[symbol] = [];
     for (const log of logs) {
       const symbol = addrToSymbol.get(String(log.address ?? '').toLowerCase());
@@ -534,10 +561,17 @@ export async function getNewTronTokenTransfersMulti(
       if (ownCursor != null && blockNum <= ownCursor) continue; // 早于自己游标，防止合并区间导致重复处理
       const sig = normalizeTronTxId(log.transactionHash);
       const amount = BigInt(log.data ?? '0x0');
-      if (sig && amount > 0n) bucketed[symbol]!.push({ signature: sig, amount });
+      if (!sig || amount <= 0n) continue;
+      // topics[1] = Transfer 事件的 from（indexed，32 字节 padded）——日志本就取回来了，
+      // 顺手解出真实发起地址，不需要额外查交易详情。
+      const fromTopic = String(log.topics?.[1] ?? '').replace(/^0x/, '').slice(-40);
+      const fromAddress = fromTopic && !/^0+$/.test(fromTopic)
+        ? await tronHexToBase58(fromTopic).catch(() => undefined)
+        : undefined;
+      bucketed[symbol]!.push({ signature: sig, amount, fromAddress });
     }
 
-    const out: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> = {};
+    const out: Record<string, { transfers: Array<{ signature: string; amount: bigint; fromAddress?: string }>; newestBlock: number | null }> = {};
     for (const [symbol] of entries) out[symbol] = { transfers: bucketed[symbol]!, newestBlock: scannedToBlock };
     return out;
   } catch (e: any) {
@@ -558,12 +592,12 @@ async function getNewEvmTokenTransfersMulti(
   cursors: Record<string, number | null>,
   ankrFallbackUrl?: string,
   preFetchedLatestBlock?: number | null,
-): Promise<Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }>> {
+): Promise<Record<string, { transfers: Array<{ signature: string; amount: bigint; fromAddress?: string }>; newestBlock: number | null }>> {
   const MAX_LOOKBACK_BLOCKS = 7200;
   const entries = Object.entries(tokens);
   const addrToSymbol = new Map(entries.map(([symbol, cfg]) => [cfg.address.toLowerCase(), symbol]));
 
-  async function scan(url: string, knownLatestBlock?: number | null): Promise<Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> | null> {
+  async function scan(url: string, knownLatestBlock?: number | null): Promise<Record<string, { transfers: Array<{ signature: string; amount: bigint; fromAddress?: string }>; newestBlock: number | null }> | null> {
     try {
       const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
       const toTopic = '0x' + walletAddress.replace(/^0x/, '').toLowerCase().padStart(64, '0');
@@ -605,7 +639,7 @@ async function getNewEvmTokenTransfersMulti(
       const logsData = await logsResp.json() as any;
       if (!Array.isArray(logsData?.result)) return null;
 
-      const bucketed: Record<string, Array<{ signature: string; amount: bigint }>> = {};
+      const bucketed: Record<string, Array<{ signature: string; amount: bigint; fromAddress?: string }>> = {};
       for (const [symbol] of entries) bucketed[symbol] = [];
       for (const log of logsData.result) {
         const symbol = addrToSymbol.get(String(log.address ?? '').toLowerCase());
@@ -614,10 +648,14 @@ async function getNewEvmTokenTransfersMulti(
         const ownCursor = cursors[symbol] ?? null;
         if (ownCursor != null && blockNum <= ownCursor) continue; // 早于自己游标，防止合并区间导致重复处理
         const amount = BigInt(log.data ?? '0x0');
-        if (amount > 0n) bucketed[symbol]!.push({ signature: log.transactionHash as string, amount });
+        if (amount <= 0n) continue;
+        // topics[1] = Transfer 事件的 from（indexed，32 字节 padded）——日志里本就有，直接截取即可。
+        const fromTopic = String(log.topics?.[1] ?? '').replace(/^0x/, '').slice(-40);
+        const fromAddress = fromTopic && !/^0+$/.test(fromTopic) ? `0x${fromTopic}` : undefined;
+        bucketed[symbol]!.push({ signature: log.transactionHash as string, amount, fromAddress });
       }
 
-      const out: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> = {};
+      const out: Record<string, { transfers: Array<{ signature: string; amount: bigint; fromAddress?: string }>; newestBlock: number | null }> = {};
       for (const [symbol] of entries) out[symbol] = { transfers: bucketed[symbol]!, newestBlock: latestBlock };
       return out;
     } catch (e: any) {
@@ -680,7 +718,7 @@ export async function getNewSolanaTokenTransfers(
   walletAddress: string,
   tokenMint: string,
   sinceSignature: string | null,
-): Promise<{ transfers: Array<{ signature: string; amount: bigint }>; newestSignature: string | null }> {
+): Promise<{ transfers: Array<{ signature: string; amount: bigint; fromAddress?: string }>; newestSignature: string | null }> {
   try {
     // ATA 地址是 (mint, owner) 的确定性推导结果，本地算就行，不需要 getTokenAccountsByOwner
     // 查一次 RPC 才能拿到——入金都打到标准 ATA，与 batchSolanaTokenBalances 用的是同一套推导，
@@ -722,10 +760,9 @@ export async function getNewSolanaTokenTransfers(
     if (sigs.length === 0) return { transfers: [], newestSignature: sinceSignature };
 
     // getSignaturesForAddress 按时间倒序返回（最新在前，sigs[0] 最新）。
-    // 每笔独立按签名去重，处理顺序不影响正确性——并发查，而不是挨个 await，避免
-    // 一批 30 笔时把总耗时/超时风险线性放大成 30 倍（曾经是这条路径 AbortError 的主因）。
+    // 每笔独立按签名去重，处理顺序不影响正确性——并发查，而不是挨个 await，避免AbortError。
     const perTx = await Promise.all(sigs.map(async (sig) => {
-      if (sig.err) return { signature: sig.signature, ok: true, found: [] as Array<{ signature: string; amount: bigint }> };
+      if (sig.err) return { signature: sig.signature, ok: true, found: [] as Array<{ signature: string; amount: bigint; fromAddress?: string }> };
       try {
         const txResp = await fetchWithTimeout(rpcUrl, {
           method: 'POST',
@@ -737,7 +774,7 @@ export async function getNewSolanaTokenTransfers(
         const tx = txResult.result;
         const postBalances: any[] = tx.meta?.postTokenBalances || [];
         const preBalances: any[] = tx.meta?.preTokenBalances || [];
-        const found: Array<{ signature: string; amount: bigint }> = [];
+        const found: Array<{ signature: string; amount: bigint; fromAddress?: string }> = [];
         for (const post of postBalances) {
           // 必须校验 owner === 我们自己的钱包，否则归集转出时金库那头的余额增长
           // 会被误判成我们钱包的新入金。
@@ -745,12 +782,24 @@ export async function getNewSolanaTokenTransfers(
           const pre = preBalances.find((p: any) => p.accountIndex === post.accountIndex);
           const preAmt = BigInt(pre?.uiTokenAmount?.amount || '0');
           const postAmt = BigInt(post.uiTokenAmount?.amount || '0');
-          if (postAmt > preAmt) found.push({ signature: sig.signature, amount: postAmt - preAmt });
+          if (postAmt > preAmt) {
+            // 真实发起地址：同一笔交易里，同 mint 下余额减少的那个账户的 owner——
+            // 这笔交易已经整个拉下来了（preBalances/postBalances 本就在手），不需要额外 RPC。
+            let fromAddress: string | undefined;
+            for (const otherPost of postBalances) {
+              if (otherPost.mint !== tokenMint || otherPost.accountIndex === post.accountIndex) continue;
+              const otherPre = preBalances.find((p: any) => p.accountIndex === otherPost.accountIndex);
+              const otherPreAmt = BigInt(otherPre?.uiTokenAmount?.amount || '0');
+              const otherPostAmt = BigInt(otherPost.uiTokenAmount?.amount || '0');
+              if (otherPreAmt > otherPostAmt) { fromAddress = otherPost.owner; break; }
+            }
+            found.push({ signature: sig.signature, amount: postAmt - preAmt, fromAddress });
+          }
         }
         return { signature: sig.signature, ok: true, found };
       } catch (txError) {
         console.error(`[getNewSolanaTokenTransfers] Error parsing tx ${sig.signature.slice(0, 12)}:`, txError);
-        return { signature: sig.signature, ok: false, found: [] as Array<{ signature: string; amount: bigint }> };
+        return { signature: sig.signature, ok: false, found: [] as Array<{ signature: string; amount: bigint; fromAddress?: string }> };
       }
     }));
 
@@ -891,7 +940,7 @@ export async function checkWalletDeposits(
       const currentBigInt = BigInt(currentBalance); // 下方"残留余额兜底归集"用，非检测判定
       console.log(`[DepositMonitor] ${chain} ${symbol} previous=${previousBalance} current=${currentBalance}`);
 
-      let newTransfers: Array<{ signature: string; amount: bigint }> = [];
+      let newTransfers: Array<{ signature: string; amount: bigint; fromAddress?: string }> = [];
       const cursorKey = `deposit:sigcursor:${chain}:${symbol}:${walletAddress}`;
       const scanStart = Date.now();
       if (chain === 'solana') {
@@ -940,6 +989,7 @@ export async function checkWalletDeposits(
           amount: (Number(t.amount) / Math.pow(10, config.decimals)).toFixed(config.decimals),
           rawAmount: t.amount.toString(),
           txHash: t.signature,
+          fromAddress: t.fromAddress,
           previousBalance,
           newBalance: currentBalance,
           timestamp: new Date().toISOString(),
@@ -1595,7 +1645,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       walletId: effectiveWalletId,
       chainId: effectiveChainId,
       tokenId: effectiveTokenId,
-      fromAddress: 'external', // 外部充值
+      fromAddress: deposit.fromAddress || 'external', // 真实链上发起地址；三条链的转账原语都取不到时兜底为 'external'
       toAddress: effectiveToAddress,
       amount: deposit.rawAmount, // 原始金额（最小单位）
       txHash: effectiveTxHash,

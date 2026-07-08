@@ -6263,23 +6263,39 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
     };
     const toMs = (v: any) => v instanceof Date ? v.getTime() : (v ?? null);
 
-    // 发起地址 = MUSD 管理钱包（发放方，Safeheron 托管）；行内无此字段，实时解析平台钱包
+    // 发起/接收地址：按 tx hash 关联 chain_deposits，取真实链上发起方/接收方
+    // （musd_deposit.deposit_tx_hash 与 chain_deposits.tx_hash 是同一笔入金的同一个签名）。
     const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
     const manager = await getPlatformWallet(c.env, PlatformWalletType.MUSD_MANAGER).catch(() => null);
     const managerAddress = manager?.address ?? null;
 
+    const txHashes = [...new Set(rows.map(r => r.depositTxHash).filter(Boolean))] as string[];
+    const chainDepositByTxHash = new Map<string, { fromAddress: string; toAddress: string }>();
+    if (txHashes.length) {
+      const chainDepRows = await db.select({
+        txHash:      chainDeposits.txHash,
+        fromAddress: chainDeposits.fromAddress,
+        toAddress:   chainDeposits.toAddress,
+      }).from(chainDeposits).where(inArray(chainDeposits.txHash, txHashes)).all();
+      for (const d of chainDepRows) {
+        if (d.txHash) chainDepositByTxHash.set(d.txHash, { fromAddress: d.fromAddress, toAddress: d.toAddress });
+      }
+    }
+
     const records = rows.map(r => {
       // musd_issued=0：最低入金累计行——尚未发放 MUSD（无发放交易），
       // 待同 (账户,链+币种) 累计 ≥ 最低额后随触发笔合并发放，不可手动上账。
-      // 发起地址统一填管理钱包：累计行将来发放时发放方也是它，避免前端展示空值
       const accumulating = r.musdIssued === 0;
+      const chainDep = chainDepositByTxHash.get(r.depositTxHash);
+      // 'external' 是旧检测逻辑留下的占位符，不是真实地址，视同未关联到。
+      const realFrom = chainDep?.fromAddress && chainDep.fromAddress !== 'external' ? chainDep.fromAddress : null;
       return {
         id:            r.id,
         depositTxHash: r.depositTxHash,
         musdTxHash:    r.musdTxHash,
         tradeAccountId: r.tradeAccountId, // 用户交易账户 ID
-        fromAddress:   managerAddress,   // 发放方：MUSD 管理钱包
-        toAddress:     r.musdAddress,    // 接收方：用户 MUSD 交易钱包
+        fromAddress:   realFrom ?? managerAddress,       // 真实链上发起方；关联不到才退回 MUSD 管理钱包
+        toAddress:     chainDep?.toAddress ?? r.musdAddress, // 真实链上接收方（用户在该链的收款地址）；关联不到才退回 MUSD 交易钱包
         amount:        parseFloat(r.amount ?? '0').toFixed(4),
         coinKey:       r.coinKey,
         chainNetwork:  r.chainNetwork,
