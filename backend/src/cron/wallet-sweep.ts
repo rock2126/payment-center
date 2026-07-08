@@ -417,7 +417,7 @@ export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ s
     }
   }
 
-  // 3) 只对有余额（≥阈值）的地址走「入账管线」而非盲转。
+  // 3) 只对有余额的地址走「入账管线」而非盲转。
   //
   // ⚠️ § deposit-pipeline-pitfalls：旧实现直接 sendSolanaTokenTransfer 把 USDC 扫进金库，
   // 与 deposit-monitor 的入账检测无协调。检测只扫「hot」地址（deposit:hot: TTL 仅 1h），而归集扫「全部」
@@ -430,7 +430,14 @@ export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ s
   // ⚠️ balance>0 是硬条件，不能只靠 >=minToken：手动归集传 minAmountMicro=0n 时 0>=0 恒真，
   // 会把已经被并发/更早一轮归集清零的钱包也当"待归集"选进来，白白广播一笔 0 转账
   // 钱早被扫走，manualCollect 还在传 0 转账，回执超时又记成失败。
-  let funded = entries.filter(e => { const b = balanceByAta.get(e.ata) ?? 0; return b > 0 && b >= minToken; });
+  //
+  // ⚠️ 入账检测（checkWalletDeposits，真正发 MUSD 的那一步）不能再用 minToken 卡门槛：
+  // minToken=策略的 trigger_amount，本意是"这点钱够不够归集划算"，跟"够不够发 MUSD"是两件
+  // 完全不同的事。之前两者共用同一个 filter，导致余额低于 trigger_amount、又赶上地址"冷"下来
+  // （deposit:hot 过期、快速扫描跳过）的存款，会同时漏过快速检测和这里的兜底检测——两道本该
+  // 互补的安全网叠在同一个缝隙上，真实发生过存款卡死不上账（实测 1.536 USDC 冻结数小时）。
+  // 现在检测面放开到 balance>0（发 MUSD 无门槛），minToken 只用来决定下面「要不要真的广播归集」。
+  let funded = entries.filter(e => (balanceByAta.get(e.ata) ?? 0) > 0);
   // 策略驱动：单次最多处理 maxWallets 个钱包（按余额降序，先归集大额）
   if (opts?.maxWallets != null && funded.length > opts.maxWallets) {
     funded = funded
@@ -472,6 +479,13 @@ export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ s
 
         if (remainMicro <= 0n) {
           console.log(`[WalletSweep:SOL] 存量已被清零，无需转账 ${e.address.slice(0,12)}…`);
+          return;
+        }
+        // 入账已经做完（MUSD 该发的都发了）；是否值得真的广播一笔归集交易，才看 minToken
+        // （策略 trigger_amount）——币留在用户自己的托管地址不会丢，攒够阈值下轮自然收走。
+        const minTokenMicro = BigInt(Math.round(minToken * 1_000_000));
+        if (remainMicro < minTokenMicro) {
+          console.log(`[WalletSweep:SOL] 💰 ${e.address.slice(0,12)}… ${Number(remainMicro) / 1e6} ${e.symbol} 已入账但低于归集阈值 ${minToken}，本轮不广播`);
           return;
         }
 
@@ -976,19 +990,19 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
     const tokens = opts?.token ? chain.tokens.filter(t => t.symbol === opts.token) : chain.tokens;
 
     // 批量查余额（Multicall3）：按币种一次性打包全部钱包 balanceOf，取代过去 wallet×token 各一次 eth_call。
-    // 只保留有余额（≥阈值）的 (地址,币种) 对。
+    // ⚠️ 入账检测不能拿 minUnits（策略 trigger_amount，"值不值得广播归集"的门槛）卡门——那是两件
+    // 不同的事，共用同一个 filter 会让低于阈值、又赶上地址"冷"下来的存款同时漏过快速检测和这里
+    // 的兜底检测，永久卡死不发 MUSD（SOL 那边实测过一次，1.536 USDC 冻结数小时）。这里只要
+    // balance>0 就选进来做检测；minUnits 挪到下面真正决定"要不要广播归集"的地方判断。
     type FundedEvm = { walletId: string; address: string; userId: string | null; token: EvmToken; balance: bigint };
     const scanWallets = wallets.filter(w => w.address.toLowerCase() !== lbAddress.toLowerCase());
     const pairsCount = scanWallets.length * tokens.length; // 仅用于 skipped 记账/日志
     const funded: FundedEvm[] = [];
     for (const token of tokens) {
-      const minUnits = opts?.minAmountMicro != null && token.decimals === 6 ? opts.minAmountMicro : token.minUnits;
       const balByAddr = await getErc20BalancesBatch(rpcUrl, token.address, scanWallets.map(w => w.address));
       for (const w of scanWallets) {
         const balance = balByAddr.get(w.address.toLowerCase()) ?? 0n;
-        // balance>0n 硬条件：手动归集 minAmountMicro=0n 时 0n>=0n 恒真——实测撞过：钱包已被
-        // 更早一轮归集清零，这里还是选进 funded，广播一笔 0 转账，回执超时又记成假失败。
-        if (balance > 0n && balance >= minUnits) funded.push({ walletId: w.walletId, address: w.address, userId: w.userId, token, balance });
+        if (balance > 0n) funded.push({ walletId: w.walletId, address: w.address, userId: w.userId, token, balance });
       }
     }
 
@@ -1053,6 +1067,15 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
           if (!(await depositCursorFresh(env, chainName, token.symbol, w.address, latestBlockRound, cursorMaxLag))) {
             console.warn(`[WalletSweep:EVM-TOKEN] ⏭️ ${chain.chainId} ${w.address.slice(0,10)}… ${token.symbol} 检测游标未追平链头，本轮不扫`);
             skipped++;
+            return;
+          }
+
+          // 入账已经做完（MUSD 该发的都发了）；是否值得真的广播一笔归集交易（要不要花 gas 自动
+          // 充值、要不要签名广播），才看 minUnits（策略 trigger_amount）——币留在用户自己的托管
+          // 地址不会丢，攒够阈值下轮自然收走。
+          const minUnits = opts?.minAmountMicro != null && token.decimals === 6 ? opts.minAmountMicro : token.minUnits;
+          if (balance < minUnits) {
+            console.log(`[WalletSweep:EVM-TOKEN] 💰 ${chain.chainId} ${w.address.slice(0,10)}… ${Number(balance) / 10 ** token.decimals} ${token.symbol} 已入账但低于归集阈值，本轮不广播`);
             return;
           }
 
@@ -1179,7 +1202,11 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
   const minTrc20 = opts?.minAmountMicro ?? MIN_TRC20_USDT;
   let swept = 0, failed = 0;
 
-  // 并发分块查 TRC-20 余额（300+ 地址串行会超 Worker 时限），只保留有余额（≥阈值）的地址
+  // 并发分块查 TRC-20 余额（300+ 地址串行会超 Worker 时限），只保留有余额的地址。
+  // ⚠️ 入账检测不能拿 minTrc20（策略 trigger_amount，"值不值得广播归集"的门槛）卡门——那是
+  // 两件不同的事，共用同一个 filter 会让低于阈值、又赶上地址"冷"下来的存款同时漏过快速检测
+  // 和这里的兜底检测，永久卡死不发 MUSD（SOL 那边实测过一次，1.536 USDC 冻结数小时）。这里
+  // 只要 balance>0 就选进来做检测；minTrc20 挪到下面真正决定"要不要广播归集"的地方判断。
   const BAL_CONCURRENCY = 10;
   type FundedTron = { walletId: string; address: string; userId: string | null; balance: bigint };
   const funded: FundedTron[] = [];
@@ -1188,8 +1215,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       if (w.address === lbTronAddress) return null;
       try {
         const balance = await getTrc20Balance(ankrKey, w.address, TRON_USDT_CONTRACT);
-        // balance>0n 硬条件：手动归集 minAmountMicro=0n 时 0n>=0n 恒真，防止把已清零钱包也当待归集
-        return (balance > 0n && balance >= minTrc20) ? { walletId: w.walletId, address: w.address, userId: w.userId, balance } : null;
+        return balance > 0n ? { walletId: w.walletId, address: w.address, userId: w.userId, balance } : null;
       } catch (e: any) {
         console.warn(`[WalletSweep:TRON-USDT] 余额查询失败 ${w.address.slice(0,12)}…: ${e.message}`, e);
         return null;
@@ -1252,6 +1278,12 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       if (!(await depositCursorFresh(env, 'tron', 'USDT', w.address, latestBlockRound, 100))) {
         console.warn(`[WalletSweep:TRON-USDT] ⏭️ ${w.address.slice(0,12)}… 检测游标未追平链头（最近一次检测未成功推进），本轮不扫`);
         skipped++;
+        continue;
+      }
+      // 入账已经做完（MUSD 该发的都发了）；是否值得真的花钱租能量+广播归集交易，才看
+      // minTrc20（策略 trigger_amount）——币留在用户自己的托管地址不会丢，攒够阈值下轮自然收走。
+      if (balance < minTrc20) {
+        console.log(`[WalletSweep:TRON-USDT] 💰 ${w.address.slice(0,12)}… ${Number(balance) / 1e6} USDT 已入账但低于归集阈值，本轮不广播`);
         continue;
       }
 
