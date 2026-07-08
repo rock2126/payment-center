@@ -80,7 +80,7 @@
 | `chain_id` | text | `SOL` / `ETH` / `BSC` / `TRON` |
 | `token` | text | `USDC` / `USDT` / 原生币 `ETH`/`BNB`/`TRX` |
 | `trigger_amount` | text | 归集触发阈值（微单位存储） |
-| `collection_mode` | text | `single`（单笔）/ `multi`（多笔），当前均为 single |
+| `collection_mode` | text | `single`（单笔）/ `multi`（多笔），目前都按 `max_wallets_per_task` 批量处理，行为一致 |
 | `max_wallets_per_task` | integer | 单次任务最多处理的钱包数 |
 | `interval_minutes` | integer | 执行间隔（分钟） |
 | `max_gas_fee` | text\|null | 单笔 Gas 费上限（原生单位，如 ETH/SOL/TRX），null=不设闸门 |

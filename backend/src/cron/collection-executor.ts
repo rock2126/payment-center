@@ -460,11 +460,15 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
       .returning({ strategyId: collectionStrategies.strategyId });
     if (!claimed.length) continue; // 已被并发调用占位，本轮让出
 
+    // collectionMode（single/multi）目前都按 maxWalletsPerTask 批量处理，行为一致，
+    // 暂不需要真正区分钱包数量。
+    const maxWallets = s.maxWalletsPerTask ?? undefined;
+
     await executeCollection(env, {
       chainId:        s.chainId,
       token:          s.token,
       minAmountMicro: s.triggerAmount ? BigInt(s.triggerAmount) : undefined,
-      maxWallets:     s.maxWalletsPerTask ?? undefined,
+      maxWallets,
       source:         `strategy:${s.strategyId}`,
       recordEmptyTask: false, // 空轮巡检不落任务，任务列表只留真实归集
     }).catch(e => console.error(`[CollectionExec] strategy=${s.strategyId} failed: ${e.message}`));

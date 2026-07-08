@@ -6168,7 +6168,9 @@ tradePaymentRoutes.get('/pendingCredit/list', async (c) => {
     const q  = c.req.query();
 
     const addressQ = q.address       || '';
-    const chainQ   = q.chainNetwork  || q.chainId || '';
+    // musdDeposits.chainNetwork 存的值（Solana/Ethereum/Tron），
+    // 传 chainId 短代码（SOL/ETH/TRON）时必须先转换，否则 eq() 永远匹配不上、静默返回 0 条。
+    const chainQ   = q.chainNetwork || (q.chainId ? chainIdToNetwork(q.chainId) : '');
     const tokenQ   = (q.token || '').trim().toUpperCase();
     const current  = Math.max(1, parseInt(q.current  || '1',  10));
     const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
@@ -6229,7 +6231,8 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
     const q  = c.req.query();
 
     const address      = q.address      || '';
-    const chainNetwork = q.chainNetwork || q.chainId || '';
+    // 同 /pendingCredit/list：chainId 短代码必须先转成 chainNetwork 存的人话值再比较。
+    const chainNetwork = q.chainNetwork || (q.chainId ? chainIdToNetwork(q.chainId) : '');
     const token        = (q.token || '').trim().toUpperCase();
     if (!address || !chainNetwork || !token) {
       return c.json({ success: false, code: 400, msg: 'address, chainNetwork, token required' }, 400);

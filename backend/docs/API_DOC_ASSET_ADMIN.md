@@ -1001,8 +1001,8 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 1. 读 `status=active` 策略；**无 active 策略 → 回退全量兜底 sweep**。
 2. 逐策略检查 **间隔**（`last_run_at + intervalMinutes`）→ **Gas 闸门**（EVM 估算打包费 > `maxGasFee` 则本轮暂停）。
 3. 选 `余额 > triggerAmount` 且 `≤ maxWalletsPerTask` 的子钱包 → 建 `collection_task(running)` → 逐钱包归集 → 写 `collection_transaction(task_id)` → 回填任务计数 + 策略 `last_run_at`。
-4. **单笔**：每钱包一笔独立交易（当前实现）。`多笔` 暂与单笔同路径（Privy 逐钱包签名模型下无法真正合并为一笔）。
-5. EVM 策略：底层会同时扫 ETH+BSC，执行器按策略链过滤只把本链记录写入该任务。
+4. **单笔/多笔**（`collection_mode`）：每钱包始终是一笔独立交易——Privy 逐钱包签名模型下无法把多个钱包合并成一笔广播，`多笔` 不是"合并成一笔"的意思。`single`/`multi` 目前都按 `maxWalletsPerTask` 批量处理，行为一致，暂不区分每轮钱包数量。
+5. EVM 策略：`sweepEvmTokens`/`sweepEvmNative` 现在按策略要跑的那条子链（ETH 或 BSC_BNB）精确限定，不会顺手扫另一条链。
 
 ### 最低入金累计发放（musd_deposit.musd_issued）
 
