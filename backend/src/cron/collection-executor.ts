@@ -417,15 +417,19 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
   if (!env.D1_SAFEHERON_DATABASE) { console.warn('[CollectionExec] D1 未配置，skip'); return; }
   const db = drizzle(env.D1_SAFEHERON_DATABASE);
 
-  const strategies = await db.select().from(collectionStrategies)
-    .where(eq(collectionStrategies.status, 'active')).all();
+  // status 只决定"是否套用 trigger_amount 门槛"，不决定"要不要巡检这条策略"——
+  // 见下方循环内 minAmountMicro 的取法。'disabled' ≠ 停止归集，而是"去掉门槛，
+  // 任意余额都收"，与 deposit-monitor.ts 里"任何余额>0 的活跃地址都会被巡检到"的
+  // 既定设计对齐。曾经这里只读 status='active'，导致某条策略一禁用，该 (链,币种)
+  // 就永远从巡检里消失（哪怕余额远超阈值），而不是变成无门槛收集。
+  const strategies = await db.select().from(collectionStrategies).all();
 
   if (!strategies.length) {
     // 旧兜底直接裸调 sweepEvmTokens(env) 不传 opts，
     // opts?.sink?.() 恒为 no-op——广播/成交是真的，collection_tasks/collection_transactions
     // 却完全空白，账本零记录。改为逐 (chainId,token) 走
     // executeCollection，复用同一套写穿式落库/熔断/闸门，任何触发路径都有完整审计。
-    console.warn('[CollectionExec] 无 active 归集策略 → 回退全量兜底 sweep（防止资金停止归集），走完整审计路径');
+    console.warn('[CollectionExec] 归集策略表为空 → 回退全量兜底 sweep（防止资金停止归集），走完整审计路径');
     for (const p of FALLBACK_STRATEGY_PAIRS) {
       await executeCollection(env, {
         chainId: p.chainId, token: p.token, source: 'fallback', recordEmptyTask: false,
@@ -454,7 +458,6 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
       .set({ lastRunAt: now, updatedAt: now })
       .where(and(
         eq(collectionStrategies.strategyId, s.strategyId),
-        eq(collectionStrategies.status, 'active'),
         or(isNull(collectionStrategies.lastRunAt), lt(collectionStrategies.lastRunAt, now - gateMs)),
       ))
       .returning({ strategyId: collectionStrategies.strategyId });
@@ -464,10 +467,15 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
     // 暂不需要真正区分钱包数量。
     const maxWallets = s.maxWalletsPerTask ?? undefined;
 
+    // 'disabled' = 无门槛（0 微单位，任意余额都收），'active' 才套用配置的 trigger_amount。
+    const minAmountMicro = s.status === 'active'
+      ? (s.triggerAmount ? BigInt(s.triggerAmount) : undefined)
+      : 0n;
+
     await executeCollection(env, {
       chainId:        s.chainId,
       token:          s.token,
-      minAmountMicro: s.triggerAmount ? BigInt(s.triggerAmount) : undefined,
+      minAmountMicro,
       maxWallets,
       source:         `strategy:${s.strategyId}`,
       recordEmptyTask: false, // 空轮巡检不落任务，任务列表只留真实归集
