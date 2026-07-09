@@ -5,9 +5,9 @@
 # 唯一的 D1 数据库绑定见下方 D1_SAFEHERON_DATABASE（真实库名 d1-safeheron-database）。
 #
 # 三套环境：
-#   默认（顶层）    = 生产环境  mullet-backend-serverless-prod         npm run deploy
-#   env.development = 开发环境  mullet-backend-serverless-development  npm run deploy:dev
-#   env.test        = 测试环境  mullet-backend-serverless-test         npm run deploy:test
+#   默认（顶层）    = 生产环境  mullet-backend-serverless-prod         npm run deploy       api.mulletfinance.xyz
+#   env.development = 开发环境  mullet-backend-serverless-development  npm run deploy:dev   api-dev.mulletfinance.xyz
+#   env.test        = 测试环境  mullet-backend-serverless-test         npm run deploy:test  api-test.mulletfinance.xyz
 #
 # 开发/测试与生产共用同一套参数（仅 NODE_ENV / LOG_LEVEL 不同）；D1 各自独立：
 #   生产 d1-safeheron-database / 开发 -dev / 测试 -test（建库时从生产同步了 schema+配置表数据）。
@@ -251,6 +251,11 @@ bindings = [
 # 显式 name：同上，避免继承
 name = "mullet-backend-serverless-development"
 
+# 自定义域名（部署时 wrangler 自动建 DNS + 证书）
+[[env.development.routes]]
+pattern = "api-dev.mulletfinance.xyz"
+custom_domain = true
+
 # crons 置空：定时任务只在生产 worker 跑
 [env.development.triggers]
 crons = []
@@ -312,6 +317,11 @@ new_classes = ["D1Agent", "WebSocketDO"]
 [env.test]
 # 显式 name：同上，避免继承
 name = "mullet-backend-serverless-test"
+
+# 自定义域名（部署时 wrangler 自动建 DNS + 证书）
+[[env.test.routes]]
+pattern = "api-test.mulletfinance.xyz"
+custom_domain = true
 
 # crons 置空：定时任务只在生产 worker 跑
 [env.test.triggers]
