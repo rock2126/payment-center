@@ -74,7 +74,6 @@ export interface Env {
 	// Solana RPC
 	SOLANA_CLUSTER?: string;
 	// Neon Database direct connection (fallback)
-	NEON_DATABASE_URL?: string;
 	// Privy Configuration (for TRON Tier 2 support)
 	PRIVY_APP_ID?: string;
 	PRIVY_CLIENT_ID?: string;

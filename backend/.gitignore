@@ -108,3 +108,4 @@ performance-reports/
 monitoring-logs/
 metrics/
 .dev.vars
+.env.dev-test-secrets
