@@ -53,6 +53,9 @@ export const userDepositAddresses = sqliteTable("user_deposit_addresses", {
   index("idx_user_chain").on(table.userId, table.chainId),
   index("idx_deposit_address").on(table.address),
   index("idx_wallet_addresses").on(table.walletId),
+  // 同一 (用户,链,地址) 只留一行：各钱包创建/补写路径的 onConflictDoNothing 靠它才真正生效。
+  // 因没有唯一约束，充值页每次打开都重插一行，单用户单链。注意不能收紧到 (用户,链)：钱包重建会留下同用户同链的多个真实历史地址。
+  uniqueIndex("idx_uda_user_chain_addr").on(table.userId, table.chainId, table.address),
 ]);
 
 // 表：监控钱包缓存（getMonitoredWallets 快速路径，见 routes/deposit-monitor.ts）
