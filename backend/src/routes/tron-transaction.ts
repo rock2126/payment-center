@@ -606,9 +606,11 @@ async function logSponsorEvent(env: Env, event: {
  */
 app.get('/sponsor-stats', async (c) => {
   try {
-    // 需要管理员权限
+    // 需要管理员权限。ADMIN_API_KEY 未配置时一律拒绝
     const apiKey = c.req.header('X-API-Key');
-    if (apiKey !== c.env.KEY) {
+    const ok = !!c.env.ADMIN_API_KEY && timingSafeEqualStr(apiKey, c.env.ADMIN_API_KEY);
+    await logAdminAudit({ method: c.req.method, path: c.req.path }, apiKey, ok ? 'allow' : 'deny');
+    if (!ok) {
       return c.json({ error: 'Unauthorized' }, 401);
     }
 

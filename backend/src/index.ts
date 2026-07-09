@@ -64,7 +64,6 @@ export interface Env {
 	D1_SAFEHERON_DATABASE?: D1Database;
 	KV?: KVNamespace;
 	HYPERDRIVE?: Hyperdrive;
-	KEY: string;
 	NODE_ENV?: string;
 	// GraphQL configuration  
 	SUBGRAPH_URL?: string;
