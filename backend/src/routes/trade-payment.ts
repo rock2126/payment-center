@@ -6157,10 +6157,45 @@ tradePaymentRoutes.get('/pendingCredit/summary', async (c) => {
   }
 });
 
+/** chainNetwork（Solana/Ethereum/Tron/BSC）→ user_deposit_addresses.chain_id 候选（按优先级） */
+function pendingCreditDepositChainIds(chainNetwork: string): string[] {
+  switch ((chainNetwork || '').toUpperCase()) {
+    case 'SOLANA':   return ['SOL'];
+    case 'ETHEREUM': return ['ETH'];
+    case 'TRON':     return ['TRON'];
+    case 'BSC':      return ['BSC_BNB', 'ETH']; // EVM 同地址：BSC 行缺失时回退 ETH 行
+    default:         return [];
+  }
+}
+
+/** 批量解析 (交易账户, 链网络) → 用户真实充值地址。返回 key = `${userId}|${chainNetwork}` 的映射。 */
+async function resolveDepositAddresses(
+  db: ReturnType<typeof drizzle>,
+  pairs: Array<{ userId: string; chainNetwork: string }>,
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const userIds = [...new Set(pairs.map(p => p.userId).filter(Boolean))];
+  if (!userIds.length) return out;
+  const rows = await db.select({
+    userId:  userDepositAddresses.userId,
+    chainId: userDepositAddresses.chainId,
+    address: userDepositAddresses.address,
+  }).from(userDepositAddresses).where(inArray(userDepositAddresses.userId, userIds)).all();
+  const byUserChain = new Map<string, string>();
+  for (const r of rows) byUserChain.set(`${r.userId}|${r.chainId}`, r.address);
+  for (const p of pairs) {
+    for (const cid of pendingCreditDepositChainIds(p.chainNetwork)) {
+      const addr = byUserChain.get(`${p.userId}|${cid}`);
+      if (addr) { out.set(`${p.userId}|${p.chainNetwork}`, addr); break; }
+    }
+  }
+  return out;
+}
+
 /**
  * GET /pendingCredit/list
  * 待上账明细 — 按收款地址+链网络+币种分组的分页列表
- * Query: address（收款地址模糊）、chainNetwork（Solana/Ethereum/Tron 精确）、token（币种，如 USDC/USDT）、current、pageSize
+ * Query: address（收款地址模糊，兼容充值地址/MUSD 地址）、chainNetwork（Solana/Ethereum/Tron 精确）、token（币种）、current、pageSize
  */
 tradePaymentRoutes.get('/pendingCredit/list', async (c) => {
   try {
@@ -6175,10 +6210,11 @@ tradePaymentRoutes.get('/pendingCredit/list', async (c) => {
     const current  = Math.max(1, parseInt(q.current  || '1',  10));
     const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
 
+    // address 搜索不再下推 SQL：展示地址已改为真实充值地址（用户搜的是它），
+    // 但行内只存 musd_address——先取全量分组、解析充值地址后在内存里对两种地址一起匹配。
     const conditions: any[] = [PENDING_CREDIT_NOT_YET_NOTIFIED];
     if (chainQ)   conditions.push(eq(musdDeposits.chainNetwork, chainQ));
     if (tokenQ)   conditions.push(like(musdDeposits.coinKey, `%_${tokenQ}`));
-    if (addressQ) conditions.push(likeOrExact(musdDeposits.musdAddress, addressQ));
     const whereClause = and(...conditions);
 
     // 分组明细：管理后台待上账队列规模有限，按分组行取全量后在内存分页（同 /pendingBridge/userList 惯例）
@@ -6186,6 +6222,7 @@ tradePaymentRoutes.get('/pendingCredit/list', async (c) => {
       address:      musdDeposits.musdAddress,
       chainNetwork: musdDeposits.chainNetwork,
       coinKey:      musdDeposits.coinKey,
+      tradeAccountId: sql<string>`MAX(trade_account_id)`,
       pendingAmount: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
       orderCount:    sql<number>`COUNT(*)`,
       lastUpdated:   sql<number>`MAX(COALESCE(confirmed_at, created_at))`,
@@ -6194,14 +6231,28 @@ tradePaymentRoutes.get('/pendingCredit/list', async (c) => {
       .groupBy(musdDeposits.musdAddress, musdDeposits.chainNetwork, musdDeposits.coinKey)
       .all();
 
-    grouped.sort((a, b) => Number(b.lastUpdated) - Number(a.lastUpdated));
+    // 收款地址 = 用户在该链的真实充值地址（user_deposit_addresses），不是 MUSD 交易钱包——
+    // 用户充值打的是前者，后者只是内部发放 MUSD 的目标。解析不到（历史脏数据等）才回退 MUSD 地址。
+    const depositAddrMap = await resolveDepositAddresses(
+      db, grouped.map(r => ({ userId: r.tradeAccountId, chainNetwork: r.chainNetwork ?? '' })));
 
-    const total  = grouped.length;
+    let enriched = grouped.map(r => {
+      const chargeAddr = depositAddrMap.get(`${r.tradeAccountId}|${r.chainNetwork ?? ''}`);
+      return { ...r, displayAddress: chargeAddr ?? r.address };
+    });
+    if (addressQ) {
+      enriched = enriched.filter(r => r.displayAddress.includes(addressQ) || r.address.includes(addressQ));
+    }
+
+    enriched.sort((a, b) => Number(b.lastUpdated) - Number(a.lastUpdated));
+
+    const total  = enriched.length;
     const offset = (current - 1) * pageSize;
-    const page   = grouped.slice(offset, offset + pageSize);
+    const page   = enriched.slice(offset, offset + pageSize);
 
     const records = page.map(r => ({
-      address:       r.address,
+      address:       r.displayAddress,   // 真实充值地址（详情接口两种地址都接受）
+      musdAddress:   r.address,          // 内部 MUSD 交易钱包（保留供排查）
       chainNetwork:  r.chainNetwork ?? '',
       coinKey:       r.coinKey,
       token:         pendingCreditTokenSymbol(r.coinKey),
@@ -6242,9 +6293,19 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
     const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
     const offset   = (current - 1) * pageSize;
 
+    // address 兼容两种：真实充值地址（列表接口现在展示/回传的是它）或 MUSD 交易钱包地址（旧口径）。
+    // 充值地址 → 先经 user_deposit_addresses 解析出交易账户，再按账户过滤。
+    const depAddrRow = await db.select({ userId: userDepositAddresses.userId })
+      .from(userDepositAddresses)
+      .where(eq(userDepositAddresses.address, address))
+      .limit(1).all();
+    const addressCondition = depAddrRow[0]?.userId
+      ? eq(musdDeposits.tradeAccountId, depAddrRow[0].userId)
+      : eq(musdDeposits.musdAddress, address);
+
     const whereClause = and(
       PENDING_CREDIT_NOT_YET_NOTIFIED,
-      eq(musdDeposits.musdAddress, address),
+      addressCondition,
       eq(musdDeposits.chainNetwork, chainNetwork),
       like(musdDeposits.coinKey, `%_${token}`),
     );
@@ -6282,6 +6343,11 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
       }
     }
 
+    // 接收地址 = 用户在该链的真实充值地址。注意不能用 chain_deposits.to_address：direct 模式下
+    // TRON/EVM 入金会被重映射成用户的 SOL 地址存进去，不是用户实际充值的那条链的地址。
+    const chargeAddrMap = await resolveDepositAddresses(
+      db, rows.map(r => ({ userId: r.tradeAccountId, chainNetwork: r.chainNetwork ?? chainNetwork })));
+
     const records = rows.map(r => {
       // musd_issued=0：最低入金累计行——尚未发放 MUSD（无发放交易），
       // 待同 (账户,链+币种) 累计 ≥ 最低额后随触发笔合并发放，不可手动上账。
@@ -6289,13 +6355,14 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
       const chainDep = chainDepositByTxHash.get(r.depositTxHash);
       // 'external' 是旧检测逻辑留下的占位符，不是真实地址，视同未关联到。
       const realFrom = chainDep?.fromAddress && chainDep.fromAddress !== 'external' ? chainDep.fromAddress : null;
+      const chargeAddr = chargeAddrMap.get(`${r.tradeAccountId}|${r.chainNetwork ?? chainNetwork}`);
       return {
         id:            r.id,
         depositTxHash: r.depositTxHash,
         musdTxHash:    r.musdTxHash,
         tradeAccountId: r.tradeAccountId, // 用户交易账户 ID
         fromAddress:   realFrom ?? managerAddress,       // 真实链上发起方；关联不到才退回 MUSD 管理钱包
-        toAddress:     chainDep?.toAddress ?? r.musdAddress, // 真实链上接收方（用户在该链的收款地址）；关联不到才退回 MUSD 交易钱包
+        toAddress:     chargeAddr ?? chainDep?.toAddress ?? r.musdAddress, // 用户真实充值地址；解析不到再退 chain_deposits/MUSD 钱包
         amount:        parseFloat(r.amount ?? '0').toFixed(4),
         coinKey:       r.coinKey,
         chainNetwork:  r.chainNetwork,
