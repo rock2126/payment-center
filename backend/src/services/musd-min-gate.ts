@@ -58,6 +58,10 @@ export interface MinGateResult {
   items: MinGateIssueItem[];
   /** 诊断信息 */
   minMicro: bigint;
+  /** 闸门真正生效（minMicro>0）时携带的链币上下文——供发放失败时把本笔"停靠"为累计行
+   *  自愈（issueGatedMusdItems）。passThrough（无配置/min=0/闸门异常）不携带：这些场景
+   *  没有合并发放机制，停靠行会永远滞留，宁可保持旧行为（失败删防重 key 等人工补）。 */
+  ctx?: { coinKey: string; chainNetwork: string; contractAddress: string | null };
 }
 
 /** 由原始入金 tx hash 派生该行独立的 Safeheron txKey（幂等：同一 hash 总是算出同一个 key） */
@@ -91,8 +95,11 @@ export async function musdMinDepositGate(env: Env, p: MinGateParams): Promise<Mi
 
     const db = drizzle(env.D1_SAFEHERON_DATABASE);
 
-    // 预读未发累计行（阈值判断 + 逐行认领候选）
-    const priorRows = await db.select({
+    // 预读未发累计行（阈值判断 + 逐行认领候选）。
+    // 排除与本笔同 depositTxHash 的行：那是本笔自己此前发放失败后停靠的累计行（见
+    // issueGatedMusdItems 的自愈停靠）——若极端情况下同一笔入金被重扫（dedup key 过期
+    // + 游标回退），把停靠行算进累计再认领，等于同一笔钱计两次、发两份。
+    const priorRows = (await db.select({
       id: musdDeposits.id, amount: musdDeposits.amount, depositTxHash: musdDeposits.depositTxHash,
     })
       .from(musdDeposits)
@@ -100,7 +107,7 @@ export async function musdMinDepositGate(env: Env, p: MinGateParams): Promise<Mi
         eq(musdDeposits.tradeAccountId, p.tradeAccountId),
         eq(musdDeposits.coinKey, coinKey),
         eq(musdDeposits.musdIssued, 0),
-      )).all();
+      )).all()).filter(r => r.depositTxHash !== p.depositTxHash);
     const accumulatedMicro = priorRows.reduce(
       (s, r) => s + BigInt(Math.round(parseFloat(r.amount) * 1_000_000)), 0n);
 
@@ -122,14 +129,14 @@ export async function musdMinDepositGate(env: Env, p: MinGateParams): Promise<Mi
         }
       }
 
-      // 竞态兜底：候选累计行的预读金额可能被并发的另一笔入金抢先认领走一部分——
+      // 兜底：候选累计行的预读金额可能被并发的另一笔入金抢先认领走一部分——
       // 必须按"实际认领到的金额"重新判定是否真的达标，而不是沿用认领前的预读金额，
       // 否则本笔会在实际不达标的情况下被单独发放，绕过最低入金闸门。
       if (p.amountMicro + claimedMicro >= minMicro) {
         const items = [currentItem, ...claimedItems];
         console.log(`[MusdMinGate] ✅ 累计达标，逐笔独立发放本笔 + 认领 ${claimedItems.length} 行累计: ` +
           `user=${p.tradeAccountId} ${coinKey} items=${items.length}`);
-        return { issue: true, items, minMicro };
+        return { issue: true, items, minMicro, ctx: { coinKey, chainNetwork, contractAddress } };
       }
       if (claimedItems.length > 0) {
         console.warn(`[MusdMinGate] ⚠️ 认领竞态：候选累计行被并发抢走，实际认领 ${claimedItems.length} 行(${claimedMicro}) ` +
@@ -204,10 +211,55 @@ export interface IssueGatedResult {
 }
 
 /**
+ * 本笔发放失败时的自愈：把本笔写成累计行（musd_issued=0，无 key），下一笔同
+ * (账户, coinKey) 入金触发合并时会连同它一起认领发放——不再出现"检测过了、归集把钱
+ * 收走了、账却没落任何地方"的静默吞单（实测：Safeheron team disabled 期间 2.909/3.0
+ * 两笔触发发放失败，chain_deposits 有记录但 musd_deposit 全空，只能人工对账发现）。
+ * 返回是否停靠成功——成功时调用方必须保留 mint 防重 key（该笔已入账本，重扫再发就是双发）。
+ */
+async function parkCurrentAsAccumulateRow(
+  env: Env,
+  gate: MinGateResult,
+  tradeAccountId: string,
+  item: MinGateIssueItem,
+): Promise<boolean> {
+  if (!gate.ctx || !env.D1_SAFEHERON_DATABASE) return false;
+  try {
+    const musdWallet = await getUserMusdWallet(env, tradeAccountId);
+    if (!musdWallet) {
+      console.error(`[MusdMinGate] ❌ 停靠失败：无法解析 MUSD 钱包，本笔将无账可循（需人工 manual-credit）: user=${tradeAccountId} tx=${item.depositTxHash.slice(0, 16)}`);
+      return false;
+    }
+    const db = drizzle(env.D1_SAFEHERON_DATABASE);
+    await db.insert(musdDeposits).values({
+      tradeAccountId,
+      musdAddress: musdWallet.address,
+      musdTxHash: null,
+      amount: (Number(item.amountMicro) / 1_000_000).toFixed(6),
+      coinKey: gate.ctx.coinKey,
+      depositTxHash: item.depositTxHash,
+      safeheronTxKey: null,
+      chainNetwork: gate.ctx.chainNetwork,
+      contractAddress: gate.ctx.contractAddress,
+      status: 'pending',
+      musdIssued: 0,
+    }).onConflictDoNothing();
+    console.error(`[MusdMinGate] 🩹 发放失败已停靠为累计行（下笔入金触发时自动合并发放）: ` +
+      `user=${tradeAccountId} ${gate.ctx.coinKey} amount=${item.amountMicro} tx=${item.depositTxHash.slice(0, 16)}`);
+    return true;
+  } catch (e: any) {
+    console.error(`[MusdMinGate] ❌ 停靠累计行写入失败（本笔无账可循，需人工 manual-credit）: user=${tradeAccountId} tx=${item.depositTxHash.slice(0, 16)}: ${e.message}`, e);
+    return false;
+  }
+}
+
+/**
  * 按 musdMinDepositGate 返回的 items 逐笔独立调用 Safeheron 发放。
  * 每一项都是独立的 Safeheron 交易 + 独立 MUSD txHash：
  *   - isCurrent=true（本笔）：失败会在处理完其余 items 后统一抛出，交调用方走原有失败
- *     处理（删除防重 key、上报异常等）；不会插入 musd_deposit 行——由调用方在成功后自行插入。
+ *     处理（上报异常等）；不会插入 musd_deposit 行——由调用方在成功后自行插入。
+ *     抛出前会尝试把本笔停靠为累计行自愈（parkCurrentAsAccumulateRow）；停靠成功时
+ *     所抛错误带 `currentParked=true`，调用方**必须据此保留 mint 防重 key**。
  *   - isCurrent=false（累计行）：该行已在 musd_deposit 表中，发放成功后无需额外写库
  *     （webhook 按其独立 safeheronTxKey 精确匹配翻 confirmed）；失败会自动回滚认领
  *     （释放 musd_issued=0），并静默继续处理其余 items，不影响本笔（或其它累计行）的发放结果。
@@ -232,7 +284,12 @@ export async function issueGatedMusdItems(
       }
     } catch (e: any) {
       console.error(`[MusdMinGate] ❌ MUSD issue failed (${logLabel}${item.isCurrent ? '' : `, 累计行 id=${item.id}`}): ${e.message}`, e);
-      if (item.isCurrent) currentError = e;
+      if (item.isCurrent) {
+        currentError = e;
+        // 自愈：本笔至少落成累计行，等下笔触发合并发放；停靠成功则通知调用方保留防重 key
+        const parked = await parkCurrentAsAccumulateRow(env, gate, tradeAccountId, item);
+        if (parked) try { (currentError as any).currentParked = true; } catch { /* 只读错误对象则放弃标记 */ }
+      }
     }
   }
   if (currentError) throw currentError;

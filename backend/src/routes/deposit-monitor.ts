@@ -18,7 +18,7 @@
  */
 
 import { Hono } from 'hono';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, sql } from 'drizzle-orm';
 import type { Env } from '../index';
 import type { D1KVAdapter } from '../services/d1-kv-adapter';
 import { LiFiSwapService } from '../services/lifiSwapService';
@@ -1077,7 +1077,14 @@ export async function checkWalletDeposits(
                         chainNetwork: cnD,
                         contractAddress: caD,
                         status: 'pending',
-                      }).onConflictDoNothing().returning({ id: mdSchemaD.musdDeposits.id });
+                      }).onConflictDoUpdate({
+                        // 同 hash 已存在的行若是"发放失败停靠"的累计行（issued=0 无 key），本次真实
+                        // 发放后就地转正挂 key——否则它滞留累计态，将来触发合并会把同一笔再发一份。
+                        // 已确认/已认领的行 setWhere 不命中，等价 DoNothing。
+                        target: mdSchemaD.musdDeposits.depositTxHash,
+                        set: { musdAddress: issuedMusdAddrD, safeheronTxKey: musdIssueTxKeyD, musdIssued: 1, status: 'pending' },
+                        setWhere: sql`musd_issued = 0 AND safeheron_tx_key IS NULL`,
+                      }).returning({ id: mdSchemaD.musdDeposits.id });
                       console.log(`[MUSD Deposit] insert (direct) result: ${JSON.stringify(insD)} depositTxHash=${issuanceTxKey}`);
                     } catch (mdErrD: any) {
                       console.error('[MUSD Deposit] Failed to insert pending musd_deposit (direct):', mdErrD.message, mdErrD.stack, mdErrD.cause);
@@ -1089,7 +1096,9 @@ export async function checkWalletDeposits(
                   }
                 } catch (issueErrD: any) {
                   console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${mintAmount.toString()} error=${issueErrD.message}`, issueErrD);
-                  await env.KV?.delete(dedupKey);
+                  // currentParked=true：本笔已停靠为累计行（等下笔触发合并发放），必须保留
+                  // 防重 key——删了 key 一旦重扫会再发一份，加上停靠行合并又发一份 = 双发。
+                  if (!issueErrD?.currentParked) await env.KV?.delete(dedupKey);
                 }
               } else {
                 console.warn(`[DepositMonitor] ⚠️ MUSD transfer skipped (direct): unknown userId for ${walletAddress.slice(0, 12)}`);
@@ -1142,7 +1151,12 @@ export async function checkWalletDeposits(
                         chainNetwork: cnUsdt,
                         contractAddress: caUsdt,
                         status: 'pending',
-                      }).onConflictDoNothing().returning({ id: mdSchemaUsdt.musdDeposits.id });
+                      }).onConflictDoUpdate({
+                        // 停靠行转正（同 direct 路径注释）：issued=0 无 key 的停靠行就地挂 key，防将来合并双发
+                        target: mdSchemaUsdt.musdDeposits.depositTxHash,
+                        set: { musdAddress: issuedMusdAddrUsdt, safeheronTxKey: musdIssueTxKeyUsdt, musdIssued: 1, status: 'pending' },
+                        setWhere: sql`musd_issued = 0 AND safeheron_tx_key IS NULL`,
+                      }).returning({ id: mdSchemaUsdt.musdDeposits.id });
                       console.log(`[MUSD Deposit] insert (Solana USDT) result: ${JSON.stringify(insUsdt)} depositTxHash=${issuanceTxKeyUsdt}`);
                     } catch (mdErrUsdt: any) {
                       console.error('[MUSD Deposit] Failed to insert pending musd_deposit (Solana USDT):', mdErrUsdt.message, mdErrUsdt.stack, mdErrUsdt.cause);
@@ -1154,7 +1168,8 @@ export async function checkWalletDeposits(
                   }
                 } catch (issueErrUsdt: any) {
                   console.error(`[DepositMonitor] ❌ MUSD issue FAILED (Solana USDT): userId=${privyUserId} error=${issueErrUsdt.message}`, issueErrUsdt);
-                  await env.KV?.delete(dedupKeyUsdt);
+                  // currentParked=true：本笔已停靠为累计行，保留防重 key 防重扫双发（同 direct 路径注释）
+                  if (!issueErrUsdt?.currentParked) await env.KV?.delete(dedupKeyUsdt);
                 }
               } else {
                 console.warn(`[DepositMonitor] ⚠️ MUSD issue skipped (Solana USDT): unknown userId for ${walletAddress.slice(0, 12)}`);
@@ -1247,7 +1262,12 @@ export async function checkWalletDeposits(
                       chainNetwork: cn1,
                       contractAddress: ca1,
                       status: 'pending',
-                    }).onConflictDoNothing().returning({ id: mdSchema1.musdDeposits.id });
+                    }).onConflictDoUpdate({
+                      // 停靠行转正（同 direct 路径注释）：issued=0 无 key 的停靠行就地挂 key，防将来合并双发
+                      target: mdSchema1.musdDeposits.depositTxHash,
+                      set: { musdAddress: issuedMusdAddr1, safeheronTxKey: musdIssueTxKey1, musdIssued: 1, status: 'pending' },
+                      setWhere: sql`musd_issued = 0 AND safeheron_tx_key IS NULL`,
+                    }).returning({ id: mdSchema1.musdDeposits.id });
                     console.log(`[MUSD Deposit] insert result: ${JSON.stringify(ins1)} depositTxHash=${issuanceTxKey1}`);
                   } catch (mdErr1: any) {
                     console.error('[MUSD Deposit] Failed to insert pending musd_deposit:', mdErr1.message, mdErr1.stack, mdErr1.cause);
@@ -1330,8 +1350,9 @@ export async function checkWalletDeposits(
                     await markFailedFinal(drzlT3(env.D1_SAFEHERON_DATABASE), depositTaskNo, err.message);
                   } catch { /* ignore */ }
                 }
-                // 失败删除防重 key，允许下次重试
-                await env.KV?.delete(dedupKey).catch(() => {});
+                // 失败删除防重 key，允许下次重试；但 currentParked=true 表示本笔已
+                // 停靠为累计行（等下笔触发合并发放），必须保留 key 防重扫双发。
+                if (!err?.currentParked) await env.KV?.delete(dedupKey).catch(() => {});
               }
             } else {
               console.warn(`[DepositMonitor] ⚠️ MUSD mint skipped: unknown userId for ${walletAddress.slice(0, 12)}`);
@@ -1794,7 +1815,12 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
                   chainNetwork: cn4,
                   contractAddress: ca4,
                   status: 'pending',
-                }).onConflictDoNothing().returning({ id: mdSchema.musdDeposits.id });
+                }).onConflictDoUpdate({
+                  // 停靠行转正（同 direct 路径注释）：issued=0 无 key 的停靠行就地挂 key，防将来合并双发
+                  target: mdSchema.musdDeposits.depositTxHash,
+                  set: { musdAddress: issuedMusdAddr, safeheronTxKey: musdIssueTxKey, musdIssued: 1, status: 'pending' },
+                  setWhere: sql`musd_issued = 0 AND safeheron_tx_key IS NULL`,
+                }).returning({ id: mdSchema.musdDeposits.id });
                 console.log(`[MUSD Deposit] insert result: ${JSON.stringify(ins)} depositTxHash=${issuanceTxKey2}`);
               } catch (mdErr: any) {
                 console.error('[MUSD Deposit] Failed to insert pending musd_deposit:', mdErr.message, mdErr.stack, mdErr.cause);
@@ -1838,11 +1864,13 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
             }
           } catch (mintErr: any) {
             // 🔥 发币失败 → 不上账（不 completeDeposit），删除防重 key 允许重试，
-            //    报渠道异常转 manual-credit 待办（未发币成功，musd_deposit 无行）。
+            //    报渠道异常转 manual-credit 待办。currentParked=true 表示本笔已停靠为
+            //    累计行自愈（musd_deposit 有行了），保留防重 key 防重扫双发。
             console.error(
-              `[MUSD Mint] FAILED for deposit=${depositId} tradeAccountId=${tradeAccountId}: ${mintErr.message} — 入金未上账，待 manual-credit`,
+              `[MUSD Mint] FAILED for deposit=${depositId} tradeAccountId=${tradeAccountId}: ${mintErr.message} — ` +
+              (mintErr?.currentParked ? '已停靠累计行，下笔触发自动合并发放' : '入金未上账，待 manual-credit'),
             );
-            env.KV?.delete(mintDedupKey).catch(() => {});
+            if (!mintErr?.currentParked) env.KV?.delete(mintDedupKey).catch(() => {});
             // 发币失败：把 deposit 置回非终态，避免 Java 轮询把它当"已完成"回调 trade-core 上账
             try {
               await db.update(coboSchema.chainDeposits)
