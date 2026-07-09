@@ -74,7 +74,7 @@
 
 import { Hono } from 'hono';
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and, like, gte, lte, lt, desc, asc, sql, or, inArray, isNull, ne } from 'drizzle-orm';
+import { eq, and, like, gte, lte, lt, desc, asc, sql, or, inArray, isNull, isNotNull, ne } from 'drizzle-orm';
 import { randomBytes } from 'crypto';
 import type { Env } from '../index';
 import {
@@ -6311,11 +6311,27 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
       like(musdDeposits.coinKey, `%_${token}`),
     );
 
-    const [rows, countRow] = await Promise.all([
+    // recentlyCredited：同分组、最近 10 分钟内刚完成上账（notified_at 落值）的行。
+    // 外层列表和展开明细不是同一次快照——两次请求间 Java 回调把某笔上账后，明细会比
+    // 列表行的总额/笔数少（实测 2026-07-09 一笔 2.121 USDC 在两次请求间隔的 5 秒内被
+    // 上账，页面呈现"总额 5.121、明细只剩 3.0"）。把刚上账的行单独带回，明细自己
+    // 就能解释差额；summary 则是本次请求时点的分组最新汇总，供前端同步外层行。
+    const recentCutoff = Date.now() - 10 * 60_000;
+    const [rows, countRow, creditedRows] = await Promise.all([
       db.select().from(musdDeposits).where(whereClause)
         .orderBy(desc(musdDeposits.createdAt))
         .limit(pageSize).offset(offset).all(),
-      db.select({ total: sql<number>`COUNT(*)` }).from(musdDeposits).where(whereClause).get(),
+      db.select({
+        total: sql<number>`COUNT(*)`,
+        pendingAmount: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
+      }).from(musdDeposits).where(whereClause).get(),
+      db.select().from(musdDeposits).where(and(
+        addressCondition,
+        eq(musdDeposits.chainNetwork, chainNetwork),
+        like(musdDeposits.coinKey, `%_${token}`),
+        isNotNull(musdDeposits.notifiedAt),
+        gte(musdDeposits.notifiedAt, new Date(recentCutoff)),
+      )).orderBy(desc(musdDeposits.notifiedAt)).limit(20).all(),
     ]);
 
     const total = Number(countRow?.total ?? 0);
@@ -6331,7 +6347,7 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
     const manager = await getPlatformWallet(c.env, PlatformWalletType.MUSD_MANAGER).catch(() => null);
     const managerAddress = manager?.address ?? null;
 
-    const txHashes = [...new Set(rows.map(r => r.depositTxHash).filter(Boolean))] as string[];
+    const txHashes = [...new Set([...rows, ...creditedRows].map(r => r.depositTxHash).filter(Boolean))] as string[];
     const chainDepositByTxHash = new Map<string, { fromAddress: string; toAddress: string }>();
     if (txHashes.length) {
       const chainDepRows = await db.select({
@@ -6347,9 +6363,9 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
     // 接收地址 = 用户在该链的真实充值地址。注意不能用 chain_deposits.to_address：direct 模式下
     // TRON/EVM 入金会被重映射成用户的 SOL 地址存进去，不是用户实际充值的那条链的地址。
     const chargeAddrMap = await resolveDepositAddresses(
-      db, rows.map(r => ({ userId: r.tradeAccountId, chainNetwork: r.chainNetwork ?? chainNetwork })));
+      db, [...rows, ...creditedRows].map(r => ({ userId: r.tradeAccountId, chainNetwork: r.chainNetwork ?? chainNetwork })));
 
-    const records = rows.map(r => {
+    const toRecord = (r: typeof rows[number]) => {
       // musd_issued=0：最低入金累计行——尚未发放 MUSD（无发放交易），
       // 待同 (账户,链+币种) 累计 ≥ 最低额后随触发笔合并发放，不可手动上账。
       const accumulating = r.musdIssued === 0;
@@ -6373,11 +6389,29 @@ tradePaymentRoutes.get('/pendingCredit/detail', async (c) => {
         createdAt:     toMs(r.createdAt),
         confirmedAt:   toMs(r.confirmedAt),
       };
-    });
+    };
+
+    const records = rows.map(toRecord);
+    // 刚上账的行单独一组返回（不混入 records，不影响现有前端分页/按钮逻辑），
+    // 供前端展示"总额里包含但已在两次请求间完成上账"的部分。
+    const recentlyCredited = creditedRows.map(r => ({
+      ...toRecord(r),
+      uiStatus:   '已上账',
+      notifiedAt: toMs(r.notifiedAt),
+    }));
 
     return c.json({
       success: true,
-      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) },
+      data: {
+        records, total, current, pageSize, pages: Math.ceil(total / pageSize),
+        // 本次请求时点的分组最新汇总——外层列表行是上一次快照，展开详情时用它同步，
+        // 消除"列表总额与明细对不上"的瞬时错位（见 recentCutoff 处注释）。
+        summary: {
+          pendingAmount: parseFloat(countRow?.pendingAmount ?? '0').toFixed(4),
+          orderCount:    total,
+        },
+        recentlyCredited,
+      },
     });
   } catch (err: any) {
     console.error('[pendingCredit/detail] error:', err);

@@ -835,8 +835,8 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 | `depositTxHash` | 关联入金 tx（原始链上交易，唯一防重键） |
 | `musdTxHash` | MUSD 发放交易签名（`pending` 阶段可能为 `null`，确认后回填） |
 | `tradeAccountId` | 用户交易账户 ID（回调 trade-core 用） |
-| `fromAddress` | 发起地址 = MUSD 管理钱包（发放方，实时从 `platform_wallets` 解析） |
-| `toAddress` | 接收地址 = 用户 MUSD 交易钱包 |
+| `fromAddress` | 发起地址 = 真实链上付款方（按 `depositTxHash` 关联 `chain_deposits.from_address`；关联不到才回退 MUSD 管理钱包） |
+| `toAddress` | 接收地址 = 用户在该链的真实充值地址（`user_deposit_addresses` 解析；解析不到回退 `chain_deposits.to_address`/MUSD 钱包） |
 | `amount` | 数量（人类可读，4 位小数） |
 | `coinKey` | 原始入金 coinKey（如 `SOL_USDC`） |
 | `status` | `pending` \| `confirmed` |
@@ -847,6 +847,18 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 
 > **merged 行不出现在待上账**：小额累计并入触发笔发放的终态行（`status='merged'`）金额已由
 > 触发行（累计总额）代表并上账，汇总/列表/明细均排除——否则数额虚高且「手动上账」会双计。
+
+**分组同步字段（2026-07-09 新增）**：
+
+| 字段 | 说明 |
+|------|------|
+| `summary.pendingAmount` | 该分组**本次请求时点**的待上账总额（与 `records` 同一条 SQL 快照） |
+| `summary.orderCount` | 该分组本次请求时点的待上账笔数（= `total`） |
+| `recentlyCredited[]` | 最近 **10 分钟**内刚完成上账（`notified_at` 落值）的行，字段同 `records`，另带 `notifiedAt`(ms)、`uiStatus="已上账"`。**单独一组，不混入 `records`**，不参与分页 |
+
+> **为什么需要**：外层列表和展开明细是两次请求、两个快照。待上账队列消化很快（实测一笔从入库到上账仅 31s），
+> 两次请求间 Java 回调把某笔上账后，会出现"列表总额 5.121、明细只剩 3.0"的瞬时错位（2026-07-09 实测）。
+> 前端展开详情时应以 `summary` 同步外层行的总额/笔数，并可将 `recentlyCredited` 渲染为"刚上账"区块解释差额。
 
 **返回示例**：
 
@@ -859,7 +871,12 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
         "tradeAccountId": "10086", "coinKey": "TRON_USDT", "status": "confirmed", "uiStatus": "待通知上账",
         "createdAt": 1767065900000, "confirmedAt": 1767065966000 }
     ],
-    "total": 4, "current": 1, "pageSize": 20, "pages": 1
+    "total": 4, "current": 1, "pageSize": 20, "pages": 1,
+    "summary": { "pendingAmount": "0.1800", "orderCount": 4 },
+    "recentlyCredited": [
+      { "id": 1023, "depositTxHash": "def456...", "amount": "2.1210", "uiStatus": "已上账",
+        "notifiedAt": 1767065990000, "createdAt": 1767065900000, "confirmedAt": 1767065966000 }
+    ]
   }
 }
 ```
