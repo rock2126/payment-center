@@ -9,9 +9,10 @@
 #   env.development = 开发环境  mullet-backend-serverless-development  npm run deploy:dev
 #   env.test        = 测试环境  mullet-backend-serverless-test         npm run deploy:test
 #
-# 开发/测试与生产共用同一套参数、同一个 D1 库（仅 NODE_ENV / LOG_LEVEL 不同）。
+# 开发/测试与生产共用同一套参数（仅 NODE_ENV / LOG_LEVEL 不同）；D1 各自独立：
+#   生产 d1-safeheron-database / 开发 -dev / 测试 -test（建库时从生产同步了 schema+配置表数据）。
 # ⚠️ vars / d1 / durable_objects / ai 不可继承 —— 改顶层配置时必须同步文件底部两个环境块。
-# ⚠️ crons 会被环境继承，dev/test 已显式置空，避免三个 worker 对同一个 D1 并发跑定时任务。
+# ⚠️ crons 会被环境继承，dev/test 已显式置空，定时任务只在生产跑。
 # ⚠️ secrets 按环境隔离，dev/test 需单独设置：wrangler secret put <NAME> --env development
 # ==================================================
 
@@ -247,9 +248,10 @@ bindings = [
 # 🔧 开发环境（env.development）— 参数/D1 与生产共用，仅 NODE_ENV/LOG_LEVEL 不同
 # ==================================================
 [env.development]
+# 显式 name：同上，避免继承
+name = "mullet-backend-serverless-development"
 
-# crons 置空：定时任务只在生产 worker 跑（三个 worker 共用同一个 D1，
-# 并发跑归集/扫描/对账会互相竞态）
+# crons 置空：定时任务只在生产 worker 跑
 [env.development.triggers]
 crons = []
 
@@ -290,8 +292,8 @@ binding = "AI"
 
 [[env.development.d1_databases]]
 binding = "D1_SAFEHERON_DATABASE"
-database_name = "d1-safeheron-database"
-database_id = "94e21e41-8b30-486c-9ea4-075b9e60fc5d"
+database_name = "d1-safeheron-database-dev"
+database_id = "4ca9c089-a47b-4a6a-8d74-d0ac847f7c67"
 
 [env.development.durable_objects]
 bindings = [
@@ -308,6 +310,8 @@ new_classes = ["D1Agent", "WebSocketDO"]
 # 🧪 测试环境（env.test）— 参数/D1 与生产共用，仅 NODE_ENV/LOG_LEVEL 不同
 # ==================================================
 [env.test]
+# 显式 name：同上，避免继承
+name = "mullet-backend-serverless-test"
 
 # crons 置空：定时任务只在生产 worker 跑
 [env.test.triggers]
@@ -350,8 +354,8 @@ binding = "AI"
 
 [[env.test.d1_databases]]
 binding = "D1_SAFEHERON_DATABASE"
-database_name = "d1-safeheron-database"
-database_id = "94e21e41-8b30-486c-9ea4-075b9e60fc5d"
+database_name = "d1-safeheron-database-test"
+database_id = "b15f3bc1-943f-4b7d-adc4-a39fdcc04b83"
 
 [env.test.durable_objects]
 bindings = [
