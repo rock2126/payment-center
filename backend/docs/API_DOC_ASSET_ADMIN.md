@@ -18,7 +18,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
      "https://api.mulletfinance.xyz/api/trade-payment/paymentApi/hotWalletMonitor/list"
 ```
 
-> ⚠️ **WAF 提示**：`api.mulletfinance.xyz` 自定义域开启了 Cloudflare 浏览器完整性校验，**无 `User-Agent` 的脚本请求会被 403（error 1010）拦截**。脚本/服务端调用务必带上常规 `User-Agent` 头；或直接访问 Worker 源地址 `https://mullet-backend-serverless.jongun2038.workers.dev`（同前缀路径，绕过自定义域 WAF）。
+> ⚠️ **WAF 提示**：`api.mulletfinance.xyz` 自定义域开启了 Cloudflare 浏览器完整性校验，**无 `User-Agent` 的脚本请求会被 403（error 1010）拦截**。脚本/服务端调用务必带上常规 `User-Agent` 头；或直接访问 Worker 源地址 `https://mullet-backend-serverless-prod.jongun2038.workers.dev`（同前缀路径，绕过自定义域 WAF）。
 
 ---
 

@@ -429,7 +429,7 @@ npm run migrate:d1:prod
 
 # 2. 部署 Worker
 npm run deploy
-# → https://mullet-backend-serverless.jongun2038.workers.dev
+# → https://mullet-backend-serverless-prod.jongun2038.workers.dev
 # → https://api.mulletfinance.xyz（自定义域名）
 ```
 

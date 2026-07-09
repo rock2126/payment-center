@@ -38,7 +38,7 @@ const CMC_REMAINING_LOW_RATIO = 0.1;
 
 // wrangler.toml 里的公开标识（非敏密），不是 secret：account_id / Worker 脚本名。
 const CF_ACCOUNT_ID = 'ec9b597fa02615ca6a0e62b7ff35d0cc';
-const CF_WORKER_SCRIPT_NAME = 'mullet-backend-serverless';
+const CF_WORKER_SCRIPT_NAME = 'mullet-backend-serverless-prod'; // 2026-07-10 生产 worker 已改名，须与 wrangler.toml name 一致
 const CF_WORKERS_QUOTA_DEFAULT = 10_000_000; // Workers Paid 标准月包含请求数，超出部分按量计费
 const CF_QUOTA_ALERT_RATIO = 0.9; // 用到 90% 额度就提前告警，留出处理时间
 

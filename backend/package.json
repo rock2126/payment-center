@@ -1,11 +1,13 @@
 {
-  "name": "mars-backend-serverless",
+  "name": "mullet-backend-serverless",
   "version": "1.0.0",
-  "description": "Mars Backend - Serverless Cloudflare Workers",
+  "description": "Mullet Backend - Serverless Cloudflare Workers",
   "main": "src/index.ts",
   "scripts": {
     "build": "echo 'No build needed for Cloudflare Workers'",
     "deploy": "npx wrangler deploy --env=''",
+    "deploy:dev": "npx wrangler deploy --env development",
+    "deploy:test": "npx wrangler deploy --env test",
     "dev": "npx wrangler dev --env=''",
     "development": "npx wrangler deploy --env development",
     "start": "npx wrangler dev --env=''",

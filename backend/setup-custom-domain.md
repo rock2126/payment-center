@@ -3,7 +3,7 @@
 ## 步骤 1: 在 Cloudflare Dashboard 中配置
 
 1. 访问 Workers 控制台：
-   https://dash.cloudflare.com/ec9b597fa02615ca6a0e62b7ff35d0cc/workers/services/view/mullet-backend-serverless
+   https://dash.cloudflare.com/ec9b597fa02615ca6a0e62b7ff35d0cc/workers/services/view/mullet-backend-serverless-prod-prod
 
 2. 点击 **Settings** 标签
 
@@ -42,8 +42,8 @@ curl https://api.mulletfinance.xyz/v1/api/mars/health
 
 ## 当前配置
 
-- **Worker 名称**: mullet-backend-serverless
-- **默认 URL**: https://mullet-backend-serverless.jongun2038.workers.dev
+- **Worker 名称**: mullet-backend-serverless-prod
+- **默认 URL**: https://mullet-backend-serverless-prod.jongun2038.workers.dev
 - **自定义域名**: api.mulletfinance.xyz (待配置)
 
 配置完成后，前端将使用 `https://api.mulletfinance.xyz` 作为 API 端点。

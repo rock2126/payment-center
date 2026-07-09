@@ -3,10 +3,20 @@
 # ==================================================
 # 承载 MUSD 双钱包充值/提现、Safeheron 托管钱包、多链存款监控等业务。
 # 唯一的 D1 数据库绑定见下方 D1_SAFEHERON_DATABASE（真实库名 d1-safeheron-database）。
-# 部署：npm run deploy
+#
+# 三套环境：
+#   默认（顶层）    = 生产环境  mullet-backend-serverless-prod         npm run deploy
+#   env.development = 开发环境  mullet-backend-serverless-development  npm run deploy:dev
+#   env.test        = 测试环境  mullet-backend-serverless-test         npm run deploy:test
+#
+# 开发/测试与生产共用同一套参数、同一个 D1 库（仅 NODE_ENV / LOG_LEVEL 不同）。
+# ⚠️ vars / d1 / durable_objects / ai 不可继承 —— 改顶层配置时必须同步文件底部两个环境块。
+# ⚠️ crons 会被环境继承，dev/test 已显式置空，避免三个 worker 对同一个 D1 并发跑定时任务。
+# ⚠️ secrets 按环境隔离，dev/test 需单独设置：wrangler secret put <NAME> --env development
 # ==================================================
 
-name = "mullet-backend-serverless"
+
+name = "mullet-backend-serverless-prod"
 main = "src/index.ts"
 compatibility_date = "2025-06-20"
 compatibility_flags = ["nodejs_compat"]
@@ -233,25 +243,47 @@ bindings = [
 # 2. Or injected at runtime via Cloudflare secrets/environment
 # This keeps credentials out of the Docker image layers
 
-# 🔧 Development environment configuration (minimal for testing)
+# ==================================================
+# 🔧 开发环境（env.development）— 参数/D1 与生产共用，仅 NODE_ENV/LOG_LEVEL 不同
+# ==================================================
 [env.development]
+
+# crons 置空：定时任务只在生产 worker 跑（三个 worker 共用同一个 D1，
+# 并发跑归集/扫描/对账会互相竞态）
+[env.development.triggers]
+crons = []
+
 [env.development.vars]
 NODE_ENV = "development"
 LOG_LEVEL = "debug"
 ENABLE_CONSOLE_LOGS = "true"
 ENABLE_STRUCTURED_LOGS = "true"
-# Development can use different RPC endpoints or test networks
-SUBGRAPH_URL = "https://api.studio.thegraph.com/query/114739/mars-dex-bsc-testnet/version/latest"
+SUBGRAPH_URL = "https://api.studio.thegraph.com/query/114739/enty-square-bsc/version/latest"
 SUBGRAPH_HEALTH_URL = "https://indexer.upgrade.thegraph.com/status"
-
-# Jupiter API configuration for development
 JUPITER_API_BASE_URL = "https://api.jup.ag/ultra"
 JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
-
-# Network Configurations for Development
 SOLANA_CLUSTER = "mainnet-beta"
+PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
+PRIVY_CLIENT_ID = "client-WY6ME6viJ5LPg8qjzwjdh7MzPpZWJfPv1yBeGEmz9o1Qk"
+SESSION_SIGNER_ID = "gs9ozd6yembocb9av1h4d3kt"
+WALLET_OWNER_QUORUM_ID = "jo5r9cjerp19p7qh9f95buu7"
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
+LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
+MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
+LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"
+LB_LD_TRON_ADDRESS = "TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg"
+DEPOSIT_DIRECT_ENABLED = "true"
+DEPOSIT_SWAP_ENABLED = "false"
+DEPOSIT_DEBRIDGE_ENABLED = "false"
+TRON_INITIAL_FUNDING = "40"
+MAX_SPONSORED_TX_PER_DAY = "999999"
+COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"
+SAFEHERON_API_BASE_URL = "https://safeheron.mulletfinance.xyz"
+MPC_SIGN_PAYOUT_ENABLED = "true"
+AWS_KMS_REGION = "ap-east-1"
+MULTI_SIGNER_MODE = "single"
+MULTI_SIGNER_ENABLED = "privy,kms"
 
 [env.development.ai]
 binding = "AI"
@@ -261,37 +293,73 @@ binding = "D1_SAFEHERON_DATABASE"
 database_name = "d1-safeheron-database"
 database_id = "94e21e41-8b30-486c-9ea4-075b9e60fc5d"
 
-# KV removed — replaced by D1KVAdapter
-
 [env.development.durable_objects]
 bindings = [
   { name = "MCP_OBJECT", class_name = "D1Agent" },
   { name = "WEBSOCKET_DO", class_name = "WebSocketDO" }
 ]
 
-# ✅ Production environment configuration
-[env.production]
-[env.production.vars]
-NODE_ENV = "production"
-LOG_LEVEL = "warn"
-ENABLE_CONSOLE_LOGS = "false"
+# 环境级 migrations 覆盖顶层（全新 worker，一次建齐两个 DO 类）
+[[env.development.migrations]]
+tag = "v1"
+new_classes = ["D1Agent", "WebSocketDO"]
+
+# ==================================================
+# 🧪 测试环境（env.test）— 参数/D1 与生产共用，仅 NODE_ENV/LOG_LEVEL 不同
+# ==================================================
+[env.test]
+
+# crons 置空：定时任务只在生产 worker 跑
+[env.test.triggers]
+crons = []
+
+[env.test.vars]
+NODE_ENV = "test"
+LOG_LEVEL = "debug"
+ENABLE_CONSOLE_LOGS = "true"
 ENABLE_STRUCTURED_LOGS = "true"
 SUBGRAPH_URL = "https://api.studio.thegraph.com/query/114739/enty-square-bsc/version/latest"
 SUBGRAPH_HEALTH_URL = "https://indexer.upgrade.thegraph.com/status"
-
-# Jupiter API configuration for production
 JUPITER_API_BASE_URL = "https://api.jup.ag/ultra"
-JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag" 
+JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
-
-# Network Configurations for Production
 SOLANA_CLUSTER = "mainnet-beta"
+PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
+PRIVY_CLIENT_ID = "client-WY6ME6viJ5LPg8qjzwjdh7MzPpZWJfPv1yBeGEmz9o1Qk"
+SESSION_SIGNER_ID = "gs9ozd6yembocb9av1h4d3kt"
+WALLET_OWNER_QUORUM_ID = "jo5r9cjerp19p7qh9f95buu7"
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
+LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
+MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
+LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"
+LB_LD_TRON_ADDRESS = "TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg"
+DEPOSIT_DIRECT_ENABLED = "true"
+DEPOSIT_SWAP_ENABLED = "false"
+DEPOSIT_DEBRIDGE_ENABLED = "false"
+TRON_INITIAL_FUNDING = "40"
+MAX_SPONSORED_TX_PER_DAY = "999999"
+COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"
+SAFEHERON_API_BASE_URL = "https://safeheron.mulletfinance.xyz"
+MPC_SIGN_PAYOUT_ENABLED = "true"
+AWS_KMS_REGION = "ap-east-1"
+MULTI_SIGNER_MODE = "single"
+MULTI_SIGNER_ENABLED = "privy,kms"
 
-[env.production.ai]
+[env.test.ai]
 binding = "AI"
 
-# KV removed — replaced by D1KVAdapter
+[[env.test.d1_databases]]
+binding = "D1_SAFEHERON_DATABASE"
+database_name = "d1-safeheron-database"
+database_id = "94e21e41-8b30-486c-9ea4-075b9e60fc5d"
 
-# Privy Session Signer
-SESSION_SIGNER_ID = "hy983tfo584tf3i4ca1to3by"
+[env.test.durable_objects]
+bindings = [
+  { name = "MCP_OBJECT", class_name = "D1Agent" },
+  { name = "WEBSOCKET_DO", class_name = "WebSocketDO" }
+]
+
+# 环境级 migrations 覆盖顶层（全新 worker，一次建齐两个 DO 类）
+[[env.test.migrations]]
+tag = "v1"
+new_classes = ["D1Agent", "WebSocketDO"]
