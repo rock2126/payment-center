@@ -5632,6 +5632,7 @@ tradePaymentRoutes.post('/wallet/reportActive', async (c) => {
 
     const { markWalletsHotForUser } = await import('./deposit-monitor');
     const marked = await markWalletsHotForUser(c.env, tradeAccountId);
+    console.log(`[wallet/reportActive] ✅ tradeAccountId=${tradeAccountId} marked=${marked} ua=${c.req.header('user-agent') ?? '-'}`);
     return c.json({ success: true, data: { tradeAccountId, marked, ttlSeconds: 14400 } });
   } catch (err: any) {
     console.error('[wallet/reportActive] error:', err);
