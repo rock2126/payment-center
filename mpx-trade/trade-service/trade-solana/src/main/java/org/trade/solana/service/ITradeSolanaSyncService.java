@@ -21,6 +21,15 @@ public interface ITradeSolanaSyncService extends IService<TradeSolanaSyncEntity>
      */
     List<TradeSolanaSyncEntity> getPendingRecords(int limit);
 
+    /**
+     * 分页查询待上链的记录（status = 10 初始化创建，每账户仅取 MIN(id) 队头）。
+     * 供调度器整页被冷却/阻塞跳过时翻页续取，防止有毒账户占满配额饿死后续账户。
+     * @param offset 偏移量
+     * @param limit  最大数量
+     * @return 待上链记录列表
+     */
+    List<TradeSolanaSyncEntity> getPendingRecords(int offset, int limit);
+
     // 注：getWaitingConfirmRecords / updateStatus / updateSuccess / updateFailed（status=20 等待确认那套）
     // 已随 confirmedTransaction 轮询一并废弃删除；结算终态改由 pollSafeheronSettlementAndCallback 驱动。
 

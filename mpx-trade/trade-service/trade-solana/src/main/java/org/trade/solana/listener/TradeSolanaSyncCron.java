@@ -175,18 +175,16 @@ public class TradeSolanaSyncCron {
      * 扫描 trade_solana_sync 表中 status=10 的记录，
      * 调用 backend API 发送 Memo 上链
      */
+    /** 待上链单页取数条数 / 最大翻页数：整页被冷却或阻塞跳过时继续翻页，防止毒丸账户占满配额饿死后续账户 */
+    private static final int PENDING_PAGE_SIZE = 100;
+    private static final int PENDING_MAX_PAGES = 3;
+
     @Scheduled(cron = "0/30 * * * * ?")
     public void processPendingRecords() {
         try {
-            // 1. 查询待上链的记录
-            List<TradeSolanaSyncEntity> pendingList = tradeSolanaSyncService.getPendingRecords(100);
-            if (pendingList.isEmpty()) {
-                return;
-            }
-
             Set<Long> processedAccounts = new HashSet<>();  // 本批次已处理的账户
             Set<Long> blockedAccounts = new HashSet<>();    // 被阻塞的账户
-            int processSize = pendingList.size();
+            int processSize = 0;
             int successSize = 0, skipSize = 0, failSize = 0;
 
             // 清理过期冷却条目，防止内存泄漏（按上限清理；failCounts 随之清理，避免残留）
@@ -198,6 +196,18 @@ public class TradeSolanaSyncCron {
                 }
                 return false;
             });
+
+            // 分页取待上链记录：正常情况第一页就有活干、只跑一页（行为与原来一致）；
+            // 仅当整页都被冷却/阻塞跳过（毒丸账户 id 靠前占满配额）时才翻下一页，
+            // 把配额让给排在后面的无辜账户，最多翻 PENDING_MAX_PAGES 页兜底
+            for (int page = 0; page < PENDING_MAX_PAGES; page++) {
+                List<TradeSolanaSyncEntity> pendingList =
+                    tradeSolanaSyncService.getPendingRecords(page * PENDING_PAGE_SIZE, PENDING_PAGE_SIZE);
+                if (pendingList.isEmpty()) {
+                    break;
+                }
+                processSize += pendingList.size();
+                int attemptedThisPage = 0;  // 本页真实执行（成功+失败）条数
 
             for (TradeSolanaSyncEntity syncEntity : pendingList) {
                 Long accountId = syncEntity.getTradeAccountId();
@@ -234,6 +244,7 @@ public class TradeSolanaSyncCron {
                 // 执行上链
                 try {
                     boolean result = syncToSolana(syncEntity);
+                    attemptedThisPage++;
                     if (result) {
                         successSize++;
                         processedAccounts.add(accountId);
@@ -250,6 +261,7 @@ public class TradeSolanaSyncCron {
                         reportPoisonToTradeCore(syncEntity, "上链连续失败（业务失败，详见此前日志）");
                     }
                 } catch (Exception e) {
+                    attemptedThisPage++;
                     failSize++;
                     blockedAccounts.add(accountId);
                     // 异常同样按梯度冷却，防止毒丸记录每 10 秒重发
@@ -258,6 +270,13 @@ public class TradeSolanaSyncCron {
                     log.error("上链处理失败: id={}", syncEntity.getId(), e);
                     reportPoisonToTradeCore(syncEntity, "上链连续异常: " + e.getMessage());
                 }
+            }
+
+                // 本页有真实执行、或本页未取满（后面没有更多记录）→ 结束；整页全跳过才翻下一页
+                if (attemptedThisPage > 0 || pendingList.size() < PENDING_PAGE_SIZE) {
+                    break;
+                }
+                log.info("待上链第 {} 页全部被冷却/阻塞跳过，翻页续取让位后续账户", page + 1);
             }
 
             if (processSize > 0) {
