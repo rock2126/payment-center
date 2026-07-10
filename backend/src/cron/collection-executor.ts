@@ -388,7 +388,7 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
   // 本身没余额。这里改成明确的 failed + note，提示"被并发占用，请重试"，不再是
   // 看起来跟真空轮一模一样的沉默成功。
   if (!records.length && sweepResult && sweepResult.lockSkipped > 0) {
-    const note = `${sweepResult.lockSkipped} 个地址有余额但被并发归集占用（可能是自动归集巡检或另一次手动操作正在处理同一地址），请稍后重试`;
+    const note = `${sweepResult.lockSkipped} 个钱包地址正在归集中，请 90 秒后重试`;
     await db.update(collectionTasks).set({
       totalWallets: 0, totalAmount: '0', successCount: 0, failCount: 0,
       status: 'failed', note, updatedAt: Date.now(),

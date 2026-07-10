@@ -5728,7 +5728,7 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
         if (locked) {
           skipped.push({
             chainId: g.chainId, token: g.token, address: addr,
-            reason: `正被并发归集占用（自动巡检或另一次手动操作），请 ${SWEEP_LOCK_TTL_SECONDS} 秒后重试`,
+            reason: `该地址正在归集中，请 ${SWEEP_LOCK_TTL_SECONDS} 秒后重试`,
             retryAfterSeconds: SWEEP_LOCK_TTL_SECONDS,
           });
         } else {
@@ -5747,7 +5747,7 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
       return c.json({
         success: false,
         code: 409,
-        msg: `所选地址均正被并发归集占用，请 ${SWEEP_LOCK_TTL_SECONDS} 秒后重试`,
+        msg: `所选钱包地址都正在归集中，请 ${SWEEP_LOCK_TTL_SECONDS} 秒后重试`,
         data: { skipped, retryAfterSeconds: SWEEP_LOCK_TTL_SECONDS },
       });
     }

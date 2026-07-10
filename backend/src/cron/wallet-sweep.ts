@@ -469,16 +469,14 @@ export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ s
         console.warn(`[WalletSweep:SOL] ⏭️ ${e.address.slice(0,12)}… ${balance} ${e.symbol} 无 userId，跳过入账（避免未上账扫走）`);
         return;
       }
-      const lockOk = await acquireSweepBroadcastLock(env, `SOL:${e.symbol}:${e.address}`);
-      if (!lockOk) {
-        console.log(`[WalletSweep:SOL] ⏭️ ${e.address.slice(0,12)}… ${e.symbol} 并发归集进行中，跳过`);
-        skipped++;
-        lockSkipped++;
-        return;
-      }
       try {
         // 走入账管线：检测余额 → 发 MUSD（不归集——归集统一在这里做，遵守策略的触发阈值/
         // 批次/Gas 闸门，不再有入账管线内置的即时归集旁路）。
+        // ⚠️ 这一步不加广播锁：checkWalletDeposits/deposit-issuance 内部靠 musd:mint:dedup:{txHash}
+        // 自带幂等（同一笔入金并发检测两次也只发一次 MUSD），不依赖这把锁。锁本来只该保护
+        // "同一地址背靠背广播两笔归集转账"（见下），之前挪到最前面导致自动巡检哪怕只是路过
+        // 做入账检测（balance>0 就会走到，不看归集阈值），也会把这地址锁住 90 秒，手动归集
+        // 一撞一个准——哪怕这地址余额低到自动巡检压根不会真的收走。
         const detected = await checkWalletDeposits(env, 'solana', e.address, e.userId);
         console.log(`[WalletSweep:SOL] ✅ ${e.address.slice(0,12)}… ${balance} ${e.symbol} 已入账管线 detected=${detected.length}`);
 
@@ -500,6 +498,16 @@ export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ s
         const minTokenMicro = BigInt(Math.round(minToken * 1_000_000));
         if (remainMicro < minTokenMicro) {
           console.log(`[WalletSweep:SOL] 💰 ${e.address.slice(0,12)}… ${Number(remainMicro) / 1e6} ${e.symbol} 已入账但低于归集阈值 ${minToken}，本轮不广播`);
+          return;
+        }
+
+        // 真要广播归集交易了才拿锁——缩小到只保护这一步，避免跟"同地址第二笔背靠背广播、
+        // 第一笔清零余额导致第二笔 revert"撞车。
+        const lockOk = await acquireSweepBroadcastLock(env, `SOL:${e.symbol}:${e.address}`);
+        if (!lockOk) {
+          console.log(`[WalletSweep:SOL] ⏭️ ${e.address.slice(0,12)}… ${e.symbol} 并发归集进行中，跳过`);
+          skipped++;
+          lockSkipped++;
           return;
         }
 
@@ -1052,17 +1060,12 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
         const token = f.token;
         const balance = f.balance;
 
-        // 并发触发（原生 cron 与 fast-tasks 撞车）防重：同一 (链,币种,地址) 拿不到锁就跳过，
-        // 避免背靠背广播两笔转账（第一笔清零余额、第二笔必 revert，归集记录假失败）。
-        const lockOk = await acquireSweepBroadcastLock(env, `${chain.chainId}:${token.symbol}:${w.address}`);
-        if (!lockOk) {
-          console.log(`[WalletSweep:EVM-TOKEN] ⏭️ ${chain.chainId} ${w.address.slice(0,10)}… ${token.symbol} 并发归集进行中，跳过`);
-          skipped++;
-          lockSkipped++;
-          return;
-        }
         try {
           // ⚠️ 先入账再归集，防止 sweep 抢先把币扫走导致 deposit-monitor 检测不到。
+          // 这一段（入账检测/游标校验）不加广播锁：checkWalletDeposits 内部靠
+          // musd:mint:dedup:{txHash} 自带幂等，锁只该留给下面真要广播 ERC20 转账那一步——
+          // 之前锁挡在最前面，balance>0 就会拿锁做入账检测（不看归集阈值），手动归集常年
+          // 撞上自动巡检的锁，哪怕余额远低于归集阈值、自动巡检压根不会真的广播。
           // 三道闸与 TRON 路径一致：① userId 未知不扫；② 检测抛错不扫；③ 检测游标未追平
           // 链头不扫（checkWalletDeposits 把扫描 RPC 错误吞成空数组，游标滞后是唯一能暴露
           // "检测刚才失败、余额里可能有未上账入金"的信号——TRON 5.258 吞单事故同款豁口）。
@@ -1108,6 +1111,16 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
               skipped++;
               return;
             }
+          }
+
+          // 真要广播归集转账了才拿锁——缩小到只保护"同一 (链,币种,地址) 背靠背广播两笔转账，
+          // 第一笔清零余额、第二笔必 revert"这一种场景。
+          const lockOk = await acquireSweepBroadcastLock(env, `${chain.chainId}:${token.symbol}:${w.address}`);
+          if (!lockOk) {
+            console.log(`[WalletSweep:EVM-TOKEN] ⏭️ ${chain.chainId} ${w.address.slice(0,10)}… ${token.symbol} 并发归集进行中，跳过`);
+            skipped++;
+            lockSkipped++;
+            return;
           }
 
           const result = await privy.wallets().ethereum().sendTransaction(w.walletId, {
@@ -1262,13 +1275,6 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
 
   for (const w of toProcess) {
     const balance = w.balance;
-    const lockOk = await acquireSweepBroadcastLock(env, `TRON:USDT:${w.address}`);
-    if (!lockOk) {
-      console.log(`[WalletSweep:TRON-USDT] ⏭️ ${w.address.slice(0,12)}… 并发归集进行中，跳过`);
-      skipped++;
-      lockSkipped++;
-      continue;
-    }
     // 提到 try 外层：TronSave 能量租赁实付（sun）——一旦租成功钱就已经付了，即使后面
     // 广播失败也要能在 catch 里把这笔真实成本记下来，不能让 let 作用域困在 try 块内。
     let energyCostSun = '0';
@@ -1278,6 +1284,9 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       // ② 检测抛错 → 不扫（此前"will still sweep"是吞单豁口）
       // ③ 检测游标未追平链头 → 不扫（checkWalletDeposits 把 RPC 错误吞成空数组，
       //    游标滞后是唯一能暴露"检测刚才失败"的信号；实测 5.258 USDT 吞单即此因）
+      // ⚠️ 这几步（入账检测/游标校验）不加广播锁：checkWalletDeposits 内部靠
+      // musd:mint:dedup:{txHash} 自带幂等，balance>0 就会走到（不看归集阈值），
+      // 之前锁挡在最前面会导致自动巡检哪怕不打算真的收，也把地址锁住 90 秒。
       if (!w.userId || w.userId === 'unknown') {
         console.warn(`[WalletSweep:TRON-USDT] ⏭️ ${w.address.slice(0,12)}… 无 userId，跳过（避免未上账扫走）`);
         skipped++;
@@ -1302,6 +1311,17 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       // minTrc20（策略 trigger_amount）——币留在用户自己的托管地址不会丢，攒够阈值下轮自然收走。
       if (balance < minTrc20) {
         console.log(`[WalletSweep:TRON-USDT] 💰 ${w.address.slice(0,12)}… ${Number(balance) / 1e6} USDT 已入账但低于归集阈值，本轮不广播`);
+        continue;
+      }
+
+      // 真要花钱租能量+广播了才拿锁——挡在租能量之前（而不是等到最终广播前），
+      // 避免两个并发流程都判定"够格归集"、都各花一笔真金白银租了能量，锁只在最后
+      // 广播那一下才起作用会白白多付一份 TronSave 租金。
+      const lockOk = await acquireSweepBroadcastLock(env, `TRON:USDT:${w.address}`);
+      if (!lockOk) {
+        console.log(`[WalletSweep:TRON-USDT] ⏭️ ${w.address.slice(0,12)}… 并发归集进行中，跳过`);
+        skipped++;
+        lockSkipped++;
         continue;
       }
 
