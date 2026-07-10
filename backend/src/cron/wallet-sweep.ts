@@ -214,6 +214,16 @@ async function acquireSweepBroadcastLock(env: Env, key: string, ttlSec = 90): Pr
   return (await env.KV?.get(lockKey)) === lockId;
 }
 
+/**
+ * 只读探测某 (chainId,token,address) 当前是否有未过期的广播锁——不获取/不修改锁状态，
+ * 供手动归集在建任务前先探一遍：命中就直接告诉调用方"正被占用，请稍后重试"，
+ * 不建一个注定 0 归集的任务行。
+ * key 格式须与 acquireSweepBroadcastLock 调用处完全一致（见 manualCollectLockKey）。
+ */
+export async function isSweepBroadcastLocked(env: Env, key: string): Promise<boolean> {
+  return !!(await env.KV?.get(`sweep:broadcast:lock:${key}`));
+}
+
 async function getTrxBalanceSun(ankrKey: string, address: string): Promise<number> {
   const resp = await fetch(`https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/getaccount`, {
     method: 'POST',

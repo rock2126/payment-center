@@ -114,6 +114,7 @@ import { musdDeposits } from '../database/safeheron-schema';
 import { recoverMusdFromUser } from '../services/deposit-issuance';
 import { manualCreditMusd } from '../services/manual-credit';
 import { executeCollection, genTaskId } from '../cron/collection-executor';
+import { isSweepBroadcastLocked } from '../cron/wallet-sweep';
 import { MUSD_MINT_ADDRESS, MUSD_WALLETS } from '../cron/wallet-monitor';
 import { listHotWalletMonitor, addHotWalletWatch, setHotWalletAlert, removeHotWalletWatch, migrateLegacyMonitors } from '../services/hot-wallet-monitor';
 import { buildUserChainAddresses } from './deposit-address';
@@ -5700,6 +5701,57 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
       groups.get(key)!.addresses.push(r.address);
     }
 
+    // ⚠️ 建任务前先探一遍并发广播锁（只读，不获取/不修改锁状态）：sweep:broadcast:lock 没有
+    // 主动释放机制（固定 90s TTL），命中说明这地址正被自动巡检/另一次手动操作处理。此前不查
+    // 直接建任务，sweep 内部撞锁跳过后任务会落成 status=failed（0 归集）——虽然已经不再伪装成
+    // "completed"，但管理员还是要等一轮 sweep（含入账检测等 RPC 往返）才知道结果。这里提前到
+    // 建任务之前查，命中就直接同步返回，不产生任何任务行，响应速度也从"一轮 sweep 耗时"降到
+    // 一次 KV 读。
+    // 锁 key 格式必须跟 wallet-sweep.ts 各 sweep 函数内部构造的完全一致（见各 acquireSweepBroadcastLock
+    // 调用处）：SOL 用 `SOL:{symbol}:{address}`，TRON 用 `TRON:{TRX|USDT}:{address}`，
+    // EVM 统一把 BSC/BNB 归一成 BSC_BNB（sweepForChain 内部就是这么分发的，见其注释）。
+    const lockKeyFor = (chainId: string, token: string, address: string): string => {
+      const c = chainId.toUpperCase();
+      const evmChain = (c === 'BSC' || c === 'BNB' || c === 'BSC_BNB') ? 'BSC_BNB'
+        : (c === 'ETH' || c === 'ETHEREUM') ? 'ETH' : c;
+      return `${evmChain}:${token.toUpperCase()}:${address}`;
+    };
+
+    // sweep:broadcast:lock 固定 90s TTL（见 wallet-sweep.ts acquireSweepBroadcastLock 的 ttlSec 默认值），
+    // 没有主动释放机制——给个具体的重试等待时间，而不是"请稍后"。
+    const SWEEP_LOCK_TTL_SECONDS = 90;
+    const skipped: Array<{ chainId: string; token: string; address: string; reason: string; retryAfterSeconds: number }> = [];
+    for (const g of groups.values()) {
+      const free: string[] = [];
+      for (const addr of g.addresses) {
+        const locked = await isSweepBroadcastLocked(c.env, lockKeyFor(g.chainId, g.token, addr));
+        if (locked) {
+          skipped.push({
+            chainId: g.chainId, token: g.token, address: addr,
+            reason: `正被并发归集占用（自动巡检或另一次手动操作），请 ${SWEEP_LOCK_TTL_SECONDS} 秒后重试`,
+            retryAfterSeconds: SWEEP_LOCK_TTL_SECONDS,
+          });
+        } else {
+          free.push(addr);
+        }
+      }
+      g.addresses = free;
+    }
+    // 整组地址全部被锁占用 → 这组没有可建的任务，直接从 groups 里摘掉
+    for (const [key, g] of groups) {
+      if (g.addresses.length === 0) groups.delete(key);
+    }
+
+    if (groups.size === 0) {
+      // 所有勾选地址都被锁占用：同步直接返回，不建任何任务行
+      return c.json({
+        success: false,
+        code: 409,
+        msg: `所选地址均正被并发归集占用，请 ${SWEEP_LOCK_TTL_SECONDS} 秒后重试`,
+        data: { skipped, retryAfterSeconds: SWEEP_LOCK_TTL_SECONDS },
+      });
+    }
+
     // ⚠️ 2026-07-07 实测两次真实事故：ETH 5.258/5.361 USDT/USDC 手动归集广播成功、链上真实
     // 到账金库，但 collection_tasks/collection_transactions 完全空白。两次时间点都不对齐
     // 策略 5 分钟节奏（自动路径产生的记录全部完整），指向手动触发——本接口此前是裸 await
@@ -5742,9 +5794,10 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
       }
     })());
 
+    const skipNote = skipped.length ? `；另有 ${skipped.length} 个地址正被并发占用已跳过，未建任务` : '';
     return c.json({
       success: true,
-      data: { tasks, message: `已创建 ${tasks.length} 个归集任务，正在后台执行——请稍后查看归集明细获取最终结果` },
+      data: { tasks, skipped, message: `已创建 ${tasks.length} 个归集任务，正在后台执行——请稍后查看归集明细获取最终结果${skipNote}` },
     });
   } catch (err: any) {
     console.error('[collection/manualCollect] error:', err);
