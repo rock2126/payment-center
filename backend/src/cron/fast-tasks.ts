@@ -15,7 +15,7 @@ export interface FastCronTaskResult {
   taskRetry?: { scanned: number; retried: number; failed: number; error?: string };
   safeheronPoll?: { scanned: number; updated: number; errors: number; error?: string };
   musdReconcile?: { scanned: number; confirmed: number; failed: number; error?: string };
-  musdTxLog?: { scanned: number; confirmed: number; failed: number; backfilled: number; tasksSynced?: { mintInserted: number; mintUpdated: number; burnPromoted: number }; error?: string };
+  musdTxLog?: { scanned: number; confirmed: number; failed: number; backfilled: number; gasFeeFilled?: number; tasksSynced?: { mintInserted: number; mintUpdated: number; burnPromoted: number }; error?: string };
   strategyCollection?: { ok: boolean; error?: string };
   receiptReconcile?: { scanned: number; confirmed: number; failed: number; pending: number; error?: string };
   vaultReconcile?: { scanned: number; missing: number; backfilled: number; error?: string };
@@ -115,13 +115,14 @@ export async function runFastCronTasks(env: Env, ctx: ExecutionContext, source: 
   // 注意顺序：必须在 musdReconcile 之后，发放确认（musd_deposit 翻 confirmed）当轮即可回填
   t = Date.now();
   try {
-    const { confirmPendingMusdTxs, backfillMusdIssuanceTxs, backfillSafeheronMusdTxs, classifyMusdTxTypes, syncMusdTasks } = await import('../services/musd-tx-log');
+    const { confirmPendingMusdTxs, backfillMusdIssuanceTxs, backfillSafeheronMusdTxs, backfillMissingGasFees, classifyMusdTxTypes, syncMusdTasks } = await import('../services/musd-tx-log');
     const c = await confirmPendingMusdTxs(env);
     const b = await backfillMusdIssuanceTxs(env);
     const sf = await backfillSafeheronMusdTxs(env);
+    const g = await backfillMissingGasFees(env);
     await classifyMusdTxTypes(env);
     const s = await syncMusdTasks(env);
-    result.musdTxLog = { scanned: c.scanned, confirmed: c.confirmed, failed: c.failed, backfilled: b.inserted + sf.inserted, tasksSynced: s };
+    result.musdTxLog = { scanned: c.scanned, confirmed: c.confirmed, failed: c.failed, backfilled: b.inserted + sf.inserted, gasFeeFilled: g.filled, tasksSynced: s };
   } catch (error: any) {
     console.error("❌ MUSD tx log maintenance failed:", error);
     result.musdTxLog = { scanned: 0, confirmed: 0, failed: 0, backfilled: 0, error: error.message };

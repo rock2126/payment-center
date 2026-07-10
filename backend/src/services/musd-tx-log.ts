@@ -16,7 +16,7 @@
 
 import { Connection } from '@solana/web3.js';
 import { drizzle } from 'drizzle-orm/d1';
-import { and, eq, inArray, isNotNull, notExists, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, notExists, sql } from 'drizzle-orm';
 import { musdTransactions, musdTasks } from '../database/privy-schema';
 import { musdDeposits } from '../database/safeheron-schema';
 import { getPlatformWallet, PlatformWalletType } from './platform-wallet';
@@ -203,6 +203,52 @@ export async function backfillSafeheronMusdTxs(env: Env): Promise<{ inserted: nu
   const inserted = r.meta.changes ?? 0;
   if (inserted > 0) console.log(`[MusdTxLog] backfilled ${inserted} Safeheron MUSD tx(s)`);
   return { inserted };
+}
+
+/** 单轮最多补查的 gasFee 缺失记录数（每条一次 getTransaction RPC 调用，控制预算） */
+const GAS_BACKFILL_BATCH_LIMIT = 30;
+
+/**
+ * 补齐 gasFee 缺失的 confirmed 记录：backfillMusdIssuanceTxs / backfillSafeheronMusdTxs
+ * 都是直接落 status=confirmed（不经过 confirmPendingMusdTxs 的轮询），gasFee 从落库起
+ * 就永远是 null——但这些签名本身是真实上链交易，链上确实有手续费（2026-07-10 用户反馈：
+ * Solscan 上能查到 0.000005 SOL 的真实 fee，后台却显示 --）。这里补一轮，逻辑与
+ * confirmPendingMusdTxs 回填 gasFee 那段一致，只是数据源换成「已 confirmed 但 gasFee 为
+ * null」而不是「未终态」。
+ *
+ * 按 updated_at 升序（最久没试过的优先）：查不到就顺手刷新 updated_at 让它排到队尾，
+ * 避免某些确实查不到的老签名（如超出 Ankr 保留窗口）每轮都占着配额、卡住后面能查到的。
+ */
+export async function backfillMissingGasFees(env: Env): Promise<{ scanned: number; filled: number }> {
+  if (!env.D1_SAFEHERON_DATABASE) return { scanned: 0, filled: 0 };
+  const db = drizzle(env.D1_SAFEHERON_DATABASE);
+
+  const rows = await db.select().from(musdTransactions)
+    .where(and(eq(musdTransactions.status, 'confirmed'), isNull(musdTransactions.gasFee)))
+    .orderBy(musdTransactions.updatedAt)
+    .limit(GAS_BACKFILL_BATCH_LIMIT).all();
+  if (rows.length === 0) return { scanned: 0, filled: 0 };
+
+  const connection = new Connection(`https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`, 'confirmed');
+  let filled = 0;
+  for (const row of rows) {
+    try {
+      const tx = await connection.getTransaction(row.signature, { maxSupportedTransactionVersion: 0 });
+      if (tx?.meta?.fee != null) {
+        await db.update(musdTransactions)
+          .set({ gasFee: (tx.meta.fee / 1e9).toFixed(9), updatedAt: Date.now() })
+          .where(eq(musdTransactions.id, row.id));
+        filled++;
+      } else {
+        await db.update(musdTransactions).set({ updatedAt: Date.now() }).where(eq(musdTransactions.id, row.id));
+      }
+    } catch (e: any) {
+      console.error(`[MusdTxLog] gasFee backfill failed sig=${row.signature}: ${e.message}`);
+      await db.update(musdTransactions).set({ updatedAt: Date.now() }).where(eq(musdTransactions.id, row.id)).catch(() => {});
+    }
+  }
+  if (filled > 0) console.log(`[MusdTxLog] backfilled gasFee for ${filled}/${rows.length} tx(s)`);
+  return { scanned: rows.length, filled };
 }
 
 /**
