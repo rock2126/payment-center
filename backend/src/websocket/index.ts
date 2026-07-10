@@ -366,7 +366,10 @@ export function createWebSocketRoutes() {
     {
       const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
       const authorized = timingSafeEqualStr(provided, adminKey);
-      await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, authorized ? 'allow' : 'deny');
+      await logAdminAudit(
+        { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: (c.env as any).D1_SAFEHERON_DATABASE },
+        provided, authorized ? 'allow' : 'deny',
+      );
       if (!authorized) {
         return c.json({ error: 'Unauthorized' }, 401);
       }

@@ -52,7 +52,10 @@ export function createCoboRoutes() {
     // sweep 类抽资金接口在各自端点内单独强制 VAULT_ADMIN_KEY（通用 key 无权）。
     const vaultKey = c.env.VAULT_ADMIN_KEY;
     const ok = timingSafeEqualStr(provided, adminKey) || timingSafeEqualStr(provided, vaultKey);
-    await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+    await logAdminAudit(
+      { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+      provided, ok ? 'allow' : 'deny',
+    );
     if (!ok) {
       return c.json({ success: false, error: 'Unauthorized' }, 401);
     }
@@ -1680,7 +1683,10 @@ export function createCoboRoutes() {
     const vaultKey = c.env.VAULT_ADMIN_KEY;
     const provided = c.req.header('X-Vault-Key') || c.req.header('X-Admin-Key') || c.req.header('X-API-Key');
     const ok = timingSafeEqualStr(provided, vaultKey);
-    await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+    await logAdminAudit(
+      { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+      provided, ok ? 'allow' : 'deny',
+    );
     if (!ok) {
       return c.json({ success: false, error: 'Unauthorized: VAULT_ADMIN_KEY required' }, 401);
     }
@@ -1749,7 +1755,10 @@ export function createCoboRoutes() {
     const adminKey = c.env.ADMIN_API_KEY;
     const provided = c.req.header('X-Admin-Key') || c.req.header('X-API-Key');
     const ok = timingSafeEqualStr(provided, adminKey);
-    await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+    await logAdminAudit(
+      { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+      provided, ok ? 'allow' : 'deny',
+    );
     if (!ok) {
       return c.json({ success: false, error: 'Unauthorized' }, 401);
     }
@@ -1809,7 +1818,10 @@ export function createCoboRoutes() {
     const adminKey = c.env.ADMIN_API_KEY;
     const provided = c.req.header('X-Admin-Key') || c.req.header('X-API-Key');
     const ok = timingSafeEqualStr(provided, adminKey);
-    await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+    await logAdminAudit(
+      { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+      provided, ok ? 'allow' : 'deny',
+    );
     if (!ok) {
       return c.json({ success: false, error: 'Unauthorized' }, 401);
     }
@@ -1880,7 +1892,10 @@ export function createCoboRoutes() {
     const vaultKey = c.env.VAULT_ADMIN_KEY;
     const provided = c.req.header('X-Vault-Key') || c.req.header('X-Admin-Key') || c.req.header('X-API-Key');
     const ok = timingSafeEqualStr(provided, vaultKey);
-    await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+    await logAdminAudit(
+      { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+      provided, ok ? 'allow' : 'deny',
+    );
     if (!ok) {
       return c.json({ success: false, error: 'Unauthorized: VAULT_ADMIN_KEY required' }, 401);
     }
@@ -1951,7 +1966,10 @@ export function createCoboRoutes() {
     const auth = c.req.header('X-Api-Key') ?? c.req.header('Authorization')?.replace('Bearer ', '');
     const envAny = c.env as any;
     const authOk = timingSafeEqualStr(auth, envAny.TRADE_SERVICE_API_KEY) || timingSafeEqualStr(auth, envAny.ADMIN_API_KEY);
-    await logAdminAudit({ method: c.req.method, path: c.req.path }, auth, authOk ? 'allow' : 'deny');
+    await logAdminAudit(
+      { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+      auth, authOk ? 'allow' : 'deny',
+    );
     if (!authOk) {
       return c.json({ ok: false, error: 'Unauthorized' }, 401);
     }

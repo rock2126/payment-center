@@ -166,7 +166,10 @@ app.post('/broadcast', async (c) => {
   }
   const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
   const ok = timingSafeEqualStr(provided, requiredKey);
-  await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+  await logAdminAudit(
+    { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+    provided, ok ? 'allow' : 'deny',
+  );
   if (!ok) {
     return c.json({ error: 'Unauthorized' }, 401);
   }
@@ -609,7 +612,10 @@ app.get('/sponsor-stats', async (c) => {
     // 需要管理员权限。ADMIN_API_KEY 未配置时一律拒绝
     const apiKey = c.req.header('X-API-Key');
     const ok = !!c.env.ADMIN_API_KEY && timingSafeEqualStr(apiKey, c.env.ADMIN_API_KEY);
-    await logAdminAudit({ method: c.req.method, path: c.req.path }, apiKey, ok ? 'allow' : 'deny');
+    await logAdminAudit(
+      { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+      apiKey, ok ? 'allow' : 'deny',
+    );
     if (!ok) {
       return c.json({ error: 'Unauthorized' }, 401);
     }

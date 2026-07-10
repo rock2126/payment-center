@@ -24,7 +24,10 @@ app.use('*', async (c, next) => {
   }
   const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
   const ok = timingSafeEqualStr(provided, requiredKey);
-  await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+  await logAdminAudit(
+    { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+    provided, ok ? 'allow' : 'deny',
+  );
   if (!ok) {
     return c.json({ error: 'Unauthorized' }, 401);
   }

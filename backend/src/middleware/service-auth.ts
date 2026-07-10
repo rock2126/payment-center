@@ -10,6 +10,9 @@ export async function verifyServiceKey(c: Context): Promise<boolean> {
     c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
   const candidates = [c.env.TRADE_SERVICE_API_KEY, c.env.ADMIN_API_KEY].filter(Boolean) as string[];
   const ok = candidates.some((requiredKey) => timingSafeEqualStr(provided, requiredKey));
-  await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, ok ? 'allow' : 'deny');
+  await logAdminAudit(
+    { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: (c.env as any).D1_SAFEHERON_DATABASE },
+    provided, ok ? 'allow' : 'deny',
+  );
   return ok;
 }

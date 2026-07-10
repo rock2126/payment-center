@@ -45,7 +45,10 @@ async function requireAdminKey(env: Env, req: { header: (name: string) => string
     || req.header('X-Admin-Key')
     || req.header('Authorization')?.replace(/^Bearer\s+/i, '');
   const ok = timingSafeEqualStr(provided, env.ADMIN_API_KEY);
-  await logAdminAudit({ method: req.method, path: req.path }, provided, ok ? 'allow' : 'deny');
+  await logAdminAudit(
+    { method: req.method, path: req.path, ip: req.header('CF-Connecting-IP'), db: env.D1_SAFEHERON_DATABASE },
+    provided, ok ? 'allow' : 'deny',
+  );
   return ok;
 }
 

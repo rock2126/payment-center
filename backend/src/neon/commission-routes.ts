@@ -20,7 +20,10 @@ export function createNeonCommissionRoutes() {
     const provided = c.req.header('X-API-Key') ||
       c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
     const equal = timingSafeEqualStr(provided, requiredKey);
-    await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, equal ? 'allow' : 'deny');
+    await logAdminAudit(
+      { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+      provided, equal ? 'allow' : 'deny',
+    );
     if (!equal) {
       return c.json({ error: 'Unauthorized' }, 401);
     }

@@ -661,7 +661,10 @@ app.post('/deposit', async (c) => {
   const tradeKey = c.env.TRADE_SERVICE_API_KEY;
   const adminKey = c.env.ADMIN_API_KEY;
   const authorized = timingSafeEqualStr(provided, tradeKey) || timingSafeEqualStr(provided, adminKey);
-  await logAdminAudit({ method: c.req.method, path: c.req.path }, provided, authorized ? 'allow' : 'deny');
+  await logAdminAudit(
+    { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+    provided, authorized ? 'allow' : 'deny',
+  );
   if (!authorized) {
     return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
   }
