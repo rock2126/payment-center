@@ -12,6 +12,7 @@
     "development": "npx wrangler deploy --env development",
     "start": "npx wrangler dev --env=''",
     "setup-kv": "chmod +x scripts/setup-kv.sh && ./scripts/setup-kv.sh",
+    "db:cleanup-test-data": "chmod +x scripts/cleanup-prod-test-data.sh && ./scripts/cleanup-prod-test-data.sh",
     "test": "npm run test:all",
     "test:all": "tsx all-in-one-test.ts",
     "test:all:coverage": "tsx all-in-one-test.ts --coverage",

@@ -3,7 +3,6 @@ package org.trade.solana.listener;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import lombok.extern.slf4j.Slf4j;
 import org.p2p.solanaj.rpc.RpcClient;
 import org.p2p.solanaj.rpc.RpcException;
@@ -12,7 +11,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.trade.solana.entity.TradeSolanaSyncEntity;
-import org.trade.solana.enums.TradeSyncStatus;
 import org.trade.solana.enums.TradeSyncType;
 import org.trade.solana.config.CfWorkersApiConfig;
 import org.trade.solana.entity.PrivyTransactionEntity;
@@ -99,6 +97,51 @@ public class TradeSolanaSyncCron {
             case 2:  return 60_000L;
             case 3:  return 120_000L;
             default: return COOLDOWN_MILLIS;
+        }
+    }
+
+    /** 同一记录连续失败达到该次数后，向 trade-core 发 status=false 请求置失败终态 */
+    private static final int POISON_REPORT_THRESHOLD = 5;
+
+    /**
+     * 记录上报：任何类型的记录连续失败达阈值后，回调 trade-core status=false 请求置失败终态。
+     *
+     * 背景：账内串行（getPendingRecords 每账户只取 MIN(id)）下，一条永远失败的队头记录
+     * （如用户 MUSD 余额不足以扣结算）会队头阻塞同账户全部后续资金变更，除出金退款外
+     * 这些失败原本没有任何终态出口。全类型覆盖：
+     *   成交/返佣/赠金（资金转移类）——余额不足等的主发区；
+     *   保证金/划转（纯 memo 类）——memo 异常等也可能；
+     *   出金——提交 Safeheron 之前的持续失败（提交后的失败已有 Safeheron 轮询→退款置 40 链路），
+     *         按契约 status=false 会触发 trade-core 退回出金金额，用户可重新发起。
+     *
+     * 交易上链对接文档 record-status-return：type 成交/保证金/划转 status 只能为 true。
+     * 若 trade-core 按旧契约拒绝（R.success=false），本调用无任何副作用——记录维持 status=10
+     * 继续梯度冷却重试，trade-core 返回的 msg 会打进日志（callbackRecordStatusFailed 内），
+     * 用于确认其实际行为；若 trade-core 已支持并接受，记录被置终态离开队列，账户放行。
+     * 达阈值后每 {@link #POISON_REPORT_THRESHOLD} 次失败重发一次，避免刷接口。
+     */
+    private void reportPoisonToTradeCore(TradeSolanaSyncEntity entity, String error) {
+        TradeSyncType type = entity.getType();
+        int fails = failCounts.getOrDefault(entity.getId(), 0);
+        if (fails < POISON_REPORT_THRESHOLD || fails % POISON_REPORT_THRESHOLD != 0) {
+            return;
+        }
+        try {
+            // 失败场景无链上交易，signature/realTxHash 用占位串过 trade-core 必填校验
+            String placeholder = "NO_TX_POISON_" + entity.getId();
+            String msg = "连续上链失败 " + fails + " 次（队头阻塞账户 " + entity.getTradeAccountId() + "）: " + error;
+            boolean accepted = tradeCoreCallbackService.callbackRecordStatusFailed(entity.getId(), placeholder, msg);
+            if (accepted) {
+                log.warn("【终态】trade-core 已接受失败回调，记录将离开待上链队列: id={}, type={}, tradeAccountId={}, fails={}",
+                    entity.getId(), type, entity.getTradeAccountId(), fails);
+                sentCooldown.remove(entity.getId());
+                failCounts.remove(entity.getId());
+            } else {
+                log.error("【阻塞】trade-core 拒绝失败回调（返回 msg 见上一行日志），记录继续队头阻塞账户: id={}, type={}, tradeAccountId={}, fails={}",
+                    entity.getId(), type, entity.getTradeAccountId(), fails);
+            }
+        } catch (Exception e) {
+            log.error("上报 trade-core 异常: id={}", entity.getId(), e);
         }
     }
 
@@ -204,6 +247,7 @@ public class TradeSolanaSyncCron {
                         // 连续失败才逐步退到 5 分钟上限，压制毒丸的同时不拖住"等 MUSD 到账"这类临时失败
                         failCounts.merge(syncEntity.getId(), 1, Integer::sum);
                         sentCooldown.put(syncEntity.getId(), System.currentTimeMillis());
+                        reportPoisonToTradeCore(syncEntity, "上链连续失败（业务失败，详见此前日志）");
                     }
                 } catch (Exception e) {
                     failSize++;
@@ -212,6 +256,7 @@ public class TradeSolanaSyncCron {
                     failCounts.merge(syncEntity.getId(), 1, Integer::sum);
                     sentCooldown.put(syncEntity.getId(), System.currentTimeMillis());
                     log.error("上链处理失败: id={}", syncEntity.getId(), e);
+                    reportPoisonToTradeCore(syncEntity, "上链连续异常: " + e.getMessage());
                 }
             }
 
@@ -937,75 +982,13 @@ public class TradeSolanaSyncCron {
         }
     }
 
-    /**
-     * 异常重试定时任务（每 20 秒执行一次）
-     * 处理 ABNORMAL_RETRY 状态的记录（如果有的话）
-     * 注意：新表状态枚举没有 ABNORMAL_RETRY，此方法处理失败后需要重试的记录
-     */
-    @Scheduled(cron = "0/20 * * * * ?")
-    public void syncSolanaAbnormalRetry() {
-        try {
-            // 查询失败状态但需要重试的记录（有 error 且 status 不是成功/退款）
-            QueryWrapper<TradeSolanaSyncEntity> queryWrapper = new QueryWrapper<>();
-            queryWrapper.isNotNull("error");
-            queryWrapper.ne("error", "");
-            queryWrapper.ne("status", TradeSyncStatus.SOLANA_SUCCESS.getCode());
-            queryWrapper.ne("status", TradeSyncStatus.WITHDRAW_FAIL_REFUND.getCode());
-            // 只重试更新时间超过 1 分钟的记录
-            queryWrapper.apply("update_time < DATE_SUB(NOW(), INTERVAL 1 MINUTE)");
-            queryWrapper.orderByAsc("id");
-            queryWrapper.last("LIMIT 50");
-            
-            List<TradeSolanaSyncEntity> retryList = tradeSolanaSyncService.list(queryWrapper);
-            if (retryList.isEmpty()) {
-                return;
-            }
-
-            Set<Long> abnormalSet = new HashSet<>();
-            int retrySize = retryList.size();
-            int successSize = 0, failSize = 0;
-
-            for (TradeSolanaSyncEntity syncEntity : retryList) {
-                Long accountId = syncEntity.getTradeAccountId();
-                if (abnormalSet.contains(accountId)) {
-                    failSize++;
-                    continue;
-                }
-
-                try {
-                    // 重置状态为初始化，清空错误信息，重新上链
-                    TradeSolanaSyncEntity updateEntity = new TradeSolanaSyncEntity();
-                    updateEntity.setId(syncEntity.getId());
-                    updateEntity.setStatus(TradeSyncStatus.INIT_CREATE);
-                    updateEntity.setSignature(null);
-                    updateEntity.setError(null);
-                    boolean updated = tradeSolanaSyncService.updateById(updateEntity);
-                    if (updated) {
-                        successSize++;
-                        log.info("异常重试记录已重置: id={}, tradeAccountId={}", 
-                            syncEntity.getId(), accountId);
-                    } else {
-                        failSize++;
-                        abnormalSet.add(accountId);
-                    }
-                } catch (Exception e) {
-                    failSize++;
-                    abnormalSet.add(accountId);
-                    log.error("异常重试失败: id={}", syncEntity.getId(), e);
-                }
-            }
-
-            if (retrySize > 0) {
-                log.info("异常重试处理: 总数={}, 成功={}, 失败={}", retrySize, successSize, failSize);
-            }
-        } catch (Exception e) {
-            log.error("异常重试任务异常: ", e);
-        }
-    }
-
-    // 注：原 resetFailedRecords（status=20 超 30 分钟重置重发）已删除。
+    // trade_solana_sync 实际只有 10/30/40 三个状态（新流程无任何地方置 status=20 中间态，见下）：
+    //   10 态无论有无 error 都会被主调度器自然重试（getPendingRecords 只看 status），无需重置；
+    //   30/40 是终态（40 已退款闭环，重置会二次执行）。
+    // 删除后本服务对 trade_solana_sync 仅剩 SELECT，无需 UPDATE 权限。
+    //
     // 新流程无任何地方置 status=20，且 Safeheron 异步确认可能 >30 分钟，超时重发会有双花风险；
-    // 结算终态由 pollSafeheronSettlementAndCallback 依据 Safeheron 状态驱动，不再靠超时重置。
+    // 结算终态由 pollSafeheronSettlementAndCallback 依据 Safeheron 状态驱动。
 
     /**
      * 更新关联业务表的 signature
