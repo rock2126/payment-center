@@ -127,22 +127,26 @@ function chainAliases(chainId: string): Set<string> {
   return new Set([c]);
 }
 
-/** 按链+币种分发到对应的 sweep 原语（原生 gas 币种走 native sweep，稳定币走 token sweep）。 */
-async function sweepForChain(env: Env, chainId: string, opts: SweepOpts): Promise<void> {
+type SweepResult = { swept: number; skipped: number; failed: number; lockSkipped: number };
+
+/** 按链+币种分发到对应的 sweep 原语（原生 gas 币种走 native sweep，稳定币走 token sweep）。
+ * 把底层 sweep 的 {swept,skipped,failed,lockSkipped} 原样返回——executeCollection 靠
+ * lockSkipped 区分"有余额但被并发锁弹开"（应提示重试）和"这地址真的没啥可收"（正常空轮）。 */
+async function sweepForChain(env: Env, chainId: string, opts: SweepOpts): Promise<SweepResult | void> {
   const c = chainId.toUpperCase();
   const token = (opts.token || '').toUpperCase();
-  if (c === 'SOL' || c === 'SOLANA') { await sweepSolanaTokens(env, opts); return; }
+  if (c === 'SOL' || c === 'SOLANA') { return await sweepSolanaTokens(env, opts); }
   if (c === 'TRON') {
-    if (token === 'TRX') { await sweepTronNative(env, opts); return; }
-    await sweepTronUsdt(env, opts); return;
+    if (token === 'TRX') { return await sweepTronNative(env, opts); }
+    return await sweepTronUsdt(env, opts);
   }
   if (c === 'ETH' || c === 'ETHEREUM' || c === 'BSC' || c === 'BNB' || c === 'BSC_BNB') {
     // 显式限定到调用方本来要的那条 EVM 子链——不传的话 sweepEvmTokens/sweepEvmNative
     // 会把 ETH+BSC 都扫一遍，另一条链广播成功的记录会被 sink() 的 chainId 过滤器丢弃。
     const evmChainId = (c === 'BSC' || c === 'BNB' || c === 'BSC_BNB') ? 'BSC_BNB' : 'ETH';
     const evmOpts = { ...opts, chainId: evmChainId };
-    if (token === 'ETH' || token === 'BNB') { await sweepEvmNative(env, evmOpts); return; }
-    await sweepEvmTokens(env, evmOpts); return;
+    if (token === 'ETH' || token === 'BNB') { return await sweepEvmNative(env, evmOpts); }
+    return await sweepEvmTokens(env, evmOpts);
   }
   console.warn(`[CollectionExec] 未知链 ${chainId}，跳过`);
 }
@@ -359,8 +363,9 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
     return undefined;
   });
 
+  let sweepResult: SweepResult | void = undefined;
   try {
-    await sweepForChain(env, params.chainId, {
+    sweepResult = await sweepForChain(env, params.chainId, {
       token: params.token,
       minAmountMicro: params.minAmountMicro,
       maxWallets: params.maxWallets,
@@ -374,6 +379,21 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
 
   if (!records.length && !recordEmpty) {
     console.log(`[CollectionExec] task=${taskId} ${params.chainId}/${params.token} src=${params.source} 空轮（0 笔归集），不落任务记录`);
+    return { taskId, totalWallets: 0, successCount: 0, failCount: 0, totalAmount: '0' };
+  }
+
+  // 有余额的地址存在，但全部被并发广播锁弹开（sweep:broadcast:lock 无主动释放机制，
+  // 固定 90s TTL，短延时重试基本无效）——这跟"这批地址真的没啥可收"是两回事，
+  // 之前两者都落成 status=completed/totalWallets=0，管理员分不清、以为查询有误或地址
+  // 本身没余额。这里改成明确的 failed + note，提示"被并发占用，请重试"，不再是
+  // 看起来跟真空轮一模一样的沉默成功。
+  if (!records.length && sweepResult && sweepResult.lockSkipped > 0) {
+    const note = `${sweepResult.lockSkipped} 个地址有余额但被并发归集占用（可能是自动归集巡检或另一次手动操作正在处理同一地址），请稍后重试`;
+    await db.update(collectionTasks).set({
+      totalWallets: 0, totalAmount: '0', successCount: 0, failCount: 0,
+      status: 'failed', note, updatedAt: Date.now(),
+    }).where(eq(collectionTasks.taskId, taskId));
+    console.warn(`[CollectionExec] task=${taskId} ${params.chainId}/${params.token} src=${params.source} ${note}`);
     return { taskId, totalWallets: 0, successCount: 0, failCount: 0, totalAmount: '0' };
   }
 

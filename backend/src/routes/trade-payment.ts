@@ -5800,6 +5800,8 @@ tradePaymentRoutes.get('/collection/taskList', async (c) => {
       source:       r.source,
       createdAt:    r.createdAt,
       updatedAt:    r.updatedAt,
+      // 同 taskDetail：失败原因（目前仅"手动归集全部命中并发锁"场景有值）
+      note:         r.note ?? null,
     }));
 
     return c.json({
@@ -5901,21 +5903,35 @@ tradePaymentRoutes.get('/collection/taskDetail', async (c) => {
       collectedAt: r.collectedAt,
     }));
 
+    const taskDetail = {
+      taskId:    task.taskId,
+      chainId:   task.chainId,
+      token:     task.token,
+      source:    task.source,
+      createdAt: task.createdAt,
+      updatedAt: task.updatedAt,
+      status:    task.status,
+      // 目前仅 status=failed 且"手动归集全部命中并发锁"这一种场景会有值，
+      // 解释失败原因（如"N 个地址被并发归集占用，请重试"）
+      note:      task.note ?? null,
+    };
+    const data = {
+      task: taskDetail,
+      kpi,
+      transactions: { records: txRecords, total: txTotal, current, pageSize, pages: Math.ceil(txTotal / pageSize) },
+    };
+
+    // 任务本身已判定失败（目前仅并发锁场景）：顶层 success 直接置 false + msg 带上原因，
+    // 对齐本文档"统一返回"约定（成功 success:true / 失败 success:false+msg）——
+    // 前端不用专门写一段"翻进 data.task.status 里判断是否失败"的特判逻辑，
+    // 通用的"success 为 false 就弹错误提示"分支就能覆盖，data 仍然带全量明细供页面渲染。
+    if (task.status === 'failed') {
+      return c.json({ success: false, code: 200, msg: task.note ?? '归集任务失败', data });
+    }
+
     return c.json({
       success: true,
-      data: {
-        task: {
-          taskId:    task.taskId,
-          chainId:   task.chainId,
-          token:     task.token,
-          source:    task.source,
-          createdAt: task.createdAt,
-          updatedAt: task.updatedAt,
-          status:    task.status,
-        },
-        kpi,
-        transactions: { records: txRecords, total: txTotal, current, pageSize, pages: Math.ceil(txTotal / pageSize) },
-      },
+      data,
     });
   } catch (err: any) {
     console.error('[collection/taskDetail] error:', err);

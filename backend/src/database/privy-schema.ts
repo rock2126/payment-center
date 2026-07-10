@@ -907,6 +907,9 @@ export const collectionTasks = sqliteTable("collection_tasks", {
   status:         text("status").notNull().default("pending"),
   // 触发来源：strategy:{strategyId} | fallback | manual | vaultrecon（对账巡检自动补账
   source:         text("source"),
+  // 失败/异常说明，目前仅一种场景会写：手动归集全部命中被并发锁占用（非"余额为0"），
+  // 见 executeCollection——status=failed 时前端应展示这里的原因，提示管理员重试
+  note:           text("note"),
   createdAt:      integer("created_at").notNull().$defaultFn(() => Date.now()),
   updatedAt:      integer("updated_at").notNull().$defaultFn(() => Date.now()),
 }, (t) => ({
