@@ -35,7 +35,7 @@
 
 **清空(37 张表,共约 177 万行,内部测试 + bug 重试噪音):**
 
-```
+```text
 users, api_keys, otp_verifications
 user_deposit_addresses, user_balances, user_transactions
 cobo_wallets, cobo_addresses
@@ -59,7 +59,7 @@ DELETE FROM channel_configs WHERE channel_id = 'test-channel-auto';
 
 **完全不动(真实系统配置):**
 
-```
+```text
 platform_wallets            -- LB/LD/MUSD 协议金库地址
 token_configs                -- 链/币种上下架配置
 channel_configs (除上面那 1 条)
@@ -84,6 +84,30 @@ permissions, d1_migrations, sqlite_sequence  -- 系统表
 `cobo_wallets` / `cobo_addresses` 里那批测试用户对应的钱包是通过 Cobo API 在 Cobo 平台
 **真实创建**出来的托管钱包。清空 D1 记录只是本地不再追踪,Cobo 后台那批孤儿测试钱包本体还在,
 不影响上线,但建议后续去 Cobo 后台手动核对清理。
+
+## 坑:清空 kv_store 会让 vault 对账 cron 自动"补账"
+
+清理执行后几分钟,`collection_tasks` / `collection_transactions` / `gas_transactions`
+各自多出了 11 条 `source='vaultrecon'` / `tx_id` 前缀 `ct_vaultrecon_` 的记录,时间戳横跨~47小时。
+
+根因:`kv_store` 表就是 `D1KVAdapter`(见 wrangler.toml 顶部注释),不是真的 Cloudflare KV。
+清空它连带清掉了 [`src/cron/collection-vault-reconciler.ts`](../src/cron/collection-vault-reconciler.ts)
+每分钟跑一次的对账任务用的扫描游标(`reconcile:vault:*`,第88/95-96/162-164/180-184行)。
+游标一丢,下一次运行就退回默认回看窗口(EVM 48h / BSC 24h / TRON-SOL 靠签名游标),
+在金库地址(`LB_LD_EVM_ADDRESS`/`LB_LD_TRON_ADDRESS`/`LB_LD_SOL_ADDRESS`)链上历史里
+重新扫到"确实收到过转账、但 `collection_transactions` 查无记录"的旧交易,判定为漏账,
+自动补录回三张表(第255-321行 `backfillMissingCollection`)。**这补的是真实已发生的链上转入,
+不是模拟数据,也不会触发新的转账**——纯粹是记账层面的自我修复。
+
+**处理方式**:确认这11条只是历史真实转入的补账记录后,直接 `DELETE FROM` 这三张表即可,
+**不要**去清 `kv_store` 里的 `reconcile:vault:*` 游标——游标已经在这次运行里自动推进到
+最新区块/签名了,留着不动,后续扫描只会往前走,不会再翻出这批历史记录;反而如果把游标也清了,
+下一分钟对账任务会立刻重新触发同样的回看扫描,把这11条原样再插回来,越清越回来。
+
+**如果以后要重跑 `cleanup-prod-test-data.sh`**:它也会清空 `kv_store`,同样会触发这个自动补账。
+跑完之后隔几分钟再检查一次 `collection_tasks`/`collection_transactions`/`gas_transactions`,
+如果又多了 `vaultrecon` 记录,直接再 `DELETE FROM` 这三张表一次(不用动 KV 游标)就行,
+不需要每次都手动排查。
 
 ## 复用
 
