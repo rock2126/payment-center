@@ -36,7 +36,7 @@ public class TradeSolanaSyncServiceImpl extends ServiceImpl<TradeSolanaSyncMappe
     public List<TradeSolanaSyncEntity> getPendingRecords(int offset, int limit) {
         // 每个 tradeAccountId 只取 ID 最小的一条（账号内串行 + 账号间并行）
         // 避免少数账号积压大量记录把 limit 配额占满、导致其他账号（含出金）永远排不上；
-        // offset 供调度器在整页被冷却/阻塞跳过时翻页续取（防毒丸账户饿死后续账户）
+        // offset 供调度器在整页被冷却/阻塞跳过时翻页续取（防有毒账户饿死后续账户）
         QueryWrapper<TradeSolanaSyncEntity> queryWrapper = new QueryWrapper<>();
         queryWrapper.eq("status", TradeSyncStatus.INIT_CREATE.getCode());
         queryWrapper.inSql("id",

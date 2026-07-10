@@ -175,9 +175,9 @@ public class TradeSolanaSyncCron {
      * 扫描 trade_solana_sync 表中 status=10 的记录，
      * 调用 backend API 发送 Memo 上链
      */
-    /** 待上链单页取数条数 / 最大翻页数：整页被冷却或阻塞跳过时继续翻页，防止毒丸账户占满配额饿死后续账户 */
+    /** 待上链单页取数条数 / 最大翻页数：整页被冷却或阻塞跳过时继续翻页，防止有毒账户占满配额饿死后续账户 */
     private static final int PENDING_PAGE_SIZE = 100;
-    private static final int PENDING_MAX_PAGES = 3;
+    private static final int PENDING_MAX_PAGES = 5;
 
     @Scheduled(cron = "0/30 * * * * ?")
     public void processPendingRecords() {
@@ -198,7 +198,7 @@ public class TradeSolanaSyncCron {
             });
 
             // 分页取待上链记录：正常情况第一页就有活干、只跑一页（行为与原来一致）；
-            // 仅当整页都被冷却/阻塞跳过（毒丸账户 id 靠前占满配额）时才翻下一页，
+            // 仅当整页都被冷却/阻塞跳过（有毒账户 id 靠前占满配额）时才翻下一页，
             // 把配额让给排在后面的无辜账户，最多翻 PENDING_MAX_PAGES 页兜底
             for (int page = 0; page < PENDING_MAX_PAGES; page++) {
                 List<TradeSolanaSyncEntity> pendingList =

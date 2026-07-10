@@ -30,8 +30,7 @@ public interface ITradeSolanaSyncService extends IService<TradeSolanaSyncEntity>
      */
     List<TradeSolanaSyncEntity> getPendingRecords(int offset, int limit);
 
-    // 注：getWaitingConfirmRecords / updateStatus / updateSuccess / updateFailed（status=20 等待确认那套）
-    // 已随 confirmedTransaction 轮询一并废弃删除；结算终态改由 pollSafeheronSettlementAndCallback 驱动。
+    // 结算终态由 pollSafeheronSettlementAndCallback 驱动。
 
     /**
      * 检查同账户是否有未完成的先序记录
