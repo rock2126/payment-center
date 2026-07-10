@@ -124,8 +124,16 @@ const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
 // ================================================================
 // 鉴权中间件：所有管理后台接口均需要 X-API-Key
+// /wallet/reportActive 例外：这是给真实客户端（App/Web）在登录时调用的低敏感度
+// 上报接口（只是把用户地址标热 4 小时，供入金检测优先扫描，不碰资金/敏感数据），
+// 跟 markWalletsHotForUser 在 musd-routes.ts / swap-withdrawal.ts / privy.api.ts /
+// deposit-address.ts / fund-flow.ts 里被其他用户态接口顺手调用时一样，不需要
+// ADMIN_API_KEY 这把能解锁本文件全部管理接口的主控钥匙——客户端没有理由持有它。
 // ================================================================
 tradePaymentRoutes.use('*', async (c, next) => {
+  if (c.req.path.endsWith('/wallet/reportActive')) {
+    return next();
+  }
   const requiredKey = c.env.ADMIN_API_KEY;
   if (!requiredKey) {
     return c.json({ success: false, code: 503, msg: 'Service unavailable (ADMIN_API_KEY not configured)' }, 503);
