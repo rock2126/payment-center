@@ -20,6 +20,14 @@ import {
 import { transferMusd, getUserMusdWallet } from './musd';
 import { createTransactionService } from './safeheron/transaction.service';
 import { createMpcSignEd25519, pollMpcSignSig, isMpcSignNotEnabled } from './safeheron/mpcsign.service';
+import { recordMusdTx } from './musd-tx-log';
+
+/** MUSD 监控页「交易记录」type 分类，跟 classifyMusdTxTypes 里按平台钱包地址分类的规则对齐 */
+function payoutTypeForWallet(walletType: PlatformWalletType): 'issue' | 'agent_rebate' | 'activity' {
+  if (walletType === PlatformWalletType.MUSD_AGENT) return 'agent_rebate';
+  if (walletType === PlatformWalletType.MUSD_ACTIVITY) return 'activity';
+  return 'issue'; // musd_manager / musd_ld
+}
 
 /** 微单位(6 位精度) bigint → Safeheron 人类可读金额字符串 */
 function toHumanAmount(baseUnits: bigint): string {
@@ -249,6 +257,19 @@ export async function payoutMusdFromPlatform(
         memo: memoText,
       });
       console.log(`[Payout] ${walletType}(MPC Sign) → user=${user.address} amount=${baseUnits} tx=${txHash} memo 已上链`);
+      // ⚠️ 这条 MPC Sign 直发路径广播成功后从不落 musd_transactions（既不写 safeheron_transactions
+      // ——见 payoutMusdWithMemoMpcSign 顶部注释，也没有调用方在拿到 txHash 后补记）：MUSD 监控页
+      // 「累计发放/持有列表」会永久少算这笔，账实不符（2026-07-10 实测：一笔卡壳重签后成功广播的
+      // 结算发放，链上/Java 两边都确认成功，musd_transactions 里却完全查不到）。此处补上，状态先记
+      // on_chain_confirming，交给 confirmPendingMusdTxs 按签名查链上终态 + 回填 gasFee，跟其他广播
+      // 路径（musd.ts 各铸造/销毁函数）记账口径一致。record 失败只打日志，不影响已经成功的资金操作。
+      await recordMusdTx(env, {
+        signature: txHash,
+        fromAddress,
+        toAddress: user.address,
+        amountMicro: baseUnits,
+        type: payoutTypeForWallet(walletType),
+      }).catch((e: any) => console.error(`[Payout] recordMusdTx failed tx=${txHash}: ${e.message}`, e));
       return { txHash, walletType, toAddress: user.address };
     } catch (err) {
       if (isMpcSignNotEnabled(err)) {

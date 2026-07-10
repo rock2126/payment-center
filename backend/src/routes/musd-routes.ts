@@ -374,4 +374,21 @@ musdRoutes.post('/set-paused', async (c) => {
 });
 
 
+/**查询某个 Safeheron MPC Sign 请求当前状态（txKey 或 customerRefId 至少传一个）。 */
+musdRoutes.get('/debug/mpcsign-status', async (c) => {
+  if (!(await requireAdminKey(c.env, c.req))) {
+    return c.json({ success: false, error: 'Unauthorized' }, 401);
+  }
+  const txKey = c.req.query('txKey') || undefined;
+  const customerRefId = c.req.query('customerRefId') || undefined;
+  if (!txKey && !customerRefId) return c.json({ success: false, error: 'txKey or customerRefId required' }, 400);
+  try {
+    const { getMpcSignOne } = await import('../services/safeheron/mpcsign.service');
+    const rec = await getMpcSignOne(c.env, { txKey, customerRefId });
+    return c.json({ success: true, data: rec });
+  } catch (err: any) {
+    return c.json({ success: false, error: err.message }, 500);
+  }
+});
+
 export default musdRoutes;
