@@ -475,16 +475,19 @@ export async function setMusdPaused(env: Env, paused: boolean): Promise<string> 
 /**
  * 查询用户链上 MUSD 余额
  * 返回 raw amount（u64 字符串）和 formatted（6位小数）
+ * 余额在用户 MUSD 钱包（getUserMusdWallet 解析，存量用户回退原收款钱包）的 ATA 上，
+ * 不查旧 MUSD 程序的 PDA —— 双钱包拆分后 PDA 恒为空，会误报 0。
  */
 export async function getMusdBalance(
   env: Env,
   tradeAccountId: string,
 ): Promise<{ raw: string; formatted: string; exists: boolean }> {
+  const wallet = await getUserMusdWallet(env, tradeAccountId);
+  if (!wallet) {
+    return { raw: '0', formatted: '0.000000', exists: false };
+  }
   const connection = getConnection(env);
-  const [musdTokenAccount] = derivePda(
-    [MUSD_ACCOUNT_SEED, Buffer.from(tradeAccountId, 'utf-8')],
-    PROGRAM_ID,
-  );
+  const musdTokenAccount = getMusdAta(new PublicKey(wallet.address));
 
   const info = await connection.getParsedAccountInfo(musdTokenAccount, 'confirmed');
   if (!info.value) {
