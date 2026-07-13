@@ -4861,7 +4861,7 @@ tradePaymentRoutes.get('/assets/musd/holders', async (c) => {
 /**
  * GET /musd/taskList
  * 发放/回收任务明细分页列表
- * Query: relatedOrderId, userAddress, type(mint|burn), status, current, pageSize
+ * Query: relatedOrderId, userId, userAddress, type(mint|burn), status, current, pageSize
  */
 tradePaymentRoutes.get('/musd/taskList', async (c) => {
   try {
@@ -4869,6 +4869,7 @@ tradePaymentRoutes.get('/musd/taskList', async (c) => {
     const q  = c.req.query();
 
     const orderQ    = q.relatedOrderId || '';
+    const userIdQ   = q.userId         || '';
     const walletQ   = q.userAddress    || '';
     const typeQ     = q.type           || '';
     const statusQ   = q.status         || '';
@@ -4878,6 +4879,7 @@ tradePaymentRoutes.get('/musd/taskList', async (c) => {
 
     const conditions: any[] = [];
     if (orderQ)  conditions.push(likeOrExact(musdTasks.relatedOrderId, orderQ));
+    if (userIdQ) conditions.push(likeOrExact(musdTasks.userId,         userIdQ));
     if (walletQ) conditions.push(likeOrExact(musdTasks.userAddress,    walletQ));
     if (typeQ)   conditions.push(eq(musdTasks.type,   typeQ));
     if (statusQ) conditions.push(eq(musdTasks.status, statusQ));

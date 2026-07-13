@@ -966,7 +966,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 
 **发放/回收任务明细分页列表**。
 
-**查询参数**：`relatedOrderId`（模糊）、`userAddress`（模糊）、`type`（`mint` 发放 / `burn` 回收）、`status`（同 5.2）、`current`、`pageSize`。
+**查询参数**：`relatedOrderId`（模糊）、`userId`（交易账户ID，模糊）、`userAddress`（模糊）、`type`（`mint` 发放 / `burn` 回收）、`status`（同 5.2）、`current`、`pageSize`。
 
 | 字段 | 说明 |
 |------|------|
