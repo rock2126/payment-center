@@ -660,6 +660,7 @@ export async function burnMusdDirect(
   env: Env,
   amount: bigint | string,
   tradeAccountId: string,
+  relatedOrderId?: string | null,
 ): Promise<string> {
   // amount 必须是 microunits（如 10000000 = 10 USDC），不经过 parseAmountToBigInt
   const amountBn = BigInt(amount);
@@ -720,6 +721,7 @@ export async function burnMusdDirect(
   await recordMusdTask(env, {
     taskId: `burn:${txHash}`, type: 'burn', txHash,
     userId: tradeAccountId, userAddress: userWallet.address, amountMicro: amountBn,
+    relatedOrderId: relatedOrderId ?? null,
   });
   return txHash;
 }
@@ -757,12 +759,14 @@ function buildSplTransferIx(
  * @param amount            - 转账数量（microunits，如 10000000 = 10 MUSD）
  * @param fromTradeAccountId - 发送方 tradeAccountId（从 KV 查 Privy 钱包）
  * @param toSolanaAddress   - 接收方 Solana 地址（base58）
+ * @param relatedOrderId    - 关联业务单号（出金单/结算单，落回收任务供管理后台展示）
  */
 export async function transferMusd(
   env: Env,
   amount: bigint | string,
   fromTradeAccountId: string,
   toSolanaAddress: string,
+  relatedOrderId?: string | null,
 ): Promise<string> {
   const amountBn = BigInt(amount);
   if (amountBn <= 0n) throw new Error('transfer amount must be > 0');
@@ -823,6 +827,7 @@ export async function transferMusd(
   await recordMusdTask(env, {
     taskId: `burn:${txHash}`, type: 'burn', txHash,
     userId: fromTradeAccountId, userAddress: userWallet.address, amountMicro: amountBn,
+    relatedOrderId: relatedOrderId ?? null,
   });
   return txHash;
 }

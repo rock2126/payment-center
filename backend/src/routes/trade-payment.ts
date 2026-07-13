@@ -1166,7 +1166,7 @@ tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
         // ── MUSD 回收：用户 ATA 的 MUSD 回收至 MUSD 管理钱包（§4.5，回落温钱包），再放行 USDC 转出 ──
         if (withdrawalRow?.chainId === 'SOL') {
           try {
-            const { txHash: sig } = await recoverMusdFromUser(c.env, withdrawalRow.amount, withdrawalRow.tradeAccountId ?? '');
+            const { txHash: sig } = await recoverMusdFromUser(c.env, withdrawalRow.amount, withdrawalRow.tradeAccountId ?? '', approval.withdrawId);
             console.log(
               `[MUSD Reclaim] withdrawId=${approval.withdrawId}`,
               `tradeAccountId=${withdrawalRow.tradeAccountId}`,
@@ -4878,12 +4878,20 @@ tradePaymentRoutes.get('/musd/taskList', async (c) => {
     const offset    = (current - 1) * pageSize;
 
     const conditions: any[] = [];
+    // 本列表仅【出入金】口径：mint 全是入金发放；burn 只保留出金回收（回收进 musd_manager 管理钱包）。
+    // 成交结算扣收(→musd_ld)、划转销毁(to 为空) 不属于出入金，不在此列表展示（完整流水见 5.2 交易记录）。
+    // musd_manager 地址从 platform_wallets 实时解析，金库迁移自动生效。
+    conditions.push(sql`(${musdTasks.type} = 'mint' OR EXISTS (
+      SELECT 1 FROM musd_transactions tx
+      WHERE tx.signature = ${musdTasks.txHash}
+        AND tx.to_address IN (SELECT address FROM platform_wallets WHERE type = 'musd_manager')
+    ))`);
     if (orderQ)  conditions.push(likeOrExact(musdTasks.relatedOrderId, orderQ));
     if (userIdQ) conditions.push(likeOrExact(musdTasks.userId,         userIdQ));
     if (walletQ) conditions.push(likeOrExact(musdTasks.userAddress,    walletQ));
     if (typeQ)   conditions.push(eq(musdTasks.type,   typeQ));
     if (statusQ) conditions.push(eq(musdTasks.status, statusQ));
-    const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+    const whereClause = and(...conditions);
 
     const [rows, countRow] = await Promise.all([
       db.select().from(musdTasks).where(whereClause)

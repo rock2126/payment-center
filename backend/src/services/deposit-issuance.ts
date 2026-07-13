@@ -176,6 +176,7 @@ export async function recoverMusdFromUser(
   env: Env,
   amount: bigint | string,
   tradeAccountId: string,
+  relatedOrderId?: string | null,
 ): Promise<RecoverResult> {
   // 回收由用户子地址发起 → 必须 Privy 签名（§2.3 红线）
   assertUserAddressSigner('privy', '出金 MUSD 回收');
@@ -186,7 +187,7 @@ export async function recoverMusdFromUser(
     throw new Error('musd_manager 未配置地址，无法回收 MUSD');
   }
 
-  const txHash = await transferMusd(env, amount, tradeAccountId, managerAddress);
+  const txHash = await transferMusd(env, amount, tradeAccountId, managerAddress, relatedOrderId);
   console.log(`[Recover] MUSD → musd_manager(${managerAddress}) tradeAccountId=${tradeAccountId} amount=${amount} txHash=${txHash}`);
   return { txHash, destType: 'musd_manager', destAddress: managerAddress };
 }

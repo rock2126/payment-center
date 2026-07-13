@@ -73,7 +73,7 @@ async function dispatchByType(env: Env, task: ChainTask): Promise<string> {
     case 'settle': {
       if (!tradeAccountId) throw new Error('settle retry: missing tradeAccountId');
       if (m.direction === 'charge') {
-        const r = await chargeMusdToPlatform(env, PlatformWalletType.MUSD_LD, tradeAccountId, amount);
+        const r = await chargeMusdToPlatform(env, PlatformWalletType.MUSD_LD, tradeAccountId, amount, task.refId);
         return r.txHash;
       }
       const r = await payoutMusdFromPlatform(env, PlatformWalletType.MUSD_LD, tradeAccountId, amount, 'retry settle payout');
@@ -121,7 +121,7 @@ async function dispatchByType(env: Env, task: ChainTask): Promise<string> {
     }
     case 'recycle': {
       if (!tradeAccountId) throw new Error('recycle retry: missing tradeAccountId');
-      const r = await recoverMusdFromUser(env, BigInt(amount), tradeAccountId);
+      const r = await recoverMusdFromUser(env, BigInt(amount), tradeAccountId, task.refId ?? m.withdrawalId);
       return r.txHash;
     }
     default:

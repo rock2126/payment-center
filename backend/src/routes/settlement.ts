@@ -67,7 +67,7 @@ app.post('/charge', async (c) => {
     });
 
     try {
-      const result = await chargeMusdToPlatform(c.env, PlatformWalletType.MUSD_LD, tradeAccountId, amount);
+      const result = await chargeMusdToPlatform(c.env, PlatformWalletType.MUSD_LD, tradeAccountId, amount, settlementId);
       await markConfirmed(db, taskNo, result.txHash); // Privy SPL 广播即确认
       // §4.4：扣费成功后更新业务账本（扣减用户 MUSD）
       await updateUserBalance({

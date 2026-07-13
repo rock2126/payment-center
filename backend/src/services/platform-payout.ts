@@ -300,14 +300,16 @@ export async function payoutMusdFromPlatform(
  * 用户扣收 MUSD 至平台钱包（Privy 签名）。
  * 用于：交易亏损/手续费/库存费 → musd_ld。
  *
- * @param walletType  扣收目标平台钱包（musd_ld）
- * @param amount      MUSD 微单位或人类可读金额
+ * @param walletType     扣收目标平台钱包（musd_ld）
+ * @param amount         MUSD 微单位或人类可读金额
+ * @param relatedOrderId 关联结算单号（落回收任务供管理后台展示）
  */
 export async function chargeMusdToPlatform(
   env: Env,
   walletType: PlatformWalletType,
   tradeAccountId: string,
   amount: bigint | string,
+  relatedOrderId?: string | null,
 ): Promise<ChargeResult> {
   const baseUnits = normalizeToBaseUnits(amount);
   if (baseUnits <= 0n) throw new Error('charge amount must be > 0');
@@ -321,7 +323,7 @@ export async function chargeMusdToPlatform(
     throw new Error(`平台钱包 ${walletType} 未配置地址，请先初始化 /admin/platform-wallets/init`);
   }
 
-  const txHash = await transferMusd(env, baseUnits, tradeAccountId, destAddress);
+  const txHash = await transferMusd(env, baseUnits, tradeAccountId, destAddress, relatedOrderId);
   console.log(`[Charge] user=${tradeAccountId}(Privy) → ${walletType}(${destAddress}) amount=${baseUnits} txHash=${txHash}`);
   return { txHash, walletType, fromUser: tradeAccountId };
 }

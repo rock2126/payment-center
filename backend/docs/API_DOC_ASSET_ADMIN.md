@@ -964,7 +964,9 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 
 ### 5.4 GET /musd/taskList
 
-**发放/回收任务明细分页列表**。
+**发放/回收任务明细分页列表**。**仅出入金口径**：`mint` = 入金发放；`burn` 只含出金回收
+（回收进 musd_manager 管理钱包，地址实时解析自 `platform_wallets`，金库迁移自动生效）。
+成交结算扣收（→musd_ld）、划转销毁等非出入金回收不在此列表（完整流水见 5.2 交易记录）。
 
 **查询参数**：`relatedOrderId`（模糊）、`userId`（交易账户ID，模糊）、`userAddress`（模糊）、`type`（`mint` 发放 / `burn` 回收）、`status`（同 5.2）、`current`、`pageSize`。
 
@@ -972,7 +974,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 |------|------|
 | `taskId` | 任务ID（mint: `mint:{入金TxHash}`；burn: `burn:{签名}`） |
 | `ledgerFlowId` | 关联流水单ID（暂为 null） |
-| `relatedOrderId` | 关联出/入金单（mint = 入金 TxHash） |
+| `relatedOrderId` | 关联业务单号：mint = 入金 TxHash；burn = 出金单号（Safeheron 出金 hash 回填后升级为出金链上 hash）或成交结算/划转的 Java 结算单号（requestId）。广播点直接落单号，漏落时 cron 从 `kv_store` 幂等键（`musdreclaim:`/`usertransfer:`）按 txHash 反查补愈；键 30 天过期，更早的历史回收无处可查保持为空 |
 | `userId` / `userAddress` | 用户ID / 用户 MUSD 钱包地址 |
 | `type` / `uiType` | `mint` 发放 / `burn` 回收 |
 | `txHash` | 链上 TxHash |

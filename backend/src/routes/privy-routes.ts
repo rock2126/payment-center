@@ -965,7 +965,7 @@ export function createCoboRoutes() {
             // 源侧 MUSD 从【MUSD 钱包】销毁（burnMusdDirect 内部解析 MUSD 钱包；存量回退原钱包）
             try {
               const { burnMusdDirect } = await import('../services/musd');
-              await burnMusdDirect(c.env, transferAmountMicro, String(tradeAccountId));
+              await burnMusdDirect(c.env, transferAmountMicro, String(tradeAccountId), requestId);
               console.log('[Transfer] 划转源侧 MUSD burned from MUSD wallet:', transferAmountMicro);
             } catch (burnErr: any) {
               // 非阻断：USDC 已转出；MUSD 未 burn 会导致源侧 MUSD 多 → 由三方对账兜底
@@ -1018,6 +1018,17 @@ export function createCoboRoutes() {
               memo,
             });
             await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
+            // 落回收任务（管理后台「MUSD发放回收」页），带结算单号/用户ID；
+            // 漏落时 syncMusdTasks cron 从 musd_transactions(recycle) 兜底（单号靠 usertransfer 幂等键反查）
+            {
+              const { recordMusdTask } = await import('../services/musd-tx-log');
+              await recordMusdTask(c.env, {
+                taskId: `burn:${result.txHash}`, type: 'burn', txHash: result.txHash,
+                userId: String(tradeAccountId), userAddress: _mw.address,
+                amountMicro: String(Math.round(parseFloat(amount!) * 1_000_000)),
+                relatedOrderId: requestId,
+              });
+            }
             console.log(`[Transfer] MUSD settlement (user Privy) done: requestId=${requestId} changeType=${changeType} tx=${result.txHash} totalMs=${Date.now() - reqStart}`);
             return c.json({
               success: true,
@@ -1066,7 +1077,7 @@ export function createCoboRoutes() {
             if (consumeBurnAmountMicro) {
               try {
                 const { burnMusdDirect } = await import('../services/musd');
-                await burnMusdDirect(c.env, consumeBurnAmountMicro, String(tradeAccountId));
+                await burnMusdDirect(c.env, consumeBurnAmountMicro, String(tradeAccountId), requestId);
               } catch (burnErr: any) {
                 console.error('[Transfer] ⚠️ 消费源侧 MUSD burn 失败（需对账核查）:', burnErr);
               }

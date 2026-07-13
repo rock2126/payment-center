@@ -280,7 +280,7 @@ async function reclaimMusd(
   }
 
   try {
-    const txHash = await transferMusd(env, amountMicro, params.userId, destAddress);
+    const txHash = await transferMusd(env, amountMicro, params.userId, destAddress, params.withdrawalId);
     if (taskNo && env.D1_SAFEHERON_DATABASE) {
       try {
         const { drizzle: drzlR2 } = await import('drizzle-orm/d1');

@@ -368,13 +368,18 @@ export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; b
   // 2) burn 增量插入（musd_transactions.amount 已是微单位；含历史存量，50 条/轮）
   //    user_id 用 musd_deposit(用户地址↔trade_account_id) 反查——钱包映射在 KV，
   //    但持有 MUSD 的用户必然有过发放记录；
-  //    related_order_id 用出金回收幂等键 kv_store('musdreclaim:{单号}'→txHash) 反查
+  //    related_order_id 用幂等键 kv_store 反查：出金回收 'musdreclaim:{单号}'→txHash，
+  //    结算扣费 'usertransfer:{结算单号}'→txHash（KV 是 D1 适配，两类键都在 kv_store 表）
   //    （30 天 TTL，cron 每分钟跑足够新鲜；过期的历史单号无处可查，留空）
   const insBurn = await d1.prepare(`
     INSERT INTO musd_tasks (task_id, related_order_id, user_id, user_address, type, tx_hash, amount, status, executed_at, created_at, updated_at)
     SELECT 'burn:' || t.signature,
-           (SELECT REPLACE(k.key, 'musdreclaim:', '') FROM kv_store k
-             WHERE k.key LIKE 'musdreclaim:%' AND k.value = t.signature LIMIT 1),
+           COALESCE(
+             (SELECT REPLACE(k.key, 'musdreclaim:', '') FROM kv_store k
+               WHERE k.key LIKE 'musdreclaim:%' AND k.value = t.signature LIMIT 1),
+             (SELECT REPLACE(k.key, 'usertransfer:', '') FROM kv_store k
+               WHERE k.key LIKE 'usertransfer:%' AND k.value = t.signature LIMIT 1)
+           ),
            (SELECT md.trade_account_id FROM musd_deposit md
              WHERE md.musd_address = t.from_address AND md.trade_account_id IS NOT NULL
              ORDER BY md.created_at DESC LIMIT 1),
@@ -398,6 +403,24 @@ export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; b
     WHERE type = 'mint'
       AND status IN ('pending_packing', 'packing_success', 'on_chain_confirming')
       AND (SELECT md.status FROM musd_deposit md WHERE 'mint:' || md.deposit_tx_hash = musd_tasks.task_id) IN ('confirmed', 'failed')
+  `).bind(now).run();
+
+  // 3.5) burn 单号补愈：cron 兜底插入可能跑在广播点写 KV/任务之前（竞态落成 NULL 后
+  //      广播点 onConflictDoNothing 补不进去），从 kv_store 幂等键按 txHash 回填
+  await d1.prepare(`
+    UPDATE musd_tasks SET
+      related_order_id = COALESCE(
+        (SELECT REPLACE(k.key, 'musdreclaim:', '') FROM kv_store k
+          WHERE k.key LIKE 'musdreclaim:%' AND k.value = musd_tasks.tx_hash LIMIT 1),
+        (SELECT REPLACE(k.key, 'usertransfer:', '') FROM kv_store k
+          WHERE k.key LIKE 'usertransfer:%' AND k.value = musd_tasks.tx_hash LIMIT 1)
+      ),
+      updated_at = ?1
+    WHERE type = 'burn' AND related_order_id IS NULL AND tx_hash IS NOT NULL
+      AND created_at > ?1 - 35 * 86400000
+      AND EXISTS (SELECT 1 FROM kv_store k
+        WHERE (k.key LIKE 'musdreclaim:%' OR k.key LIKE 'usertransfer:%')
+          AND k.value = musd_tasks.tx_hash)
   `).bind(now).run();
 
   // 4) burn 单号升级：出金回收的 related_order_id 从 requestId(UUID) 升级为出金链上 hash，
