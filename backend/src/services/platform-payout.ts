@@ -63,7 +63,13 @@ const MEMO_PROGRAM_ID_ADDR = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
  *   2. Ed25519 签名确定性（同 key 同 message 同 sig）→ 重试重建出的交易签名（txHash）
  *      与上次完全一致，广播前先查 getSignatureStatuses，已落地直接返回；
  *      即使重复广播，Solana 也按签名去重。
- * 仅当 blockhash 过期需换新 message 重签时才启用新 customerRefId（_r2 后缀）。
+ * 仅当 blockhash 过期需换新 message 重签时才启用新 customerRefId（_rN 后缀）。
+ *
+ * 9001 复用取回的旧 message 若 blockhash
+ * 已过期，广播必败——若所有 customerRefId 槽位都被过期签名占满，同 txKey 的每轮
+ * 重试都秒败、永不自愈。因此复用签名在广播前先 isBlockhashValid 校验，过期直接
+ * 推进 attempt 换新槽位重签（过期 message 永不可能落链，弃之无双发风险；弃前仍
+ * 先查 getSignatureStatuses 兜底），MAX_ATTEMPTS=4 保证总能轮到一次新鲜 create。
  */
 export async function payoutMusdWithMemoMpcSign(
   env: Env,
@@ -76,7 +82,7 @@ export async function payoutMusdWithMemoMpcSign(
     memo: string;              // 上链的业务明细（Memo Program，≤566 字节）
   },
 ): Promise<string> {
-  const MAX_ATTEMPTS = 2;
+  const MAX_ATTEMPTS = 4;
   for (let attempt = 1; ; attempt++) {
     try {
       return await mpcSignPayoutAttempt(env, params, attempt);
@@ -171,6 +177,17 @@ async function mpcSignPayoutAttempt(
   if (prior && !prior.err) {
     console.log(`[MpcPayout] ${p.txKey} tx ${txHash} already landed (${prior.confirmationStatus}), idempotent return`);
     return txHash;
+  }
+  
+
+  // 9001 复用的旧 message 可能带已过期的 blockhash（上轮广播失败遗留），广播必败；
+  // 未落链（上面已查）+ blockhash 失效 ⇒ 这份签名永不可能落链，安全弃掉换槽位重签。
+  // 校验仅对复用签名做：新鲜 create 的 blockhash 刚取的，查询节点滞后反而会误杀。
+  if (reused) {
+    const bhResp = await rpc('isBlockhashValid', [signedMessage.recentBlockhash, { commitment: 'processed' }]);
+    if (bhResp.result?.value === false) {
+      throw new BlockhashExpiredError(`reused message blockhash ${signedMessage.recentBlockhash} no longer valid`);
+    }
   }
 
   const broadcast = await rpc('sendTransaction', [
