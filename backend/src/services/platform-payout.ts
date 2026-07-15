@@ -284,6 +284,12 @@ async function mpcSignPayoutAttempt(
     if (err instanceof Error && /polling timeout/.test(err.message)) {
       throw new Error(`${err.message} —— 在等人工 2/4 审批；签名基于 durable nonce 永不过期，审批完成后下一轮重试会自动广播落地`);
     }
+    // 复用槽位撞到终态失败（REJECTED/CANCELLED/FAILED）：该请求没有可用签名、
+    // 永不可能落链，跳下一槽位重签，否则死锁在这个被拒的槽上。
+    // 新建请求被秒拒（!reused）则是审批人明确拒绝本笔业务，如实抛错不换槽硬闯。
+    if (reused && err instanceof Error && /terminal status=/.test(err.message)) {
+      throw new BlockhashExpiredError(`复用槽位终态失败，换槽重签: ${err.message}`, true);
+    }
     throw err;
   }
   const { sigHex, dataHex: signedDataHex } = polled;
