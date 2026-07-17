@@ -3,8 +3,8 @@ spring:
   autoconfigure:
     exclude: org.springframework.boot.autoconfigure.amqp.RabbitAutoConfiguration
   datasource:
-    url: jdbc:mysql://172.31.40.199:3306/test_mullet?useSSL=false&useUnicode=true&characterEncoding=utf-8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&tinyInt1isBit=false&allowMultiQueries=true&serverTimezone=GMT%2B8&allowPublicKeyRetrieval=true
-    username: test001
+    url: jdbc:mysql://mullet-hk-rds-prod-001.c5oa208g8yub.ap-east-1.rds.amazonaws.com:3306/mullet_trade?useSSL=false&useUnicode=true&characterEncoding=utf-8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&tinyInt1isBit=false&allowMultiQueries=true&serverTimezone=GMT%2B8&allowPublicKeyRetrieval=true
+    username: solana001
     password: ${MULLET_DB_PASSWORD}
 
 # Solana RPC 配置 (Ankr，与 backend Cloudflare Worker 保持一致的 RPC 提供商)
@@ -26,19 +26,19 @@ cobo:
     deposit-poll-interval: 10000
     timeout: 30000
     retry-count: 3
-    # MUSD LD 交易结算钱包（platform_wallets type=musd_ld）— 成交记录 changeType=3/4 MUSD 收/付方
+    # MUSD LD 交易结算钱包（platform_wallets type=musd_ld，新工作空间 MUSD LD）— 成交记录 changeType=3/4 MUSD 收/付方
     # 注：所有链出金（含 SOL）统一走下方 withdrawal 的 L1/L2 Safeheron 热钱包，不再使用协议金库
-    musd-ld-address: 52qD88kH84yqGtWeZcn4bSVZKfJVinevwpPXpE3uCM9i
-    # Safeheron 出金热钱包分级路由
-    # L1 (Mullet Withdrawal L1, accountsmoji3b8oktvqsv0l7d02b6768403002): 小额出金 < threshold USDC
-    # L2 (Mullet Withdrawal L2, accountswzmy3b8ihohkmj2g7d821eafceb9001): 大额出金 >= threshold USDC
+    musd-ld-address: F4rSH9ovfSTGMyb34QUze7QbR1wMQYM9MWwfeQPADkeM
+    # Safeheron 出金热钱包分级路由（2026-07-17 迁移到新生产工作空间）
+    # L1 (Mullet Withdrawal L1, accountsvksn3e0kjmoiyn4p7ec70e9f2c03002): 小额出金 < threshold USDC
+    # L2 (Mullet withdrawal L2, accountsppkr3e0nylhuzv5h7ec70fb53803002): 大额出金 >= threshold USDC
     withdrawal:
       threshold: 100000000
-      l1-sol: "GfCQnKkCcQMJtGzLzpDahC8bro6ewq1FLicgMXgsiyEF"
-      l1-eth: "0xB1162677918BAB5F45cE26F74ad928235b12b2a7"
-      l1-bsc: "0xB1162677918BAB5F45cE26F74ad928235b12b2a7"
-      l1-tron: "TS7Z93HNbzqNYPP6sJ96HY7wSoNdy494sr"
-      l2-sol: "A2tscUYADAWeSCueFaH1fWRPr7k5ZNQ1yMLssnSs7i5o"
-      l2-eth: "0x59b6260D575892AdE0F6baC030aD4CDf04430b34"
-      l2-bsc: "0x59b6260D575892AdE0F6baC030aD4CDf04430b34"
-      l2-tron: "TJ9ZM3MPkV1gSwH5dKMtbcx6d3Yo2AK2FG"
+      l1-sol: "9cc1KTds6TqERzFze2QajGeKbCWNpVQ6eYVhnk2KDmQk"
+      l1-eth: "0xa21EF2590c0A1711d71af588d843998DC4377B41"
+      l1-bsc: "0xa21EF2590c0A1711d71af588d843998DC4377B41"
+      l1-tron: "TQkRYM8jEhHt4K6UQwCweFFS36t197t8ve"
+      l2-sol: "GKEfX5Hs5JQueoqDG1FurEo4W8GJatNynbqLiQSSfcRr"
+      l2-eth: "0x27680fD2C0BCB2120D824e948323e03a035B063a"
+      l2-bsc: "0x27680fD2C0BCB2120D824e948323e03a035B063a"
+      l2-tron: "TDZa1t6CTNj1bmGeYrUC2AhNiZr7xn16yC"

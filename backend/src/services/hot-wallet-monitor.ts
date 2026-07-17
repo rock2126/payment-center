@@ -283,10 +283,10 @@ export async function removeHotWalletWatch(env: Env, chainId: string, walletAddr
 // ─────────────────────────────────────────────────────────────────────────────
 
 const MUSD_WALLETS_FOR_MIGRATION = [
-  { label: 'MUSD 管理钱包（入金发放/出金回收）', address: 'SAaD16fti2HyNj4M7rAkzWyw2jJmCLKxyUsgRo6Tkck', threshold: 1000 * 0.2 },
-  { label: 'MUSD 结算钱包（成交结算）',           address: '52qD88kH84yqGtWeZcn4bSVZKfJVinevwpPXpE3uCM9i', threshold: 1000 * 0.2 },
-  { label: 'MUSD 代理返佣钱包',                   address: '9SkJZ8dDaarerjPEn6WibD6SckSZjV25KzRvvF5DH2uY', threshold: 500 * 0.2 },
-  { label: 'MUSD 活动/赠金钱包',                   address: 'GyZgpqGGvudXnqsctbHz58UgWFT5c7Z8oMCjtvQC9Wzr', threshold: 500 * 0.2 },
+  { label: 'MUSD 管理钱包（入金发放/出金回收）', address: 'Hp88nheGLTxULHGziVPxN7T2wD7MpWxCMFVrXSwV5e91', threshold: 1000 * 0.2 },
+  { label: 'MUSD 结算钱包（成交结算）',           address: 'F4rSH9ovfSTGMyb34QUze7QbR1wMQYM9MWwfeQPADkeM', threshold: 1000 * 0.2 },
+  { label: 'MUSD 代理返佣钱包',                   address: 'HjZKa7tPP8J6iTWeuWV1XBPq8gCcLSJU25XbBGGzHnMU', threshold: 500 * 0.2 },
+  { label: 'MUSD 活动/赠金钱包',                   address: '2rm8EywtPEV7hp1ceYh5zQRQ2YR94fAT5ZKjbRAryH7q', threshold: 500 * 0.2 },
 ] as const;
 
 export async function migrateLegacyMonitors(env: Env): Promise<{ migrated: string[]; skipped: string[] }> {
@@ -304,7 +304,7 @@ export async function migrateLegacyMonitors(env: Env): Promise<{ migrated: strin
     { chainId: 'ETH', token: 'ETH', addr: '0x1871eaaa7c53194bde15d2948867e86143c8c820', low: 0.1 },
     { chainId: 'BSC', token: 'BNB', addr: '0x1871eaaa7c53194bde15d2948867e86143c8c820', low: 0.1 },
     { chainId: 'TRON', token: 'TRX', addr: 'TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj', low: 500 },
-    { chainId: 'SOL', token: 'SOL', addr: '9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y', low: 0.5 },
+    { chainId: 'SOL', token: 'SOL', addr: 'C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX', low: 0.5 },
   ];
   for (const f of faucet) {
     await add({ label: 'Gas 水龙头', chainId: f.chainId, token: f.token, walletAddress: f.addr, lowThreshold: f.low });

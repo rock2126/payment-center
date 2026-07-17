@@ -200,7 +200,7 @@ export interface Env {
     //     那种情况应由 Ledger 离线签名，不通过 Worker。
     MUSD_AUTHORITY_SECRET_KEY?: string; // 预留字段，当前流程不使用
     // MUSD 温钱包（持有预铸备付金，用于入金 SPL Transfer / 出金回流）
-    // 地址: 9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y
+    // 地址: C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX
     MUSD_WARM_VAULT_KEY?: string;              // base58 或 JSON byte数组，温钱包 Keypair；未设时回落到 MUSD_AUTHORITY_SECRET_KEY
     MUSD_WARM_VAULT_SOLANA_ADDRESS?: string;   // 温钱包 Solana 地址（可选，未设时从 MUSD_WARM_VAULT_KEY 派生）
     // Resend email service (set via: wrangler secret put RESEND_API_KEY)

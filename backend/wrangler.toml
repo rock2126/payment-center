@@ -25,6 +25,15 @@ compatibility_flags = ["nodejs_compat"]
 # Replace with your Cloudflare account ID
 account_id = "ec9b597fa02615ca6a0e62b7ff35d0cc"
 
+# 生产自定义域名（api 为历史主域名，api-prod 与 dev/test 命名对齐）
+[[routes]]
+pattern = "api.mulletfinance.xyz"
+custom_domain = true
+
+[[routes]]
+pattern = "api-prod.mulletfinance.xyz"
+custom_domain = true
+
 # ✅ Scheduled jobs for data synchronization - Multiple cron triggers
 [triggers]
 crons = [
@@ -86,14 +95,14 @@ ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 # wrangler secret put CLOUDFLARE_API_TOKEN
 # CF_WORKERS_MONTHLY_QUOTA 可选覆盖（默认 1000 万，Workers Paid 标准月包含请求数）
 
-# LB/LD 协议金库地址（Solana）— USDC 归集目标 & 余额监控（Safeheron Mullet Collection）
-LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
-# MUSD 托管钱包地址（Solana）— MUSD 余额监控（与 USDC 池地址不同）
-MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
-# LB/LD 协议金库地址（EVM: ETH/BSC）— 自动归集 ETH/BNB 原生币 & ERC-20 USDT/USDC
-LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"
-# LB/LD 协议金库地址（TRON）— 自动归集 TRX & TRC-20 USDT
-LB_LD_TRON_ADDRESS = "TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg"
+# LB/LD 协议金库地址（Solana）— USDC 归集目标 & 余额监控（新工作空间 Safeheron Mullet Collection）
+LB_LD_SOL_ADDRESS = "2hUzuY8T1hqFQNHTNysEgRocQMYYA9RzndgFZhSou6p3"
+# MUSD 托管钱包地址（Solana）— MUSD 余额监控（新工作空间 MUSD Treasury 总储存库）
+MUSD_WALLET_ADDRESS = "C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX"
+# LB/LD 协议金库地址（EVM: ETH/BSC）— 自动归集 ETH/BNB 原生币 & ERC-20 USDT/USDC（新工作空间 Mullet Collection EVM 地址）
+LB_LD_EVM_ADDRESS = "0x4162940Cf83258C541d1E5f7E736a028B66E0216"
+# LB/LD 协议金库地址（TRON）— 自动归集 TRX & TRC-20 USDT（新工作空间 Mullet Collection TRON 地址）
+LB_LD_TRON_ADDRESS = "TFvw1sQhCMHvEsj5SvRijsTLj52xM1GgQ9"
 
 # 入金通道开关（"true" = 开，"false" = 关）
 # direct  : Solana USDC 直接到账 → MUSD 发放
@@ -120,28 +129,29 @@ COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"  # vault_user
 # wrangler secret put SAFEHERON_PLATFORM_PUBLIC_KEY    # Safeheron 平台公钥：验 API/Webhook 签名
 # wrangler secret put SAFEHERON_COSIGNER_PUBLIC_KEY    # Co-Signer 程序公钥：验 Co-Signer 回调签名
 # wrangler secret put SAFEHERON_CALLBACK_PRIVATE_KEY   # 回调响应签名私钥（缺省回退到 SAFEHERON_RSA_PRIVATE_KEY）
-SAFEHERON_API_BASE_URL = "https://safeheron.mulletfinance.xyz"
+# 生产走生产机代理出网（95.41.55.195）；dev/test 仍走测试机代理 safeheron.mulletfinance.xyz（95.40.93.57）
+SAFEHERON_API_BASE_URL = "https://safeheron-prod.mulletfinance.xyz"
 # changeType=4/6 平台发放走自拼交易+MPC Sign(memo 上链)；Safeheron 未开通 policy(9028) 时自动回落托管转账
 MPC_SIGN_PAYOUT_ENABLED = "true"
 # ⚠️ Safeheron Hot/Warm Wallet Addresses — set via secrets:
-# L1 (Mullet Withdrawal L1, accountsmoji3b8oktvqsv0l7d02b6768403002) — 小额出金 < 200 USDC
+# L1 (Mullet Withdrawal L1, accountsvksn3e0kjmoiyn4p7ec70e9f2c03002) — 小额出金 < 200 USDC（2026-07-17 新工作空间）
 # wrangler secret put SAFEHERON_HOT_WALLET_ID              # SOL L1 accountId
-# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS         # SOL L1: GfCQnKkCcQMJtGzLzpDahC8bro6ewq1FLicgMXgsiyEF
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS         # SOL L1: 9cc1KTds6TqERzFze2QajGeKbCWNpVQ6eYVhnk2KDmQk
 # wrangler secret put SAFEHERON_HOT_WALLET_ID_ETH          # ETH L1 accountId
-# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_ETH     # ETH L1: 0xB1162677918BAB5F45cE26F74ad928235b12b2a7
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_ETH     # ETH L1: 0xa21EF2590c0A1711d71af588d843998DC4377B41
 # wrangler secret put SAFEHERON_HOT_WALLET_ID_TRON         # TRON L1 accountId
-# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_TRON    # TRON L1: TS7Z93HNbzqNYPP6sJ96HY7wSoNdy494sr
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_TRON    # TRON L1: TQkRYM8jEhHt4K6UQwCweFFS36t197t8ve
 # wrangler secret put SAFEHERON_HOT_WALLET_ID_BSC          # BSC L1 accountId
-# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_BSC     # BSC L1: 0xB1162677918BAB5F45cE26F74ad928235b12b2a7
-# L2 (Mullet Withdrawal L2, accountswzmy3b8ihohkmj2g7d821eafceb9001) — 大额出金 >= 200 USDC
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_BSC     # BSC L1: 0xa21EF2590c0A1711d71af588d843998DC4377B41
+# L2 (Mullet withdrawal L2, accountsppkr3e0nylhuzv5h7ec70fb53803002) — 大额出金 >= 200 USDC
 # wrangler secret put SAFEHERON_HOT_WALLET_ID_SOL_L2       # SOL L2 accountId
-# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_SOL_L2  # SOL L2: A2tscUYADAWeSCueFaH1fWRPr7k5ZNQ1yMLssnSs7i5o
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_SOL_L2  # SOL L2: GKEfX5Hs5JQueoqDG1FurEo4W8GJatNynbqLiQSSfcRr
 # wrangler secret put SAFEHERON_HOT_WALLET_ID_ETH_L2       # ETH L2 accountId
-# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_ETH_L2  # ETH L2: 0x59b6260D575892AdE0F6baC030aD4CDf04430b34
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_ETH_L2  # ETH L2: 0x27680fD2C0BCB2120D824e948323e03a035B063a
 # wrangler secret put SAFEHERON_HOT_WALLET_ID_TRON_L2      # TRON L2 accountId
-# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_TRON_L2 # TRON L2: TJ9ZM3MPkV1gSwH5dKMtbcx6d3Yo2AK2FG
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_TRON_L2 # TRON L2: TDZa1t6CTNj1bmGeYrUC2AhNiZr7xn16yC
 # wrangler secret put SAFEHERON_HOT_WALLET_ID_BSC_L2       # BSC L2 accountId
-# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_BSC_L2  # BSC L2: 0x59b6260D575892AdE0F6baC030aD4CDf04430b34
+# wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_BSC_L2  # BSC L2: 0x27680fD2C0BCB2120D824e948323e03a035B063a
 # Warm wallet
 # wrangler secret put SAFEHERON_WARM_WALLET_ID
 # wrangler secret put SAFEHERON_WARM_WALLET_SOLANA_ADDRESS

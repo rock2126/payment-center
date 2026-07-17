@@ -77,7 +77,8 @@ const MIN_TRC20_USDT   = 1_000_000n; // 1 USDT TRC-20（6 位小数）
 
 // TRON 归集目标地址白名单（应用层防护，防止 env 配置错误或注入攻击）
 const TRON_ALLOWED_DESTINATIONS = new Set([
-  'TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg', // LB_LD_TRON_ADDRESS
+  'TFvw1sQhCMHvEsj5SvRijsTLj52xM1GgQ9', // LB_LD_TRON_ADDRESS（新工作空间 Mullet Collection TRON）
+  'TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg', // 旧 LB/LD 协议金库（过渡期保留，旧尾款归集用）
 ]);
 
 // EVM gas 参数

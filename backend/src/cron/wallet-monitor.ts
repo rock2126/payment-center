@@ -7,7 +7,7 @@
  *   ETH  : 0x1871eaaa7c53194bde15d2948867e86143c8c820
  *   BNB  : 0x1871eaaa7c53194bde15d2948867e86143c8c820  (同一 EVM 地址)
  *   TRX  : TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj
- *   SOL  : 9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y
+ *   SOL  : C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX
  */
 
 import type { Env } from '../index';
@@ -35,7 +35,7 @@ const MONITOR_ADDRESSES = {
   eth: '0x1871eaaa7c53194bde15d2948867e86143c8c820',
   bnb: '0x1871eaaa7c53194bde15d2948867e86143c8c820',
   trx: 'TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj',
-  sol: '9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y',
+  sol: 'C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX',
 } as const;
 
 /** 告警阈值（低于此值时发送告警） */
@@ -598,10 +598,10 @@ interface MusdWalletSpec {
 }
 
 export const MUSD_WALLETS: MusdWalletSpec[] = [
-  { label: 'musd_manager（入金发放/出金回收）', address: 'SAaD16fti2HyNj4M7rAkzWyw2jJmCLKxyUsgRo6Tkck', initialReserve: 1000 },
-  { label: 'musd_ld（成交结算）',               address: '52qD88kH84yqGtWeZcn4bSVZKfJVinevwpPXpE3uCM9i', initialReserve: 1000 },
-  { label: 'musd_agent（代理返佣）',             address: '9SkJZ8dDaarerjPEn6WibD6SckSZjV25KzRvvF5DH2uY', initialReserve: 500 },
-  { label: 'musd_activity（活动/赠金）',         address: 'GyZgpqGGvudXnqsctbHz58UgWFT5c7Z8oMCjtvQC9Wzr', initialReserve: 500 },
+  { label: 'musd_manager（入金发放/出金回收）', address: 'Hp88nheGLTxULHGziVPxN7T2wD7MpWxCMFVrXSwV5e91', initialReserve: 1000 },
+  { label: 'musd_ld（成交结算）',               address: 'F4rSH9ovfSTGMyb34QUze7QbR1wMQYM9MWwfeQPADkeM', initialReserve: 1000 },
+  { label: 'musd_agent（代理返佣）',             address: 'HjZKa7tPP8J6iTWeuWV1XBPq8gCcLSJU25XbBGGzHnMU', initialReserve: 500 },
+  { label: 'musd_activity（活动/赠金）',         address: '2rm8EywtPEV7hp1ceYh5zQRQ2YR94fAT5ZKjbRAryH7q', initialReserve: 500 },
 ];
 
 export async function checkMusdWalletBalances(env: Env): Promise<void> {
