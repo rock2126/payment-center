@@ -330,7 +330,9 @@ export async function reconcileCollectionVaultInflows(env: Env): Promise<{ scann
 
   const evmVault = env.LB_LD_EVM_ADDRESS;
   if (evmVault) {
-    const chains: Array<['ethereum' | 'bsc', 'ETH' | 'BSC']> = [['ethereum', 'ETH'], ['bsc', 'BSC']];
+    // 🚫 BSC 暂停对账扫描（业务未开 BSC，30 分钟一轮的 eth_getLogs 白烧 Ankr credits），
+    // 重开 BSC 时补回 ['bsc', 'BSC'] 即可。
+    const chains: Array<['ethereum' | 'bsc', 'ETH' | 'BSC']> = [['ethereum', 'ETH']];
     for (const [cfgKey, chainId] of chains) {
       try {
         const byToken = await scanEvmVaultInflows(env, chainId, evmVault, TOKEN_CONFIG[cfgKey]);

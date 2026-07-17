@@ -2807,9 +2807,13 @@ export async function scanAllWalletDeposits(env: Env): Promise<{
     await env.KV?.put('deposit:evmtron:lastscan', String(startTime));
   }
 
-  const scanWallets = includeEvmTron ? hotWallets : hotWallets.filter(w => !isEvmTron(w.chain));
+  // 🚫 BSC 暂停扫描（业务未开 BSC 入金；EVM 地址在登记时 ethereum/bsc 双写，扫 BSC 等于把
+  // ETH 的 eth_getLogs/eth_blockNumber 账单原样再烧一遍）。监控登记与 hot 标记仍照常双写
+  // （纯 KV，无 RPC 成本），重新开放 BSC 时删掉这一行过滤即可，无需补数据。
+  const activeWallets = hotWallets.filter(w => w.chain !== 'bsc');
+  const scanWallets = includeEvmTron ? activeWallets : activeWallets.filter(w => !isEvmTron(w.chain));
   const coldSkipped = wallets.length - hotWallets.length;
-  const evmTronThrottled = hotWallets.length - scanWallets.length;
+  const evmTronThrottled = activeWallets.length - scanWallets.length;
 
   const depositResults = await Promise.all(
     scanWallets.map(wallet =>

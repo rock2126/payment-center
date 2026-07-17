@@ -111,6 +111,9 @@ export async function checkHotWalletWatchAlerts(env: Env): Promise<void> {
   const changedAlerts: string[] = [];
 
   for (const row of rows) {
+    // 🚫 BSC 暂停巡检（业务未开 BSC，10 分钟一轮的余额查询白烧 Ankr credits）。
+    // 配置行保留在表里（管理后台列表仍可手动看实时余额），重开 BSC 时删掉这行即可。
+    if (row.chainId === 'BSC') continue;
     let status: HotWalletStatus;
     let balance: number;
     try {

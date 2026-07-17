@@ -40,6 +40,12 @@ const FALLBACK_STRATEGY_PAIRS: Array<{ chainId: string; token: string }> = [
 // "值不值得触发一次归集"的业务阈值）——策略实际配置在 1U~5U 之间，统一按 5U顶格。
 const FALLBACK_MIN_AMOUNT_MICRO = 5_000_000n;
 
+// 🚫 BSC 暂停自动归集（业务未开 BSC；每轮 gas 闸门 eth_gasPrice + Multicall 余额扫描 +
+// 归集前置入账检测的 eth_getLogs 都在白烧 Ankr credits）。只拦自动巡检（策略/兜底两条路），
+// 管理后台手动归集（source='manual'，直调 executeCollection）不受影响——万一 BSC 上
+// 真有存量资金仍可人工捞回。重开 BSC 时删掉这个开关和两处 continue 即可。
+const isBscChain = (chainId: string) => ['BSC', 'BNB', 'BSC_BNB'].includes(chainId.toUpperCase());
+
 // 连续失败达此次数即熔断：自动路径跳过该地址（不再耗 RPC/gas 重试），并推一次 Lark 告警。
 // 24h 内不重复告警；24h 后允许再给一次重试机会（问题可能已被人工修复，避免永久拉黑）。
 const FAIL_STREAK_LIMIT = 3;
@@ -451,6 +457,7 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
     // executeCollection，复用同一套写穿式落库/熔断/闸门，任何触发路径都有完整审计。
     console.warn('[CollectionExec] 归集策略表为空 → 回退全量兜底 sweep（防止资金停止归集），走完整审计路径');
     for (const p of FALLBACK_STRATEGY_PAIRS) {
+      if (isBscChain(p.chainId)) continue; // 🚫 BSC 暂停自动归集，见 isBscChain 注释
       await executeCollection(env, {
         chainId: p.chainId, token: p.token, source: 'fallback', recordEmptyTask: false,
         minAmountMicro: FALLBACK_MIN_AMOUNT_MICRO,
@@ -460,6 +467,7 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
   }
 
   for (const s of strategies) {
+    if (isBscChain(s.chainId)) continue; // 🚫 BSC 暂停自动归集，见 isBscChain 注释
     const gateMs = (s.intervalMinutes || 3) * 60_000;
     // 便宜预筛（读到的 lastRunAt 可能已被并发调用推进，最终以下面的原子占位为准）：
     // 未到期的策略直接跳过，避免每个 tick 都为它打 gas 闸门 RPC
