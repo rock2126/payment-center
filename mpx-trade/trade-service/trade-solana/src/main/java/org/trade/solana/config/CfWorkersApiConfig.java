@@ -97,8 +97,22 @@ public class CfWorkersApiConfig {
          * @return 对应链的 Safeheron 热钱包地址，未配置时返回 null
          */
         public String resolveFromAddress(String swapChain, BigDecimal amount) {
+            return resolveFromAddress(swapChain, amount, null);
+        }
+
+        /**
+         * 同上，支持外部传入分档阈值（优先级高于 yml threshold）。
+         * 调用方（TradeSolanaSyncCron）会先读管理后台自动审批策略表
+         * mullet_chain_withdraw_auto_approval_strategy.auto_approval_amount，
+         * 让 L1/L2 路由与"自动放行额度"同源联动；表无匹配时回退 yml threshold。
+         *
+         * @param thresholdOverride 策略表得到的分档阈值，null = 使用 yml threshold
+         */
+        public String resolveFromAddress(String swapChain, BigDecimal amount, BigDecimal thresholdOverride) {
             if (swapChain == null || swapChain.isEmpty()) return null;
-            boolean isL2 = (amount != null && amount.compareTo(threshold) >= 0);
+            BigDecimal effective = (thresholdOverride != null && thresholdOverride.signum() > 0)
+                    ? thresholdOverride : threshold;
+            boolean isL2 = (amount != null && amount.compareTo(effective) >= 0);
             return switch (swapChain.toUpperCase()) {
                 case "SOL"  -> isL2 ? l2Sol  : l1Sol;
                 case "ETH"  -> isL2 ? l2Eth  : l1Eth;

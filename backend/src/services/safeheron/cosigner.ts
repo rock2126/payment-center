@@ -92,10 +92,52 @@ const POLICY: Record<string, PolicyRule> = {
   },
 };
 
-/** 出金 L1 单笔自动放行上限（USD）：单笔 >= 该值应由 Java 路由到 L2，出现在 L1 即拒绝 */
-function l1SingleLimit(env: Env): number {
+/** 出金 L1 单笔自动放行上限的回退值（USD）：D1 同步表无匹配/查询异常时使用 */
+function l1SingleLimitFallback(env: Env): number {
   const v = parseFloat((env as any).WITHDRAW_L1_SINGLE_LIMIT_USD ?? '100');
   return Number.isFinite(v) && v > 0 ? v : 100;
+}
+
+/** Safeheron coinKey → 管理后台配置口径（chainNetwork 全名 + currency） */
+function coinKeyToChainCurrency(coinKey: string | undefined): { chainNetwork: string; currency: string } | null {
+  if (!coinKey) return null;
+  const k = coinKey.toUpperCase();
+  const currency = k.startsWith('USDT') ? 'USDT' : k.startsWith('USDC') ? 'USDC' : null;
+  if (!currency) return null;
+  // 顺序敏感：先判特定链再判泛 ERC20
+  const chainNetwork = k.includes('SOLANA') || k.includes('SPLTOKEN') ? 'Solana'
+    : k.includes('TRC20') ? 'Tron'
+    : k.includes('BEP20') ? 'BSC'
+    : k.includes('ERC20') ? 'Ethereum'
+    : null;
+  return chainNetwork ? { chainNetwork, currency } : null;
+}
+
+/**
+ * 出金 L1 单笔自动放行上限（USD）——与管理后台"自动放行额度"同源联动。
+ *
+ * 数据链：trade-core mullet_chain_withdraw_auto_approval_strategy.auto_approval_amount
+ * → Java DepositConfigSyncTask 每 5 分钟 enrich 进出入金配置推送
+ * → Worker D1 deposit_withdraw_config.auto_approval_amount（本函数按 交易 coinKey 映射的链+币种 读取）。
+ * 管理后台改额度，Java L1/L2 路由与本闸门同步跟随，无需发版。
+ * 表无匹配（含 "0" 未配置）/查询异常时回退 WITHDRAW_L1_SINGLE_LIMIT_USD（fail-safe，当前 100）。
+ */
+async function l1SingleLimit(env: Env, coinKey: string | undefined): Promise<number> {
+  const fallback = l1SingleLimitFallback(env);
+  try {
+    const db = (env as any).D1_SAFEHERON_DATABASE as D1Database | undefined;
+    const mapped = coinKeyToChainCurrency(coinKey);
+    if (!db || !mapped) return fallback;
+    const row = await db.prepare(
+      `SELECT auto_approval_amount AS a FROM deposit_withdraw_config
+       WHERE chain_network = ? AND currency = ? LIMIT 1`,
+    ).bind(mapped.chainNetwork, mapped.currency).first<{ a: string }>();
+    const v = parseFloat(row?.a ?? '0');
+    return Number.isFinite(v) && v > 0 ? v : fallback;
+  } catch (e: any) {
+    console.error('[Co-Signer] 读取 D1 自动放行额度失败，回退默认值:', e?.message);
+    return fallback;
+  }
 }
 
 /** 通过 accountKey 前缀或 env 映射推断钱包类型标签 */
@@ -146,10 +188,10 @@ export async function evaluateCosignerRequest(
   const walletTag = inferWalletTag(sourceAccountKey, env);
   const policy = POLICY[walletTag] ?? POLICY.hot!;
 
-  // 0. 出金 L1 专属闸门：单笔 < $100 自动放行；单笔 >= $100 本应由 Java 按阈值
-  //    路由到 L2（人工审批），出现在 L1 即异常，拒绝
+  // 0. 出金 L1 专属闸门：单笔 < 自动放行额度（管理后台策略表同源）自动放行；
+  //    >= 额度本应由 Java 按同一额度路由到 L2（人工审批），出现在 L1 即异常，拒绝
   if (walletTag === 'l1') {
-    const singleLimit = l1SingleLimit(env);
+    const singleLimit = await l1SingleLimit(env, txDetail?.coinKey);
     if (amountUsd >= singleLimit) {
       await triggerAlert(env, `[Co-Signer] REJECT: L1 出金单笔 $${amountUsd} >= $${singleLimit}（应走 L2 人工审批，疑似路由异常）customerRefId=${txDetail?.customerRefId ?? '-'}`);
       return {

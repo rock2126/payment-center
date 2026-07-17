@@ -35,6 +35,9 @@ public class DepositConfigSyncTask {
     @Autowired
     private CfWorkersApiConfig config;
 
+    @Autowired
+    private org.trade.solana.mapper.WithdrawAutoApprovalStrategyMapper withdrawAutoApprovalStrategyMapper;
+
     private RestTemplate restTemplate;
 
     @PostConstruct
@@ -72,9 +75,21 @@ public class DepositConfigSyncTask {
                 return;
             }
 
+            // enrich：按 链网络+币种 附带管理后台自动放行额度（auto_approval_amount），
+            // Worker 侧 Co-Signer L1 单笔闸门与 Java L1/L2 路由据此同源联动；表缺失/异常时不阻断主同步
+            Map<String, java.math.BigDecimal> approvalByKey = loadApprovalAmounts();
+            List<com.alibaba.fastjson.JSONObject> enriched = new java.util.ArrayList<>(configs.size());
+            for (DepositWithdrawConfigEntity cfg : configs) {
+                com.alibaba.fastjson.JSONObject o =
+                        (com.alibaba.fastjson.JSONObject) com.alibaba.fastjson.JSON.toJSON(cfg);
+                java.math.BigDecimal amt = approvalByKey.get(cfg.getChainNetwork() + "|" + cfg.getCurrency());
+                o.put("autoApprovalAmount", amt != null ? amt.toPlainString() : "0");
+                enriched.add(o);
+            }
+
             String url = buildUrl("/api/deposit-config/sync");
             Map<String, Object> body = new HashMap<>();
-            body.put("configs", configs);
+            body.put("configs", enriched);
 
             HttpEntity<Map<String, Object>> entity = new HttpEntity<>(body, buildHeaders());
             ResponseEntity<String> resp = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
@@ -87,6 +102,29 @@ public class DepositConfigSyncTask {
         } catch (Exception e) {
             log.error("[DepositConfigSync] 推送异常: {}", e.getMessage(), e);
         }
+    }
+
+    /**
+     * 读取自动审批策略表（status=1），按 "链网络|币种" 建索引。
+     * 表缺失（如生产库未建）/查询异常时返回空 map，同步照常进行（Worker 侧回退默认额度）。
+     */
+    private Map<String, java.math.BigDecimal> loadApprovalAmounts() {
+        Map<String, java.math.BigDecimal> byKey = new HashMap<>();
+        try {
+            List<org.trade.solana.entity.WithdrawAutoApprovalStrategyEntity> strategies =
+                    withdrawAutoApprovalStrategyMapper.selectList(
+                            com.baomidou.mybatisplus.core.toolkit.Wrappers
+                                    .<org.trade.solana.entity.WithdrawAutoApprovalStrategyEntity>lambdaQuery()
+                                    .eq(org.trade.solana.entity.WithdrawAutoApprovalStrategyEntity::getStatus, 1));
+            for (org.trade.solana.entity.WithdrawAutoApprovalStrategyEntity s : strategies) {
+                if (s.getChainNetwork() != null && s.getCurrency() != null && s.getAutoApprovalAmount() != null) {
+                    byKey.putIfAbsent(s.getChainNetwork() + "|" + s.getCurrency(), s.getAutoApprovalAmount());
+                }
+            }
+        } catch (Exception e) {
+            log.warn("[DepositConfigSync] 读取自动审批策略表失败（照常同步，Worker 回退默认额度）: {}", e.getMessage());
+        }
+        return byKey;
     }
 
     private HttpHeaders buildHeaders() {

@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.trade.solana.entity.TradeSolanaSyncEntity;
+import org.trade.solana.entity.WithdrawAutoApprovalStrategyEntity;
 import org.trade.solana.enums.TradeSyncType;
 import org.trade.solana.config.CfWorkersApiConfig;
 import org.trade.solana.entity.PrivyTransactionEntity;
@@ -62,6 +63,9 @@ public class TradeSolanaSyncCron {
 
     @Autowired
     private CfWorkersApiConfig cfWorkersApiConfig;
+
+    @Autowired
+    private org.trade.solana.mapper.WithdrawAutoApprovalStrategyMapper withdrawAutoApprovalStrategyMapper;
 
     /** Solana memo 最大字节数限制 */
     private static final int SOLANA_MEMO_MAX_BYTES = 566;
@@ -486,6 +490,49 @@ public class TradeSolanaSyncCron {
     }
 
     /**
+     * L1/L2 出金路由阈值（与管理后台"自动放行额度"同源联动）。
+     *
+     * 优先读 trade-core 自动审批策略表 mullet_chain_withdraw_auto_approval_strategy
+     * （按 链网络+币种，status=1）的 auto_approval_amount：单笔 < 该值 = trade-core 自动放行
+     * 走 L1；>= 该值 = 人工审批后走 L2。管理后台改额度，路由无需发版自动跟随。
+     * 表缺失/无匹配行/查询异常时回退 yml withdrawal.threshold（fail-safe，当前 100）。
+     */
+    private BigDecimal resolveRoutingThreshold(String chainForRoute, TradeSolanaSyncEntity entity) {
+        BigDecimal fallback = cfWorkersApiConfig.getWithdrawal().getThreshold();
+        try {
+            // 链网络全名口径与策略表一致；直提场景 chain_network 可能为空，按路由链名映射
+            String chainNetwork = entity.getChainNetwork();
+            if (chainNetwork == null || chainNetwork.isEmpty()) {
+                chainNetwork = switch (chainForRoute) {
+                    case "SOL"  -> "Solana";
+                    case "ETH"  -> "Ethereum";
+                    case "TRON" -> "Tron";
+                    case "BSC"  -> "BSC";
+                    default -> null;
+                };
+            }
+            if (chainNetwork == null) return fallback;
+            String coinKey = entity.getCoinKey();
+            String currency = (coinKey != null && coinKey.toUpperCase().contains("USDT")) ? "USDT" : "USDC";
+            WithdrawAutoApprovalStrategyEntity strategy = withdrawAutoApprovalStrategyMapper.selectOne(
+                    com.baomidou.mybatisplus.core.toolkit.Wrappers.<WithdrawAutoApprovalStrategyEntity>lambdaQuery()
+                            .eq(WithdrawAutoApprovalStrategyEntity::getChainNetwork, chainNetwork)
+                            .eq(WithdrawAutoApprovalStrategyEntity::getCurrency, currency)
+                            .eq(WithdrawAutoApprovalStrategyEntity::getStatus, 1)
+                            .last("LIMIT 1"));
+            if (strategy != null && strategy.getAutoApprovalAmount() != null
+                    && strategy.getAutoApprovalAmount().signum() > 0) {
+                return strategy.getAutoApprovalAmount();
+            }
+            log.warn("自动审批策略表无匹配行（chain={}, currency={}），L1/L2 路由回退 yml 阈值 {}",
+                    chainNetwork, currency, fallback);
+        } catch (Exception e) {
+            log.warn("读取自动审批策略表失败，L1/L2 路由回退 yml 阈值 {}: {}", fallback, e.getMessage());
+        }
+        return fallback;
+    }
+
+    /**
      * 执行提现 + Memo 合并交易（返回 signature，null 表示失败）
      * backend /api/v1/withdraw 接口已将 Memo 指令合并进同一笔 Solana 交易，
      * 返回的 privyTransactionId 即为链上 signature。
@@ -528,14 +575,16 @@ public class TradeSolanaSyncCron {
             // Worker /withdraw 的 isSafeheronHotWallet 分支会先回收用户 MUSD，再从该热钱包付 USDC。
             String chainForRoute = (swapChainForRoute == null || swapChainForRoute.isEmpty())
                     ? "SOL" : swapChainForRoute;
+            // L1/L2 分档阈值与管理后台"自动放行额度"同源：优先读自动审批策略表，无匹配回退 yml threshold
+            BigDecimal routingThreshold = resolveRoutingThreshold(chainForRoute, entity);
             String withdrawFromAddress = cfWorkersApiConfig.getWithdrawal()
-                    .resolveFromAddress(chainForRoute, withdrawAmount);
+                    .resolveFromAddress(chainForRoute, withdrawAmount, routingThreshold);
             if (withdrawFromAddress == null || withdrawFromAddress.isEmpty()) {
                 log.error("出金来源热钱包未配置: syncId={}, chain={}（检查 withdrawal.l1-/l2- 配置）", syncId, chainForRoute);
                 return null;
             }
-            log.info("出金路由(Safeheron 热钱包): syncId={}, chain={}, amount={}, fromAddress={}",
-                    syncId, chainForRoute, withdrawAmount, withdrawFromAddress);
+            log.info("出金路由(Safeheron 热钱包): syncId={}, chain={}, amount={}, threshold={}, fromAddress={}",
+                    syncId, chainForRoute, withdrawAmount, routingThreshold, withdrawFromAddress);
 
             PrivyTransactionEntity txEntity = (existing != null) ? existing
                 : privyTransactionService.createWithdrawTransaction(

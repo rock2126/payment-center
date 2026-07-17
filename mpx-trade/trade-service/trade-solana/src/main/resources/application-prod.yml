@@ -33,6 +33,7 @@ cobo:
     # L1 (Mullet Withdrawal L1, accountsvksn3e0kjmoiyn4p7ec70e9f2c03002): 单笔 < 100 USDC，自动放行
     # L2 (Mullet withdrawal L2, accountsppkr3e0nylhuzv5h7ec70fb53803002): 单笔 >= 100 USDC，人工审批
     withdrawal:
+      # 回退阈值：L1/L2 分档优先读管理后台自动审批策略表(auto_approval_amount)，表无匹配时用此值
       threshold: 100
       l1-sol: "9cc1KTds6TqERzFze2QajGeKbCWNpVQ6eYVhnk2KDmQk"
       l1-eth: "0xa21EF2590c0A1711d71af588d843998DC4377B41"

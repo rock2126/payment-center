@@ -29,6 +29,8 @@ interface IncomingConfig {
   withdrawServiceFeeRate?: string | number;
   withdrawStatus?: number;
   depositStatus?: number;
+  /** 出金自动放行额度（管理后台自动审批策略表 auto_approval_amount，Java 侧 enrich 后推送） */
+  autoApprovalAmount?: string | number;
 }
 
 /**
@@ -65,6 +67,7 @@ depositConfigRoutes.post('/sync', async (c) => {
       withdrawServiceFeeRate: String(r.withdrawServiceFeeRate ?? '0'),
       withdrawStatus:         Number(r.withdrawStatus ?? 0),
       depositStatus:          Number(r.depositStatus ?? 0),
+      autoApprovalAmount:     String(r.autoApprovalAmount ?? '0'),
       updatedAt:              now,
     }));
 

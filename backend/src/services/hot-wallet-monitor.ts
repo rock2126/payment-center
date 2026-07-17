@@ -367,6 +367,36 @@ export async function migrateLegacyMonitors(env: Env): Promise<{ migrated: strin
     await add({ label: '出金热钱包(L1)', chainId: 'TRON', token: 'TRX', walletAddress: whTron, lowThreshold: GAS_T.trx });
   } else skipped.push('出金热钱包 TRON（SAFEHERON_HOT_WALLET_ADDRESS_TRON 未配置）');
 
+  // 3b) 出金热钱包 L2（大额人工审批，Mullet Withdrawal L2；阈值可用 WITHDRAW_HOT_WALLET_MIN_USDC_L2 单独覆盖）
+  const whSolL2 = e.SAFEHERON_HOT_WALLET_ADDRESS_SOL_L2 as string | undefined;
+  const whEthL2 = e.SAFEHERON_HOT_WALLET_ADDRESS_ETH_L2 as string | undefined;
+  const whBscL2 = e.SAFEHERON_HOT_WALLET_ADDRESS_BSC_L2 as string | undefined;
+  const whTronL2 = e.SAFEHERON_HOT_WALLET_ADDRESS_TRON_L2 as string | undefined;
+  const stableMinL2 = parseFloat(e.WITHDRAW_HOT_WALLET_MIN_USDC_L2 ?? '') || stableMin;
+
+  if (whSolL2) {
+    await add({ label: '出金热钱包(L2)', chainId: 'SOL', token: 'USDC', walletAddress: whSolL2, lowThreshold: stableMinL2 });
+    await add({ label: '出金热钱包(L2)', chainId: 'SOL', token: 'USDT', walletAddress: whSolL2, lowThreshold: stableMinL2 });
+    await add({ label: '出金热钱包(L2)', chainId: 'SOL', token: 'SOL', walletAddress: whSolL2, lowThreshold: GAS_T.sol });
+  } else skipped.push('出金热钱包 SOL L2（SAFEHERON_HOT_WALLET_ADDRESS_SOL_L2 未配置）');
+
+  if (whEthL2) {
+    await add({ label: '出金热钱包(L2)', chainId: 'ETH', token: 'USDC', walletAddress: whEthL2, lowThreshold: stableMinL2 });
+    await add({ label: '出金热钱包(L2)', chainId: 'ETH', token: 'USDT', walletAddress: whEthL2, lowThreshold: stableMinL2 });
+    await add({ label: '出金热钱包(L2)', chainId: 'ETH', token: 'ETH', walletAddress: whEthL2, lowThreshold: GAS_T.eth });
+  } else skipped.push('出金热钱包 ETH L2（SAFEHERON_HOT_WALLET_ADDRESS_ETH_L2 未配置）');
+
+  if (whBscL2) {
+    await add({ label: '出金热钱包(L2)', chainId: 'BSC', token: 'USDC', walletAddress: whBscL2, lowThreshold: stableMinL2 });
+    await add({ label: '出金热钱包(L2)', chainId: 'BSC', token: 'USDT', walletAddress: whBscL2, lowThreshold: stableMinL2 });
+    await add({ label: '出金热钱包(L2)', chainId: 'BSC', token: 'BNB', walletAddress: whBscL2, lowThreshold: GAS_T.bnb });
+  } else skipped.push('出金热钱包 BSC L2（SAFEHERON_HOT_WALLET_ADDRESS_BSC_L2 未配置）');
+
+  if (whTronL2) {
+    await add({ label: '出金热钱包(L2)', chainId: 'TRON', token: 'USDT', walletAddress: whTronL2, lowThreshold: stableMinL2 });
+    await add({ label: '出金热钱包(L2)', chainId: 'TRON', token: 'TRX', walletAddress: whTronL2, lowThreshold: GAS_T.trx });
+  } else skipped.push('出金热钱包 TRON L2（SAFEHERON_HOT_WALLET_ADDRESS_TRON_L2 未配置）');
+
   // 4) MUSD 四钱包（备付金，阈值=初始备付金的 20%）
   for (const w of MUSD_WALLETS_FOR_MIGRATION) {
     await add({ label: w.label, chainId: 'SOL', token: 'MUSD', walletAddress: w.address, lowThreshold: w.threshold });

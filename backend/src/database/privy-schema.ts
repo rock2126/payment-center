@@ -499,6 +499,9 @@ export const depositWithdrawConfig = sqliteTable("deposit_withdraw_config", {
   withdrawServiceFeeRate:   text("withdraw_service_fee_rate").notNull().default("0"),
   withdrawStatus:           integer("withdraw_status").notNull().default(0), // 1-开 0-关
   depositStatus:            integer("deposit_status").notNull().default(0),  // 1-开 0-关
+  // 出金自动放行额度（源头：trade-core mullet_chain_withdraw_auto_approval_strategy.auto_approval_amount，
+  // 随 Java DepositConfigSyncTask 每 5 分钟推送）。Co-Signer L1 单笔闸门与 Java L1/L2 路由同源联动；"0"=未配置
+  autoApprovalAmount:       text("auto_approval_amount").notNull().default("0"),
   updatedAt:                integer("updated_at").notNull().$defaultFn(() => Date.now()),
 }, (t) => ({
   uniqChainContract: uniqueIndex("idx_dwc_chain_contract").on(t.chainNetwork, t.contractAddress),
