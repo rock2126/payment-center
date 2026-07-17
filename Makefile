@@ -1,7 +1,7 @@
 # MPX Trade 项目 Makefile
 # 用于编译 Solana 交易服务
 
-.PHONY: all clean install package help solana test docker-build bladex deploy upload restart ssh logs
+.PHONY: all clean install package help solana test docker-build bladex deploy upload restart ssh logs deploy-prod deploy-only-prod upload-prod restart-prod ssh-prod logs-prod
 
 # 默认目标
 .DEFAULT_GOAL := help
@@ -19,14 +19,22 @@ MVN_PARALLEL := -T 4C
 # 项目版本
 VERSION := 4.6.0.RELEASE
 
-# 远程服务器配置
+# 远程服务器配置（测试环境）
 REMOTE_HOST   := ubuntu@95.40.93.57
-REMOTE_KEY    := $(CURDIR)/mullet-solana.pem
+REMOTE_KEY    := $(CURDIR)/mullet-solana-test.pem
 REMOTE_DIR    := /home/ubuntu/docker-compose
 JAR_SRC       := mpx-trade/trade-service/trade-solana/target/trade-solana.jar
 JAR_REMOTE    := $(REMOTE_DIR)/trade-solana/trade-solana.jar
 SSH_CMD       := ssh -i $(REMOTE_KEY) -o StrictHostKeyChecking=no
 SCP_CMD       := scp -i $(REMOTE_KEY) -o StrictHostKeyChecking=no
+
+# 远程服务器配置（生产环境 mullet-hk-solana-prod-001, i-0d7f97c11741fd31b, 内网 10.10.40.13）
+PROD_HOST     := ubuntu@95.41.55.195
+PROD_KEY      := $(CURDIR)/mullet-solana-prod.pem
+PROD_DIR      := /home/ubuntu/docker-compose
+PROD_JAR      := $(PROD_DIR)/trade-solana/trade-solana.jar
+PROD_SSH_CMD  := ssh -i $(PROD_KEY) -o StrictHostKeyChecking=no
+PROD_SCP_CMD  := scp -i $(PROD_KEY) -o StrictHostKeyChecking=no
 
 # 颜色输出
 GREEN := \033[0;32m
@@ -53,6 +61,14 @@ help: ## 显示帮助信息
 	@echo "  make restart           # 仅重启远程容器"
 	@echo "  make ssh               # SSH 连接到远程服务器"
 	@echo "  make logs              # 查看远程容器日志"
+	@echo ""
+	@echo "$(YELLOW)生产环境命令（mullet-hk-solana-prod-001, 95.41.55.195）：$(NC)"
+	@echo "  make deploy-prod       # 编译 + 上传 JAR + 重启生产容器"
+	@echo "  make deploy-only-prod  # 上传已有 JAR + 重启生产（跳过编译）"
+	@echo "  make upload-prod       # 仅上传 JAR 到生产"
+	@echo "  make restart-prod      # 仅重启生产容器"
+	@echo "  make ssh-prod          # SSH 连接到生产服务器"
+	@echo "  make logs-prod         # 查看生产容器日志"
 	@echo ""
 
 # ==================== 完整编译 ====================
@@ -193,4 +209,45 @@ ssh: ## SSH 连接到远程服务器
 logs: ## 查看远程容器实时日志（Ctrl+C 退出）
 	@chmod 600 $(REMOTE_KEY)
 	$(SSH_CMD) $(REMOTE_HOST) "cd $(REMOTE_DIR) && docker-compose logs -f --tail=200 trade-solana"
+
+# ==================== 生产环境（prod）====================
+deploy-prod: solana upload-prod restart-prod ## 编译 + 上传 JAR + 重启生产容器
+	@echo "$(GREEN)✅ 生产部署完成！$(NC)"
+
+deploy-only-prod: upload-prod restart-prod ## 仅上传已有 JAR + 重启生产容器（不重新编译）
+	@echo "$(GREEN)✅ 生产部署完成！$(NC)"
+
+upload-prod: ## 仅上传 JAR 到生产服务器（不编译、不重启）
+	@echo "$(YELLOW)>>> 上传 JAR 到生产服务器...$(NC)"
+	@chmod 600 $(PROD_KEY)
+	@test -f $(JAR_SRC) || (echo "$(RED)❌ JAR 不存在，请先执行 make solana$(NC)" && exit 1)
+	@LOCAL_MD5=$$(md5 -q $(JAR_SRC)); \
+	LOCAL_SIZE=$$(wc -c < $(JAR_SRC) | tr -d ' '); \
+	echo "  本地 JAR: $$LOCAL_SIZE 字节, MD5=$$LOCAL_MD5"; \
+	echo "$(YELLOW)  上传中（传到临时文件，校验后再替换）...$(NC)"; \
+	$(PROD_SCP_CMD) $(JAR_SRC) $(PROD_HOST):$(PROD_JAR).tmp; \
+	REMOTE_MD5=$$($(PROD_SSH_CMD) $(PROD_HOST) "md5sum $(PROD_JAR).tmp | awk '{print \$$1}'"); \
+	REMOTE_SIZE=$$($(PROD_SSH_CMD) $(PROD_HOST) "wc -c < $(PROD_JAR).tmp | tr -d ' '"); \
+	echo "  远程 JAR: $$REMOTE_SIZE 字节, MD5=$$REMOTE_MD5"; \
+	if [ "$$LOCAL_MD5" != "$$REMOTE_MD5" ] || [ "$$LOCAL_SIZE" != "$$REMOTE_SIZE" ]; then \
+		$(PROD_SSH_CMD) $(PROD_HOST) "rm -f $(PROD_JAR).tmp"; \
+		echo "$(RED)❌ MD5 校验失败！本地=$$LOCAL_MD5 远程=$$REMOTE_MD5$(NC)"; \
+		exit 1; \
+	fi; \
+	$(PROD_SSH_CMD) $(PROD_HOST) "mv $(PROD_JAR).tmp $(PROD_JAR)"; \
+	echo "$(GREEN)✅ JAR 完整上传并校验通过（$$LOCAL_SIZE 字节）$(NC)"
+
+restart-prod: ## 重启生产 trade-solana 容器
+	@echo "$(YELLOW)>>> 重启生产 trade-solana 容器...$(NC)"
+	@chmod 600 $(PROD_KEY)
+	@$(PROD_SSH_CMD) $(PROD_HOST) "cd $(PROD_DIR) && docker-compose restart trade-solana"
+	@echo "$(GREEN)✅ 容器重启完成$(NC)"
+
+ssh-prod: ## SSH 连接到生产服务器
+	@chmod 600 $(PROD_KEY)
+	$(PROD_SSH_CMD) $(PROD_HOST)
+
+logs-prod: ## 查看生产容器实时日志（Ctrl+C 退出）
+	@chmod 600 $(PROD_KEY)
+	$(PROD_SSH_CMD) $(PROD_HOST) "cd $(PROD_DIR) && docker-compose logs -f --tail=200 trade-solana"
 
