@@ -54,11 +54,11 @@ cobo:
     # MUSD LD 交易结算钱包（platform_wallets type=musd_ld）— 成交记录 changeType=3/4 MUSD 收/付方
     # 注：所有链出金（含 SOL）统一走下方 withdrawal 的 L1/L2 Safeheron 热钱包，不再使用协议金库
     musd-ld-address: 52qD88kH84yqGtWeZcn4bSVZKfJVinevwpPXpE3uCM9i
-    # Safeheron 出金热钱包分级路由
-    # L1 (Mullet Withdrawal L1, accountsmoji3b8oktvqsv0l7d02b6768403002): 小额出金 < threshold USDC
-    # L2 (Mullet Withdrawal L2, accountswzmy3b8ihohkmj2g7d821eafceb9001): 大额出金 >= threshold USDC
+    # Safeheron 出金热钱包分级路由（测试工作空间钱包）
+    # L1 (Mullet Withdrawal L1, accountsmoji3b8oktvqsv0l7d02b6768403002): 单笔 < 100 USDC，自动放行
+    # L2 (Mullet Withdrawal L2, accountswzmy3b8ihohkmj2g7d821eafceb9001): 单笔 >= 100 USDC，人工审批
     withdrawal:
-      threshold: 100000000
+      threshold: 100
       l1-sol: "GfCQnKkCcQMJtGzLzpDahC8bro6ewq1FLicgMXgsiyEF"
       l1-eth: "0xB1162677918BAB5F45cE26F74ad928235b12b2a7"
       l1-bsc: "0xB1162677918BAB5F45cE26F74ad928235b12b2a7"

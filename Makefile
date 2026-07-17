@@ -240,7 +240,7 @@ upload-prod: ## 仅上传 JAR 到生产服务器（不编译、不重启）
 restart-prod: ## 重启生产 trade-solana 容器
 	@echo "$(YELLOW)>>> 重启生产 trade-solana 容器...$(NC)"
 	@chmod 600 $(PROD_KEY)
-	@$(PROD_SSH_CMD) $(PROD_HOST) "cd $(PROD_DIR) && docker-compose restart trade-solana"
+	@$(PROD_SSH_CMD) $(PROD_HOST) "cd $(PROD_DIR) && docker compose restart trade-solana"
 	@echo "$(GREEN)✅ 容器重启完成$(NC)"
 
 ssh-prod: ## SSH 连接到生产服务器
@@ -249,5 +249,5 @@ ssh-prod: ## SSH 连接到生产服务器
 
 logs-prod: ## 查看生产容器实时日志（Ctrl+C 退出）
 	@chmod 600 $(PROD_KEY)
-	$(PROD_SSH_CMD) $(PROD_HOST) "cd $(PROD_DIR) && docker-compose logs -f --tail=200 trade-solana"
+	$(PROD_SSH_CMD) $(PROD_HOST) "cd $(PROD_DIR) && docker compose logs -f --tail=200 trade-solana"
 

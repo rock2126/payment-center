@@ -30,10 +30,10 @@ cobo:
     # 注：所有链出金（含 SOL）统一走下方 withdrawal 的 L1/L2 Safeheron 热钱包，不再使用协议金库
     musd-ld-address: F4rSH9ovfSTGMyb34QUze7QbR1wMQYM9MWwfeQPADkeM
     # Safeheron 出金热钱包分级路由（2026-07-17 迁移到新生产工作空间）
-    # L1 (Mullet Withdrawal L1, accountsvksn3e0kjmoiyn4p7ec70e9f2c03002): 小额出金 < threshold USDC
-    # L2 (Mullet withdrawal L2, accountsppkr3e0nylhuzv5h7ec70fb53803002): 大额出金 >= threshold USDC
+    # L1 (Mullet Withdrawal L1, accountsvksn3e0kjmoiyn4p7ec70e9f2c03002): 单笔 < 100 USDC，自动放行
+    # L2 (Mullet withdrawal L2, accountsppkr3e0nylhuzv5h7ec70fb53803002): 单笔 >= 100 USDC，人工审批
     withdrawal:
-      threshold: 100000000
+      threshold: 100
       l1-sol: "9cc1KTds6TqERzFze2QajGeKbCWNpVQ6eYVhnk2KDmQk"
       l1-eth: "0xa21EF2590c0A1711d71af588d843998DC4377B41"
       l1-bsc: "0xa21EF2590c0A1711d71af588d843998DC4377B41"

@@ -509,7 +509,7 @@ public class TradeSolanaSyncCron {
 
             // fromAddress 路由：
             // - 所有链（SOL/ETH/BSC/TRON）出金统一走 Safeheron 出金热钱包，按金额选 L1(<阈值) 或 L2(>=阈值)
-            //   阈值见 CfWorkersApiConfig.WithdrawalConfig.threshold（默认 1亿，即正常一律 L1）
+            //   阈值见 CfWorkersApiConfig.WithdrawalConfig.threshold（当前 100 USDC：<100 走 L1 自动放行，>=100 走 L2 人工审批）
             //
             // 链推断优先级：chainNetwork 字段 > toAddress 格式（直提时 chainNetwork 可能为空）
             //   ETH/BSC EVM: "0x" + 40 hex = 42 chars

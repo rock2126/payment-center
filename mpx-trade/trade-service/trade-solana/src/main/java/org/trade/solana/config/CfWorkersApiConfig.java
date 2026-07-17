@@ -65,23 +65,24 @@ public class CfWorkersApiConfig {
 
     /**
      * Safeheron 出金钱包分级路由配置
-     * L1: 小额出金（< threshold USDC），L2: 大额出金（>= threshold USDC）
-     * 注：threshold 默认 100000000（1亿），即正常出金一律走 L1，L2 暂为预留
+     * L1: 小额出金（单笔 < threshold USDC，自动放行路径）
+     * L2: 大额出金（单笔 >= threshold USDC，上游人工审批路径）
+     * threshold 由各环境 application-*.yml 配置（当前 100 USDC）
      */
     private WithdrawalConfig withdrawal = new WithdrawalConfig();
 
     @Data
     public static class WithdrawalConfig {
-        /** 分档阈值（USDC），低于此值走 L1，高于或等于走 L2，默认 100000000（1亿，即正常出金一律走 L1） */
-        private BigDecimal threshold = new BigDecimal("100000000");
+        /** 分档阈值（USDC）：单笔 < 该值走 L1（自动放行），>= 该值走 L2（上游人工审批）。各环境 yml 配置，当前 100 */
+        private BigDecimal threshold = new BigDecimal("100");
 
-        // L1 — Mullet Withdrawal L1 (accountsmoji3b8oktvqsv0l7d02b6768403002)
+        // L1 — Mullet Withdrawal L1（小额出金热钱包，地址按环境在 yml 配置）
         private String l1Sol;
         private String l1Eth;
         private String l1Bsc;
         private String l1Tron;
 
-        // L2 — Mullet Withdrawal L2 (accountswzmy3b8ihohkmj2g7d821eafceb9001)
+        // L2 — Mullet Withdrawal L2（大额出金热钱包，地址按环境在 yml 配置）
         private String l2Sol;
         private String l2Eth;
         private String l2Bsc;
@@ -89,7 +90,7 @@ public class CfWorkersApiConfig {
 
         /**
          * 根据链名和出金金额选择 Safeheron 热钱包地址（fromAddress）。
-         * 金额 < threshold → L1；金额 >= threshold → L2。
+         * 单笔金额 < threshold → L1（自动放行）；>= threshold → L2（人工审批）。
          *
          * @param swapChain 目标链：SOL / ETH / BSC / TRON（大小写不敏感）
          * @param amount    出金金额（USDC，小数形式）

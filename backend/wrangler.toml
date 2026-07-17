@@ -133,6 +133,9 @@ COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"  # vault_user
 SAFEHERON_API_BASE_URL = "https://safeheron-prod.mulletfinance.xyz"
 # changeType=4/6 平台发放走自拼交易+MPC Sign(memo 上链)；Safeheron 未开通 policy(9028) 时自动回落托管转账
 MPC_SIGN_PAYOUT_ENABLED = "true"
+# 出金分级审批（Co-Signer 回调闸门，与 Java withdrawal.threshold=100 联动）：
+# 单笔 < 100 走 L1 自动放行；>= 100 应走 L2（人工审批），出现在 L1 即拒
+WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # ⚠️ Safeheron Hot/Warm Wallet Addresses — set via secrets:
 # L1 (Mullet Withdrawal L1, accountsvksn3e0kjmoiyn4p7ec70e9f2c03002) — 小额出金 < 200 USDC（2026-07-17 新工作空间）
 # wrangler secret put SAFEHERON_HOT_WALLET_ID              # SOL L1 accountId

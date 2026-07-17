@@ -10,11 +10,13 @@
  *   - 审批决定通过 HTTP 响应体返回，不调用单独 API
  *
  * 策略规则（来自需求文档）：
- *   热钱包   单笔 ≤ $5,000，每小时累计 ≤ $100,000，目标地址在白名单
+ *   出金 L1  单笔 < $100 自动放行（>= $100 本应走 L2，出现即 REJECT）
+ *   出金 L2  单笔 >= $100，上游 trade-core 管理后台已人工审批，Co-Signer 校验大额上限后放行
+ *   热钱包   单笔 ≤ $5,000，每小时累计 ≤ $100,000（MUSD 发放/结算等平台钱包默认档）
  *   温钱包   单笔 ≤ $50,000，每小时累计 ≤ $200,000
  *   Gas站   单笔 ≤ $5，每小时累计 ≤ $1,000
  *
- * 大额延迟（热钱包 > $2,000 延迟 5min，温钱包 > $20,000 延迟 10min）
+ * 大额延迟（热钱包 > $2,000 延迟 5min，温钱包/L2 > $20,000 延迟 10min）
  * 超出策略 → REJECT，转人工审核队列 + 触发告警
  */
 
@@ -55,6 +57,21 @@ interface PolicyRule {
 }
 
 const POLICY: Record<string, PolicyRule> = {
+  // 出金 L1：单笔 < L1_SINGLE_LIMIT 自动放行（>= 该值应走 L2，出现即拒）；
+  // 真正的用户级约束是下方的 24h 累计闸门（durable），账户级小时限仅作兜底
+  l1: {
+    singleTxLimit: 100,
+    hourlyLimit: 10_000,
+    largeAmountThreshold: Infinity,
+    largeAmountDelayMs: 0,
+  },
+  // 出金 L2：上游 trade-core 管理后台已人工审批，这里只做大额防呆上限
+  l2: {
+    singleTxLimit: 50_000,
+    hourlyLimit: 200_000,
+    largeAmountThreshold: 20_000,
+    largeAmountDelayMs: 10 * 60 * 1000,
+  },
   hot: {
     singleTxLimit: 5_000,
     hourlyLimit: 100_000,
@@ -75,15 +92,28 @@ const POLICY: Record<string, PolicyRule> = {
   },
 };
 
+/** 出金 L1 单笔自动放行上限（USD）：单笔 >= 该值应由 Java 路由到 L2，出现在 L1 即拒绝 */
+function l1SingleLimit(env: Env): number {
+  const v = parseFloat((env as any).WITHDRAW_L1_SINGLE_LIMIT_USD ?? '100');
+  return Number.isFinite(v) && v > 0 ? v : 100;
+}
+
 /** 通过 accountKey 前缀或 env 映射推断钱包类型标签 */
 function inferWalletTag(sourceAccountKey: string, env: Env): keyof typeof POLICY {
-  if (sourceAccountKey === (env as any).SAFEHERON_HOT_WALLET_ID) return 'hot';
-  if (sourceAccountKey === (env as any).SAFEHERON_HOT_WALLET_ID_TRON) return 'hot';
-  if (sourceAccountKey === (env as any).SAFEHERON_HOT_WALLET_ID_ETH) return 'hot';
-  if (sourceAccountKey === (env as any).SAFEHERON_WARM_WALLET_ID) return 'warm';
-  // 默认视为热钱包（最严格）
+  const e = env as any;
+  if (sourceAccountKey && [
+    e.SAFEHERON_HOT_WALLET_ID, e.SAFEHERON_HOT_WALLET_ID_ETH,
+    e.SAFEHERON_HOT_WALLET_ID_BSC, e.SAFEHERON_HOT_WALLET_ID_TRON,
+  ].includes(sourceAccountKey)) return 'l1';
+  if (sourceAccountKey && [
+    e.SAFEHERON_HOT_WALLET_ID_SOL_L2, e.SAFEHERON_HOT_WALLET_ID_ETH_L2,
+    e.SAFEHERON_HOT_WALLET_ID_BSC_L2, e.SAFEHERON_HOT_WALLET_ID_TRON_L2,
+  ].includes(sourceAccountKey)) return 'l2';
+  if (sourceAccountKey === e.SAFEHERON_WARM_WALLET_ID) return 'warm';
+  // 默认视为热钱包（MUSD 发放/结算等平台钱包走此档）
   return 'hot';
 }
+
 
 export interface CosignerDecisionResult {
   approvalId: string;
@@ -115,6 +145,20 @@ export async function evaluateCosignerRequest(
 
   const walletTag = inferWalletTag(sourceAccountKey, env);
   const policy = POLICY[walletTag] ?? POLICY.hot!;
+
+  // 0. 出金 L1 专属闸门：单笔 < $100 自动放行；单笔 >= $100 本应由 Java 按阈值
+  //    路由到 L2（人工审批），出现在 L1 即异常，拒绝
+  if (walletTag === 'l1') {
+    const singleLimit = l1SingleLimit(env);
+    if (amountUsd >= singleLimit) {
+      await triggerAlert(env, `[Co-Signer] REJECT: L1 出金单笔 $${amountUsd} >= $${singleLimit}（应走 L2 人工审批，疑似路由异常）customerRefId=${txDetail?.customerRefId ?? '-'}`);
+      return {
+        approvalId,
+        decision: 'REJECT',
+        reason: `L1 single tx $${amountUsd} >= $${singleLimit}, must route via L2 (manual approval)`,
+      };
+    }
+  }
 
   // 1. 单笔限额
   if (amountUsd > policy.singleTxLimit) {
