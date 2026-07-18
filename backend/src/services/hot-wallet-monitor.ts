@@ -280,7 +280,7 @@ export async function removeHotWalletWatch(env: Env, chainId: string, walletAddr
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 一次性迁移：把 cron/wallet-monitor.ts 里写死的监控项（Gas 水龙头 / LB-LD 归集金库 /
-// 出金热钱包(L1) / MUSD 四钱包）灌进本表，友好命名后统一走这一套动态配置 API 管理。
+// 出金热钱包(L1) / MUSD 五钱包）灌进本表，友好命名后统一走这一套动态配置 API 管理。
 // 幂等（底层 addHotWalletWatch 按 chainId+walletAddress+token upsert），重复调用安全。
 // 地址来自 env secrets（与 wallet-monitor.ts 读的是同一批变量），未配置的链自动跳过。
 // ─────────────────────────────────────────────────────────────────────────────
@@ -290,6 +290,7 @@ const MUSD_WALLETS_FOR_MIGRATION = [
   { label: 'MUSD 结算钱包（成交结算）',           address: 'F4rSH9ovfSTGMyb34QUze7QbR1wMQYM9MWwfeQPADkeM', threshold: 1000 * 0.2 },
   { label: 'MUSD 代理返佣钱包',                   address: 'HjZKa7tPP8J6iTWeuWV1XBPq8gCcLSJU25XbBGGzHnMU', threshold: 500 * 0.2 },
   { label: 'MUSD 活动/赠金钱包',                   address: '2rm8EywtPEV7hp1ceYh5zQRQ2YR94fAT5ZKjbRAryH7q', threshold: 500 * 0.2 },
+  { label: 'MUSD 总储存库（Treasury）',             address: 'C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX', threshold: 1000 * 0.2 },
 ] as const;
 
 export async function migrateLegacyMonitors(env: Env): Promise<{ migrated: string[]; skipped: string[] }> {
@@ -307,7 +308,7 @@ export async function migrateLegacyMonitors(env: Env): Promise<{ migrated: strin
     { chainId: 'ETH', token: 'ETH', addr: '0x1871eaaa7c53194bde15d2948867e86143c8c820', low: 0.1 },
     { chainId: 'BSC', token: 'BNB', addr: '0x1871eaaa7c53194bde15d2948867e86143c8c820', low: 0.1 },
     { chainId: 'TRON', token: 'TRX', addr: 'TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj', low: 500 },
-    { chainId: 'SOL', token: 'SOL', addr: 'C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX', low: 0.5 },
+    { chainId: 'SOL', token: 'SOL', addr: '9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y', low: 0.5 },
   ];
   for (const f of faucet) {
     await add({ label: 'Gas 水龙头', chainId: f.chainId, token: f.token, walletAddress: f.addr, lowThreshold: f.low });

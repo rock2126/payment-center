@@ -356,7 +356,7 @@ public class TradeSolanaSyncCron {
                 String toAddr = entity.getToAddress();
                 if (toAddr == null || toAddr.isEmpty()) {
                     log.error("返佣/赠金缺少到账地址: id={}, tradeAccountId={}, type={} | {}",
-                        entity.getId(), entity.getTradeAccountId(), entity.getType(), changeTypeDesc(6));
+                        entity.getId(), entity.getTradeAccountId(), entity.getType(), changeTypeDesc(6, entity));
                     return false;
                 }
                 PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(entity.getId());
@@ -644,17 +644,25 @@ public class TradeSolanaSyncCron {
     /**
      * changeType 业务含义 + 资金流向速查，用于告警日志（doc/MUSD四钱包-资金流与对接.md 表四）。
      * 3=消费(用户→LD结算) / 4=盈利或退款(LD结算→用户) / 5=划转(用户↔用户) / 6=返佣或赠金(平台→用户)。
+     * changeType=6 时按 entity.type 细分返佣(50)/赠金(60)，二者出金平台钱包不同。
+     * 钱包具体地址随环境配置漂移（测试/生产不同），此处只写钱包名，地址看日志的「从 … 到 …」行。
      */
-    private String changeTypeDesc(int changeType) {
+    private String changeTypeDesc(int changeType, TradeSolanaSyncEntity entity) {
         switch (changeType) {
             case 3:
-                return "changeType=3(成交亏损/手续费): 用户MUSD钱包(Privy签) → LD结算钱包musd_ld(52qD88k)";
+                return "changeType=3(成交亏损/手续费): 用户MUSD钱包(Privy签) → LD结算钱包musd_ld";
             case 4:
-                return "changeType=4(成交盈利/退款): LD结算钱包musd_ld(52qD88k,Safeheron签) → 用户MUSD钱包";
+                return "changeType=4(成交盈利/退款): LD结算钱包musd_ld(Safeheron签) → 用户MUSD钱包";
             case 5:
                 return "changeType=5(划转): 用户↔用户(USDC) + 源侧burn MUSD(Privy签)";
             case 6:
-                return "changeType=6(返佣/赠金): 平台钱包musd_agent(9SkJZ8)或musd_activity(GyZg,Safeheron签) → 用户MUSD钱包";
+                if (entity != null && TradeSyncType.GIFT.equals(entity.getType())) {
+                    return "changeType=6(赠金,type=60): 平台钱包musd_activity(Safeheron签) → 用户MUSD钱包";
+                }
+                if (entity != null && TradeSyncType.COMMISSION.equals(entity.getType())) {
+                    return "changeType=6(返佣,type=50): 平台钱包musd_agent(Safeheron签) → 用户MUSD钱包";
+                }
+                return "changeType=6(返佣/赠金): 平台钱包musd_agent或musd_activity(Safeheron签) → 用户MUSD钱包";
             default:
                 return "未知changeType=" + changeType;
         }
@@ -717,7 +725,7 @@ public class TradeSolanaSyncCron {
             if ((toAddress == null || toAddress.isEmpty())
                     && !(changeType == 4 && entity.getTradeAccountId() != null)) {
                 log.error("❌ 转账目标地址为空\n  syncId: {}  tradeAccountId: {}\n  流向: {}",
-                    entity.getId(), entity.getTradeAccountId(), changeTypeDesc(changeType));
+                    entity.getId(), entity.getTradeAccountId(), changeTypeDesc(changeType, entity));
                 return null;
             }
 
@@ -729,6 +737,11 @@ public class TradeSolanaSyncCron {
                 fromAddress = settlementVault;
             }
             final String finalFromAddress = fromAddress;
+            // 日志展示用的转出方：changeType=6 无 fromAddress（backend 按 bizType 选平台钱包），
+            // 打「null」会让人误以为脏数据，这里直接写明实际出金的平台钱包名。
+            final String fromDisplay = (changeType == 6)
+                ? (TradeSyncType.GIFT.equals(entity.getType()) ? "musd_activity(赠金平台钱包)" : "musd_agent(返佣平台钱包)")
+                : shortAddr(finalFromAddress);
             java.math.BigDecimal transferAmount = entity.getAmount() != null
                 ? entity.getAmount().abs()
                 : java.math.BigDecimal.ZERO;
@@ -787,7 +800,7 @@ public class TradeSolanaSyncCron {
                             "  流向: {}\n" +
                             "  从 {} 到 {}",
                         entity.getId(), entity.getTradeAccountId(), transferAmount, signature,
-                        changeTypeDesc(changeType), shortAddr(finalFromAddress), shortAddr(finalToAddress), dbEx);
+                        changeTypeDesc(changeType, entity), fromDisplay, shortAddr(finalToAddress), dbEx);
                 }
                 log.info("转账（含 Memo）提交成功: syncId={}, changeType={}, signature={}, backendCallMs={}",
                         entity.getId(), changeType, signature, backendCallMs);
@@ -800,7 +813,7 @@ public class TradeSolanaSyncCron {
                     privyTransactionService.updateById(txEntity);
                 } catch (Exception dbEx) {
                     log.error("❌ 转账失败且 DB 更新异常\n  syncId: {}  tradeAccountId: {}\n  流向: {}",
-                        entity.getId(), entity.getTradeAccountId(), changeTypeDesc(changeType), dbEx);
+                        entity.getId(), entity.getTradeAccountId(), changeTypeDesc(changeType, entity), dbEx);
                 }
                 log.error("❌ MUSD转账提交失败\n" +
                         "  syncId: {}  tradeAccountId: {}\n" +
@@ -811,13 +824,13 @@ public class TradeSolanaSyncCron {
                         "  详情: {}\n" +
                         "  backendCallMs: {}",
                     entity.getId(), entity.getTradeAccountId(), transferAmount, token,
-                    changeTypeDesc(changeType), shortAddr(finalFromAddress), shortAddr(finalToAddress),
+                    changeTypeDesc(changeType, entity), fromDisplay, shortAddr(finalToAddress),
                     friendlyReason(err), err, backendCallMs);
                 return null;
             }
         } catch (Exception e) {
             log.error("❌ 转账执行异常\n  syncId: {}  tradeAccountId: {}\n  流向: {}\n  原因: {}",
-                entity.getId(), entity.getTradeAccountId(), changeTypeDesc(changeType), friendlyReason(e.getMessage()), e);
+                entity.getId(), entity.getTradeAccountId(), changeTypeDesc(changeType, entity), friendlyReason(e.getMessage()), e);
             return null;
         }
     }

@@ -6,8 +6,8 @@
  * 监控地址：
  *   ETH  : 0x1871eaaa7c53194bde15d2948867e86143c8c820
  *   BNB  : 0x1871eaaa7c53194bde15d2948867e86143c8c820  (同一 EVM 地址)
- *   TRX  : TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj
- *   SOL  : C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX
+ *   TRX  : TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj  (租能量专用钱包)
+ *   SOL  : 9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y
  */
 
 import type { Env } from '../index';
@@ -26,7 +26,7 @@ const LBLD_LARK_WEBHOOK_URL =
 const WITHDRAW_HOT_LARK_WEBHOOK_URL =
   'https://open.larksuite.com/open-apis/bot/v2/hook/3e3ef154-fba1-4e9d-8695-1c813e91ab32';
 
-/** MUSD 四大平台钱包余额告警 webhook（独立报告，见 doc/MUSD四钱包-资金流与对接.md） */
+/** MUSD 五大平台钱包余额告警 webhook（独立报告，见 doc/MUSD四钱包-资金流与对接.md） */
 const MUSD_WALLET_LARK_WEBHOOK_URL =
   'https://open.larksuite.com/open-apis/bot/v2/hook/1643663e-8491-4627-87da-eea99270b3fa';
 
@@ -34,8 +34,8 @@ const MUSD_WALLET_LARK_WEBHOOK_URL =
 const MONITOR_ADDRESSES = {
   eth: '0x1871eaaa7c53194bde15d2948867e86143c8c820',
   bnb: '0x1871eaaa7c53194bde15d2948867e86143c8c820',
-  trx: 'TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj',
-  sol: 'C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX',
+  trx: 'TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj', // 租能量专用钱包（TronSave sponsor，给未激活地址补 TRX/租能量）
+  sol: '9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y',
 } as const;
 
 /** 告警阈值（低于此值时发送告警） */
@@ -187,7 +187,7 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
   const results: ChainResult[] = [
     toChainResult('ETH', MONITOR_ADDRESSES.eth, 'ETH', ALERT_THRESHOLDS.eth, ethResult),
     toChainResult('BNB', MONITOR_ADDRESSES.bnb, 'BNB', ALERT_THRESHOLDS.bnb, bnbResult),
-    toChainResult('TRX', MONITOR_ADDRESSES.trx, 'TRX', ALERT_THRESHOLDS.trx, trxResult),
+    toChainResult('TRX（租能量专用钱包）', MONITOR_ADDRESSES.trx, 'TRX', ALERT_THRESHOLDS.trx, trxResult),
     toChainResult('SOL', MONITOR_ADDRESSES.sol, 'SOL', ALERT_THRESHOLDS.sol, solResult),
   ];
 
@@ -605,10 +605,11 @@ export async function checkTronSaveBalance(env: Env): Promise<void> {
   );
 }
 
-// ── MUSD 四大平台钱包余额监控（doc/MUSD四钱包-资金流与对接.md）────────────────
+// ── MUSD 五大平台钱包余额监控（doc/MUSD四钱包-资金流与对接.md）────────────────
 // musd_manager：入金 1:1 发放 MUSD / 出金回收；musd_ld：成交盈亏/手续费/库存费结算；
-// musd_agent：代理返佣专项；musd_activity：活动奖励/赠金专项。四者均为独立 Safeheron
-// 托管账户，余额耗尽会导致对应业务（入金发放/结算/返佣/活动）直接报错，需及时补备付金
+// musd_agent：代理返佣专项；musd_activity：活动奖励/赠金专项；musd_treasury：总储存库
+// （仅人工转入 MGT，不走 API）。均为独立 Safeheron 托管账户，余额耗尽会导致对应业务
+// （入金发放/结算/返佣/活动/补仓）直接报错，需及时补备付金
 // （从温钱包 9GCW 经 POST /api/musd/warm-transfer 划入）。
 
 interface MusdWalletSpec {
@@ -623,6 +624,7 @@ export const MUSD_WALLETS: MusdWalletSpec[] = [
   { label: 'musd_ld（成交结算）',               address: 'F4rSH9ovfSTGMyb34QUze7QbR1wMQYM9MWwfeQPADkeM', initialReserve: 1000 },
   { label: 'musd_agent（代理返佣）',             address: 'HjZKa7tPP8J6iTWeuWV1XBPq8gCcLSJU25XbBGGzHnMU', initialReserve: 500 },
   { label: 'musd_activity（活动/赠金）',         address: '2rm8EywtPEV7hp1ceYh5zQRQ2YR94fAT5ZKjbRAryH7q', initialReserve: 500 },
+  { label: 'musd_treasury（总储存库）',           address: 'C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX', initialReserve: 1000 },
 ];
 
 export async function checkMusdWalletBalances(env: Env): Promise<void> {
@@ -653,7 +655,7 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
     errorText: r.error,
   }));
 
-  const header = hasAlert ? '🚨 MUSD 四钱包余额告警' : '💰 MUSD 四钱包余额巡检';
+  const header = hasAlert ? '🚨 MUSD 五钱包余额告警' : '💰 MUSD 五钱包余额巡检';
   const footer = hasAlert
     ? '⚠️ 备付金余额不足，可能影响入金发放/结算/返佣/活动等业务的正常处理，请及时充值。'
     : '';
