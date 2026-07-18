@@ -275,6 +275,8 @@ crons = []
 
 [env.development.vars]
 NODE_ENV = "development"
+# 出金分级闸门阈值（与顶层同值；vars 不继承，缺了会弹部署 warning，代码兜底也是 100）
+WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 LOG_LEVEL = "debug"
 ENABLE_CONSOLE_LOGS = "true"
 ENABLE_STRUCTURED_LOGS = "true"
@@ -284,10 +286,12 @@ JUPITER_API_BASE_URL = "https://api.jup.ag/ultra"
 JUPITER_LITE_API_BASE_URL = "https://lite-api.jup.ag"
 JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 SOLANA_CLUSTER = "mainnet-beta"
-PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
-PRIVY_CLIENT_ID = "client-WY6ME6viJ5LPg8qjzwjdh7MzPpZWJfPv1yBeGEmz9o1Qk"
-SESSION_SIGNER_ID = "gs9ozd6yembocb9av1h4d3kt"
-WALLET_OWNER_QUORUM_ID = "jo5r9cjerp19p7qh9f95buu7"
+# 2026-07-18 起 dev 与 test 共用独立 Privy App（cmrpy5qfi，单 quorum），不再借生产 App；
+# 配套 secret：PRIVY_APP_SECRET / SESSION_SIGNER_PRIVATE_KEY（dev 尚未配，签名链路暂不可用）
+PRIVY_APP_ID = "cmrpy5qfi004x0clcecc869ue"
+PRIVY_CLIENT_ID = "client-WY6bLq1aPJRPjUyLYtijG5wAZuYcSsoHdqfVUWhmW8SmF" # Mullet-test App 自己的 client id（2026-07-18）
+SESSION_SIGNER_ID = "kkrnfyq729f38qobiev5f7k5"
+WALLET_OWNER_QUORUM_ID = "kkrnfyq729f38qobiev5f7k5"
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
@@ -342,6 +346,8 @@ crons = []
 
 [env.test.vars]
 NODE_ENV = "test"
+# 出金分级闸门阈值（与顶层同值；vars 不继承，缺了会弹部署 warning，代码兜底也是 100）
+WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 LOG_LEVEL = "debug"
 ENABLE_CONSOLE_LOGS = "true"
 ENABLE_STRUCTURED_LOGS = "true"
@@ -353,7 +359,7 @@ JUPITER_LEND_API_BASE_URL = "https://dev.jup.ag"
 SOLANA_CLUSTER = "mainnet-beta"
 # 2026-07-18 起 test 用独立 Privy App（与生产 cmbzwhjss… 隔离）；配套 secret：PRIVY_APP_SECRET
 PRIVY_APP_ID = "cmrpy5qfi004x0clcecc869ue"
-PRIVY_CLIENT_ID = "client-WY6ME6viJ5LPg8qjzwjdh7MzPpZWJfPv1yBeGEmz9o1Qk"
+PRIVY_CLIENT_ID = "client-WY6bLq1aPJRPjUyLYtijG5wAZuYcSsoHdqfVUWhmW8SmF" # Mullet-test App 自己的 client id（2026-07-18）
 # 新 test App 单 quorum 结构：owner quorum 即服务端签名者（不同于生产 App 的 owner/signer 双实体）
 SESSION_SIGNER_ID = "kkrnfyq729f38qobiev5f7k5"
 WALLET_OWNER_QUORUM_ID = "kkrnfyq729f38qobiev5f7k5" # 2026-07-18 确认，新 test App owner quorum
