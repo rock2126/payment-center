@@ -358,10 +358,15 @@ app.post('/cosigner', async (c) => {
   const { valid, bizContent } = await client.verifyCosignerCallback(request);
   if (!valid || !bizContent) {
     // 即使验签失败也必须返回拒绝响应，不能返回 4xx（否则 Co-Signer 会重试）
-    const rejectResponse = await client.buildCosignerResponse(
-      request.bizContent ? (JSON.parse(atob(request.bizContent)) as { approvalId?: string }).approvalId ?? 'unknown' : 'unknown',
-      'REJECT',
-    );
+    // 安全取 approvalId：bizContent 可能是乱码（扫描器/错误调用方），解码失败按 unknown 处理，
+    // 绝不能在这里再抛（否则又变成 console.error 刷屏 + 500）。
+    let approvalId = 'unknown';
+    try {
+      if (request.bizContent) {
+        approvalId = (JSON.parse(atob(request.bizContent)) as { approvalId?: string }).approvalId ?? 'unknown';
+      }
+    } catch { /* 乱码 bizContent，保持 unknown */ }
+    const rejectResponse = await client.buildCosignerResponse(approvalId, 'REJECT');
     return c.json(rejectResponse);
   }
 

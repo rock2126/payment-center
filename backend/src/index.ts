@@ -1,6 +1,6 @@
 // ⚠️ 必须保持为第一个 import：在 @solana/web3.js 等库加载前装好 Ankr 域名白名单的 fetch 注入
 import { setAnkrWhitelistDomain, setAnkrUsageDb } from './ankr-fetch-patch';
-import { installErrorAlertHook, flushPendingErrorAlerts } from './utils/lark-error-alert';
+import { installErrorAlertHook, flushPendingErrorAlerts, configureErrorAlert } from './utils/lark-error-alert';
 import { timingSafeEqualStr, logAdminAudit } from './utils/admin-auth';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -523,6 +523,7 @@ app.onError((err, c) => {
 
 export default {
 	fetch(request: Request, env: Env, ctx: ExecutionContext) {
+		configureErrorAlert({ webhookUrl: (env as any).LARK_ERROR_WEBHOOK_URL, envLabel: env.NODE_ENV });
 		setAnkrWhitelistDomain(env.ANKR_WHITELIST_DOMAIN);
 		setAnkrUsageDb(env.D1_SAFEHERON_DATABASE);
 		const res = app.fetch(request, env, ctx);
@@ -543,6 +544,8 @@ export default {
 		ctx: ExecutionContext
 	): Promise<void> {
 		const cronTimestamp = new Date(controller.scheduledTime).toISOString();
+
+		configureErrorAlert({ webhookUrl: (env as any).LARK_ERROR_WEBHOOK_URL, envLabel: env.NODE_ENV });
 
 		// Ankr 域名白名单：cron 入口也注入（全局 fetch 拦截器读取此值）
 		setAnkrWhitelistDomain(env.ANKR_WHITELIST_DOMAIN);

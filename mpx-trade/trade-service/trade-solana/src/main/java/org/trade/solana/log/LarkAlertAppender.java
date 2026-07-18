@@ -91,7 +91,7 @@ public class LarkAlertAppender extends AppenderBase<ILoggingEvent> {
 			}
 
 			String appName = System.getProperty("spring.application.name", "trade-solana");
-			String text = buildText(appName, loggerName, message, thrown);
+			String text = buildText(appName, resolveEnvLabel(), loggerName, message, thrown);
 			executor.execute(() -> send(text));
 		} catch (Exception ignored) {
 			// 告警本身绝不能影响正常日志/业务流程
@@ -106,9 +106,18 @@ public class LarkAlertAppender extends AppenderBase<ILoggingEvent> {
 		return sentThisMinute.incrementAndGet() <= MAX_PER_MINUTE;
 	}
 
-	private static String buildText(String appName, String loggerName, String message, IThrowableProxy thrown) {
+	/** 环境名（进告警标题，一眼区分 prod/test/dev）。取 spring.profiles.active，回落 env SPRING_PROFILES_ACTIVE。 */
+	private static String resolveEnvLabel() {
+		String prof = System.getProperty("spring.profiles.active");
+		if (prof == null || prof.isBlank()) {
+			prof = System.getenv("SPRING_PROFILES_ACTIVE");
+		}
+		return (prof == null || prof.isBlank()) ? "unknown" : prof;
+	}
+
+	private static String buildText(String appName, String envLabel, String loggerName, String message, IThrowableProxy thrown) {
 		StringBuilder sb = new StringBuilder();
-		sb.append("🚨 [").append(appName).append("] ERROR\n")
+		sb.append("🚨 [").append(appName).append('/').append(envLabel).append("] ERROR\n")
 			.append("logger: ").append(loggerName).append('\n')
 			.append("message: ").append(message);
 		if (thrown != null) {

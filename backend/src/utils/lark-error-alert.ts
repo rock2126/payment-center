@@ -14,7 +14,9 @@
  * 通过 flushPendingErrorAlerts() + ctx.waitUntil 兜底冲刷，尽量不丢。
  */
 
-const ERROR_WEBHOOK_URL =
+// 生产默认 webhook。test/dev 通过 configureErrorAlert() 注入各自的群，
+// 使不同环境的告警落到不同 Lark 机器人，互不污染。
+const DEFAULT_WEBHOOK_URL =
   'https://open.larksuite.com/open-apis/bot/v2/hook/f0f100f4-9895-4019-8370-c3d29cc35db4';
 
 const DEDUP_WINDOW_MS = 5 * 60 * 1000;
@@ -26,6 +28,22 @@ let rateWindowStart = 0;
 let sentInWindow = 0;
 let pending: Promise<void>[] = [];
 let installed = false;
+
+// 运行时可配置：webhook 目标群 + 环境名（进卡片标题，一眼区分 prod/test/dev）。
+// installErrorAlertHook 在模块加载期跑（拿不到 env），故这两项由 configureErrorAlert
+// 在 fetch()/scheduled() 入口用 env 注入；未注入时回落生产默认，行为与改造前一致。
+let webhookUrl = DEFAULT_WEBHOOK_URL;
+let envLabel = 'prod';
+
+/**
+ * 用 env 配置告警目标群与环境名。应在 fetch()/scheduled() 入口调用（幂等，开销极低）。
+ * @param opts.webhookUrl 该环境专属 Lark 机器人 webhook；空则沿用生产默认群
+ * @param opts.envLabel   环境名（如 test/dev/prod），进告警标题
+ */
+export function configureErrorAlert(opts: { webhookUrl?: string; envLabel?: string }): void {
+  if (opts.webhookUrl) webhookUrl = opts.webhookUrl;
+  if (opts.envLabel) envLabel = opts.envLabel;
+}
 
 function shouldSend(key: string, now: number): boolean {
   const last = lastSentAt.get(key);
@@ -63,7 +81,7 @@ function sendAlert(source: string, text: string): void {
     msg_type: 'interactive',
     card: {
       header: {
-        title: { tag: 'plain_text', content: `🚨 Backend Error (${source})` },
+        title: { tag: 'plain_text', content: `🚨 [${envLabel}] Backend Error (${source})` },
         template: 'red',
       },
       elements: [
@@ -75,7 +93,7 @@ function sendAlert(source: string, text: string): void {
     },
   };
 
-  const p = fetch(ERROR_WEBHOOK_URL, {
+  const p = fetch(webhookUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

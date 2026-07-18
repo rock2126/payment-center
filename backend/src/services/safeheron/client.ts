@@ -111,6 +111,18 @@ function fromBase64(b64: string): ArrayBuffer {
   return buf.buffer;
 }
 
+/**
+ * 标准 base64 合法性预检（验签/解码前用）。
+ * 公开回调端点会被扫描器/错误调用方打入缺字段或乱码的 sig/bizContent，
+ * 直接丢给 atob 会抛 InvalidCharacterError → 触发 console.error 告警刷屏。
+ * 先在这里判掉，让上层静默 reject（console.warn 不进告警），正常请求行为不变。
+ */
+function isValidBase64(s: unknown): s is string {
+  return typeof s === 'string' && s.length > 0
+    && s.length % 4 === 0
+    && /^[A-Za-z0-9+/]*={0,2}$/.test(s);
+}
+
 /** 生成 AES-256-GCM 密钥 + 随机 16 字节 IV */
 async function generateAesKey(): Promise<{ key: CryptoKey; iv: Uint8Array }> {
   const key = await crypto.subtle.generateKey(
@@ -378,6 +390,13 @@ export class SafeheronClient {
   ): Promise<{ valid: boolean; payload?: unknown }> {
     let step = 'import-verify-key';
     try {
+      // 预检：公开端点常被扫描器/错误调用方打入缺字段或乱码的 sig/key/bizContent，
+      // 这些不是合法 base64，直接丢给 atob 会抛 → 触发 console.error 告警刷屏。
+      // 静默拒绝（warn 不进告警），正常请求不受影响。
+      if (!isValidBase64(webhookBody?.sig) || !isValidBase64(webhookBody?.key) || !isValidBase64(webhookBody?.bizContent)) {
+        console.warn('[Safeheron] Webhook payload malformed (sig/key/bizContent not base64), rejecting silently');
+        return { valid: false };
+      }
       const verifyKey = await importRsaVerifyKey(this.webhookPublicKeyPem);
       step = 'verify-sig';
       const verifyContent = `bizContent=${webhookBody.bizContent}&key=${webhookBody.key}&timestamp=${webhookBody.timestamp}`;
@@ -414,6 +433,12 @@ export class SafeheronClient {
       // fail-closed：这个签名门控真实 MPC 签名放行(APPROVE/REJECT)，未配置公钥时绝不能放行
       if (!this.cosignerPublicKeyPem) {
         console.error('[Safeheron] SAFEHERON_COSIGNER_PUBLIC_KEY not configured – rejecting Co-Signer callback');
+        return { valid: false };
+      }
+      // 预检：扫描器/错误调用方打入的缺字段或乱码 sig/bizContent 不是合法 base64，
+      // 直接验签/atob 会抛 → 触发 console.error 告警刷屏。静默拒绝（warn 不进告警）。
+      if (!isValidBase64(request?.sig) || !isValidBase64(request?.bizContent)) {
+        console.warn('[Safeheron] Co-Signer callback malformed (sig/bizContent not base64), rejecting silently');
         return { valid: false };
       }
       const verifyKey = await importRsaPssVerifyKey(this.cosignerPublicKeyPem);
