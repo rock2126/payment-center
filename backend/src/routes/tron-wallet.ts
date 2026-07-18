@@ -19,7 +19,7 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
-import { walletOwnerParams } from '../utils/wallet-owner';
+import { createServerWalletWithPolicy } from '../utils/wallet-policy';
 import { isPrivyAuthError } from '../utils/privy-error';
 import { addMonitoredWallet } from './deposit-monitor';
 
@@ -119,11 +119,8 @@ app.post('/create', async (c) => {
 
     // Create TRON wallet owned by Authorization Key (Mode 2)
     // The wallet is controlled by the application, not the user
-    const wallet = await privyNode.wallets().create({
-      chain_type: 'tron',
-      // owner=Mullet-Owner（根控制权）+ additional_signers=[server-sign]；未配 WALLET_OWNER_QUORUM_ID 时回退 owner=server-sign
-      ...walletOwnerParams(c.env),
-    });
+    // owner=Mullet-Owner + additional_signers=[server-sign] + TRON 转账白名单 policy（单一真源 utils/wallet-policy.ts）
+    const wallet = await createServerWalletWithPolicy(privyNode, c.env, 'tron');
 
     console.log('[TRON Wallet] Successfully created server-owned TRON wallet:', wallet.address);
     console.log('[TRON Wallet] Wallet ID:', wallet.id);

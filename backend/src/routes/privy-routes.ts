@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { CoboApiHandler } from "../api/privy.api";
 import type { Env } from "../index";
 import type { TransactionInstruction } from "@solana/web3.js";
-import { walletOwnerParams } from "../utils/wallet-owner";
+import { createServerWalletWithPolicy } from "../utils/wallet-policy";
 import { PrivyClient } from "@privy-io/node";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
@@ -1308,6 +1308,20 @@ export function createCoboRoutes() {
     return handler.listWallets(c.req.raw);
   });
 
+  // GET /api/v1/wallets/policy-audit - 手动触发 Privy 钱包策略巡检（?alert=true 强制推 Lark）
+  // 注意：必须注册在 /wallets/:walletId 之前，否则被参数路由吞掉
+  app.get("/wallets/policy-audit", async (c) => {
+    try {
+      const { auditPrivyWalletPolicies } = await import("../cron/privy-policy-audit");
+      const forceAlert = c.req.query("alert") === "true";
+      const result = await auditPrivyWalletPolicies(c.env, forceAlert);
+      return c.json({ success: true, data: result });
+    } catch (error: any) {
+      console.error("policy-audit error:", error);
+      return c.json({ success: false, error: error?.message || String(error) }, 500);
+    }
+  });
+
   // GET /api/v1/wallets/:walletId - 查询钱包详情
   app.get("/wallets/:walletId", async (c) => {
     const d1 = c.env.D1_SAFEHERON_DATABASE;
@@ -1425,10 +1439,8 @@ export function createCoboRoutes() {
         }, 500);
       }
 
-      const wallet = await privyNode.wallets().create({
-        chain_type: 'solana',
-        ...walletOwnerParams(c.env), // owner=Mullet-Owner + additional_signers=[server-sign]（未配则回退 owner=server-sign）
-      });
+      // owner=Mullet-Owner + additional_signers=[server-sign] + Solana 转账白名单 policy（单一真源 utils/wallet-policy.ts）
+      const wallet = await createServerWalletWithPolicy(privyNode, c.env, 'solana');
 
       console.log('[v1/wallet/create] Created Privy Solana wallet:', wallet.address);
 
@@ -1473,10 +1485,8 @@ export function createCoboRoutes() {
       let musdWalletAddress: string | null = null;
       let musdWalletId: string | null = null;
       try {
-        const musdWallet = await privyNode.wallets().create({
-          chain_type: 'solana',
-          ...walletOwnerParams(c.env),
-        });
+        // MUSD 交易钱包挂独立 policy（solana-musd，白名单为 MUSD 平台钱包）
+        const musdWallet = await createServerWalletWithPolicy(privyNode, c.env, 'solana', 'solana-musd');
         musdWalletAddress = musdWallet.address;
         musdWalletId = musdWallet.id;
         await c.env.KV?.put(`solana:wallet:musd:trade-account:${accountId}`, musdWallet.id);

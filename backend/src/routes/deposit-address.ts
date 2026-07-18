@@ -12,7 +12,7 @@
 
 import { Hono } from 'hono';
 import { isPrivyAuthError } from '../utils/privy-error';
-import { walletOwnerParams } from '../utils/wallet-owner';
+import { createServerWalletWithPolicy } from '../utils/wallet-policy';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient as PrivyNodeClient } from '@privy-io/node';
 import type { Env } from '../index';
@@ -264,10 +264,8 @@ async function ensurePrivyChainWallet(
     if (!authKeyId) throw new Error('SESSION_SIGNER_ID not configured');
 
     const privyChainType = kvPrefix === 'solana' ? 'solana' : kvPrefix === 'tron' ? 'tron' : 'ethereum';
-    const wallet = await getPrivyNode(env).wallets().create({
-      chain_type: privyChainType as any,
-      ...walletOwnerParams(env), // owner=Mullet-Owner + additional_signers=[server-sign]（未配则回退 owner=server-sign）
-    });
+    // owner=Mullet-Owner + additional_signers=[server-sign] + 按链转账白名单 policy（单一真源 utils/wallet-policy.ts）
+    const wallet = await createServerWalletWithPolicy(getPrivyNode(env), env, privyChainType);
 
     console.log(`[DepositAddress] Created Privy ${chainId} wallet: ${wallet.address} (id=${wallet.id})`);
 

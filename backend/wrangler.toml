@@ -77,6 +77,15 @@ PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
 PRIVY_CLIENT_ID = "client-WY6ME6viJ5LPg8qjzwjdh7MzPpZWJfPv1yBeGEmz9o1Qk"
 SESSION_SIGNER_ID = "gs9ozd6yembocb9av1h4d3kt"  # = server-sign-20260319（日常签名者 / 额外 signer）
 WALLET_OWNER_QUORUM_ID = "jo5r9cjerp19p7qh9f95buu7"  # = Mullet-Owner key quorum（新建钱包的 Owner / 根控制权）
+# 按链转账白名单 policy（创建钱包时挂载 + 巡检核对，见 utils/wallet-policy.ts / cron/privy-policy-audit.ts）
+# TRON/Solana 白名单 = Safeheron 接收地址；EVM 白名单 = prod 归集金库；MUSD = 交易钱包专用
+PRIVY_POLICY_ID_TRON = "arn9gy4ajzo5pqwjtt24nnw8"          # mullet-pro-tron-whitelist
+PRIVY_POLICY_ID_SOLANA = "uyl5f11ekvl7oe3xbj1k1rvg"        # mullet-pro-sol-whitelist
+PRIVY_POLICY_ID_EVM = "uzfo4pwbw977lmcf8q9mzypf"           # mullet-pro-eth-whitelist
+PRIVY_POLICY_ID_SOLANA_MUSD = "gqkd08la700cosylx6tp1zve"   # MUSD 交易钱包 policy
+# 历史平台钱包 owner quorum（巡检口径：这些 owner 的钱包也算平台管理，核对 policy；
+# fdfl30… = 早期 session-signer key quorum，prod 存量 2400+ 旧钱包的 owner）
+PRIVY_LEGACY_OWNER_QUORUM_IDS = "fdfl30hvw9b8uybjukk3nawh"
 # ⚠️ Privy secrets — set via wrangler secret put:
 # wrangler secret put PRIVY_WEBHOOK_SIGNING_KEY
 # wrangler secret put PRIVY_APP_SECRET
@@ -294,6 +303,8 @@ PRIVY_APP_ID = "cmrpy5qfi004x0clcecc869ue"
 PRIVY_CLIENT_ID = "client-WY6bLq1aPJRPjUyLYtijG5wAZuYcSsoHdqfVUWhmW8SmF" # Mullet-test App 自己的 client id（2026-07-18）
 SESSION_SIGNER_ID = "kkrnfyq729f38qobiev5f7k5"
 WALLET_OWNER_QUORUM_ID = "kkrnfyq729f38qobiev5f7k5"
+# ⚠️ PRIVY_POLICY_ID_* 未配置：policy 属于各 App 私有，test App（cmrpy5qfi）还没建
+# 转账白名单 policy；建好后在此补上（缺省 = 创建不挂 policy、巡检不报缺）
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 # dev 复用 test 告警群（同为非生产，避免污染线上）
 LARK_ERROR_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/f1b6812c-ad7b-40cf-946d-880f11c5dd96"
@@ -367,6 +378,8 @@ PRIVY_CLIENT_ID = "client-WY6bLq1aPJRPjUyLYtijG5wAZuYcSsoHdqfVUWhmW8SmF" # Mulle
 # 新 test App 单 quorum 结构：owner quorum 即服务端签名者（不同于生产 App 的 owner/signer 双实体）
 SESSION_SIGNER_ID = "kkrnfyq729f38qobiev5f7k5"
 WALLET_OWNER_QUORUM_ID = "kkrnfyq729f38qobiev5f7k5" # 2026-07-18 确认，新 test App owner quorum
+# ⚠️ PRIVY_POLICY_ID_* 未配置：policy 属于各 App 私有，test App（cmrpy5qfi）还没建
+# 转账白名单 policy；建好后在此补上（缺省 = 创建不挂 policy、巡检不报缺）
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 # test 独立告警群（与生产 f0f100f4 隔离，避免 test 噪音污染线上）
 LARK_ERROR_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/f1b6812c-ad7b-40cf-946d-880f11c5dd96"

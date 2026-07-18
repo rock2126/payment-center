@@ -84,6 +84,16 @@ export interface Env {
 	// 钱包 Owner（根控制权）的 key quorum ID（如 Mullet-Owner）。配置后新建钱包：
 	// owner=该 quorum、additional_signers=[SESSION_SIGNER_ID(server-sign)]；不配置则回退旧行为(owner=server-sign)。
 	WALLET_OWNER_QUORUM_ID?: string;
+	// 按链转账白名单 policy（创建钱包时挂载 + 巡检核对，见 utils/wallet-policy.ts）。
+	// 未配置的链不挂 policy 也不巡检报警（test/dev App 尚未建 policy 时留空）。
+	PRIVY_POLICY_ID_TRON?: string;
+	PRIVY_POLICY_ID_SOLANA?: string;
+	PRIVY_POLICY_ID_SOLANA_MUSD?: string;
+	PRIVY_POLICY_ID_EVM?: string;
+	// 历史平台钱包 owner quorum（逗号分隔）——巡检把这些 owner 的钱包算平台管理并核对 policy
+	PRIVY_LEGACY_OWNER_QUORUM_IDS?: string;
+	// 环境分群错误告警 webhook（error-alert.ts / privy-policy-audit.ts）
+	LARK_ERROR_WEBHOOK_URL?: string;
 	// TRON Network Configuration
 	TRONGRID_API_KEY?: string;
 	ANKR_API_KEY?: string;
@@ -661,6 +671,16 @@ export default {
 					console.log("✅ Third-party API usage check completed");
 				} catch (error) {
 					console.error("❌ Third-party API usage check failed:", error);
+				}
+
+				// 🛡️ Privy 钱包策略巡检（缺白名单 policy / owner 非 Mullet-Owner / 缺 server-sign 签名者）
+				console.log("🛡️ Auditing Privy wallet policies...");
+				try {
+					const { auditPrivyWalletPolicies } = await import('./cron/privy-policy-audit');
+					const audit = await auditPrivyWalletPolicies(env);
+					console.log(`✅ Privy policy audit: total=${audit.total} violations=${audit.violations.length} alerted=${audit.alerted}`);
+				} catch (error) {
+					console.error("❌ Privy policy audit failed:", error);
 				}
 				break;
 

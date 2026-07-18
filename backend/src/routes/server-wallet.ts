@@ -17,7 +17,7 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
-import { walletOwnerParams } from '../utils/wallet-owner';
+import { createServerWalletWithPolicy } from '../utils/wallet-policy';
 import { isPrivyAuthError } from '../utils/privy-error';
 import { addMonitoredWalletForKvPrefix } from './deposit-monitor';
 
@@ -143,12 +143,9 @@ app.post('/create', async (c) => {
 
     console.log('[Server Wallet] Using Authorization Key:', authKeyId);
 
-    // Create wallet owned by Authorization Key (Mode 2)
     // All EVM chains use 'ethereum' as chain_type
-    const wallet = await privyNode.wallets().create({
-      chain_type: chainType as any,
-      ...walletOwnerParams(c.env), // owner=Mullet-Owner + additional_signers=[server-sign]（未配则回退 owner=server-sign）
-    });
+    // owner=Mullet-Owner + additional_signers=[server-sign] + EVM 转账白名单 policy（单一真源 utils/wallet-policy.ts）
+    const wallet = await createServerWalletWithPolicy(privyNode, c.env, chainType as any, 'ethereum');
 
     console.log(`[Server Wallet] Successfully created EVM wallet for ${chain}:`, wallet.address);
     console.log('[Server Wallet] Wallet ID:', wallet.id);

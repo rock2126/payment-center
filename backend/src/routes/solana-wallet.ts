@@ -20,7 +20,7 @@ import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
 import type { TransactionInstruction } from '@solana/web3.js';
-import { walletOwnerParams } from '../utils/wallet-owner';
+import { createServerWalletWithPolicy } from '../utils/wallet-policy';
 import { isPrivyAuthError } from '../utils/privy-error';
 import { getSolPriceUsd } from '../utils/sol-price';
 import { addMonitoredWallet } from './deposit-monitor';
@@ -195,11 +195,8 @@ app.post('/create', async (c) => {
 
     console.log('[Solana Wallet] Using Authorization Key:', authKeyId);
 
-    // Create wallet owned by Authorization Key (Mode 2)
-    const wallet = await privyNode.wallets().create({
-      chain_type: 'solana',
-      ...walletOwnerParams(c.env), // owner=Mullet-Owner + additional_signers=[server-sign]（未配则回退 owner=server-sign）
-    });
+    // owner=Mullet-Owner + additional_signers=[server-sign] + Solana 转账白名单 policy（单一真源 utils/wallet-policy.ts）
+    const wallet = await createServerWalletWithPolicy(privyNode, c.env, 'solana');
 
     console.log('[Solana Wallet] Successfully created Solana wallet:', wallet.address);
     console.log('[Solana Wallet] Wallet ID:', wallet.id);
