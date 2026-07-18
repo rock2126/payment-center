@@ -290,7 +290,7 @@ const MUSD_WALLETS_FOR_MIGRATION = [
   { label: 'MUSD 结算钱包（成交结算）',           address: 'F4rSH9ovfSTGMyb34QUze7QbR1wMQYM9MWwfeQPADkeM', threshold: 1000 * 0.2 },
   { label: 'MUSD 代理返佣钱包',                   address: 'HjZKa7tPP8J6iTWeuWV1XBPq8gCcLSJU25XbBGGzHnMU', threshold: 500 * 0.2 },
   { label: 'MUSD 活动/赠金钱包',                   address: '2rm8EywtPEV7hp1ceYh5zQRQ2YR94fAT5ZKjbRAryH7q', threshold: 500 * 0.2 },
-  { label: 'MUSD 总储存库（Treasury）',             address: 'C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX', threshold: 1000 * 0.2 },
+  { label: 'MUSD Treasury 金库',                   address: 'C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX', threshold: 1000 * 0.2 },
 ] as const;
 
 export async function migrateLegacyMonitors(env: Env): Promise<{ migrated: string[]; skipped: string[] }> {
@@ -325,7 +325,9 @@ export async function migrateLegacyMonitors(env: Env): Promise<{ migrated: strin
     await add({ label: 'LB/LD 归集金库', chainId: 'SOL', token: 'USDC', walletAddress: lbldSol, lowThreshold: 1000 });
     await add({ label: 'LB/LD 归集金库', chainId: 'SOL', token: 'USDT', walletAddress: lbldSol, lowThreshold: 1000 });
     await add({ label: 'LB/LD 归集金库', chainId: 'SOL', token: 'SOL', walletAddress: lbldSol, lowThreshold: GAS_T.sol });
-    await add({ label: 'LB/LD 归集金库（温钱包 MUSD）', chainId: 'SOL', token: 'MUSD', walletAddress: musdWarmAddr, lowThreshold: 1000 });
+    // MUSD_WALLET_ADDRESS 现指向 Treasury（C51jNvn…），与 MUSD_WALLETS_FOR_MIGRATION 的 Treasury 行同一地址，
+    // 标签保持一致，避免迁移重跑时把名字改回去
+    await add({ label: 'MUSD Treasury 金库', chainId: 'SOL', token: 'MUSD', walletAddress: musdWarmAddr, lowThreshold: 1000 });
   } else skipped.push('LB/LD SOL（LB_LD_SOL_ADDRESS 未配置）');
 
   if (lbldEvm) {
