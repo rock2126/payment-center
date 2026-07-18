@@ -3,14 +3,20 @@
 > **模块**：归集管理 · 热钱包监控 · 入金补单 · 待上账明细 · MUSD 管理
 > **运行时**：Cloudflare Workers · Hono · Drizzle ORM · TypeScript
 > **数据库**：Cloudflare D1 `d1-safeheron-database`（绑定 `D1_SAFEHERON_DATABASE`）
-> **Base URL**：`https://api.mulletfinance.xyz`
+> **Base URL**：`https://manager.mullet.top`
 > **接口前缀**：`/api/trade-payment/paymentApi`
-> **鉴权**：所有接口请求头必须加 `X-API-Key: <ADMIN_API_KEY>`
+> **鉴权**：Worker 侧要求 `X-API-Key: <ADMIN_API_KEY>`；经 `manager.mullet.top` 网关调用时**网关自动注入该头，调用方无需携带**（直连 Worker 源地址时仍需自带）
 > **Admin API Key**：`c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0`（由 `ADMIN_API_KEY` 环境变量控制，可通过 `wrangler secret put ADMIN_API_KEY` 更换；来源：`mpx-trade` Java 服务 `application-dev.yml` → `cobo.backend.api-key`）
 > **文档版本**：v1.0（首版，配合归集执行器 / 补单发币上账 / 出金服务费字段落地）
 > **参考**：本文档样式与字段口径对齐 `API_DOC_FRONTEND.md`
 
-**curl 示例**：
+**curl 示例（推荐：经管理后台网关，nginx 自动注入 X-API-Key）**：
+
+```bash
+curl "https://manager.mullet.top/api/trade-payment/paymentApi/hotWalletMonitor/list"
+```
+
+**之前的调用方式（直连 Worker 自定义域，需自带 key）**：
 
 ```bash
 curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0" \
@@ -18,7 +24,7 @@ curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786
      "https://api.mulletfinance.xyz/api/trade-payment/paymentApi/hotWalletMonitor/list"
 ```
 
-> ⚠️ **WAF 提示**：`api.mulletfinance.xyz` 自定义域开启了 Cloudflare 浏览器完整性校验，**无 `User-Agent` 的脚本请求会被 403（error 1010）拦截**。脚本/服务端调用务必带上常规 `User-Agent` 头；或直接访问 Worker 源地址 `https://mullet-backend-serverless-prod.jongun2038.workers.dev`（同前缀路径，绕过自定义域 WAF）。
+> ℹ️ **网关说明**：`manager.mullet.top` 的 nginx（`mullet-manager/nginx.conf`）把 `/api/trade-payment/paymentApi/*` 同源代理到 `api.mulletfinance.xyz` 并在服务端注入 `X-API-Key` 与 `User-Agent`，浏览器/脚本无需携带任何头。直连 `api.mulletfinance.xyz` 时：该域开启了 Cloudflare 浏览器完整性校验，**无 `User-Agent` 的脚本请求会被 403（error 1010）拦截**，务必带上常规 `User-Agent` 头；或直接访问 Worker 源地址 `https://mullet-backend-serverless-prod.jongun2038.workers.dev`（同前缀路径，绕过自定义域 WAF，同样需自带 `X-API-Key`）。
 
 ---
 
