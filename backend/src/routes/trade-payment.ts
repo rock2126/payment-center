@@ -115,7 +115,7 @@ import { recoverMusdFromUser } from '../services/deposit-issuance';
 import { manualCreditMusd } from '../services/manual-credit';
 import { executeCollection, genTaskId } from '../cron/collection-executor';
 import { isSweepBroadcastLocked } from '../cron/wallet-sweep';
-import { MUSD_MINT_ADDRESS, MUSD_WALLETS } from '../cron/wallet-monitor';
+import { MUSD_MINT_ADDRESS, MUSD_WALLETS, MUSD_INTERNAL_ADDRESSES } from '../cron/wallet-monitor';
 import { listHotWalletMonitor, addHotWalletWatch, setHotWalletAlert, removeHotWalletWatch, migrateLegacyMonitors } from '../services/hot-wallet-monitor';
 import { buildUserChainAddresses } from './deposit-address';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
@@ -4697,7 +4697,8 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
     // 按 mint 过滤），不再依赖 musd_tasks 账本推算——账本会漏记 activity/issue
     // 类直接转账的收款地址。
     const allHolders = await fetchAllMusdOnchainHolders(c.env, db);
-    const platformAddrSet = new Set(MUSD_WALLETS.map((w) => w.address));
+    // 平台口径 = 五钱包 + 内部地址（老工作空间金库/注资中转），二者都不算"用户持有"
+    const platformAddrSet = new Set([...MUSD_WALLETS.map((w) => w.address), ...MUSD_INTERNAL_ADDRESSES]);
     const platformTotal = allHolders.filter((h) => platformAddrSet.has(h.address)).reduce((s, h) => s + h.balance, 0);
     const userWalletBalance = allHolders.filter((h) => !platformAddrSet.has(h.address)).reduce((s, h) => s + h.balance, 0);
     const circulation = platformTotal + userWalletBalance; // = 全部持有者（不含创世未发行储备）之和
@@ -4821,10 +4822,10 @@ tradePaymentRoutes.get('/assets/musd/holders', async (c) => {
     const offset     = (current - 1) * pageSize;
 
     // 持有量改用链上全量持有者枚举（getProgramAccounts），不用 musd_tasks 账本推算——
-    // 见 fetchAllMusdOnchainHolders 顶部注释。四个平台备付金钱包不算"用户持有"，
-    // 已经在概览的四钱包监控里单独展示，这里排除掉；查不到 userId 的地址仍然保留
+    // 见 fetchAllMusdOnchainHolders 顶部注释。平台钱包 + 内部地址（老工作空间金库/
+    // 注资中转）不算"用户持有"，这里排除掉；查不到 userId 的地址仍然保留
     // （链上真实持有，只是账本里没留下是谁，不能因为对不上用户就假装它不存在）。
-    const platformAddrSet = new Set(MUSD_WALLETS.map((w) => w.address));
+    const platformAddrSet = new Set([...MUSD_WALLETS.map((w) => w.address), ...MUSD_INTERNAL_ADDRESSES]);
     let holders = (await fetchAllMusdOnchainHolders(c.env, db))
       .filter((h) => !platformAddrSet.has(h.address));
     if (userIdQ) holders = holders.filter((h) => (h.userId ?? '').includes(userIdQ));

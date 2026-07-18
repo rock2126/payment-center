@@ -627,6 +627,20 @@ export const MUSD_WALLETS: MusdWalletSpec[] = [
   { label: 'musd_treasury（总储存库）',           address: 'C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX', initialReserve: 1000 },
 ];
 
+/**
+ * 平台内部持有地址（非用户）：与 MUSD_WALLETS 一起从"用户钱包余额/持有列表"里排除。
+ * 不参与五钱包备付金巡检，仅用于监控口径过滤。
+ * - 前四个是 2026-07-17 迁移前老 Safeheron 工作空间的 MUSD 金库（资金尚未迁到新空间）
+ * - G3ivnfyv 是 Treasury → 各金库的人工注资分发中转地址
+ */
+export const MUSD_INTERNAL_ADDRESSES: string[] = [
+  'SAaD16fti2HyNj4M7rAkzWyw2jJmCLKxyUsgRo6Tkck',  // 老工作空间 MUSD Management
+  '52qD88kH84yqGtWeZcn4bSVZKfJVinevwpPXpE3uCM9i', // 老工作空间 MUSD Settlement
+  '9SkJZ8dDaarerjPEn6WibD6SckSZjV25KzRvvF5DH2uY', // 老工作空间 MUSD Agent
+  'GyZgpqGGvudXnqsctbHz58UgWFT5c7Z8oMCjtvQC9Wzr', // 老工作空间 MUSD Activities
+  'G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX', // Treasury 注资分发中转
+];
+
 export async function checkMusdWalletBalances(env: Env): Promise<void> {
   const solRpcUrl = env.ANKR_API_KEY
     ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`
