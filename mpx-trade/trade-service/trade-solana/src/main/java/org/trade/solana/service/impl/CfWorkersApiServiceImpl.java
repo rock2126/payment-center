@@ -337,6 +337,25 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     }
 
     @Override
+    public JSONObject refundWithdrawMusd(String requestId) {
+        String url = buildUrl("/api/v1/withdraw/refund-musd");
+        try {
+            JSONObject body = new JSONObject();
+            body.put("requestId", requestId);
+            HttpEntity<String> entity = new HttpEntity<>(body.toJSONString(), buildHeaders());
+            ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
+            if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {
+                return JSON.parseObject(response.getBody());
+            }
+            log.warn("出金失败 MUSD 退回请求失败，HTTP={}: requestId={}", response.getStatusCode(), requestId);
+            return null;
+        } catch (Exception e) {
+            log.warn("出金失败 MUSD 退回请求异常: requestId={}", requestId, e);
+            return null;
+        }
+    }
+
+    @Override
     public PrivyWithdrawStatusResponse getSafeheronTxStatus(String requestId, String safeheronTxId) {
         StringBuilder urlBuilder = new StringBuilder(buildUrl("/api/v1/transaction/status"));
         boolean hasQuery = false;

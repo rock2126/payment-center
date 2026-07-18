@@ -2021,6 +2021,33 @@ export function createCoboRoutes() {
     });
   });
 
+  // POST /api/v1/withdraw/refund-musd  Body: { requestId }
+  // 出金最终失败后把 Step1 回收的 MUSD 从管理钱包退回用户（幂等，见 refundMusdForFailedWithdrawal 三层闸门）。
+  // 触发方：Java 出金失败回调分支 / 管理员手动补退；每分钟 fast-tasks sweep 兜底漏触发。
+  // Auth: TRADE_SERVICE_API_KEY 或 ADMIN_API_KEY
+  app.post('/withdraw/refund-musd', async (c) => {
+    const auth = c.req.header('X-Api-Key') ?? c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+    const envAny = c.env as any;
+    const authOk = timingSafeEqualStr(auth, envAny.TRADE_SERVICE_API_KEY) || timingSafeEqualStr(auth, envAny.ADMIN_API_KEY);
+    await logAdminAudit(
+      { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+      auth, authOk ? 'allow' : 'deny',
+    );
+    if (!authOk) return c.json({ ok: false, error: 'Unauthorized' }, 401);
+
+    const body = await c.req.json().catch(() => ({})) as { requestId?: string };
+    if (!body.requestId) return c.json({ ok: false, error: 'requestId is required' }, 400);
+
+    try {
+      const { refundMusdForFailedWithdrawal } = await import('../services/deposit-issuance');
+      const result = await refundMusdForFailedWithdrawal(c.env, body.requestId);
+      return c.json({ ok: true, data: { requestId: body.requestId, ...result } });
+    } catch (e: any) {
+      console.error(`[WithdrawRefund] endpoint error requestId=${body.requestId}: ${e.message}`, e);
+      return c.json({ ok: false, error: e.message, requestId: body.requestId }, 500);
+    }
+  });
+
   // GET /api/v1/transaction/status?requestId=xxx （或 &safeheronTxId=xxx）
   // 通用 Safeheron 交易状态查询：按 requestId 跨 txKey 前缀（withdraw:/settle4_/gift_）或直接按 safeheronTxId
   // 查 safeheron_transactions 拿真实链上 txHash + status。用于成交/返佣/划转结算的终态确认（不止出金）。

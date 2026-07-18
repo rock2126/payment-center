@@ -1003,6 +1003,11 @@ public class TradeSolanaSyncCron {
                             privyTransactionService.updateById(ptx);
                             log.error("【出金最终失败，已回调 trade-core 退款】syncId={}, requestId={}, status={}, txKey={}",
                                     syncId, ptx.getRequestId(), chainStatus, ptx.getPrivyTransactionId());
+                            // 账本已退，链上镜像还短一笔：Step1 回收进管理钱包的 MUSD 需原路退回用户。
+                            // Worker 端全幂等（musd-refund:{requestId}），本次触发失败由 Worker 每分钟 sweep 兜底。
+                            if (ptx.getMusdTxHash() != null && !ptx.getMusdTxHash().isEmpty()) {
+                                triggerMusdRefund(ptx.getRequestId(), ptx.getMusdTxHash());
+                            }
                         } else {
                             log.warn("出金失败回调 trade-core 未成功(可重试)，下一轮重试: syncId={}, requestId={}, status={}",
                                     syncId, ptx.getRequestId(), chainStatus);
@@ -1015,6 +1020,28 @@ public class TradeSolanaSyncCron {
             }
         } catch (Exception e) {
             log.error("出金轮询回调任务异常: ", e);
+        }
+    }
+
+    /**
+     * 出金最终失败后触发 Worker 把 Step1 回收的 MUSD 从管理钱包退回用户（给用户重新入金）。
+     * 仅在 Step1 确实发生过回收（musdTxHash 非空）时调用；退回转账由 Worker 提交 Safeheron，
+     * note 携带原单号 + 回收 txHash，链上 hash 由 webhook 回填 safeheron_transactions/musd_tasks。
+     */
+    private void triggerMusdRefund(String requestId, String reclaimTxHash) {
+        try {
+            com.alibaba.fastjson.JSONObject resp = cfWorkersApiService.refundWithdrawMusd(requestId);
+            com.alibaba.fastjson.JSONObject data = resp != null ? resp.getJSONObject("data") : null;
+            if (data != null && data.getBooleanValue("refunded")) {
+                log.info("【出金失败 MUSD 退回已提交】requestId={}, 退回txKey={}, amountMicro={}, toAddress={}, 回收tx={}",
+                        requestId, data.getString("txKey"), data.getString("amountMicro"),
+                        data.getString("toAddress"), reclaimTxHash);
+            } else {
+                log.warn("出金失败 MUSD 退回未执行（Worker 每分钟 sweep 会兜底重试）: requestId={}, resp={}",
+                        requestId, resp != null ? resp.toJSONString() : "null");
+            }
+        } catch (Exception e) {
+            log.warn("出金失败 MUSD 退回触发异常（Worker sweep 会兜底）: requestId={}", requestId, e);
         }
     }
 

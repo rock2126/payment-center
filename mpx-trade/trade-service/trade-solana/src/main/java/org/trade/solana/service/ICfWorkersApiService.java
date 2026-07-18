@@ -85,6 +85,17 @@ public interface ICfWorkersApiService {
     PrivyWithdrawStatusResponse getSafeheronTxStatus(String requestId, String safeheronTxId);
 
     /**
+     * 出金最终失败后触发 MUSD 退回（POST /api/v1/withdraw/refund-musd）。
+     * Worker 将 Step1 回收进管理钱包的 MUSD 原路退回用户（等价一笔入金发放），
+     * 转账 note 携带原单号 + 回收 txHash。Worker 侧全幂等（musd-refund:{requestId}），
+     * 重复调用安全；本方法失败也无妨——Worker 每分钟 sweep 会兜底补退。
+     *
+     * @param requestId 出金业务请求 ID
+     * @return Worker 原始响应 JSON（ok/data.refunded/data.txKey/data.reason...)，传输异常返回 null
+     */
+    com.alibaba.fastjson.JSONObject refundWithdrawMusd(String requestId);
+
+    /**
      * 查询所有待处理的充值记录
      * @param addresses 钱包地址列表
      * @param since 开始时间戳（毫秒）

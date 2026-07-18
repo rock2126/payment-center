@@ -16,6 +16,7 @@ export interface FastCronTaskResult {
   safeheronPoll?: { scanned: number; updated: number; errors: number; error?: string };
   musdReconcile?: { scanned: number; confirmed: number; failed: number; error?: string };
   musdTxLog?: { scanned: number; confirmed: number; failed: number; backfilled: number; gasFeeFilled?: number; tasksSynced?: { mintInserted: number; mintUpdated: number; burnPromoted: number }; error?: string };
+  withdrawRefund?: { scanned: number; refunded: number; skipped: number; errors: number; error?: string };
   strategyCollection?: { ok: boolean; error?: string };
   receiptReconcile?: { scanned: number; confirmed: number; failed: number; pending: number; error?: string };
   vaultReconcile?: { scanned: number; missing: number; backfilled: number; error?: string };
@@ -128,6 +129,18 @@ export async function runFastCronTasks(env: Env, ctx: ExecutionContext, source: 
     result.musdTxLog = { scanned: 0, confirmed: 0, failed: 0, backfilled: 0, error: error.message };
   }
   stepMs.musdTxLog = Date.now() - t;
+
+  // 出金失败 MUSD 自动补退：终态失败且 Step1 已回收但未退回的单子，从管理钱包退回用户
+  //（全幂等；Java 失败回调分支主动触发为主，这里兜底漏触发与历史单）
+  t = Date.now();
+  try {
+    const { sweepFailedWithdrawalMusdRefunds } = await import('../services/deposit-issuance');
+    result.withdrawRefund = await sweepFailedWithdrawalMusdRefunds(env);
+  } catch (error: any) {
+    console.error("❌ Failed-withdrawal MUSD refund sweep failed:", error);
+    result.withdrawRefund = { scanned: 0, refunded: 0, skipped: 0, errors: 0, error: error.message };
+  }
+  stepMs.withdrawRefund = Date.now() - t;
 
   if (source === 'cron') {
     t = Date.now();

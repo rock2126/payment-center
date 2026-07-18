@@ -439,6 +439,29 @@ export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; b
           AND sf.tx_hash IS NOT NULL AND sf.tx_hash != '')
   `).bind(now).run();
 
+  // 4.5) 出金失败退回任务（mint:musd-refund:{requestId}）hash/状态回填：
+  //      退回走 Safeheron 异步提交，广播点落任务时无链上 hash，这里按
+  //      safeheron_transactions(tx_key='musd-refund:{requestId}') 回填 hash 并推进终态
+  //      （success→confirmed，failed/rejected→confirmation_failed）
+  await d1.prepare(`
+    UPDATE musd_tasks SET
+      tx_hash = COALESCE((SELECT sf.tx_hash FROM safeheron_transactions sf
+        WHERE sf.tx_key = 'musd-refund:' || musd_tasks.related_order_id
+          AND sf.tx_hash IS NOT NULL AND sf.tx_hash != ''), tx_hash),
+      status = CASE (SELECT sf.status FROM safeheron_transactions sf
+                 WHERE sf.tx_key = 'musd-refund:' || musd_tasks.related_order_id)
+                 WHEN 'success' THEN 'confirmed'
+                 WHEN 'failed' THEN 'confirmation_failed'
+                 WHEN 'rejected' THEN 'confirmation_failed'
+                 ELSE musd_tasks.status END,
+      updated_at = ?1
+    WHERE musd_tasks.task_id LIKE 'mint:musd-refund:%'
+      AND musd_tasks.status IN ('pending_packing', 'packing_success', 'on_chain_confirming')
+      AND EXISTS (SELECT 1 FROM safeheron_transactions sf
+        WHERE sf.tx_key = 'musd-refund:' || musd_tasks.related_order_id
+          AND ((sf.tx_hash IS NOT NULL AND sf.tx_hash != '') OR sf.status IN ('success', 'failed', 'rejected')))
+  `).bind(now).run();
+
   // 5) burn 状态推进（musd_transactions 终态由 confirmPendingMusdTxs 维护）
   const prom = await d1.prepare(`
     UPDATE musd_tasks SET
