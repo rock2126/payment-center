@@ -18,9 +18,10 @@ solana:
       ws: wss://rpc.ankr.com/solana_devnet/ws/${ANKR_API_KEY}
 
 # Privy Backend API 配置
-cobo:
+mullet:
   backend:
-    base-url: https://api.mulletfinance.xyz
+    # 测试环境必须打 test Worker——api-test.mulletfinance.xyz
+    base-url: https://api-test.mulletfinance.xyz
     api-key: ${MULLET_BACKEND_API_KEY:}
     poll-interval: 5000
     deposit-poll-interval: 10000

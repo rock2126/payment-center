@@ -18,7 +18,7 @@ solana:
       ws: wss://rpc.ankr.com/solana_devnet/ws/${ANKR_API_KEY}
 
 # Privy Backend API 配置
-cobo:
+mullet:
   backend:
     base-url: https://api.mulletfinance.xyz
     api-key: ${MULLET_BACKEND_API_KEY:}

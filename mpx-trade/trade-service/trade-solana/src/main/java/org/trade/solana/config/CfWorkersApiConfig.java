@@ -13,7 +13,7 @@ import java.math.BigDecimal;
  * 用于配置 Privy 钱包相关的 backend 服务地址
  *
  * 配置示例 (application.yml):
- * cobo:
+ * mullet:
  *   backend:
  *     base-url: https://your-backend.workers.dev
  *     api-key: your-api-key
@@ -23,7 +23,7 @@ import java.math.BigDecimal;
 @Slf4j
 @Data
 @Configuration
-@ConfigurationProperties(prefix = "cobo.backend")
+@ConfigurationProperties(prefix = "mullet.backend")
 public class CfWorkersApiConfig {
 
     /**
