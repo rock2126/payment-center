@@ -4697,12 +4697,17 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
     // 按 mint 过滤），不再依赖 musd_tasks 账本推算——账本会漏记 activity/issue
     // 类直接转账的收款地址。
     const allHolders = await fetchAllMusdOnchainHolders(c.env, db);
-    // 平台口径 = 五钱包 + 内部地址（老工作空间金库/注资中转），二者都不算"用户持有"
+    // 平台口径 = 五钱包 + 内部地址（老工作空间金库/注资中转），二者都不算"用户持有"；
+    // "用户钱包余额/持有人数"只统计能映射到平台用户（musd_tasks 反查出 userId）的地址，
+    // 映射不到的链上持有单独归入 unattributedBalance，不混进用户口径。
     const platformAddrSet = new Set([...MUSD_WALLETS.map((w) => w.address), ...MUSD_INTERNAL_ADDRESSES]);
+    const nonPlatform = allHolders.filter((h) => !platformAddrSet.has(h.address));
+    const userHolders = nonPlatform.filter((h) => h.userId != null);
     const platformTotal = allHolders.filter((h) => platformAddrSet.has(h.address)).reduce((s, h) => s + h.balance, 0);
-    const userWalletBalance = allHolders.filter((h) => !platformAddrSet.has(h.address)).reduce((s, h) => s + h.balance, 0);
-    const circulation = platformTotal + userWalletBalance; // = 全部持有者（不含创世未发行储备）之和
-    const holderCount = allHolders.filter((h) => !platformAddrSet.has(h.address)).length;
+    const userWalletBalance = userHolders.reduce((s, h) => s + h.balance, 0);
+    const unattributedBalance = nonPlatform.filter((h) => h.userId == null).reduce((s, h) => s + h.balance, 0);
+    const circulation = platformTotal + userWalletBalance + unattributedBalance; // = 全部持有者（不含创世未发行储备）之和
+    const holderCount = userHolders.length;
 
     return c.json({
       success: true,
@@ -4715,7 +4720,8 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
         holderCount,
         agentRebate:         fmt6(agentRebate),
         activityIssued:      fmt6(activityIssued),
-        userWalletBalance:   userWalletBalance.toFixed(4), // 链上真实持有者总和 − 四个平台钱包
+        userWalletBalance:   userWalletBalance.toFixed(4), // 仅平台内用户（userId 可映射）的链上持有
+        unattributedBalance: unattributedBalance.toFixed(4), // 映射不到用户的链上持有（测试期/外部地址）
         updatedAt:           Date.now(),
       },
     });
@@ -4823,11 +4829,11 @@ tradePaymentRoutes.get('/assets/musd/holders', async (c) => {
 
     // 持有量改用链上全量持有者枚举（getProgramAccounts），不用 musd_tasks 账本推算——
     // 见 fetchAllMusdOnchainHolders 顶部注释。平台钱包 + 内部地址（老工作空间金库/
-    // 注资中转）不算"用户持有"，这里排除掉；查不到 userId 的地址仍然保留
-    // （链上真实持有，只是账本里没留下是谁，不能因为对不上用户就假装它不存在）。
+    // 注资中转）不算"用户持有"；映射不到 userId 的地址（测试期/外部持有）也不进
+    // 持有列表，与概览 userWalletBalance 口径一致（未归属总额见概览 unattributedBalance）。
     const platformAddrSet = new Set([...MUSD_WALLETS.map((w) => w.address), ...MUSD_INTERNAL_ADDRESSES]);
     let holders = (await fetchAllMusdOnchainHolders(c.env, db))
-      .filter((h) => !platformAddrSet.has(h.address));
+      .filter((h) => !platformAddrSet.has(h.address) && h.userId != null);
     if (userIdQ) holders = holders.filter((h) => (h.userId ?? '').includes(userIdQ));
     if (walletQ) holders = holders.filter((h) => h.address.includes(walletQ));
     holders.sort((a, b) => b.balance - a.balance);
