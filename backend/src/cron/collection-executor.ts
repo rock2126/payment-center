@@ -133,7 +133,7 @@ function chainAliases(chainId: string): Set<string> {
   return new Set([c]);
 }
 
-type SweepResult = { swept: number; skipped: number; failed: number; lockSkipped: number };
+type SweepResult = { swept: number; skipped: number; failed: number; lockSkipped: number; notes?: string[] };
 
 /** 按链+币种分发到对应的 sweep 原语（原生 gas 币种走 native sweep，稳定币走 token sweep）。
  * 把底层 sweep 的 {swept,skipped,failed,lockSkipped} 原样返回——executeCollection 靠
@@ -400,6 +400,18 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
       status: 'failed', note, updatedAt: Date.now(),
     }).where(eq(collectionTasks.taskId, taskId));
     console.warn(`[CollectionExec] task=${taskId} ${params.chainId}/${params.token} src=${params.source} ${note}`);
+    return { taskId, totalWallets: 0, successCount: 0, failCount: 0, totalAmount: '0' };
+  }
+
+  // 0 归集但 sweep 报告了逐地址跳过原因（未登记/余额0/入账检测未过/能量未就绪…）：
+  // 落成 failed + note 让管理员一眼看到原因，而不是与"正常空轮"无法区分的 completed/0。
+  if (!records.length && sweepResult?.notes?.length) {
+    const note = sweepResult.notes.join('；').slice(0, 500);
+    await db.update(collectionTasks).set({
+      totalWallets: 0, totalAmount: '0', successCount: 0, failCount: 0,
+      status: 'failed', note, updatedAt: Date.now(),
+    }).where(eq(collectionTasks.taskId, taskId));
+    console.warn(`[CollectionExec] task=${taskId} ${params.chainId}/${params.token} src=${params.source} 0 归集：${note}`);
     return { taskId, totalWallets: 0, successCount: 0, failCount: 0, totalAmount: '0' };
   }
 

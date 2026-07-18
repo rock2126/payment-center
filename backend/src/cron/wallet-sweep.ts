@@ -1204,7 +1204,7 @@ async function getTrc20Balance(ankrKey: string, walletAddress: string, contractA
   return resultHex ? BigInt('0x' + resultHex) : 0n;
 }
 
-export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept: number; skipped: number; failed: number; lockSkipped: number }> {
+export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept: number; skipped: number; failed: number; lockSkipped: number; notes?: string[] }> {
   // 策略驱动：TRON sweep 仅支持 USDT；若指定了非 USDT 币种则跳过
   if (opts?.token && opts.token !== 'USDT') return { swept: 0, skipped: 0, failed: 0, lockSkipped: 0 };
   const lbTronAddress = (env as any).LB_LD_TRON_ADDRESS as string | undefined;
@@ -1232,6 +1232,13 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
 
   const minTrc20 = opts?.minAmountMicro ?? MIN_TRC20_USDT;
   let swept = 0, failed = 0, lockSkipped = 0;
+  // 逐地址跳过原因（仅手动点名场景有意义）：executeCollection 把它写进任务 note，
+  // 让"0 归集"的任务能看出到底卡在哪，而不是无声 completed。
+  const notes: string[] = [];
+  if (addrSet && scanWallets.length < addrSet.size) {
+    const known = new Set(scanWallets.map(w => w.address));
+    for (const a of addrSet) if (!known.has(a)) notes.push(`${a.slice(0, 12)}… 不在存款地址登记表，无法归集`);
+  }
 
   // 并发分块查 TRC-20 余额（300+ 地址串行会超 Worker 时限），只保留有余额的地址。
   // ⚠️ 入账检测不能拿 minTrc20（策略 trigger_amount，"值不值得广播归集"的门槛）卡门——那是
@@ -1290,6 +1297,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       // 之前锁挡在最前面会导致自动巡检哪怕不打算真的收，也把地址锁住 90 秒。
       if (!w.userId || w.userId === 'unknown') {
         console.warn(`[WalletSweep:TRON-USDT] ⏭️ ${w.address.slice(0,12)}… 无 userId，跳过（避免未上账扫走）`);
+        notes.push(`${w.address.slice(0, 12)}… 无归属用户，跳过（避免未上账扫走）`);
         skipped++;
         continue;
       }
@@ -1300,11 +1308,13 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         }
       } catch (depositErr: any) {
         console.warn(`[WalletSweep:TRON-USDT] ⏭️ ${w.address.slice(0,12)}… 入账检测失败，本轮不扫: ${depositErr.message}`, depositErr);
+        notes.push(`${w.address.slice(0, 12)}… 入账检测失败（${String(depositErr.message).slice(0, 80)}），跳过防吞单`);
         skipped++;
         continue;
       }
       if (!(await depositCursorFresh(env, 'tron', 'USDT', w.address, latestBlockRound, 100))) {
         console.warn(`[WalletSweep:TRON-USDT] ⏭️ ${w.address.slice(0,12)}… 检测游标未追平链头（最近一次检测未成功推进），本轮不扫`);
+        notes.push(`${w.address.slice(0, 12)}… 入账检测游标未追平链头，跳过防吞单`);
         skipped++;
         continue;
       }
@@ -1361,6 +1371,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       }
       if (!energyReady || !bandwidthOk) {
         console.warn(`[WalletSweep:TRON-USDT] ${w.address.slice(0,12)}… ${!energyReady ? '能量未就绪' : '带宽不足'}，本轮跳过（不自烧 TRX）`);
+        notes.push(`${w.address.slice(0, 12)}… ${!energyReady ? '能量未就绪（激活/TronSave 租赁失败）' : '带宽不足'}，跳过`);
         skipped++;
         continue;
       }
@@ -1432,7 +1443,12 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
     await new Promise(r => setTimeout(r, 1200));
   }
 
-  return { swept, skipped, failed, lockSkipped };
+  // 手动点名但所选地址链上余额全为 0（比如页面数据过期、或已被自动归集收走）
+  if (addrSet && scanWallets.length > 0 && funded.length === 0) {
+    notes.push('所选地址链上 USDT 余额为 0（可能已被自动归集收走或页面数据过期）');
+  }
+
+  return { swept, skipped, failed, lockSkipped, notes };
 }
 
 // ── 主入口 ────────────────────────────────────────────────────────────────────

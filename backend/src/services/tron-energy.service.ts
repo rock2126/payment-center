@@ -259,10 +259,48 @@ export async function ensureBandwidthTrx(
     const tronWeb = new TronWeb({ fullHost, privateKey: sponsorKey });
     const tx = await tronWeb.trx.sendTransaction(userAddress, trxSun);
     const txHash = (tx as any)?.txid || (tx as any)?.transaction?.txID || '';
+    // sendTransaction 广播被节点拒绝（如赞助钱包余额不足）时仍返回带 txID 的对象，
+    // result 标志才是广播是否被接受的真值——只取 txid 会把被拒的转账当成功，
+    // 下游白等 15s 激活后 TronSave 照样 TSAS:466。
+    if ((tx as any)?.result !== true) {
+      const code = (tx as any)?.code || '';
+      const msg  = (tx as any)?.message ? Buffer.from((tx as any).message, 'hex').toString() : '';
+      console.error(`[TronEnergy] 激活转账被节点拒绝 ${userAddress}: ${code} ${msg}`);
+      return { sent: false };
+    }
     console.log(`[TronEnergy] 激活账户：sent ${trxSun / 1e6} TRX to ${userAddress}, tx=${txHash}`);
     return { sent: true, txHash };
   } catch (e: any) {
     console.error('[TronEnergy] account activation TRX transfer failed:', e?.message ?? e);
     return { sent: false };
   }
+}
+
+/** 账户是否已在 TRON 链上激活（未激活账户 getaccount 返回空对象）。查询失败时抛错，由调用方决定按哪边处理。 */
+export async function isTronAccountActivated(address: string, env: Env): Promise<boolean> {
+  const base = env.ANKR_API_KEY ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` : TRONGRID_BASE;
+  const res = await fetch(`${base}/wallet/getaccount`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ address, visible: true }),
+  });
+  const acc = await res.json() as any;
+  return !!acc && Object.keys(acc).length > 0;
+}
+
+/**
+ * 赞助钱包状态：地址（由 TRON_SPONSOR_PRIVATE_KEY 推导）+ TRX 余额。
+ * 供手动归集前置检查：未激活地址要靠它发 2 TRX 激活，余额不足时应同步报错而不是建任务后静默失败。
+ */
+export async function getTronSponsorStatus(env: Env): Promise<{ configured: boolean; address?: string; balanceTrx?: number }> {
+  let sponsorKey = env.TRON_SPONSOR_PRIVATE_KEY;
+  if (!sponsorKey) return { configured: false };
+  if (sponsorKey.startsWith('0x') || sponsorKey.startsWith('0X')) sponsorKey = sponsorKey.slice(2);
+  const { TronWeb } = await import('tronweb');
+  const fullHost = env.ANKR_API_KEY
+    ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}`
+    : 'https://api.trongrid.io';
+  const tronWeb = new TronWeb({ fullHost, privateKey: sponsorKey });
+  const address = tronWeb.defaultAddress.base58 as string;
+  const balanceSun = await tronWeb.trx.getBalance(address).catch(() => 0);
+  return { configured: true, address, balanceTrx: balanceSun / 1e6 };
 }

@@ -5718,6 +5718,66 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
       groups.get(key)!.addresses.push(r.address);
     }
 
+    // ── 前置校验（先于锁探测：这些是"永远归集不了"的根因错误，必须最先暴露；锁只是
+    // "现在忙 90 秒后再来"的暂时状态。自动巡检失败循环会持续占锁，锁检查在前会把根因
+    // 错误永远挡在 409 后面）────────────────────────────────────────────────
+    // 实测两类"completed/0 归集"任务全部源于缺前置检查：① 勾选行来自清理前的旧页面，
+    // 地址已不在 user_deposit_addresses（sweep 按登记表取交集 → 空扫）；② TRON 地址未
+    // 激活且赞助钱包 TRX 不足（激活转账被节点拒 → TronSave TSAS:466 拒租 → 静默跳过）。
+    const precheckFailed: Array<{ chainId: string; token: string; address: string; reason: string }> = [];
+
+    // ① 登记表校验（sweep 只认 user_deposit_addresses 里的地址；BSC 复用 ETH 登记）
+    for (const g of groups.values()) {
+      const regChain = (g.chainId === 'BSC' || g.chainId === 'BNB' || g.chainId === 'BSC_BNB') ? 'ETH' : g.chainId;
+      const regRows = await db.select({ address: userDepositAddresses.address })
+        .from(userDepositAddresses)
+        .where(and(
+          eq(userDepositAddresses.chainId, regChain),
+          inArray(userDepositAddresses.address, g.addresses),
+        )).all();
+      const registered = new Set(regRows.map(r => r.address));
+      const missing = g.addresses.filter(a => !registered.has(a));
+      for (const a of missing) {
+        precheckFailed.push({ chainId: g.chainId, token: g.token, address: a, reason: '地址未在存款地址登记表中（可能已被清理），归集执行器无法处理' });
+      }
+      g.addresses = g.addresses.filter(a => registered.has(a));
+    }
+
+    // ② TRON 激活校验：未激活地址需要赞助钱包发 2 TRX 激活，赞助钱包没钱就是必然失败
+    const tronGroup = [...groups.values()].find(g => g.chainId.toUpperCase() === 'TRON');
+    if (tronGroup && tronGroup.addresses.length) {
+      const { isTronAccountActivated, getTronSponsorStatus } = await import('../services/tron-energy.service');
+      const inactive: string[] = [];
+      for (const a of tronGroup.addresses) {
+        const activated = await isTronAccountActivated(a, c.env).catch(() => true); // 查询失败按已激活放行，交给 sweep 兜底
+        if (!activated) inactive.push(a);
+      }
+      if (inactive.length) {
+        const sponsor = await getTronSponsorStatus(c.env).catch(() => ({ configured: false } as any));
+        const needTrx = inactive.length * 2;
+        if (!sponsor.configured) {
+          for (const a of inactive) precheckFailed.push({ chainId: 'TRON', token: tronGroup.token, address: a, reason: 'TRON 地址未激活且未配置赞助钱包（TRON_SPONSOR_PRIVATE_KEY），无法激活' });
+          tronGroup.addresses = tronGroup.addresses.filter(a => !inactive.includes(a));
+        } else if ((sponsor.balanceTrx ?? 0) < needTrx) {
+          for (const a of inactive) precheckFailed.push({ chainId: 'TRON', token: tronGroup.token, address: a, reason: `TRON 地址未激活，赞助钱包 ${sponsor.address} 余额 ${sponsor.balanceTrx?.toFixed(2)} TRX 不足（激活需 ${needTrx} TRX），请先充值` });
+          tronGroup.addresses = tronGroup.addresses.filter(a => !inactive.includes(a));
+        }
+        // 赞助钱包余额充足 → 放行，sweep 会先激活再租能量
+      }
+    }
+
+    for (const [gk, g] of groups) {
+      if (g.addresses.length === 0) groups.delete(gk);
+    }
+    if (groups.size === 0) {
+      return c.json({
+        success: false,
+        code: 400,
+        msg: precheckFailed[0]?.reason ?? '所选地址均无法归集',
+        data: { precheckFailed },
+      });
+    }
+
     // ⚠️ 建任务前先探一遍并发广播锁（只读，不获取/不修改锁状态）：sweep:broadcast:lock 没有
     // 主动释放机制（固定 90s TTL），命中说明这地址正被自动巡检/另一次手动操作处理。此前不查
     // 直接建任务，sweep 内部撞锁跳过后任务会落成 status=failed（0 归集）——虽然已经不再伪装成
@@ -5812,9 +5872,10 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
     })());
 
     const skipNote = skipped.length ? `；另有 ${skipped.length} 个地址正被并发占用已跳过，未建任务` : '';
+    const precheckNote = precheckFailed.length ? `；另有 ${precheckFailed.length} 个地址未通过前置检查已拒绝（详见 precheckFailed）` : '';
     return c.json({
       success: true,
-      data: { tasks, skipped, message: `已创建 ${tasks.length} 个归集任务，正在后台执行——请稍后查看归集明细获取最终结果${skipNote}` },
+      data: { tasks, skipped, precheckFailed, message: `已创建 ${tasks.length} 个归集任务，正在后台执行——请稍后查看归集明细获取最终结果${skipNote}${precheckNote}` },
     });
   } catch (err: any) {
     console.error('[collection/manualCollect] error:', err);
