@@ -364,7 +364,8 @@ export class SafeheronClient {
     const responseBody = await res.json() as SafeheronEncryptedResponse;
 
     if (responseBody.code !== 200) {
-      throw new Error(`[Safeheron] API error ${responseBody.code}: ${responseBody.message}`);
+      // 带上 API key 指纹与请求路径，便于区分是哪个 key/哪类调用被策略拒绝（如 9028）
+      throw new Error(`[Safeheron] API error ${responseBody.code}: ${responseBody.message} (path=${path}, apiKey=${this.apiKey.slice(0, 8)}…)`);
     }
 
     // 5. 解密响应：用我方私钥解密 key 字段 → AES key+IV → 解密 bizContent

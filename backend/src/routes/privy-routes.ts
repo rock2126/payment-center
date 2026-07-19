@@ -504,15 +504,23 @@ export function createCoboRoutes() {
 
           const { createTransactionService } = await import('../services/safeheron/transaction.service');
           const txService = createTransactionService(c.env as any);
-          const sfResult = await txService.withdraw({
-            hotWalletId,
-            hotWalletAddress,
-            toAddress: toAddress!,
-            coin: coinKey,
-            chainType,
-            amount: netWithdrawAmount!,  // 真实出金 = amount - serviceFee（MUSD 回收已按 amount 在 Step1 完成）
-            idempotencyKey: `withdraw:${requestId}`,
-          });
+          let sfResult;
+          try {
+            sfResult = await txService.withdraw({
+              hotWalletId,
+              hotWalletAddress,
+              toAddress: toAddress!,
+              coin: coinKey,
+              chainType,
+              amount: netWithdrawAmount!,  // 真实出金 = amount - serviceFee（MUSD 回收已按 amount 在 Step1 完成）
+              idempotencyKey: `withdraw:${requestId}`,
+            });
+          } catch (sfErr: any) {
+            // 错误富化：出金热钱包（地址+accountKey+分档）、币种、目的地，直接透传给 Java 日志
+            const ctx = `fromWallet=${hotWalletAddress} (accountKey=${hotWalletId}, tier=${useL2 ? 'L2' : 'L1'}, env=${walletIdKey}) coin=${coinKey} to=${toAddress} amount=${netWithdrawAmount}`;
+            console.error(`[Withdraw:Safeheron] create failed: ${sfErr?.message} | ${ctx}`);
+            throw new Error(`${sfErr?.message ?? sfErr} | ${ctx}`);
+          }
 
           console.log('[Withdraw:Safeheron] Submitted:', { requestId, txKey: sfResult.txKey, toAddress, amount, netWithdrawAmount, serviceFee, coinKey, chainType, detectedChain, totalMs: Date.now() - reqStart });
 

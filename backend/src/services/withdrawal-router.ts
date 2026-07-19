@@ -186,15 +186,23 @@ export async function executeWithdrawal(env: Env, params: WithdrawalParams): Pro
       const coin = CHAIN_TO_COIN[params.toChain]?.(params.toToken) ?? params.toToken;
       const chainType = CHAIN_TYPE[params.toChain] ?? params.toChain.toUpperCase();
 
-      const tx = await txService.withdraw({
-        hotWalletId: hotWallet.walletId,
-        hotWalletAddress: hotWallet.address,
-        toAddress: params.toAddress,
-        coin,
-        chainType,
-        amount: params.amount,
-        idempotencyKey: `withdraw:${params.withdrawalId}`,
-      });
+      let tx;
+      try {
+        tx = await txService.withdraw({
+          hotWalletId: hotWallet.walletId,
+          hotWalletAddress: hotWallet.address,
+          toAddress: params.toAddress,
+          coin,
+          chainType,
+          amount: params.amount,
+          idempotencyKey: `withdraw:${params.withdrawalId}`,
+        });
+      } catch (sfErr: any) {
+        // 错误富化：出金热钱包（地址+accountKey）、币种、目的地，直接透传给调用方日志
+        const ctx = `fromWallet=${hotWallet.address} (accountKey=${hotWallet.walletId}) coin=${coin} to=${params.toAddress} amount=${params.amount}`;
+        console.error(`[WithdrawalRouter] Safeheron create failed: ${sfErr?.message} | ${ctx}`);
+        throw new Error(`${sfErr?.message ?? sfErr} | ${ctx}`);
+      }
       chainOutTxHash = tx.txHash;
 
     } else if (route === 'swap') {
