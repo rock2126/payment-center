@@ -462,6 +462,20 @@ export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; b
           AND ((sf.tx_hash IS NOT NULL AND sf.tx_hash != '') OR sf.status IN ('success', 'failed', 'rejected')))
   `).bind(now).run();
 
+  // 4.6) 出金失败退回任务 executed_at 自愈回填：4.5 推终态时 musd_transactions 的链上时间
+  //      （traded_at，由 Safeheron 流水回填步骤写入）可能还没就绪，这里每轮补挂——
+  //      管理后台「发放/回收明细」的时间列即 executed_at，缺失会显示"–"
+  await d1.prepare(`
+    UPDATE musd_tasks SET
+      executed_at = (SELECT t.traded_at FROM musd_transactions t WHERE t.signature = musd_tasks.tx_hash),
+      updated_at = ?1
+    WHERE musd_tasks.task_id LIKE 'mint:musd-refund:%'
+      AND musd_tasks.executed_at IS NULL
+      AND musd_tasks.tx_hash IS NOT NULL AND musd_tasks.tx_hash != ''
+      AND EXISTS (SELECT 1 FROM musd_transactions t
+        WHERE t.signature = musd_tasks.tx_hash AND t.traded_at IS NOT NULL)
+  `).bind(now).run();
+
   // 5) burn 状态推进（musd_transactions 终态由 confirmPendingMusdTxs 维护）
   const prom = await d1.prepare(`
     UPDATE musd_tasks SET

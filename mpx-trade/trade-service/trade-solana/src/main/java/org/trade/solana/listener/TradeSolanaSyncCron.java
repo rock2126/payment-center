@@ -654,7 +654,7 @@ public class TradeSolanaSyncCron {
             case 4:
                 return "changeType=4(成交盈利/退款): LD结算钱包musd_ld(Safeheron签) → 用户MUSD钱包";
             case 5:
-                return "changeType=5(划转): 用户↔用户(USDC) + 源侧burn MUSD(Privy签)";
+                return "changeType=5(划转): 用户↔用户(MUSD) + 源侧转 MUSD(Privy签)";
             case 6:
                 if (entity != null && TradeSyncType.GIFT.equals(entity.getType())) {
                     return "changeType=6(赠金,type=60): 平台钱包musd_activity(Safeheron签) → 用户MUSD钱包";
