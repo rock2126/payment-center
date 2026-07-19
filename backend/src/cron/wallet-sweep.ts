@@ -747,52 +747,21 @@ export async function sweepTronNative(env: Env, opts?: SweepOpts): Promise<{ swe
     }
 
     try {
-      // 1. 构建 TRX 转账交易
-      const createResp = await fetch(
-        `https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/createtransaction`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            owner_address: w.address,
-            to_address:    lbAddress,
-            amount:        sendSun,
-            visible:       true,
-          }),
-        }
-      );
-      const unsignedTx = await createResp.json() as any;
-      if (!unsignedTx.txID) throw new Error(`createtransaction failed: ${JSON.stringify(unsignedTx)}`);
-
-      // 2. Privy raw_sign
-      const txIdHex = unsignedTx.txID.startsWith('0x') ? unsignedTx.txID : `0x${unsignedTx.txID}`;
-      const signResp = await privy.wallets().rawSign(w.walletId, {
+      // Privy tron_sendTransaction 直发：Privy 补 ref_block/expiration、签名并广播。
+      // 不能改回 raw_sign——转账白名单 policy 按 TransferContract.to_address 放行，
+      // raw_sign 签的是裸 hash 无收款人信息，挂 policy 后会被全拦（misc/privy_tron_policy_test 实测）。
+      const resp = await privy.wallets().tron().sendTransaction(w.walletId, {
+        caip2: 'tron:mainnet',
+        params: { raw_data: { contract: [{
+          type: 'TransferContract',
+          owner_address: tronBase58ToHex41(w.address),
+          to_address:    tronBase58ToHex41(lbAddress),
+          amount:        sendSun,
+        }] } },
         authorization_context: auth,
-        params: { hash: txIdHex },
       });
-      const sigHex = signResp.signature.startsWith('0x')
-        ? signResp.signature.slice(2)
-        : signResp.signature;
-
-      // 3. 广播（先试 1b，失败试 1c）
-      let txid: string | null = null;
-      for (const recovery of ['1b', '1c']) {
-        const signedTx = { ...unsignedTx, signature: [sigHex + recovery] };
-        const bcastResp = await fetch(
-          `https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/broadcasttransaction`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(signedTx),
-          }
-        );
-        const bcastData = await bcastResp.json() as any;
-        if (bcastData.result) { txid = bcastData.txid; break; }
-        if (bcastData.code !== 'SIGERROR') {
-          throw new Error(`TRON broadcast failed: ${bcastData.code} ${bcastData.message}`);
-        }
-      }
-      if (!txid) throw new Error('TRON broadcast failed for both 1b and 1c recovery IDs');
+      const txid = resp.hash;
+      if (!txid) throw new Error(`tron_sendTransaction returned no hash: ${JSON.stringify(resp)}`);
 
       // 广播后立刻落库（confirming），回执/手续费由 reconciler 用 TRON 原生 API 异步推进
       console.log(`[WalletSweep:TRON-NATIVE] 📤 已广播 ${w.address.slice(0,12)}… ${sendSun / 1e6} TRX → LB txid=${txid}`);
@@ -1171,6 +1140,11 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
 const TRON_USDT_CONTRACT  = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
 const TRON_ENERGY_FEE_SUN = 15_000_000; // 15 TRX energy 上限
 
+/** TRON Base58Check → 41 前缀 21-byte hex（Privy tron_sendTransaction 要求的地址格式）*/
+function tronBase58ToHex41(addr: string): string {
+  return `41${tronBase58ToHex20(addr)}`;
+}
+
 /** TRON Base58Check → 20-byte EVM 兼容 hex（用于 ABI 参数编码）*/
 function tronBase58ToHex20(addr: string): string {
   const ALPHA = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
@@ -1376,46 +1350,26 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         continue;
       }
 
-      // 构建 TRC-20 transfer 未签名交易
-      const parameter = `000000000000000000000000${lbHex}${balance.toString(16).padStart(64, '0')}`;
-      const triggerResp = await fetch(`https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/triggersmartcontract`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          owner_address:     w.address,
-          contract_address:  TRON_USDT_CONTRACT,
-          function_selector: 'transfer(address,uint256)',
-          parameter,
-          fee_limit:         TRON_ENERGY_FEE_SUN,
-          call_value:        0,
-          visible:           true,
-        }),
-      });
-      const triggerData = await triggerResp.json() as any;
-      const unsignedTx  = triggerData?.transaction;
-      if (!unsignedTx?.txID) throw new Error(`triggersmartcontract failed: ${JSON.stringify(triggerData)}`);
-
-      // Privy raw_sign
-      const txIdHex  = unsignedTx.txID.startsWith('0x') ? unsignedTx.txID : `0x${unsignedTx.txID}`;
-      const signResp = await privy.wallets().rawSign(w.walletId, {
+      // TRC-20 transfer calldata：transfer(address,uint256) 选择子 a9059cbb + 收款人 + 数额
+      const data = `a9059cbb000000000000000000000000${lbHex}${balance.toString(16).padStart(64, '0')}`;
+      // Privy tron_sendTransaction 直发（同 TRX 归集，raw_sign 会被白名单 policy 全拦，勿改回）。
+      // fee_limit 在 raw_data 顶层（放 contract 里会被 Privy 拒 Unrecognized key）。
+      const resp = await privy.wallets().tron().sendTransaction(w.walletId, {
+        caip2: 'tron:mainnet',
+        params: { raw_data: {
+          fee_limit: TRON_ENERGY_FEE_SUN,
+          contract: [{
+            type: 'TriggerSmartContract',
+            owner_address:    tronBase58ToHex41(w.address),
+            contract_address: tronBase58ToHex41(TRON_USDT_CONTRACT),
+            data,
+            call_value: 0,
+          }],
+        } },
         authorization_context: auth,
-        params: { hash: txIdHex },
       });
-      const sigHex = signResp.signature.startsWith('0x') ? signResp.signature.slice(2) : signResp.signature;
-
-      // 广播（1b / 1c 恢复）
-      let txid: string | null = null;
-      for (const recovery of ['1b', '1c']) {
-        const bcastResp = await fetch(`https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/broadcasttransaction`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...unsignedTx, signature: [sigHex + recovery] }),
-        });
-        const bcastData = await bcastResp.json() as any;
-        if (bcastData.result) { txid = bcastData.txid; break; }
-        if (bcastData.code !== 'SIGERROR') throw new Error(`TRON broadcast: ${bcastData.code} ${bcastData.message}`);
-      }
-      if (!txid) throw new Error('TRON USDT broadcast failed for both 1b and 1c');
+      const txid = resp.hash;
+      if (!txid) throw new Error(`tron_sendTransaction returned no hash: ${JSON.stringify(resp)}`);
 
       // 广播后立刻落库（confirming），回执/手续费由 reconciler 用 TRON 原生 API 异步推进
       console.log(`[WalletSweep:TRON-USDT] 📤 已广播 ${w.address.slice(0,12)}… ${Number(balance) / 1e6} USDT → LB txid=${txid} energyCostSun=${energyCostSun}`);

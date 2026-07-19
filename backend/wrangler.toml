@@ -77,12 +77,15 @@ PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
 PRIVY_CLIENT_ID = "client-WY6ME6viJ5LPg8qjzwjdh7MzPpZWJfPv1yBeGEmz9o1Qk"
 SESSION_SIGNER_ID = "gs9ozd6yembocb9av1h4d3kt"  # = server-sign-20260319（日常签名者 / 额外 signer）
 WALLET_OWNER_QUORUM_ID = "jo5r9cjerp19p7qh9f95buu7"  # = Mullet-Owner key quorum（新建钱包的 Owner / 根控制权）
-# 按链转账白名单 policy（创建钱包时挂载 + 巡检核对，见 utils/wallet-policy.ts / cron/privy-policy-audit.ts）
-# TRON/Solana 白名单 = Safeheron 接收地址；EVM 白名单 = prod 归集金库；MUSD = 交易钱包专用
-PRIVY_POLICY_ID_TRON = "arn9gy4ajzo5pqwjtt24nnw8"          # mullet-pro-tron-whitelist
-PRIVY_POLICY_ID_SOLANA = "uyl5f11ekvl7oe3xbj1k1rvg"        # mullet-pro-sol-whitelist
-PRIVY_POLICY_ID_EVM = "uzfo4pwbw977lmcf8q9mzypf"           # mullet-pro-eth-whitelist
-PRIVY_POLICY_ID_SOLANA_MUSD = "gqkd08la700cosylx6tp1zve"   # MUSD 交易钱包 policy
+# 按链转账白名单 policy（v2，2026-07-19 重建并 14 用例真机验证；创建钱包时挂载 + 巡检核对）。
+# 白名单须填金库 ATA 而非钱包地址、须匹配 signTransaction+SPL Transfer/Burn、EVM 须带
+# ERC-20 calldata 规则、TRON 须配合 tron_sendTransaction（raw_sign 挂任何 policy 全拦截）。
+PRIVY_POLICY_ID_TRON = "an0oj2imfb6bcxdhk9gi3vn9"          # mullet-pro-tron-v2（TRX+USDT→金库）
+PRIVY_POLICY_ID_SOLANA = "pt7frcnv4vrjq5nipbeqiu5s"        # mullet-pro-sol-collect-v2（USDC/USDT ATA+ATA程序）
+PRIVY_POLICY_ID_EVM = "vi0qo6xxzmzbdsy48og2eoy7"           # mullet-pro-evm-v2（原生+ERC20 calldata→金库）
+# musd-v3 去掉了 Burn 规则：链上从未发生过真实 Burn（划转 changeType=5 的 burn 分支从未触发），
+# 闲置规则=纯攻击面（server key 泄露可烧毁用户 MUSD）。将来启用划转 burn 须先用 owner key 加回规则。
+PRIVY_POLICY_ID_SOLANA_MUSD = "g2t3xok578e87v0bmsjwy0pv"   # mullet-pro-musd-v3（4平台钱包MUSD ATA，无Burn）
 # 历史平台钱包 owner quorum（巡检口径：这些 owner 的钱包也算平台管理，核对 policy；
 # fdfl30… = 早期 session-signer key quorum，prod 存量 2400+ 旧钱包的 owner）
 PRIVY_LEGACY_OWNER_QUORUM_IDS = "fdfl30hvw9b8uybjukk3nawh"
