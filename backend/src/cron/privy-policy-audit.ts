@@ -3,8 +3,12 @@
  *
  * 分页拉取 Privy App 下全部服务端钱包（GET /v1/wallets），逐个核对：
  *   1. policy   —— policy_ids 是否包含该链应挂的转账白名单 policy（见 utils/wallet-policy.ts）
- *   2. owner    —— owner_id 是否为 WALLET_OWNER_QUORUM_ID（Mullet-Owner；未配 quorum 时退化为 server-sign）
- *   3. signer   —— additional_signers 是否包含 SESSION_SIGNER_ID（server-sign，日常签名者；仅 quorum 模式检查）
+ *   2. signer   —— additional_signers 是否包含 SESSION_SIGNER_ID（server-sign，日常签名者；仅 quorum 模式检查）
+ *   3. 新钱包准入 —— created_at ≥ 2026-07-19 的钱包 owner 必须是 Mullet-Owner（WALLET_OWNER_QUORUM_ID），
+ *      否则报 new-bad-owner；新钱包即使 owner 不在平台组（散户级 quorum/无 owner）也纳入巡检，不再只计数。
+ *
+ * 存量旧钱包（<2026-07-19）owner 是否为 Mullet-Owner 不算违规（2026-07-19 老板拍板：不强制迁移），
+ * owner 归属仅在卡片的 owner 组 × 链 分组统计里呈现。
  *
  * 只报告、不修复：额外签名者无权 PATCH 存量钱包 policy（owner 级操作，Mullet-Owner key 冷存），
  * 发现漏挂后需人工在 Privy Dashboard 用 owner key 补挂。
@@ -21,6 +25,8 @@ const PRIVY_BASE_URL = 'https://api.privy.io';
  * 实测生产分页有重叠（fetch 6097 → 去重 3403），页数按含重叠口径留足余量。 */
 const MAX_PAGES = 150;
 const ALERT_FINGERPRINT_KV_KEY = 'privy:policy-audit:last-alert-fingerprint';
+/** 新钱包准入线：此时刻起创建的钱包强制 owner=Mullet-Owner + 挂现行 policy */
+const NEW_WALLET_CUTOFF_MS = Date.parse('2026-07-19T00:00:00Z');
 
 interface PrivyWallet {
   id: string;
@@ -36,7 +42,7 @@ export interface WalletViolation {
   walletId: string;
   address: string;
   chainType: string;
-  issues: string[]; // 'no-policy' | 'legacy-owner' | 'missing-signer'
+  issues: string[]; // 'no-policy' | 'missing-signer' | 'new-bad-owner'
   policyIds: string[];
   ownerId: string | null;
 }
@@ -137,7 +143,6 @@ export async function auditPrivyWalletPolicies(env: Env, forceAlert = false): Pr
 
   const { wallets, truncated } = await listAllWallets(env);
 
-  const expectedOwner = env.WALLET_OWNER_QUORUM_ID || env.SESSION_SIGNER_ID || '';
   const quorumMode = !!(env.WALLET_OWNER_QUORUM_ID && env.WALLET_OWNER_QUORUM_ID !== env.SESSION_SIGNER_ID);
   // 平台管理钱包的 owner 集合：当前 Owner + server-sign（旧 owner=signer 模式）+ 历史 quorum（如 fdfl30…，
   // prod 存量 2400+ 个旧钱包的 owner）。其余 owner（散户级 quorum/测试遗留）只计数不逐个报违规。
@@ -161,7 +166,9 @@ export async function auditPrivyWalletPolicies(env: Env, forceAlert = false): Pr
   const ownerGroupOf = (ownerId: string): string => {
     if (ownerId === env.WALLET_OWNER_QUORUM_ID) return 'Mullet-Owner';
     if (ownerId === env.SESSION_SIGNER_ID) return 'server-sign(旧owner)';
-    return `legacy(${ownerId.slice(0, 8)}…)`;
+    if (!ownerId) return '(无owner)';
+    if (managedOwnerIds.has(ownerId)) return `legacy(${ownerId.slice(0, 8)}…)`;
+    return `外部(${ownerId.slice(0, 8)}…)`;
   };
   const policyLabelOf = (pids: string[]): string =>
     pids.length === 0 ? '无策略' : pids.map((p) => POLICY_NAMES[p] ?? p).join('+');
@@ -171,7 +178,9 @@ export async function auditPrivyWalletPolicies(env: Env, forceAlert = false): Pr
     const ownerId = w.owner_id ?? 'null';
     ownerCounts[ownerId] = (ownerCounts[ownerId] ?? 0) + 1;
 
-    if (!managedOwnerIds.has(w.owner_id ?? '')) {
+    // 新钱包（≥准入线）不论 owner 归属都纳入巡检；旧钱包非平台 owner 只计数
+    const isNew = (w.created_at ?? 0) >= NEW_WALLET_CUTOFF_MS;
+    if (!managedOwnerIds.has(w.owner_id ?? '') && !isNew) {
       unmanaged++;
       if (unmanagedExamples.length < 10) {
         unmanagedExamples.push({ walletId: w.id, address: w.address, chainType: w.chain_type, ownerId: w.owner_id ?? null });
@@ -199,9 +208,9 @@ export async function auditPrivyWalletPolicies(env: Env, forceAlert = false): Pr
     if (expectedPolicies.length > 0 && !policyIds.some((p) => expectedPolicies.includes(p))) {
       issues.push('no-policy');
     }
-    // owner 未迁到 Mullet-Owner 的历史钱包（迁移需现 owner key 签名，人工处理）
-    if (expectedOwner && (w.owner_id ?? '') !== expectedOwner) {
-      issues.push('legacy-owner');
+    // 新钱包准入：owner 必须是 Mullet-Owner
+    if (isNew && env.WALLET_OWNER_QUORUM_ID && (w.owner_id ?? '') !== env.WALLET_OWNER_QUORUM_ID) {
+      issues.push('new-bad-owner');
     }
     if (quorumMode && (w.owner_id ?? '') === env.WALLET_OWNER_QUORUM_ID) {
       const signers = (w.additional_signers ?? []).map((s) => s.signer_id);
@@ -282,8 +291,8 @@ async function sendPolicyAuditAlert(env: Env, result: PolicyAuditResult): Promis
 
   const issueLabel: Record<string, string> = {
     'no-policy': '缺白名单policy',
-    'legacy-owner': 'Owner未迁Mullet-Owner',
     'missing-signer': '缺server-sign签名者',
+    'new-bad-owner': '新钱包(≥7.19号)Owner非Mullet-Owner',
   };
 
   // 卡片主体 = owner 组 × 链 × 策略状态 统计（Mullet-Owner 置顶、不合规在前）
