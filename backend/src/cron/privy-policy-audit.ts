@@ -272,7 +272,13 @@ export async function auditPrivyWalletPolicies(env: Env, forceAlert = false): Pr
       await env.KV?.put(ALERT_FINGERPRINT_KV_KEY, fingerprint, { expirationTtl: 7 * 86400 });
     }
   } else {
-    // 全部合规：清指纹，下次再出现违规能立刻告警
+    // 全部合规：从"有违规"转绿的那一轮（指纹还在）或手动触发时推绿色确认卡；
+    // 持续全绿的常规轮次不重复推。随后清指纹，下次再出现违规能立刻告警。
+    const lastFingerprint = await env.KV?.get(ALERT_FINGERPRINT_KV_KEY);
+    if (forceAlert || lastFingerprint) {
+      await sendPolicyAuditAlert(env, result);
+      result.alerted = true;
+    }
     await env.KV?.delete(ALERT_FINGERPRINT_KV_KEY);
   }
 
@@ -326,7 +332,9 @@ async function sendPolicyAuditAlert(env: Env, result: PolicyAuditResult): Promis
 
   const envLabel = env.NODE_ENV === 'production' ? '' : `[${env.NODE_ENV ?? '?'}] `;
   await sendLarkTable(
-    `🛡️ ${envLabel}Privy 钱包策略巡检：${result.violations.length} 个钱包不合规`,
+    result.violations.length > 0
+      ? `🛡️ ${envLabel}Privy 钱包策略巡检：${result.violations.length} 个钱包不合规`
+      : `✅ ${envLabel}Privy 钱包策略巡检：全部合规（${result.managed} 个平台钱包）`,
     new Date().toISOString(),
     rows,
     footer,
