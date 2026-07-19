@@ -9,7 +9,7 @@ import { Hono } from 'hono';
 import type { Env } from '../index';
 import { createKMSSigner, KMSSigner } from '../services/kms-signer';
 import { createMultiSignerManager, MultiSignerManager } from '../services/multi-signer';
-import { PrivyClient as PrivyServerClient } from '@privy-io/server-auth';
+import { getPrivyServerAuthClient } from '../utils/privy-client';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -135,10 +135,7 @@ app.post('/sign', async (c) => {
   }
   const userAccessToken = authHeader.substring(7);
   try {
-    const privyServer = new PrivyServerClient(
-      c.env.PRIVY_APP_ID || '',
-      c.env.PRIVY_APP_SECRET || ''
-    );
+    const privyServer = getPrivyServerAuthClient(c.env);
     const claims = await privyServer.verifyAuthToken(userAccessToken);
     console.log('[KMS Sign] User verified:', claims.userId);
   } catch {
@@ -216,10 +213,7 @@ app.post('/multi-sign', async (c) => {
   
   try {
     // 验证 Privy token
-    const privyServer = new PrivyServerClient(
-      c.env.PRIVY_APP_ID || '',
-      c.env.PRIVY_APP_SECRET || ''
-    );
+    const privyServer = getPrivyServerAuthClient(c.env);
     const claims = await privyServer.verifyAuthToken(userAccessToken);
     console.log('[KMS Multi-Sign] User verified:', claims.userId);
     
@@ -305,10 +299,7 @@ app.post('/raw-sign', async (c) => {
   
   try {
     // 验证 Privy token
-    const privyServer = new PrivyServerClient(
-      c.env.PRIVY_APP_ID || '',
-      c.env.PRIVY_APP_SECRET || ''
-    );
+    const privyServer = getPrivyServerAuthClient(c.env);
     const claims = await privyServer.verifyAuthToken(userAccessToken);
     console.log('[KMS Raw-Sign] User verified:', claims.userId);
     

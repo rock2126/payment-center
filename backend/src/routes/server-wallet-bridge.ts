@@ -12,9 +12,12 @@
  */
 
 import { Hono } from 'hono';
-import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
-import { PrivyClient, type AuthorizationContext } from '@privy-io/node';
+import type { PrivyClient, AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
+import {
+  getPrivyServerAuthClient as sharedGetPrivyServerAuthClient,
+  getPrivyNodeClient as sharedGetPrivyNodeClient,
+} from '../utils/privy-client';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -72,17 +75,11 @@ const TOKEN_CONFIG: Record<string, Record<string, { address: string; decimals: n
 
 // Privy 客户端
 function getPrivyServerAuthClient(env: Env) {
-  return new PrivyServerAuthClient(
-    env.PRIVY_APP_ID || '',
-    env.PRIVY_APP_SECRET || ''
-  );
+  return sharedGetPrivyServerAuthClient(env);
 }
 
 function getPrivyNodeClient(env: Env) {
-  return new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
-  });
+  return sharedGetPrivyNodeClient(env);
 }
 
 function getAuthorizationContext(env: Env): AuthorizationContext {

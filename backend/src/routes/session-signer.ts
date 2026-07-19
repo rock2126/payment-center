@@ -4,7 +4,7 @@
  */
 
 import { Hono } from 'hono';
-import { PrivyClient } from '@privy-io/server-auth';
+import { getPrivyServerAuthClient } from '../utils/privy-client';
 
 const app = new Hono<{ Bindings: any }>();
 
@@ -23,18 +23,7 @@ function getPrivyClientWithAuthKey(env: any) {
     ? env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
     : env.SESSION_SIGNER_PRIVATE_KEY;
 
-  // Initialize Privy client with authorization key for session signing
-  const privy = new PrivyClient(
-    env.PRIVY_APP_ID,
-    env.PRIVY_APP_SECRET,
-    {
-      walletApi: {
-        authorizationPrivateKey: authorizationPrivateKey,
-      },
-    }
-  );
-
-  return privy;
+  return getPrivyServerAuthClient(env, authorizationPrivateKey);
 }
 
 /**
@@ -58,7 +47,7 @@ app.post('/add-session-signer', async (c) => {
     console.log('[SessionSigner] Adding session signer for wallet:', walletAddress);
 
     // Verify user token
-    const privy = new PrivyClient(c.env.PRIVY_APP_ID, c.env.PRIVY_APP_SECRET);
+    const privy = getPrivyServerAuthClient(c.env);
     const claims = await privy.verifyAuthToken(accessToken);
     console.log('[SessionSigner] User verified:', claims.userId);
 

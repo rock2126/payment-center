@@ -78,6 +78,11 @@ export interface Env {
 	PRIVY_APP_ID?: string;
 	PRIVY_CLIENT_ID?: string;
 	PRIVY_APP_SECRET?: string; // Set via: wrangler secret put PRIVY_APP_SECRET
+	// Privy IP allowlist 只认固定公网IP，Workers fetch() 出口IP是Cloudflare共享池锁不住——
+	// 不设置时回退官方域名，设置后请求改走 test/prod 机 nginx 反代（固定IP出网），
+	// 见 backend/src/utils/privy-client.ts
+	PRIVY_API_URL?: string; // 覆盖 auth.privy.io（server-auth 用户/token/webhook校验）
+	PRIVY_WALLET_API_URL?: string; // 覆盖 api.privy.io（wallet-api，两个 SDK 都用）
 	// Session Signer for server-side wallet access
 	SESSION_SIGNER_ID?: string; // Key Quorum ID from Privy Dashboard（= server-sign，日常签名者）
 	SESSION_SIGNER_PRIVATE_KEY?: string; // P-256 private key — quorum fdfl30hvw9b8uybjukk3nawh

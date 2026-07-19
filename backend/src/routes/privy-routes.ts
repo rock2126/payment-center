@@ -3,7 +3,7 @@ import { CoboApiHandler } from "../api/privy.api";
 import type { Env } from "../index";
 import type { TransactionInstruction } from "@solana/web3.js";
 import { createServerWalletWithPolicy } from "../utils/wallet-policy";
-import { PrivyClient } from "@privy-io/node";
+import { getPrivyNodeClient as sharedGetPrivyNodeClient } from "../utils/privy-client";
 import { drizzle } from "drizzle-orm/d1";
 import { eq } from "drizzle-orm";
 import * as coboSchema from "../database/privy-schema";
@@ -27,10 +27,7 @@ import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 
 // Initialize Privy Node client (for wallets)
 function getPrivyNodeClient(env: Env) {
-  return new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
-  });
+  return sharedGetPrivyNodeClient(env);
 }
 
 /**
@@ -1448,11 +1445,7 @@ export function createCoboRoutes() {
       }
 
       // 创建 Privy Server Wallet
-      const { PrivyClient } = await import('@privy-io/node');
-      const privyNode = new PrivyClient({
-        appId: c.env.PRIVY_APP_ID || '',
-        appSecret: c.env.PRIVY_APP_SECRET || '',
-      });
+      const privyNode = getPrivyNodeClient(c.env);
 
       const authKeyId = c.env.SESSION_SIGNER_ID;
       if (!authKeyId) {
@@ -2406,10 +2399,7 @@ async function handlePrivyTransfer(
   console.log('[LB/LD Transfer] Signing via Privy (sign-only, no broadcast)...');
 
   // Initialize Privy client
-  const privyNode = new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
-  });
+  const privyNode = getPrivyNodeClient(env);
 
   // Get authorization context for LB/LD wallet
   const authContext = {
@@ -2673,10 +2663,7 @@ async function handleUserPrivyTransfer(
   console.log('[User Transfer] Signing via Privy (sign-only, no broadcast)...');
 
   // Initialize Privy client
-  const privyNode = new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
-  });
+  const privyNode = getPrivyNodeClient(env);
 
   // Get authorization context for user wallet
   // server-sign policy wallets: no authorization_private_keys needed (authorized by app secret)

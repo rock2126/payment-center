@@ -11,7 +11,8 @@
  * 防重：每个钱包 24h 内只扫一次（KV key: sweep:done:{walletId}）
  */
 
-import { PrivyClient } from '@privy-io/node';
+import type { PrivyClient } from '@privy-io/node';
+import { getPrivyNodeClient } from '../utils/privy-client';
 import { drizzle } from 'drizzle-orm/d1';
 import { eq, and, inArray } from 'drizzle-orm';
 import type { Env } from '../index';
@@ -124,10 +125,7 @@ async function fetchAllActiveWallets(
 // ── Privy 工具函数 ────────────────────────────────────────────────────────────
 
 function getPrivyClient(env: Env): PrivyClient {
-  return new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
-  });
+  return getPrivyNodeClient(env);
 }
 
 function getAuthContext(env: Env) {

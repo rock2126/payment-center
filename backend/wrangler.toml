@@ -91,6 +91,9 @@ PRIVY_POLICY_ID_SOLANA_MUSD = "tkxpwv569ey5kgr2jbrjcdjb"   # mullet-pro-musd-v4
 # 历史平台钱包 owner quorum（巡检口径：这些 owner 的钱包也算平台管理，核对 policy；
 # fdfl30… = 早期 session-signer key quorum，prod 存量 2400+ 旧钱包的 owner）
 PRIVY_LEGACY_OWNER_QUORUM_IDS = "fdfl30hvw9b8uybjukk3nawh"
+# Privy IP allowlist 反代（生产机 95.41.55.195 固定公网IP出网，见 backend/src/utils/privy-client.ts）
+PRIVY_API_URL = "https://privy-auth-prod.mulletfinance.xyz"
+PRIVY_WALLET_API_URL = "https://privy-api-prod.mulletfinance.xyz"
 # ⚠️ Privy secrets — set via wrangler secret put:
 # wrangler secret put PRIVY_WEBHOOK_SIGNING_KEY
 # wrangler secret put PRIVY_APP_SECRET
@@ -310,6 +313,9 @@ PRIVY_APP_ID = "cmrpy5qfi004x0clcecc869ue"
 PRIVY_CLIENT_ID = "client-WY6bLq1aPJRPjUyLYtijG5wAZuYcSsoHdqfVUWhmW8SmF" # Mullet-test App 自己的 client id（2026-07-18）
 SESSION_SIGNER_ID = "kkrnfyq729f38qobiev5f7k5"
 WALLET_OWNER_QUORUM_ID = "kkrnfyq729f38qobiev5f7k5"
+# Privy IP allowlist 反代（测试机 95.40.93.57 固定公网IP出网，dev 与 test 共用同一 Privy App）
+PRIVY_API_URL = "https://privy-auth-test.mulletfinance.xyz"
+PRIVY_WALLET_API_URL = "https://privy-api-test.mulletfinance.xyz"
 # ⚠️ PRIVY_POLICY_ID_* 未配置：policy 属于各 App 私有，test App（cmrpy5qfi）还没建
 # 转账白名单 policy；建好后在此补上（缺省 = 创建不挂 policy、巡检不报缺）
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
@@ -385,6 +391,9 @@ PRIVY_CLIENT_ID = "client-WY6bLq1aPJRPjUyLYtijG5wAZuYcSsoHdqfVUWhmW8SmF" # Mulle
 # 新 test App 单 quorum 结构：owner quorum 即服务端签名者（不同于生产 App 的 owner/signer 双实体）
 SESSION_SIGNER_ID = "kkrnfyq729f38qobiev5f7k5"
 WALLET_OWNER_QUORUM_ID = "kkrnfyq729f38qobiev5f7k5" # 2026-07-18 确认，新 test App owner quorum
+# Privy IP allowlist 反代（测试机 95.40.93.57 固定公网IP出网）
+PRIVY_API_URL = "https://privy-auth-test.mulletfinance.xyz"
+PRIVY_WALLET_API_URL = "https://privy-api-test.mulletfinance.xyz"
 # ⚠️ PRIVY_POLICY_ID_* 未配置：policy 属于各 App 私有，test App（cmrpy5qfi）还没建
 # 转账白名单 policy；建好后在此补上（缺省 = 创建不挂 policy、巡检不报缺）
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"

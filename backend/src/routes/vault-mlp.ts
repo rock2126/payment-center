@@ -578,11 +578,8 @@ async function executeRedeemAudit(
   tx.add(ix);
 
   // 使用 Privy Node 客户端签名并发送
-  const { PrivyClient } = await import('@privy-io/node');
-  const privy = new PrivyClient({
-    appId: env.PRIVY_APP_ID ?? '',
-    appSecret: env.PRIVY_APP_SECRET ?? '',
-  });
+  const { getPrivyNodeClient } = await import('../utils/privy-client');
+  const privy = getPrivyNodeClient(env);
 
   const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
 
