@@ -92,8 +92,10 @@ export interface Env {
 	PRIVY_POLICY_ID_EVM?: string;
 	// 历史平台钱包 owner quorum（逗号分隔）——巡检把这些 owner 的钱包算平台管理并核对 policy
 	PRIVY_LEGACY_OWNER_QUORUM_IDS?: string;
-	// 环境分群错误告警 webhook（error-alert.ts / privy-policy-audit.ts）
+	// 环境分群错误告警 webhook（error-alert.ts；policy 巡检未配独立群时的回退）
 	LARK_ERROR_WEBHOOK_URL?: string;
+	// Privy 钱包策略巡检独立告警群（privy-policy-audit.ts）
+	LARK_POLICY_AUDIT_WEBHOOK_URL?: string;
 	// TRON Network Configuration
 	TRONGRID_API_KEY?: string;
 	ANKR_API_KEY?: string;

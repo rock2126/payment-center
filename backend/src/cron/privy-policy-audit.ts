@@ -210,9 +210,10 @@ export async function auditPrivyWalletPolicies(env: Env, forceAlert = false): Pr
 const MAX_ALERT_ROWS = 20;
 
 async function sendPolicyAuditAlert(env: Env, result: PolicyAuditResult): Promise<void> {
-  const webhookUrl = env.LARK_ERROR_WEBHOOK_URL;
+  // 独立告警群（钱包策略巡检量大且是治理类信息，不挤占错误告警群）；未配置回退错误群
+  const webhookUrl = env.LARK_POLICY_AUDIT_WEBHOOK_URL || env.LARK_ERROR_WEBHOOK_URL;
   if (!webhookUrl) {
-    console.warn('[PolicyAudit] LARK_ERROR_WEBHOOK_URL not configured, skip alert');
+    console.warn('[PolicyAudit] LARK_POLICY_AUDIT_WEBHOOK_URL/LARK_ERROR_WEBHOOK_URL not configured, skip alert');
     return;
   }
 

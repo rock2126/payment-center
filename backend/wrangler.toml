@@ -103,6 +103,8 @@ PRIVY_LEGACY_OWNER_QUORUM_IDS = "fdfl30hvw9b8uybjukk3nawh"
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 # 生产告警群（显式声明；代码默认值）
 LARK_ERROR_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/f0f100f4-9895-4019-8370-c3d29cc35db4"
+# Privy 钱包策略巡检独立告警群（治理类信息量大，不挤占错误群；未配置回退错误群）
+LARK_POLICY_AUDIT_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/94a6fc05-b8de-4647-a7cc-ba15b127a7f9"
 
 # ⚠️ CLOUDFLARE_API_TOKEN must be set as a secret（Account Analytics:Read 权限，用于查本 Worker
 # 自己的月请求量/计费额度，见 cron/api-usage-monitor.ts）：
