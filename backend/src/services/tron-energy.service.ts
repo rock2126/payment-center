@@ -14,8 +14,14 @@ import type { Env } from '../index';
 import { recordTronGridError } from '../utils/api-usage-tracker';
 
 const TRONGRID_BASE = 'https://api.trongrid.io';
-const TRC20_TRANSFER_ENERGY = 65_000;
-const TRC20_TRANSFER_BANDWIDTH = 268;
+export const TRC20_TRANSFER_ENERGY = 65_000;
+// 收款方从未持有过该 TRC-20（token 账户不存在）时，首笔转入要给对方创建存储，
+// 能量消耗翻倍（USDT triggerconstantcontract 实测 130,285，其中动态惩罚占 100,635——
+// 惩罚随 USDT 合约热度浮动，不能按实测值顶格租）。按 65k 租会在 6.5 万处 Out of Energy：
+// 交易 FAILED 且烧掉 fee_limit 内的 TRX（2026-07-19 新 TRON 归集金库两笔实败）。
+export const TRC20_TRANSFER_ENERGY_NEW_RECIPIENT = 150_000;
+// TriggerSmartContract 实测消耗 ~338 bytes（2026-07-19 失败归集回执），268 偏乐观会误判"够用"
+const TRC20_TRANSFER_BANDWIDTH = 350;
 const FREE_BANDWIDTH_PER_DAY = 600;
 
 export interface EnergyStatus {
@@ -46,24 +52,30 @@ export async function checkEnergy(address: string, env: Env): Promise<EnergyStat
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (apiKey) headers['TRON-PRO-API-KEY'] = apiKey;
 
-  const res = await fetch(`${TRONGRID_BASE}/v1/accounts/${address}/resources`, {
+  // 资源查询走节点原生 POST /wallet/getaccountresource。
+  // ⚠️ 此前用的 GET /v1/accounts/{addr}/resources 在 TronGrid 上并不存在（任何地址都 404），
+  // 叠加 404 分支乐观返回 hasEnoughBandwidth=true，带宽检查形同虚设——带宽/TRX 双空的地址
+  // 照样广播，被节点拒 BANDWITH_ERROR（2026-07-19 归集实败）。
+  const base = env.ANKR_API_KEY ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` : TRONGRID_BASE;
+  const res = await fetch(`${base}/wallet/getaccountresource`, {
+    method: 'POST',
     headers,
+    body: JSON.stringify({ address, visible: true }),
   });
 
   if (!res.ok) {
-    // 404 是未激活地址的正常响应（从未上链过的新地址），不算 TronGrid 故障，不计入错误监控。
-    if (res.status !== 404) {
-      console.error(`[TronEnergy] checkEnergy failed for ${address}: ${res.status}`);
-      if (env.D1_SAFEHERON_DATABASE) recordTronGridError(env.D1_SAFEHERON_DATABASE).catch(() => {});
-    }
+    console.error(`[TronEnergy] checkEnergy failed for ${address}: ${res.status}`);
+    if (env.D1_SAFEHERON_DATABASE) recordTronGridError(env.D1_SAFEHERON_DATABASE).catch(() => {});
+    // 查询失败按「资源不足」保守处理：调用方会走赞助补 TRX 兜底，宁可多花 2 TRX
+    // 也不要广播一笔注定被节点拒的交易（失败还会烧掉发送方资源）。
     return {
       address,
       energy: 0,
-      bandwidth: FREE_BANDWIDTH_PER_DAY,
+      bandwidth: 0,
       energyRequired: TRC20_TRANSFER_ENERGY,
       bandwidthRequired: TRC20_TRANSFER_BANDWIDTH,
       hasEnoughEnergy: false,
-      hasEnoughBandwidth: true,
+      hasEnoughBandwidth: false,
       hasEnough: false,
     };
   }
@@ -243,9 +255,22 @@ export async function ensureBandwidthTrx(
     console.warn(`[TronEnergy] ensureBandwidthTrx 激活检查失败 ${userAddress}（按未激活处理，尝试补 TRX）: ${e.message}`, e);
   }
 
+  return sendSponsorTrx(userAddress, trxSun, env, '激活账户');
+}
+
+/**
+ * 赞助钱包 → 用户地址转 TRX（激活 / 补带宽共用底座）。
+ * result 标志才是广播被接受的真值——被节点拒绝时仍会返回带 txID 的对象，不能只取 txid。
+ */
+async function sendSponsorTrx(
+  userAddress: string,
+  trxSun: number,
+  env: Env,
+  purpose: string,
+): Promise<{ sent: boolean; txHash?: string }> {
   let sponsorKey = env.TRON_SPONSOR_PRIVATE_KEY;
   if (!sponsorKey) {
-    console.error('[TronEnergy] TRON_SPONSOR_PRIVATE_KEY 未配置，无法激活账户');
+    console.error(`[TronEnergy] TRON_SPONSOR_PRIVATE_KEY 未配置，无法${purpose}`);
     return { sent: false };
   }
   // TronWeb 要求 64 位裸 hex 私钥：容错去掉可能的 0x 前缀（错误格式会抛 "Invalid private key provided"）
@@ -259,21 +284,32 @@ export async function ensureBandwidthTrx(
     const tronWeb = new TronWeb({ fullHost, privateKey: sponsorKey });
     const tx = await tronWeb.trx.sendTransaction(userAddress, trxSun);
     const txHash = (tx as any)?.txid || (tx as any)?.transaction?.txID || '';
-    // sendTransaction 广播被节点拒绝（如赞助钱包余额不足）时仍返回带 txID 的对象，
-    // result 标志才是广播是否被接受的真值——只取 txid 会把被拒的转账当成功，
-    // 下游白等 15s 激活后 TronSave 照样 TSAS:466。
     if ((tx as any)?.result !== true) {
       const code = (tx as any)?.code || '';
       const msg  = (tx as any)?.message ? Buffer.from((tx as any).message, 'hex').toString() : '';
-      console.error(`[TronEnergy] 激活转账被节点拒绝 ${userAddress}: ${code} ${msg}`);
+      console.error(`[TronEnergy] ${purpose}转账被节点拒绝 ${userAddress}: ${code} ${msg}`);
       return { sent: false };
     }
-    console.log(`[TronEnergy] 激活账户：sent ${trxSun / 1e6} TRX to ${userAddress}, tx=${txHash}`);
+    console.log(`[TronEnergy] ${purpose}：sent ${trxSun / 1e6} TRX to ${userAddress}, tx=${txHash}`);
     return { sent: true, txHash };
   } catch (e: any) {
-    console.error('[TronEnergy] account activation TRX transfer failed:', e?.message ?? e);
+    console.error(`[TronEnergy] ${purpose} TRX transfer failed:`, e?.message ?? e);
     return { sent: false };
   }
+}
+
+/**
+ * 已激活地址的广播前带宽兜底：免费带宽被吃光（如此前失败交易扣掉 ~338 bytes）且
+ * 自持 TRX 不够烧带宽（~0.35 TRX/笔）时，赞助钱包补 2 TRX，否则 TriggerSmartContract
+ * 广播直接被节点拒 BANDWITH_ERROR（2026-07-19 归集重试实败）。
+ * ensureBandwidthTrx 只管「未激活」地址，这里管「激活了但被烧穷」的。
+ */
+export async function ensureBandwidthForBroadcast(
+  userAddress: string,
+  env: Env,
+  trxSun: number = 2_000_000,
+): Promise<{ sent: boolean; txHash?: string }> {
+  return sendSponsorTrx(userAddress, trxSun, env, '补带宽');
 }
 
 /** 账户是否已在 TRON 链上激活（未激活账户 getaccount 返回空对象）。查询失败时抛错，由调用方决定按哪边处理。 */

@@ -1205,6 +1205,24 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
   if (opts?.excludeAddresses?.size) scanWallets = scanWallets.filter((w) => !opts.excludeAddresses!.has(w.address));
 
   const minTrc20 = opts?.minAmountMicro ?? MIN_TRC20_USDT;
+
+  // 能量档位按归集目标状态动态选：金库 USDT 账户为空（从未收到过 USDT）时，首笔转入
+  // 要给收款方创建 token 存储，能量翻倍（~131k）；按 65k 租会在 6.5 万处 Out of Energy，
+  // 交易 FAILED 还烧掉发送方 fee_limit 内的 TRX（2026-07-19 新金库两笔实败）。
+  // 金库持有过 USDT 后永久回到 65k 档；查询失败按贵档处理，宁可多租不再失败。
+  const { TRC20_TRANSFER_ENERGY, TRC20_TRANSFER_ENERGY_NEW_RECIPIENT } = await import('../services/tron-energy.service');
+  let requiredEnergy: number = TRC20_TRANSFER_ENERGY;
+  try {
+    const vaultUsdt = await getTrc20Balance(ankrKey, lbTronAddress, TRON_USDT_CONTRACT);
+    if (vaultUsdt === 0n) {
+      requiredEnergy = TRC20_TRANSFER_ENERGY_NEW_RECIPIENT;
+      console.warn(`[WalletSweep:TRON-USDT] 归集金库 ${lbTronAddress.slice(0, 12)}… USDT 账户为空，本轮按首笔翻倍档租能量 ${requiredEnergy}`);
+    }
+  } catch (e: any) {
+    requiredEnergy = TRC20_TRANSFER_ENERGY_NEW_RECIPIENT;
+    console.warn(`[WalletSweep:TRON-USDT] 金库 USDT 余额查询失败（${e.message}），保守按翻倍档租能量 ${requiredEnergy}`);
+  }
+
   let swept = 0, failed = 0, lockSkipped = 0;
   // 逐地址跳过原因（仅手动点名场景有意义）：executeCollection 把它写进任务 note，
   // 让"0 归集"的任务能看出到底卡在哪，而不是无声 completed。
@@ -1316,7 +1334,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       let energyReady = false;
       let bandwidthOk = false;
       try {
-        const { ensureEnergyForCollection, ensureBandwidthTrx, checkEnergy } = await import('../services/tron-energy.service');
+        const { ensureEnergyForCollection, ensureBandwidthTrx, ensureBandwidthForBroadcast, checkEnergy } = await import('../services/tron-energy.service');
 
         // 1) 先激活账户：TronSave 对未激活地址拒租（TSAS:466），且 TRC-20 需带宽。
         //    必须在租能量「之前」给未激活账户发小额 TRX 激活（已激活则零开销返回）。
@@ -1325,21 +1343,32 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
           await new Promise(r => setTimeout(r, 15_000)); // 等激活上链（Tron ~3s/块，留余量）
         }
 
-        // 2) 租 Energy。⚠️ 返回 'none' 有两义：地址本来就有足够能量（运营手动租/外部代理，
+        // 2) 租 Energy（额度按金库状态动态选：空金库首笔翻倍档，见 requiredEnergy 计算处）。
+        //    ⚠️ 返回 'none' 有两义：地址本来就有足够能量（运营手动租/外部代理，
         //    ensure 内部短路返回）或租赁失败——只认 'rented' 会把手动充过能量的地址误判成
-        //    "没能量"而跳过，用实际链上能量状态兜底判别。
-        const er = await ensureEnergyForCollection(w.address, env);
+        //    "没能量"而跳过，用实际链上能量状态兜底判别（同样按 requiredEnergy 比较，
+        //    不能用 hasEnoughEnergy——它按 65k 常规档判断，空金库场景会放过能量不足的地址）。
+        const er = await ensureEnergyForCollection(w.address, env, requiredEnergy);
         const st = await checkEnergy(w.address, env).catch(() => null);
-        energyReady = er.action === 'rented' || !!st?.hasEnoughEnergy;
+        energyReady = er.action === 'rented' || (st?.energy ?? 0) >= requiredEnergy;
         if (er.action === 'rented' && er.costTrxSun) energyCostSun = er.costTrxSun;
 
-        // 3) 带宽两个来源任一即可：地址自持 ≥1 TRX 烧带宽，或已激活账户的每日免费带宽
-        //   （600 > 一次 TRC-20 的 268）。不能一刀切要求持有 TRX——0 TRX 但免费带宽满额的
-        //    地址完全可以免费广播。
-        const trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
+        // 3) 带宽两个来源任一即可：地址自持 ≥1 TRX 烧带宽，或已激活账户的每日免费带宽。
+        //    不能一刀切要求持有 TRX——0 TRX 但免费带宽满额的地址完全可以免费广播。
+        //    两个都没有（如此前失败交易把免费带宽和 TRX 都烧光）→ 赞助钱包补 2 TRX 再广播，
+        //    否则节点直接拒 BANDWITH_ERROR（2026-07-19 重试实败）。
+        let trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
         bandwidthOk = trxBal >= 1_000_000 || !!st?.hasEnoughBandwidth;
+        if (!bandwidthOk) {
+          const topUp = await ensureBandwidthForBroadcast(w.address, env);
+          if (topUp.sent) {
+            await new Promise(r => setTimeout(r, 15_000)); // 等补 TRX 上链
+            trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
+            bandwidthOk = trxBal >= 1_000_000;
+          }
+        }
 
-        console.log(`[WalletSweep:TRON-USDT] ⚡ energy=${er.action} ready=${energyReady} bwOk=${bandwidthOk} trx=${trxBal / 1e6} for ${w.address.slice(0,12)}… bw_sent=${bw.sent}`);
+        console.log(`[WalletSweep:TRON-USDT] ⚡ energy=${er.action} ready=${energyReady} bwOk=${bandwidthOk} trx=${trxBal / 1e6} requiredEnergy=${requiredEnergy} for ${w.address.slice(0,12)}… bw_sent=${bw.sent}`);
       } catch (e: any) {
         console.warn(`[WalletSweep:TRON-USDT] ⚡ energy ensure failed for ${w.address.slice(0,12)}…: ${e.message}`, e);
       }
@@ -1386,10 +1415,13 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       console.error(`[WalletSweep:TRON-USDT] ❌ ${w.address.slice(0,12)}… err=${e.message}`, e);
       // 能量租赁一旦成功钱就已花掉——即使后面广播/签名失败，这笔真实成本也不能丢，
       // 否则 TronSave 账单和归集 Gas 费统计对不上（花了钱却查无此单）。
+      // amountMicro 记尝试归集的金额（非 0）：任务表 totalAmount 的口径本来就是
+      // "尝试归集总额（成功+失败都计入）"，链上失败（有 hash）的记录也带原金额，
+      // 广播被拒的写 0 会让任务显示成 0.0000、跟"啥也没归集"混淆。
       await opts?.sink?.({
         chainId: 'TRON', token: 'USDT', userId: w.userId ?? undefined,
         fromAddress: w.address, toWallet: lbTronAddress ?? '',
-        amountMicro: '0', txHash: null, gasFee: energyCostSun !== '0' ? energyCostSun : null,
+        amountMicro: balance.toString(), txHash: null, gasFee: energyCostSun !== '0' ? energyCostSun : null,
         status: 'confirmation_failed',
       });
       failed++;
