@@ -41,6 +41,38 @@ export interface WalletViolation {
   ownerId: string | null;
 }
 
+/** 已知 policy id → 可读名（告警/接口展示用；不在表内的显示原始 id） */
+const POLICY_NAMES: Record<string, string> = {
+  // v1（Dashboard 手建，规则形状全错，2026-07-19 废弃）
+  arn9gy4ajzo5pqwjtt24nnw8: 'v1-tron(废弃)',
+  uyl5f11ekvl7oe3xbj1k1rvg: 'v1-sol(废弃)',
+  uzfo4pwbw977lmcf8q9mzypf: 'v1-evm(废弃)',
+  gqkd08la700cosylx6tp1zve: 'v1-musd(废弃)',
+  // v2/v3（重建并真机验证）
+  an0oj2imfb6bcxdhk9gi3vn9: 'v2-tron',
+  pt7frcnv4vrjq5nipbeqiu5s: 'v2-sol',
+  vi0qo6xxzmzbdsy48og2eoy7: 'v2-evm',
+  nyioseinwene7a4rwar4sdjn: 'v2-musd(弃用含Burn)',
+  g2t3xok578e87v0bmsjwy0pv: 'v3-musd',
+};
+
+/** 当前策略的白名单说明（告警卡片"规则说明"段；改策略时同步维护，复核跑 misc/privy_policy_v2_create.py --verify） */
+const POLICY_DESCRIPTIONS: Record<string, string> = {
+  pt7frcnv4vrjq5nipbeqiu5s: '归集金库 2hUzuY8T… 的 USDC ATA + USDT ATA；ATA 程序（仅建账户）',
+  g2t3xok578e87v0bmsjwy0pv: 'musd_manager/ld/agent/activity 四平台钱包的 MUSD ATA；ATA 程序（无 Burn）',
+  vi0qo6xxzmzbdsy48og2eoy7: '原生→金库 0x4162…B66E0216；ERC-20 限 ETH/BSC USDT/USDC 四合约且 calldata 收款人=金库',
+  an0oj2imfb6bcxdhk9gi3vn9: 'TRX→金库 TFvw…M1GgQ9；USDT 限 TR7NH… 合约且 calldata 收款人=金库',
+};
+
+/** owner 组 × 链 × 策略状态 的统计行（Lark 卡片主体） */
+export interface GroupChainPolicyStat {
+  group: string;      // Mullet-Owner / server-sign(旧owner) / legacy(fdfl30…)
+  chainType: string;
+  policyLabel: string; // 无策略 / v1-xxx(废弃) / v2-xxx / 原始id
+  count: number;
+  ok: boolean;         // 是否命中该链当前应挂的 policy
+}
+
 export interface PolicyAuditResult {
   total: number;
   byChain: Record<string, number>;
@@ -51,6 +83,8 @@ export interface PolicyAuditResult {
   unmanagedExamples: Array<{ walletId: string; address: string; chainType: string; ownerId: string | null }>;
   compliant: number;
   violations: WalletViolation[];
+  /** owner 组 × 链 × 策略状态 统计（平台管理钱包） */
+  groupStats: GroupChainPolicyStat[];
   /** owner_id 分布（top 10，含 null） */
   ownerDistribution: Record<string, number>;
   /** 达到 MAX_PAGES 上限提前截断（结果不完整） */
@@ -118,8 +152,17 @@ export async function auditPrivyWalletPolicies(env: Env, forceAlert = false): Pr
   const issueCounts: Record<string, number> = {};
   const violations: WalletViolation[] = [];
   const unmanagedExamples: PolicyAuditResult['unmanagedExamples'] = [];
+  const statCounts = new Map<string, GroupChainPolicyStat>();
   let managed = 0;
   let unmanaged = 0;
+
+  const ownerGroupOf = (ownerId: string): string => {
+    if (ownerId === env.WALLET_OWNER_QUORUM_ID) return 'Mullet-Owner';
+    if (ownerId === env.SESSION_SIGNER_ID) return 'server-sign(旧owner)';
+    return `legacy(${ownerId.slice(0, 8)}…)`;
+  };
+  const policyLabelOf = (pids: string[]): string =>
+    pids.length === 0 ? '无策略' : pids.map((p) => POLICY_NAMES[p] ?? p).join('+');
 
   for (const w of wallets) {
     byChain[w.chain_type] = (byChain[w.chain_type] ?? 0) + 1;
@@ -138,6 +181,17 @@ export async function auditPrivyWalletPolicies(env: Env, forceAlert = false): Pr
     const issues: string[] = [];
     const policyIds = w.policy_ids ?? [];
     const expectedPolicies = expectedPolicyIdsForChain(env, w.chain_type);
+
+    // owner 组 × 链 × 策略状态 统计（告警卡主体）
+    {
+      const group = ownerGroupOf(w.owner_id ?? '');
+      const label = policyLabelOf(policyIds);
+      const ok = expectedPolicies.length === 0 || policyIds.some((p) => expectedPolicies.includes(p));
+      const key = `${group}|${w.chain_type}|${label}`;
+      const row = statCounts.get(key);
+      if (row) row.count++;
+      else statCounts.set(key, { group, chainType: w.chain_type, policyLabel: label, count: 1, ok });
+    }
 
     // 该链配置了应挂 policy 才检查（test/dev 未建 policy 的链不误报）
     if (expectedPolicies.length > 0 && !policyIds.some((p) => expectedPolicies.includes(p))) {
@@ -170,6 +224,12 @@ export async function auditPrivyWalletPolicies(env: Env, forceAlert = false): Pr
   const ownerDistribution = Object.fromEntries(
     Object.entries(ownerCounts).sort((a, b) => b[1] - a[1]).slice(0, 10),
   );
+  // 排序：Mullet-Owner 组置顶，组内按链、不合规在前、数量降序
+  const groupStats = [...statCounts.values()].sort((a, b) =>
+    (a.group === 'Mullet-Owner' ? 0 : 1) - (b.group === 'Mullet-Owner' ? 0 : 1) ||
+    a.group.localeCompare(b.group) || a.chainType.localeCompare(b.chainType) ||
+    Number(a.ok) - Number(b.ok) || b.count - a.count,
+  );
 
   const result: PolicyAuditResult = {
     total: wallets.length,
@@ -179,6 +239,7 @@ export async function auditPrivyWalletPolicies(env: Env, forceAlert = false): Pr
     unmanagedExamples,
     compliant: managed - violations.length,
     violations,
+    groupStats,
     ownerDistribution,
     truncated,
     issueCounts,
@@ -223,25 +284,34 @@ async function sendPolicyAuditAlert(env: Env, result: PolicyAuditResult): Promis
     'missing-signer': '缺server-sign签名者',
   };
 
-  // 缺 policy 的排前面（资金安全风险 > owner 归属历史欠账）
-  const sorted = [...result.violations].sort(
-    (a, b) => Number(b.issues.includes('no-policy')) - Number(a.issues.includes('no-policy')),
-  );
-  const rows: LarkTableRow[] = sorted.slice(0, MAX_ALERT_ROWS).map((v) => ({
-    name: `${v.chainType} ${v.walletId}`,
-    value: v.issues.map((i) => issueLabel[i] ?? i).join(' + '),
-    address: v.address,
-    ok: false,
+  // 卡片主体 = owner 组 × 链 × 策略状态 统计（Mullet-Owner 置顶、不合规在前）
+  const rows: LarkTableRow[] = result.groupStats.slice(0, MAX_ALERT_ROWS).map((s) => ({
+    name: `${s.group} ${s.chainType}`,
+    value: `${s.policyLabel} ×${s.count}`,
+    ok: s.ok,
   }));
 
-  const hidden = result.violations.length - rows.length;
+  const hidden = result.groupStats.length - rows.length;
+
+  // 当前各链应挂策略的白名单说明（按 env 配置的现行 id 输出）
+  const currentPolicyLines = [
+    env.PRIVY_POLICY_ID_SOLANA, env.PRIVY_POLICY_ID_SOLANA_MUSD,
+    env.PRIVY_POLICY_ID_EVM, env.PRIVY_POLICY_ID_TRON,
+  ].filter((v): v is string => !!v).map((id) =>
+    `· **${POLICY_NAMES[id] ?? id}**（${id.slice(0, 8)}…）：${POLICY_DESCRIPTIONS[id] ?? '（说明未登记，跑 misc/privy_policy_v2_create.py --verify 核对）'}`);
+
   const footer = [
-    `共 ${result.total} 个钱包（平台管理 ${result.managed}，非平台 owner ${result.unmanaged} 个只计数），` +
-      `违规 ${result.violations.length} 个（${Object.entries(result.issueCounts).map(([k, n]) => `${issueLabel[k] ?? k}×${n}`).join('，')}）`,
-    hidden > 0 ? `表格仅列前 ${MAX_ALERT_ROWS} 个，全量见 GET /api/v1/wallets/policy-audit` : '',
-    result.truncated ? `⚠️ 翻页达上限 ${MAX_PAGES}×100，结果不完整` : '',
-    '补挂 policy 需钱包 owner key 签名：旧 owner(server-sign/legacy quorum)钱包可用后端持有的 key 批量补；Mullet-Owner 钱包需人工用 owner key 操作',
-  ].filter(Boolean).join('\n');
+    `共 ${result.total} 个钱包：平台管理 ${result.managed}（违规 ${result.violations.length}：` +
+      `${Object.entries(result.issueCounts).map(([k, n]) => `${issueLabel[k] ?? k}×${n}`).join('，')}），` +
+      `非平台 owner ${result.unmanaged} 个只计数`,
+    hidden > 0 ? `统计行超出 ${MAX_ALERT_ROWS} 已截断，全量+钱包明细见 GET /api/v1/wallets/policy-audit` : '钱包级明细见 GET /api/v1/wallets/policy-audit',
+    result.truncated ? `⚠️ 翻页达上限 ${MAX_PAGES}×100，结果不完整` : null,
+    '',
+    '**当前策略白名单**（复核：misc/privy_policy_v2_create.py --verify）',
+    ...currentPolicyLines,
+    '',
+    '补挂 policy 需钱包 owner key 签名：Mullet-Owner 组跑 misc/privy_owner_policy_patch.py（需 owner key）；server-sign/legacy 组可用后端持有的 key 批量补',
+  ].filter((l) => l !== null).join('\n');
 
   const envLabel = env.NODE_ENV === 'production' ? '' : `[${env.NODE_ENV ?? '?'}] `;
   await sendLarkTable(
