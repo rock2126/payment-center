@@ -171,15 +171,30 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: nu
 }
 
 /**
+ * 读取 RPC 响应并解析 JSON。Ankr 前面的 Cloudflare 边缘出错时（520/522 等）返回的是
+ * 纯文本错误页（如 "error code: 520"），直接 resp.json() 会炸出 SyntaxError 且信息全无
+ * ——这里统一转成带 HTTP 状态码和响应片段的 Error，让上层能识别并按瞬态错误重试/降噪。
+ */
+async function parseRpcJson(resp: Response): Promise<any> {
+  const text = await resp.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`RPC non-JSON response (HTTP ${resp.status}): ${text.slice(0, 100).trim()}`);
+  }
+}
+
+/**
  * 给没有备用 RPC provider 的单点调用加一次重试（新起一个 AbortController，不复用超时的旧信号）。
  * 只重试一次：多数超时是单次抖动，重试一次基本能过；再多重试只会把慢请求拖得更久没意义。
+ * JSON 解析也在重试范围内：HTTP 520 错误页在 fetch 层是"成功响应"，只有解析时才暴露。
  */
-async function fetchWithRetry(url: string, options: RequestInit, timeoutMs: number = RPC_TIMEOUT_MS): Promise<Response> {
+async function fetchJsonWithRetry(url: string, options: RequestInit, timeoutMs: number = RPC_TIMEOUT_MS): Promise<any> {
   try {
-    return await fetchWithTimeout(url, options, timeoutMs);
+    return await parseRpcJson(await fetchWithTimeout(url, options, timeoutMs));
   } catch (e) {
-    console.warn(`[fetchWithRetry] first attempt failed, retrying once: ${e instanceof Error ? e.message : e}`);
-    return await fetchWithTimeout(url, options, timeoutMs);
+    console.warn(`[fetchJsonWithRetry] first attempt failed, retrying once: ${e instanceof Error ? e.message : e}`);
+    return await parseRpcJson(await fetchWithTimeout(url, options, timeoutMs));
   }
 }
 
@@ -731,12 +746,11 @@ export async function getNewSolanaTokenTransfers(
 
     // 唯一没有备用 provider 的单点调用——只打 Ankr，超时/失败重试一次再放弃。
     const fetchSignatures = async (params: Record<string, unknown>) => {
-      const resp = await fetchWithRetry(rpcUrl, {
+      return await fetchJsonWithRetry(rpcUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Origin': 'https://api.mulletfinance.xyz' },
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getSignaturesForAddress', params: [tokenAccountAddress, params] }),
       });
-      return await resp.json() as any;
     };
 
     const sigParams: Record<string, unknown> = { limit: 30 };
