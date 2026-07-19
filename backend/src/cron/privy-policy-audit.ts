@@ -48,18 +48,20 @@ const POLICY_NAMES: Record<string, string> = {
   uyl5f11ekvl7oe3xbj1k1rvg: 'v1-sol(废弃)',
   uzfo4pwbw977lmcf8q9mzypf: 'v1-evm(废弃)',
   gqkd08la700cosylx6tp1zve: 'v1-musd(废弃)',
-  // v2/v3（重建并真机验证）
+  // v2+（重建并真机验证；sol/musd 后续版本补 Memo 放行与划转 TransferChecked 规则）
   an0oj2imfb6bcxdhk9gi3vn9: 'v2-tron',
-  pt7frcnv4vrjq5nipbeqiu5s: 'v2-sol',
+  pt7frcnv4vrjq5nipbeqiu5s: 'v2-sol(弃用缺Memo)',
   vi0qo6xxzmzbdsy48og2eoy7: 'v2-evm',
   nyioseinwene7a4rwar4sdjn: 'v2-musd(弃用含Burn)',
-  g2t3xok578e87v0bmsjwy0pv: 'v3-musd',
+  g2t3xok578e87v0bmsjwy0pv: 'v3-musd(弃用缺Memo)',
+  icoyyketweqnlpsad1uu1yqj: 'v3-sol',
+  tkxpwv569ey5kgr2jbrjcdjb: 'v4-musd',
 };
 
 /** 当前策略的白名单说明（告警卡片"规则说明"段；改策略时同步维护，复核跑 misc/privy_policy_v2_create.py --verify） */
 const POLICY_DESCRIPTIONS: Record<string, string> = {
-  pt7frcnv4vrjq5nipbeqiu5s: '归集金库 2hUzuY8T… 的 USDC ATA + USDT ATA；ATA 程序（仅建账户）',
-  g2t3xok578e87v0bmsjwy0pv: 'musd_manager/ld/agent/activity 四平台钱包的 MUSD ATA；ATA 程序（无 Burn）',
+  icoyyketweqnlpsad1uu1yqj: '归集金库 2hUzuY8T… 的 USDC/USDT ATA；ATA 程序+Memo（无资产权限）',
+  tkxpwv569ey5kgr2jbrjcdjb: '四平台钱包 MUSD ATA；TransferChecked 限 MUSD 可任意收款人（划转）；ATA+Memo；无 Burn',
   vi0qo6xxzmzbdsy48og2eoy7: '原生→金库 0x4162…B66E0216；ERC-20 限 ETH/BSC USDT/USDC 四合约且 calldata 收款人=金库',
   an0oj2imfb6bcxdhk9gi3vn9: 'TRX→金库 TFvw…M1GgQ9；USDT 限 TR7NH… 合约且 calldata 收款人=金库',
 };
