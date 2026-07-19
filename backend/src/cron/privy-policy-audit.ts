@@ -310,6 +310,28 @@ async function sendPolicyAuditAlert(env: Env, result: PolicyAuditResult): Promis
 
   const hidden = result.groupStats.length - rows.length;
 
+  // 违规钱包明细段：链+钱包ID / 问题+现挂策略+owner组 / 完整地址（缺 policy 排前，最多 MAX_ALERT_ROWS 条）
+  const ownerGroupOf = (ownerId: string | null): string => {
+    if (ownerId === env.WALLET_OWNER_QUORUM_ID) return 'Mullet-Owner';
+    if (ownerId === env.SESSION_SIGNER_ID) return 'server-sign';
+    if (!ownerId) return '(无owner)';
+    return `${ownerId.slice(0, 8)}…`;
+  };
+  const detailSorted = [...result.violations].sort(
+    (a, b) => Number(b.issues.includes('no-policy')) - Number(a.issues.includes('no-policy')),
+  );
+  const detailRows: LarkTableRow[] = detailSorted.slice(0, MAX_ALERT_ROWS).map((v) => ({
+    name: `${v.chainType} ${v.walletId}`,
+    value: `${v.issues.map((i) => issueLabel[i] ?? i).join('+')}｜挂:${v.policyIds.length ? v.policyIds.map((p) => POLICY_NAMES[p] ?? p).join('+') : '无'}｜${ownerGroupOf(v.ownerId)}`,
+    address: v.address,
+    ok: false,
+  }));
+  const detailHidden = result.violations.length - detailRows.length;
+  if (detailRows.length > 0) {
+    rows.push({ name: '── 违规钱包明细 ──', value: `共 ${result.violations.length} 个${detailHidden > 0 ? `（下表列前 ${detailRows.length}）` : ''}`, ok: false });
+    rows.push(...detailRows);
+  }
+
   // 当前各链应挂策略的白名单说明（按 env 配置的现行 id 输出）
   const currentPolicyLines = [
     env.PRIVY_POLICY_ID_SOLANA, env.PRIVY_POLICY_ID_SOLANA_MUSD,
@@ -321,7 +343,8 @@ async function sendPolicyAuditAlert(env: Env, result: PolicyAuditResult): Promis
     `共 ${result.total} 个钱包：平台管理 ${result.managed}（违规 ${result.violations.length}：` +
       `${Object.entries(result.issueCounts).map(([k, n]) => `${issueLabel[k] ?? k}×${n}`).join('，')}），` +
       `非平台 owner ${result.unmanaged} 个只计数`,
-    hidden > 0 ? `统计行超出 ${MAX_ALERT_ROWS} 已截断，全量+钱包明细见 GET /api/v1/wallets/policy-audit` : '钱包级明细见 GET /api/v1/wallets/policy-audit',
+    hidden > 0 ? `统计行超出 ${MAX_ALERT_ROWS} 已截断，全量见 GET /api/v1/wallets/policy-audit` : null,
+    detailHidden > 0 ? `违规明细仅列前 ${MAX_ALERT_ROWS} 个（缺 policy 优先），其余 ${detailHidden} 个见 GET /api/v1/wallets/policy-audit` : '钱包级全量明细见 GET /api/v1/wallets/policy-audit',
     result.truncated ? `⚠️ 翻页达上限 ${MAX_PAGES}×100，结果不完整` : null,
     '',
     '**当前策略白名单**（复核：misc/privy_policy_v2_create.py --verify）',
