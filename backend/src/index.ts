@@ -675,7 +675,9 @@ export default {
 					console.error("❌ Third-party API usage check failed:", error);
 				}
 
-				// 🛡️ Privy 钱包策略巡检（缺白名单 policy / owner 非 Mullet-Owner / 缺 server-sign 签名者）
+				break;
+
+			case "*/15 * * * *": // Every 15 min - Privy 钱包策略巡检（缺白名单 policy / owner 未迁 / 缺签名者）
 				console.log("🛡️ Auditing Privy wallet policies...");
 				try {
 					const { auditPrivyWalletPolicies } = await import('./cron/privy-policy-audit');
