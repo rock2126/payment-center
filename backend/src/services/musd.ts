@@ -31,8 +31,8 @@ import {
   SystemProgram,
 } from '@solana/web3.js';
 import { ASSOCIATED_TOKEN_PROGRAM_ID as SPL_ASSOCIATED_TOKEN_PROGRAM_ID } from '@solana/spl-token';
-import type { PrivyClient, AuthorizationContext } from '@privy-io/node';
-import { getPrivyNodeClient } from '../utils/privy-client';
+import { PrivyClient } from '@privy-io/node';
+import type { AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
 import { recordMusdTx, recordMusdTask } from './musd-tx-log';
 
@@ -184,7 +184,10 @@ export async function getUserMusdWallet(
 
 /** 创建 Privy 客户端 */
 function getPrivyClient(env: Env): PrivyClient {
-  return getPrivyNodeClient(env);
+  return new PrivyClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
 }
 
 /** 构建 Privy Session Signer 授权上下文 */

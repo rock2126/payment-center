@@ -13,10 +13,8 @@
 import { Hono } from 'hono';
 import { isPrivyAuthError } from '../utils/privy-error';
 import { createServerWalletWithPolicy } from '../utils/wallet-policy';
-import {
-  getPrivyServerAuthClient as sharedGetPrivyServerAuthClient,
-  getPrivyNodeClient as sharedGetPrivyNodeClient,
-} from '../utils/privy-client';
+import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
+import { PrivyClient as PrivyNodeClient } from '@privy-io/node';
 import type { Env } from '../index';
 import { loadDepositWithdrawConfig, chainNetworkToId } from '../services/deposit-config';
 import type { DepositWithdrawConfig } from '../database/privy-schema';
@@ -236,11 +234,17 @@ function overlayDepositChains(dbRows: DepositWithdrawConfig[]): ChainConfig[] {
 // Auth helpers
 // ================================================================
 function getPrivyAuth(env: Env) {
-  return sharedGetPrivyServerAuthClient(env);
+  return new PrivyServerAuthClient(
+    env.PRIVY_APP_ID || '',
+    env.PRIVY_APP_SECRET || ''
+  );
 }
 
 function getPrivyNode(env: Env) {
-  return sharedGetPrivyNodeClient(env);
+  return new PrivyNodeClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
 }
 
 // V2.0（§4.1）：用户地址只能由 Privy 托管。原 Safeheron 用户 Vault Account

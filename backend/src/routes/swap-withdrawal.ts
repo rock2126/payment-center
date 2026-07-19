@@ -26,8 +26,8 @@ import { PublicKey } from '@solana/web3.js';
 import { getAssociatedTokenAddressSync } from '@solana/spl-token';
 import { drizzle } from 'drizzle-orm/d1';
 import { eq, and, desc, sql, inArray } from 'drizzle-orm';
+import { PrivyClient } from '@privy-io/node';
 import type { AuthorizationContext } from '@privy-io/node';
-import { getPrivyNodeClient as sharedGetPrivyNodeClient, getPrivyServerAuthClient } from '../utils/privy-client';
 import * as schema from '../database/privy-schema';
 import type { Env } from '../index';
 import { getSolPriceUsd } from '../utils/sol-price';
@@ -101,7 +101,10 @@ function getLiFiIntegrator(env?: Env): { name: string; apiKey: string } {
 }
 
 function getPrivyNodeClient(env: Env) {
-  return sharedGetPrivyNodeClient(env);
+  return new PrivyClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
 }
 
 function getAuthorizationContext(env: Env): AuthorizationContext {
@@ -863,7 +866,8 @@ app.post('/withdraw', async (c) => {
       return c.json({ success: false, code: 401, msg: 'Missing or invalid authorization header' }, 401);
     }
     const accessToken = authHeader.substring(7);
-    const privyAuth = getPrivyServerAuthClient(c.env);
+    const { PrivyClient: PrivyServerAuthClient } = await import('@privy-io/server-auth');
+    const privyAuth = new PrivyServerAuthClient(c.env.PRIVY_APP_ID || '', c.env.PRIVY_APP_SECRET || '');
     let privyClaims: any;
     try {
       privyClaims = await privyAuth.verifyAuthToken(accessToken);

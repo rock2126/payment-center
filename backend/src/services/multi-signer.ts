@@ -8,10 +8,9 @@
  * 可配置单签或多签模式
  */
 
-import type { PrivyClient, AuthorizationContext } from '@privy-io/node';
+import { PrivyClient, type AuthorizationContext } from '@privy-io/node';
 import { PublicKey, Transaction, VersionedTransaction, TransactionMessage } from '@solana/web3.js';
 import { createKMSSigner, KMSSigner, type KMSConfig } from './kms-signer';
-import { getPrivyNodeClient } from '../utils/privy-client';
 
 // 签名者类型
 export type SignerType = 'privy' | 'kms';
@@ -56,8 +55,6 @@ export interface MultiSignerEnv {
   PRIVY_APP_ID?: string;
   PRIVY_APP_SECRET?: string;
   SESSION_SIGNER_PRIVATE_KEY?: string;
-  PRIVY_API_URL?: string;
-  PRIVY_WALLET_API_URL?: string;
   
   // AWS KMS
   AWS_KMS_REGION?: string;
@@ -129,9 +126,10 @@ export class MultiSignerManager {
   private initializeSigners(): void {
     // Initialize Privy
     if (this.env.PRIVY_APP_ID && this.env.PRIVY_APP_SECRET) {
-      // MultiSignerEnv 是 Env 的精简子集（缺 KV/D1 等绑定字段），但调用方（kms-routes.ts）
-      // 传入的实际就是完整 Env 对象，这里按运行时真实形状转型以复用共享工厂（含 PRIVY_API_URL 等新字段）。
-      this.privyClient = getPrivyNodeClient(this.env);
+      this.privyClient = new PrivyClient({
+        appId: this.env.PRIVY_APP_ID,
+        appSecret: this.env.PRIVY_APP_SECRET,
+      });
       console.log('[MultiSigner] ✅ Privy signer initialized');
     }
 

@@ -8,7 +8,7 @@
  * 4. 更新任务状态
  */
 
-import { getPrivyNodeClient } from '../utils/privy-client';
+import { PrivyClient } from '@privy-io/node';
 import { D1KVAdapter } from '../services/d1-kv-adapter';
 
 // deBridge API 配置
@@ -52,7 +52,10 @@ export async function processTronBridgeTasks(env: any) {
     const stillPending: string[] = [];
     
     // Initialize Privy Node Client
-    const privyNode = getPrivyNodeClient(env);
+    const privyNode = new PrivyClient({
+      appId: env.PRIVY_APP_ID,
+      appSecret: env.PRIVY_APP_SECRET,
+    });
 
     // 处理每个任务
     for (const taskId of taskIds) {

@@ -10,10 +10,10 @@
  */
 
 import { Connection } from '@solana/web3.js';
-import type { PrivyClient, AuthorizationContext } from '@privy-io/node';
+import { PrivyClient } from '@privy-io/node';
+import type { AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
 import { recordJupiterRateLimit } from '../utils/api-usage-tracker';
-import { getPrivyNodeClient } from '../utils/privy-client';
 
 const JUPITER_API_URL = 'https://lite-api.jup.ag/swap/v1';
 
@@ -57,7 +57,10 @@ export class JupiterSwapService {
   }
 
   private getPrivyClient(): PrivyClient {
-    return getPrivyNodeClient(this.env);
+    return new PrivyClient({
+      appId: this.env.PRIVY_APP_ID ?? '',
+      appSecret: this.env.PRIVY_APP_SECRET ?? '',
+    });
   }
 
   private getAuthContext(): AuthorizationContext {

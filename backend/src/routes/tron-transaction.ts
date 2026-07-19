@@ -1,10 +1,7 @@
 import { Hono } from 'hono';
-import type { AuthorizationContext } from '@privy-io/node';
+import { PrivyClient as PrivyServerClient } from '@privy-io/server-auth';
+import { PrivyClient, type AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
-import {
-  getPrivyServerAuthClient as sharedGetPrivyServerAuthClient,
-  getPrivyNodeClient as sharedGetPrivyNodeClient,
-} from '../utils/privy-client';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -30,11 +27,18 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 
 // Initialize Privy server clients
 function getPrivyServerClient(env: Env) {
-  return sharedGetPrivyServerAuthClient(env);
+  return new PrivyServerClient(
+    env.PRIVY_APP_ID || '',
+    env.PRIVY_APP_SECRET || ''
+  );
 }
 
 function getPrivyNodeClient(env: Env) {
-  return sharedGetPrivyNodeClient(env);
+  // Initialize Privy Node SDK client
+  return new PrivyClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
 }
 
 function getAuthorizationContext(env: Env): AuthorizationContext {

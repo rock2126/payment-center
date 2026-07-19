@@ -14,7 +14,7 @@
  */
 
 import type { Env } from '../index';
-import { getPrivyNodeClient } from '../utils/privy-client';
+import { PrivyClient } from '@privy-io/node';
 
 // LiFi API Base URL
 const LIFI_API_URL = 'https://li.quest/v1';
@@ -320,7 +320,9 @@ export class LiFiSwapService {
       }
 
       // 使用 Privy Node SDK 签名 Solana 交易
-      const privyNode = getPrivyNodeClient(this.env);
+      // PrivyClient 构造函数吃单个 config 对象，不是两个位置参数（之前这样传参一直是错的，
+      // 参照 jupiterSwapService.ts 的 getPrivyClient() 用法修正）
+      const privyNode = new PrivyClient({ appId: privyAppId, appSecret: privyAppSecret });
 
       // 准备 authorization context（使用 session signer）
       const authContext = {

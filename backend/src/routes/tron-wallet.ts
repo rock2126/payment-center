@@ -16,11 +16,9 @@
  */
 
 import { Hono } from 'hono';
+import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
+import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
-import {
-  getPrivyServerAuthClient as sharedGetPrivyServerAuthClient,
-  getPrivyNodeClient as sharedGetPrivyNodeClient,
-} from '../utils/privy-client';
 import { createServerWalletWithPolicy } from '../utils/wallet-policy';
 import { isPrivyAuthError } from '../utils/privy-error';
 import { addMonitoredWallet } from './deposit-monitor';
@@ -29,12 +27,18 @@ const app = new Hono<{ Bindings: Env }>();
 
 // Initialize Privy server-auth client (for token verification)
 function getPrivyServerAuthClient(env: Env) {
-  return sharedGetPrivyServerAuthClient(env);
+  return new PrivyServerAuthClient(
+    env.PRIVY_APP_ID || '',
+    env.PRIVY_APP_SECRET || ''
+  );
 }
 
 // Initialize Privy Node client (for wallets().create())
 function getPrivyNodeClient(env: Env) {
-  return sharedGetPrivyNodeClient(env);
+  return new PrivyClient({
+    appId: env.PRIVY_APP_ID || '',
+    appSecret: env.PRIVY_APP_SECRET || '',
+  });
 }
 
 /**
