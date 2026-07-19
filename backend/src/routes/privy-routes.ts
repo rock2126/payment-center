@@ -956,39 +956,26 @@ export function createCoboRoutes() {
             });
           }
 
-          // 划转(5)：仅转 USDC（收款钱包），MUSD 由目标侧 PrivyDepositPollingTask 检测入账后自动 mint。
-          // 源侧 burn 等额 MUSD 以保持 1:1。双钱包拆分后 USDC 在收款钱包、MUSD 在 MUSD 钱包，
-          // 无法在同一笔交易里原子 transfer+burn；改为：先转 USDC（收款钱包），再单独从 MUSD 钱包 burn。
+          // 划转(5)：用户↔用户 MUSD 直转（2026-07-19 新语义，Java toAddress=对方 MUSD 钱包地址）。
+          // 走 TransferChecked——musd-v4 白名单 policy 按 mint==MUSD 放行任意收款人，普通 Transfer
+          // 只能转 4 平台钱包。旧实现（USDC 转账+源侧 burn）已废弃：链上从未触发过且与新语义不符。
           if (changeType === 5) {
-            console.log('[Transfer] 划转 - USDC transfer (收款钱包) + 源侧 MUSD burn (MUSD 钱包, 非原子)');
+            console.log('[Transfer] 划转 - 用户↔用户 MUSD 直转 (TransferChecked, Privy 签, memo 合并)');
             const transferAmountMicro = String(Math.round(parseFloat(amount!) * 1_000_000));
-            const result = await handleUserPrivyTransfer(c.env, walletId!, {
-              fromAddress,
-              toAddress,
-              amount,
-              token: 'USDC',
-              requestId,
-              memo,
-            });
-            // 源侧 MUSD 从【MUSD 钱包】销毁（burnMusdDirect 内部解析 MUSD 钱包；存量回退原钱包）
-            try {
-              const { burnMusdDirect } = await import('../services/musd');
-              await burnMusdDirect(c.env, transferAmountMicro, String(tradeAccountId), requestId);
-              console.log('[Transfer] 划转源侧 MUSD burned from MUSD wallet:', transferAmountMicro);
-            } catch (burnErr: any) {
-              // 非阻断：USDC 已转出；MUSD 未 burn 会导致源侧 MUSD 多 → 由三方对账兜底
-              console.error('[Transfer] ⚠️ 划转源侧 MUSD burn 失败（需对账核查）:', burnErr);
-            }
-            await c.env.KV?.put(userDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
+            const { transferMusdUserToUser } = await import('../services/musd');
+            const txHash = await transferMusdUserToUser(
+              c.env, transferAmountMicro, String(tradeAccountId), toAddress, memo,
+            );
+            await c.env.KV?.put(userDedupKey, txHash, { expirationTtl: 86400 * 30 });
             return c.json({
               success: true,
               data: {
                 requestId,
-                privyTransactionId: result.txHash,
-                coboTransactionId: result.txHash,
+                privyTransactionId: txHash,
+                coboTransactionId: txHash,
                 status: 'confirmed',
                 message: 'Transfer submitted',
-                explorerUrl: result.explorerUrl,
+                explorerUrl: `https://solscan.io/tx/${txHash}`,
               },
             });
           }

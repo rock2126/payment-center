@@ -832,6 +832,103 @@ export async function transferMusd(
   return txHash;
 }
 
+/** SPL TransferChecked 指令（带 mint）。划转专用：白名单 policy（musd-v4）按
+ * TransferChecked.mint==MUSD 放行【任意收款人】，普通 Transfer 仍只能转 4 平台钱包 ATA。 */
+function buildSplTransferCheckedIx(
+  source: PublicKey,
+  destination: PublicKey,
+  owner: PublicKey,
+  amount: bigint,
+): TransactionInstruction {
+  const data = Buffer.allocUnsafe(10);
+  data.writeUInt8(12, 0);              // TransferChecked
+  data.writeBigUInt64LE(amount, 1);
+  data.writeUInt8(6, 9);               // MUSD decimals
+  return new TransactionInstruction({
+    programId: TOKEN_PROG,
+    keys: [
+      { pubkey: source,      isSigner: false, isWritable: true },
+      { pubkey: MUSD_MINT,   isSigner: false, isWritable: false },
+      { pubkey: destination, isSigner: false, isWritable: true },
+      { pubkey: owner,       isSigner: true,  isWritable: false },
+    ],
+    data,
+  });
+}
+
+const MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
+
+/**
+ * 划转（changeType=5）：用户 MUSD 钱包 → 对方用户 MUSD 钱包，MUSD 直转（2026-07-19 新语义）。
+ * Java 传的 toMusdAddress 即【对方 MUSD 钱包地址】（老板确认）；memo 合并进同笔交易供链上对账。
+ * 必须用 TransferChecked——musd-v4 policy 只按 mint==MUSD 放行任意收款人，普通 Transfer 会被白名单拦。
+ */
+export async function transferMusdUserToUser(
+  env: Env,
+  amount: bigint | string,
+  fromTradeAccountId: string,
+  toMusdAddress: string,
+  memo?: string | null,
+): Promise<string> {
+  const amountBn = BigInt(amount);
+  if (amountBn <= 0n) throw new Error('transfer amount must be > 0');
+
+  const userWallet = await getUserMusdWallet(env, fromTradeAccountId);
+  if (!userWallet) {
+    throw new Error(`No Privy MUSD wallet found for tradeAccountId=${fromTradeAccountId}`);
+  }
+  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for MUSD transfer');
+  }
+  const bs58 = (await import('bs58')).default;
+  const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+
+  const connection = getConnection(env);
+  const userPk  = new PublicKey(userWallet.address);
+  const toPk    = new PublicKey(toMusdAddress);
+  const userAta = getMusdAta(userPk);
+  const toAta   = getMusdAta(toPk);
+
+  const tx = new Transaction();
+  const toAtaInfo = await connection.getAccountInfo(toAta);
+  if (!toAtaInfo) {
+    tx.add(buildCreateAtaIdempotentIx(faucetKeypair.publicKey, toAta, toPk));
+  }
+  tx.add(buildSplTransferCheckedIx(userAta, toAta, userPk, amountBn));
+  if (memo && memo.trim().length > 0) {
+    const memoBytes = Buffer.from(memo, 'utf-8');
+    tx.add(new TransactionInstruction({
+      keys: [{ pubkey: userPk, isSigner: true, isWritable: false }],
+      programId: MEMO_PROGRAM_ID,
+      data: memoBytes.length > 566 ? memoBytes.subarray(0, 566) : memoBytes,
+    }));
+  }
+
+  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+  tx.recentBlockhash = blockhash;
+  tx.lastValidBlockHeight = lastValidBlockHeight;
+  tx.feePayer = faucetKeypair.publicKey;
+
+  const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
+  const privy   = getPrivyClient(env);
+  const authCtx = getPrivyAuthContext(env);
+  const signResult = await privy.wallets().solana().signTransaction(
+    userWallet.walletId,
+    { transaction: serialized, authorization_context: authCtx },
+  );
+
+  const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
+  signedTx.partialSign(faucetKeypair);
+  const txHash = await connection.sendRawTransaction(signedTx.serialize(), {
+    skipPreflight: false,
+    preflightCommitment: 'confirmed',
+  });
+  console.log(`[MUSD 划转] from=${userWallet.address} to=${toMusdAddress} amount=${amountBn} txHash=${txHash}`);
+  // 流水落库（用户↔用户，musd-tx-log 分类为 other；划转不属出入金口径不落 musd_tasks）
+  await recordMusdTx(env, { signature: txHash, fromAddress: userWallet.address, toAddress: toMusdAddress, amountMicro: amountBn });
+  return txHash;
+}
+
 /**
  * 充值入金后铸造 MUSD 的完整流程（合约方案，保留备用）：
  * 1. 确保用户 MUSD PDA 账户已初始化（idempotent）
