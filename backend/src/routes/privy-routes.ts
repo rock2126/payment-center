@@ -1316,8 +1316,22 @@ export function createCoboRoutes() {
     return handler.listWallets(c.req.raw);
   });
 
-  // GET /api/v1/wallets/policy-audit - 手动触发 Privy 钱包策略巡检（?alert=true 强制推 Lark）
+  // GET /api/v1/wallets/musd-ids - MUSD 交易钱包 walletId 名单（kv_store 登记口径）。
+  // 供 misc/privy_owner_policy_patch.py 在无 wrangler 的机器上区分 solana 收款/MUSD 钱包挂哪个 policy。
   // 注意：必须注册在 /wallets/:walletId 之前，否则被参数路由吞掉
+  app.get("/wallets/musd-ids", async (c) => {
+    try {
+      const rows = await c.env.D1_SAFEHERON_DATABASE!.prepare(
+        `SELECT key FROM kv_store WHERE key LIKE 'solana:wallet:musd:address:%'`,
+      ).all<{ key: string }>();
+      const ids = (rows.results ?? []).map((r) => r.key.split(":").pop());
+      return c.json({ success: true, data: { count: ids.length, walletIds: ids } });
+    } catch (error: any) {
+      return c.json({ success: false, error: error?.message || String(error) }, 500);
+    }
+  });
+
+  // GET /api/v1/wallets/policy-audit - 手动触发 Privy 钱包策略巡检（?alert=true 强制推 Lark）
   app.get("/wallets/policy-audit", async (c) => {
     try {
       const { auditPrivyWalletPolicies } = await import("../cron/privy-policy-audit");
