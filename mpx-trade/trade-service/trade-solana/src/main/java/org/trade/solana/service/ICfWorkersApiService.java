@@ -88,12 +88,15 @@ public interface ICfWorkersApiService {
      * 出金最终失败后触发 MUSD 退回（POST /api/v1/withdraw/refund-musd）。
      * Worker 将 Step1 回收进管理钱包的 MUSD 原路退回用户（等价一笔入金发放），
      * 转账 note 携带原单号 + 回收 txHash。Worker 侧全幂等（musd-refund:{requestId}），
-     * 重复调用安全；本方法失败也无妨——Worker 每分钟 sweep 会兜底补退。
+     * 重复调用安全；退回提交后 data.txHash 由 Safeheron webhook 回填，轮询本方法
+     * 直到非空即拿到退回最终链上 hash（回调 trade-core 的 musd_tx_hash 用它）。
      *
-     * @param requestId 出金业务请求 ID
-     * @return Worker 原始响应 JSON（ok/data.refunded/data.txKey/data.reason...)，传输异常返回 null
+     * @param requestId        出金业务请求 ID
+     * @param allowUnsubmitted 仅「提交 Safeheron 前持续失败、已放弃」的 poison 链路传 true，
+     *                         放行从未建成单的退回；Worker /withdraw 已退回闸门防其后双花
+     * @return Worker 原始响应 JSON（ok/data.refunded/data.txHash/data.retryable/data.reason...)，传输异常返回 null
      */
-    com.alibaba.fastjson.JSONObject refundWithdrawMusd(String requestId);
+    com.alibaba.fastjson.JSONObject refundWithdrawMusd(String requestId, boolean allowUnsubmitted);
 
     /**
      * 查询所有待处理的充值记录

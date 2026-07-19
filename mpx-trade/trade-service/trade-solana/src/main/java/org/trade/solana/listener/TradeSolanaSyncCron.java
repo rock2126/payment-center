@@ -127,14 +127,39 @@ public class TradeSolanaSyncCron {
     private void reportPoisonToTradeCore(TradeSolanaSyncEntity entity, String error) {
         TradeSyncType type = entity.getType();
         int fails = failCounts.getOrDefault(entity.getId(), 0);
-        if (fails < POISON_REPORT_THRESHOLD || fails % POISON_REPORT_THRESHOLD != 0) {
+        boolean isWithdraw = TradeSyncType.WITHDRAW.equals(type);
+        // 出金放弃前要先完成 MUSD 退回（拿最终 hash 回调），达阈值后每轮都尝试推进，
+        // 不按 %5 稀释（此时重试节奏已在梯度冷却上限，不会刷接口）；其余类型维持原节奏。
+        if (isWithdraw ? fails < POISON_REPORT_THRESHOLD
+                       : (fails < POISON_REPORT_THRESHOLD || fails % POISON_REPORT_THRESHOLD != 0)) {
             return;
         }
         try {
-            // 失败场景无链上交易，signature/realTxHash 用占位串过 trade-core 必填校验
+            // 失败场景无链上交易，signature/realTxHash 用占位串过 trade-core 必填校验；
+            // 出金例外：Step1 大概率已回收用户 MUSD（Worker /withdraw 先回收后建单），放弃前
+            // 先把 MUSD 退回用户，signature/musd_tx_hash 用【退回发放的最终链上 hash】。
             String placeholder = "NO_TX_POISON_" + entity.getId();
+            String signature = placeholder;
+            if (isWithdraw) {
+                PrivyTransactionEntity ptx = privyTransactionService.getBySyncSolanaId(entity.getId());
+                if (ptx != null && ptx.getRequestId() != null && !ptx.getRequestId().isEmpty()) {
+                    // allowUnsubmitted=true：本单从未在 Safeheron 建成单，Worker 校验回收已确认后放行退回；
+                    // 退回建单后 Worker /withdraw 闸门会永久拒绝该 requestId 重提，无双花窗口
+                    MusdRefundAttempt refund = attemptMusdRefund(ptx.getRequestId(), true);
+                    if (refund.waiting) {
+                        log.info("出金持续失败({}次)，等待 MUSD 退回最终 hash 后再回调 trade-core 置终态: syncId={}, requestId={}",
+                                fails, entity.getId(), ptx.getRequestId());
+                        return;
+                    }
+                    if (refund.txHash != null) {
+                        signature = refund.txHash;
+                    }
+                } else {
+                    log.warn("出金持续失败但查不到 privy_transaction/requestId，无法退回 MUSD，按占位回调: syncId={}", entity.getId());
+                }
+            }
             String msg = "连续上链失败 " + fails + " 次（队头阻塞账户 " + entity.getTradeAccountId() + "）: " + error;
-            boolean accepted = tradeCoreCallbackService.callbackRecordStatusFailed(entity.getId(), placeholder, msg);
+            boolean accepted = tradeCoreCallbackService.callbackRecordStatusFailed(entity.getId(), signature, msg);
             if (accepted) {
                 log.warn("【终态】trade-core 已接受失败回调，记录将离开待上链队列: id={}, type={}, tradeAccountId={}, fails={}",
                     entity.getId(), type, entity.getTradeAccountId(), fails);
@@ -990,24 +1015,33 @@ public class TradeSolanaSyncCron {
                             log.warn("出金真实 txHash 回调 trade-core 失败(可重试)，下一轮重试: syncId={}, txHash={}", syncId, realTxHash);
                         }
                     } else if ("failed".equalsIgnoreCase(chainStatus) || "rejected".equalsIgnoreCase(chainStatus)) {
-                        // 最终失败 → 回调 trade-core 失败态，触发退款；signature 优先用 Step1 MUSD 回收 hash
-                        // （@NotBlank 必填），没有回收则用 Safeheron txKey 占位。
+                        // 最终失败 → 先把 Step1 回收的 MUSD 从管理钱包退回用户（给用户重新入金），
+                        // 拿到退回发放的【最终链上 hash】后才回调 trade-core 失败态（触发账本退款）：
+                        // musd_tx_hash/signature 用退回发放 hash，而非回收 hash/txKey 占位。
+                        // Worker 端退回全幂等（musd-refund:{requestId}），hash 未回填前每轮重查。
                         String errorMsg = "Safeheron withdrawal " + chainStatus + " (txKey=" + ptx.getPrivyTransactionId() + ")";
-                        String signature = (ptx.getMusdTxHash() != null && !ptx.getMusdTxHash().isEmpty())
-                                ? ptx.getMusdTxHash() : ptx.getPrivyTransactionId();
+                        String signature;
+                        if (ptx.getMusdTxHash() != null && !ptx.getMusdTxHash().isEmpty()) {
+                            MusdRefundAttempt refund = attemptMusdRefund(ptx.getRequestId(), false);
+                            if (refund.waiting) {
+                                log.info("出金最终失败，等待 MUSD 退回最终 hash 后再回调 trade-core: syncId={}, requestId={}, status={}",
+                                        syncId, ptx.getRequestId(), chainStatus);
+                                continue;
+                            }
+                            // 不可退（如回收记录缺失）→ 退化用回收 hash，保持旧行为不阻塞退款
+                            signature = refund.txHash != null ? refund.txHash : ptx.getMusdTxHash();
+                        } else {
+                            // Step1 没回收过 MUSD → 无退回，txKey 占位（@NotBlank 必填）
+                            signature = ptx.getPrivyTransactionId();
+                        }
                         boolean done = tradeCoreCallbackService.callbackRecordStatusFailed(syncId, signature, errorMsg);
                         if (done) {
                             ptx.setStatus(PrivyTransactionStatus.FAILED);
                             ptx.setFailReason(errorMsg);
                             ptx.setUpdatedAt(System.currentTimeMillis());
                             privyTransactionService.updateById(ptx);
-                            log.error("【出金最终失败，已回调 trade-core 退款】syncId={}, requestId={}, status={}, txKey={}",
-                                    syncId, ptx.getRequestId(), chainStatus, ptx.getPrivyTransactionId());
-                            // 账本已退，链上镜像还短一笔：Step1 回收进管理钱包的 MUSD 需原路退回用户。
-                            // Worker 端全幂等（musd-refund:{requestId}），本次触发失败由 Worker 每分钟 sweep 兜底。
-                            if (ptx.getMusdTxHash() != null && !ptx.getMusdTxHash().isEmpty()) {
-                                triggerMusdRefund(ptx.getRequestId(), ptx.getMusdTxHash());
-                            }
+                            log.error("【出金最终失败，已回调 trade-core 退款】syncId={}, requestId={}, status={}, txKey={}, 回调signature(MUSD退回hash)={}",
+                                    syncId, ptx.getRequestId(), chainStatus, ptx.getPrivyTransactionId(), signature);
                         } else {
                             log.warn("出金失败回调 trade-core 未成功(可重试)，下一轮重试: syncId={}, requestId={}, status={}",
                                     syncId, ptx.getRequestId(), chainStatus);
@@ -1024,24 +1058,55 @@ public class TradeSolanaSyncCron {
     }
 
     /**
-     * 出金最终失败后触发 Worker 把 Step1 回收的 MUSD 从管理钱包退回用户（给用户重新入金）。
-     * 仅在 Step1 确实发生过回收（musdTxHash 非空）时调用；退回转账由 Worker 提交 Safeheron，
-     * note 携带原单号 + 回收 txHash，链上 hash 由 webhook 回填 safeheron_transactions/musd_tasks。
+     * MUSD 退回尝试结果（出金最终失败 → 给用户重新入金的那笔发放）。
+     *   waiting=true          → 退回已提交但最终链上 hash 未回填（或暂时性失败），本轮不回调，下轮重试；
+     *   waiting=false, txHash → 退回完成，回调 trade-core 时 signature/musd_tx_hash 用它；
+     *   waiting=false, null   → 不可退（如 Step1 无回收记录），调用方退化用旧占位回调。
      */
-    private void triggerMusdRefund(String requestId, String reclaimTxHash) {
+    private static final class MusdRefundAttempt {
+        final boolean waiting;
+        final String txHash;
+        private MusdRefundAttempt(boolean waiting, String txHash) { this.waiting = waiting; this.txHash = txHash; }
+        static MusdRefundAttempt waitNextRound() { return new MusdRefundAttempt(true, null); }
+        static MusdRefundAttempt ready(String txHash) { return new MusdRefundAttempt(false, txHash); }
+        static MusdRefundAttempt notRefundable() { return new MusdRefundAttempt(false, null); }
+    }
+
+    /**
+     * 触发/查询 Worker 的 MUSD 退回（POST /api/v1/withdraw/refund-musd，全幂等）。
+     * 提交后 Safeheron 异步确认，data.txHash 由 webhook 回填——拿不到就 waiting，
+     * 调用方下轮（5s/重试节奏）再来，直到用退回最终 hash 回调 trade-core。
+     *
+     * @param allowUnsubmitted 仅提交 Safeheron 前持续失败已放弃的 poison 链路传 true
+     */
+    private MusdRefundAttempt attemptMusdRefund(String requestId, boolean allowUnsubmitted) {
         try {
-            com.alibaba.fastjson.JSONObject resp = cfWorkersApiService.refundWithdrawMusd(requestId);
+            com.alibaba.fastjson.JSONObject resp = cfWorkersApiService.refundWithdrawMusd(requestId, allowUnsubmitted);
             com.alibaba.fastjson.JSONObject data = resp != null ? resp.getJSONObject("data") : null;
-            if (data != null && data.getBooleanValue("refunded")) {
-                log.info("【出金失败 MUSD 退回已提交】requestId={}, 退回txKey={}, amountMicro={}, toAddress={}, 回收tx={}",
-                        requestId, data.getString("txKey"), data.getString("amountMicro"),
-                        data.getString("toAddress"), reclaimTxHash);
-            } else {
-                log.warn("出金失败 MUSD 退回未执行（Worker 每分钟 sweep 会兜底重试）: requestId={}, resp={}",
-                        requestId, resp != null ? resp.toJSONString() : "null");
+            if (data == null) {
+                return MusdRefundAttempt.waitNextRound();  // 传输/服务异常 → 下轮再试
             }
+            if (data.getBooleanValue("refunded")) {
+                String txHash = data.getString("txHash");
+                if (txHash != null && !txHash.isEmpty()) {
+                    log.info("【出金失败 MUSD 退回完成】requestId={}, 退回txHash={}, amountMicro={}, toAddress={}",
+                            requestId, txHash, data.getString("amountMicro"), data.getString("toAddress"));
+                    return MusdRefundAttempt.ready(txHash);
+                }
+                log.info("出金失败 MUSD 退回已提交，等待 Safeheron 回填最终 hash: requestId={}, txKey={}",
+                        requestId, data.getString("txKey"));
+                return MusdRefundAttempt.waitNextRound();
+            }
+            if (data.getBooleanValue("retryable")) {
+                log.info("出金失败 MUSD 退回条件暂不满足(可重试): requestId={}, reason={}", requestId, data.getString("reason"));
+                return MusdRefundAttempt.waitNextRound();
+            }
+            log.warn("出金失败 MUSD 不可退回（回调将退化用回收hash/占位）: requestId={}, reason={}",
+                    requestId, data.getString("reason"));
+            return MusdRefundAttempt.notRefundable();
         } catch (Exception e) {
-            log.warn("出金失败 MUSD 退回触发异常（Worker sweep 会兜底）: requestId={}", requestId, e);
+            log.warn("出金失败 MUSD 退回请求异常，下轮重试: requestId={}", requestId, e);
+            return MusdRefundAttempt.waitNextRound();
         }
     }
 

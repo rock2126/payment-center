@@ -336,6 +336,22 @@ export function createCoboRoutes() {
       if (isLbLdWallet || isSafeheronHotWallet) {
         console.log('[Withdraw] Entering vault/Safeheron flow:', { isLbLdWallet, isSafeheronHotWallet, fromAddress });
 
+        // 防双花闸门：该单号的回收 MUSD 已退回用户（出金失败退回链路，musd-refund:{requestId}
+        // 已建成单）→ 永久拒绝重提。否则「退回 + 重试出金成功」= 平台双倍付出。
+        // Java 收到本错误应置单终态，用户需发起新单（新 requestId 会重新回收 MUSD）。
+        if (c.env.D1_SAFEHERON_DATABASE) {
+          const refundedRow = await c.env.D1_SAFEHERON_DATABASE.prepare(
+            `SELECT safeheron_tx_id FROM safeheron_transactions WHERE tx_key = ?1`,
+          ).bind(`musd-refund:${requestId}`).first<{ safeheron_tx_id: string | null }>();
+          if (refundedRow?.safeheron_tx_id) {
+            console.error(`[Withdraw] BLOCKED: MUSD already refunded for requestId=${requestId}, withdrawal resubmission refused`);
+            return c.json({
+              success: false,
+              error: `MUSD already refunded to user for requestId=${requestId}; withdrawal permanently blocked to avoid double payout. A new withdrawal (new requestId) is required.`,
+            }, 409);
+          }
+        }
+
         // MUSD 回收交易的真实链上 hash，区别于 Step 2 的出金 txHash（两笔不同交易）
         let musdReclaimTxHash: string | undefined;
 
@@ -2054,12 +2070,14 @@ export function createCoboRoutes() {
     );
     if (!authOk) return c.json({ ok: false, error: 'Unauthorized' }, 401);
 
-    const body = await c.req.json().catch(() => ({})) as { requestId?: string };
+    const body = await c.req.json().catch(() => ({})) as { requestId?: string; allowUnsubmitted?: boolean };
     if (!body.requestId) return c.json({ ok: false, error: 'requestId is required' }, 400);
 
     try {
       const { refundMusdForFailedWithdrawal } = await import('../services/deposit-issuance');
-      const result = await refundMusdForFailedWithdrawal(c.env, body.requestId);
+      // allowUnsubmitted：仅 Java poison 链路（提交 Safeheron 前持续失败、已放弃）传 true，
+      // 放行「从未建成单」的退回；/withdraw 入口的已退回闸门保证退回后该单号无法再出金
+      const result = await refundMusdForFailedWithdrawal(c.env, body.requestId, { allowUnsubmitted: body.allowUnsubmitted === true });
       return c.json({ ok: true, data: { requestId: body.requestId, ...result } });
     } catch (e: any) {
       console.error(`[WithdrawRefund] endpoint error requestId=${body.requestId}: ${e.message}`, e);

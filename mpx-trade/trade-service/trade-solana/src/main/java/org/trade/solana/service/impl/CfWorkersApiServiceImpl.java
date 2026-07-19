@@ -337,11 +337,14 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
     }
 
     @Override
-    public JSONObject refundWithdrawMusd(String requestId) {
+    public JSONObject refundWithdrawMusd(String requestId, boolean allowUnsubmitted) {
         String url = buildUrl("/api/v1/withdraw/refund-musd");
         try {
             JSONObject body = new JSONObject();
             body.put("requestId", requestId);
+            if (allowUnsubmitted) {
+                body.put("allowUnsubmitted", true);
+            }
             HttpEntity<String> entity = new HttpEntity<>(body.toJSONString(), buildHeaders());
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
             if (response.getStatusCode().is2xxSuccessful() && response.getBody() != null) {

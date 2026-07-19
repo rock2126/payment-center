@@ -195,8 +195,10 @@ export async function recoverMusdFromUser(
 export interface WithdrawRefundResult {
   refunded: boolean;
   reason?: string;          // refunded=false 时的原因（幂等跳过/条件不满足）
+  retryable?: boolean;      // refunded=false 时：true=条件暂不满足可重试（如回收还在确认中），false=终态不可退
   txKey?: string;           // 退回转账幂等键 musd-refund:{requestId}（Safeheron customerRefId）
-  txHash?: string;          // 退回转账链上 hash（Safeheron 异步，提交时可能为空，由 webhook/poller 回填）
+  txHash?: string;          // 退回转账链上 hash（Safeheron 异步，提交时可能为空，由 webhook/poller 回填；
+                            // Java 需要拿最终 hash 回调 trade-core 时轮询本接口直到非空）
   amountMicro?: string;
   toAddress?: string;
   reclaimTxHash?: string;   // Step1 回收交易 hash（退回依据）
@@ -211,34 +213,50 @@ export interface WithdrawRefundResult {
  *
  * 安全闸门（三层，全部满足才发退回）：
  *   1. 出金记录 withdraw:{requestId} 必须终态 failed/rejected（防止给成功/进行中的出金双花）；
+ *      Java 明确放弃的「提交 Safeheron 前持续失败」单（poison 链路）可传 allowUnsubmitted=true，
+ *      放行「无出金记录 / 占位行未建成单(safeheron_tx_id 空)」两种未提交形态——配合 /withdraw
+ *      入口的「已退回禁止重提」闸门，退回后该单号永久无法再出金，无双花窗口；
  *   2. 必须存在已确认的回收（musd_tasks burn 按单号，回落 KV musdreclaim: 幂等键）；
  *   3. 幂等：musd-refund:{requestId} 已成功建单（safeheron_tx_id 非空）直接短路返回。
  */
-export async function refundMusdForFailedWithdrawal(env: Env, requestId: string): Promise<WithdrawRefundResult> {
-  if (!requestId) return { refunded: false, reason: 'requestId required' };
+export async function refundMusdForFailedWithdrawal(
+  env: Env,
+  requestId: string,
+  opts?: { allowUnsubmitted?: boolean },
+): Promise<WithdrawRefundResult> {
+  if (!requestId) return { refunded: false, retryable: false, reason: 'requestId required' };
   const d1 = env.D1_SAFEHERON_DATABASE;
-  if (!d1) return { refunded: false, reason: 'D1_SAFEHERON_DATABASE not configured' };
+  if (!d1) return { refunded: false, retryable: true, reason: 'D1_SAFEHERON_DATABASE not configured' };
 
   const refundTxKey = `musd-refund:${requestId}`;
 
-  // 闸门3：幂等短路（已成功提交过退回）
+  // 闸门3：幂等短路（已成功提交过退回）。退回交易自身终态失败的不再自动重发（防重复
+  // 提交 Safeheron），返回不可重试原因等人工介入。
   const prior = await d1.prepare(
     `SELECT tx_hash, safeheron_tx_id, to_address, amount, status FROM safeheron_transactions WHERE tx_key = ?1`,
   ).bind(refundTxKey).first<{ tx_hash: string | null; safeheron_tx_id: string | null; to_address: string; amount: string; status: string }>();
   if (prior?.safeheron_tx_id) {
+    if ((prior.status === 'failed' || prior.status === 'rejected') && !prior.tx_hash) {
+      return {
+        refunded: false, retryable: false, txKey: refundTxKey,
+        reason: `refund tx itself ${prior.status} at Safeheron, manual intervention required`,
+      };
+    }
     return {
       refunded: true, reason: 'already submitted', txKey: refundTxKey,
       txHash: prior.tx_hash ?? undefined, toAddress: prior.to_address,
     };
   }
 
-  // 闸门1：出金必须终态失败
+  // 闸门1：出金必须终态失败；allowUnsubmitted 额外放行「从未建成单」两种形态
   const wd = await d1.prepare(
-    `SELECT status, tx_hash FROM safeheron_transactions WHERE tx_key = ?1`,
-  ).bind(`withdraw:${requestId}`).first<{ status: string; tx_hash: string | null }>();
-  if (!wd) return { refunded: false, reason: `withdrawal withdraw:${requestId} not found` };
-  if (wd.status !== 'failed' && wd.status !== 'rejected') {
-    return { refunded: false, reason: `withdrawal status=${wd.status}, only failed/rejected is refundable` };
+    `SELECT status, tx_hash, safeheron_tx_id FROM safeheron_transactions WHERE tx_key = ?1`,
+  ).bind(`withdraw:${requestId}`).first<{ status: string; tx_hash: string | null; safeheron_tx_id: string | null }>();
+  const terminallyFailed = wd && (wd.status === 'failed' || wd.status === 'rejected');
+  const neverSubmitted = (!wd || (!wd.safeheron_tx_id && wd.status === 'pending'));
+  if (!terminallyFailed && !(opts?.allowUnsubmitted && neverSubmitted)) {
+    if (!wd) return { refunded: false, retryable: false, reason: `withdrawal withdraw:${requestId} not found` };
+    return { refunded: false, retryable: false, reason: `withdrawal status=${wd.status}, only failed/rejected is refundable` };
   }
 
   // 闸门2：定位已确认的回收（金额/用户/原地址）。burn 任务在广播点落库；
@@ -254,11 +272,11 @@ export async function refundMusdForFailedWithdrawal(env: Env, requestId: string)
 
   if (burnTask) {
     if (burnTask.status === 'confirmation_failed' || burnTask.status === 'packing_failed') {
-      return { refunded: false, reason: `MUSD reclaim ${burnTask.status}, nothing on-chain to refund` };
+      return { refunded: false, retryable: false, reason: `MUSD reclaim ${burnTask.status}, nothing on-chain to refund` };
     }
     if (burnTask.status !== 'confirmed') {
       // 回收还在确认中：可重试原因，下一轮 sweep 再来
-      return { refunded: false, reason: `MUSD reclaim not confirmed yet (status=${burnTask.status}), retry later` };
+      return { refunded: false, retryable: true, reason: `MUSD reclaim not confirmed yet (status=${burnTask.status}), retry later` };
     }
     amountMicro = burnTask.amount;
     userId = burnTask.user_id;
@@ -266,12 +284,12 @@ export async function refundMusdForFailedWithdrawal(env: Env, requestId: string)
     reclaimTxHash = burnTask.tx_hash ?? undefined;
   } else {
     const kvHash = await env.KV?.get(`musdreclaim:${requestId}`);
-    if (!kvHash) return { refunded: false, reason: 'no MUSD reclaim found for this withdrawal, nothing to refund' };
+    if (!kvHash) return { refunded: false, retryable: false, reason: 'no MUSD reclaim found for this withdrawal, nothing to refund' };
     const tx = await d1.prepare(
       `SELECT amount, from_address, status FROM musd_transactions WHERE signature = ?1 LIMIT 1`,
     ).bind(kvHash).first<{ amount: string; from_address: string | null; status: string }>();
     if (!tx || tx.status !== 'confirmed') {
-      return { refunded: false, reason: `reclaim tx ${kvHash} not confirmed in musd_transactions (status=${tx?.status ?? 'missing'}), retry later` };
+      return { refunded: false, retryable: true, reason: `reclaim tx ${kvHash} not confirmed in musd_transactions (status=${tx?.status ?? 'missing'}), retry later` };
     }
     amountMicro = tx.amount;
     userAddress = tx.from_address;
@@ -279,7 +297,7 @@ export async function refundMusdForFailedWithdrawal(env: Env, requestId: string)
   }
 
   if (!amountMicro || BigInt(amountMicro) <= 0n) {
-    return { refunded: false, reason: `invalid reclaim amount: ${amountMicro}` };
+    return { refunded: false, retryable: false, reason: `invalid reclaim amount: ${amountMicro}` };
   }
 
   // 退回目标：原路退回收款来源地址；缺失时按用户ID解析当前 MUSD 钱包
@@ -288,14 +306,14 @@ export async function refundMusdForFailedWithdrawal(env: Env, requestId: string)
     const w = await getUserMusdWallet(env, userId);
     toAddress = w?.address ?? null;
   }
-  if (!toAddress) return { refunded: false, reason: 'cannot resolve user MUSD address for refund' };
+  if (!toAddress) return { refunded: false, retryable: false, reason: 'cannot resolve user MUSD address for refund' };
 
   // MUSD 管理钱包（与 issueMusdToUser 同源：必须已 provision Safeheron 托管）
   const manager = await getPlatformWallet(env, PlatformWalletType.MUSD_MANAGER);
   const managerWalletId = manager?.safeheronWalletId ?? env.SAFEHERON_MUSD_MANAGER_WALLET_ID;
   const managerAddress = manager?.address;
   if (!managerWalletId || !managerAddress) {
-    return { refunded: false, reason: 'musd_manager Safeheron wallet not configured' };
+    return { refunded: false, retryable: false, reason: 'musd_manager Safeheron wallet not configured' };
   }
 
   assertPlatformWalletSigner(PlatformWalletType.MUSD_MANAGER, 'safeheron');
