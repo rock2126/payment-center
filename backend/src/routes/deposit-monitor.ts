@@ -2363,6 +2363,7 @@ async function reconcileUserDepositAddressesFromSolanaKv(env: Env): Promise<{ in
             SELECT 1 FROM user_deposit_addresses uda
             WHERE uda.chain_id = 'SOL' AND uda.address = kv2.value
           )
+        ON CONFLICT DO NOTHING
       `)
       .bind(now, now)
       .run();
