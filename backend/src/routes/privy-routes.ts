@@ -1402,6 +1402,30 @@ export function createCoboRoutes() {
           await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 14400 });
         }
 
+        // 自愈：若首次创建时那次 D1 userDepositAddresses 写入瞬时失败，靠每次访问这里补插一次
+        // （onConflictDoNothing 幂等，代价可忽略）。否则地址会永久卡在"能收款/能发MUSD、但归集
+        // 链路查无此人"的分裂态——归集只认 userDepositAddresses，不认 KV/monitored_wallets。
+        if (walletAddress && c.env.D1_SAFEHERON_DATABASE) {
+          try {
+            const { drizzle } = await import('drizzle-orm/d1');
+            const coboSchema = await import('../database/privy-schema');
+            const db = drizzle(c.env.D1_SAFEHERON_DATABASE, { schema: coboSchema });
+            const now = new Date();
+            await db.insert(coboSchema.userDepositAddresses).values({
+              userId: String(accountId),
+              chainId: 'SOL',
+              address: walletAddress,
+              walletId: existingWalletId,
+              addressIndex: 0,
+              status: 'active',
+              createdAt: now,
+              updatedAt: now,
+            }).onConflictDoNothing();
+          } catch (dbError: any) {
+            console.error('[v1/wallet/create] ⚠️ self-heal D1 write failed:', dbError);
+          }
+        }
+
         // 已有钱包：仅【查询】MUSD 钱包（不创建——只新注册才建，存量用户保持单钱包+回退）
         const exMusdWalletId = await c.env.KV?.get(`solana:wallet:musd:trade-account:${accountId}`);
         const exMusdAddress = exMusdWalletId

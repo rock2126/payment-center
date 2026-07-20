@@ -177,6 +177,30 @@ app.post('/create', async (c) => {
       if (walletAddress) {
         await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 14400 });
       }
+
+      // 自愈：首次创建时那次 D1 userDepositAddresses 写入若瞬时失败，靠每次访问这里补插一次
+      // （onConflictDoNothing 幂等）。否则地址会一直能收款/能发MUSD，但归集链路查无此人。
+      if (walletAddress && c.env.D1_SAFEHERON_DATABASE) {
+        try {
+          const { drizzle } = await import('drizzle-orm/d1');
+          const coboSchema = await import('../database/privy-schema');
+          const db = drizzle(c.env.D1_SAFEHERON_DATABASE, { schema: coboSchema });
+          const now = new Date();
+          await db.insert(coboSchema.userDepositAddresses).values({
+            userId: String(tradeAccountId),
+            chainId: 'SOL',
+            address: walletAddress,
+            walletId: existingWalletId,
+            addressIndex: 0,
+            status: 'active',
+            createdAt: now,
+            updatedAt: now,
+          }).onConflictDoNothing();
+        } catch (dbError: any) {
+          console.error('[Solana Wallet] ⚠️ self-heal D1 write failed:', dbError);
+        }
+      }
+
       return c.json({
         address: walletAddress,
         walletId: existingWalletId,

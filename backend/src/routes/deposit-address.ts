@@ -334,14 +334,20 @@ async function ensurePrivyChainWallet(
       await env.KV?.put(`deposit:hot:${kvPrefix}:${address}`, '1', { expirationTtl: hotTtl });
     }
 
-    // For existing ETH/TRON wallets in direct mode: ensure address is saved in D1 too
-    if (!justCreated && (kvPrefix === 'evm' || kvPrefix === 'tron') && env.DEPOSIT_DEBRIDGE_ENABLED !== 'true' && env.D1_SAFEHERON_DATABASE) {
+    // For existing wallets: ensure address is saved in D1 too (self-heal — 原始创建时若 D1 写入
+    // 瞬时失败，靠这里每次访问补插一次；onConflictDoNothing 幂等，代价可忽略).
+    // 曾经这里只覆盖 evm/tron、故意排除 solana，导致 SOL 创建时那次 D1 写入若失败就永久卡死
+    // （不像 ETH/TRON 有这条自愈路径兜底），地址永远进不了 userDepositAddresses → 归集/待归集列表看不到它。
+    const shouldSelfHealD1 =
+      kvPrefix === 'solana' ||
+      ((kvPrefix === 'evm' || kvPrefix === 'tron') && env.DEPOSIT_DEBRIDGE_ENABLED !== 'true');
+    if (!justCreated && shouldSelfHealD1 && env.D1_SAFEHERON_DATABASE) {
       try {
         const { drizzle } = await import('drizzle-orm/d1');
         const coboSchema = await import('../database/privy-schema');
         const db = drizzle(env.D1_SAFEHERON_DATABASE, { schema: coboSchema });
         const now = new Date();
-        const d1ChainId = kvPrefix === 'tron' ? 'TRON' : 'ETH';
+        const d1ChainId = kvPrefix === 'solana' ? 'SOL' : kvPrefix === 'tron' ? 'TRON' : 'ETH';
         await db.insert(coboSchema.userDepositAddresses).values({
           userId: String(tradeAccountId),
           chainId: d1ChainId,
@@ -352,7 +358,7 @@ async function ensurePrivyChainWallet(
           createdAt: now,
           updatedAt: now,
         }).onConflictDoNothing();
-      } catch (_err: any) { /* silent - not critical */ }
+      } catch (_err: any) { /* silent - not critical, 下次访问再试 */ }
     }
   }
 

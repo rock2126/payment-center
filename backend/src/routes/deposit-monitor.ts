@@ -2333,13 +2333,60 @@ async function getMonitoredWallets(env: Env): Promise<Array<{ chain: string; add
 }
 
 /**
+ * 反查 KV 的 Solana 钱包映射（trade-account -> walletId -> address），
+ * 把 userDepositAddresses 里缺失的行补上（归集面兜底）。
+ *
+ * 背景（2026-07-20 实测）：monitored_wallets（检测面）早就有本函数上面这条 30 分钟全量对账
+ * 兜底，但 userDepositAddresses（归集/待归集面）此前完全没有等价兜底——钱包创建时那次 D1
+ * 写入若瞬时失败，只要用户后续没有恰好触发到某个"已有钱包"分支的自愈重试，地址就会永久停留在
+ * "能收款、能发 MUSD，但归集/待归集列表查无此人"的分裂态。当时实测线上一次性发现 27 个账户
+ * 有此缺口，其中 1 个已经卡着 150 USDC 出不来。只增不删，ON CONFLICT DO NOTHING 幂等。
+ */
+async function reconcileUserDepositAddressesFromSolanaKv(env: Env): Promise<{ inserted: number }> {
+  const d1 = env.D1_SAFEHERON_DATABASE;
+  if (!d1) return { inserted: 0 };
+  try {
+    const now = Date.now();
+    const result = await d1
+      .prepare(`
+        INSERT INTO user_deposit_addresses (user_id, chain_id, address, wallet_id, address_index, sign_provider, status, created_at, updated_at)
+        SELECT
+          substr(kv1.key, length('solana:wallet:trade-account:') + 1) AS user_id,
+          'SOL',
+          kv2.value AS address,
+          kv1.value AS wallet_id,
+          0, 'privy', 'active', ?, ?
+        FROM kv_store kv1
+        JOIN kv_store kv2 ON kv2.key = 'solana:wallet:address:' || kv1.value
+        WHERE kv1.key LIKE 'solana:wallet:trade-account:%'
+          AND NOT EXISTS (
+            SELECT 1 FROM user_deposit_addresses uda
+            WHERE uda.chain_id = 'SOL' AND uda.address = kv2.value
+          )
+      `)
+      .bind(now, now)
+      .run();
+    const inserted = result.meta?.changes ?? 0;
+    if (inserted > 0) {
+      console.warn(`[DepositMonitor] ⚠️ reconcileUserDepositAddressesFromSolanaKv backfilled ${inserted} missing userDepositAddresses rows`);
+    }
+    return { inserted };
+  } catch (error) {
+    console.error('[DepositMonitor] reconcileUserDepositAddressesFromSolanaKv failed:', error);
+    return { inserted: 0 };
+  }
+}
+
+/**
  * 定期全量对账（index.ts 每 30 分钟 cron 调用）：把 rebuildMonitoredWalletsFromScratch()
  * 重新拼装出的钱包列表与 monitored_wallets 表做补齐（只增不删），
  * 兜底任何遗漏调用 addMonitoredWallet 的创建路径。
+ * 顺带兜底 userDepositAddresses（归集面）的等价缺口，见 reconcileUserDepositAddressesFromSolanaKv。
  */
 export async function reconcileMonitoredWallets(env: Env): Promise<{ total: number }> {
   const wallets = await rebuildMonitoredWalletsFromScratch(env);
   await persistMonitoredWallets(env, wallets);
+  await reconcileUserDepositAddressesFromSolanaKv(env);
   return { total: wallets.length };
 }
 
