@@ -23,24 +23,32 @@ export interface FastCronTaskResult {
 }
 
 /**
- * @param source 触发来源。'http'（trade-solana 每 ~10s 打的管理接口）跑在 waitUntil 里，
+ * @param source 触发来源。'http'（trade-solana 每 ~10s~45s 打的管理接口）跑在 waitUntil 里，
  *   响应返回后只有 ~30s 硬顶预算——**不跑策略归集**（发MUSD+广播+落库的完整链路可能超时
- *   被截断，实测 2026-07-06 一笔 5.26 USDT 归集在 waitUntil 里广播成功但落库前被砍）。
- *   策略归集只在 'cron'（原生每分钟 scheduled，15 分钟预算）上跑：策略间隔本就 ≥5min，
- *   1 分钟粒度足够；轻量任务（检测/重试/对账）两个来源都跑。
+ *   被截断，实测 2026-07-06 一笔 5.26 USDT 归集在 waitUntil 里广播成功但落库前被砍）**也不跑
+ *   入金检测扫描**（scanAllWalletDeposits 的 getSignaturesForAddress 逐钱包逐币种调用，
+ *   两条链路叠加曾把有效扫描频率拉到 ~45s，是 2026-07-20 Ankr 账单该方法占 58% 花费的根因）。
+ *   策略归集/入金检测只在 'cron'（原生每分钟 scheduled，15 分钟预算）上跑：策略间隔本就
+ *   ≥5min，检测 1 分钟粒度也足够；剩下的轻量任务（重试/对账/回执推进）两个来源都跑。
  */
 export async function runFastCronTasks(env: Env, ctx: ExecutionContext, source: 'cron' | 'http' = 'cron'): Promise<FastCronTaskResult> {
   const result: FastCronTaskResult = {};
   const stepMs: Record<string, number> = {};
   const totalStart = Date.now();
 
+  // 入金检测（含 Solana getSignaturesForAddress 逐钱包逐币种扫描，Ankr credits 消耗大户）
+  // 只在 source='cron'（原生每分钟）跑；HTTP tick（trade-solana ~45s）不再重复扫描——
+  // 两条链路叠加曾把有效扫描频率拉到 ~45s，是 2026-07-20 账单 getSignaturesForAddress
+  // 占比 58% 的直接原因。1 分钟粒度的检测延迟对业务可接受。
   let t = Date.now();
-  try {
-    const r = await scanAllWalletDeposits(env);
-    result.depositScan = { scanned: r.scanned, deposits: r.deposits.length, duration: r.duration };
-  } catch (error: any) {
-    console.error("❌ Deposit scan failed:", error);
-    result.depositScan = { scanned: 0, deposits: 0, duration: 0, error: error.message };
+  if (source === 'cron') {
+    try {
+      const r = await scanAllWalletDeposits(env);
+      result.depositScan = { scanned: r.scanned, deposits: r.deposits.length, duration: r.duration };
+    } catch (error: any) {
+      console.error("❌ Deposit scan failed:", error);
+      result.depositScan = { scanned: 0, deposits: 0, duration: 0, error: error.message };
+    }
   }
   stepMs.depositScan = Date.now() - t;
 

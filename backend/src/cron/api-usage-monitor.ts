@@ -30,6 +30,23 @@ import {
 const BILLING_LARK_WEBHOOK_URL =
   'https://open.larksuite.com/open-apis/bot/v2/hook/c5e73964-f874-4435-92b2-a3c1a32c1061';
 
+// 2026-07-20 拿到一份 Ankr 官方按 (chain,method) 出的当日账单 CSV 反推出来的固定单价：
+// Solana 侧所有方法（getSignaturesForAddress/getMultipleAccounts/getBalance...）统一
+// 500 credits/次；EVM(eth/bsc)、TRON(tron/tron_jsonrpc) 侧所有方法统一 200 credits/次——
+// 不是按方法复杂度算的，是按链固定费率。同一天 Solana 调用量占比 85.8%、credits 占比
+// 更高，就是"量大 + 单价贵 2.5 倍"叠加的结果。这里只是按这个反推单价做估算，不是
+// Ankr 官方接口（官方没有用量查询 API，见 checkThirdPartyApiUsage 顶部注释）。
+const ANKR_CREDITS_PER_CALL: Record<string, number> = { solana: 500 };
+const ANKR_CREDITS_PER_CALL_DEFAULT = 200;
+
+function estimateAnkrCredits(byChain: Record<string, number>): number {
+  let total = 0;
+  for (const [chain, count] of Object.entries(byChain)) {
+    total += count * (ANKR_CREDITS_PER_CALL[chain] ?? ANKR_CREDITS_PER_CALL_DEFAULT);
+  }
+  return total;
+}
+
 const ANKR_ERROR_ALERT_THRESHOLD = 20;
 const TRONGRID_ERROR_ALERT_THRESHOLD = 10;
 const TRONSAVE_DAILY_SPEND_ALERT_USD = 200;
@@ -171,10 +188,23 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
     .map(([chain, n]) => `${chain}:${n}`)
     .join(' ');
 
+  const creditsEstimate = estimateAnkrCredits(ankrVolume.byChain);
+  const topChainsByCredits = Object.entries(ankrVolume.byChain)
+    .map(([chain, n]) => [chain, n * (ANKR_CREDITS_PER_CALL[chain] ?? ANKR_CREDITS_PER_CALL_DEFAULT)] as [string, number])
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([chain, credits]) => `${chain}:${credits.toLocaleString()}`)
+    .join(' ');
+
   const rows: LarkTableRow[] = [
     {
       name: 'Ankr 今日请求量估算',
       value: `约 ${ankrVolume.total} 次${topChains ? `（${topChains}）` : ''} —— 这是请求 API 接口的次数，Ankr 按合约调用计量 credit，两者不是同一维度`,
+      ok: true,
+    },
+    {
+      name: 'Ankr 今日预估credits',
+      value: `约 ${creditsEstimate.toLocaleString()}${topChainsByCredits ? `（${topChainsByCredits}）` : ''} —— 按固定单价估算：Solana 500/次，EVM/TRON 200/次（2026-07-20 官方账单CSV反推），非真实账单`,
       ok: true,
     },
     {
