@@ -105,12 +105,31 @@ async function ensureDurableNonce(env: Env, txKey: string): Promise<NonceCtx> {
   const existing = await fetchNonceValue(rpc, noncePubkey);
   if (existing) return { pubkey: noncePubkey, value: existing };
 
-  const rentResp = await rpc('getMinimumBalanceForRentExemption', [NONCE_ACCOUNT_LENGTH]);
-  const blockhashResp = await rpc('getLatestBlockhash', [{ commitment: 'confirmed' }]);
+  const [rentResp, blockhashResp, balanceResp] = await Promise.all([
+    rpc('getMinimumBalanceForRentExemption', [NONCE_ACCOUNT_LENGTH]),
+    rpc('getLatestBlockhash', [{ commitment: 'confirmed' }]),
+    rpc('getBalance', [faucet.publicKey.toBase58()]),
+  ]);
   const recentBlockhash = blockhashResp.result?.value?.blockhash;
   if (typeof rentResp.result !== 'number' || !recentBlockhash) {
     throw new Error(`[MpcPayout] durable nonce 预备查询失败: rent=${JSON.stringify(rentResp)} blockhash=${JSON.stringify(blockhashResp)}`);
   }
+
+  // 提前算清「差多少钱」：租金(rent-exemption) + 手续费预留，直接把缺口写进报错里，
+  // 免得每次都要靠人肉查链上余额才能定位是不是 faucet 又缺 SOL 了。
+  const FEE_BUFFER_LAMPORTS = 10_000; // 双签名(faucet+nonce)交易手续费预留，留有富余
+  const requiredLamports = rentResp.result + FEE_BUFFER_LAMPORTS;
+  const faucetBalanceLamports = balanceResp.result?.value;
+  const toSol = (lamports: number) => (lamports / 1_000_000_000).toFixed(6);
+  if (typeof faucetBalanceLamports === 'number' && faucetBalanceLamports < requiredLamports) {
+    throw new Error(
+      `[MpcPayout] faucet(${faucet.publicKey.toBase58()}) SOL 余额不足，无法创建 durable nonce 账户: ` +
+      `当前余额 ${toSol(faucetBalanceLamports)} SOL，本次需要 ≥ ${toSol(requiredLamports)} SOL` +
+      `（账户租金 ${toSol(rentResp.result)} SOL + 手续费预留 ${toSol(FEE_BUFFER_LAMPORTS)} SOL），` +
+      `缺口 ${toSol(requiredLamports - faucetBalanceLamports)} SOL，请给该地址充值 SOL 后重试`,
+    );
+  }
+
   const createTx = new Transaction().add(
     ...SystemProgram.createNonceAccount({
       fromPubkey: faucet.publicKey,
@@ -128,7 +147,14 @@ async function ensureDurableNonce(env: Env, txKey: string): Promise<NonceCtx> {
   ]);
   // 并发重试撞「账户已存在」不算失败——转入下方轮询读值即可
   if (sendResp.error && !/already in use|already been processed/i.test(sendResp.error.message ?? '')) {
-    throw new Error(`[MpcPayout] durable nonce 账户创建广播失败: ${sendResp.error.message ?? JSON.stringify(sendResp.error)}`);
+    // 上面已经提前拦截了余额不足的情况，这里走到 insufficient/0x1 大概率是「检查后、广播前」
+    // 这段窗口期里 faucet 又被别的并发请求抽走了 SOL——同样把当时查到的余额/需求量带出来，
+    // 免得又要重新人肉查一遍链上余额。
+    const errText = sendResp.error.message ?? JSON.stringify(sendResp.error);
+    const insufficientHint = /insufficient|0x1\b/i.test(errText)
+      ? ` [参考: 检查时 faucet 余额 ${toSol(faucetBalanceLamports ?? 0)} SOL，需要 ≥ ${toSol(requiredLamports)} SOL，请确认充值到账]`
+      : '';
+    throw new Error(`[MpcPayout] durable nonce 账户创建广播失败: ${errText}${insufficientHint}`);
   }
   console.log(`[MpcPayout] ${txKey} durable nonce 账户创建中 ${noncePubkey} tx=${sendResp.result ?? '(already exists)'}`);
 
