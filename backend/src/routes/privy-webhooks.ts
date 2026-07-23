@@ -727,8 +727,11 @@ async function handleFundsDeposited(payload: WebhookPayload, env: Env): Promise<
   try {
     const d1 = env.D1_SAFEHERON_DATABASE;
     if (!d1) return;
+    // EVM 地址不区分大小写（webhook 里实测是全小写，monitored_wallets 里存的可能是
+    // Privy 返回的 checksum 大小写），用 LOWER() 两边比较避免大小写不一致查不到。
+    // Solana/Tron 地址本身大小写敏感，但相同字符串 LOWER() 后仍相等，不会引入误匹配。
     const row = await d1
-      .prepare('SELECT user_id as userId FROM monitored_wallets WHERE chain = ? AND address = ? LIMIT 1')
+      .prepare('SELECT user_id as userId FROM monitored_wallets WHERE chain = ? AND LOWER(address) = LOWER(?) LIMIT 1')
       .bind(chain, address)
       .first<{ userId: string }>();
 
