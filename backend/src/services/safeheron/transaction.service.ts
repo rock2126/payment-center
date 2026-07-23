@@ -182,11 +182,12 @@ export class SafeheronTransactionService {
       REJECTED: 'rejected',
     };
     let mapped = statusMap[data.transactionStatus] ?? 'pending';
-    // ⚡ 出金加速：交易一旦上链（CONFIRMING，≥1 确认）且拿到 txHash，就按 success 处理——
-    // 让 Java 出金轮询提前回调 trade-core 写真实 hash（~30s，1 确认），不必等 Safeheron
-    // 默认 ~30 确认的 COMPLETED（~6min）。已上链的自发出金 tx 极难被替换/重组，hash 已最终确定。
-    // 仅出金（withdraw: 前缀）生效，不影响入金/结算/桥接等其它交易。
-    if (txKey.startsWith('withdraw:') && data.txHash && data.transactionStatus === 'CONFIRMING') {
+    // ⚡ 出金/MUSD发放加速：交易一旦上链（CONFIRMING，≥1 确认）且拿到 txHash，就按 success 处理——
+    // 让 Java 出金轮询 / musd_deposit 确认提前拿到真实 hash（~30s，1 确认），不必等 Safeheron
+    // 默认更深确认数的 COMPLETED（EVM 类链可达 ~6min）。已上链的自发交易极难被替换/重组，hash 已最终确定。
+    // 仅出金（withdraw: 前缀）+ MUSD 发放（musdissue_ 前缀）生效，不影响结算/桥接等其它交易。
+    // 与 webhook.handler.ts 里同名加速逻辑保持一致（webhook 为主路径，本轮询为降级补偿）。
+    if ((txKey.startsWith('withdraw:') || txKey.startsWith('musdissue_')) && data.txHash && data.transactionStatus === 'CONFIRMING') {
       mapped = 'success';
     }
     return {
