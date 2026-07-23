@@ -21,7 +21,7 @@ import * as schema from '../database/safeheron-schema';
 import type { Env } from '../index';
 import { recordTronSaveSpend } from '../utils/api-usage-tracker';
 
-export type EnergyProvider = 'tronsave';
+export type EnergyProvider = 'catfee' | 'tronsave';
 
 /** 价格档位：FAST 撮合快、价高；MEDIUM 均衡；SLOW 便宜但可能慢 */
 export type UnitPriceTier = 'FAST' | 'MEDIUM' | 'SLOW';

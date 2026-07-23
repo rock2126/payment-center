@@ -102,7 +102,7 @@ export const tronEnergyRentals = sqliteTable('tron_energy_rentals', {
   energyAmount: integer('energy_amount').notNull(),
   durationHours: integer('duration_hours').notNull(),
   costTrx: text('cost_trx'),
-  provider: text('provider'),                      // tronergy | justnetwork
+  provider: text('provider'),                      // catfee（主用） | tronsave（备用）
   rentalTxHash: text('rental_tx_hash'),
   expiresAt: integer('expires_at', { mode: 'timestamp_ms' }),
   status: text('status').notNull().default('pending'), // pending | active | expired

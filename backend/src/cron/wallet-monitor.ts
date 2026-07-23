@@ -605,6 +605,41 @@ export async function checkTronSaveBalance(env: Env): Promise<void> {
   );
 }
 
+// ── CatFee 能量租赁预付余额监控（主用供应商，见 services/energy-rental.ts）──────────
+// CatFee 同为预付费模型：/v1/account 返回当前余额(SUN)。低于阈值告警，提示往
+// recharge_address 充 TRX。CatFee 余额耗尽时 rentEnergyWithFallback 会自动降级
+// TronSave，本监控仅用于提前发现问题，避免长期悄悄跑在备用供应商上。
+
+const CATFEE_MIN_TRX_DEFAULT = 50; // 约 11 笔租约缓冲，与 TronSave 阈值口径一致
+
+export async function checkCatFeeBalance(env: Env): Promise<void> {
+  if (!(env as any).CATFEE_API_KEY || !(env as any).CATFEE_API_SECRET) return; // 未接入则跳过
+
+  const minTrx = parseFloat((env as any).CATFEE_MIN_TRX ?? '') || CATFEE_MIN_TRX_DEFAULT;
+
+  let account: { balanceTrx: number; rechargeAddress: string } | null;
+  try {
+    const { getAccountBalance } = await import('../services/catfee-energy-rental');
+    account = await getAccountBalance(env);
+  } catch (err) {
+    console.error('[CatFeeMonitor] balance query failed:', err);
+    return; // 查询失败不告警，仅日志（避免误报）
+  }
+  if (!account) return;
+
+  console.log(`[CatFeeMonitor] CatFee 内部余额: ${account.balanceTrx.toFixed(2)} TRX (阈值 ${minTrx})`);
+  if (account.balanceTrx >= minTrx) return;
+
+  const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  await sendLarkTable(
+    '🚨 CatFee 能量预付余额告警',
+    timestamp,
+    [{ name: 'CatFee 余额', value: `${account.balanceTrx.toFixed(2)} TRX`, ok: false, address: account.rechargeAddress || undefined }],
+    '⚡ CatFee（主用能量供应商）预付余额不足，请尽快充值；当前已自动降级 TronSave，请勿长期依赖备用供应商！',
+    LARK_WEBHOOK_URL,
+  );
+}
+
 // ── MUSD 五大平台钱包余额监控（doc/MUSD四钱包-资金流与对接.md）────────────────
 // musd_manager：入金 1:1 发放 MUSD / 出金回收；musd_ld：成交盈亏/手续费/库存费结算；
 // musd_agent：代理返佣专项；musd_activity：活动奖励/赠金专项；musd_treasury：总储存库

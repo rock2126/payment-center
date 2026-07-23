@@ -184,6 +184,17 @@ export async function getTronSaveSpendToday(db: D1Database): Promise<number> {
   return readCounter(db, `usage:tronsave:spend-usd:${todayKey()}`);
 }
 
+// ── CatFee（主用能量供应商，见 services/catfee-energy-rental.ts / energy-rental.ts）───
+
+export async function recordCatFeeSpend(db: D1Database, usd: number): Promise<void> {
+  if (!(usd > 0)) return;
+  await incrementUsageCounter(db, `usage:catfee:spend-usd:${todayKey()}`, usd);
+}
+
+export async function getCatFeeSpendToday(db: D1Database): Promise<number> {
+  return readCounter(db, `usage:catfee:spend-usd:${todayKey()}`);
+}
+
 // ── TronGrid（仅覆盖仍留在 TronGrid 上的两个端点：checkEnergy / getTronNativeBalance）──
 
 export async function recordTronGridError(db: D1Database): Promise<void> {

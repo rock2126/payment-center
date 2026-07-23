@@ -184,8 +184,8 @@ async function solGasFeeSol(env: Env): Promise<number> {
 }
 
 // TRON：按「租能量实际成本」口径估算——与归集真实执行路径一致（sweepTronUsdt →
-// ensureEnergyForCollection 走 TronSave 租 65000 能量/1h，而非烧 TRX）。此前用
-// 「无委托纯烧 TRX」最坏口径（getEnergyFee×130k ≈ 13 TRX），比实付（租赁通常 1~2 TRX）
+// ensureEnergyForCollection 走 CatFee(主)/TronSave(备) 租 65000 能量/1h，而非烧 TRX）。
+// 此前用「无委托纯烧 TRX」最坏口径（getEnergyFee×130k ≈ 13 TRX），比实付（租赁通常 1~2 TRX）
 // 高一个量级，导致闸门长期误拦。
 // receiver 用归集金库地址（已激活，只影响报价精度不影响数量级）；报价拿不到时回退
 // 烧币口径（此时若真走到兜底发 TRX 自烧，烧币价就是真实成本，回退口径反而正确）。
@@ -196,13 +196,13 @@ async function tronGasFeeTrx(env: Env): Promise<number> {
   try {
     const receiver = (env as any).LB_LD_TRON_ADDRESS as string | undefined;
     if (receiver) {
-      const { getRentalQuote } = await import('../services/tron-energy-rental');
-      const quote = await getRentalQuote(env, TRON_RENT_ENERGY, 1, receiver);
+      const { getBestRentalQuote } = await import('../services/energy-rental');
+      const quote = await getBestRentalQuote(env, TRON_RENT_ENERGY, 1, receiver);
       const rentTrx = quote ? parseFloat(quote.costTRX) : 0;
       if (rentTrx > 0) return rentTrx + TRON_RENT_OVERHEAD_TRX;
     }
   } catch (e: any) {
-    console.warn(`[CollectionExec] TronSave 租赁报价失败，回退烧币口径: ${e.message}`);
+    console.warn(`[CollectionExec] 能量租赁报价失败（CatFee+TronSave），回退烧币口径: ${e.message}`);
   }
   const ankrKey = env.ANKR_API_KEY || '';
   const resp = await fetch(`https://rpc.ankr.com/premium-http/tron/${ankrKey}/wallet/getchainparameters`, { method: 'POST' });

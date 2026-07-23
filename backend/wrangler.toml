@@ -39,7 +39,7 @@ custom_domain = true
 crons = [
   "*/1 * * * *",    # Every 1 minute - Deposit scan, auto-bridge, swap orders, task retries, wallet consolidation sweep (§5.2)
   "*/10 * * * *",   # Every 10 minutes - Faucet wallet balance monitoring + Lark alerts
-  "0 */2 * * *",    # Every 2 hours - Third-party API usage/billing monitoring (Ankr/Jupiter/TronSave/TronGrid/CMC)
+  "0 */2 * * *",    # Every 2 hours - Third-party API usage/billing monitoring (Ankr/Jupiter/CatFee/TronSave/TronGrid/CMC)
   "*/15 * * * *",   # Every 15 minutes - Privy wallet policy audit (缺白名单policy/owner未迁/缺签名者)
   "0 2 * * 7",      # Every Sunday at 2 AM - Weekly cleanup (0 = Sunday)
   "*/30 * * * *",   # Every 30 minutes - Three-way reconciliation (§7.6)
@@ -134,6 +134,11 @@ DEPOSIT_DEBRIDGE_ENABLED = "false"  # false=ETH/TRON 直接到账监控；true=�
 # Secrets configured via: wrangler secret put TRON_SPONSOR_PRIVATE_KEY
 # Secrets configured via: wrangler secret put TRON_FAUCET_PRIVATE_KEY
 TRON_INITIAL_FUNDING = "40"  # TRX amount to send to wallet when bridging (gas for bridge tx)
+
+# TRON Energy Rental —— CatFee 主用 / TronSave 备用（见 services/energy-rental.ts）
+# Secrets configured via: wrangler secret put CATFEE_API_KEY
+# Secrets configured via: wrangler secret put CATFEE_API_SECRET
+# Secrets configured via: wrangler secret put TRONSAVE_API_KEY
 
 # TRON Sponsorship Rate Limiting
 MAX_SPONSORED_TX_PER_DAY = "999999"  # Maximum sponsored transactions per user per day (unlimited for testing)

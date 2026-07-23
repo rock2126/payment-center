@@ -5,7 +5,8 @@
  *   - checkEnergy       — 查询地址 Energy / 带宽状态
  *   - delegateEnergy    — 从平台钱包质押 TRX，代理 Energy 给用户地址
  *   - undelegateEnergy  — 归集完成后收回代理
- *   - ensureEnergy      — 归集前自动补充 Energy（优先代理，不足则租赁）
+ *   - ensureEnergy      — 归集前自动补充 Energy（优先代理，不足则租赁，见 ./energy-rental.ts：
+ *                         CatFee 主用 / TronSave 备用）
  *
  * TRC-20 Transfer 每笔约消耗 65,000 Energy + 268 bytes 带宽
  */
@@ -180,7 +181,7 @@ export async function undelegateEnergy(
  * 归集前自动补充 Energy
  *
  * 策略：
- *   1. 余额 >= 租赁最低门槛 → 调用 rentEnergy()
+ *   1. 余额 >= 租赁最低门槛 → 调用 rentEnergyWithFallback()（CatFee 主用，TronSave 备用）
  *   2. 余额极小（< $1）→ 直接充 TRX（Gas Station 转账）
  *   3. 已有足够 Energy → 不处理
  */
@@ -200,11 +201,12 @@ export async function ensureEnergyForCollection(
   const need = energyAmount - status.energy;
 
   // 动态 import 避免循环依赖
-  const { rentEnergy } = await import('./tron-energy-rental');
+  const { rentEnergyWithFallback } = await import('./energy-rental');
 
   try {
-    // 向第三方（TronSave）租赁 Energy，租期 1 小时足够覆盖一次 approve + 桥接/归集
-    const result = await rentEnergy({
+    // 主用 CatFee，下单失败/被拒/未配置 Key 时自动降级 TronSave；租期 1 小时足够
+    // 覆盖一次 approve + 桥接/归集
+    const result = await rentEnergyWithFallback({
       toAddress: userAddress,
       energyAmount: need,
       durationHours: 1,
@@ -214,10 +216,10 @@ export async function ensureEnergyForCollection(
     const costTrxSun = result.costTRX != null ? String(Math.round(parseFloat(result.costTRX) * 1_000_000)) : undefined;
     return { action: 'rented', txHash: result.orderId, costTrxSun };
   } catch (e) {
-    // 租赁失败不降级发 TRX 自烧：自烧 ~15 TRX/笔，比租赁贵 3 倍，
-    // 且 TronSave 余额不足时兜底会连带掏空 Gas 水龙头。本轮跳过该地址即可——币留在
-    // 用户子地址（平台托管，无风险），TronSave 余额恢复后下一轮巡检自动重试。
-    console.error('[TronEnergy] Rental failed, skip this round:', e);
+    // 两家供应商均租赁失败不降级发 TRX 自烧：自烧 ~15 TRX/笔，比租赁贵 3 倍，
+    // 且余额不足时兜底会连带掏空 Gas 水龙头。本轮跳过该地址即可——币留在
+    // 用户子地址（平台托管，无风险），供应商余额恢复后下一轮巡检自动重试。
+    console.error('[TronEnergy] Rental failed (CatFee + TronSave), skip this round:', e);
     return { action: 'none' };
   }
 }

@@ -32,7 +32,7 @@ import depositMonitorRoutes, { reconcileMonitoredWallets } from './routes/deposi
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
-import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkWithdrawalHotWalletBalances, checkMusdWalletBalances } from './cron/wallet-monitor';
+import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkCatFeeBalance, checkWithdrawalHotWalletBalances, checkMusdWalletBalances } from './cron/wallet-monitor';
 import { checkHotWalletWatchAlerts } from './services/hot-wallet-monitor';
 import { checkThirdPartyApiUsage } from './cron/api-usage-monitor';
 import { flushAnkrCallVolume } from './utils/api-usage-tracker';
@@ -103,7 +103,7 @@ export interface Env {
 	CMC_API_KEY?: string;
 	// Ankr 域名白名单：与 Ankr 后台 Allowed domains 一致；Worker fetch 默认不带 Referer/Origin，需手动注入
 	ANKR_WHITELIST_DOMAIN?: string;
-	// TRON Energy Rental (TronSave)
+	// TRON Energy Rental (TronSave —— 备用供应商，见 CATFEE_* / services/energy-rental.ts)
 	TRONSAVE_API_KEY?: string; // Set via: wrangler secret put TRONSAVE_API_KEY
 	// Cloudflare GraphQL Analytics API（查 Worker 自己的请求量/计费额度，见 api-usage-monitor.ts）
 	// Token 权限需要 Account Analytics:Read。Set via: wrangler secret put CLOUDFLARE_API_TOKEN
@@ -112,6 +112,11 @@ export interface Env {
 	CF_WORKERS_MONTHLY_QUOTA?: string;
 	TRONSAVE_API_URL?: string; // Optional override, default https://api.tronsave.io (testnet: https://api-dev.tronsave.io)
 	TRONSAVE_MIN_TRX?: string; // TronSave 内部余额告警阈值(TRX), 默认 50
+	// TRON Energy Rental (CatFee —— 主用供应商，能量租赁优先走这里，失败自动降级 TronSave)
+	CATFEE_API_KEY?: string; // Set via: wrangler secret put CATFEE_API_KEY
+	CATFEE_API_SECRET?: string; // Set via: wrangler secret put CATFEE_API_SECRET
+	CATFEE_API_URL?: string; // Optional override, default https://api.catfee.io (testnet: https://nile.catfee.io)
+	CATFEE_MIN_TRX?: string; // CatFee 内部余额告警阈值(TRX), 默认 50
 	TRON_ENERGY_FALLBACK_TRX?: string; // 租赁失败时降级发给地址的 TRX 数量, 默认 30
 	TRON_BRIDGE_ENERGY?: string;  // 桥接前租赁的能量额度(approve+下单), 默认 200000
 	TRON_BRIDGE_MIN_TRX?: string; // 租到能量后只补的少量 TRX(覆盖带宽), 默认 15
@@ -644,6 +649,15 @@ export default {
 					console.log("✅ TronSave balance check completed");
 				} catch (error) {
 					console.error("❌ TronSave balance check failed:", error);
+				}
+
+				// ⚡ CatFee 能量租赁预付余额监控（主用供应商）
+				console.log("⚡ Checking CatFee energy balance...");
+				try {
+					await checkCatFeeBalance(env);
+					console.log("✅ CatFee balance check completed");
+				} catch (error) {
+					console.error("❌ CatFee balance check failed:", error);
 				}
 
 				// 🪙 MUSD 四大平台钱包余额监控（musd_manager/musd_ld/musd_agent/musd_activity）
