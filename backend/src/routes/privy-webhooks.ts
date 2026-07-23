@@ -21,6 +21,13 @@
  * - wallet.revoked_delegation: 钱包撤销委托
  * - private_key.exported: 私钥导出
  * 
+ * 资金事件（需在 Privy Dashboard > Webhooks > Asset watchlist 里配置监听的链/合约）:
+ * - wallet.funds_deposited: 钱包收到入金 —— 仅作为触发信号，立即调用 deposit-monitor
+ *   现有的 checkWalletDeposits() 管线做真实入账/风控判定，不在这里直接记账，避免和
+ *   每分钟 Cron 轮询产生重复入账。轮询仍是兜底（webhook 丢失/延迟时最多 1 分钟补上）。
+ * - wallet.funds_withdrawn: 钱包发生出金 —— 仅记录留痕，用于事后核对是否存在未经
+ *   平台自身出金流程（transaction.* 事件）记录到的异常转出。
+ * 
  * 安全事件:
  * - mfa.enabled: MFA启用
  * - mfa.disabled: MFA禁用
@@ -33,6 +40,7 @@
 
 import { Hono } from 'hono';
 import type { Env } from '../index';
+import { checkWalletDeposits } from './deposit-monitor';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -57,6 +65,9 @@ type WebhookEventType =
   | 'wallet.revoked_delegation'
   | 'wallet.private_key_export'
   | 'private_key.exported'
+  // 资金事件
+  | 'wallet.funds_deposited'
+  | 'wallet.funds_withdrawn'
   // 交易事件
   | 'transaction.broadcasted'
   | 'transaction.confirmed'
@@ -119,6 +130,54 @@ interface WebhookPayload {
   transaction_id?: string; // Privy internal transaction ID
   wallet_id?: string; // Privy wallet ID
   message?: string; // For test events
+  // wallet.funds_deposited / wallet.funds_withdrawn 事件数据
+  // 实测 payload（Solana，2026-07-23 Privy Dashboard 测试事件）为扁平结构：
+  // { amount, asset: { mint, type }, block: { number, timestamp }, caip2,
+  //   idempotency_key, recipient, sender, transaction_fee, transaction_hash,
+  //   type, wallet_id }
+  // recipient = 入金时收到资金的地址（本方 Privy 钱包）
+  // sender    = 出金时发起转出的地址（本方 Privy 钱包）；入金时 sender 是外部来源地址
+  // asset.mint 是 Solana SPL 的字段名，EVM/Tron 未实测，防御性地也接受 contract/address 命名。
+  // 不直接拿 amount/asset 记账（真实记账仍由 checkWalletDeposits 现有管线负责）。
+  amount?: string;
+  asset?: {
+    mint?: string; // Solana SPL
+    contract?: string; // EVM/Tron（未实测，防御性支持）
+    address?: string; // 备用命名
+    type?: string; // 'spl' | 'native' | 'erc20' | 'trc20' 等
+  };
+  block?: {
+    number?: number;
+    timestamp?: number;
+  };
+  idempotency_key?: string;
+  recipient?: string;
+  sender?: string;
+  transaction_fee?: string;
+  // 兼容旧的防御性猜测字段（保留但不再是主要解析路径）
+  address?: string;
+  chain?: string;
+  chain_type?: string;
+  wallet?: {
+    id?: string;
+    address?: string;
+    chain_type?: string;
+  };
+}
+
+/**
+ * 把 Privy webhook 里可能出现的各种链标识（caip2 / chain / chain_type）
+ * 归一化成 deposit-monitor.ts TOKEN_CONFIG 用的 key：'tron' | 'ethereum' | 'bsc' | 'solana'。
+ * 识别不出来就返回 null，调用方直接跳过（不影响现有轮询兜底）。
+ */
+function normalizePrivyChain(raw: string | undefined | null): 'tron' | 'ethereum' | 'bsc' | 'solana' | null {
+  if (!raw) return null;
+  const v = raw.toLowerCase();
+  if (v.includes('solana')) return 'solana';
+  if (v.includes('tron')) return 'tron';
+  if (v.includes('bsc') || v.includes('binance') || v === 'eip155:56') return 'bsc';
+  if (v.includes('ethereum') || v === 'eip155:1' || v.startsWith('eip155:')) return 'ethereum';
+  return null;
 }
 
 /**
@@ -638,6 +697,84 @@ async function handleWalletRevokedDelegation(payload: WebhookPayload, env: Env):
   );
 }
 
+// ===== 资金事件处理 =====
+
+/**
+ * 处理入金事件（wallet.funds_deposited）
+ *
+ * 设计原则：这里只做"立即触发"，不直接记账/铸币。真实的到账金额、确认数、
+ * 风控 gating、MUSD 铸造仍然全部交给 deposit-monitor.ts 现有的 checkWalletDeposits()
+ * 管线处理——原因：
+ * 1. Privy 官方文档没有公开这个事件的完整 payload 字段（金额/合约字段名未知），
+ *    直接在这里解析金额记账风险太高，一旦字段名猜错就是记错账。
+ * 2. checkWalletDeposits() 是按游标扫描真实链上转账（不是按余额差值），天然幂等——
+ *    即使 webhook 和每分钟 Cron 轮询同时触发，也不会重复入账，谁先跑谁把游标推进。
+ * 3. 就算这里解析地址/链失败（字段名对不上），也完全不影响现有轮询兜底，
+ *    最多延迟到下一次 Cron（≤1 分钟）才处理，不会漏单。
+ */
+async function handleFundsDeposited(payload: WebhookPayload, env: Env): Promise<void> {
+  console.log('[Privy Webhook] 💰 Funds deposited - full payload:', JSON.stringify(payload, null, 2));
+
+  // 实测字段（2026-07-23 Solana 测试事件）：recipient = 收到这笔入金的本方 Privy 钱包地址
+  const address = payload.recipient || payload.address || payload.wallet?.address || payload.account?.address;
+  const chain = normalizePrivyChain(payload.caip2 || payload.chain || payload.chain_type || payload.wallet?.chain_type);
+
+  if (!address || !chain) {
+    console.warn('[Privy Webhook] funds_deposited: 无法从 payload 识别 chain/address，跳过即时触发，等待下一轮 Cron 轮询兜底', { address, chain });
+    return;
+  }
+
+  try {
+    const d1 = env.D1_SAFEHERON_DATABASE;
+    if (!d1) return;
+    const row = await d1
+      .prepare('SELECT user_id as userId FROM monitored_wallets WHERE chain = ? AND address = ? LIMIT 1')
+      .bind(chain, address)
+      .first<{ userId: string }>();
+
+    if (!row?.userId) {
+      console.warn(`[Privy Webhook] funds_deposited: monitored_wallets 未找到 ${chain}:${address}，跳过即时触发，等待 Cron 兜底`);
+      return;
+    }
+
+    console.log(`[Privy Webhook] funds_deposited: 立即触发 checkWalletDeposits(${chain}, ${address.slice(0, 10)}...)`);
+    await checkWalletDeposits(env, chain, address, row.userId);
+  } catch (error) {
+    // 即时触发失败也不影响主流程——每分钟 Cron 轮询会兜底处理这笔入金
+    console.error('[Privy Webhook] funds_deposited: 即时触发失败（不影响 Cron 兜底）:', error);
+  }
+}
+
+/**
+ * 处理出金事件（wallet.funds_withdrawn）
+ *
+ * 平台自己发起的出金/归集转账已经通过 transaction.confirmed 等事件全程跟踪，
+ * 这里只留痕记录，供事后核对是否存在没有经过平台出金流程的异常转出。
+ */
+async function handleFundsWithdrawn(payload: WebhookPayload, env: Env): Promise<void> {
+  console.log('[Privy Webhook] 📤 Funds withdrawn - full payload:', JSON.stringify(payload, null, 2));
+
+  // 实测字段（2026-07-23 Solana 测试事件）：sender = 发起这笔出金的本方 Privy 钱包地址
+  const address = payload.sender || payload.address || payload.wallet?.address || payload.account?.address;
+  const walletId = payload.wallet_id || payload.wallet?.id;
+  const asset = payload.asset?.mint || payload.asset?.contract || payload.asset?.address || payload.asset?.type;
+
+  await env.KV!.put(
+    `wallet:fundsWithdrawn:${walletId || address || 'unknown'}:${Date.now()}`,
+    JSON.stringify({
+      address,
+      walletId,
+      recipient: payload.recipient,
+      amount: payload.amount,
+      asset,
+      transactionHash: payload.transaction_hash,
+      raw: payload,
+      recordedAt: new Date().toISOString(),
+    }),
+    { expirationTtl: 86400 * 90 } // 90天保留，供事后核对
+  );
+}
+
 // ===== 交易事件处理 =====
 
 /**
@@ -1019,6 +1156,15 @@ app.post('/privy', async (c) => {
         await handlePrivateKeyExported(payload, env);
         break;
 
+      // ===== 资金事件 =====
+      case 'wallet.funds_deposited':
+        await handleFundsDeposited(payload, env);
+        break;
+
+      case 'wallet.funds_withdrawn':
+        await handleFundsWithdrawn(payload, env);
+        break;
+
       // ===== 交易事件 =====
       case 'transaction.broadcasted':
         await handleTransactionBroadcasted(payload, env);
@@ -1109,6 +1255,10 @@ app.get('/privy/test', (c) => {
         'wallet.revoked_delegation',
         'wallet.private_key_export',
         'private_key.exported'
+      ],
+      funds: [
+        'wallet.funds_deposited',
+        'wallet.funds_withdrawn'
       ],
       transaction: [
         'transaction.broadcasted',
