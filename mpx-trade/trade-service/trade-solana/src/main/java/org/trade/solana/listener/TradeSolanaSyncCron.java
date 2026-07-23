@@ -176,17 +176,17 @@ public class TradeSolanaSyncCron {
 
     /**
      * 触发 backend 每分钟 cron 任务集合（入金检测/任务重试/Safeheron 出金轮询/
-     * MUSD 到账确认/策略驱动归集），把检测频率从 backend 原生 cron 的 1 分钟下限
-     * 提到 45 秒。backend 侧原生 cron 仍按 1 分钟兜底跑一次，两边幂等、互不冲突，
+      * MUSD 到账确认/策略驱动归集），把检测频率从 backend 原生 cron 的 1 分钟下限
+      * 提到 10 秒。backend 侧原生 cron 仍按 1 分钟兜底跑一次，两边幂等、互不冲突，
      * 这边调用失败/超时不影响 backend 自己的节奏。
      *
-     * 间隔 45 秒：曾为 10 秒，每轮 fast-tasks 都会全量扫热钱包打 Ankr，
-     * 单日 credits 过高（2026-07-05 账单 178M/天），先降到 30 秒再降到 45 秒继续压 credits。
+      * backend 的 HTTP fast-tasks 已不再全量扫描钱包，10 秒触发只执行轻量轮询/对账任务，
+      * 不会重复消耗钱包扫描所需的 Ankr credits。
      *
      * 用 fixedDelay（而非 fixedRate）：等上一次调用真正结束才开始计时下一次，
      * 避免 backend 响应变慢时在这条 HTTP 调用上堆积并发请求。
      */
-    @Scheduled(fixedDelay = 45_000L)
+    @Scheduled(fixedDelay = 10_000L)
     public void triggerBackendFastTasks() {
         try {
             boolean ok = cfWorkersApiService.triggerFastTasks();
