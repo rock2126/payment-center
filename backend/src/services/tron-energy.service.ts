@@ -312,20 +312,6 @@ async function sendSponsorTrx(
   }
 }
 
-/**
- * 已激活地址的广播前带宽兜底：免费带宽被吃光（如此前失败交易扣掉 ~338 bytes）且
- * 自持 TRX 不够烧带宽（~0.35 TRX/笔）时，赞助钱包补 2 TRX，否则 TriggerSmartContract
- * 广播直接被节点拒 BANDWITH_ERROR（2026-07-19 归集重试实败）。
- * ensureBandwidthTrx 只管「未激活」地址，这里管「激活了但被烧穷」的。
- */
-export async function ensureBandwidthForBroadcast(
-  userAddress: string,
-  env: Env,
-  trxSun: number = 2_000_000,
-): Promise<{ sent: boolean; txHash?: string }> {
-  return sendSponsorTrx(userAddress, trxSun, env, '补带宽');
-}
-
 /** 账户是否已在 TRON 链上激活（未激活账户 getaccount 返回空对象）。查询失败时抛错，由调用方决定按哪边处理。 */
 export async function isTronAccountActivated(address: string, env: Env): Promise<boolean> {
   const base = env.ANKR_API_KEY ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` : TRONGRID_BASE;

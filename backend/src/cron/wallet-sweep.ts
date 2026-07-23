@@ -1334,7 +1334,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       let energyReady = false;
       let bandwidthOk = false;
       try {
-        const { ensureEnergyForCollection, ensureBandwidthTrx, ensureBandwidthForBroadcast, checkEnergy } = await import('../services/tron-energy.service');
+        const { ensureEnergyForCollection, ensureBandwidthTrx, checkEnergy } = await import('../services/tron-energy.service');
 
         // 1) 先激活账户：TronSave 对未激活地址拒租（TSAS:466），且 TRC-20 需带宽。
         //    必须在租能量「之前」给未激活账户发小额 TRX 激活（已激活则零开销返回）。
@@ -1354,19 +1354,10 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         if (er.action === 'rented' && er.costTrxSun) energyCostSun = er.costTrxSun;
 
         // 3) 带宽两个来源任一即可：地址自持 ≥1 TRX 烧带宽，或已激活账户的每日免费带宽。
-        //    不能一刀切要求持有 TRX——0 TRX 但免费带宽满额的地址完全可以免费广播。
-        //    两个都没有（如此前失败交易把免费带宽和 TRX 都烧光）→ 赞助钱包补 2 TRX 再广播，
-        //    否则节点直接拒 BANDWITH_ERROR（2026-07-19 重试实败）。
-        let trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
+        //    两个都没有时不再给已激活子地址补 2 TRX，避免归集后留下碎片资金；本轮跳过，
+        //    等每日免费带宽恢复后自动重试。
+        const trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
         bandwidthOk = trxBal >= 1_000_000 || !!st?.hasEnoughBandwidth;
-        if (!bandwidthOk) {
-          const topUp = await ensureBandwidthForBroadcast(w.address, env);
-          if (topUp.sent) {
-            await new Promise(r => setTimeout(r, 15_000)); // 等补 TRX 上链
-            trxBal = await getTrxBalanceSun(ankrKey, w.address).catch(() => 0);
-            bandwidthOk = trxBal >= 1_000_000;
-          }
-        }
 
         console.log(`[WalletSweep:TRON-USDT] ⚡ energy=${er.action} ready=${energyReady} bwOk=${bandwidthOk} trx=${trxBal / 1e6} requiredEnergy=${requiredEnergy} for ${w.address.slice(0,12)}… bw_sent=${bw.sent}`);
       } catch (e: any) {
@@ -1374,7 +1365,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       }
       if (!energyReady || !bandwidthOk) {
         console.warn(`[WalletSweep:TRON-USDT] ${w.address.slice(0,12)}… ${!energyReady ? '能量未就绪' : '带宽不足'}，本轮跳过（不自烧 TRX）`);
-        notes.push(`${w.address.slice(0, 12)}… ${!energyReady ? '能量未就绪（激活/TronSave 租赁失败）' : '带宽不足'}，跳过`);
+        notes.push(`${w.address.slice(0, 12)}… ${!energyReady ? '能量未就绪（激活/能量租赁失败）' : '免费带宽不足（不补 TRX，等待恢复）'}，跳过`);
         skipped++;
         continue;
       }
