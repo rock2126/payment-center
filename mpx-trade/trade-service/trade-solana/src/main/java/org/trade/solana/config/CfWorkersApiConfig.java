@@ -32,6 +32,11 @@ public class CfWorkersApiConfig {
     private String baseUrl;
 
     /**
+     * Fast Tasks 管理接口基础 URL；未配置时回退到 baseUrl
+     */
+    private String fastTasksBaseUrl;
+
+    /**
      * API 认证密钥
      */
     private String apiKey;

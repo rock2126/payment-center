@@ -57,7 +57,10 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
      * 构建完整 URL
      */
     private String buildUrl(String path) {
-        String baseUrl = config.getBaseUrl();
+        return buildUrl(config.getBaseUrl(), path);
+    }
+
+    private String buildUrl(String baseUrl, String path) {
         if (baseUrl.endsWith("/")) {
             baseUrl = baseUrl.substring(0, baseUrl.length() - 1);
         }
@@ -552,7 +555,10 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
 
     @Override
     public boolean triggerFastTasks() {
-        String url = buildUrl("/api/admin/fast-tasks/run");
+        String fastTasksBaseUrl = config.getFastTasksBaseUrl();
+        String url = buildUrl(
+                fastTasksBaseUrl == null || fastTasksBaseUrl.isBlank() ? config.getBaseUrl() : fastTasksBaseUrl,
+                "/api/admin/fast-tasks/run");
         try {
             HttpEntity<Void> entity = new HttpEntity<>(buildHeaders());
             ResponseEntity<String> response = restTemplate.exchange(url, HttpMethod.POST, entity, String.class);
