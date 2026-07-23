@@ -30,11 +30,6 @@ export class CoboHttpClient {
     this.derivedPublicKey = Array.from(keyPair.publicKey)
       .map(b => b.toString(16).padStart(2, '0'))
       .join('');
-    
-    console.log("CoboHttpClient initialized");
-    console.log("  Configured API_KEY:", config.apiKey);
-    console.log("  Derived public key:", this.derivedPublicKey);
-    console.log("  Keys match:", this.derivedPublicKey === config.apiKey);
   }
 
   /**
@@ -56,18 +51,13 @@ export class CoboHttpClient {
     // 1. 构造签名消息 (SDK: [method, path, nonce, queryString, body].join('|'))
     const bodyStr = body ? JSON.stringify(body) : "";
     const strToSign = [method.toUpperCase(), path, nonce, queryString, bodyStr].join('|');
-    
-    console.log("strToSign:", strToSign);
-    
+
     // 2. 双重 SHA256 哈希 (Web Crypto API)
     const encoder = new TextEncoder();
     const hash1Bytes = await crypto.subtle.digest('SHA-256', encoder.encode(strToSign));
     const hash2Bytes = await crypto.subtle.digest('SHA-256', hash1Bytes);
     const hash2 = new Uint8Array(hash2Bytes);
-    
-    const hash2Hex = Array.from(hash2).map(b => b.toString(16).padStart(2, '0')).join('');
-    console.log("hash2:", hash2Hex);
-    
+
     // 3. 从私钥 seed 派生密钥对
     const seed = new Uint8Array(
       this.config.apiSecret.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16))
@@ -111,16 +101,7 @@ export class CoboHttpClient {
       
       // 1. 构造待验证消息: rawBody|timestamp（注意顺序！）
       const message = `${rawBody}|${timestamp}`;
-      
-      console.log("Webhook verification input:", JSON.stringify({
-        timestamp,
-        bodyLength: rawBody.length,
-        bodyPreview: rawBody.substring(0, 100),
-        signatureLength: signature.length,
-        signaturePreview: signature.substring(0, 32) + "...",
-        webhookPubkeyPreview: this.config.webhookPubkey?.substring(0, 32) + "..."
-      }));
-      
+
       // 验证签名长度（Ed25519 签名必须是 64 字节 = 128 hex 字符）
       if (signature.length !== 128) {
         console.error(`Invalid signature length: ${signature.length}, expected 128 hex characters`);
@@ -132,25 +113,11 @@ export class CoboHttpClient {
       // 第一次哈希 message → bytes，第二次哈希 bytes → bytes
       const encoder = new TextEncoder();
       const hash1Bytes = await crypto.subtle.digest('SHA-256', encoder.encode(message));
-      
+
       // 第二次哈希：对第一次哈希的字节数组进行哈希（不是 hex 字符串！）
       const hash2Bytes = await crypto.subtle.digest('SHA-256', hash1Bytes);
       const hash2 = new Uint8Array(hash2Bytes);
-      
-      const hash1Hex = Array.from(new Uint8Array(hash1Bytes))
-        .map(b => b.toString(16).padStart(2, '0'))
-        .join('');
-      const hash2Hex = Array.from(hash2)
-        .map(b => b.toString(16).padStart(2, '0'))
-        .join('');
-      
-      console.log("Hash details:", JSON.stringify({
-        messageLength: message.length,
-        messagePreview: message.substring(0, 100),
-        hash1: hash1Hex.substring(0, 32) + "...",
-        hash2: hash2Hex.substring(0, 32) + "..."
-      }));
-      
+
       // 3. 解析签名（hex -> bytes）
       const signatureBytes = new Uint8Array(
         signature.match(/.{1,2}/g)!.map((byte) => parseInt(byte, 16))
@@ -163,9 +130,7 @@ export class CoboHttpClient {
       
       // 5. 验证签名（使用双重哈希的结果）
       const isValid = nacl.sign.detached.verify(hash2, signatureBytes, publicKeyBytes);
-      
-      console.log("Webhook signature verification result:", isValid);
-      
+
       return isValid;
     } catch (error) {
       console.error("Webhook signature verification failed:", error);
@@ -228,27 +193,11 @@ export class CoboHttpClient {
       options.body = JSON.stringify(body);
     }
 
-    console.log("Cobo HTTP request:", {
-      url,
-      method,
-      headers: {
-        ...headers,
-        "BIZ-API-SIGNATURE": signature.substring(0, 20) + "...",
-      },
-    });
-
     const response = await fetch(url, options);
     const responseData = await response.json();
 
-    console.log("Cobo HTTP response:", {
-      status: response.status,
-      data: responseData,
-    });
-
     if (!response.ok) {
-      throw new Error(
-        `Cobo API error: ${response.status} - ${JSON.stringify(responseData)}`
-      );
+      throw new Error(`Cobo API error: HTTP ${response.status}`);
     }
 
     return responseData as T;
