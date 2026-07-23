@@ -722,7 +722,7 @@ async function handleFundsDeposited(payload: WebhookPayload, env: Env): Promise<
   if (!address || !chain) {
     console.warn('[Privy Webhook] funds_deposited: 无法从 payload 识别 chain/address，跳过即时触发，等待下一轮 Cron 轮询兜底', { address, chain });
     return;
-  }
+  } 
 
   try {
     const d1 = env.D1_SAFEHERON_DATABASE;

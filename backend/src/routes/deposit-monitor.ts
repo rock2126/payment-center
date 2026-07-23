@@ -1703,6 +1703,11 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
         updatedAt: now,
         completedAt: now,
       },
+      // 🔥 webhook 与 Cron 轮询可能对同一笔 txHash 产生重复检测（同一 wallet 的两条扫描路径
+      // 竞态读到同一游标）。一旦该行已是 completed，后续重复检测只应是 no-op，不能把
+      // completedAt/updatedAt 重置成"本次重复检测"的时间——否则会造成"入账时间"看起来
+      // 比 webhook 通知时间晚了几分钟的假象（实际上真实入账早已完成）。
+      setWhere: sql`status != 'completed'`,
     });
 
     console.log(`[DepositMonitor] ✅ Saved deposit to D1: ${depositId}, userId=${tradeAccountId}, amount=${deposit.amount} ${deposit.token}`);
