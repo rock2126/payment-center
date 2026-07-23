@@ -1350,7 +1350,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         //    不能用 hasEnoughEnergy——它按 65k 常规档判断，空金库场景会放过能量不足的地址）。
         const er = await ensureEnergyForCollection(w.address, env, requiredEnergy);
         const st = await checkEnergy(w.address, env).catch(() => null);
-        energyReady = er.action === 'rented' || (st?.energy ?? 0) >= requiredEnergy;
+        energyReady = er.energyReady || (st?.energy ?? 0) >= requiredEnergy;
         if (er.action === 'rented' && er.costTrxSun) energyCostSun = er.costTrxSun;
 
         // 3) 带宽两个来源任一即可：地址自持 ≥1 TRX 烧带宽，或已激活账户的每日免费带宽。

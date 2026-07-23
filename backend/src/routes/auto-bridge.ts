@@ -1396,8 +1396,8 @@ async function executeTronBridge(
       const { ensureEnergyForCollection } = await import('../services/tron-energy.service');
       const bridgeEnergy = parseInt(env.TRON_BRIDGE_ENERGY ?? '', 10) || 330000; // 实测 approve(~100k)+下单(~209k)≈309k，+7% 余量
       const er = await ensureEnergyForCollection(walletAddress, env, bridgeEnergy);
-      energyReady = er.action === 'rented' || er.action === 'none';
-      console.log(`[AutoBridge:TRON] ⚡ energy: ${er.action} (target ${bridgeEnergy}, orderId=${er.txHash ?? 'none'})`);
+      energyReady = er.energyReady;
+      console.log(`[AutoBridge:TRON] ⚡ energy: ${er.action} ready=${energyReady} (target ${bridgeEnergy}, orderId=${er.txHash ?? 'none'})`);
     } catch (e: any) {
       console.warn(`[AutoBridge:TRON] ⚡ energy ensure failed (will rely on TRX burn): ${e.message}`, e);
     }

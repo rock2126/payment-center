@@ -189,12 +189,12 @@ export async function ensureEnergyForCollection(
   userAddress: string,
   env: Env,
   energyAmount: number = TRC20_TRANSFER_ENERGY,
-): Promise<{ action: 'none' | 'rented' | 'trx_sent'; txHash?: string; costTrxSun?: string }> {
+): Promise<{ action: 'none' | 'rented' | 'trx_sent'; energyReady: boolean; txHash?: string; costTrxSun?: string }> {
   const status = await checkEnergy(userAddress, env);
 
   // 已有足够能量（覆盖目标额度）→ 不处理
   if (status.energy >= energyAmount) {
-    return { action: 'none' };
+    return { action: 'none', energyReady: true };
   }
 
   // 只租缺口部分，避免对已有能量重复付费
@@ -214,13 +214,25 @@ export async function ensureEnergyForCollection(
     });
     console.log(`[TronEnergy] Rented ${need} energy for ${userAddress} via ${result.provider}, orderId=${result.orderId}, costTRX=${result.costTRX}`);
     const costTrxSun = result.costTRX != null ? String(Math.round(parseFloat(result.costTRX) * 1_000_000)) : undefined;
-    return { action: 'rented', txHash: result.orderId, costTrxSun };
+
+    // 供应商“下单成功”不代表资源已同步到链上。过早广播会在实际 Energy 尚未到账时
+    // 直接 OUT_OF_ENERGY 并烧掉地址上的 TRX；以链上 getaccountresource 为最终准绳。
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 3_000));
+      const delivered = await checkEnergy(userAddress, env).catch(() => null);
+      if ((delivered?.energy ?? 0) >= energyAmount) {
+        return { action: 'rented', energyReady: true, txHash: result.orderId, costTrxSun };
+      }
+    }
+
+    console.warn(`[TronEnergy] Rental order accepted but energy not delivered yet for ${userAddress}: target=${energyAmount}`);
+    return { action: 'rented', energyReady: false, txHash: result.orderId, costTrxSun };
   } catch (e) {
     // 两家供应商均租赁失败不降级发 TRX 自烧：自烧 ~15 TRX/笔，比租赁贵 3 倍，
     // 且余额不足时兜底会连带掏空 Gas 水龙头。本轮跳过该地址即可——币留在
     // 用户子地址（平台托管，无风险），供应商余额恢复后下一轮巡检自动重试。
     console.error('[TronEnergy] Rental failed (CatFee + TronSave), skip this round:', e);
-    return { action: 'none' };
+    return { action: 'none', energyReady: false };
   }
 }
 
