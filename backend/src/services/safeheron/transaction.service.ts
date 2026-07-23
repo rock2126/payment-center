@@ -47,6 +47,46 @@ export interface CreateTransactionParams {
   note?: string;
 }
 
+interface SolanaSignatureStatusResponse {
+  result?: {
+    value?: Array<{
+      err: unknown;
+      confirmationStatus?: string | null;
+    } | null>;
+  };
+}
+
+export async function isSolanaSignatureConfirmed(
+  env: Env,
+  signature: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<boolean> {
+  if (!env.ANKR_API_KEY) return false;
+
+  try {
+    const response = await fetchImpl(`https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'getSignatureStatuses',
+        params: [[signature], { searchTransactionHistory: true }],
+      }),
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!response.ok) return false;
+
+    const payload = await response.json() as SolanaSignatureStatusResponse;
+    const status = payload.result?.value?.[0];
+    return status?.err === null
+      && (status.confirmationStatus === 'confirmed' || status.confirmationStatus === 'finalized');
+  } catch (error) {
+    console.warn(`[Safeheron] Solana signature check failed txHash=${signature}:`, error);
+    return false;
+  }
+}
+
 export class SafeheronTransactionService {
   private readonly db!: ReturnType<typeof drizzle>;
 
@@ -182,12 +222,16 @@ export class SafeheronTransactionService {
       REJECTED: 'rejected',
     };
     let mapped = statusMap[data.transactionStatus] ?? 'pending';
-    // ⚡ 出金/MUSD发放加速：交易一旦上链（CONFIRMING，≥1 确认）且拿到 txHash，就按 success 处理——
-    // 让 Java 出金轮询 / musd_deposit 确认提前拿到真实 hash（~30s，1 确认），不必等 Safeheron
-    // 默认更深确认数的 COMPLETED（EVM 类链可达 ~6min）。已上链的自发交易极难被替换/重组，hash 已最终确定。
-    // 仅出金（withdraw: 前缀）+ MUSD 发放（musdissue_ 前缀）生效，不影响结算/桥接等其它交易。
-    // 与 webhook.handler.ts 里同名加速逻辑保持一致（webhook 为主路径，本轮询为降级补偿）。
-    if ((txKey.startsWith('withdraw:') || txKey.startsWith('musdissue_')) && data.txHash && data.transactionStatus === 'CONFIRMING') {
+    // 出金在 Safeheron 报 CONFIRMING 后提前完成；MUSD 发放则直接向 Solana 验证签名，
+    // 从 BROADCASTING 起即可绕过 Safeheron 状态传播延迟，同时避免把链上失败误报成功。
+    if (txKey.startsWith('withdraw:') && data.txHash && data.transactionStatus === 'CONFIRMING') {
+      mapped = 'success';
+    } else if (
+      txKey.startsWith('musdissue_')
+      && data.txHash
+      && (data.transactionStatus === 'BROADCASTING' || data.transactionStatus === 'CONFIRMING')
+      && await isSolanaSignatureConfirmed(this.env, data.txHash)
+    ) {
       mapped = 'success';
     }
     return {
