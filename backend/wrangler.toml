@@ -410,6 +410,9 @@ WALLET_OWNER_QUORUM_ID = "kkrnfyq729f38qobiev5f7k5" # 2026-07-18 确认，新 te
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 # test 独立告警群（与生产 f0f100f4 隔离，避免 test 噪音污染线上）
 LARK_ERROR_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/f1b6812c-ad7b-40cf-946d-880f11c5dd96"
+# test 独立的出金L1/L2 + 归集(Collection)余额巡检告警群（同一个 bot 承担两类告警，与生产各自独立的两个群隔离）
+WITHDRAW_HOT_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
+LBLD_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
 LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"

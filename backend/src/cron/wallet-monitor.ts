@@ -417,7 +417,7 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
 
   console.log(`[LbLdMonitor] hasAlert=${hasAlert}`);
 
-  await sendLarkTable(header, timestamp, rows, footer, LBLD_LARK_WEBHOOK_URL);
+  await sendLarkTable(header, timestamp, rows, footer, env.LBLD_LARK_WEBHOOK_URL || LBLD_LARK_WEBHOOK_URL);
 }
 
 // ── Safeheron 出金热钱包（L1/L2）USDC 余额监控 ────────────────────────────────
@@ -525,7 +525,7 @@ export async function checkWithdrawalHotWalletBalances(env: Env): Promise<void> 
   console.log(`[WithdrawHotMonitor] hasAlert=${hasAlert}`);
 
   // 独立 webhook、独立频道：不做 4h/6h 节流，跟 cron 频率（每 10 分钟）保持一致，每次都发。
-  await sendLarkTable(header, timestamp, rows, footer, WITHDRAW_HOT_LARK_WEBHOOK_URL);
+  await sendLarkTable(header, timestamp, rows, footer, env.WITHDRAW_HOT_LARK_WEBHOOK_URL || WITHDRAW_HOT_LARK_WEBHOOK_URL);
 }
 
 /**
