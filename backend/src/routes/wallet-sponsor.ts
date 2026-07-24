@@ -114,9 +114,11 @@ async function checkFaucetBalance(chain: 'ethereum' | 'tron' | 'solana', env: En
   balance: string;
   belowThreshold: boolean;
   threshold: string;
+  address?: string; // 公开链上地址（非敏感），方便运维直接充值排查 rent/gas 不足问题
 }> {
   let balance = '0';
   let belowThreshold = false;
+  let address: string | undefined;
   const threshold = FAUCET_BALANCE_THRESHOLDS[chain];
 
   try {
@@ -131,6 +133,7 @@ async function checkFaucetBalance(chain: 'ethereum' | 'tron' | 'solana', env: En
       }
       
       const faucetWallet = new ethers.Wallet(faucetPrivateKey, provider);
+      address = faucetWallet.address;
       const balanceWei = await provider.getBalance(faucetWallet.address);
       balance = ethers.formatEther(balanceWei);
       belowThreshold = parseFloat(balance) < parseFloat(threshold);
@@ -148,6 +151,10 @@ async function checkFaucetBalance(chain: 'ethereum' | 'tron' | 'solana', env: En
         : 'https://api.trongrid.io'; // Fallback to public TronGrid
       const tronWeb = new TronWeb({ fullHost: ankrRpcUrl, privateKey: faucetPrivateKey });
       const faucetAddress = tronWeb.address.fromPrivateKey(faucetPrivateKey);
+      if (!faucetAddress) {
+        throw new Error('Failed to derive TRON faucet address from private key');
+      }
+      address = faucetAddress;
       const balanceSun = await tronWeb.trx.getBalance(faucetAddress);
       balance = (balanceSun / 1_000_000).toString(); // Convert SUN to TRX
       belowThreshold = parseFloat(balance) < parseFloat(threshold);
@@ -164,6 +171,7 @@ async function checkFaucetBalance(chain: 'ethereum' | 'tron' | 'solana', env: En
         `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`
       );
       const faucetKeypair = Keypair.fromSecretKey(bs58.decode(faucetPrivateKey));
+      address = faucetKeypair.publicKey.toBase58();
       const balanceLamports = await connection.getBalance(faucetKeypair.publicKey);
       balance = (balanceLamports / 1e9).toString(); // Convert lamports to SOL
       belowThreshold = parseFloat(balance) < parseFloat(threshold);
@@ -173,7 +181,7 @@ async function checkFaucetBalance(chain: 'ethereum' | 'tron' | 'solana', env: En
     throw error;
   }
 
-  return { balance, belowThreshold, threshold };
+  return { balance, belowThreshold, threshold, address };
 }
 
 /**
