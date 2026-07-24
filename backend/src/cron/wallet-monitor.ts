@@ -15,7 +15,7 @@ import type { Env } from '../index';
 // ── 配置 ────────────────────────────────────────────────────────────────────
 
 /** Faucet gas 余额告警 webhook */
-const LARK_WEBHOOK_URL =
+export const LARK_WEBHOOK_URL =
   'https://open.larksuite.com/open-apis/bot/v2/hook/5bb8d4c7-a0f3-4d9c-8c1e-caab1783febc';
 
 /** LB/LD 池余额告警 webhook */

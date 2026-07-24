@@ -33,6 +33,7 @@ import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
 import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkCatFeeBalance, checkWithdrawalHotWalletBalances, checkMusdWalletBalances } from './cron/wallet-monitor';
+import { checkAndTopUpGasWallet } from './services/safeheron/gas-wallet.service';
 import { checkHotWalletWatchAlerts } from './services/hot-wallet-monitor';
 import { checkThirdPartyApiUsage } from './cron/api-usage-monitor';
 import { flushAnkrCallVolume } from './utils/api-usage-tracker';
@@ -183,6 +184,20 @@ export interface Env {
 	SAFEHERON_MUSD_ACTIVITY_WALLET_ID?: string;
 	SAFEHERON_COSIGNER_PUBLIC_KEY?: string;    // Co-Signer 二进制程序的 RSA 公钥（PEM），用于验证 V3 回调签名
 	SAFEHERON_CALLBACK_PRIVATE_KEY?: string;   // 回调服务 RSA 私钥（PEM），用于签名 Co-Signer V3 响应（默认使用 SAFEHERON_RSA_PRIVATE_KEY）
+	// ── Safeheron Gas Wallet（专用最小权限 API Key，只放 ETH/SOL/TRX 原生 gas，自动监控+补水）──
+	SAFEHERON_GAS_API_KEY?: string;                    // Gas Wallet 专用 API Key（与主账户隔离）
+	SAFEHERON_GAS_RSA_PRIVATE_KEY?: string;             // 己方为该 Key 生成的 RSA 私钥（PEM）
+	SAFEHERON_GAS_PLATFORM_PUBLIC_KEY?: string;         // Safeheron 为该 Key 下发的平台公钥（PEM）
+	SAFEHERON_GAS_ACCOUNT_KEY?: string;                 // Gas Wallet 的 Vault accountKey（未设时自动发现并沿用第一个结果，建议设置以固定）
+	SAFEHERON_GAS_TOPUP_SOURCE_ACCOUNT_KEY?: string;    // 补水来源账户 accountKey（管理/温钱包，缺省回退 SAFEHERON_WARM_WALLET_ID）
+	GAS_WALLET_AUTO_TOPUP_ENABLED?: string;             // 'true' 才会真正发起补水转账；缺省仅监控告警，不转账
+	GAS_WALLET_ETH_MIN?: string;   // ETH 阈值（默认 0.1）
+	GAS_WALLET_ETH_TOPUP?: string; // ETH 补水量（默认 0.3）
+	GAS_WALLET_SOL_MIN?: string;   // SOL 阈值（默认 0.5）
+	GAS_WALLET_SOL_TOPUP?: string; // SOL 补水量（默认 2）
+	GAS_WALLET_TRX_MIN?: string;   // TRX 阈值（默认 500）
+	GAS_WALLET_TRX_TOPUP?: string; // TRX 补水量（默认 2000）
+	GAS_WALLET_LARK_WEBHOOK_URL?: string; // 独立告警 webhook（未设时复用通用 faucet 告警群）
 	// WebSocket Durable Object
 	WEBSOCKET_DO?: DurableObjectNamespace;
 	// AWS KMS Configuration (for multi-signer support)
@@ -429,6 +444,29 @@ app.get('/api/safeheron/transactions', requireAdminAuth, async (c) => {
 	}
 });
 
+// Safeheron Gas Wallet：账户发现 + 余额（Admin only）——用于首次接入时确认 SAFEHERON_GAS_ACCOUNT_KEY
+app.get('/api/safeheron/gas-wallet', requireAdminAuth, async (c) => {
+	try {
+		const { discoverGasWalletAccountKey, getGasWalletBalances } = await import('./services/safeheron/gas-wallet.service');
+		const accountKey = await discoverGasWalletAccountKey(c.env as any);
+		const balances = await getGasWalletBalances(c.env as any, accountKey);
+		return c.json({ ok: true, data: { accountKey, balances } });
+	} catch (error: any) {
+		return c.json({ ok: false, error: error.message }, 500);
+	}
+});
+
+// Safeheron Gas Wallet：手动触发一次监控/补水检查（Admin only，用于联调测试）
+app.post('/api/safeheron/gas-wallet/check', requireAdminAuth, async (c) => {
+	try {
+		const { checkAndTopUpGasWallet } = await import('./services/safeheron/gas-wallet.service');
+		const result = await checkAndTopUpGasWallet(c.env as any);
+		return c.json({ ok: true, data: result });
+	} catch (error: any) {
+		return c.json({ ok: false, error: error.message }, 500);
+	}
+});
+
 // 手动触发轮询器（Admin only）
 app.post('/api/safeheron/poll', requireAdminAuth, async (c) => {
 	try {
@@ -578,10 +616,11 @@ export default {
 		try {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
-			case "*/1 * * * *": // Every 1 minute - 直充上账 + 资金任务重试 + Safeheron 出金轮询 + 策略驱动归集
+			case "*/1 * * * *": // Every 1 minute (生产) - 直充上账 + 资金任务重试 + Safeheron 出金轮询 + 策略驱动归集
+			case "*/5 * * * *": // Every 5 minutes (test 环境降频版，见 wrangler.toml env.test.triggers) - 同一套逻辑
 				// 任务集合已抽成 runFastCronTasks()，和 POST /api/admin/fast-tasks/run 共用同一份逻辑
-				// （后者供 trade-solana 按秒级节奏主动触发）；这个 cron 每分钟兜底跑一次，
-				// 保证即使外部触发失效，最坏情况下 1 分钟内还有一次执行。
+				// （后者供 trade-solana 按秒级节奏主动触发）；这个 cron 兜底跑一次，
+				// 保证即使外部触发失效，最坏情况下一个周期内还有一次执行。
 				console.log("🔁 Running fast cron task set (deposit scan + task retry + Safeheron poll + MUSD reconcile + collection)...");
 				try {
 					const { runFastCronTasks } = await import('./cron/fast-tasks');
@@ -667,6 +706,15 @@ export default {
 					console.log("✅ MUSD wallet balance check completed");
 				} catch (error) {
 					console.error("❌ MUSD wallet balance check failed:", error);
+				}
+
+				// ⛽ Safeheron Gas Wallet（ETH/SOL/TRX 原生 gas）余额监控 + 自动补水（默认仅告警，见 GAS_WALLET_AUTO_TOPUP_ENABLED）
+				console.log("⛽ Checking Safeheron gas wallet balances...");
+				try {
+					await checkAndTopUpGasWallet(env);
+					console.log("✅ Gas wallet balance check completed");
+				} catch (error) {
+					console.error("❌ Gas wallet balance check failed:", error);
 				}
 
 				// 🔔 热钱包监控（管理后台自助配置的监听币种，见 API_DOC_ASSET_ADMIN.md）

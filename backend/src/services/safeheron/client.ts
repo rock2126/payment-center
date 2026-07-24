@@ -279,6 +279,14 @@ export interface TransactionApprovalDetail {
 // SafeheronClient
 // ─────────────────────────────────────────────────────────────────────────────
 
+/** 可选的凭证覆盖，用于构造绑定到另一个 Safeheron API 用户（如权限受限的 Gas Wallet key）的客户端 */
+export interface SafeheronClientOverrides {
+  apiKey?: string;
+  privateKeyPem?: string;
+  platformPublicKeyPem?: string;
+  baseUrl?: string;
+}
+
 export class SafeheronClient {
   private readonly apiKey: string;
   private readonly privateKeyPem: string;
@@ -289,15 +297,15 @@ export class SafeheronClient {
   private readonly callbackPrivateKeyPem: string;
   private readonly baseUrl: string;
 
-  constructor(env: Env) {
-    this.apiKey = env.SAFEHERON_API_KEY ?? '';
-    this.privateKeyPem = env.SAFEHERON_RSA_PRIVATE_KEY ?? '';
+  constructor(env: Env, overrides?: SafeheronClientOverrides) {
+    this.apiKey = overrides?.apiKey ?? env.SAFEHERON_API_KEY ?? '';
+    this.privateKeyPem = overrides?.privateKeyPem ?? env.SAFEHERON_RSA_PRIVATE_KEY ?? '';
     this.webhookDecryptKeyPem = env.SAFEHERON_WEBHOOK_RSA_PRIVATE_KEY ?? this.privateKeyPem;
-    this.platformPublicKeyPem = env.SAFEHERON_PLATFORM_PUBLIC_KEY ?? '';
+    this.platformPublicKeyPem = overrides?.platformPublicKeyPem ?? env.SAFEHERON_PLATFORM_PUBLIC_KEY ?? '';
     this.webhookPublicKeyPem = env.SAFEHERON_WEBHOOK_PUBLIC_KEY ?? this.platformPublicKeyPem;
     this.cosignerPublicKeyPem = env.SAFEHERON_COSIGNER_PUBLIC_KEY ?? '';
     this.callbackPrivateKeyPem = env.SAFEHERON_CALLBACK_PRIVATE_KEY ?? this.privateKeyPem;
-    this.baseUrl = env.SAFEHERON_API_BASE_URL ?? 'https://api.safeheron.vip';
+    this.baseUrl = overrides?.baseUrl ?? env.SAFEHERON_API_BASE_URL ?? 'https://api.safeheron.vip';
 
     if (!this.apiKey || !this.privateKeyPem || !this.platformPublicKeyPem) {
       console.warn('[Safeheron] Missing API credentials – service will be unavailable');
@@ -501,4 +509,24 @@ export class SafeheronClient {
  */
 export function createSafeheronClient(env: Env): SafeheronClient {
   return new SafeheronClient(env);
+}
+
+/**
+ * 创建绑定到 Gas Wallet 专用 API Key 的 SafeheronClient 实例。
+ *
+ * 该 Key 在 Safeheron 控制台单独创建、权限受限（仅读取 + 发起/取消交易），
+ * 与主账户的 SAFEHERON_API_KEY / SAFEHERON_RSA_PRIVATE_KEY 完全隔离，
+ * 避免最小权限 key 的凭证污染出金/MUSD 主流程。
+ *
+ * 依赖环境变量：
+ *   SAFEHERON_GAS_API_KEY               — Gas Wallet 专用 API Key
+ *   SAFEHERON_GAS_RSA_PRIVATE_KEY       — 己方为该 API Key 生成的 RSA 私钥（PEM）
+ *   SAFEHERON_GAS_PLATFORM_PUBLIC_KEY   — Safeheron 为该 API Key 下发的平台公钥（PEM）
+ */
+export function createSafeheronGasClient(env: Env): SafeheronClient {
+  return new SafeheronClient(env, {
+    apiKey: env.SAFEHERON_GAS_API_KEY,
+    privateKeyPem: env.SAFEHERON_GAS_RSA_PRIVATE_KEY,
+    platformPublicKeyPem: env.SAFEHERON_GAS_PLATFORM_PUBLIC_KEY,
+  });
 }

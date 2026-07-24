@@ -181,6 +181,13 @@ WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # Warm wallet
 # wrangler secret put SAFEHERON_WARM_WALLET_ID
 # wrangler secret put SAFEHERON_WARM_WALLET_SOLANA_ADDRESS
+# ⚠️ Gas Wallet（专用最小权限 API Key，只放 ETH/SOL/TRX 原生 gas，见 services/safeheron/gas-wallet.service.ts）:
+# wrangler secret put SAFEHERON_GAS_API_KEY               # Gas Wallet 专用 API Key（与主账户隔离）
+# wrangler secret put SAFEHERON_GAS_RSA_PRIVATE_KEY       # 己方为该 Key 生成的 RSA 私钥（PEM）
+# wrangler secret put SAFEHERON_GAS_PLATFORM_PUBLIC_KEY   # Safeheron 为该 Key 下发的平台公钥（PEM）
+# wrangler secret put SAFEHERON_GAS_ACCOUNT_KEY           # Gas Wallet accountKey（先用 GET /api/safeheron/gas-wallet 发现后再固定）
+# wrangler secret put SAFEHERON_GAS_TOPUP_SOURCE_ACCOUNT_KEY  # 补水来源账户（缺省回退 SAFEHERON_WARM_WALLET_ID）
+GAS_WALLET_AUTO_TOPUP_ENABLED = "false"  # 改成 "true" 才会真正发起补水转账，默认仅监控告警
 # ⚠️ Lark Webhook (for alerts):
 # wrangler secret put LARK_WEBHOOK_URL
 # ⚠️ Tron Energy APIs:
@@ -369,7 +376,15 @@ custom_domain = true
 
 # crons 置空：定时任务只在生产 worker 跑
 [env.test.triggers]
-crons = []
+crons = [
+  "*/5 * * * *",    # Every 5 minutes - Deposit scan, auto-bridge, swap orders, task retries, wallet consolidation sweep (§5.2)
+  "*/10 * * * *",   # Every 10 minutes - Faucet wallet balance monitoring + Lark alerts
+  "0 */2 * * *",    # Every 2 hours - Third-party API usage/billing monitoring (Ankr/Jupiter/CatFee/TronSave/TronGrid/CMC)
+  "*/15 * * * *",   # Every 15 minutes - Privy wallet policy audit (缺白名单policy/owner未迁/缺签名者)
+  "0 2 * * 7",      # Every Sunday at 2 AM - Weekly cleanup (0 = Sunday)
+  "*/30 * * * *",   # Every 30 minutes - Three-way reconciliation (§7.6)
+  "0 3 * * *"       # Daily 03:00 - Full-day reconciliation safety net (§7.6)
+]
 
 [env.test.vars]
 NODE_ENV = "test"
