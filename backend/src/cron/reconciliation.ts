@@ -14,7 +14,7 @@
 import { drizzle } from 'drizzle-orm/d1';
 import { and, gte, lt, eq } from 'drizzle-orm';
 import { chainTaskLog, reconciliationBatches } from '../database/privy-schema';
-import { TaskStatus, sendTaskAlert } from '../services/taskLog';
+import { TaskStatus, sendTaskAlert, resolveTaskAlertWebhook } from '../services/taskLog';
 import { createTransactionService } from '../services/safeheron/transaction.service';
 import type { Env } from '../index';
 
@@ -176,7 +176,7 @@ export async function runThreeWayReconciliation(
 
   if (diffs.length > 0) {
     const head = diffs.slice(0, 15).map(d => `· ${d.taskNo} ${d.reason} 期望=${d.expected} 实际=${d.actual}`).join('\n');
-    await sendTaskAlert(`⚠️ 三方对账差异\n批次: ${batchNo}\n差额(微单位): ${diffTotal}\n差异笔数: ${diffs.length}\n${head}`);
+    await sendTaskAlert(`⚠️ 三方对账差异\n批次: ${batchNo}\n差额(微单位): ${diffTotal}\n差异笔数: ${diffs.length}\n${head}`, resolveTaskAlertWebhook(env));
   }
 
   console.log(`[Reconciliation] batch=${batchNo} ledgerRows=${ledgerRows.length} diff=${diffTotal} count=${diffs.length} status=${status}`);

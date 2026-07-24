@@ -271,5 +271,5 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   // 不做去重：每次 tick（2 小时一趟）都发一张最新卡片。
   const title = hasAlert ? '🚨 第三方 API 用量告警' : '💳 第三方 API 用量日报';
   const finalFooter = hasAlert ? `⚠️ 至少一项指标超过阈值。${footer}` : footer;
-  await sendLarkTable(title, timestamp, rows, finalFooter, BILLING_LARK_WEBHOOK_URL);
+  await sendLarkTable(title, timestamp, rows, finalFooter, (env as any).BILLING_LARK_WEBHOOK_URL || BILLING_LARK_WEBHOOK_URL);
 }

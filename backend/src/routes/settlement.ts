@@ -77,7 +77,7 @@ app.post('/charge', async (c) => {
       });
       return c.json({ success: true, data: { ...result, taskNo, type, settlementId: settlementId ?? null } });
     } catch (err: any) {
-      await markFailed(db, taskNo, err.message);
+      await markFailed(db, taskNo, err.message, c.env);
       return c.json({ success: false, msg: err.message, data: { taskNo } }, 500);
     }
   } catch (error: any) {
@@ -118,7 +118,7 @@ app.post('/payout', async (c) => {
       });
       return c.json({ success: true, data: { ...result, taskNo, settlementId: settlementId ?? null } });
     } catch (err: any) {
-      await markFailed(db, taskNo, err.message);
+      await markFailed(db, taskNo, err.message, c.env);
       return c.json({ success: false, msg: err.message, data: { taskNo } }, 500);
     }
   } catch (error: any) {

@@ -147,7 +147,7 @@ app.post('/transaction', async (c) => {
           if (internalStatus === 'success') {
             await markConfirmed(tdb, row.taskNo, txHash ?? row.txHash ?? undefined);
           } else {
-            await markFailed(tdb, row.taskNo, `Safeheron ${safeheronStatus}`);
+            await markFailed(tdb, row.taskNo, `Safeheron ${safeheronStatus}`, env);
           }
         }
       }
