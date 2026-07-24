@@ -97,6 +97,10 @@ export interface Env {
 	LARK_ERROR_WEBHOOK_URL?: string;
 	// Privy 钱包策略巡检独立告警群（privy-policy-audit.ts）
 	LARK_POLICY_AUDIT_WEBHOOK_URL?: string;
+	// 出金热钱包(L1/L2)余额巡检告警群覆盖（wallet-monitor.ts checkWithdrawalHotWalletBalances；未设时用生产默认群）
+	WITHDRAW_HOT_LARK_WEBHOOK_URL?: string;
+	// 归集(LB/LD/Mullet Collection)余额巡检告警群覆盖（wallet-monitor.ts checkLbLdPoolBalances；未设时用生产默认群）
+	LBLD_LARK_WEBHOOK_URL?: string;
 	// TRON Network Configuration
 	TRONGRID_API_KEY?: string;
 	ANKR_API_KEY?: string;
