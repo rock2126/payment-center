@@ -115,8 +115,11 @@ LARK_POLICY_AUDIT_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hoo
 
 # LB/LD 协议金库地址（Solana）— USDC 归集目标 & 余额监控（新工作空间 Safeheron Mullet Collection）
 LB_LD_SOL_ADDRESS = "2hUzuY8T1hqFQNHTNysEgRocQMYYA9RzndgFZhSou6p3"
-# MUSD 托管钱包地址（Solana）— MUSD 余额监控（新工作空间 MUSD Treasury 总储存库）
+# MUSD 托管钱包地址（Solana）— hot-wallet-monitor.ts 动态巡检迁移用（新工作空间 MUSD Treasury 总储存库）
 MUSD_WALLET_ADDRESS = "C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX"
+# MUSD 五钱包巡检专用 Treasury 地址（cron/wallet-monitor.ts checkMusdWalletBalances）；仅生产配置，
+# test/dev 不设置 → 该环境的巡检报表自动只出 4 个钱包（musd_treasury 不属于六大平台钱包，D1 不落库）
+MUSD_TREASURY_WALLET_ADDRESS = "C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX"
 # LB/LD 协议金库地址（EVM: ETH/BSC）— 自动归集 ETH/BNB 原生币 & ERC-20 USDT/USDC（新工作空间 Mullet Collection EVM 地址）
 LB_LD_EVM_ADDRESS = "0x4162940Cf83258C541d1E5f7E736a028B66E0216"
 # LB/LD 协议金库地址（TRON）— 自动归集 TRX & TRC-20 USDT（新工作空间 Mullet Collection TRON 地址）
@@ -414,6 +417,12 @@ LARK_ERROR_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/f1b68
 WITHDRAW_HOT_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
 LBLD_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
 MUSD_WALLET_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
+# test 独立的 Faucet gas 余额巡检告警群（同一个 bot，与生产的 5bb8d4c7 隔离）
+LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
+# test 独立的第三方 API 用量/账单告警群（同一个 bot，与生产的 c5e73964 隔离）
+BILLING_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
+# test 独立的任务异常/三方对账差异告警群（同一个 bot，与生产的 5bb8d4c7 隔离）
+TASK_ALERT_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
 LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"

@@ -11,6 +11,7 @@
  */
 
 import type { Env } from '../index';
+import { getPlatformWallet, PlatformWalletType } from '../services/platform-wallet';
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
 
@@ -208,7 +209,7 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
     '💡 以上仅为链上地址余额，Privy Dashboard 的 Gas Station 余额也请顺手看一眼，别只盯着这张表。',
   ].filter(Boolean).join('\n');
 
-  await sendLarkTable(header, timestamp, rows, footer, LARK_WEBHOOK_URL);
+  await sendLarkTable(header, timestamp, rows, footer, env.LARK_WEBHOOK_URL || LARK_WEBHOOK_URL);
 }
 
 // ── LB/LD 池 MUSD & USDC 余额监控 ────────────────────────────────────────────
@@ -556,7 +557,7 @@ export async function checkPlatformWalletHealth(env: Env): Promise<void> {
         timestamp,
         [{ name: '出金热钱包', value: `${balance} / 阈值 ${threshold}`, ok: false, address: hot.address }],
         '请人工从冷钱包审批补仓：POST /admin/platform-wallets/cold-to-hot',
-        LARK_WEBHOOK_URL,
+        env.LARK_WEBHOOK_URL || LARK_WEBHOOK_URL,
       );
     }
   } catch (err) {
@@ -601,7 +602,7 @@ export async function checkTronSaveBalance(env: Env): Promise<void> {
     timestamp,
     [{ name: 'TronSave 余额', value: `${balanceTrx.toFixed(2)} TRX`, ok: false, address: depositAddress || undefined }],
     '⚡ TRON 能量租赁预付余额不足，请尽快充值，否则 TRC-20 归集/桥接将因缺能量失败！',
-    LARK_WEBHOOK_URL,
+    env.LARK_WEBHOOK_URL || LARK_WEBHOOK_URL,
   );
 }
 
@@ -636,7 +637,7 @@ export async function checkCatFeeBalance(env: Env): Promise<void> {
     timestamp,
     [{ name: 'CatFee 余额', value: `${account.balanceTrx.toFixed(2)} TRX`, ok: false, address: account.rechargeAddress || undefined }],
     '⚡ CatFee（主用能量供应商）预付余额不足，请尽快充值；当前已自动降级 TronSave，请勿长期依赖备用供应商！',
-    LARK_WEBHOOK_URL,
+    env.LARK_WEBHOOK_URL || LARK_WEBHOOK_URL,
   );
 }
 
@@ -676,22 +677,54 @@ export const MUSD_INTERNAL_ADDRESSES: string[] = [
   'G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX', // Treasury 注资分发中转
 ];
 
+// 4 个核心 MUSD 钱包类型 → D1 platform_wallets.type，地址按环境各自落库（test/prod 是不同的
+// Safeheron 工作空间/账户，不能像以前那样写死 prod 地址）。musd_treasury 不是 §3 六大平台钱包
+// 之一，不落库 platform_wallets（仅人工转入 MGT，不走 API），故不在此按类型查询，见下方单独处理。
+const MUSD_CORE_TYPES: { type: string; label: string; initialReserve: number }[] = [
+  { type: PlatformWalletType.MUSD_MANAGER, label: 'musd_manager（入金发放/出金回收）', initialReserve: 1000 },
+  { type: PlatformWalletType.MUSD_LD, label: 'musd_ld（成交结算）', initialReserve: 1000 },
+  { type: PlatformWalletType.MUSD_AGENT, label: 'musd_agent（代理返佣）', initialReserve: 500 },
+  { type: PlatformWalletType.MUSD_ACTIVITY, label: 'musd_activity（活动/赠金）', initialReserve: 500 },
+];
+
 export async function checkMusdWalletBalances(env: Env): Promise<void> {
   const solRpcUrl = env.ANKR_API_KEY
     ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`
     : 'https://api.mainnet-beta.solana.com';
 
-  const settled = await Promise.allSettled(
-    MUSD_WALLETS.map((w) => getSplTokenBalance(solRpcUrl, w.address, MUSD_MINT_ADDRESS)),
+  // 按当前环境从 D1 platform_wallets 查真实地址（不同环境是不同 Safeheron 工作空间/账户，
+  // 不能再用写死的 prod 地址）。某个类型在该环境未落库（address 为空）时该行标记为 error，
+  // 不参与余额查询，但仍在报表里提示出来，避免"某个平台钱包压根没配置"被静默漏掉。
+  const coreWallets = await Promise.all(
+    MUSD_CORE_TYPES.map(async (spec) => {
+      const row = await getPlatformWallet(env, spec.type as any).catch(() => null);
+      return { label: spec.label, address: row?.address ?? null, initialReserve: spec.initialReserve };
+    }),
   );
 
-  const results = MUSD_WALLETS.map((w, i) => {
+  // Treasury 总储存库：不属于 §3 六大平台钱包，D1 不落库，仅生产配置了专属地址
+  // （MUSD_TREASURY_WALLET_ADDRESS，见 wrangler.toml 顶层 [vars]）；test/dev 未配置则跳过该行，
+  // 不再借用任何生产地址兜底（避免测试环境巡检出跟本环境无关的生产金库）。
+  const wallets: { label: string; address: string | null; initialReserve: number }[] = [...coreWallets];
+  if (env.MUSD_TREASURY_WALLET_ADDRESS) {
+    wallets.push({ label: 'musd_treasury（总储存库）', address: env.MUSD_TREASURY_WALLET_ADDRESS, initialReserve: 1000 });
+  }
+
+  const settled = await Promise.allSettled(
+    wallets.map((w) =>
+      w.address
+        ? getSplTokenBalance(solRpcUrl, w.address, MUSD_MINT_ADDRESS)
+        : Promise.reject(new Error('该环境未配置此平台钱包地址（platform_wallets 未落库）')),
+    ),
+  );
+
+  const results = wallets.map((w, i) => {
     const s = settled[i]!;
     const threshold = w.initialReserve * 0.2; // 低于初始备付金 20% 告警
     if (s.status === 'fulfilled') {
-      return { ...w, balance: s.value as number | null, below: s.value < threshold, threshold, error: undefined as string | undefined };
+      return { ...w, address: w.address ?? '—', balance: s.value as number | null, below: s.value < threshold, threshold, error: undefined as string | undefined };
     }
-    return { ...w, balance: null as number | null, below: false, threshold, error: String((s as PromiseRejectedResult).reason) };
+    return { ...w, address: w.address ?? '—', balance: null as number | null, below: false, threshold, error: String((s as PromiseRejectedResult).reason) };
   });
 
   const hasAlert = results.some((r) => r.below || r.error);

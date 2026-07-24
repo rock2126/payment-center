@@ -59,7 +59,7 @@ app.post('/grant', async (c) => {
         await markProcessing(db, taskNo, r.txHash); // Safeheron：等回调翻 confirmed
         results.push({ tradeAccountId: item.tradeAccountId, amount: item.amount, txHash: r.txHash, taskNo, ok: true });
       } catch (err: any) {
-        await markFailed(db, taskNo, err.message);
+        await markFailed(db, taskNo, err.message, c.env);
         results.push({ tradeAccountId: item.tradeAccountId, amount: item.amount, taskNo, ok: false, error: err.message });
       }
     }

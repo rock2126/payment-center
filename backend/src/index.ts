@@ -95,6 +95,14 @@ export interface Env {
 	PRIVY_LEGACY_OWNER_QUORUM_IDS?: string;
 	// 环境分群错误告警 webhook（error-alert.ts；policy 巡检未配独立群时的回退）
 	LARK_ERROR_WEBHOOK_URL?: string;
+	// Faucet gas 余额巡检告警群覆盖（wallet-monitor.ts checkFaucetWalletBalances/checkPlatformWalletHealth/
+	// checkTronSaveBalance/checkCatFeeBalance；未设时用生产默认群）。同时也是 hot-wallet-monitor.ts
+	// sendLarkAlert() 复用的同名变量（两处刻意共用同一个 env 键，语义都是"通用运维告警群"）
+	LARK_WEBHOOK_URL?: string;
+	// 第三方 API 用量/账单告警群覆盖（cron/api-usage-monitor.ts；未设时用生产默认群）
+	BILLING_LARK_WEBHOOK_URL?: string;
+	// 任务异常/三方对账差异告警群覆盖（services/taskLog.ts markFailed 转人工复核 + cron/reconciliation.ts；未设时用生产默认群）
+	TASK_ALERT_WEBHOOK_URL?: string;
 	// Privy 钱包策略巡检独立告警群（privy-policy-audit.ts）
 	LARK_POLICY_AUDIT_WEBHOOK_URL?: string;
 	// 出金热钱包(L1/L2)余额巡检告警群覆盖（wallet-monitor.ts checkWithdrawalHotWalletBalances；未设时用生产默认群）
@@ -147,7 +155,8 @@ export interface Env {
 	PRIVY_WEBHOOK_SIGNING_KEY?: string; // Set via: wrangler secret put PRIVY_WEBHOOK_SIGNING_KEY
 	// LB/LD Privy Wallet Configuration (Protocol Vault)
 	LB_LD_SOL_ADDRESS?: string;    // LB/LD Solana vault address (Safeheron Mullet Collection)
-	MUSD_WALLET_ADDRESS?: string; // MUSD treasury wallet address (defaults to 9GCW... in monitor)
+	MUSD_WALLET_ADDRESS?: string; // MUSD warm-wallet 迁移用地址（hot-wallet-monitor.ts 动态巡检专用，语义因环境而异，勿与下面的 Treasury 变量混用）
+	MUSD_TREASURY_WALLET_ADDRESS?: string; // MUSD 总储存库地址（cron/wallet-monitor.ts 五钱包巡检专用；不属于 §3 六大平台钱包，不落库 D1，仅生产配置；test/dev 未配置则跳过该行监控）
 	LB_LD_EVM_ADDRESS?: string;    // LB/LD EVM (ETH/BSC) sweep destination
 	LB_LD_TRON_ADDRESS?: string;   // LB/LD TRON sweep destination
 	LB_LD_AUTH_ID?: string; // LB/LD authorization ID

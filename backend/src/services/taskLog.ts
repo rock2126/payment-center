@@ -12,6 +12,7 @@ import { drizzle } from 'drizzle-orm/d1';
 import { eq } from 'drizzle-orm';
 import { chainTaskLog, type ChainTask } from '../database/privy-schema';
 import { unfreezeBalance } from './ledger';
+import type { Env } from '../index';
 
 type DB = ReturnType<typeof drizzle>;
 
@@ -31,9 +32,14 @@ export type TaskType =
 const RETRY_LADDER_MS = [3 * 60_000, 5 * 60_000, 10 * 60_000];
 const MAX_RETRIES = 3;
 
-/** 异常告警 Lark webhook（复用运营告警机器人） */
-const TASK_ALERT_WEBHOOK =
+/** 异常告警 Lark webhook（复用运营告警机器人；默认生产群，非生产环境用 env.TASK_ALERT_WEBHOOK_URL 覆盖） */
+export const TASK_ALERT_WEBHOOK =
   'https://open.larksuite.com/open-apis/bot/v2/hook/5bb8d4c7-a0f3-4d9c-8c1e-caab1783febc';
+
+/** 按环境解析任务告警 webhook：env.TASK_ALERT_WEBHOOK_URL 未配置时回落生产默认群 */
+export function resolveTaskAlertWebhook(env?: Env): string {
+  return (env as any)?.TASK_ALERT_WEBHOOK_URL || TASK_ALERT_WEBHOOK;
+}
 
 export async function sendTaskAlert(text: string, webhookUrl: string = TASK_ALERT_WEBHOOK): Promise<void> {
   try {
@@ -123,7 +129,7 @@ export async function markConfirmed(db: DB, taskNo: string, txHash?: string): Pr
 /**
  * 失败处理（status=3）。按 retryCount 排程下次重试；达上限 → status=4 + 告警 + 回滚。
  */
-export async function markFailed(db: DB, taskNo: string, error: string): Promise<void> {
+export async function markFailed(db: DB, taskNo: string, error: string, env?: Env): Promise<void> {
   const rows = await db.select().from(chainTaskLog).where(eq(chainTaskLog.taskNo, taskNo)).limit(1);
   const task = rows[0];
   if (!task) return;
@@ -145,6 +151,7 @@ export async function markFailed(db: DB, taskNo: string, error: string): Promise
     await rollbackTask(db, { ...task, retryCount: newRetryCount }, `auto-retry exhausted: ${error}`);
     await sendTaskAlert(
       `🚨 任务异常转人工\n任务号: ${taskNo}\n类型: ${task.taskType}\n签名方: ${task.signProvider}\n金额: ${task.amount} ${task.currency}\n错误: ${error}`,
+      resolveTaskAlertWebhook(env),
     );
   } else {
     // 排程下次重试（存 next_retry_at，cron 到点重派）

@@ -46,7 +46,7 @@ export async function processTaskRetries(env: Env): Promise<{ scanned: number; r
       if (t.signProvider === 'privy') await markConfirmed(db, task.taskNo, txHash);
       retried++;
     } catch (err: any) {
-      await markFailed(db, task.taskNo, `retry dispatch failed: ${err.message}`);
+      await markFailed(db, task.taskNo, `retry dispatch failed: ${err.message}`, env);
       failed++;
     }
   }
