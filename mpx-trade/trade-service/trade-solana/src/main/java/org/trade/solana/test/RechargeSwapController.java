@@ -12,7 +12,7 @@ import org.trade.solana.entity.RechargeSolanaEntity;
 import org.trade.solana.enums.RechargeSolanaStatus;
 import org.trade.solana.service.IRechargeSolanaService;
 import org.trade.solana.service.ISolanajTradeService;
-import org.trade.solana.service.ISyncSolanaService;
+import org.trade.solana.service.ITradeSolanaSyncService;
 import org.trade.solana.utils.SolanajConnectUtil;
 import org.trade.solana.utils.SolanajUtil;
 import org.trade.solana.vo.AccountVO;
@@ -32,7 +32,7 @@ public class RechargeSwapController {
 	@Autowired
 	private ISolanajTradeService solanajTradeService;
 	@Autowired
-	private ISyncSolanaService syncSolanaService;
+	private ITradeSolanaSyncService tradeSolanaSyncService;
 	@Autowired
 	private IRechargeSolanaService rechargeSolanaService;
 
@@ -57,7 +57,7 @@ public class RechargeSwapController {
 			amount        // 金额
 		);
 		// 根据钱包查询账户信息
-		AccountVO account = syncSolanaService.queryTradeAccount(toAddress);
+		AccountVO account = tradeSolanaSyncService.queryTradeAccount(toAddress);
 
 		// 记录转账
 		RechargeSolanaEntity rechargeSolana = new RechargeSolanaEntity();

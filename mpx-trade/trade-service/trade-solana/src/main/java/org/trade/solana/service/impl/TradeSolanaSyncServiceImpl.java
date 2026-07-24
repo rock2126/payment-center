@@ -8,12 +8,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.trade.solana.entity.TradeSolanaSyncEntity;
 import org.trade.solana.enums.TradeSyncStatus;
-import org.trade.solana.mapper.SyncSolanaMapper;
 import org.trade.solana.mapper.TradeSolanaSyncMapper;
 import org.trade.solana.service.ITradeSolanaSyncService;
+import org.trade.solana.vo.AccountVO;
 
-import java.math.BigDecimal;
-import java.util.Date;
 import java.util.List;
 
 /**
@@ -23,9 +21,6 @@ import java.util.List;
 @Service
 public class TradeSolanaSyncServiceImpl extends ServiceImpl<TradeSolanaSyncMapper, TradeSolanaSyncEntity> 
         implements ITradeSolanaSyncService {
-
-    @Autowired
-    private SyncSolanaMapper syncSolanaMapper;
 
     @Override
     public List<TradeSolanaSyncEntity> getPendingRecords(int limit) {
@@ -64,9 +59,14 @@ public class TradeSolanaSyncServiceImpl extends ServiceImpl<TradeSolanaSyncMappe
     }
 
     @Override
+    public AccountVO queryTradeAccount(String pdaTokenAddress) {
+        return baseMapper.queryTradeAccount(pdaTokenAddress);
+    }
+
+    @Override
     public void updateTradeRecordSignatureById(Long tradeRecordId, String signature) {
         try {
-            syncSolanaMapper.updateTradeRecordSignatureById(tradeRecordId, signature);
+            baseMapper.updateTradeRecordSignatureById(tradeRecordId, signature);
         } catch (Exception e) {
             log.error("更新成交记录 signature 失败: tradeRecordId={}, signature={}", tradeRecordId, signature, e);
         }
@@ -75,11 +75,7 @@ public class TradeSolanaSyncServiceImpl extends ServiceImpl<TradeSolanaSyncMappe
     @Override
     public void updateBagOrderSignatureById(Long bagOrderId, String signature) {
         try {
-            // 复用旧的 Mapper 方法，但这里更新 signature 而不是 pdaAddress
-            // 如果需要单独更新 signature，可能需要新增 Mapper 方法
-            // 暂时记录日志，根据实际表结构调整
             log.info("更新持仓单 signature: bagOrderId={}, signature={}", bagOrderId, signature);
-            // syncSolanaMapper.updateBagOrderSignatureById(bagOrderId, signature);
         } catch (Exception e) {
             log.error("更新持仓单 signature 失败: bagOrderId={}, signature={}", bagOrderId, signature, e);
         }
@@ -88,7 +84,7 @@ public class TradeSolanaSyncServiceImpl extends ServiceImpl<TradeSolanaSyncMappe
     @Override
     public void updateMoneyRecordSignatureById(Long moneyRecordId, String signature) {
         try {
-            syncSolanaMapper.updateMoneyRecordSignatureById(moneyRecordId, signature);
+            baseMapper.updateMoneyRecordSignatureById(moneyRecordId, signature);
         } catch (Exception e) {
             log.error("更新资金记录 signature 失败: moneyRecordId={}, signature={}", moneyRecordId, signature, e);
         }
@@ -97,7 +93,7 @@ public class TradeSolanaSyncServiceImpl extends ServiceImpl<TradeSolanaSyncMappe
     @Override
     public void updateSharesRecordSignatureById(Long sharesRecordId, String signature) {
         try {
-            syncSolanaMapper.updateSharesRecordSignatureById(sharesRecordId, signature);
+            baseMapper.updateSharesRecordSignatureById(sharesRecordId, signature);
         } catch (Exception e) {
             log.error("更新份额记录 signature 失败: sharesRecordId={}, signature={}", sharesRecordId, signature, e);
         }
