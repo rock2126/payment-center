@@ -101,6 +101,8 @@ export interface Env {
 	WITHDRAW_HOT_LARK_WEBHOOK_URL?: string;
 	// 归集(LB/LD/Mullet Collection)余额巡检告警群覆盖（wallet-monitor.ts checkLbLdPoolBalances；未设时用生产默认群）
 	LBLD_LARK_WEBHOOK_URL?: string;
+	// MUSD 五钱包余额巡检告警群覆盖（wallet-monitor.ts checkMusdWalletBalances；未设时用生产默认群）
+	MUSD_WALLET_LARK_WEBHOOK_URL?: string;
 	// TRON Network Configuration
 	TRONGRID_API_KEY?: string;
 	ANKR_API_KEY?: string;

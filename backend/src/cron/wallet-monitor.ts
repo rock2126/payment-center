@@ -712,6 +712,6 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
   console.log(`[MusdWalletMonitor] hasAlert=${hasAlert}`);
 
   // 独立 webhook、独立频道：不做 4h/6h 节流，跟 cron 频率（每 10 分钟）保持一致，每次都发。
-  await sendLarkTable(header, timestamp, rows, footer, MUSD_WALLET_LARK_WEBHOOK_URL);
+  await sendLarkTable(header, timestamp, rows, footer, env.MUSD_WALLET_LARK_WEBHOOK_URL || MUSD_WALLET_LARK_WEBHOOK_URL);
 }
 
