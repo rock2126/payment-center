@@ -1,7 +1,7 @@
 /**
  * Task Retry Cron — 失败任务 3 阶梯重试调度（需求文档 V2.0 §5.2）
  *
- * 由每分钟 cron 驱动：扫描 status=3(failed) 且 retry_count<3 且 next_retry_at<=now 的任务，
+ * 由每 5 分钟 cron 驱动：扫描 status=3(failed) 且 retry_count<3 且 next_retry_at<=now 的任务，
  * 按 task_type + metadata 重新派发链上动作。重试间隔 3/5/10min 已由 markFailed 写入 next_retry_at。
  * 3 次仍失败 → markFailed 内转 status=4 人工复核 + Lark 告警 + 账本回滚。
  *

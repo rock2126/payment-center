@@ -15,8 +15,8 @@
 
 ```text
                         ┌─────────────────────────┐
-  每分钟原生 cron ────▶│  runStrategyDrivenCollection │◀──── trade-solana 每 ~10s 打
-  (*/1 * * * *)         │  (collection-executor.ts)   │      /api/admin/fast-tasks/run
+   每 5 分钟原生 cron ──▶│  runStrategyDrivenCollection │◀──── trade-solana 每 ~10s 打
+   (*/5 * * * *)         │  (collection-executor.ts)   │      /api/admin/fast-tasks/run
                         └─────────────┬────────────┘
                                       │ 读 collection_strategies (status=active)
                                       ▼

@@ -403,7 +403,7 @@ app.route('/api/deposit-config', depositConfigRoutes); // 出入金币种配置�
 app.route('/api/deposit', depositAddressRoutes); // 存款地址 & 支持链/币种配置
 app.route('/api/withdraw', withdrawConfigRoutes); // 出金链 & 币种配置（独立于入金）
 app.route('/api/musd', musdRoutes); // MUSD 铸造/销毁 & 紧急暂停管理
-app.route('/api/admin/fast-tasks', adminFastTasksRoutes); // 每分钟 cron 任务集合的高频触发接口（供 trade-solana 按秒级节奏调用）
+app.route('/api/admin/fast-tasks', adminFastTasksRoutes); // 每 5 分钟 cron 任务集合的高频触发接口（供 trade-solana 按秒级节奏调用）
 // 温钱包 MUSD 管理（warm-mint / warm-burn）— 额外加一层 requireAdminAuth 中间件
 const adminMusdApp = new Hono<{ Bindings: Env }>();
 adminMusdApp.use('*', requireAdminAuth);
@@ -664,8 +664,8 @@ export default {
 		try {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
-			case "*/1 * * * *": // Every 1 minute (生产) - 直充上账 + 资金任务重试 + Safeheron 出金轮询 + 策略驱动归集
-			case "*/5 * * * *": // Every 5 minutes (test 环境降频版，见 wrangler.toml env.test.triggers) - 同一套逻辑
+			case "*/1 * * * *": // 兼容旧调度表达式
+			case "*/5 * * * *": // Every 5 minutes (生产/test) - 直充上账 + 资金任务重试 + Safeheron 出金轮询 + 策略驱动归集
 				// 任务集合已抽成 runFastCronTasks()，和 POST /api/admin/fast-tasks/run 共用同一份逻辑
 				// （后者供 trade-solana 按秒级节奏主动触发）；这个 cron 兜底跑一次，
 				// 保证即使外部触发失效，最坏情况下一个周期内还有一次执行。

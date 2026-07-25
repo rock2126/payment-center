@@ -893,7 +893,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 
 > 「MUSD 监控」页面（概览 KPI + Tab1 交易记录 + Tab2 持有列表）与「发放/回收任务明细」页面。
 > 数据源：`musd_transactions`（链上交易流水）与 `musd_tasks`（发放/回收任务），均由
-> 每分钟 cron（`fast-tasks` → `musd-tx-log.ts`）自动写入与推进，详见 [5.5 数据链路](#55-数据链路cron-同步)。
+> 每 5 分钟 cron（`fast-tasks` → `musd-tx-log.ts`）自动写入与推进，详见 [5.5 数据链路](#55-数据链路cron-同步)。
 
 ### 5.1 GET /assets/musd
 
@@ -990,7 +990,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 
 ### 5.5 数据链路（cron 同步）
 
-每分钟 cron 按序执行（`fast-tasks.ts` → `services/musd-tx-log.ts`），全部幂等增量：
+每 5 分钟 cron 按序执行（`fast-tasks.ts` → `services/musd-tx-log.ts`），全部幂等增量：
 
 1. **广播即落**：Worker 内所有 MUSD 上链函数（铸造/销毁/回收/温钱包调拨，`musd.ts`；
    结算扣费/划转，`privy-routes.ts handleUserPrivyTransfer`）广播后立即写

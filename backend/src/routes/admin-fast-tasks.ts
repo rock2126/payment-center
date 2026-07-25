@@ -1,7 +1,7 @@
 /**
  * POST /api/admin/fast-tasks/run
  *
- * 把原本挂在每分钟 cron 上的任务集合（入金检测/任务重试/Safeheron 出金轮询/
+ * 把原本挂在每 5 分钟 cron 上的任务集合（入金检测/任务重试/Safeheron 出金轮询/
  * MUSD 到账确认/策略驱动归集）暴露成一个内部管理接口，供外部系统（trade-solana）
  * 按更高频率（如每 10 秒）主动触发，不受 Cloudflare Cron Triggers 1 分钟下限约束。
  *

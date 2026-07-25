@@ -491,7 +491,7 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
       continue;
     }
     // 原子占位：条件 UPDATE 推进 last_run_at，只有一个并发调用能改到行。
-    // 消除旧「读 lastRunAt → sweep → 写回」的 check-then-act 竞态——原生每分钟 cron 与
+    // 消除旧「读 lastRunAt → sweep → 写回」的 check-then-act 竞态——原生每 5 分钟 cron 与
     // trade-solana 每 ~10s 打 /api/admin/fast-tasks/run 撞车时，曾在同一秒建出成对重复任务。
     const now = Date.now();
     const claimed = await db.update(collectionStrategies)

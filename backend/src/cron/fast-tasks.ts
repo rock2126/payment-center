@@ -1,6 +1,6 @@
 /**
- * 每分钟 cron 实际执行的任务集合，抽成独立函数供两处复用：
- *   1) index.ts scheduled() 里每分钟触发的 cron case（Cloudflare 原生 1 分钟节奏）
+ * 快速资金 cron 实际执行的任务集合，抽成独立函数供两处复用：
+ *   1) index.ts scheduled() 里每 5 分钟触发的 cron case（Cloudflare 原生调度）
  *   2) POST /api/admin/fast-tasks/run（管理接口，供外部系统按更高频率主动触发）
  */
 

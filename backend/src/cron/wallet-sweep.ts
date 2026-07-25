@@ -199,7 +199,7 @@ async function depositCursorFresh(
 }
 
 /**
- * 归集广播前置锁：防止同一 (链,币种,地址) 在并发触发（原生每分钟 cron 与 trade-solana
+ * 归集广播前置锁：防止同一 (链,币种,地址) 在并发触发（原生每 5 分钟 cron 与 trade-solana
  * 每 ~10s 打 fast-tasks）重叠时被重复扫、背靠背广播两笔转账。实测 ETH USDC 撞过一次：
  * 第一笔成功清零余额，第二笔因此在链上 revert——归集记录卡在"确认失败"，但钱其实已经
  * 真实归集成功，账本完全看不出来。80ms grace period 检测并发写入者，非强一致但足以
