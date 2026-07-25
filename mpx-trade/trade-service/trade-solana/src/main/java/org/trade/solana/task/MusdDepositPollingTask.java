@@ -30,8 +30,8 @@ public class MusdDepositPollingTask {
     @Autowired
     private ITradeCoreCallbackService tradeCoreCallbackService;
 
-    /** 每 5 秒轮询一次 MUSD 到账（入金上账回调，加快到账速度） */
-    @Scheduled(fixedDelay = 5000)
+    /** 默认每 2 秒轮询一次；fixedDelay 保证上一轮完成前不会并发执行。 */
+    @Scheduled(fixedDelayString = "${musd.deposit.poll-interval-ms:2000}")
     public void pollMusdDeposits() {
         try {
             PrivyDepositsResponse resp = cfWorkersApiService.getPendingMusdDeposits(100);

@@ -114,6 +114,21 @@ app.post('/transaction', async (c) => {
     return c.json({ code: '200', message: 'SUCCESS' });
   }
 
+  // MUSD 到账是延迟敏感路径：先翻 confirmed，让 Java 轮询立即可见；
+  // 后续 safeheron_transactions / chain_task_log 同步都是独立的通用记账。
+  if (internalStatus === 'success' && txHash && txKey.startsWith('musdissue_') && env.D1_SAFEHERON_DATABASE) {
+    try {
+      const mdb = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
+      await mdb
+        .update(schema.musdDeposits)
+        .set({ status: 'confirmed', musdTxHash: txHash, confirmedAt: new Date() })
+        .where(eq(schema.musdDeposits.safeheronTxKey, txKey));
+      console.log(`[Safeheron] musd_deposit confirmed: txKey=${txKey} txHash=${txHash}`);
+    } catch (e) {
+      console.error('[Safeheron] musd_deposit confirm failed:', e);
+    }
+  }
+
   // 3. 更新 D1（safeheron_transactions）— 终态保护：已 success/failed/rejected 不回滚
   const TERMINAL_STATUSES = new Set(['success', 'failed', 'rejected']);
   if (env.D1_SAFEHERON_DATABASE) {
@@ -171,21 +186,6 @@ app.post('/transaction', async (c) => {
       })
         .then((r) => console.log(`[Safeheron] Java withdraw callback ${withdrawRequestId}: HTTP ${r.status}`))
         .catch((e) => console.error(`[Safeheron] Java withdraw callback failed for ${withdrawRequestId}: ${e.message}`));
-    }
-  }
-
-  // 4.5 MUSD 发放确认 → 翻 musd_deposit 为 confirmed（Java 轮询本表后用 MUSD 钱包地址+MUSD tx 回调 trade-core）
-  //     txKey 格式：musdissue_{depositId}（deposit-monitor 发放时设置）
-  if (internalStatus === 'success' && txHash && txKey.startsWith('musdissue_') && env.D1_SAFEHERON_DATABASE) {
-    try {
-      const mdb = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
-      await mdb
-        .update(schema.musdDeposits)
-        .set({ status: 'confirmed', musdTxHash: txHash, confirmedAt: new Date() })
-        .where(eq(schema.musdDeposits.safeheronTxKey, txKey));
-      console.log(`[Safeheron] musd_deposit confirmed: txKey=${txKey} txHash=${txHash}`);
-    } catch (e) {
-      console.error('[Safeheron] musd_deposit confirm failed:', e);
     }
   }
 
