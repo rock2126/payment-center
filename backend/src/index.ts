@@ -48,6 +48,7 @@ import musdRoutes from './routes/musd-routes';
 import adminFastTasksRoutes from './routes/admin-fast-tasks';
 import gatewayRoutes from './routes/gateway';
 import safeheronWebhookHandler from './services/safeheron/webhook.handler';
+import { resendSafeheronWebhook } from './services/safeheron/resend-webhook';
 import * as coboDatabaseSchema from './database/privy-schema';
 import { drizzle as drizzleD1 } from 'drizzle-orm/d1';
 import kmsRoutes from './routes/kms-routes';
@@ -459,16 +460,14 @@ app.get('/api/safeheron/wallets', requireAdminAuth, async (c) => {
 		return c.json({ ok: false, error: error.message }, 500);
 	}
 });
-
 app.post('/api/safeheron/resend-webhook', requireAdminAuth, async (c) => {
 	try {
-		const { txKey } = await c.req.json<{ txKey: string }>();
-		const { createSafeheronClient } = await import('./services/safeheron/client');
-		const client = createSafeheronClient(c.env as any);
-		const result = await client.post('/v1/webhook/resend', { category: 'TRANSACTION', txKey }) as any;
+		const input = await c.req.json<{ txKey?: unknown; category?: unknown }>();
+		const result = await resendSafeheronWebhook(c.env, input);
 		return c.json({ ok: true, data: result });
 	} catch (error: any) {
-		return c.json({ ok: false, error: error.message }, 500);
+		const status = error instanceof TypeError ? 400 : 500;
+		return c.json({ ok: false, error: error.message }, status);
 	}
 });
 
