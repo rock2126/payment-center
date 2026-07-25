@@ -37,6 +37,27 @@ describe('Safeheron webhook resend', () => {
     });
   });
 
+  it('resends failed webhooks in a one-hour time window', async () => {
+    mocks.post.mockResolvedValue({ messagesCount: 2 });
+
+    await expect(resendSafeheronWebhook({} as any, {
+      startTime: 1_725_000_000_000,
+      endTime: 1_725_003_600_000,
+    })).resolves.toEqual({ messagesCount: 2 });
+    expect(mocks.post).toHaveBeenCalledWith('/v1/webhook/resend/failed', {
+      startTime: 1_725_000_000_000,
+      endTime: 1_725_003_600_000,
+    });
+  });
+
+  it('rejects an invalid failed-webhook time window', async () => {
+    await expect(resendSafeheronWebhook({} as any, {
+      startTime: 1_725_000_000_000,
+      endTime: 1_725_003_600_001,
+    })).rejects.toThrow('time window must be ordered and no longer than one hour');
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
   it('rejects an empty txKey before calling Safeheron', async () => {
     await expect(resendSafeheronWebhook({} as any, { txKey: '   ' }))
       .rejects.toThrow('txKey is required');

@@ -462,7 +462,12 @@ app.get('/api/safeheron/wallets', requireAdminAuth, async (c) => {
 });
 app.post('/api/safeheron/resend-webhook', requireAdminAuth, async (c) => {
 	try {
-		const input = await c.req.json<{ txKey?: unknown; category?: unknown }>();
+		const input = await c.req.json<{
+			txKey?: unknown;
+			category?: unknown;
+			startTime?: unknown;
+			endTime?: unknown;
+		}>();
 		const result = await resendSafeheronWebhook(c.env, input);
 		return c.json({ ok: true, data: result });
 	} catch (error: any) {
