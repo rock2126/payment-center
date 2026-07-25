@@ -224,6 +224,7 @@ export interface Env {
 	GAS_WALLET_TRX_TARGET_ADDRESS?: string;
 	GAS_WALLET_TRX_TARGET_WHITELIST_KEY?: string;
 	GAS_WALLET_LARK_WEBHOOK_URL?: string; // 独立告警 webhook（未设时复用通用 faucet 告警群）
+	GAS_WALLET_READ_API_KEY?: string; // 只读查询中央 Gas Wallet 地址和余额
 	// WebSocket Durable Object
 	WEBSOCKET_DO?: DurableObjectNamespace;
 	// AWS KMS Configuration (for multi-signer support)
@@ -328,6 +329,18 @@ const requireAdminAuth = async (c: any, next: any) => {
 	if (!ok) {
 		return c.json({ error: 'Unauthorized' }, 401);
 	}
+	return next();
+};
+
+const requireGasWalletReadAuth = async (c: any, next: any) => {
+	const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+	const ok = timingSafeEqualStr(provided, c.env.GAS_WALLET_READ_API_KEY)
+		|| timingSafeEqualStr(provided, c.env.ADMIN_API_KEY);
+	await logAdminAudit(
+		{ method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+		provided, ok ? 'allow' : 'deny',
+	);
+	if (!ok) return c.json({ error: 'Unauthorized' }, 401);
 	return next();
 };
 
@@ -471,7 +484,7 @@ app.get('/api/safeheron/transactions', requireAdminAuth, async (c) => {
 });
 
 // Safeheron Gas Wallet：账户发现 + 余额（Admin only）——用于首次接入时确认 SAFEHERON_GAS_ACCOUNT_KEY
-app.get('/api/safeheron/gas-wallet', requireAdminAuth, async (c) => {
+app.get('/api/safeheron/gas-wallet', requireGasWalletReadAuth, async (c) => {
 	try {
 		const { discoverGasWalletAccountKey, getGasWalletBalances } = await import('./services/safeheron/gas-wallet.service');
 		const accountKey = await discoverGasWalletAccountKey(c.env as any);
