@@ -22,9 +22,8 @@
  * - private_key.exported: 私钥导出
  * 
  * 资金事件（需在 Privy Dashboard > Webhooks > Asset watchlist 里配置监听的链/合约）:
- * - wallet.funds_deposited: 钱包收到入金 —— 仅作为触发信号，立即调用 deposit-monitor
- *   现有的 checkWalletDeposits() 管线做真实入账/风控判定，不在这里直接记账，避免和
- *   每分钟 Cron 轮询产生重复入账。轮询仍是兜底（webhook 丢失/延迟时最多 1 分钟补上）。
+ * - wallet.funds_deposited: 钱包收到入金 —— 验签后信任 txHash/recipient/mint/amount，
+ *   直接注入 checkWalletDeposits() 现有管线；RPC 即时重试与 Cron 轮询作为兜底。
  * - wallet.funds_withdrawn: 钱包发生出金 —— 仅记录留痕，用于事后核对是否存在未经
  *   平台自身出金流程（transaction.* 事件）记录到的异常转出。
  * 
@@ -702,15 +701,10 @@ async function handleWalletRevokedDelegation(payload: WebhookPayload, env: Env):
 /**
  * 处理入金事件（wallet.funds_deposited）
  *
- * 设计原则：这里只做"立即触发"，不直接记账/铸币。真实的到账金额、确认数、
- * 风控 gating、MUSD 铸造仍然全部交给 deposit-monitor.ts 现有的 checkWalletDeposits()
- * 管线处理——原因：
- * 1. Privy 官方文档没有公开这个事件的完整 payload 字段（金额/合约字段名未知），
- *    直接在这里解析金额记账风险太高，一旦字段名猜错就是记错账。
- * 2. checkWalletDeposits() 是按游标扫描真实链上转账（不是按余额差值），天然幂等——
- *    即使 webhook 和每分钟 Cron 轮询同时触发，也不会重复入账，谁先跑谁把游标推进。
- * 3. 就算这里解析地址/链失败（字段名对不上），也完全不影响现有轮询兜底，
- *    最多延迟到下一次 Cron（≤1 分钟）才处理，不会漏单。
+ * 签名验证由路由入口先完成；这里再校验钱包归属、受支持 token、正整数金额和 txHash，
+ * 然后把可信转账直接注入 deposit-monitor 的完整建档/风控/MUSD 发放管线。
+ * RPC 即时重试和 Cron 扫描继续兜底字段缺失、资产未配置或处理失败的事件；txHash 唯一键
+ * 与既有 MUSD dedup key 保证 webhook 和 Cron 并发时不会重复入账或重复发放。
  */
 async function handleFundsDeposited(payload: WebhookPayload, env: Env): Promise<void> {
   console.log('[Privy Webhook] 💰 Funds deposited - full payload:', JSON.stringify(payload, null, 2));
@@ -740,10 +734,47 @@ async function handleFundsDeposited(payload: WebhookPayload, env: Env): Promise<
       return;
     }
 
-    console.log(`[Privy Webhook] funds_deposited: 立即触发 checkWalletDeposits(${chain}, ${address.slice(0, 10)}...)`);
-    await checkWalletDeposits(env, chain, address, row.userId);
+    const assetAddress = payload.asset?.mint || payload.asset?.contract || payload.asset?.address;
+    const rawAmount = payload.amount;
+    const txHash = payload.transaction_hash;
+    const trustedFieldsValid =
+      !!assetAddress && assetAddress.length <= 128 &&
+      !!rawAmount && /^\d{1,30}$/.test(rawAmount) && BigInt(rawAmount) > 0n &&
+      !!txHash && txHash.length <= 256;
+
+    if (trustedFieldsValid) {
+      console.log(`[Privy Webhook] funds_deposited: 使用验签 payload 直接处理 tx=${txHash.slice(0, 12)}...`);
+      const deposits = await checkWalletDeposits(env, chain, address, row.userId, {
+        assetAddress,
+        rawAmount,
+        txHash,
+        fromAddress: payload.sender,
+      });
+      if (deposits.length > 0) return;
+      console.warn(`[Privy Webhook] funds_deposited: payload 资产未命中支持列表，回落 RPC 扫描 asset=${assetAddress}`);
+    } else {
+      console.warn('[Privy Webhook] funds_deposited: payload 可信字段不完整或格式非法，回落 RPC 扫描', {
+        assetAddress,
+        rawAmount,
+        txHash,
+      });
+    }
+
+    const retryDelaysMs = [0, 3_000, 7_000];
+    for (let attempt = 0; attempt < retryDelaysMs.length; attempt++) {
+      const delayMs = retryDelaysMs[attempt]!;
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+
+      console.log(`[Privy Webhook] funds_deposited: 触发 checkWalletDeposits(${chain}, ${address.slice(0, 10)}...), attempt=${attempt + 1}`);
+      const deposits = await checkWalletDeposits(env, chain, address, row.userId);
+      if (deposits.length > 0) return;
+    }
+
+    console.warn(`[Privy Webhook] funds_deposited: 3 次即时扫描均未发现入金，等待 Cron 兜底 tx=${payload.transaction_hash ?? 'unknown'}`);
   } catch (error) {
-    // 即时触发失败也不影响主流程——每分钟 Cron 轮询会兜底处理这笔入金
+    // 即时触发失败也不影响主流程——Cron 轮询会兜底处理这笔入金
     console.error('[Privy Webhook] funds_deposited: 即时触发失败（不影响 Cron 兜底）:', error);
   }
 }
@@ -1161,7 +1192,7 @@ app.post('/privy', async (c) => {
 
       // ===== 资金事件 =====
       case 'wallet.funds_deposited':
-        await handleFundsDeposited(payload, env);
+        c.executionCtx.waitUntil(handleFundsDeposited(payload, env));
         break;
 
       case 'wallet.funds_withdrawn':

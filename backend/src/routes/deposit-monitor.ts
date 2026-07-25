@@ -155,6 +155,13 @@ interface DepositDetection {
   privyUserId?: string;
 }
 
+export interface TrustedDepositEvent {
+  assetAddress: string;
+  rawAmount: string;
+  txHash: string;
+  fromAddress?: string;
+}
+
 // 单次 RPC 请求超时上限——Cloudflare Workers 的 fetch 本身没有默认超时，RPC 提供方
 // 偶尔响应很慢时会一直挂着，拖慢整批 Promise.all 扫描（一个钱包卡住，全部钱包等它）。
 // 超时后按普通失败处理：外层已有的 catch/fallback 逻辑照常走，下一轮 cron 重新扫描即可。
@@ -784,7 +791,8 @@ export async function getNewSolanaTokenTransfers(
           body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [sig.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }] }),
         });
         const txResult = await txResp.json() as any;
-        if (!txResult.result || txResult.result.meta?.err) return { signature: sig.signature, ok: true, found: [] };
+        if (!txResult.result) return { signature: sig.signature, ok: false, found: [] };
+        if (txResult.result.meta?.err) return { signature: sig.signature, ok: true, found: [] };
         const tx = txResult.result;
         const postBalances: any[] = tx.meta?.postTokenBalances || [];
         const preBalances: any[] = tx.meta?.preTokenBalances || [];
@@ -842,13 +850,25 @@ export async function checkWalletDeposits(
   env: Env,
   chain: string,
   walletAddress: string,
-  privyUserId: string
+  privyUserId: string,
+  trustedEvent?: TrustedDepositEvent,
 ): Promise<DepositDetection[]> {
   const deposits: DepositDetection[] = [];
   const tokens = TOKEN_CONFIG[chain as keyof typeof TOKEN_CONFIG];
   
   if (!tokens) {
     console.warn(`[DepositMonitor] Unsupported chain: ${chain}`);
+    return deposits;
+  }
+
+  const trustedToken = trustedEvent
+    ? Object.entries(tokens).find(([, config]) =>
+        chain === 'ethereum' || chain === 'bsc'
+          ? config.address.toLowerCase() === trustedEvent.assetAddress.toLowerCase()
+          : config.address === trustedEvent.assetAddress)
+    : undefined;
+  if (trustedEvent && !trustedToken) {
+    console.warn(`[DepositMonitor] Trusted webhook asset is not configured: ${chain}:${trustedEvent.assetAddress}`);
     return deposits;
   }
 
@@ -860,7 +880,7 @@ export async function checkWalletDeposits(
   // 真实依赖，必须保留）。省下 eth_call/triggerconstantcontract 这部分 Ankr 开销。
   let batchBalances: TokenBalanceMap | null = null;
   try {
-    if (chain === 'solana') {
+    if (chain === 'solana' && !trustedEvent) {
       batchBalances = await batchSolanaTokenBalances(rpcUrl, walletAddress, tokens as any);
     }
   } catch (e) {
@@ -871,7 +891,7 @@ export async function checkWalletDeposits(
   // ⚡ 同一钱包的多个币种（USDC/USDT）共用同一个"最新区块号"——分开查是纯浪费
   // （Ankr 账单里 eth_blockNumber 一天几万次的大头）。这里查一次，下面按币种扫转账时传进去。
   let sharedLatestBlock: number | null = null;
-  if (chain === 'ethereum' || chain === 'bsc') {
+  if (!trustedEvent && (chain === 'ethereum' || chain === 'bsc')) {
     try {
       const bnResp = await fetchWithTimeout(rpcUrl, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -882,7 +902,7 @@ export async function checkWalletDeposits(
     } catch (e) {
       console.warn(`[DepositMonitor] 预取 ${chain} blockNumber 失败，逐币种各自查: ${e instanceof Error ? e.message : e}`);
     }
-  } else if (chain === 'tron' && (env.TRONGRID_API_KEY || env.ANKR_API_KEY)) {
+  } else if (!trustedEvent && chain === 'tron' && (env.TRONGRID_API_KEY || env.ANKR_API_KEY)) {
     try {
       const useTronGrid = !!env.TRONGRID_API_KEY;
       const bnResp = await fetchWithTimeout(
@@ -907,7 +927,7 @@ export async function checkWalletDeposits(
   // 读一次（kvGetMany），供下面合并查询和每币种循环共用，不再逐币种各自 get。
   let multiCursors: Record<string, number | null> = {};
   let precomputedTransfers: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> | null = null;
-  if (chain === 'tron' || chain === 'ethereum' || chain === 'bsc') {
+  if (!trustedEvent && (chain === 'tron' || chain === 'ethereum' || chain === 'bsc')) {
     const symbols = Object.keys(tokens);
     const cursorKeys = symbols.map((symbol) => `deposit:sigcursor:${chain}:${symbol}:${walletAddress}`);
     const cursorMap = await kvGetMany(env, cursorKeys);
@@ -928,13 +948,23 @@ export async function checkWalletDeposits(
 
   for (const [symbol, config] of Object.entries(tokens)) {
     try {
+      if (trustedToken && trustedToken[0] !== symbol) continue;
+
+      const balanceKey = `deposit:balance:${chain}:${symbol}:${walletAddress}`;
+      const previousBalance = await env.KV?.get(balanceKey) || '0';
       let balanceResult: { balance: string; formatted: string };
 
       console.log(`[DepositMonitor] Checking ${chain} ${symbol} for ${walletAddress.slice(0, 10)}...`);
 
       // 优先用批量结果；Solana 缺失时逐币种回退查询。EVM/TRON 不查余额（纯日志用途，
       // 见上方批量预取处的说明），占位值即可。
-      if (batchBalances && batchBalances[symbol]) {
+      if (trustedEvent) {
+        const trustedBalance = BigInt(previousBalance) + BigInt(trustedEvent.rawAmount);
+        balanceResult = {
+          balance: trustedBalance.toString(),
+          formatted: (Number(trustedBalance) / Math.pow(10, config.decimals)).toFixed(config.decimals),
+        };
+      } else if (batchBalances && batchBalances[symbol]) {
         balanceResult = batchBalances[symbol];
       } else if (chain === 'solana') {
         balanceResult = await checkSolanaTokenBalance(rpcUrl, walletAddress, config.address, config.decimals);
@@ -948,8 +978,6 @@ export async function checkWalletDeposits(
       // 三条链统一改成游标扫描真实交易（Solana 按签名游标，TRON/EVM 按区块号游标），
       // 见 getNewSolanaTokenTransfers/getNewTronTokenTransfersMulti/getNewEvmTokenTransfersMulti
       // 顶部注释：游标只前进、不依赖时间窗口，不会漏、不会因为余额基线漂移而算错。
-      const balanceKey = `deposit:balance:${chain}:${symbol}:${walletAddress}`;
-      const previousBalance = await env.KV?.get(balanceKey) || '0';
       const currentBalance = balanceResult.balance;
       const currentBigInt = BigInt(currentBalance); // 下方"残留余额兜底归集"用，非检测判定
       console.log(`[DepositMonitor] ${chain} ${symbol} previous=${previousBalance} current=${currentBalance}`);
@@ -957,7 +985,13 @@ export async function checkWalletDeposits(
       let newTransfers: Array<{ signature: string; amount: bigint; fromAddress?: string }> = [];
       const cursorKey = `deposit:sigcursor:${chain}:${symbol}:${walletAddress}`;
       const scanStart = Date.now();
-      if (chain === 'solana') {
+      if (trustedEvent) {
+        newTransfers = [{
+          signature: trustedEvent.txHash,
+          amount: BigInt(trustedEvent.rawAmount),
+          fromAddress: trustedEvent.fromAddress,
+        }];
+      } else if (chain === 'solana') {
         const cursor = (await env.KV?.get(cursorKey)) || null;
         const { transfers, newestSignature } = await getNewSolanaTokenTransfers(rpcUrl, walletAddress, config.address, cursor);
         newTransfers = transfers;
