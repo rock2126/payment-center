@@ -54,9 +54,9 @@ const baseEnv = {
 } as any;
 
 const balances = [
-  { coinKey: 'ETH', availableBalance: '0' },
-  { coinKey: 'SOL_SOLANA_MAINNET', availableBalance: '0' },
-  { coinKey: 'TRX', availableBalance: '0' },
+  { coinKey: 'ETH', availableBalance: '0', addressList: [{ address: '0xCentralEth' }] },
+  { coinKey: 'SOL_SOLANA_MAINNET', availableBalance: '0', addressList: [{ address: 'CentralSol' }] },
+  { coinKey: 'TRX', availableBalance: '0', addressList: [{ address: 'CentralTrx' }] },
 ];
 
 describe('Safeheron Gas Wallet monitoring', () => {
@@ -104,6 +104,12 @@ describe('Safeheron Gas Wallet monitoring', () => {
       targetMin: 20,
       topup: 50,
     });
+    const rows = mocks.sendLarkTable.mock.calls[0][2];
+    expect(rows.filter(({ name }: { name: string }) => name.startsWith('Gas Wallet 储备'))).toEqual([
+      expect.objectContaining({ name: 'Gas Wallet 储备 ETH', address: '0xCentralEth' }),
+      expect.objectContaining({ name: 'Gas Wallet 储备 SOL', address: 'CentralSol' }),
+      expect.objectContaining({ name: 'Gas Wallet 储备 TRX', address: 'CentralTrx' }),
+    ]);
     expect(results.every(({ below, toppedUp }) => below && !toppedUp)).toBe(true);
     expect(mocks.transferToWhitelist).not.toHaveBeenCalled();
     expect(mocks.sendLarkTable).toHaveBeenCalledOnce();
@@ -116,6 +122,28 @@ describe('Safeheron Gas Wallet monitoring', () => {
 
     expect(results.map(({ label }) => label)).toEqual(['ETH', 'SOL', 'TRX']);
     expect(mocks.getCatFeeAccountBalance).not.toHaveBeenCalled();
+  });
+
+  it('alerts when Safeheron does not return central wallet addresses', async () => {
+    mocks.gasPost.mockImplementation((path: string) => path === '/v1/account/coin/list'
+      ? Promise.resolve([
+          { coinKey: 'ETH', availableBalance: '10' },
+          { coinKey: 'SOL_SOLANA_MAINNET', availableBalance: '10' },
+          { coinKey: 'TRX', availableBalance: '10000' },
+        ])
+      : Promise.reject(new Error(`Unexpected Safeheron path: ${path}`)));
+    mocks.getEvmBalance.mockResolvedValue('10');
+    mocks.getSolBalance.mockResolvedValue('10');
+    mocks.getTrxBalance.mockResolvedValue('10000');
+    mocks.getCatFeeAccountBalance.mockResolvedValue({ balanceTrx: 100, rechargeAddress: baseEnv.CATFEE_RECHARGE_ADDRESS });
+
+    await checkAndTopUpGasWallet(baseEnv);
+
+    const rows = mocks.sendLarkTable.mock.calls[0][2];
+    const sourceRows = rows.filter(({ name }: { name: string }) => name.startsWith('Gas Wallet 储备'));
+    expect(sourceRows).toHaveLength(3);
+    expect(sourceRows.every(({ ok, errorText }: { ok: boolean; errorText?: string }) =>
+      !ok && errorText === 'Safeheron 未返回中央收款地址')).toBe(true);
   });
 
   it('marks missing and malformed balances as unhealthy', async () => {

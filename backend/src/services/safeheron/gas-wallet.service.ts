@@ -32,6 +32,7 @@ interface CoinInfoResponse {
   balance?: string;
   frozenBalance?: string;
   availableBalance?: string;
+  addressList?: Array<{ address: string; addressType?: string; derivePath?: string }>;
 }
 
 /** 原生 gas 币种配置：使用 Safeheron account coin API 返回的精确 coinKey。 */
@@ -90,6 +91,7 @@ export async function getGasWalletBalances(env: Env, accountKey?: string): Promi
 export interface GasWalletCheckResult {
   label: string;
   coinKey: string;
+  sourceAddress?: string;
   balance: number;
   min: number;
   topup: number;
@@ -206,6 +208,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
     }
 
     const below = balance.lt(min);
+    const sourceAddress = coin.addressList?.find(({ address }) => Boolean(address?.trim()))?.address.trim();
     const availableForSponsorship = balance.minus(committedTopups.get(spec.coinKey) ?? 0);
     let toppedUp = false;
     let error: string | undefined;
@@ -256,6 +259,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
     results.push({
       label: spec.label,
       coinKey: coin.coinKey,
+      sourceAddress,
       balance: balance.toNumber(),
       min: min.toNumber(),
       topup: topup.toNumber(),
@@ -269,23 +273,26 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
     });
   }
 
-  const hasAlert = results.some((r) => r.below || r.targetBelow || r.error);
+  const hasAlert = results.some((r) => r.below || r.targetBelow || r.error || !r.sourceAddress);
   if (hasAlert) {
     const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-    const rows: LarkTableRow[] = results.flatMap((r) => [
-      {
+    const sourceRows: LarkTableRow[] = results
+      .filter((result, index) => results.findIndex(({ coinKey }) => coinKey === result.coinKey) === index)
+      .map((r) => ({
         name: `Gas Wallet 储备 ${r.label}`,
         value: `${r.balance.toFixed(4)} (下限 ${r.min})`,
-        ok: !r.below,
-      },
-      {
+        address: r.sourceAddress,
+        ok: !r.below && Boolean(r.sourceAddress),
+        errorText: r.sourceAddress ? undefined : 'Safeheron 未返回中央收款地址',
+      }));
+    const targetRows: LarkTableRow[] = results.map((r) => ({
         name: `Backend 资助目标 ${r.label}`,
         value: r.targetBalance == null ? '—' : `${r.targetBalance.toFixed(4)} (触发 ${r.targetMin})`,
         address: r.targetAddress,
         ok: !r.targetBelow && !r.error,
         errorText: r.toppedUp ? `已从 Gas Wallet 资助 +${r.topup}` : r.error,
-      },
-    ]);
+      }));
+    const rows = [...sourceRows, ...targetRows];
     await sendLarkTable(
       results.some((r) => (r.below || r.targetBelow) && !r.toppedUp) ? '🚨 Gas Wallet 资助告警' : '💰 Gas Wallet 资助巡检',
       timestamp,
