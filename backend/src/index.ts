@@ -133,7 +133,7 @@ export interface Env {
 	CATFEE_API_SECRET?: string; // Set via: wrangler secret put CATFEE_API_SECRET
 	CATFEE_API_URL?: string; // Optional override, default https://api.catfee.io (testnet: https://nile.catfee.io)
 	CATFEE_MIN_TRX?: string; // CatFee 内部余额告警阈值(TRX), 默认 20
-	CATFEE_TOPUP_TRX?: string; // CatFee 预付余额不足时单次补充量(TRX), 默认 50
+	CATFEE_TOPUP_TRX?: string; // CatFee 预付余额不足时单次补充量(TRX), 默认 20
 	CATFEE_RECHARGE_ADDRESS?: string; // CatFee API 返回的专属 TRX 充值地址（必须显式固定并双向校验）
 	CATFEE_RECHARGE_WHITELIST_KEY?: string; // 上述充值地址对应的已审批 Safeheron 白名单 key
 	TRON_ENERGY_FALLBACK_TRX?: string; // 租赁失败时降级发给地址的 TRX 数量, 默认 30

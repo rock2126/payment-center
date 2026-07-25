@@ -122,13 +122,13 @@ describe('Safeheron Gas Wallet monitoring', () => {
     ]);
     expect(results.find(({ label }) => label === 'CatFee TRX')).toMatchObject({
       targetMin: 20,
-      topup: 50,
+      topup: 20,
     });
     expect(results.map(({ label, min, topup, targetMin }) => ({ label, min, topup, targetMin }))).toEqual([
       { label: 'ETH', min: 0.001, topup: 0.001, targetMin: 0.001 },
       { label: 'SOL', min: 0.01, topup: 0.01, targetMin: 0.01 },
       { label: 'TRX', min: 20, topup: 20, targetMin: 20 },
-      { label: 'CatFee TRX', min: 20, topup: 50, targetMin: 20 },
+      { label: 'CatFee TRX', min: 20, topup: 20, targetMin: 20 },
     ]);
     const rows = mocks.sendLarkTable.mock.calls[0][2];
     expect(rows.filter(({ name }: { name: string }) => name.startsWith('Gas Wallet 储备'))).toEqual([
@@ -284,7 +284,7 @@ describe('Safeheron Gas Wallet monitoring', () => {
       if (path === '/v1/account/coin/list') return Promise.resolve([
         { coinKey: 'ETH', availableBalance: '10' },
         { coinKey: 'SOL_SOLANA_MAINNET', availableBalance: '10' },
-        { coinKey: 'TRX', availableBalance: '60' },
+        { coinKey: 'TRX', availableBalance: '30' },
       ]);
       if (path === '/v1/whitelist/one') {
         const addresses: Record<string, string> = {
