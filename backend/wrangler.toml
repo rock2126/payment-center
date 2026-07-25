@@ -424,11 +424,18 @@ PRIVY_CLIENT_ID = "client-WY6bLq1aPJRPjUyLYtijG5wAZuYcSsoHdqfVUWhmW8SmF" # Mulle
 # 新 test App 单 quorum 结构：owner quorum 即服务端签名者（不同于生产 App 的 owner/signer 双实体）
 SESSION_SIGNER_ID = "kkrnfyq729f38qobiev5f7k5"
 WALLET_OWNER_QUORUM_ID = "kkrnfyq729f38qobiev5f7k5" # 2026-07-18 确认，新 test App owner quorum
-# ⚠️ PRIVY_POLICY_ID_* 未配置：policy 属于各 App 私有，test App（cmrpy5qfi）还没建
-# 转账白名单 policy；建好后在此补上（缺省 = 创建不挂 policy、巡检不报缺）
+# policy 属于各 App 私有，test App（cmrpy5qfi）还没建转账白名单 policy；显式留空避免
+# Wrangler 顶层 vars 不继承警告（空值 = 创建不挂 policy、巡检不报缺）。建好后替换对应值。
+PRIVY_POLICY_ID_TRON = ""
+PRIVY_POLICY_ID_SOLANA = ""
+PRIVY_POLICY_ID_EVM = ""
+PRIVY_POLICY_ID_SOLANA_MUSD = ""
+PRIVY_LEGACY_OWNER_QUORUM_IDS = ""
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 # test 独立告警群（与生产 f0f100f4 隔离，避免 test 噪音污染线上）
 LARK_ERROR_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/f1b6812c-ad7b-40cf-946d-880f11c5dd96"
+# Privy policy 巡检同样发送到 test 独立告警群，不使用生产审计群。
+LARK_POLICY_AUDIT_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/f1b6812c-ad7b-40cf-946d-880f11c5dd96"
 # test 独立的出金L1/L2 + 归集(Collection)余额巡检告警群（同一个 bot 承担两类告警，与生产各自独立的两个群隔离）
 WITHDRAW_HOT_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
 LBLD_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
@@ -441,6 +448,8 @@ BILLING_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb1
 TASK_ALERT_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
+# test 不监控生产 Treasury；空值保留 wallet-monitor 的跳过语义并避免 vars 继承警告。
+MUSD_TREASURY_WALLET_ADDRESS = ""
 LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"
 LB_LD_TRON_ADDRESS = "TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg"
 DEPOSIT_DIRECT_ENABLED = "true"
