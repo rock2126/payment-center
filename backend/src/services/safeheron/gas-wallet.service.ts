@@ -104,6 +104,39 @@ export interface GasWalletCheckResult {
   error?: string;
 }
 
+export interface GasWalletTargetWhitelist {
+  label: string;
+  address?: string;
+  envKey: keyof Env;
+  whitelistKey?: string;
+  whitelistStatus?: string;
+}
+
+/** 仅匹配本环境固定配置的 Gas 资助目标，不返回其他 Safeheron 白名单。 */
+export async function getGasWalletTargetWhitelists(env: Env): Promise<GasWalletTargetWhitelist[]> {
+  const client = createSafeheronGasClient(env);
+  const list = await client.post<Array<{
+    whitelistKey?: string;
+    address?: string;
+    whitelistStatus?: string;
+  }>>('/v1/whitelist/list', { limit: 100 });
+
+  return NATIVE_COINS
+    .filter((spec) => spec.targetBalanceSource !== 'catfee' || (env.CATFEE_API_KEY && env.CATFEE_API_SECRET))
+    .map((spec) => {
+      const address = String((env as any)[spec.envTargetAddressKey] ?? '').trim();
+      const match = (list ?? []).find((entry) =>
+        entry.address?.toLowerCase() === address.toLowerCase());
+      return {
+        label: spec.label,
+        address: address || undefined,
+        envKey: spec.envTargetWhitelistKey,
+        whitelistKey: match?.whitelistKey,
+        whitelistStatus: match?.whitelistStatus,
+      };
+    });
+}
+
 async function getTargetBalance(spec: NativeCoinSpec, address: string, env: Env): Promise<Decimal> {
   if (spec.targetBalanceSource === 'catfee') {
     const account = await getCatFeeAccountBalance(env);

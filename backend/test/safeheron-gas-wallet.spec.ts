@@ -33,6 +33,7 @@ vi.mock('../src/cron/wallet-monitor', () => ({
 import {
   checkAndTopUpGasWallet,
   discoverGasWalletAccountKey,
+  getGasWalletTargetWhitelists,
 } from '../src/services/safeheron/gas-wallet.service';
 
 const baseEnv = {
@@ -89,6 +90,25 @@ describe('Safeheron Gas Wallet monitoring', () => {
     await expect(discoverGasWalletAccountKey({} as any)).rejects.toThrow(
       'SAFEHERON_GAS_ACCOUNT_KEY',
     );
+  });
+
+  it('only returns whitelist matches for configured funding targets', async () => {
+    mocks.gasPost.mockResolvedValue([
+      { whitelistKey: 'eth-whitelist', address: baseEnv.GAS_WALLET_ETH_TARGET_ADDRESS, whitelistStatus: 'APPROVED' },
+      { whitelistKey: 'unrelated', address: 'UnrelatedAddress', whitelistStatus: 'APPROVED' },
+    ]);
+
+    const targets = await getGasWalletTargetWhitelists(baseEnv);
+
+    expect(targets).toHaveLength(4);
+    expect(targets[0]).toMatchObject({
+      label: 'ETH',
+      envKey: 'GAS_WALLET_ETH_TARGET_WHITELIST_KEY',
+      whitelistKey: 'eth-whitelist',
+      whitelistStatus: 'APPROVED',
+    });
+    expect(targets.slice(1).every(({ whitelistKey }) => whitelistKey == null)).toBe(true);
+    expect(targets.some(({ whitelistKey }) => whitelistKey === 'unrelated')).toBe(false);
   });
 
   it('matches exact Safeheron native coin keys and only alerts when auto top-up is disabled', async () => {

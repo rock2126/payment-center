@@ -483,7 +483,16 @@ app.get('/api/safeheron/transactions', requireAdminAuth, async (c) => {
 	}
 });
 
-// Safeheron Gas Wallet：账户发现 + 余额（Admin only）——用于首次接入时确认 SAFEHERON_GAS_ACCOUNT_KEY
+app.get('/api/safeheron/gas-wallet/whitelists', requireGasWalletReadAuth, async (c) => {
+	try {
+		const { getGasWalletTargetWhitelists } = await import('./services/safeheron/gas-wallet.service');
+		return c.json({ ok: true, data: await getGasWalletTargetWhitelists(c.env as any) });
+	} catch (error: any) {
+		return c.json({ ok: false, error: error.message }, 500);
+	}
+});
+
+// Safeheron Gas Wallet：账户发现 + 余额（专用只读 Key 或 Admin Key）
 app.get('/api/safeheron/gas-wallet', requireGasWalletReadAuth, async (c) => {
 	try {
 		const { discoverGasWalletAccountKey, getGasWalletBalances } = await import('./services/safeheron/gas-wallet.service');
