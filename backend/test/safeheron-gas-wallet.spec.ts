@@ -125,10 +125,10 @@ describe('Safeheron Gas Wallet monitoring', () => {
       topup: 20,
     });
     expect(results.map(({ label, min, topup, targetMin }) => ({ label, min, topup, targetMin }))).toEqual([
-      { label: 'ETH', min: 0.001, topup: 0.001, targetMin: 0.001 },
-      { label: 'SOL', min: 0.01, topup: 0.01, targetMin: 0.01 },
-      { label: 'TRX', min: 20, topup: 20, targetMin: 20 },
-      { label: 'CatFee TRX', min: 20, topup: 20, targetMin: 20 },
+      { label: 'ETH', min: 0.01, topup: 0.001, targetMin: 0.001 },
+      { label: 'SOL', min: 0.1, topup: 0.01, targetMin: 0.01 },
+      { label: 'TRX', min: 100, topup: 10, targetMin: 10 },
+      { label: 'CatFee TRX', min: 100, topup: 20, targetMin: 20 },
     ]);
     const rows = mocks.sendLarkTable.mock.calls[0][2];
     expect(rows.filter(({ name }: { name: string }) => name.startsWith('Gas Wallet 储备'))).toEqual([
@@ -195,7 +195,7 @@ describe('Safeheron Gas Wallet monitoring', () => {
     });
 
     expect(mocks.transferToWhitelist).not.toHaveBeenCalled();
-    expect(results.every(({ error }) => error?.includes('余额不足以完成单笔资助'))).toBe(true);
+    expect(results.every(({ error }) => error?.includes('可资助余额不足'))).toBe(true);
   });
 
   it('uses the Gas Wallet as source with deterministic target, coin, and UTC-hour idempotency', async () => {
@@ -279,12 +279,12 @@ describe('Safeheron Gas Wallet monitoring', () => {
     expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(3);
   });
 
-  it('accounts for committed top-ups across multiple TRX targets in one run', async () => {
+  it('preserves the central TRX reserve across multiple targets in one run', async () => {
     mocks.gasPost.mockImplementation((path: string, params: any) => {
       if (path === '/v1/account/coin/list') return Promise.resolve([
         { coinKey: 'ETH', availableBalance: '10' },
         { coinKey: 'SOL_SOLANA_MAINNET', availableBalance: '10' },
-        { coinKey: 'TRX', availableBalance: '30' },
+        { coinKey: 'TRX', availableBalance: '120' },
       ]);
       if (path === '/v1/whitelist/one') {
         const addresses: Record<string, string> = {
@@ -305,6 +305,6 @@ describe('Safeheron Gas Wallet monitoring', () => {
     expect(mocks.transferToWhitelist).not.toHaveBeenCalledWith(expect.objectContaining({
       destinationWhitelistKey: 'catfee-whitelist',
     }));
-    expect(catFee?.error).toContain('余额不足以完成单笔资助');
+    expect(catFee?.error).toContain('可资助余额不足');
   });
 });

@@ -52,10 +52,10 @@ interface NativeCoinSpec {
 }
 
 const NATIVE_COINS: NativeCoinSpec[] = [
-  { label: 'ETH', coinKey: 'ETH', chainType: 'ETH', defaultMin: '0.001', defaultTopup: '0.001', defaultTargetMin: '0.001', envMinKey: 'GAS_WALLET_ETH_MIN', envTopupKey: 'GAS_WALLET_ETH_TOPUP', envTargetMinKey: 'GAS_WALLET_ETH_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_ETH_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_ETH_TARGET_WHITELIST_KEY' },
-  { label: 'SOL', coinKey: 'SOL_SOLANA_MAINNET', chainType: 'SOL', defaultMin: '0.01', defaultTopup: '0.01', defaultTargetMin: '0.01', envMinKey: 'GAS_WALLET_SOL_MIN', envTopupKey: 'GAS_WALLET_SOL_TOPUP', envTargetMinKey: 'GAS_WALLET_SOL_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_SOL_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_SOL_TARGET_WHITELIST_KEY' },
-  { label: 'TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '20', defaultTopup: '20', defaultTargetMin: '20', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'GAS_WALLET_TRX_TOPUP', envTargetMinKey: 'GAS_WALLET_TRX_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_TRX_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_TRX_TARGET_WHITELIST_KEY' },
-  { label: 'CatFee TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '20', defaultTopup: '20', defaultTargetMin: '20', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'CATFEE_TOPUP_TRX', envTargetMinKey: 'CATFEE_MIN_TRX', envTargetAddressKey: 'CATFEE_RECHARGE_ADDRESS', envTargetWhitelistKey: 'CATFEE_RECHARGE_WHITELIST_KEY', targetBalanceSource: 'catfee' },
+  { label: 'ETH', coinKey: 'ETH', chainType: 'ETH', defaultMin: '0.01', defaultTopup: '0.001', defaultTargetMin: '0.001', envMinKey: 'GAS_WALLET_ETH_MIN', envTopupKey: 'GAS_WALLET_ETH_TOPUP', envTargetMinKey: 'GAS_WALLET_ETH_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_ETH_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_ETH_TARGET_WHITELIST_KEY' },
+  { label: 'SOL', coinKey: 'SOL_SOLANA_MAINNET', chainType: 'SOL', defaultMin: '0.1', defaultTopup: '0.01', defaultTargetMin: '0.01', envMinKey: 'GAS_WALLET_SOL_MIN', envTopupKey: 'GAS_WALLET_SOL_TOPUP', envTargetMinKey: 'GAS_WALLET_SOL_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_SOL_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_SOL_TARGET_WHITELIST_KEY' },
+  { label: 'TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '100', defaultTopup: '10', defaultTargetMin: '10', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'GAS_WALLET_TRX_TOPUP', envTargetMinKey: 'GAS_WALLET_TRX_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_TRX_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_TRX_TARGET_WHITELIST_KEY' },
+  { label: 'CatFee TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '100', defaultTopup: '20', defaultTargetMin: '20', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'CATFEE_TOPUP_TRX', envTargetMinKey: 'CATFEE_MIN_TRX', envTargetAddressKey: 'CATFEE_RECHARGE_ADDRESS', envTargetWhitelistKey: 'CATFEE_RECHARGE_WHITELIST_KEY', targetBalanceSource: 'catfee' },
 ];
 
 const SPONSOR_IDEMPOTENCY_PREFIX = 'gas2';
@@ -249,7 +249,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
 
     const below = balance.lt(min);
     const sourceAddress = coin.addressList?.find(({ address }) => Boolean(address?.trim()))?.address.trim();
-    const availableForSponsorship = balance.minus(committedTopups.get(spec.coinKey) ?? 0);
+    const availableForSponsorship = balance.minus(committedTopups.get(spec.coinKey) ?? 0).minus(min);
     let toppedUp = false;
     let error: string | undefined;
     let targetBalance: Decimal | undefined;
@@ -272,7 +272,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
       } else if (!whitelistKey) {
         error = `未配置 ${String(spec.envTargetWhitelistKey)}`;
       } else if (availableForSponsorship.lt(topup)) {
-        error = `Gas Wallet 余额不足以完成单笔资助 ${topup.toString()} ${spec.label}`;
+        error = `Gas Wallet 可资助余额不足（需保留 ${min.toString()} ${spec.coinKey}）以完成单笔资助 ${topup.toString()} ${spec.label}`;
       } else {
         const hour = new Date().toISOString().slice(0, 13).replace(/[-T:]/g, '');
         try {
