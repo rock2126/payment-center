@@ -142,6 +142,10 @@ TRON_INITIAL_FUNDING = "40"  # TRX amount to send to wallet when bridging (gas f
 # Secrets configured via: wrangler secret put CATFEE_API_KEY
 # Secrets configured via: wrangler secret put CATFEE_API_SECRET
 # Secrets configured via: wrangler secret put TRONSAVE_API_KEY
+CATFEE_MIN_TRX = "20"
+CATFEE_TOPUP_TRX = "50"
+CATFEE_RECHARGE_ADDRESS = "TJy98HVwdgwqG8w7vD3JvnNpGAgJcnkQDT"
+# wrangler secret put CATFEE_RECHARGE_WHITELIST_KEY  # Safeheron App 审批后配置
 
 # TRON Sponsorship Rate Limiting
 MAX_SPONSORED_TX_PER_DAY = "999999"  # Maximum sponsored transactions per user per day (unlimited for testing)
@@ -184,13 +188,25 @@ WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # Warm wallet
 # wrangler secret put SAFEHERON_WARM_WALLET_ID
 # wrangler secret put SAFEHERON_WARM_WALLET_SOLANA_ADDRESS
-# ⚠️ Gas Wallet（专用最小权限 API Key，只放 ETH/SOL/TRX 原生 gas，见 services/safeheron/gas-wallet.service.ts）:
+# ⚠️ Gas Wallet（中央 ETH/SOL/TRX 储备，向 backend gas 钱包资助，见 services/safeheron/gas-wallet.service.ts）:
 # wrangler secret put SAFEHERON_GAS_API_KEY               # Gas Wallet 专用 API Key（与主账户隔离）
 # wrangler secret put SAFEHERON_GAS_RSA_PRIVATE_KEY       # 己方为该 Key 生成的 RSA 私钥（PEM）
 # wrangler secret put SAFEHERON_GAS_PLATFORM_PUBLIC_KEY   # Safeheron 为该 Key 下发的平台公钥（PEM）
-# wrangler secret put SAFEHERON_GAS_ACCOUNT_KEY           # Gas Wallet accountKey（先用 GET /api/safeheron/gas-wallet 发现后再固定）
-# wrangler secret put SAFEHERON_GAS_TOPUP_SOURCE_ACCOUNT_KEY  # 补水来源账户（缺省回退 SAFEHERON_WARM_WALLET_ID）
-GAS_WALLET_AUTO_TOPUP_ENABLED = "false"  # 改成 "true" 才会真正发起补水转账，默认仅监控告警
+# wrangler secret put SAFEHERON_GAS_ACCOUNT_KEY           # 中央 Gas Wallet accountKey（必须显式固定）
+# GAS_WALLET_*_TARGET_ADDRESS 固定 backend faucet/sponsor 地址；对应 TARGET_WHITELIST_KEY 必须是已审批白名单
+GAS_WALLET_ETH_TARGET_ADDRESS = "0x1871eaaa7c53194bde15d2948867e86143c8c820"
+GAS_WALLET_SOL_TARGET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
+GAS_WALLET_TRX_TARGET_ADDRESS = "TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj"
+GAS_WALLET_ETH_MIN = "0.001"
+GAS_WALLET_ETH_TOPUP = "0.001"
+GAS_WALLET_ETH_TARGET_MIN = "0.001"
+GAS_WALLET_SOL_MIN = "0.01"
+GAS_WALLET_SOL_TOPUP = "0.01"
+GAS_WALLET_SOL_TARGET_MIN = "0.01"
+GAS_WALLET_TRX_MIN = "20"
+GAS_WALLET_TRX_TOPUP = "20"
+GAS_WALLET_TRX_TARGET_MIN = "20"
+GAS_WALLET_AUTO_TOPUP_ENABLED = "false"  # 改成 "true" 才会从 Gas Wallet 资助目标，默认仅监控告警
 # ⚠️ Lark Webhook (for alerts):
 # wrangler secret put LARK_WEBHOOK_URL
 # ⚠️ Tron Energy APIs:
@@ -408,11 +424,18 @@ PRIVY_CLIENT_ID = "client-WY6bLq1aPJRPjUyLYtijG5wAZuYcSsoHdqfVUWhmW8SmF" # Mulle
 # 新 test App 单 quorum 结构：owner quorum 即服务端签名者（不同于生产 App 的 owner/signer 双实体）
 SESSION_SIGNER_ID = "kkrnfyq729f38qobiev5f7k5"
 WALLET_OWNER_QUORUM_ID = "kkrnfyq729f38qobiev5f7k5" # 2026-07-18 确认，新 test App owner quorum
-# ⚠️ PRIVY_POLICY_ID_* 未配置：policy 属于各 App 私有，test App（cmrpy5qfi）还没建
-# 转账白名单 policy；建好后在此补上（缺省 = 创建不挂 policy、巡检不报缺）
+# policy 属于各 App 私有，test App（cmrpy5qfi）还没建转账白名单 policy；显式留空避免
+# Wrangler 顶层 vars 不继承警告（空值 = 创建不挂 policy、巡检不报缺）。建好后替换对应值。
+PRIVY_POLICY_ID_TRON = ""
+PRIVY_POLICY_ID_SOLANA = ""
+PRIVY_POLICY_ID_EVM = ""
+PRIVY_POLICY_ID_SOLANA_MUSD = ""
+PRIVY_LEGACY_OWNER_QUORUM_IDS = ""
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 # test 独立告警群（与生产 f0f100f4 隔离，避免 test 噪音污染线上）
 LARK_ERROR_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/f1b6812c-ad7b-40cf-946d-880f11c5dd96"
+# Privy policy 巡检同样发送到 test 独立告警群，不使用生产审计群。
+LARK_POLICY_AUDIT_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/f1b6812c-ad7b-40cf-946d-880f11c5dd96"
 # test 独立的出金L1/L2 + 归集(Collection)余额巡检告警群（同一个 bot 承担两类告警，与生产各自独立的两个群隔离）
 WITHDRAW_HOT_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
 LBLD_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
@@ -425,6 +448,8 @@ BILLING_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb1
 TASK_ALERT_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
+# test 不监控生产 Treasury；空值保留 wallet-monitor 的跳过语义并避免 vars 继承警告。
+MUSD_TREASURY_WALLET_ADDRESS = ""
 LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"
 LB_LD_TRON_ADDRESS = "TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg"
 DEPOSIT_DIRECT_ENABLED = "true"
@@ -435,6 +460,25 @@ MAX_SPONSORED_TX_PER_DAY = "999999"
 COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"
 SAFEHERON_API_BASE_URL = "https://safeheron.mulletfinance.xyz"
 MPC_SIGN_PAYOUT_ENABLED = "true"
+# test backend 签名钱包：ETH 归集 gas、SOL fee payer、TRON 激活/带宽 sponsor。
+# TRON Energy 仍走 CatFee/TronSave；这里补充的是 sponsor 钱包 TRX 储备。
+GAS_WALLET_ETH_TARGET_ADDRESS = "0x1871eaaa7c53194bde15d2948867e86143c8c820"
+GAS_WALLET_SOL_TARGET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
+GAS_WALLET_TRX_TARGET_ADDRESS = "TSwg6oaee7r9AK8fE5L7zvNSf8nzZVuBJj"
+GAS_WALLET_ETH_MIN = "0.001"
+GAS_WALLET_ETH_TOPUP = "0.001"
+GAS_WALLET_ETH_TARGET_MIN = "0.001"
+GAS_WALLET_SOL_MIN = "0.01"
+GAS_WALLET_SOL_TOPUP = "0.01"
+GAS_WALLET_SOL_TARGET_MIN = "0.01"
+GAS_WALLET_TRX_MIN = "20"
+GAS_WALLET_TRX_TOPUP = "20"
+GAS_WALLET_TRX_TARGET_MIN = "20"
+CATFEE_MIN_TRX = "20"
+CATFEE_TOPUP_TRX = "50"
+CATFEE_RECHARGE_ADDRESS = "TJy98HVwdgwqG8w7vD3JvnNpGAgJcnkQDT"
+# Secrets: CATFEE_API_KEY, CATFEE_API_SECRET, CATFEE_RECHARGE_WHITELIST_KEY
+GAS_WALLET_AUTO_TOPUP_ENABLED = "false" # 白名单审批并注资后再开启
 AWS_KMS_REGION = "ap-east-1"
 MULTI_SIGNER_MODE = "single"
 MULTI_SIGNER_ENABLED = "privy,kms"

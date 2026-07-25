@@ -131,7 +131,10 @@ export interface Env {
 	CATFEE_API_KEY?: string; // Set via: wrangler secret put CATFEE_API_KEY
 	CATFEE_API_SECRET?: string; // Set via: wrangler secret put CATFEE_API_SECRET
 	CATFEE_API_URL?: string; // Optional override, default https://api.catfee.io (testnet: https://nile.catfee.io)
-	CATFEE_MIN_TRX?: string; // CatFee 内部余额告警阈值(TRX), 默认 50
+	CATFEE_MIN_TRX?: string; // CatFee 内部余额告警阈值(TRX), 默认 20
+	CATFEE_TOPUP_TRX?: string; // CatFee 预付余额不足时单次补充量(TRX), 默认 50
+	CATFEE_RECHARGE_ADDRESS?: string; // CatFee API 返回的专属 TRX 充值地址（必须显式固定并双向校验）
+	CATFEE_RECHARGE_WHITELIST_KEY?: string; // 上述充值地址对应的已审批 Safeheron 白名单 key
 	TRON_ENERGY_FALLBACK_TRX?: string; // 租赁失败时降级发给地址的 TRX 数量, 默认 30
 	TRON_BRIDGE_ENERGY?: string;  // 桥接前租赁的能量额度(approve+下单), 默认 200000
 	TRON_BRIDGE_MIN_TRX?: string; // 租到能量后只补的少量 TRX(覆盖带宽), 默认 15
@@ -199,20 +202,29 @@ export interface Env {
 	SAFEHERON_MUSD_ACTIVITY_WALLET_ID?: string;
 	SAFEHERON_COSIGNER_PUBLIC_KEY?: string;    // Co-Signer 二进制程序的 RSA 公钥（PEM），用于验证 V3 回调签名
 	SAFEHERON_CALLBACK_PRIVATE_KEY?: string;   // 回调服务 RSA 私钥（PEM），用于签名 Co-Signer V3 响应（默认使用 SAFEHERON_RSA_PRIVATE_KEY）
-	// ── Safeheron Gas Wallet（专用最小权限 API Key，只放 ETH/SOL/TRX 原生 gas，自动监控+补水）──
+	// ── Safeheron Gas Wallet（中央 ETH/SOL/TRX 储备，自动资助 backend gas 钱包）──
 	SAFEHERON_GAS_API_KEY?: string;                    // Gas Wallet 专用 API Key（与主账户隔离）
 	SAFEHERON_GAS_RSA_PRIVATE_KEY?: string;             // 己方为该 Key 生成的 RSA 私钥（PEM）
 	SAFEHERON_GAS_PLATFORM_PUBLIC_KEY?: string;         // Safeheron 为该 Key 下发的平台公钥（PEM）
-	SAFEHERON_GAS_ACCOUNT_KEY?: string;                 // Gas Wallet 的 Vault accountKey（未设时自动发现并沿用第一个结果，建议设置以固定）
-	SAFEHERON_GAS_TOPUP_SOURCE_ACCOUNT_KEY?: string;    // 补水来源账户 accountKey（管理/温钱包，缺省回退 SAFEHERON_WARM_WALLET_ID）
-	GAS_WALLET_AUTO_TOPUP_ENABLED?: string;             // 'true' 才会真正发起补水转账；缺省仅监控告警，不转账
-	GAS_WALLET_ETH_MIN?: string;   // ETH 阈值（默认 0.1）
-	GAS_WALLET_ETH_TOPUP?: string; // ETH 补水量（默认 0.3）
-	GAS_WALLET_SOL_MIN?: string;   // SOL 阈值（默认 0.5）
-	GAS_WALLET_SOL_TOPUP?: string; // SOL 补水量（默认 2）
-	GAS_WALLET_TRX_MIN?: string;   // TRX 阈值（默认 500）
-	GAS_WALLET_TRX_TOPUP?: string; // TRX 补水量（默认 2000）
+	SAFEHERON_GAS_ACCOUNT_KEY?: string;                 // 中央 Gas Wallet 的 Vault accountKey（必须显式设置）
+	GAS_WALLET_AUTO_TOPUP_ENABLED?: string;             // 'true' 才自动资助；缺省仅监控告警
+	GAS_WALLET_ETH_MIN?: string;
+	GAS_WALLET_ETH_TOPUP?: string;
+	GAS_WALLET_ETH_TARGET_MIN?: string;
+	GAS_WALLET_ETH_TARGET_ADDRESS?: string;
+	GAS_WALLET_ETH_TARGET_WHITELIST_KEY?: string;
+	GAS_WALLET_SOL_MIN?: string;
+	GAS_WALLET_SOL_TOPUP?: string;
+	GAS_WALLET_SOL_TARGET_MIN?: string;
+	GAS_WALLET_SOL_TARGET_ADDRESS?: string;
+	GAS_WALLET_SOL_TARGET_WHITELIST_KEY?: string;
+	GAS_WALLET_TRX_MIN?: string;
+	GAS_WALLET_TRX_TOPUP?: string;
+	GAS_WALLET_TRX_TARGET_MIN?: string;
+	GAS_WALLET_TRX_TARGET_ADDRESS?: string;
+	GAS_WALLET_TRX_TARGET_WHITELIST_KEY?: string;
 	GAS_WALLET_LARK_WEBHOOK_URL?: string; // 独立告警 webhook（未设时复用通用 faucet 告警群）
+	GAS_WALLET_READ_API_KEY?: string; // 只读查询中央 Gas Wallet 地址和余额
 	// WebSocket Durable Object
 	WEBSOCKET_DO?: DurableObjectNamespace;
 	// AWS KMS Configuration (for multi-signer support)
@@ -317,6 +329,18 @@ const requireAdminAuth = async (c: any, next: any) => {
 	if (!ok) {
 		return c.json({ error: 'Unauthorized' }, 401);
 	}
+	return next();
+};
+
+const requireGasWalletReadAuth = async (c: any, next: any) => {
+	const provided = c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
+	const ok = timingSafeEqualStr(provided, c.env.GAS_WALLET_READ_API_KEY)
+		|| timingSafeEqualStr(provided, c.env.ADMIN_API_KEY);
+	await logAdminAudit(
+		{ method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+		provided, ok ? 'allow' : 'deny',
+	);
+	if (!ok) return c.json({ error: 'Unauthorized' }, 401);
 	return next();
 };
 
@@ -459,8 +483,17 @@ app.get('/api/safeheron/transactions', requireAdminAuth, async (c) => {
 	}
 });
 
-// Safeheron Gas Wallet：账户发现 + 余额（Admin only）——用于首次接入时确认 SAFEHERON_GAS_ACCOUNT_KEY
-app.get('/api/safeheron/gas-wallet', requireAdminAuth, async (c) => {
+app.get('/api/safeheron/gas-wallet/whitelists', requireGasWalletReadAuth, async (c) => {
+	try {
+		const { getGasWalletTargetWhitelists } = await import('./services/safeheron/gas-wallet.service');
+		return c.json({ ok: true, data: await getGasWalletTargetWhitelists(c.env as any) });
+	} catch (error: any) {
+		return c.json({ ok: false, error: error.message }, 500);
+	}
+});
+
+// Safeheron Gas Wallet：账户发现 + 余额（专用只读 Key 或 Admin Key）
+app.get('/api/safeheron/gas-wallet', requireGasWalletReadAuth, async (c) => {
 	try {
 		const { discoverGasWalletAccountKey, getGasWalletBalances } = await import('./services/safeheron/gas-wallet.service');
 		const accountKey = await discoverGasWalletAccountKey(c.env as any);

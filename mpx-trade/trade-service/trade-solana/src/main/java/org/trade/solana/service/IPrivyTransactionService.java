@@ -130,7 +130,7 @@ public interface IPrivyTransactionService extends IService<PrivyTransactionEntit
 
     /**
      * 创建 Memo 上链交易记录（上链提交成功后调用）
-     * @param syncSolanaId 关联的 trade_sync_solana.id
+    * @param syncSolanaId 关联的 trade_solana_sync.id
      * @param tradeAccountId 交易账户ID
      * @param signature Solana 交易签名
      * @param fromAddress 发送地址

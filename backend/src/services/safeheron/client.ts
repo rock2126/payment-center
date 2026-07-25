@@ -78,6 +78,14 @@ async function importRsaVerifyKey(pem: string): Promise<CryptoKey> {
   );
 }
 
+async function rsaPublicKeyFingerprint(pem: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', pemToBuffer(pem));
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 16);
+}
+
 /** 导入 RSA 私钥用于 RSA-PSS 签名（Co-Signer V3 响应签名） */
 async function importRsaPssSignKey(pem: string): Promise<CryptoKey> {
   return crypto.subtle.importKey(
@@ -238,6 +246,11 @@ export interface SafeheronWebhookBody {
   sig: string;
   rsaType?: string;
   aesType?: string;
+  [field: string]: string | number | undefined;
+}
+
+export function buildSafeheronWebhookVerifyContent(webhookBody: SafeheronWebhookBody): string {
+  return `bizContent=${webhookBody.bizContent}&key=${webhookBody.key}&timestamp=${webhookBody.timestamp}`;
 }
 
 /** Co-Signer V3 回调请求（来自 Co-Signer 二进制程序） */
@@ -390,7 +403,7 @@ export class SafeheronClient {
    * 验证并解密来自 Safeheron 的 Webhook 回调
    *
    * 官方规范：
-   *   验签原文：bizContent=...&key=...&timestamp=...（字典序升序，排除 rsaType/aesType/sig）
+    *   验签原文：bizContent=...&key=...&timestamp=...
    *   验签算法：SHA256WithRSA，使用 Safeheron Webhook RSA 公钥
    *   解密：用我方 RSA 私钥 RSA-OAEP 解密 key 字段 → AES key+IV → AES-GCM 解密 bizContent
    */
@@ -408,10 +421,27 @@ export class SafeheronClient {
       }
       const verifyKey = await importRsaVerifyKey(this.webhookPublicKeyPem);
       step = 'verify-sig';
-      const verifyContent = `bizContent=${webhookBody.bizContent}&key=${webhookBody.key}&timestamp=${webhookBody.timestamp}`;
-      const valid = await rsaVerify(verifyKey, webhookBody.sig, verifyContent);
+      const verifyContent = buildSafeheronWebhookVerifyContent(webhookBody);
+      let valid = await rsaVerify(verifyKey, webhookBody.sig, verifyContent);
+      if (!valid && this.platformPublicKeyPem && this.platformPublicKeyPem !== this.webhookPublicKeyPem) {
+        step = 'verify-sig-platform-fallback';
+        const platformVerifyKey = await importRsaVerifyKey(this.platformPublicKeyPem);
+        valid = await rsaVerify(platformVerifyKey, webhookBody.sig, verifyContent);
+        if (valid) {
+          console.warn('[Safeheron] Webhook platform public key fallback accepted; update SAFEHERON_WEBHOOK_PUBLIC_KEY');
+        }
+      }
       if (!valid) {
-        console.warn('[Safeheron] Webhook sig invalid (step: verify-sig)');
+        const [webhookKeyFingerprint, platformKeyFingerprint] = await Promise.all([
+          rsaPublicKeyFingerprint(this.webhookPublicKeyPem),
+          rsaPublicKeyFingerprint(this.platformPublicKeyPem),
+        ]);
+        console.warn('[Safeheron] Webhook sig invalid', {
+          step,
+          fields: Object.keys(webhookBody).sort(),
+          webhookKeyFingerprint,
+          platformKeyFingerprint,
+        });
         return { valid: false };
       }
       step = 'import-decrypt-key';

@@ -1,34 +1,30 @@
 /**
- * Safeheron Gas Wallet 监控 + 自动补水
+ * Safeheron Gas Wallet 储备监控 + backend gas 钱包自动资助
  *
  * 背景（见用户提供的 excalidraw 流程图）：
- *   在 Safeheron 新建一个独立 Vault Account 专门存放 ETH / SOL / TRX 原生 gas，
- *   由一把权限受限的专用 API Key 操作（仅"读取,发起/取消"，与主账户完全隔离）。
- *   Cron 定期查询余额，低于阈值时从管理/温钱包内部转账（VAULT_ACCOUNT→VAULT_ACCOUNT）补水，
- *   并推送 Lark 告警。
+ *   Mullet Gas Wallet 是 ETH / SOL / TRX 的中央资金源。Cron 同时检查中央储备和 backend
+ *   faucet/sponsor 钱包；目标余额不足时，由 Gas Wallet 通过已审批白名单向目标钱包资助。
  *
- * TRON 能量（区别于 TRX 原生 gas）走 CatFee/TronSave，见 services/energy-rental.ts +
- * cron/wallet-monitor.ts 的 checkCatFeeBalance/checkTronSaveBalance，与本模块无关。
+ * TRON 能量租赁走 CatFee/TronSave；本模块同时维护 CatFee 预付 TRX 余额，
+ * 但不直接参与能量下单。TronSave 暂无自动充值目标配置，仍仅告警。
  *
  * 依赖环境变量：
  *   SAFEHERON_GAS_API_KEY / SAFEHERON_GAS_RSA_PRIVATE_KEY / SAFEHERON_GAS_PLATFORM_PUBLIC_KEY
  *     — Gas Wallet 专用 API Key 三件套（见 client.ts createSafeheronGasClient）
- *   SAFEHERON_GAS_ACCOUNT_KEY               — Gas Wallet 的 accountKey（未设时自动发现）
- *   SAFEHERON_GAS_TOPUP_SOURCE_ACCOUNT_KEY  — 补水来源账户 accountKey（缺省回退 SAFEHERON_WARM_WALLET_ID）
- *   GAS_WALLET_AUTO_TOPUP_ENABLED            — 'true' 才真正发起转账，缺省仅监控告警
- *   GAS_WALLET_{ETH,SOL,TRX}_MIN / _TOPUP    — 各链阈值 / 补水量（人类可读单位）
+ *   SAFEHERON_GAS_ACCOUNT_KEY               — Gas Wallet 的 accountKey（必须显式配置）
+ *   GAS_WALLET_AUTO_TOPUP_ENABLED            — 'true' 才真正资助目标，缺省仅监控告警
+ *   GAS_WALLET_{ETH,SOL,TRX}_MIN / _TOPUP    — 中央储备下限 / 单次目标资助量
+ *   GAS_WALLET_{ETH,SOL,TRX}_TARGET_MIN      — backend 目标钱包触发阈值
+ *   GAS_WALLET_{ETH,SOL,TRX}_TARGET_ADDRESS / _TARGET_WHITELIST_KEY
+ *     — 固定目标地址及其已审批 Safeheron 白名单 key
  */
 
 import { createSafeheronGasClient } from './client';
-import { createTransactionService } from './transaction.service';
-import { sendLarkTable, LARK_WEBHOOK_URL, type LarkTableRow } from '../../cron/wallet-monitor';
+import { createGasTransactionService } from './transaction.service';
+import { getAccountBalance as getCatFeeAccountBalance } from '../catfee-energy-rental';
+import Decimal from 'decimal.js';
+import { getEvmBalance, getSolBalance, getTrxBalance, sendLarkTable, LARK_WEBHOOK_URL, type LarkTableRow } from '../../cron/wallet-monitor';
 import type { Env } from '../../index';
-
-interface AccountListResponse {
-  accountKey: string;
-  accountName?: string;
-  accountTag?: string;
-}
 
 interface CoinInfoResponse {
   coinKey: string;
@@ -36,49 +32,52 @@ interface CoinInfoResponse {
   balance?: string;
   frozenBalance?: string;
   availableBalance?: string;
+  addressList?: Array<{ address: string; addressType?: string; derivePath?: string }>;
 }
 
-/** 原生 gas 币种配置：按 coinKey 前缀匹配（Safeheron 格式如 ETHEREUM_ETH / TRON_TRX / SOLANA_SOL） */
+/** 原生 gas 币种配置：使用 Safeheron account coin API 返回的精确 coinKey。 */
 interface NativeCoinSpec {
   label: string;
-  coinKeyPrefix: string;
-  defaultMin: number;
-  defaultTopup: number;
+  coinKey: string;
+  chainType: 'ETH' | 'SOL' | 'TRON';
+  defaultMin: string;
+  defaultTopup: string;
+  defaultTargetMin: string;
   envMinKey: keyof Env;
   envTopupKey: keyof Env;
+  envTargetMinKey: keyof Env;
+  envTargetAddressKey: keyof Env;
+  envTargetWhitelistKey: keyof Env;
+  targetBalanceSource?: 'chain' | 'catfee';
 }
 
 const NATIVE_COINS: NativeCoinSpec[] = [
-  { label: 'ETH', coinKeyPrefix: 'ETHEREUM_ETH', defaultMin: 0.1, defaultTopup: 0.3, envMinKey: 'GAS_WALLET_ETH_MIN', envTopupKey: 'GAS_WALLET_ETH_TOPUP' },
-  { label: 'SOL', coinKeyPrefix: 'SOLANA_SOL', defaultMin: 0.5, defaultTopup: 2, envMinKey: 'GAS_WALLET_SOL_MIN', envTopupKey: 'GAS_WALLET_SOL_TOPUP' },
-  { label: 'TRX', coinKeyPrefix: 'TRON_TRX', defaultMin: 500, defaultTopup: 2000, envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'GAS_WALLET_TRX_TOPUP' },
+  { label: 'ETH', coinKey: 'ETH', chainType: 'ETH', defaultMin: '0.001', defaultTopup: '0.001', defaultTargetMin: '0.001', envMinKey: 'GAS_WALLET_ETH_MIN', envTopupKey: 'GAS_WALLET_ETH_TOPUP', envTargetMinKey: 'GAS_WALLET_ETH_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_ETH_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_ETH_TARGET_WHITELIST_KEY' },
+  { label: 'SOL', coinKey: 'SOL_SOLANA_MAINNET', chainType: 'SOL', defaultMin: '0.01', defaultTopup: '0.01', defaultTargetMin: '0.01', envMinKey: 'GAS_WALLET_SOL_MIN', envTopupKey: 'GAS_WALLET_SOL_TOPUP', envTargetMinKey: 'GAS_WALLET_SOL_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_SOL_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_SOL_TARGET_WHITELIST_KEY' },
+  { label: 'TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '20', defaultTopup: '20', defaultTargetMin: '20', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'GAS_WALLET_TRX_TOPUP', envTargetMinKey: 'GAS_WALLET_TRX_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_TRX_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_TRX_TARGET_WHITELIST_KEY' },
+  { label: 'CatFee TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '20', defaultTopup: '50', defaultTargetMin: '20', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'CATFEE_TOPUP_TRX', envTargetMinKey: 'CATFEE_MIN_TRX', envTargetAddressKey: 'CATFEE_RECHARGE_ADDRESS', envTargetWhitelistKey: 'CATFEE_RECHARGE_WHITELIST_KEY', targetBalanceSource: 'catfee' },
 ];
 
-function envNumber(env: Env, key: keyof Env, fallback: number): number {
+function envDecimal(env: Env, key: keyof Env, fallback: string): Decimal {
   const raw = (env as any)[key];
-  const parsed = parseFloat(raw ?? '');
-  return Number.isFinite(parsed) ? parsed : fallback;
+  try {
+    const value = new Decimal(raw ?? fallback);
+    return value.isPositive() ? value : new Decimal(fallback);
+  } catch {
+    return new Decimal(fallback);
+  }
 }
 
 /**
- * 发现 Gas Wallet 的 accountKey（优先用户手工固定的 SAFEHERON_GAS_ACCOUNT_KEY，
- * 未设时取该 API Key 权限范围内的第一个 Vault Account —— 该 Key 权限受限，
- * 通常只能看到自己名下这一个账户）。
+ * 返回显式绑定的 Gas Wallet accountKey。
+ * 禁止按账户列表自动选择：API Key 可能看见多个业务钱包，取第一条会误转资金。
  */
 export async function discoverGasWalletAccountKey(env: Env): Promise<string> {
-  if (env.SAFEHERON_GAS_ACCOUNT_KEY) return env.SAFEHERON_GAS_ACCOUNT_KEY;
-
-  const gasClient = createSafeheronGasClient(env);
-  const resp = await gasClient.post<{ content?: AccountListResponse[] } | AccountListResponse[]>(
-    '/v1/account/list',
-    { pageNumber: 1, pageSize: 20 },
-  );
-  const list: AccountListResponse[] = Array.isArray(resp) ? resp : ((resp as any)?.content ?? []);
-  const first = list[0];
-  if (!first?.accountKey) {
-    throw new Error('[GasWallet] 未能发现 Vault Account，请确认 Gas Wallet API Key 凭证正确，或手动设置 SAFEHERON_GAS_ACCOUNT_KEY');
+  const accountKey = env.SAFEHERON_GAS_ACCOUNT_KEY?.trim();
+  if (!accountKey) {
+    throw new Error('[GasWallet] SAFEHERON_GAS_ACCOUNT_KEY 未配置，拒绝自动选择业务钱包');
   }
-  return first.accountKey;
+  return accountKey;
 }
 
 /** 查询 Gas Wallet 名下所有代币余额（原始 Safeheron 响应） */
@@ -92,21 +91,92 @@ export async function getGasWalletBalances(env: Env, accountKey?: string): Promi
 export interface GasWalletCheckResult {
   label: string;
   coinKey: string;
+  sourceAddress?: string;
   balance: number;
   min: number;
   topup: number;
   below: boolean;
   toppedUp: boolean;
+  targetAddress?: string;
+  targetBalance?: number;
+  targetMin?: number;
+  targetBelow?: boolean;
   error?: string;
 }
 
-/**
- * 检查 Gas Wallet 各原生币余额，低于阈值时告警；若 GAS_WALLET_AUTO_TOPUP_ENABLED=true
- * 且配置了补水来源账户，则自动从来源账户内部转账补水（VAULT_ACCOUNT→VAULT_ACCOUNT）。
- *
- * 幂等：customerRefId 按"币种+小时"粒度生成（sweepToHotWallet 内部会用 txKey 做幂等/写库），
- * 避免同一小时内因多次触发而重复补水。
- */
+export interface GasWalletTargetWhitelist {
+  label: string;
+  address?: string;
+  envKey: keyof Env;
+  whitelistKey?: string;
+  whitelistStatus?: string;
+}
+
+/** 仅匹配本环境固定配置的 Gas 资助目标，不返回其他 Safeheron 白名单。 */
+export async function getGasWalletTargetWhitelists(env: Env): Promise<GasWalletTargetWhitelist[]> {
+  const client = createSafeheronGasClient(env);
+  const list = await client.post<Array<{
+    whitelistKey?: string;
+    address?: string;
+    whitelistStatus?: string;
+  }>>('/v1/whitelist/list', { limit: 100 });
+
+  return NATIVE_COINS
+    .filter((spec) => spec.targetBalanceSource !== 'catfee' || (env.CATFEE_API_KEY && env.CATFEE_API_SECRET))
+    .map((spec) => {
+      const address = String((env as any)[spec.envTargetAddressKey] ?? '').trim();
+      const match = (list ?? []).find((entry) =>
+        entry.address?.toLowerCase() === address.toLowerCase());
+      return {
+        label: spec.label,
+        address: address || undefined,
+        envKey: spec.envTargetWhitelistKey,
+        whitelistKey: match?.whitelistKey,
+        whitelistStatus: match?.whitelistStatus,
+      };
+    });
+}
+
+async function getTargetBalance(spec: NativeCoinSpec, address: string, env: Env): Promise<Decimal> {
+  if (spec.targetBalanceSource === 'catfee') {
+    const account = await getCatFeeAccountBalance(env);
+    if (!account) throw new Error('CatFee 账户余额查询失败');
+    if (account.rechargeAddress !== address) throw new Error('CatFee API 返回的充值地址与配置不匹配');
+    return new Decimal(account.balanceTrx);
+  }
+  if (spec.chainType === 'ETH') {
+    const rpc = env.ETHEREUM_RPC_URL ?? (env.ANKR_API_KEY ? `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/eth');
+    return new Decimal(await getEvmBalance(address, rpc));
+  }
+  if (spec.chainType === 'SOL') return new Decimal(await getSolBalance(address, env));
+  return new Decimal(await getTrxBalance(address, env));
+}
+
+async function validateSponsorshipTarget(
+  env: Env,
+  spec: NativeCoinSpec,
+  address: string,
+  whitelistKey: string,
+): Promise<void> {
+  const client = createSafeheronGasClient(env);
+  const whitelist = await client.post<{ address?: string; whitelistStatus?: string }>('/v1/whitelist/one', {
+    whitelistKey,
+    address: '',
+  });
+  if (whitelist.whitelistStatus !== 'APPROVED' || whitelist.address?.toLowerCase() !== address.toLowerCase()) {
+    throw new Error('目标 Safeheron 白名单未审批或地址不匹配');
+  }
+
+  const checked = await client.post<{ addressValid?: boolean; amlValid?: boolean; contract?: boolean }>('/v1/coin/address/check', {
+    coinKey: spec.coinKey,
+    address,
+  });
+  if (!checked.addressValid || checked.amlValid === false || checked.contract) {
+    throw new Error('目标地址格式、AML 或合约地址检查未通过');
+  }
+}
+
+/** 检查中央储备和 backend 目标钱包；只从 Gas Wallet 向已审批白名单目标资助。 */
 export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckResult[]> {
   if (!env.SAFEHERON_GAS_API_KEY || !env.SAFEHERON_GAS_RSA_PRIVATE_KEY || !env.SAFEHERON_GAS_PLATFORM_PUBLIC_KEY) {
     console.warn('[GasWallet] SAFEHERON_GAS_* 凭证未配置，跳过 Gas Wallet 监控');
@@ -114,7 +184,6 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
   }
 
   const autoTopupEnabled = env.GAS_WALLET_AUTO_TOPUP_ENABLED === 'true';
-  const topupSourceAccountKey = env.SAFEHERON_GAS_TOPUP_SOURCE_ACCOUNT_KEY || env.SAFEHERON_WARM_WALLET_ID;
 
   let accountKey: string;
   let balances: CoinInfoResponse[];
@@ -123,67 +192,147 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
     balances = await getGasWalletBalances(env, accountKey);
   } catch (err) {
     console.error('[GasWallet] 查询余额失败:', err);
-    return [];
+    const error = err instanceof Error ? err.message : String(err);
+    const result: GasWalletCheckResult = {
+      label: 'API',
+      coinKey: '',
+      balance: 0,
+      min: 0,
+      topup: 0,
+      below: true,
+      toppedUp: false,
+      error,
+    };
+    await sendLarkTable(
+      '🚨 Gas Wallet 监控失败',
+      new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC',
+      [{ name: 'Gas Wallet API', value: '查询失败', ok: false, errorText: error }],
+      '⛽ 无法确认 Safeheron Gas Wallet 余额，请检查账户绑定、API 凭证和网络。',
+      env.GAS_WALLET_LARK_WEBHOOK_URL || LARK_WEBHOOK_URL,
+    );
+    return [result];
   }
 
   const results: GasWalletCheckResult[] = [];
+  const committedTopups = new Map<string, Decimal>();
 
   for (const spec of NATIVE_COINS) {
-    const coin = balances.find((c) => c.coinKey?.startsWith(spec.coinKeyPrefix));
-    const min = envNumber(env, spec.envMinKey, spec.defaultMin);
-    const topup = envNumber(env, spec.envTopupKey, spec.defaultTopup);
+    if (spec.targetBalanceSource === 'catfee' && (!env.CATFEE_API_KEY || !env.CATFEE_API_SECRET)) continue;
+
+    const coin = balances.find((c) => c.coinKey === spec.coinKey);
+    const min = envDecimal(env, spec.envMinKey, spec.defaultMin);
+    const topup = envDecimal(env, spec.envTopupKey, spec.defaultTopup);
+    const targetMin = envDecimal(env, spec.envTargetMinKey, spec.defaultTargetMin);
+    const targetAddress = String((env as any)[spec.envTargetAddressKey] ?? '').trim();
+    const whitelistKey = String((env as any)[spec.envTargetWhitelistKey] ?? '').trim();
 
     if (!coin) {
-      results.push({ label: spec.label, coinKey: spec.coinKeyPrefix, balance: 0, min, topup, below: false, toppedUp: false, error: '未在 Gas Wallet 中找到该币种（未添加或未激活）' });
+      results.push({ label: spec.label, coinKey: spec.coinKey, balance: 0, min: min.toNumber(), topup: topup.toNumber(), below: true, toppedUp: false, error: '未在 Gas Wallet 中找到该币种（未添加或未激活）' });
       continue;
     }
 
-    const balance = parseFloat(coin.availableBalance ?? coin.coinBalance ?? coin.balance ?? '0');
-    const below = balance < min;
-    let toppedUp = false;
-    let error: string | undefined;
-
-    if (below && autoTopupEnabled && topupSourceAccountKey) {
-      const hour = new Date().toISOString().slice(0, 13).replace(/[-T:]/g, ''); // YYYYMMDDHH
-      try {
-        const txService = createTransactionService(env);
-        await txService.sweepToHotWallet({
-          userAccountKey: topupSourceAccountKey,
-          hotWalletAccountKey: accountKey,
-          coin: coin.coinKey,
-          amount: topup.toString(),
-          note: `Gas wallet auto top-up ${spec.label}`,
-        });
-        toppedUp = true;
-      } catch (err: any) {
-        error = err?.message ?? String(err);
-        console.error(`[GasWallet] ${spec.label} 自动补水失败 (customerRefId hour=${hour}):`, err);
-      }
-    } else if (below && (!autoTopupEnabled || !topupSourceAccountKey)) {
-      error = !autoTopupEnabled
-        ? '自动补水未开启（GAS_WALLET_AUTO_TOPUP_ENABLED != true），仅告警'
-        : '未配置补水来源账户（SAFEHERON_GAS_TOPUP_SOURCE_ACCOUNT_KEY / SAFEHERON_WARM_WALLET_ID）';
+    let balance: Decimal;
+    try {
+      balance = new Decimal(coin.availableBalance ?? coin.coinBalance ?? coin.balance ?? '0');
+      if (balance.isNegative()) throw new Error('negative');
+    } catch {
+      results.push({ label: spec.label, coinKey: coin.coinKey, balance: 0, min: min.toNumber(), topup: topup.toNumber(), below: true, toppedUp: false, error: 'Safeheron 返回了无效余额' });
+      continue;
     }
 
-    results.push({ label: spec.label, coinKey: coin.coinKey, balance, min, topup, below, toppedUp, error });
+    const below = balance.lt(min);
+    const sourceAddress = coin.addressList?.find(({ address }) => Boolean(address?.trim()))?.address.trim();
+    const availableForSponsorship = balance.minus(committedTopups.get(spec.coinKey) ?? 0);
+    let toppedUp = false;
+    let error: string | undefined;
+    let targetBalance: Decimal | undefined;
+    let targetBelow: boolean | undefined;
+
+    if (!targetAddress) {
+      error = `未配置 ${String(spec.envTargetAddressKey)}`;
+    } else {
+      try {
+        targetBalance = await getTargetBalance(spec, targetAddress, env);
+        targetBelow = targetBalance.lt(targetMin);
+      } catch (err) {
+        error = `backend 目标余额查询失败：${err instanceof Error ? err.message : String(err)}`;
+      }
+    }
+
+    if (!error && targetBelow) {
+      if (!autoTopupEnabled) {
+        error = '自动资助未开启（GAS_WALLET_AUTO_TOPUP_ENABLED != true），仅告警';
+      } else if (!whitelistKey) {
+        error = `未配置 ${String(spec.envTargetWhitelistKey)}`;
+      } else if (availableForSponsorship.lt(topup)) {
+        error = `Gas Wallet 余额不足以完成单笔资助 ${topup.toString()} ${spec.label}`;
+      } else {
+        const hour = new Date().toISOString().slice(0, 13).replace(/[-T:]/g, '');
+        try {
+          await validateSponsorshipTarget(env, spec, targetAddress, whitelistKey);
+          await createGasTransactionService(env).transferToWhitelist({
+            sourceAccountKey: accountKey,
+            destinationWhitelistKey: whitelistKey,
+            destinationAddress: targetAddress,
+            coin: coin.coinKey,
+            chainType: spec.chainType,
+            amount: topup.toString(),
+            note: `Gas Wallet sponsor backend ${spec.label}`,
+            idempotencyKey: `gas_sponsor:${accountKey}:${whitelistKey}:${coin.coinKey}:${hour}`,
+          });
+          toppedUp = true;
+          committedTopups.set(spec.coinKey, (committedTopups.get(spec.coinKey) ?? new Decimal(0)).plus(topup));
+        } catch (err) {
+          error = err instanceof Error ? err.message : String(err);
+          console.error(`[GasWallet] ${spec.label} backend 自动资助失败 (customerRefId hour=${hour}):`, err);
+        }
+      }
+    }
+
+    results.push({
+      label: spec.label,
+      coinKey: coin.coinKey,
+      sourceAddress,
+      balance: balance.toNumber(),
+      min: min.toNumber(),
+      topup: topup.toNumber(),
+      below,
+      toppedUp,
+      targetAddress: targetAddress || undefined,
+      targetBalance: targetBalance?.toNumber(),
+      targetMin: targetMin.toNumber(),
+      targetBelow,
+      error,
+    });
   }
 
-  const hasAlert = results.some((r) => r.below || r.error);
+  const hasAlert = results.some((r) => r.below || r.targetBelow || r.error || !r.sourceAddress);
   if (hasAlert) {
     const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-    const rows: LarkTableRow[] = results.map((r) => ({
-      name: `Gas Wallet ${r.label}`,
-      value: `${r.balance.toFixed(4)} (阈值 ${r.min})`,
-      ok: !r.below,
-      errorText: r.toppedUp ? `已自动补水 +${r.topup}` : r.error,
-    }));
+    const sourceRows: LarkTableRow[] = results
+      .filter((result, index) => results.findIndex(({ coinKey }) => coinKey === result.coinKey) === index)
+      .map((r) => ({
+        name: `Gas Wallet 储备 ${r.label}`,
+        value: `${r.balance.toFixed(4)} (下限 ${r.min})`,
+        address: r.sourceAddress,
+        ok: !r.below && Boolean(r.sourceAddress),
+        errorText: r.sourceAddress ? undefined : 'Safeheron 未返回中央收款地址',
+      }));
+    const targetRows: LarkTableRow[] = results.map((r) => ({
+        name: `Backend 资助目标 ${r.label}`,
+        value: r.targetBalance == null ? '—' : `${r.targetBalance.toFixed(4)} (触发 ${r.targetMin})`,
+        address: r.targetAddress,
+        ok: !r.targetBelow && !r.error,
+        errorText: r.toppedUp ? `已从 Gas Wallet 资助 +${r.topup}` : r.error,
+      }));
+    const rows = [...sourceRows, ...targetRows];
     await sendLarkTable(
-      results.some((r) => r.below && !r.toppedUp) ? '🚨 Gas Wallet 余额告警' : '💰 Gas Wallet 余额巡检（已自动补水）',
+      results.some((r) => (r.below || r.targetBelow) && !r.toppedUp) ? '🚨 Gas Wallet 资助告警' : '💰 Gas Wallet 资助巡检',
       timestamp,
       rows,
       autoTopupEnabled
-        ? '⛽ Safeheron Gas Wallet 余额不足时会自动从管理钱包补水，请确认补水是否成功。'
-        : '⛽ Safeheron Gas Wallet 余额不足，自动补水未开启，请人工核实后从管理钱包转入。',
+        ? '⛽ Gas Wallet 是中央资金源；只向已审批的 backend 白名单钱包资助。TRON Energy 仍由 CatFee/TronSave 租赁。'
+        : '⛽ 当前仅监控。请先给 Gas Wallet 注资并确认目标白名单，再开启自动资助。',
       env.GAS_WALLET_LARK_WEBHOOK_URL || LARK_WEBHOOK_URL,
     );
   }

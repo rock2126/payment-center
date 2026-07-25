@@ -21,17 +21,17 @@
 ### 1️⃣ `/webhook/safeheron/transaction` — 交易状态回调
 
 - **方向**:Safeheron → 我方
-- **加密**:`bizContent` / `key` 字段 AES-256-GCM 加密;验签原文 `bizContent=…&key=…&timestamp=…`(字典序),算法 `SHA256WithRSA`,用 **Safeheron 平台公钥**验签。
+- **加密**:`bizContent` / `key` 字段 AES-256-GCM 加密;验签原文固定为 `bizContent=…&key=…&timestamp=…`,算法 `SHA256WithRSA`,用 Safeheron Console 的 **Webhook RSA Public Key** 验签。
 - **处理**:解密后按 `transactionStatus` 映射内部状态(`COMPLETED→success`、`FAILED/CANCELLED→failed`、`REJECTED→rejected` …),更新 `safeheron_transactions`,并联动 `chain_task_log` 翻 confirmed/failed;失败态推 Lark 告警。
-- **响应**:**始终** `200 {"code":"200","message":"SUCCESS"}`。验签失败也返回 200,避免 Safeheron 重试 7 次(失败仅记日志)。需**幂等**(按 `txKey`/`customerRefId`)。
+- **响应**:合法回调返回 `200 {"code":"200","message":"SUCCESS"}`。验签或解密失败返回 HTTP 400,让 Safeheron 重试并在日志中暴露密钥/载荷配置问题。需**幂等**(按 `txKey`/`customerRefId`)。
 
 ### 2️⃣ `/webhook/safeheron/deposit` — 充值入账检测
 
-- **方向**:Safeheron → 我方(同样 AES-256-GCM + 平台公钥验签)
+- **方向**:Safeheron → 我方(同样 AES-256-GCM + Webhook RSA Public Key 验签)
 - **触发**:仅当 `transactionDirection === 'INFLOW'` 且 `transactionStatus === 'COMPLETED'` 才处理,否则直接 200。
 - **风控**:金额 < `MIN_DEPOSIT_AMOUNT`(默认 0.01)→ 反尘埃忽略;低于按链最低额(`getMinDepositUsd`)→ 不上账不归集。
 - **业务**:幂等写入 `safeheron_transactions`(永不回滚到非终态),再用 `executionCtx.waitUntil` 异步触发 `handleDeposit`(用户 Vault → 平台热钱包归集),不阻塞响应。
-- **响应**:同上,始终 200。
+- **响应**:合法回调返回 200;验签或解密失败返回 HTTP 400,让 Safeheron 重试。
 
 ### 3️⃣ `/webhook/safeheron/cosigner` — Co-Signer V3 审批回调
 
@@ -52,7 +52,7 @@
 | `SAFEHERON_RSA_PRIVATE_KEY` | 我方私钥:API 请求签名 + Webhook 解密(缺省时的兜底) | **第 1 套** `safeheron_private_new.pem`(公钥上传控制台) |
 | `SAFEHERON_PLATFORM_PUBLIC_KEY` | Safeheron 平台公钥:加密 AES 密钥 + 验 API 签名(缺省时的兜底) | Safeheron 提供 |
 | `SAFEHERON_WEBHOOK_RSA_PRIVATE_KEY` | Webhook AES 解密专用私钥(可选,缺省复用 `SAFEHERON_RSA_PRIVATE_KEY`) | 可与 API 签名密钥分离 |
-| `SAFEHERON_WEBHOOK_PUBLIC_KEY` | Webhook 验签专用公钥(可选,缺省复用 `SAFEHERON_PLATFORM_PUBLIC_KEY`) | 可与 API 签名密钥分离 |
+| `SAFEHERON_WEBHOOK_PUBLIC_KEY` | Safeheron Webhook 验签公钥 | Safeheron Console → Settings → API → Webhook RSA Public Key |
 | `SAFEHERON_COSIGNER_PUBLIC_KEY` | Co-Signer 程序公钥:验 Co-Signer 回调签名 | Co-Signer 程序提供 |
 | `SAFEHERON_CALLBACK_PRIVATE_KEY` | 回调响应签名私钥(缺省回退到 `SAFEHERON_RSA_PRIVATE_KEY`) | **第 2 套** `safeheron_private_2.pem`(公钥配到 Co-Signer) |
 

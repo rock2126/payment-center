@@ -17,12 +17,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
-import org.trade.solana.entity.SyncSolanaEntity;
-import org.trade.solana.enums.SyncSolanaStatus;
 import org.trade.solana.service.ICfWorkersApiService;
 import org.trade.solana.service.ISolanajLpService;
 import org.trade.solana.service.ISolanajTradeService;
-import org.trade.solana.service.ISyncSolanaService;
 import org.trade.solana.utils.SolanajConnectUtil;
 import org.trade.solana.utils.SolanajUtil;
 import org.trade.solana.vo.AccountGroupSolanaVO;
@@ -62,8 +59,6 @@ public class SolanajClientImpl implements ISolanajClient {
 	private ISolanajTradeService solanajTradeService;
 	@Autowired
 	private ISolanajLpService solanajLpService;
-	@Autowired
-	private ISyncSolanaService syncSolanaService;
 	@Autowired
 	private ICfWorkersApiService cfWorkersApiService;
 	@Autowired

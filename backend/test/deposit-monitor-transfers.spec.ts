@@ -237,6 +237,22 @@ describe('getNewSolanaTokenTransfers', () => {
     expect(transfers).toEqual([]);
   });
 
+  it('keeps the cursor when the signature is indexed but getTransaction is not ready yet', async () => {
+    fetchMock.mockImplementation(async (url: string, init: any) => {
+      const body = JSON.parse(init.body);
+      if (body.method === 'getSignaturesForAddress') {
+        return jsonRpcResponse([{ signature: 'sigIndexing', err: null }]);
+      }
+      if (body.method === 'getTransaction') return jsonRpcResponse(null);
+      throw new Error(`unexpected method ${body.method}`);
+    });
+
+    const { transfers, newestSignature } = await getNewSolanaTokenTransfers(RPC_URL, OWNER, MINT, 'previous-sig');
+
+    expect(transfers).toEqual([]);
+    expect(newestSignature).toBe('previous-sig');
+  });
+
   it('returns empty transfers and keeps the cursor when getSignaturesForAddress itself aborts', async () => {
     fetchMock.mockImplementation(async () => {
       throw abortError();

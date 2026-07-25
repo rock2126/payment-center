@@ -2,9 +2,8 @@ package org.trade.solana.service;
 
 import com.baomidou.mybatisplus.extension.service.IService;
 import org.trade.solana.entity.TradeSolanaSyncEntity;
-import org.trade.solana.enums.TradeSyncStatus;
+import org.trade.solana.vo.AccountVO;
 
-import java.math.BigDecimal;
 import java.util.List;
 
 /**
@@ -39,6 +38,11 @@ public interface ITradeSolanaSyncService extends IService<TradeSolanaSyncEntity>
      * @return true-有未完成的先序记录，需等待
      */
     boolean hasPendingPriorRecords(Long tradeAccountId, Long currentId);
+
+    /**
+     * 根据钱包地址查询交易账户。
+     */
+    AccountVO queryTradeAccount(String pdaTokenAddress);
 
     /**
      * 更新成交记录表的 signature

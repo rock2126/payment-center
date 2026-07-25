@@ -1,0 +1,305 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  gasPost: vi.fn(),
+  transferToWhitelist: vi.fn(),
+  getEvmBalance: vi.fn(),
+  getSolBalance: vi.fn(),
+  getTrxBalance: vi.fn(),
+  getCatFeeAccountBalance: vi.fn(),
+  sendLarkTable: vi.fn(),
+}));
+
+vi.mock('../src/services/safeheron/client', () => ({
+  createSafeheronGasClient: () => ({ post: mocks.gasPost }),
+}));
+
+vi.mock('../src/services/safeheron/transaction.service', () => ({
+  createGasTransactionService: () => ({ transferToWhitelist: mocks.transferToWhitelist }),
+}));
+
+vi.mock('../src/services/catfee-energy-rental', () => ({
+  getAccountBalance: mocks.getCatFeeAccountBalance,
+}));
+
+vi.mock('../src/cron/wallet-monitor', () => ({
+  LARK_WEBHOOK_URL: 'https://example.invalid/lark',
+  getEvmBalance: mocks.getEvmBalance,
+  getSolBalance: mocks.getSolBalance,
+  getTrxBalance: mocks.getTrxBalance,
+  sendLarkTable: mocks.sendLarkTable,
+}));
+
+import {
+  checkAndTopUpGasWallet,
+  discoverGasWalletAccountKey,
+  getGasWalletTargetWhitelists,
+} from '../src/services/safeheron/gas-wallet.service';
+
+const baseEnv = {
+  SAFEHERON_GAS_API_KEY: 'gas-api-key',
+  SAFEHERON_GAS_RSA_PRIVATE_KEY: 'private-key',
+  SAFEHERON_GAS_PLATFORM_PUBLIC_KEY: 'platform-key',
+  SAFEHERON_GAS_ACCOUNT_KEY: 'gas-account',
+  GAS_WALLET_AUTO_TOPUP_ENABLED: 'false',
+  GAS_WALLET_ETH_TARGET_ADDRESS: '0x1111111111111111111111111111111111111111',
+  GAS_WALLET_ETH_TARGET_WHITELIST_KEY: 'eth-whitelist',
+  GAS_WALLET_SOL_TARGET_ADDRESS: 'SolanaTargetAddress',
+  GAS_WALLET_SOL_TARGET_WHITELIST_KEY: 'sol-whitelist',
+  GAS_WALLET_TRX_TARGET_ADDRESS: 'TronTargetAddress',
+  GAS_WALLET_TRX_TARGET_WHITELIST_KEY: 'trx-whitelist',
+  CATFEE_RECHARGE_ADDRESS: 'CatFeeRechargeAddress',
+  CATFEE_RECHARGE_WHITELIST_KEY: 'catfee-whitelist',
+  CATFEE_API_KEY: 'catfee-test-key',
+  CATFEE_API_SECRET: 'catfee-test-secret',
+} as any;
+
+const balances = [
+  { coinKey: 'ETH', availableBalance: '0', addressList: [{ address: '0xCentralEth' }] },
+  { coinKey: 'SOL_SOLANA_MAINNET', availableBalance: '0', addressList: [{ address: 'CentralSol' }] },
+  { coinKey: 'TRX', availableBalance: '0', addressList: [{ address: 'CentralTrx' }] },
+];
+
+describe('Safeheron Gas Wallet monitoring', () => {
+  beforeEach(() => {
+    vi.useRealTimers();
+    vi.clearAllMocks();
+    mocks.gasPost.mockImplementation((path: string, params: any) => {
+      if (path === '/v1/account/coin/list') return Promise.resolve(balances);
+      if (path === '/v1/whitelist/one') {
+        const addresses: Record<string, string> = {
+          'eth-whitelist': baseEnv.GAS_WALLET_ETH_TARGET_ADDRESS,
+          'sol-whitelist': baseEnv.GAS_WALLET_SOL_TARGET_ADDRESS,
+          'trx-whitelist': baseEnv.GAS_WALLET_TRX_TARGET_ADDRESS,
+          'catfee-whitelist': baseEnv.CATFEE_RECHARGE_ADDRESS,
+        };
+        return Promise.resolve({ whitelistStatus: 'APPROVED', address: addresses[params.whitelistKey] });
+      }
+      if (path === '/v1/coin/address/check') return Promise.resolve({ addressValid: true, amlValid: true, contract: false });
+      throw new Error(`Unexpected Safeheron path: ${path}`);
+    });
+    mocks.transferToWhitelist.mockResolvedValue({ txKey: 'safeheron-tx' });
+    mocks.getEvmBalance.mockResolvedValue('0');
+    mocks.getSolBalance.mockResolvedValue('0');
+    mocks.getTrxBalance.mockResolvedValue('0');
+    mocks.getCatFeeAccountBalance.mockResolvedValue({ balanceTrx: 0, rechargeAddress: baseEnv.CATFEE_RECHARGE_ADDRESS });
+    mocks.sendLarkTable.mockResolvedValue(undefined);
+  });
+
+  it('fails closed when the Gas Wallet account is not explicitly bound', async () => {
+    await expect(discoverGasWalletAccountKey({} as any)).rejects.toThrow(
+      'SAFEHERON_GAS_ACCOUNT_KEY',
+    );
+  });
+
+  it('only returns whitelist matches for configured funding targets', async () => {
+    mocks.gasPost.mockResolvedValue([
+      { whitelistKey: 'eth-whitelist', address: baseEnv.GAS_WALLET_ETH_TARGET_ADDRESS, whitelistStatus: 'APPROVED' },
+      { whitelistKey: 'unrelated', address: 'UnrelatedAddress', whitelistStatus: 'APPROVED' },
+    ]);
+
+    const targets = await getGasWalletTargetWhitelists(baseEnv);
+
+    expect(targets).toHaveLength(4);
+    expect(targets[0]).toMatchObject({
+      label: 'ETH',
+      envKey: 'GAS_WALLET_ETH_TARGET_WHITELIST_KEY',
+      whitelistKey: 'eth-whitelist',
+      whitelistStatus: 'APPROVED',
+    });
+    expect(targets.slice(1).every(({ whitelistKey }) => whitelistKey == null)).toBe(true);
+    expect(targets.some(({ whitelistKey }) => whitelistKey === 'unrelated')).toBe(false);
+  });
+
+  it('matches exact Safeheron native coin keys and only alerts when auto top-up is disabled', async () => {
+    const results = await checkAndTopUpGasWallet(baseEnv);
+
+    expect(results.map(({ coinKey }) => coinKey)).toEqual([
+      'ETH',
+      'SOL_SOLANA_MAINNET',
+      'TRX',
+      'TRX',
+    ]);
+    expect(results.find(({ label }) => label === 'CatFee TRX')).toMatchObject({
+      targetMin: 20,
+      topup: 50,
+    });
+    expect(results.map(({ label, min, topup, targetMin }) => ({ label, min, topup, targetMin }))).toEqual([
+      { label: 'ETH', min: 0.001, topup: 0.001, targetMin: 0.001 },
+      { label: 'SOL', min: 0.01, topup: 0.01, targetMin: 0.01 },
+      { label: 'TRX', min: 20, topup: 20, targetMin: 20 },
+      { label: 'CatFee TRX', min: 20, topup: 50, targetMin: 20 },
+    ]);
+    const rows = mocks.sendLarkTable.mock.calls[0][2];
+    expect(rows.filter(({ name }: { name: string }) => name.startsWith('Gas Wallet 储备'))).toEqual([
+      expect.objectContaining({ name: 'Gas Wallet 储备 ETH', address: '0xCentralEth' }),
+      expect.objectContaining({ name: 'Gas Wallet 储备 SOL', address: 'CentralSol' }),
+      expect.objectContaining({ name: 'Gas Wallet 储备 TRX', address: 'CentralTrx' }),
+    ]);
+    expect(results.every(({ below, toppedUp }) => below && !toppedUp)).toBe(true);
+    expect(mocks.transferToWhitelist).not.toHaveBeenCalled();
+    expect(mocks.sendLarkTable).toHaveBeenCalledOnce();
+  });
+
+  it('skips the CatFee target when the environment has no CatFee credentials', async () => {
+    const { CATFEE_API_KEY: _apiKey, CATFEE_API_SECRET: _apiSecret, ...isolatedEnv } = baseEnv;
+
+    const results = await checkAndTopUpGasWallet(isolatedEnv as any);
+
+    expect(results.map(({ label }) => label)).toEqual(['ETH', 'SOL', 'TRX']);
+    expect(mocks.getCatFeeAccountBalance).not.toHaveBeenCalled();
+  });
+
+  it('alerts when Safeheron does not return central wallet addresses', async () => {
+    mocks.gasPost.mockImplementation((path: string) => path === '/v1/account/coin/list'
+      ? Promise.resolve([
+          { coinKey: 'ETH', availableBalance: '10' },
+          { coinKey: 'SOL_SOLANA_MAINNET', availableBalance: '10' },
+          { coinKey: 'TRX', availableBalance: '10000' },
+        ])
+      : Promise.reject(new Error(`Unexpected Safeheron path: ${path}`)));
+    mocks.getEvmBalance.mockResolvedValue('10');
+    mocks.getSolBalance.mockResolvedValue('10');
+    mocks.getTrxBalance.mockResolvedValue('10000');
+    mocks.getCatFeeAccountBalance.mockResolvedValue({ balanceTrx: 100, rechargeAddress: baseEnv.CATFEE_RECHARGE_ADDRESS });
+
+    await checkAndTopUpGasWallet(baseEnv);
+
+    const rows = mocks.sendLarkTable.mock.calls[0][2];
+    const sourceRows = rows.filter(({ name }: { name: string }) => name.startsWith('Gas Wallet 储备'));
+    expect(sourceRows).toHaveLength(3);
+    expect(sourceRows.every(({ ok, errorText }: { ok: boolean; errorText?: string }) =>
+      !ok && errorText === 'Safeheron 未返回中央收款地址')).toBe(true);
+  });
+
+  it('marks missing and malformed balances as unhealthy', async () => {
+    mocks.gasPost.mockImplementation((path: string) => path === '/v1/account/coin/list'
+      ? Promise.resolve([
+          { coinKey: 'ETH', availableBalance: 'not-a-number' },
+          { coinKey: 'TRX', availableBalance: '-1' },
+        ])
+      : Promise.reject(new Error(`Unexpected Safeheron path: ${path}`)));
+
+    const results = await checkAndTopUpGasWallet(baseEnv);
+
+    expect(results).toHaveLength(4);
+    expect(results.every(({ below, error }) => below && Boolean(error))).toBe(true);
+    const rows = mocks.sendLarkTable.mock.calls[0][2];
+    expect(rows.every(({ ok }: { ok: boolean }) => !ok)).toBe(true);
+  });
+
+  it('does not sponsor when the Gas Wallet cannot cover one minimum top-up', async () => {
+    const results = await checkAndTopUpGasWallet({
+      ...baseEnv,
+      GAS_WALLET_AUTO_TOPUP_ENABLED: 'true',
+    });
+
+    expect(mocks.transferToWhitelist).not.toHaveBeenCalled();
+    expect(results.every(({ error }) => error?.includes('余额不足以完成单笔资助'))).toBe(true);
+  });
+
+  it('uses the Gas Wallet as source with deterministic target, coin, and UTC-hour idempotency', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-04-01T07:42:00.000Z'));
+
+    mocks.gasPost.mockImplementation((path: string, params: any) => {
+      if (path === '/v1/account/coin/list') return Promise.resolve([
+        { coinKey: 'ETH', availableBalance: '10' },
+        { coinKey: 'SOL_SOLANA_MAINNET', availableBalance: '10' },
+        { coinKey: 'TRX', availableBalance: '10000' },
+      ]);
+      if (path === '/v1/whitelist/one') {
+        const addresses: Record<string, string> = {
+          'eth-whitelist': baseEnv.GAS_WALLET_ETH_TARGET_ADDRESS,
+          'sol-whitelist': baseEnv.GAS_WALLET_SOL_TARGET_ADDRESS,
+          'trx-whitelist': baseEnv.GAS_WALLET_TRX_TARGET_ADDRESS,
+          'catfee-whitelist': baseEnv.CATFEE_RECHARGE_ADDRESS,
+        };
+        return Promise.resolve({ whitelistStatus: 'APPROVED', address: addresses[params.whitelistKey] });
+      }
+      return Promise.resolve({ addressValid: true, amlValid: true, contract: false });
+    });
+
+    await checkAndTopUpGasWallet({
+      ...baseEnv,
+      GAS_WALLET_AUTO_TOPUP_ENABLED: 'true',
+    });
+
+    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(4);
+    expect(mocks.transferToWhitelist).toHaveBeenCalledWith(expect.objectContaining({
+      sourceAccountKey: 'gas-account',
+      destinationWhitelistKey: 'eth-whitelist',
+      coin: 'ETH',
+      idempotencyKey: 'gas_sponsor:gas-account:eth-whitelist:ETH:2026040107',
+    }));
+  });
+
+  it('fails closed when an approved whitelist does not match the configured target', async () => {
+    mocks.gasPost.mockImplementation((path: string) => {
+      if (path === '/v1/account/coin/list') return Promise.resolve([
+        { coinKey: 'ETH', availableBalance: '10' },
+        { coinKey: 'SOL_SOLANA_MAINNET', availableBalance: '10' },
+        { coinKey: 'TRX', availableBalance: '10000' },
+      ]);
+      if (path === '/v1/whitelist/one') return Promise.resolve({ whitelistStatus: 'APPROVED', address: 'wrong-address' });
+      return Promise.resolve({ addressValid: true, amlValid: true, contract: false });
+    });
+
+    const results = await checkAndTopUpGasWallet({ ...baseEnv, GAS_WALLET_AUTO_TOPUP_ENABLED: 'true' });
+
+    expect(mocks.transferToWhitelist).not.toHaveBeenCalled();
+    expect(results.every(({ error }) => error?.includes('地址不匹配'))).toBe(true);
+  });
+
+  it('fails closed when CatFee reports a different recharge address', async () => {
+    mocks.gasPost.mockImplementation((path: string, params: any) => {
+      if (path === '/v1/account/coin/list') return Promise.resolve([
+        { coinKey: 'ETH', availableBalance: '10' },
+        { coinKey: 'SOL_SOLANA_MAINNET', availableBalance: '10' },
+        { coinKey: 'TRX', availableBalance: '10000' },
+      ]);
+      if (path === '/v1/whitelist/one') return Promise.resolve({ whitelistStatus: 'APPROVED', address: params.whitelistKey === 'catfee-whitelist' ? baseEnv.CATFEE_RECHARGE_ADDRESS : ({
+        'eth-whitelist': baseEnv.GAS_WALLET_ETH_TARGET_ADDRESS,
+        'sol-whitelist': baseEnv.GAS_WALLET_SOL_TARGET_ADDRESS,
+        'trx-whitelist': baseEnv.GAS_WALLET_TRX_TARGET_ADDRESS,
+      } as Record<string, string>)[params.whitelistKey] });
+      return Promise.resolve({ addressValid: true, amlValid: true, contract: false });
+    });
+    mocks.getCatFeeAccountBalance.mockResolvedValue({ balanceTrx: 0, rechargeAddress: 'UnexpectedCatFeeAddress' });
+
+    const results = await checkAndTopUpGasWallet({ ...baseEnv, GAS_WALLET_AUTO_TOPUP_ENABLED: 'true' });
+    const catFee = results.find(({ label }) => label === 'CatFee TRX');
+
+    expect(catFee?.error).toContain('充值地址与配置不匹配');
+    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(3);
+  });
+
+  it('accounts for committed top-ups across multiple TRX targets in one run', async () => {
+    mocks.gasPost.mockImplementation((path: string, params: any) => {
+      if (path === '/v1/account/coin/list') return Promise.resolve([
+        { coinKey: 'ETH', availableBalance: '10' },
+        { coinKey: 'SOL_SOLANA_MAINNET', availableBalance: '10' },
+        { coinKey: 'TRX', availableBalance: '60' },
+      ]);
+      if (path === '/v1/whitelist/one') {
+        const addresses: Record<string, string> = {
+          'eth-whitelist': baseEnv.GAS_WALLET_ETH_TARGET_ADDRESS,
+          'sol-whitelist': baseEnv.GAS_WALLET_SOL_TARGET_ADDRESS,
+          'trx-whitelist': baseEnv.GAS_WALLET_TRX_TARGET_ADDRESS,
+          'catfee-whitelist': baseEnv.CATFEE_RECHARGE_ADDRESS,
+        };
+        return Promise.resolve({ whitelistStatus: 'APPROVED', address: addresses[params.whitelistKey] });
+      }
+      return Promise.resolve({ addressValid: true, amlValid: true, contract: false });
+    });
+
+    const results = await checkAndTopUpGasWallet({ ...baseEnv, GAS_WALLET_AUTO_TOPUP_ENABLED: 'true' });
+    const catFee = results.find(({ label }) => label === 'CatFee TRX');
+
+    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(3);
+    expect(mocks.transferToWhitelist).not.toHaveBeenCalledWith(expect.objectContaining({
+      destinationWhitelistKey: 'catfee-whitelist',
+    }));
+    expect(catFee?.error).toContain('余额不足以完成单笔资助');
+  });
+});
