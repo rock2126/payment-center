@@ -8,7 +8,7 @@
  *   - 写入 D1 数据库 safeheron_transactions 表
  */
 
-import { createSafeheronClient } from './client';
+import { createSafeheronClient, createSafeheronGasClient, type SafeheronClient } from './client';
 import { drizzle } from 'drizzle-orm/d1';
 import { eq, and } from 'drizzle-orm';
 import * as schema from '../../database/safeheron-schema';
@@ -50,14 +50,17 @@ export interface CreateTransactionParams {
 export class SafeheronTransactionService {
   private readonly db!: ReturnType<typeof drizzle>;
 
-  constructor(private readonly env: Env) {
+  constructor(
+    private readonly env: Env,
+    private readonly clientOverride?: SafeheronClient,
+  ) {
     if (env.D1_SAFEHERON_DATABASE) {
       this.db = drizzle(env.D1_SAFEHERON_DATABASE, { schema });
     }
   }
 
   private get client() {
-    return createSafeheronClient(this.env);
+    return this.clientOverride ?? createSafeheronClient(this.env);
   }
 
   /**
@@ -245,14 +248,41 @@ export class SafeheronTransactionService {
     coin: string;
     amount: string;
     note?: string;
+    idempotencyKey?: string;
   }): Promise<SafeheronTx> {
-    const txKey = crypto.randomUUID().replace(/-/g, '');
+    const txKey = params.idempotencyKey ?? crypto.randomUUID().replace(/-/g, '');
+
+    let placeholderExists = false;
+    if (this.db) {
+      const existing = await this.db
+        .select()
+        .from(schema.safeheronTransactions)
+        .where(eq(schema.safeheronTransactions.txKey, txKey))
+        .limit(1);
+      if (existing.length > 0) {
+        const row = existing[0]!;
+        if (row.safeheronTxId) {
+          return {
+            txKey: row.safeheronTxId,
+            txHash: row.txHash ?? undefined,
+            status: row.status as TransactionStatus,
+            fromAddress: row.fromAddress,
+            toAddress: row.toAddress,
+            amount: row.amount,
+            coin: row.coin,
+            chainType: row.chainType,
+            walletId: row.walletId,
+          };
+        }
+        placeholderExists = true;
+      }
+    }
 
     // 先写 DB
-    if (this.db) {
+    if (this.db && !placeholderExists) {
       await this.db.insert(schema.safeheronTransactions).values({
         txKey,
-        safeheronTxId: '',
+        safeheronTxId: null,
         walletId: params.userAccountKey,
         walletType: 'user',
         fromAddress: '',
@@ -261,6 +291,7 @@ export class SafeheronTransactionService {
         coin: params.coin,
         chainType: params.coin.split('_')[0] ?? '',
         status: 'pending',
+        note: params.note,
         createdAt: new Date(),
         updatedAt: new Date(),
       });
@@ -295,6 +326,86 @@ export class SafeheronTransactionService {
       coin: params.coin,
       chainType: params.coin.split('_')[0] ?? '',
       walletId: params.userAccountKey,
+    };
+  }
+
+  /** 固定运营钱包资助：VAULT_ACCOUNT → 已审批 WHITELISTING_ACCOUNT。 */
+  async transferToWhitelist(params: {
+    sourceAccountKey: string;
+    destinationWhitelistKey: string;
+    destinationAddress: string;
+    coin: string;
+    chainType: string;
+    amount: string;
+    note: string;
+    idempotencyKey: string;
+  }): Promise<SafeheronTx> {
+    const existing = this.db
+      ? await this.db.select().from(schema.safeheronTransactions)
+          .where(eq(schema.safeheronTransactions.txKey, params.idempotencyKey)).limit(1)
+      : [];
+    const row = existing[0];
+    if (row?.safeheronTxId) {
+      return {
+        txKey: row.safeheronTxId,
+        txHash: row.txHash ?? undefined,
+        status: row.status as TransactionStatus,
+        fromAddress: row.fromAddress,
+        toAddress: row.toAddress,
+        amount: row.amount,
+        coin: row.coin,
+        chainType: row.chainType,
+        walletId: row.walletId,
+      };
+    }
+
+    if (this.db && existing.length === 0) {
+      await this.db.insert(schema.safeheronTransactions).values({
+        txKey: params.idempotencyKey,
+        safeheronTxId: null,
+        walletId: params.sourceAccountKey,
+        walletType: 'hot',
+        fromAddress: '',
+        toAddress: params.destinationAddress,
+        amount: params.amount,
+        coin: params.coin,
+        chainType: params.chainType,
+        status: 'pending',
+        note: params.note,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    }
+
+    const data = await this.client.post<{ txKey: string }>('/v3/transactions/create', {
+      sourceAccountKey: params.sourceAccountKey,
+      sourceAccountType: 'VAULT_ACCOUNT',
+      destinationAccountType: 'WHITELISTING_ACCOUNT',
+      destinationAccountKey: params.destinationWhitelistKey,
+      coinKey: params.coin,
+      txAmount: params.amount,
+      customerRefId: params.idempotencyKey,
+      txFeeLevel: 'MIDDLE',
+      note: params.note.slice(0, 180),
+      failOnContract: true,
+      failOnAml: true,
+    });
+
+    if (this.db) {
+      await this.db.update(schema.safeheronTransactions)
+        .set({ safeheronTxId: data.txKey, updatedAt: new Date() })
+        .where(eq(schema.safeheronTransactions.txKey, params.idempotencyKey));
+    }
+
+    return {
+      txKey: data.txKey,
+      status: 'pending',
+      fromAddress: '',
+      toAddress: params.destinationAddress,
+      amount: params.amount,
+      coin: params.coin,
+      chainType: params.chainType,
+      walletId: params.sourceAccountKey,
     };
   }
 
@@ -541,4 +652,9 @@ export class SafeheronTransactionService {
 
 export function createTransactionService(env: Env): SafeheronTransactionService {
   return new SafeheronTransactionService(env);
+}
+
+/** Gas Wallet 出账专用：沿用交易落库/幂等流程，但使用隔离的 Gas API 凭证。 */
+export function createGasTransactionService(env: Env): SafeheronTransactionService {
+  return new SafeheronTransactionService(env, createSafeheronGasClient(env));
 }

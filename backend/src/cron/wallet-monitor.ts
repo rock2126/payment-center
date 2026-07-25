@@ -611,7 +611,7 @@ export async function checkTronSaveBalance(env: Env): Promise<void> {
 // recharge_address 充 TRX。CatFee 余额耗尽时 rentEnergyWithFallback 会自动降级
 // TronSave，本监控仅用于提前发现问题，避免长期悄悄跑在备用供应商上。
 
-const CATFEE_MIN_TRX_DEFAULT = 50; // 约 11 笔租约缓冲，与 TronSave 阈值口径一致
+const CATFEE_MIN_TRX_DEFAULT = 20;
 
 export async function checkCatFeeBalance(env: Env): Promise<void> {
   if (!(env as any).CATFEE_API_KEY || !(env as any).CATFEE_API_SECRET) return; // 未接入则跳过
