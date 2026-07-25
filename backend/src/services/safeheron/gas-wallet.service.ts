@@ -249,7 +249,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
 
     const below = balance.lt(min);
     const sourceAddress = coin.addressList?.find(({ address }) => Boolean(address?.trim()))?.address.trim();
-    const availableForSponsorship = balance.minus(committedTopups.get(spec.coinKey) ?? 0).minus(min);
+    const availableForSponsorship = balance.minus(committedTopups.get(spec.coinKey) ?? 0);
     let toppedUp = false;
     let error: string | undefined;
     let targetBalance: Decimal | undefined;
@@ -272,7 +272,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
       } else if (!whitelistKey) {
         error = `未配置 ${String(spec.envTargetWhitelistKey)}`;
       } else if (availableForSponsorship.lt(topup)) {
-        error = `Gas Wallet 可资助余额不足（需保留 ${min.toString()} ${spec.coinKey}）以完成单笔资助 ${topup.toString()} ${spec.label}`;
+        error = `Gas Wallet 余额不足以完成单笔资助 ${topup.toString()} ${spec.label}`;
       } else {
         const hour = new Date().toISOString().slice(0, 13).replace(/[-T:]/g, '');
         try {

@@ -195,7 +195,7 @@ describe('Safeheron Gas Wallet monitoring', () => {
     });
 
     expect(mocks.transferToWhitelist).not.toHaveBeenCalled();
-    expect(results.every(({ error }) => error?.includes('可资助余额不足'))).toBe(true);
+    expect(results.every(({ error }) => error?.includes('余额不足以完成单笔资助'))).toBe(true);
   });
 
   it('uses the Gas Wallet as source with deterministic target, coin, and UTC-hour idempotency', async () => {
@@ -279,12 +279,12 @@ describe('Safeheron Gas Wallet monitoring', () => {
     expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(3);
   });
 
-  it('preserves the central TRX reserve across multiple targets in one run', async () => {
+  it('allows multiple TRX top-ups when the central balance covers them', async () => {
     mocks.gasPost.mockImplementation((path: string, params: any) => {
       if (path === '/v1/account/coin/list') return Promise.resolve([
         { coinKey: 'ETH', availableBalance: '10' },
         { coinKey: 'SOL_SOLANA_MAINNET', availableBalance: '10' },
-        { coinKey: 'TRX', availableBalance: '120' },
+        { coinKey: 'TRX', availableBalance: '30' },
       ]);
       if (path === '/v1/whitelist/one') {
         const addresses: Record<string, string> = {
@@ -301,10 +301,10 @@ describe('Safeheron Gas Wallet monitoring', () => {
     const results = await checkAndTopUpGasWallet({ ...baseEnv, GAS_WALLET_AUTO_TOPUP_ENABLED: 'true' });
     const catFee = results.find(({ label }) => label === 'CatFee TRX');
 
-    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(3);
-    expect(mocks.transferToWhitelist).not.toHaveBeenCalledWith(expect.objectContaining({
+    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(4);
+    expect(mocks.transferToWhitelist).toHaveBeenCalledWith(expect.objectContaining({
       destinationWhitelistKey: 'catfee-whitelist',
     }));
-    expect(catFee?.error).toContain('可资助余额不足');
+    expect(catFee?.toppedUp).toBe(true);
   });
 });
