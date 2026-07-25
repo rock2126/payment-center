@@ -104,6 +104,12 @@ describe('Safeheron Gas Wallet monitoring', () => {
       targetMin: 20,
       topup: 50,
     });
+    expect(results.map(({ label, min, topup, targetMin }) => ({ label, min, topup, targetMin }))).toEqual([
+      { label: 'ETH', min: 0.001, topup: 0.001, targetMin: 0.001 },
+      { label: 'SOL', min: 0.01, topup: 0.01, targetMin: 0.01 },
+      { label: 'TRX', min: 20, topup: 20, targetMin: 20 },
+      { label: 'CatFee TRX', min: 20, topup: 50, targetMin: 20 },
+    ]);
     const rows = mocks.sendLarkTable.mock.calls[0][2];
     expect(rows.filter(({ name }: { name: string }) => name.startsWith('Gas Wallet 储备'))).toEqual([
       expect.objectContaining({ name: 'Gas Wallet 储备 ETH', address: '0xCentralEth' }),
@@ -162,14 +168,14 @@ describe('Safeheron Gas Wallet monitoring', () => {
     expect(rows.every(({ ok }: { ok: boolean }) => !ok)).toBe(true);
   });
 
-  it('does not sponsor when the Gas Wallet cannot preserve its reserve', async () => {
+  it('does not sponsor when the Gas Wallet cannot cover one minimum top-up', async () => {
     const results = await checkAndTopUpGasWallet({
       ...baseEnv,
       GAS_WALLET_AUTO_TOPUP_ENABLED: 'true',
     });
 
     expect(mocks.transferToWhitelist).not.toHaveBeenCalled();
-    expect(results.every(({ error }) => error?.includes('储备不足'))).toBe(true);
+    expect(results.every(({ error }) => error?.includes('余额不足以完成单笔资助'))).toBe(true);
   });
 
   it('uses the Gas Wallet as source with deterministic target, coin, and UTC-hour idempotency', async () => {
@@ -248,12 +254,12 @@ describe('Safeheron Gas Wallet monitoring', () => {
     expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(3);
   });
 
-  it('preserves the source reserve across multiple TRX targets in one run', async () => {
+  it('accounts for committed top-ups across multiple TRX targets in one run', async () => {
     mocks.gasPost.mockImplementation((path: string, params: any) => {
       if (path === '/v1/account/coin/list') return Promise.resolve([
         { coinKey: 'ETH', availableBalance: '10' },
         { coinKey: 'SOL_SOLANA_MAINNET', availableBalance: '10' },
-        { coinKey: 'TRX', availableBalance: '2540' },
+        { coinKey: 'TRX', availableBalance: '60' },
       ]);
       if (path === '/v1/whitelist/one') {
         const addresses: Record<string, string> = {
@@ -274,6 +280,6 @@ describe('Safeheron Gas Wallet monitoring', () => {
     expect(mocks.transferToWhitelist).not.toHaveBeenCalledWith(expect.objectContaining({
       destinationWhitelistKey: 'catfee-whitelist',
     }));
-    expect(catFee?.error).toContain('储备不足');
+    expect(catFee?.error).toContain('余额不足以完成单笔资助');
   });
 });

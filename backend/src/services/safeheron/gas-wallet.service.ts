@@ -52,10 +52,10 @@ interface NativeCoinSpec {
 }
 
 const NATIVE_COINS: NativeCoinSpec[] = [
-  { label: 'ETH', coinKey: 'ETH', chainType: 'ETH', defaultMin: '0.1', defaultTopup: '0.3', defaultTargetMin: '0.1', envMinKey: 'GAS_WALLET_ETH_MIN', envTopupKey: 'GAS_WALLET_ETH_TOPUP', envTargetMinKey: 'GAS_WALLET_ETH_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_ETH_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_ETH_TARGET_WHITELIST_KEY' },
-  { label: 'SOL', coinKey: 'SOL_SOLANA_MAINNET', chainType: 'SOL', defaultMin: '0.5', defaultTopup: '2', defaultTargetMin: '0.5', envMinKey: 'GAS_WALLET_SOL_MIN', envTopupKey: 'GAS_WALLET_SOL_TOPUP', envTargetMinKey: 'GAS_WALLET_SOL_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_SOL_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_SOL_TARGET_WHITELIST_KEY' },
-  { label: 'TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '500', defaultTopup: '2000', defaultTargetMin: '500', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'GAS_WALLET_TRX_TOPUP', envTargetMinKey: 'GAS_WALLET_TRX_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_TRX_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_TRX_TARGET_WHITELIST_KEY' },
-  { label: 'CatFee TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '500', defaultTopup: '50', defaultTargetMin: '20', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'CATFEE_TOPUP_TRX', envTargetMinKey: 'CATFEE_MIN_TRX', envTargetAddressKey: 'CATFEE_RECHARGE_ADDRESS', envTargetWhitelistKey: 'CATFEE_RECHARGE_WHITELIST_KEY', targetBalanceSource: 'catfee' },
+  { label: 'ETH', coinKey: 'ETH', chainType: 'ETH', defaultMin: '0.001', defaultTopup: '0.001', defaultTargetMin: '0.001', envMinKey: 'GAS_WALLET_ETH_MIN', envTopupKey: 'GAS_WALLET_ETH_TOPUP', envTargetMinKey: 'GAS_WALLET_ETH_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_ETH_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_ETH_TARGET_WHITELIST_KEY' },
+  { label: 'SOL', coinKey: 'SOL_SOLANA_MAINNET', chainType: 'SOL', defaultMin: '0.01', defaultTopup: '0.01', defaultTargetMin: '0.01', envMinKey: 'GAS_WALLET_SOL_MIN', envTopupKey: 'GAS_WALLET_SOL_TOPUP', envTargetMinKey: 'GAS_WALLET_SOL_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_SOL_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_SOL_TARGET_WHITELIST_KEY' },
+  { label: 'TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '20', defaultTopup: '20', defaultTargetMin: '20', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'GAS_WALLET_TRX_TOPUP', envTargetMinKey: 'GAS_WALLET_TRX_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_TRX_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_TRX_TARGET_WHITELIST_KEY' },
+  { label: 'CatFee TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '20', defaultTopup: '50', defaultTargetMin: '20', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'CATFEE_TOPUP_TRX', envTargetMinKey: 'CATFEE_MIN_TRX', envTargetAddressKey: 'CATFEE_RECHARGE_ADDRESS', envTargetWhitelistKey: 'CATFEE_RECHARGE_WHITELIST_KEY', targetBalanceSource: 'catfee' },
 ];
 
 function envDecimal(env: Env, key: keyof Env, fallback: string): Decimal {
@@ -231,8 +231,8 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
         error = '自动资助未开启（GAS_WALLET_AUTO_TOPUP_ENABLED != true），仅告警';
       } else if (!whitelistKey) {
         error = `未配置 ${String(spec.envTargetWhitelistKey)}`;
-      } else if (availableForSponsorship.lt(min.plus(topup))) {
-        error = `Gas Wallet 储备不足：资助 ${topup.toString()} 后无法保留 ${min.toString()} ${spec.label}`;
+      } else if (availableForSponsorship.lt(topup)) {
+        error = `Gas Wallet 余额不足以完成单笔资助 ${topup.toString()} ${spec.label}`;
       } else {
         const hour = new Date().toISOString().slice(0, 13).replace(/[-T:]/g, '');
         try {
