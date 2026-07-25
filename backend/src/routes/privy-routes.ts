@@ -2251,8 +2251,10 @@ export function createCoboRoutes() {
     if (!txKey) return c.json({ ok: false, error: 'txKey is required' }, 400);
 
     try {
-      const { createSafeheronClient } = await import('../services/safeheron/client');
-      const client = createSafeheronClient(c.env as any);
+      const { createSafeheronClient, createSafeheronGasClient } = await import('../services/safeheron/client');
+      const client = txKey.startsWith('gas_sponsor:') || txKey.startsWith('gas2:')
+        ? createSafeheronGasClient(c.env as any)
+        : createSafeheronClient(c.env as any);
       const raw = await client.post('/v1/transactions/one', { customerRefId: txKey });
       return c.json({ ok: true, data: raw });
     } catch (err: any) {

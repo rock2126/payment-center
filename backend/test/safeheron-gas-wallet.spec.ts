@@ -230,7 +230,12 @@ describe('Safeheron Gas Wallet monitoring', () => {
       sourceAccountKey: 'gas-account',
       destinationWhitelistKey: 'eth-whitelist',
       coin: 'ETH',
-      idempotencyKey: 'gas_sponsor:gas-account:eth-whitelist:ETH:2026040107',
+      idempotencyKey: 'gas2:gas-account:eth-whitelist:ETH:2026040107',
+    }));
+    expect(mocks.gasPost).toHaveBeenCalledWith('/v1/coin/address/check', expect.objectContaining({
+      checkAddressValid: true,
+      checkAml: true,
+      checkContract: true,
     }));
   });
 

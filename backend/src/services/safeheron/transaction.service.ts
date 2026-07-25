@@ -421,23 +421,33 @@ export class SafeheronTransactionService {
       });
     }
 
-    const data = await this.client.post<{ txKey: string }>('/v3/transactions/create', {
-      sourceAccountKey: params.sourceAccountKey,
-      sourceAccountType: 'VAULT_ACCOUNT',
-      destinationAccountType: 'WHITELISTING_ACCOUNT',
-      destinationAccountKey: params.destinationWhitelistKey,
-      coinKey: params.coin,
-      txAmount: params.amount,
-      customerRefId: params.idempotencyKey,
-      txFeeLevel: 'MIDDLE',
-      note: params.note.slice(0, 180),
-      failOnContract: true,
-      failOnAml: true,
-    });
+    let data: { txKey: string };
+    try {
+      data = await this.client.post<{ txKey: string }>('/v3/transactions/create', {
+        sourceAccountKey: params.sourceAccountKey,
+        sourceAccountType: 'VAULT_ACCOUNT',
+        destinationAccountType: 'WHITELISTING_ACCOUNT',
+        destinationAccountKey: params.destinationWhitelistKey,
+        coinKey: params.coin,
+        txAmount: params.amount,
+        customerRefId: params.idempotencyKey,
+        txFeeLevel: 'MIDDLE',
+        note: params.note.slice(0, 180),
+        failOnContract: true,
+        failOnAml: true,
+      });
+    } catch (error) {
+      if (this.db) {
+        await this.db.update(schema.safeheronTransactions)
+          .set({ status: 'failed', updatedAt: new Date() })
+          .where(eq(schema.safeheronTransactions.txKey, params.idempotencyKey));
+      }
+      throw error;
+    }
 
     if (this.db) {
       await this.db.update(schema.safeheronTransactions)
-        .set({ safeheronTxId: data.txKey, updatedAt: new Date() })
+        .set({ safeheronTxId: data.txKey, status: 'pending', updatedAt: new Date() })
         .where(eq(schema.safeheronTransactions.txKey, params.idempotencyKey));
     }
 

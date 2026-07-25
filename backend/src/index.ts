@@ -208,7 +208,7 @@ export interface Env {
 	SAFEHERON_GAS_RSA_PRIVATE_KEY?: string;             // 己方为该 Key 生成的 RSA 私钥（PEM）
 	SAFEHERON_GAS_PLATFORM_PUBLIC_KEY?: string;         // Safeheron 为该 Key 下发的平台公钥（PEM）
 	SAFEHERON_GAS_ACCOUNT_KEY?: string;                 // 中央 Gas Wallet 的 Vault accountKey（必须显式设置）
-	GAS_WALLET_AUTO_TOPUP_ENABLED?: string;             // 'true' 才自动资助；缺省仅监控告警
+	GAS_WALLET_AUTO_TOPUP_ENABLED?: string;             // production/test 默认配置为 'true'；显式 'false' 可停用
 	GAS_WALLET_ETH_MIN?: string;
 	GAS_WALLET_ETH_TOPUP?: string;
 	GAS_WALLET_ETH_TARGET_MIN?: string;
@@ -760,7 +760,7 @@ export default {
 					console.error("❌ MUSD wallet balance check failed:", error);
 				}
 
-				// ⛽ Safeheron Gas Wallet（ETH/SOL/TRX 原生 gas）余额监控 + 自动补水（默认仅告警，见 GAS_WALLET_AUTO_TOPUP_ENABLED）
+				// ⛽ Safeheron Gas Wallet（ETH/SOL/TRX 原生 gas）余额监控 + 自动补水
 				console.log("⛽ Checking Safeheron gas wallet balances...");
 				try {
 					await checkAndTopUpGasWallet(env);

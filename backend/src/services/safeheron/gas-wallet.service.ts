@@ -12,7 +12,7 @@
  *   SAFEHERON_GAS_API_KEY / SAFEHERON_GAS_RSA_PRIVATE_KEY / SAFEHERON_GAS_PLATFORM_PUBLIC_KEY
  *     — Gas Wallet 专用 API Key 三件套（见 client.ts createSafeheronGasClient）
  *   SAFEHERON_GAS_ACCOUNT_KEY               — Gas Wallet 的 accountKey（必须显式配置）
- *   GAS_WALLET_AUTO_TOPUP_ENABLED            — 'true' 才真正资助目标，缺省仅监控告警
+ *   GAS_WALLET_AUTO_TOPUP_ENABLED            — production/test 默认配置为 'true'；显式设为 'false' 可停用
  *   GAS_WALLET_{ETH,SOL,TRX}_MIN / _TOPUP    — 中央储备下限 / 单次目标资助量
  *   GAS_WALLET_{ETH,SOL,TRX}_TARGET_MIN      — backend 目标钱包触发阈值
  *   GAS_WALLET_{ETH,SOL,TRX}_TARGET_ADDRESS / _TARGET_WHITELIST_KEY
@@ -57,6 +57,8 @@ const NATIVE_COINS: NativeCoinSpec[] = [
   { label: 'TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '20', defaultTopup: '20', defaultTargetMin: '20', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'GAS_WALLET_TRX_TOPUP', envTargetMinKey: 'GAS_WALLET_TRX_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_TRX_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_TRX_TARGET_WHITELIST_KEY' },
   { label: 'CatFee TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '20', defaultTopup: '50', defaultTargetMin: '20', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'CATFEE_TOPUP_TRX', envTargetMinKey: 'CATFEE_MIN_TRX', envTargetAddressKey: 'CATFEE_RECHARGE_ADDRESS', envTargetWhitelistKey: 'CATFEE_RECHARGE_WHITELIST_KEY', targetBalanceSource: 'catfee' },
 ];
+
+const SPONSOR_IDEMPOTENCY_PREFIX = 'gas2';
 
 function envDecimal(env: Env, key: keyof Env, fallback: string): Decimal {
   const raw = (env as any)[key];
@@ -170,9 +172,14 @@ async function validateSponsorshipTarget(
   const checked = await client.post<{ addressValid?: boolean; amlValid?: boolean; contract?: boolean }>('/v1/coin/address/check', {
     coinKey: spec.coinKey,
     address,
+    checkAddressValid: true,
+    checkAml: true,
+    checkContract: true,
   });
   if (!checked.addressValid || checked.amlValid === false || checked.contract) {
-    throw new Error('目标地址格式、AML 或合约地址检查未通过');
+    throw new Error(
+      `目标地址检查未通过（addressValid=${String(checked.addressValid)}, amlValid=${String(checked.amlValid)}, contract=${String(checked.contract)}）`,
+    );
   }
 }
 
@@ -278,7 +285,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
             chainType: spec.chainType,
             amount: topup.toString(),
             note: `Gas Wallet sponsor backend ${spec.label}`,
-            idempotencyKey: `gas_sponsor:${accountKey}:${whitelistKey}:${coin.coinKey}:${hour}`,
+            idempotencyKey: `${SPONSOR_IDEMPOTENCY_PREFIX}:${accountKey}:${whitelistKey}:${coin.coinKey}:${hour}`,
           });
           toppedUp = true;
           committedTopups.set(spec.coinKey, (committedTopups.get(spec.coinKey) ?? new Decimal(0)).plus(topup));
