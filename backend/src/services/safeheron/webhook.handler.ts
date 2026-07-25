@@ -52,9 +52,8 @@ app.post('/transaction', async (c) => {
   const client = createSafeheronClient(env);
   const { valid, payload } = await client.verifyAndDecryptWebhook(body);
   if (!valid || !payload) {
-    // 验签失败时仍返回 200，避免 Safeheron 重试 7 次
-    console.warn('[Safeheron] Webhook signature verification failed');
-    return c.json({ code: '200', message: 'SUCCESS' });
+    console.error('[Safeheron] Transaction webhook verification/decryption failed; requesting retry');
+    return c.json({ code: '400', message: 'INVALID_SIGNATURE' }, 400);
   }
 
   // 2. 解析解密后的 bizContent

@@ -23,7 +23,7 @@
 - **方向**:Safeheron → 我方
 - **加密**:`bizContent` / `key` 字段 AES-256-GCM 加密;验签原文 `bizContent=…&key=…&timestamp=…`(字典序),算法 `SHA256WithRSA`,用 **Safeheron 平台公钥**验签。
 - **处理**:解密后按 `transactionStatus` 映射内部状态(`COMPLETED→success`、`FAILED/CANCELLED→failed`、`REJECTED→rejected` …),更新 `safeheron_transactions`,并联动 `chain_task_log` 翻 confirmed/failed;失败态推 Lark 告警。
-- **响应**:**始终** `200 {"code":"200","message":"SUCCESS"}`。验签失败也返回 200,避免 Safeheron 重试 7 次(失败仅记日志)。需**幂等**(按 `txKey`/`customerRefId`)。
+- **响应**:合法回调返回 `200 {"code":"200","message":"SUCCESS"}`。验签或解密失败返回 HTTP 400,让 Safeheron 重试并在日志中暴露密钥/载荷配置问题。需**幂等**(按 `txKey`/`customerRefId`)。
 
 ### 2️⃣ `/webhook/safeheron/deposit` — 充值入账检测
 
