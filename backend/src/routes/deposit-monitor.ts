@@ -1698,6 +1698,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     const isConversionIntermediate =
       (chainId === 'SOL' && deposit.token !== 'USDC' && !isSolanaUsdtDirect) ||
       (chainId !== 'SOL' && env.DEPOSIT_DEBRIDGE_ENABLED === 'true');
+    const isSolanaUsdc = chainId === 'SOL' && deposit.token === 'USDC';
 
     // 🔥 用 onConflictDoUpdate 防止 transactionId UNIQUE 冲突（同一笔 txHash 重复检测时更新 userId）
     // TRON/EVM direct 模式没有真实 on-chain txHash，用 depositId 占位，确保 trade-core 每笔唯一（防 dedup 吞单）
@@ -1718,24 +1719,24 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       toAddress: effectiveToAddress,
       amount: deposit.rawAmount, // 原始金额（最小单位）
       txHash: effectiveTxHash,
-      status: 'completed',
+      status: isSolanaUsdc ? 'pending' : 'completed',
       confirmations: REQUIRED_CONFIRMATIONS[deposit.chain] ?? 1,
       requiredConfirmations: REQUIRED_CONFIRMATIONS[deposit.chain] ?? 1,
       sourceChainNetwork,
       sourceContractAddress,
       createdAt: now,
       updatedAt: now,
-      completedAt: now,
+      completedAt: isSolanaUsdc ? null : now,
     }).onConflictDoUpdate({
       target: coboSchema.chainDeposits.transactionId,
       set: {
         userId: tradeAccountId,
         walletId,
-        status: 'completed',
+        status: isSolanaUsdc ? 'pending' : 'completed',
         sourceChainNetwork,
         sourceContractAddress,
         updatedAt: now,
-        completedAt: now,
+        completedAt: isSolanaUsdc ? null : now,
       },
       // 🔥 webhook 与 Cron 轮询可能对同一笔 txHash 产生重复检测（同一 wallet 的两条扫描路径
       // 竞态读到同一游标）。一旦该行已是 completed，后续重复检测只应是 no-op，不能把
@@ -1764,7 +1765,6 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     }
 
     // ==================== Ledger 集成 ====================
-    const isSolanaUsdc = chainId === 'SOL' && deposit.token === 'USDC';
     const isSolanaNonUsdc = chainId === 'SOL' && deposit.token !== 'USDC';
     const isNonSolana = chainId !== 'SOL';
 

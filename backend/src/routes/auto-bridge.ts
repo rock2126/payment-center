@@ -2387,12 +2387,12 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
                 toAddress: order.toAddress,
                 amount: order.bscToSolanaDstAmount || order.rawAmount || order.amount,
                 txHash: null,
-                status: 'completed',
+                status: 'pending',
                 confirmations: 1,
                 requiredConfirmations: 1,
                 createdAt: now,
                 updatedAt: now,
-                completedAt: now,
+                completedAt: null,
               });
               
               // 📝 Ledger: 完成入金
@@ -2473,12 +2473,12 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               toAddress: order.toAddress,
               amount: order.dstAmount || order.rawAmount || order.amount,
               txHash: order.stage2TxHash || order.txHash || null,
-              status: 'completed',
+              status: 'pending',
               confirmations: 1,
               requiredConfirmations: 1,
               createdAt: now,
               updatedAt: now,
-              completedAt: now,
+              completedAt: null,
             });
             
             // 📝 Ledger: 完成入金

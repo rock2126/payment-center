@@ -223,8 +223,8 @@ app.post('/deposit', async (c) => {
   const client = createSafeheronClient(env);
   const { valid, payload } = await client.verifyAndDecryptWebhook(body);
   if (!valid || !payload) {
-    console.warn('[Safeheron] Deposit webhook signature verification failed');
-    return c.json({ code: '200', message: 'SUCCESS' });
+    console.warn('[Safeheron] Deposit webhook verification/decryption failed; requesting retry');
+    return c.json({ code: '400', message: 'INVALID_SIGNATURE' }, 400);
   }
 
   type DepositEvent = {
