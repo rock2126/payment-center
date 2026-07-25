@@ -409,9 +409,17 @@ export class SafeheronClient {
       const verifyKey = await importRsaVerifyKey(this.webhookPublicKeyPem);
       step = 'verify-sig';
       const verifyContent = `bizContent=${webhookBody.bizContent}&key=${webhookBody.key}&timestamp=${webhookBody.timestamp}`;
-      const valid = await rsaVerify(verifyKey, webhookBody.sig, verifyContent);
+      let valid = await rsaVerify(verifyKey, webhookBody.sig, verifyContent);
+      if (!valid && this.platformPublicKeyPem && this.platformPublicKeyPem !== this.webhookPublicKeyPem) {
+        step = 'verify-sig-platform-fallback';
+        const platformVerifyKey = await importRsaVerifyKey(this.platformPublicKeyPem);
+        valid = await rsaVerify(platformVerifyKey, webhookBody.sig, verifyContent);
+        if (valid) {
+          console.warn('[Safeheron] Webhook platform public key fallback accepted; update SAFEHERON_WEBHOOK_PUBLIC_KEY');
+        }
+      }
       if (!valid) {
-        console.warn('[Safeheron] Webhook sig invalid (step: verify-sig)');
+        console.warn(`[Safeheron] Webhook sig invalid (step: ${step})`);
         return { valid: false };
       }
       step = 'import-decrypt-key';
