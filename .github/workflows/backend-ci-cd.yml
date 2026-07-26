@@ -53,6 +53,12 @@ jobs:
       - name: Run unit tests
         run: npm run test:unit
 
+      # 挂载层「默认拒绝」的回归测试（test/workers/）跑真实 app 实例，需要 Workers 运行时语义，
+      # 所以走独立的 vitest.app.config.ts。上面那步的 glob 是 test/*.spec.ts（只有一层），
+      # 覆盖不到子目录 —— 2026-07-26 发现这 41 个用例自加入起就没在 CI 里跑过，故补此步。
+      - name: Run Workers-runtime tests
+        run: npm run test:workers
+
   deploy:
     name: Deploy
     needs: build-and-test

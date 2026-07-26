@@ -8,7 +8,10 @@ export default defineConfig({
 		hookTimeout: 10000, // 10 seconds for setup/teardown
 		reporter: ["verbose"],
 		include: ["test/**/*.spec.ts"],
-		exclude: ["node_modules/**", "dist/**"],
+		// test/workers/** 要在 Workers 运行时语义下跑（import 真实的 src/index，依赖 `cloudflare:` 模块），
+		// 本配置的 node 环境加载不了 `cloudflare:` 协议会直接报 ERR_UNSUPPORTED_ESM_URL_SCHEME。
+		// 它们由 vitest.app.config.ts 承载 —— `npm run test:workers`，CI 里是独立一步。
+		exclude: ["node_modules/**", "dist/**", "test/workers/**"],
 		coverage: {
 			provider: 'v8',
 			reporter: ['text', 'json', 'html', 'lcov'],

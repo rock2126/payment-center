@@ -17,6 +17,7 @@
     "test:all": "tsx all-in-one-test.ts",
     "test:all:coverage": "tsx all-in-one-test.ts --coverage",
     "test:unit": "vitest run test/*.spec.ts --exclude test/integration.spec.ts test/performance.spec.ts test/security.spec.ts",
+    "test:workers": "vitest run --config vitest.app.config.ts",
     "test:integration": "vitest run test/integration.spec.ts",
     "test:performance": "vitest run test/performance.spec.ts",
     "test:security": "vitest run test/security.spec.ts",
