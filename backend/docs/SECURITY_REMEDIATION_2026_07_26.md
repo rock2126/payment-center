@@ -16,16 +16,30 @@
 制裁/高风险地址筛查此前是一个**永远为空的 `Set`**（`riskControl.ts` 里注释写着「示例：从合规数据库加载」），
 即 `checkHighRiskAddress` 在所有调用点都是空转。现在改成 fail-closed：名单未配置 = 拒绝。
 
-三种合法配置，选一个：
+> ✅ **已于 2026-07-26 执行**：production / test / development 三个环境均设为
+> `HIGH_RISK_ADDRESSES=none`。**这不是"配好了"，只是解除了 fail-closed 阻塞。**
+> 合规侧仍需提供真实名单，见下方 (a)。
+
+三种合法配置：
 
 ```bash
-# (a) 真实名单（推荐）
+# (a) 真实名单（合规侧应尽快改到这里）
 npx wrangler secret put HIGH_RISK_ADDRESSES        # 逗号分隔地址
-# (b) 明确声明"就是不需要筛查"（名单为空但已配置）
+#     或往 D1 表灌数据，无需改代码也无需重新部署：
+#     CREATE TABLE high_risk_addresses (address TEXT PRIMARY KEY, active INTEGER NOT NULL DEFAULT 1);
+#     env 的 none 与 D1 名单是**并集**，灌了数据就自动生效（5 分钟缓存）
+# (b) 明确声明"就是不需要筛查" —— 当前采用
 npx wrangler secret put HIGH_RISK_ADDRESSES        # 值填字面量 none
-# (c) 先放行只告警（限时过渡）
+# (c) 放行但每次告警（不推荐，见下）
 npx wrangler secret put RISK_SCREENING_MODE        # 值填 warn
 ```
+
+**为什么选 (b) 而不是 (c)**：`warn` 模式在名单未配置时**每次调用都 `console.error`**，
+而 `console.error` 接了全局 Lark 告警 hook —— 等于每笔出金往运维群刷一条，
+正好会淹没真实告警（这本身就是审计列出的风险之一）。
+`none` 则把 `configured` 置为 true、静默放行，行为与整改前的空名单**完全一致**，
+但值本身（字面量 `none`）留下了"这是一个明确决定"的痕迹，而不是像以前那样
+看着有筛查、实际是个永远为空的 Set。
 
 也支持 D1 表 `high_risk_addresses(address, active)`（表不存在会被容忍，5 分钟缓存），
 方便合规后续自己维护、无需改代码。
@@ -37,9 +51,24 @@ npx wrangler secret put RISK_SCREENING_MODE        # 值填 warn
 
 现在是真正的 2-of-2，且审批人身份必须来自按人分发的凭证：
 
+> ⏳ **未配置**（三个环境都没有）。我没有代设 —— 需要先确定**谁是审批人**，
+> 而且生成的 key 必须安全地交到本人手上，不能经由对话记录。
+
 ```bash
-npx wrangler secret put ADMIN_OPERATOR_KEYS   # 形如 alice:<32位随机>,bob:<32位随机>
+# 1) 生成（把 alice/bob 换成真实审批人标识，至少两个不同的人）
+python3 - <<'EOF'
+import secrets
+ops = ["alice", "bob"]          # ← 改成真实审批人
+print(",".join(f"{o}:{secrets.token_urlsafe(32)}" for o in ops))
+EOF
+
+# 2) 写入（三个环境各自执行；生产与 test 建议用不同的 key）
+npx wrangler secret put ADMIN_OPERATOR_KEYS            # production
+npx wrangler secret put ADMIN_OPERATOR_KEYS --env=test
 ```
+
+未配置时 `POST /withdrawl/approval` 返回 503 —— 影响面仅限**大额出金的人工审批**这一个接口，
+不影响低于阈值的正常出金。
 
 调用方改为带 `X-Operator-Id` + `X-Operator-Key`（body 里的 `approver` 会被忽略）。
 **刻意不复用 `ADMIN_API_KEY`**：同一把 key 既发起又审批的话，"双人审批"只是账面上的两栏。
@@ -50,16 +79,38 @@ npx wrangler secret put ADMIN_OPERATOR_KEYS   # 形如 alice:<32位随机>,bob:<
 浏览器包）。`Env` 里早就写了「Set via: wrangler secret put LIFI_API_KEYS」，但代码从没真正只依赖它。
 现在 env 是唯一来源，**故意不留硬编码回退** —— 回退的存在会让「换成 secret」失去意义。
 
+> ✅ **production 已有该 secret**（整改前就配过），所以生产不受影响。
+> ⚠️ **test / development 未配** → 这两个环境的 LiFi 跨链不可用。
+> 我没有代设：现有那 10 把 key 已随源码入库泄露，应先在 LI.FI 后台轮换，
+> 不要把泄露的 key 再灌一遍。
+
 ```bash
-npx wrangler secret put LIFI_API_KEYS
+npx wrangler secret put LIFI_API_KEYS --env=test
 # 值为 JSON 数组字符串：[{"name":"m1","apiKey":"..."},{"name":"m2","apiKey":"..."}]
 ```
 
 ### 4. 应用 D1 迁移（两张新表）
 
+> ✅ **已于 2026-07-26 执行完毕**（production 与 test 均验证 2 表 + 2 索引到位）。
+> 下面命令保留供 dev 或重建环境时使用。
+
+⚠️ 注意各环境的 D1 **库名不同**，不能靠 `--env` 解析（初版文档这里写错了）：
+
+| env | database_name | database_id |
+|---|---|---|
+| production | `d1-safeheron-database` | `94e21e41-8b30-486c-9ea4-075b9e60fc5d` |
+| test | `d1-safeheron-database-test` | `b15f3bc1-943f-4b7d-adc4-a39fdcc04b83` |
+| development | `d1-safeheron-database-dev` | `4ca9c089-a47b-4a6a-8d74-d0ac847f7c67` |
+
 ```bash
-npx wrangler d1 execute d1-safeheron-database --remote --env=''   --file=./drizzle/safeheron/0001_cosigner_security_guards.sql
-npx wrangler d1 execute d1-safeheron-database --remote --env=test --file=./drizzle/safeheron/0001_cosigner_security_guards.sql
+cd backend
+npx wrangler d1 execute d1-safeheron-database      --remote --file=./drizzle/safeheron/0001_cosigner_security_guards.sql
+npx wrangler d1 execute d1-safeheron-database-test --remote --file=./drizzle/safeheron/0001_cosigner_security_guards.sql
+npx wrangler d1 execute d1-safeheron-database-dev  --remote --file=./drizzle/safeheron/0001_cosigner_security_guards.sql
+
+# 验证（应返回 2 表 + 2 索引）
+npx wrangler d1 execute d1-safeheron-database --remote \
+  --command "SELECT type,name FROM sqlite_master WHERE name IN ('cosigner_spend_ledger','safeheron_callback_seen','idx_cosigner_spend_bucket','idx_sf_callback_seen_at')"
 ```
 
 - `cosigner_spend_ledger` —— Co-Signer 每小时累计支出明细账
