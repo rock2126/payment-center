@@ -326,23 +326,25 @@ UPDATE api_keys SET status='revoked' WHERE key_hash LIKE 'sha256-%-hash';
 模块内没有任何 `parseFloat` / `parseInt` / `Number()`，非法输入抛带字段名的 `AmountError`（映射 400）。
 **12 个文件已全部接入。**
 
-### 🔴 含义变更：`/api/musd/burn` 与 `/admin/musd/warm-transfer`
+### 🔴 含义变更：只有 `/admin/musd/warm-transfer`
 
-这 6 个 admin 端点此前的单位约定不一致：
+⚠️ **本文初版这张表是错的**，把 `/api/musd/burn` 也列成了「人类单位 → 微单位」。
+复核时对比 `main` 的实际代码后确认：`burn` 走的是 `burnMusdDirect` 里的 `BigInt(amount)`，
+从来就是微单位。**只有 `/warm-transfer` 一个端点真的变了。**
 
-| 端点 | 改动前 | 改动后 |
-|---|---|---|
-| `/api/musd/mint`、`/mint-by-address`、`/warm-mint`、`/warm-burn` | 微单位（裸 `BigInt(amount)`） | 微单位 —— **不变**，只是校验变严 |
-| `/api/musd/burn` | **人类单位**（`String(amount)` → `parseAmountToBigInt`，整数 ×1e6） | **微单位** |
-| `/admin/musd/warm-transfer` | **人类单位**（同上） | **微单位** |
+| 端点 | 改动前 | 改动后 | 变了吗 |
+|---|---|---|---|
+| `/api/musd/mint`、`/mint-by-address` | 微单位（裸 `BigInt`） | 微单位 | 否，仅校验变严 |
+| `/api/musd/burn` | 微单位（`burnMusdDirect` 内 `BigInt`） | 微单位 | **否** |
+| `/admin/musd/warm-mint`、`/warm-burn` | 微单位（裸 `BigInt`） | 微单位 | 否，仅校验变严 |
+| `/admin/musd/warm-transfer` | **人类单位**（`parseAmountToBigInt`，整数 ×1e6） | **微单位** | **是，1e6** |
 
-即 `{"amount":"10"}` 在这两个端点上：**以前 = 10 MUSD，现在 = 10 微单位 = 0.00001 MUSD**。
+`{"amount":"10"}` 在 `/warm-transfer` 上：以前 = 10 MUSD，现在 = 10 微单位 = 0.00001 MUSD。
+偏差方向保守（旧调用方会少动 1e6 倍，不会多动），但仍需改。
+全仓库扫过：**没有任何代码调用它**，要改的只有文档与人工操作手册 ——
+`docs/design/MUSD四钱包-资金流与对接.md:112,116,128`、
+`docs/design/交易所钱包系统升级需求文档.md:151`。
 
-现在服务层（`musd.ts` 的 `parseAmountMicro`）与全部 6 个端点统一为微单位，
-不再存在「同一个 body 在不同端点差 1e6 倍」。**但调用这两个端点的运维脚本/手册必须改**：
-10 MUSD 要写 `"10000000"`。
-偏差方向是保守的（旧调用方会少动 1e6 倍，不会多动），但仍然是错的。
-接口报错信息里已带提示「本接口 amount 为微单位整数，10 MUSD = "10000000"」。
 
 ### 顺手修掉的真实缺陷
 
@@ -389,3 +391,82 @@ const micro = BigInt(raw);                  // 再用同一个解析器
 
 **改动全部留在工作区（已 staged），未 commit、未 push。** 当前分支是 `main`，
 而 CI 在 push 到 main 时直接部署生产 —— 请确认 test 环境验证通过后再合。
+
+---
+
+## 十、上线前复核发现（2026-07-26 第二轮，已修）
+
+对全部改动做了一轮以「会不会打坏正常功能」为唯一问题的复核（4 个方向并行 + 真实请求验证）。
+抓到 6 个真实回归，均已修复；另有若干需要运维决策的项列在下面。
+
+### 已修：会打坏正常功能的
+
+1. **挂载层默认拒绝此前是空操作。** `PUBLIC_PATHS` 里有根路径 `'/'`，而白名单判定用
+   「以 `/` 结尾就按前缀匹配」来推断 —— `'/'.endsWith('/')` 为真 ⇒ `startsWith('/')`
+   对任何路径都成立 ⇒ 整层门禁失效。类型检查和静态审查都看不出来，是**用真实请求打出来的**。
+   现已拆成 `PUBLIC_EXACT` / `PUBLIC_PREFIX` 两个数组并加启动断言（前缀表里出现 `'/'` 直接启动失败）。
+   回归测试见 `test/workers/default-deny.spec.ts`（41 例），**别删**。
+
+2. **每一笔 `changeType=4/6` 出款都会 500。** Java 的 `trade_solana_sync.amount` 是
+   `decimal(24,8)`，`PrivyTransferRequest` 用 `toPlainString()`（没有 `stripTrailingZeros`），
+   所以线上永远收到 8 位小数 `{"amount":"10.00000000"}`；而新解析器小数位超过币种精度时
+   刻意抛 `TOO_MANY_DECIMALS` ⇒ 100% 出款 500 后 Java 无限重试。
+   `parseMusdPayoutAmount` 已改为超精度按第 7 位四舍五入（与同分支 `/withdraw` 的
+   `decimalToMicro` 语义一致），并在真会丢精度时打 warn。已用真实报文实测。
+
+3. **`WITHDRAW_REQUIRE_WHITELIST` 默认值改回 `false`。** 默认 `true` 会把目的地址不在
+   Safeheron 白名单的出金全部转去 2-of-2 审批 —— 而用户提现目标就是自己的外部地址、
+   几乎从不在白名单里，等于**所有**出金进队列；而队列当前排不掉（`ADMIN_OPERATOR_KEYS`
+   三个环境未配 + 管理后台没有发 `X-Operator-*` 的 UI）。等凭证与 UI 就绪后再显式打开。
+
+4. **Co-Signer 的 `type` 现在同时接受带/不带 `_APPROVAL` 后缀。** 厂商文档自相矛盾：
+   类型表写 `TRANSACTION`，可执行示例报文与判定代码写 `TRANSACTION_APPROVAL`。
+   而整改前的代码是 `if (type !== 'TRANSACTION') return APPROVE` —— 若线上真值带后缀，
+   **旧代码是在无条件批准一切**，所以「线上一直好着」不能证明这个字符串是对的。
+   猜错的代价是所有托管出金与平台发放被拒（REJECT 在 Safeheron 侧是终态），
+   而兜底的代价为零。**真值确认后可以收紧。**
+
+5. **`detail.hashs` 不再无条件拒绝。** 厂商 payload 表里 `hashs` 与 `dataList` 是并列字段
+   且没说互斥；若线上两者共存，原判定会拒掉每一笔 MPC_SIGN。改为**仅在 `dataList` 缺失时**
+   因裸哈希拒绝 —— 安全性质不变（仍然拒绝无法还原语义的签名）。
+
+6. **瞬时故障产生的 REJECT 不再被缓存。** Co-Signer 的决定会落库防重放，而 REJECT 是终态：
+   一次 D1 抖动或取价失败产生的 REJECT 被缓存 48h 后，接下来上万次重试全部复用它，
+   修好根因也救不回来（且没有清除该行的管理接口）。现在 `CosignerDecisionResult.transient`
+   区分「策略判定」与「内部故障」，后者不落库并返回 503 让对方重试。
+
+7. **回调时间窗默认 5min → 25h。** Safeheron 重试阶梯是 30s→1m→5m→1h→12h→24h，
+   文档没说重试是否换新 timestamp；若沿用原报文，5 分钟窗口会丢掉 1h 之后的 4 次重试 ——
+   那是漏账。防重放已由 `safeheron_callback_seen` 的 sig 去重表承担，放宽窗口几乎不损失安全性。
+
+8. **补 3 条本该公开的路径**：`/api/solana-wallet/balance`（handler 自己标注「公开链上数据，
+   无需认证」，前端 Swap 弹窗匿名调用）、`/api/verify/withdraw-message`、`/api/verify/check-token`。
+
+9. **清掉一个字面 NUL 字节**（`withdrawalApproval.ts:145`）。它让 `git diff` 把整个文件显示成
+   `Bin` —— 一个安全关键文件在 PR 里**看不到任何 diff**；也让 `grep`/`rg` 把该文件判为二进制
+   并静默跳过，任何基于 grep 的审计（「还有没有 parseFloat」「谁调用了 X」）会永久漏掉它。
+
+### 仍需你决策 / 运维处理的
+
+- **`/api/solana-wallet/transfer` 与 `/api/swap/withdraw` 目前无法使用。** `verifyCode` 变成
+  强制（`walletSignature` 不再算第二因子，因为它验的是攻击者自选的目的地址、证明不了任何事），
+  但**前端没有任何 OTP 流程** —— 全仓库搜不到 `/api/verify` 的调用。
+  注意这在 `main` 上已经是坏的（旧代码要求二者之一，而前端两个都不传），不是本次引入；
+  但本次移除了那条不安全的旁路，所以必须真的把 OTP 流程做出来。
+- **管理后台审批 UI 要发 `X-Operator-Id` / `X-Operator-Key`**，nginx 只注入 `X-API-Key`
+  并且会清掉 `Authorization`。在此之前审批接口 401/503。
+- **Java 侧要处理 `/api/v1/withdraw` 新增的 202（审批中）与 409（付款在途）**。
+  当前实现把 2xx 一律当成功，会把 202 读成「出金成功但 txHash 为空」；409 绝不能重播。
+- **Co-Signer 的 `hot` 档限额第一次真正生效**：单笔 $5,000 / 每小时 $100,000。
+  MPC_SIGN 此前是无条件放行，所以结算/返佣/活动发放从来没有上限。
+  上线前请查一下真实分布：`SELECT MAX(amount), COUNT(*) FROM musd_transactions WHERE ...`
+  按小时分组。若 p99 接近 $5,000，用 `COSIGNER_HOURLY_LIMIT_USD_HOT` 调高，或给
+  MUSD 发放单独分档（现在它们落在默认的 `hot`）。
+- **`settlement.ts` 的 1e6 修复有一个链上后果**：旧代码上链金额少了 1e6 倍，所以 MUSD_LD 金库
+  与用户 MUSD 链上余额可能并不足以支撑现在（正确的）转账额。这些路径首次真实运行时
+  预计会遇到余额不足，需要先对账补仓。
+- **`/etc/nginx/secrets/mullet-admin-key.conf` 必须在新容器启动前就在宿主机上建好**，
+  否则 nginx 拒绝启动、整个管理后台不可用（不只是 Worker 代理那一段）。
+- **Cobo 回调（`/api/v1/webhooks/cobo`）实际上从 2026-03-26 起就一直是 401**：
+  `/api/v1/*` 的 `ADMIN_API_KEY` 网关早于本次改动，而 Cobo 用 `BIZ-API-*` 头签名。
+  这与本文第二节「Cobo 代码仍在运行」的说法不一致，需要确认 Cobo 通道是否还在用。

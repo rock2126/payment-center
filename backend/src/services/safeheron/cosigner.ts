@@ -323,6 +323,15 @@ export interface CosignerDecisionResult {
   decision: ApprovalDecision;
   reason: string;
   delayMs?: number;
+  /**
+   * true = 这个 REJECT 来自**内部故障**（D1 不可用、取价全挂、反序列化异常…），不是策略判定。
+   *
+   * 为什么必须区分：Co-Signer 的决定会落库缓存（防重放/防重复评估），而 REJECT 在 Safeheron
+   * 侧是终态。若把一次 D1 抖动产生的 REJECT 也缓存下来，接下来 24 小时的上万次重试都会复用
+   * 这个拒绝 —— 修好根因也救不回来，只能手工删 safeheron_callback_seen 的行，而且没有
+   * 对应的管理接口。所以 transient 的 REJECT 一律不缓存，并让调用方返回 5xx 让对方重试。
+   */
+  transient?: true;
 }
 
 /**
@@ -338,8 +347,22 @@ export async function evaluateCosignerRequest(
   const { approvalId, type } = bizContent;
   const detail = (bizContent.detail ?? bizContent.customerContent) as Record<string, unknown> | undefined;
 
+  // ⚠️ 同时接受带与不带 `_APPROVAL` 后缀的写法。
+  //
+  // 官方文档自相矛盾：类型表里写的是 TRANSACTION / MPC_SIGN / WEB3_SIGN，但可执行示例
+  // （references/js|java|go|python/COSIGNER.md）里的实际报文和判定代码用的是
+  // `TRANSACTION_APPROVAL`。而整改前的代码是 `if (type !== 'TRANSACTION') return APPROVE`，
+  // 也就是说：**假如线上真值带后缀，旧代码会无条件批准一切**，L1 的 $100 闸门和小时上限
+  // 从来没生效过，而唯一的症状只是一行没人看的日志。所以"线上一直好着"并不能证明
+  // 这个字符串是对的。
+  //
+  // 同一处已经对 detail/customerContent 两种拼法做了兜底（见上一行），却没对 type 做 ——
+  // 补上。代价为零，而猜错的代价是所有托管出金与平台发放全部被拒（且 REJECT 在
+  // Safeheron 侧是终态）。真值确认后可以收紧。
+  const normalizedType = String(type ?? '').trim().replace(/_APPROVAL$/, '');
+
   try {
-    switch (type) {
+    switch (normalizedType) {
       case 'TRANSACTION':
         return await evaluateTransactionApproval(env, approvalId, detail as unknown as TransactionApprovalDetail);
 
@@ -354,13 +377,17 @@ export async function evaluateCosignerRequest(
       default:
         // ⚠️ 这里原来是"其他类型默认批准"，等于对 MPC_SIGN/WEB3_SIGN 的原始字节签名盲批。
         // 现在 fail-closed：WEB3_SIGN（本平台不使用）与任何未知类型一律拒 + 告警。
-        await triggerAlert(env, `[Co-Signer] REJECT: 未支持的审批类型 type=${type}（fail-closed）approvalId=${approvalId}`);
+        await triggerAlert(
+          env,
+          `[Co-Signer] REJECT: 未支持的审批类型 type=${type}（归一化后=${normalizedType}，fail-closed）approvalId=${approvalId}`,
+        );
         return { approvalId, decision: 'REJECT', reason: `Unsupported approval type: ${type}` };
     }
   } catch (e: any) {
-    // 评估链路里任何异常（D1 不可用、取价异常、反序列化失败…）一律拒绝
+    // 评估链路里任何异常（D1 不可用、取价异常、反序列化失败…）一律拒绝，
+    // 但标记为 transient：不缓存、让 Co-Signer 重试（见 CosignerDecisionResult.transient）
     await triggerAlert(env, `[Co-Signer] REJECT: 策略评估异常（fail-closed）type=${type} approvalId=${approvalId}: ${e?.message ?? e}`);
-    return { approvalId, decision: 'REJECT', reason: `Policy evaluation error: ${e?.message ?? e}` };
+    return { approvalId, decision: 'REJECT', reason: `Policy evaluation error: ${e?.message ?? e}`, transient: true };
   }
 }
 
@@ -519,15 +546,19 @@ async function evaluateMpcSignApproval(
   };
 
   if (!sourceAccountKey) return reject('缺少 sourceAccountKey');
-  if ((detail?.hashs?.length ?? 0) > 0) {
-    // 只给哈希 ⇒ 无法还原被签内容，等于盲签，坚决不放行
-    return reject('detail.hashs 形式的裸哈希签名无法校验语义');
+  const dataList = detail?.dataList ?? [];
+  // 裸哈希无法还原被签内容 ⇒ 等于盲签，不放行。
+  // 但**只在 dataList 缺失时**因 hashs 拒绝：厂商 payload 表里 hashs 与 dataList 是并列字段
+  // （references/js/COSIGNER.md 的 MPC_SIGN_APPROVAL 表两者都列了，且没说互斥），
+  // 若线上两者共存而这里无条件拒 hashs，结果是每一笔 MPC_SIGN 都被拒 —— 而 REJECT 在
+  // Safeheron 侧是终态。有 dataList 就按 dataList 逐指令校验，安全性质不变。
+  if ((detail?.hashs?.length ?? 0) > 0 && dataList.length === 0) {
+    return reject('detail 只给了 hashs（裸哈希）而没有 dataList，无法校验被签语义');
   }
   const signAlg = String(detail?.signAlg ?? '').toLowerCase();
   if (signAlg && signAlg !== 'ed25519') {
     return reject(`不支持的 signAlg=${detail?.signAlg}（平台只用 Solana Ed25519）`);
   }
-  const dataList = detail?.dataList ?? [];
   if (dataList.length !== 1 || typeof dataList[0]?.data !== 'string') {
     return reject(`dataList 必须恰好 1 条被签 message（实际 ${dataList.length} 条）`);
   }

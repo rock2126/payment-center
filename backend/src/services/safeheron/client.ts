@@ -15,7 +15,7 @@
  *   SAFEHERON_COSIGNER_PUBLIC_KEY   — Co-Signer 二进制程序的 RSA 公钥（PEM），用于验证 Co-Signer 回调
  *   SAFEHERON_CALLBACK_PRIVATE_KEY  — 回调服务私钥（PEM），用于签名 Co-Signer 响应（默认使用 SAFEHERON_RSA_PRIVATE_KEY）
  *   SAFEHERON_API_BASE_URL          — 默认 https://api.safeheron.vip
- *   SAFEHERON_CALLBACK_MAX_SKEW_MS  — 回调时间戳容差（默认 300000 = 5min），超出即拒（防重放）
+ *   SAFEHERON_CALLBACK_MAX_SKEW_MS  — 回调时间戳容差（默认 90000000 ≈ 25h，覆盖 Safeheron 完整重试阶梯）
  *   SAFEHERON_SKIP_RESPONSE_SIG_VERIFY — 仅应急："true" 时跳过 API 响应验签（每次调用都会告警，勿常开）
  */
 
@@ -404,7 +404,14 @@ export class SafeheronClient {
   constructor(env: Env, overrides?: SafeheronClientOverrides) {
     this.db = env.D1_SAFEHERON_DATABASE;
     const skew = parseInt(String((env as any).SAFEHERON_CALLBACK_MAX_SKEW_MS ?? ''), 10);
-    this.callbackMaxSkewMs = Number.isFinite(skew) && skew > 0 ? skew : 300_000;
+    // 默认 25 小时，而不是 5 分钟。
+    //
+    // Safeheron 的失败重试阶梯是 30s→1m→5m→1h→12h→24h。文档没有说明重试是否重新签名、
+    // 换新 timestamp；若沿用原始报文，5 分钟的窗口会把 1h 之后的 4 次重试全部判为过期丢弃
+    // —— 那是漏账，代价远高于重放。而防重放这件事已经由 safeheron_callback_seen 的
+    // sig 去重表兜住了，时间窗只是第二道，放宽它几乎不损失安全性。
+    // 同步回调（Co-Signer）另有 ±5s 的响应时限约束，不受这个值影响。
+    this.callbackMaxSkewMs = Number.isFinite(skew) && skew > 0 ? skew : 90_000_000;
     this.skipResponseSigVerify = String((env as any).SAFEHERON_SKIP_RESPONSE_SIG_VERIFY ?? '') === 'true';
     this.apiKey = overrides?.apiKey ?? env.SAFEHERON_API_KEY ?? '';
     this.privateKeyPem = overrides?.privateKeyPem ?? env.SAFEHERON_RSA_PRIVATE_KEY ?? '';

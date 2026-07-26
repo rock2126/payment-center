@@ -484,8 +484,10 @@ app.post('/cosigner', async (c) => {
   try {
     cached = await client.lookupCallbackSig(seenKey);
   } catch (e: any) {
-    console.error(`[Safeheron] Co-Signer 决定缓存不可读（fail-closed REJECT）approvalId=${approvalId}: ${e?.message ?? e}`);
-    return c.json(await client.buildCosignerResponse(approvalId, 'REJECT'));
+    // 决定缓存读不出来是**内部故障**，不是策略判定。给出终态 REJECT 会把一次 D1 抖动
+    // 变成永久拒绝（Safeheron 侧 REJECT 是终态），所以这里返回 5xx 让 Co-Signer 重试。
+    console.error(`[Safeheron] Co-Signer 决定缓存不可读，返回 5xx 让对方重试 approvalId=${approvalId}: ${e?.message ?? e}`);
+    return c.json({ error: 'cosigner decision cache unavailable, please retry' }, 503);
   }
   if (cached?.decision === 'APPROVE' || cached?.decision === 'REJECT') {
     console.log(`[Safeheron] Co-Signer 复用已记录决定 approvalId=${approvalId} decision=${cached.decision}`);
@@ -494,6 +496,16 @@ app.post('/cosigner', async (c) => {
 
   // 3. 策略评估
   const result = await evaluateCosignerRequest(bizContent, env);
+
+  // 3.5 内部故障导致的 REJECT 不落库、不回终态 —— 让 Co-Signer 5s 后重试再评估一次。
+  //     否则一次 D1/取价抖动就会被缓存 48h，之后所有重试都复用这个拒绝。
+  if (result.transient) {
+    console.error(
+      `[Safeheron] Co-Signer 评估遇内部故障，不缓存决定、返回 5xx 让对方重试 ` +
+      `approvalId=${approvalId} reason=${result.reason}`,
+    );
+    return c.json({ error: 'cosigner evaluation transiently failed, please retry' }, 503);
+  }
 
   // 4. 决定落库；记不下来就不放行（否则重放/重试不可控）
   try {

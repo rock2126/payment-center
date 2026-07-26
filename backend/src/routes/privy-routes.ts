@@ -548,14 +548,21 @@ export function createCoboRoutes() {
         // toAddress 原来无条件走 Safeheron ONE_TIME_ADDRESS（任意地址都能收款）。
         // 现在优先走已审批白名单（WHITELISTING_ACCOUNT，见 transaction.service.transferToWhitelist）；
         // 目标不在白名单时不再静默放行，而是要求走双人审批流程。
-        // WITHDRAW_REQUIRE_WHITELIST=false 可退回旧行为（仅告警），默认 'true'。
+        // WITHDRAW_REQUIRE_WHITELIST='true' 才启用；**默认 false**（保持整改前行为）——
+        // 原因见下方 requireWhitelist 处的注释（默认开会把所有出金冻在排不掉的审批队列里）。
         // TODO(index.ts): add WITHDRAW_REQUIRE_WHITELIST to Env
         //
         // 放在 MUSD 回收之前是关键：一旦回收完再返回 202，用户的 MUSD 已经被收走却没有付款。
         let sfWhitelistKey: string | null = null;
         if (withdrawalProvider === 'safeheron') {
+          // ⚠️ 默认 **false**（保持整改前行为），必须显式设 'true' 才启用。
+          // 用户提现的目标就是自己的外部地址，几乎从不在 Safeheron 白名单里 ——
+          // 默认开启等于把**所有**出金塞进 2-of-2 审批队列。而该队列当前排不掉：
+          // ADMIN_OPERATOR_KEYS 三个环境都没配（resolveOperator 直接 503），管理后台
+          // 也还没有发 X-Operator-Id/Key 的 UI。默认开启 = 出金全冻。
+          // 等运维凭证与后台 UI 就绪后再显式打开。
           const requireWhitelist =
-            String((c.env as any).WITHDRAW_REQUIRE_WHITELIST ?? 'true').trim().toLowerCase() !== 'false';
+            String((c.env as any).WITHDRAW_REQUIRE_WHITELIST ?? 'false').trim().toLowerCase() === 'true';
           try {
             const { createWhitelistService } = await import('../services/safeheron/whitelist.service');
             const entry = await createWhitelistService(c.env).findByAddress(toAddress!);

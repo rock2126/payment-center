@@ -69,9 +69,51 @@ export function parseMusdPayoutAmount(amount: bigint | string | number, field = 
     return amount;
   }
   const raw = typeof amount === 'string' ? amount.trim() : amount;
-  return typeof raw === 'string' && raw.includes('.')
-    ? parseDecimalAmount(raw, MUSD_DECIMALS, { field })   // 人类可读小数，如 "10.5" → 10500000n
-    : parseMicroAmount(raw, { field });                    // 微单位整数，如 "10500000"
+  if (typeof raw === 'string' && raw.includes('.')) {
+    // ⚠️ 这里**必须**容忍超过 6 位的小数，不能直接用 parseDecimalAmount。
+    //
+    // Java 侧 trade_solana_sync.amount 是 decimal(24,8)，而 PrivyTransferRequest 用的是
+    // BigDecimal.toPlainString()（没有 stripTrailingZeros），所以线上收到的永远是 8 位小数：
+    // {"amount":"10.00000000"}。parseDecimalAmount 在小数位超过币种精度时抛 TOO_MANY_DECIMALS
+    // （刻意不截断），于是 changeType=4/6 的每一笔出款都会 500，Java 标记失败后无限重试。
+    // 这是一个被实测确认过的回归，不是理论边界。
+    //
+    // 语义与同分支 /api/v1/withdraw 用的 decimalToMicro 对齐：按第 7 位四舍五入。
+    // 只在「多出来的位全是 0」这种无损情况静默通过；真正会丢精度时打一条 warn 留痕。
+    return parseMusdDecimalWithRounding(raw, field);
+  }
+  return parseMicroAmount(raw, { field });                  // 微单位整数，如 "10500000"
+}
+
+/**
+ * 人类可读小数 → MUSD 微单位，超出 6 位按第 7 位四舍五入（半进位）。
+ * 全程字符串/BigInt，不经过浮点。
+ */
+function parseMusdDecimalWithRounding(raw: string, field: string): bigint {
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(raw);
+  if (!m) {
+    // 交给严格解析器给出统一的报错信息（0x/科学计数法/负号/千分位等都在这里被拒）
+    return parseDecimalAmount(raw, MUSD_DECIMALS, { field });
+  }
+  const intPart = m[1]!;
+  const fracRaw = m[2] ?? '';
+  if (fracRaw.length <= MUSD_DECIMALS) {
+    return parseDecimalAmount(raw, MUSD_DECIMALS, { field });
+  }
+  const frac = fracRaw.padEnd(MUSD_DECIMALS + 1, '0');
+  let micro = BigInt(intPart) * 10n ** BigInt(MUSD_DECIMALS) + BigInt(frac.slice(0, MUSD_DECIMALS));
+  if (Number(frac[MUSD_DECIMALS]) >= 5) micro += 1n;
+  const dropped = fracRaw.slice(MUSD_DECIMALS);
+  if (/[1-9]/.test(dropped)) {
+    console.warn(
+      `[PlatformPayout] ${field} 小数位超过 MUSD 精度且非零，已按第 ${MUSD_DECIMALS + 1} 位四舍五入: ` +
+      `${raw} → ${micro} 微单位（丢弃 "${dropped}"）`,
+    );
+  }
+  if (micro <= 0n) {
+    throw new AmountError('NOT_POSITIVE', field, `四舍五入后为 0，拒绝上链: ${raw}`);
+  }
+  return micro;
 }
 
 /** 内部别名（保留原调用点命名） */

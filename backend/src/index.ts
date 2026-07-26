@@ -367,20 +367,31 @@ app.use('*', responseWrapper);
 //   · Provider webhook 靠签名而不是请求头凭证鉴权，必须放行，否则回调全断。
 // ────────────────────────────────────────────────────────────────────────────
 
-/** 无凭证也允许访问的路径。前缀以 '/' 结尾表示按前缀匹配，否则全等匹配。 */
-const PUBLIC_PATHS: readonly string[] = [
+// ⚠️ 精确匹配与前缀匹配**必须分成两个数组**，不要再用「以 '/' 结尾就当前缀」这种推断。
+//    第一版就是那么写的，而根路径 '/' 也以 '/' 结尾 → path.startsWith('/') 对任何路径都成立
+//    → 整层默认拒绝变成空操作，且类型检查和静态审查都看不出来。
+//    test/workers/default-deny.spec.ts 用真实请求覆盖了这个行为，别删那个测试。
+
+/** 无凭证也允许访问的路径 —— **全等**匹配。 */
+const PUBLIC_EXACT: readonly string[] = [
 	// 健康检查 / 根
 	'/',
 	'/health',
 	'/api/sync/status',
 
+	// 公开链上数据：handler 自己就注明「公开接口（链上数据），无需认证」
+	// （solana-wallet.ts 的 ?address= 分支），前端 depositService.getSolanaBalance 匿名调用。
+	'/api/solana-wallet/balance',
+
+	// 出金验证的两个公开辅助接口（verify-routes.ts 文件头标注为 [公开]）：
+	// 前者返回待签名的消息模板，后者查令牌是否仍有效，都不读也不写用户资产。
+	'/api/verify/withdraw-message',
+	'/api/verify/check-token',
+
 	// Provider 回调：鉴权手段是签名（Privy svix HMAC / Safeheron RSA），不带请求头凭证。
 	// 这些 handler 内部都是 fail-closed 的（签名密钥未配置直接 503/拒绝），见审计报告。
-	'/webhooks/',
-	'/webhook/safeheron/',
 
 	// WebSocket 升级（鉴权在 Durable Object 内部）
-	'/ws/',
 
 	// 出入金链/币种配置：公开配置，前端未登录时也要展示
 	'/api/deposit/supportedChains',
@@ -404,11 +415,28 @@ const PUBLIC_PATHS: readonly string[] = [
 	'/api/vault-mlp/redeem/build-tx',
 
 	// 按不可枚举订单号查状态（id 由服务端生成，前端轮询用）
+];
+
+/**
+ * 无凭证也允许访问的**前缀**（必须以 '/' 结尾，且不得是根路径 '/'）。
+ * 根路径若出现在这里会匹配所有路径，等于关掉整层门禁 —— 下面有运行时断言兜住。
+ */
+const PUBLIC_PREFIX: readonly string[] = [
+	'/webhooks/',
+	'/webhook/safeheron/',
+	'/ws/',
 	'/api/swap/order/',
 	'/api/debridge-bridge/status/',
 	'/api/debridge-monitor/status/',
 	'/api/server-wallet-bridge/status/',
 ];
+
+// 启动即校验：前缀表里出现根路径 '/' 会让默认拒绝层失效，宁可启动失败也不要静默放开。
+for (const pfx of PUBLIC_PREFIX) {
+	if (pfx === '/' || !pfx.endsWith('/')) {
+		throw new Error(`[default-deny] PUBLIC_PREFIX 配置非法: ${JSON.stringify(pfx)}（必须以 '/' 结尾且不能是根路径）`);
+	}
+}
 
 /** 判断请求是否携带了任何一种凭证材料（不校验其正确性）。 */
 function hasAnyCredential(c: any): boolean {
@@ -422,8 +450,9 @@ function hasAnyCredential(c: any): boolean {
 }
 
 function isPublicPath(path: string): boolean {
-	for (const entry of PUBLIC_PATHS) {
-		if (entry.endsWith('/') ? path.startsWith(entry) : path === entry) return true;
+	if (PUBLIC_EXACT.includes(path)) return true;
+	for (const pfx of PUBLIC_PREFIX) {
+		if (path.startsWith(pfx)) return true;
 	}
 	return false;
 }
