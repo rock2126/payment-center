@@ -16,8 +16,11 @@
 
 // 生产默认 webhook。test/dev 通过 configureErrorAlert() 注入各自的群，
 // 使不同环境的告警落到不同 Lark 机器人，互不污染。
-const DEFAULT_WEBHOOK_URL =
-  'https://open.larksuite.com/open-apis/bot/v2/hook/f0f100f4-9895-4019-8370-c3d29cc35db4';
+// SECURITY: 这里原本硬编码了生产告警群的 webhook URL 作为默认值。持有该 URL 即可向运维群
+// 发帖（可刷屏淹没真实告警、可伪造运维指令），属于半密钥，不应入库。
+// 更要紧的是：只要留着这个 fallback，「把它改成 wrangler secret」就形同虚设 ——
+// env 缺失时会静默回退到这个已泄露的地址，而且没人会发现。
+// 现在未配置就不发送，只打一条 warn。
 
 const DEDUP_WINDOW_MS = 5 * 60 * 1000;
 const RATE_WINDOW_MS = 60 * 1000;
@@ -32,12 +35,13 @@ let installed = false;
 // 运行时可配置：webhook 目标群 + 环境名（进卡片标题，一眼区分 prod/test/dev）。
 // installErrorAlertHook 在模块加载期跑（拿不到 env），故这两项由 configureErrorAlert
 // 在 fetch()/scheduled() 入口用 env 注入；未注入时回落生产默认，行为与改造前一致。
-let webhookUrl = DEFAULT_WEBHOOK_URL;
+let webhookUrl: string | undefined;
+let missingUrlWarned = false;
 let envLabel = 'prod';
 
 /**
  * 用 env 配置告警目标群与环境名。应在 fetch()/scheduled() 入口调用（幂等，开销极低）。
- * @param opts.webhookUrl 该环境专属 Lark 机器人 webhook；空则沿用生产默认群
+ * @param opts.webhookUrl 该环境专属 Lark 机器人 webhook；未配置则不发送（不回退到任何硬编码地址）
  * @param opts.envLabel   环境名（如 test/dev/prod），进告警标题
  */
 export function configureErrorAlert(opts: { webhookUrl?: string; envLabel?: string }): void {
@@ -93,6 +97,15 @@ function sendAlert(source: string, text: string): void {
     },
   };
 
+  if (!webhookUrl) {
+    if (!missingUrlWarned) {
+      missingUrlWarned = true;
+      // 必须用 console.warn 而不是 console.error：本模块 patch 了 console.error，
+      // 用 error 会自我递归。
+      console.warn('[LarkAlert] LARK_ERROR_WEBHOOK_URL 未配置，错误告警不会外发（wrangler secret put LARK_ERROR_WEBHOOK_URL）');
+    }
+    return;
+  }
   const p = fetch(webhookUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

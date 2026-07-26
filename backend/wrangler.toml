@@ -104,9 +104,13 @@ PRIVY_LEGACY_OWNER_QUORUM_IDS = "fdfl30hvw9b8uybjukk3nawh"
 # Ankr 域名白名单：须与 Ankr 后台 Allowed domains 完全一致；Worker fetch 默认不带 Referer/Origin，代码手动注入
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 # 生产告警群（显式声明；代码默认值）
-LARK_ERROR_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/f0f100f4-9895-4019-8370-c3d29cc35db4"
+# LARK_ERROR_WEBHOOK_URL —— 半密钥：持有该 URL 即可向运维群发帖（可刷屏淹没真实告警、可伪造运维指令），
+#   因此不再以 [vars] 形式入库。改用：wrangler secret put LARK_ERROR_WEBHOOK_URL [--env <env>]
+#   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 # Privy 钱包策略巡检独立告警群（治理类信息量大，不挤占错误群；未配置回退错误群）
-LARK_POLICY_AUDIT_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/94a6fc05-b8de-4647-a7cc-ba15b127a7f9"
+# LARK_POLICY_AUDIT_WEBHOOK_URL —— 半密钥：持有该 URL 即可向运维群发帖（可刷屏淹没真实告警、可伪造运维指令），
+#   因此不再以 [vars] 形式入库。改用：wrangler secret put LARK_POLICY_AUDIT_WEBHOOK_URL [--env <env>]
+#   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 
 # ⚠️ CLOUDFLARE_API_TOKEN must be set as a secret（Account Analytics:Read 权限，用于查本 Worker
 # 自己的月请求量/计费额度，见 cron/api-usage-monitor.ts）：
@@ -345,7 +349,9 @@ WALLET_OWNER_QUORUM_ID = "kkrnfyq729f38qobiev5f7k5"
 # 转账白名单 policy；建好后在此补上（缺省 = 创建不挂 policy、巡检不报缺）
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 # dev 复用 test 告警群（同为非生产，避免污染线上）
-LARK_ERROR_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/f1b6812c-ad7b-40cf-946d-880f11c5dd96"
+# LARK_ERROR_WEBHOOK_URL —— 半密钥：持有该 URL 即可向运维群发帖（可刷屏淹没真实告警、可伪造运维指令），
+#   因此不再以 [vars] 形式入库。改用：wrangler secret put LARK_ERROR_WEBHOOK_URL [--env <env>]
+#   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
 LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"
@@ -433,19 +439,35 @@ PRIVY_POLICY_ID_SOLANA_MUSD = ""
 PRIVY_LEGACY_OWNER_QUORUM_IDS = ""
 ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 # test 独立告警群（与生产 f0f100f4 隔离，避免 test 噪音污染线上）
-LARK_ERROR_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/f1b6812c-ad7b-40cf-946d-880f11c5dd96"
+# LARK_ERROR_WEBHOOK_URL —— 半密钥：持有该 URL 即可向运维群发帖（可刷屏淹没真实告警、可伪造运维指令），
+#   因此不再以 [vars] 形式入库。改用：wrangler secret put LARK_ERROR_WEBHOOK_URL [--env <env>]
+#   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 # Privy policy 巡检同样发送到 test 独立告警群，不使用生产审计群。
-LARK_POLICY_AUDIT_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/f1b6812c-ad7b-40cf-946d-880f11c5dd96"
+# LARK_POLICY_AUDIT_WEBHOOK_URL —— 半密钥：持有该 URL 即可向运维群发帖（可刷屏淹没真实告警、可伪造运维指令），
+#   因此不再以 [vars] 形式入库。改用：wrangler secret put LARK_POLICY_AUDIT_WEBHOOK_URL [--env <env>]
+#   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 # test 独立的出金L1/L2 + 归集(Collection)余额巡检告警群（同一个 bot 承担两类告警，与生产各自独立的两个群隔离）
-WITHDRAW_HOT_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
-LBLD_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
-MUSD_WALLET_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
+# WITHDRAW_HOT_LARK_WEBHOOK_URL —— 半密钥：持有该 URL 即可向运维群发帖（可刷屏淹没真实告警、可伪造运维指令），
+#   因此不再以 [vars] 形式入库。改用：wrangler secret put WITHDRAW_HOT_LARK_WEBHOOK_URL [--env <env>]
+#   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
+# LBLD_LARK_WEBHOOK_URL —— 半密钥：持有该 URL 即可向运维群发帖（可刷屏淹没真实告警、可伪造运维指令），
+#   因此不再以 [vars] 形式入库。改用：wrangler secret put LBLD_LARK_WEBHOOK_URL [--env <env>]
+#   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
+# MUSD_WALLET_LARK_WEBHOOK_URL —— 半密钥：持有该 URL 即可向运维群发帖（可刷屏淹没真实告警、可伪造运维指令），
+#   因此不再以 [vars] 形式入库。改用：wrangler secret put MUSD_WALLET_LARK_WEBHOOK_URL [--env <env>]
+#   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 # test 独立的 Faucet gas 余额巡检告警群（同一个 bot，与生产的 5bb8d4c7 隔离）
-LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
+# LARK_WEBHOOK_URL —— 半密钥：持有该 URL 即可向运维群发帖（可刷屏淹没真实告警、可伪造运维指令），
+#   因此不再以 [vars] 形式入库。改用：wrangler secret put LARK_WEBHOOK_URL [--env <env>]
+#   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 # test 独立的第三方 API 用量/账单告警群（同一个 bot，与生产的 c5e73964 隔离）
-BILLING_LARK_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
+# BILLING_LARK_WEBHOOK_URL —— 半密钥：持有该 URL 即可向运维群发帖（可刷屏淹没真实告警、可伪造运维指令），
+#   因此不再以 [vars] 形式入库。改用：wrangler secret put BILLING_LARK_WEBHOOK_URL [--env <env>]
+#   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 # test 独立的任务异常/三方对账差异告警群（同一个 bot，与生产的 5bb8d4c7 隔离）
-TASK_ALERT_WEBHOOK_URL = "https://open.larksuite.com/open-apis/bot/v2/hook/bb196d9f-6f88-4d8f-8081-2441b30f848e"
+# TASK_ALERT_WEBHOOK_URL —— 半密钥：持有该 URL 即可向运维群发帖（可刷屏淹没真实告警、可伪造运维指令），
+#   因此不再以 [vars] 形式入库。改用：wrangler secret put TASK_ALERT_WEBHOOK_URL [--env <env>]
+#   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
 # test 不监控生产 Treasury；空值保留 wallet-monitor 的跳过语义并避免 vars 继承警告。
