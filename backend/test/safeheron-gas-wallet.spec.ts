@@ -127,14 +127,14 @@ describe('Safeheron Gas Wallet monitoring', () => {
     expect(results.map(({ label, min, topup, targetMin }) => ({ label, min, topup, targetMin }))).toEqual([
       { label: 'ETH', min: 0.01, topup: 0.001, targetMin: 0.001 },
       { label: 'SOL', min: 0.1, topup: 0.01, targetMin: 0.01 },
-      { label: 'TRX', min: 100, topup: 10, targetMin: 10 },
+      { label: 'TronSave TRX', min: 100, topup: 10, targetMin: 10 },
       { label: 'CatFee TRX', min: 100, topup: 20, targetMin: 20 },
     ]);
     const rows = mocks.sendLarkTable.mock.calls[0][2];
     expect(rows.filter(({ name }: { name: string }) => name.startsWith('Gas Wallet 储备'))).toEqual([
       expect.objectContaining({ name: 'Gas Wallet 储备 ETH', address: '0xCentralEth' }),
       expect.objectContaining({ name: 'Gas Wallet 储备 SOL', address: 'CentralSol' }),
-      expect.objectContaining({ name: 'Gas Wallet 储备 TRX', address: 'CentralTrx' }),
+      expect.objectContaining({ name: 'Gas Wallet 储备 TronSave TRX', address: 'CentralTrx' }),
     ]);
     expect(results.every(({ below, toppedUp }) => below && !toppedUp)).toBe(true);
     expect(mocks.transferToWhitelist).not.toHaveBeenCalled();
@@ -146,7 +146,7 @@ describe('Safeheron Gas Wallet monitoring', () => {
 
     const results = await checkAndTopUpGasWallet(isolatedEnv as any);
 
-    expect(results.map(({ label }) => label)).toEqual(['ETH', 'SOL', 'TRX']);
+    expect(results.map(({ label }) => label)).toEqual(['ETH', 'SOL', 'TronSave TRX']);
     expect(mocks.getCatFeeAccountBalance).not.toHaveBeenCalled();
   });
 
