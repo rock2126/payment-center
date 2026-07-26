@@ -156,10 +156,44 @@ async function processTransactionEvent(c: any, env: Env, payload: unknown): Prom
   // TRANSACTION_CUSTOMIZED_CONFIRMING（控制台自定义确认数，如 6）如配置了会更早/并存，一并接受。
   // 仅出金（withdraw: 前缀）+ MUSD 发放（musdissue_ 前缀）+ 已带 txHash 生效，不影响其他场景。
   // 之后真正 COMPLETED 被终态保护 no-op（见下方 TERMINAL_STATUSES 判断）。
-  if ((txKey.startsWith('withdraw:') || txKey.startsWith('musdissue_')) && txHash
+  const accelerable = (txKey.startsWith('withdraw:') || txKey.startsWith('musdissue_')) && !!txHash;
+
+  if (accelerable
       && (safeheronStatus === 'CONFIRMING' || event.eventType === 'TRANSACTION_CUSTOMIZED_CONFIRMING')) {
     console.log(`[Safeheron] 交易已上链提前终态: txKey=${txKey} txHash=${txHash} (safeheronStatus=${safeheronStatus} eventType=${event.eventType})`);
     internalStatus = 'success';
+  } else if (accelerable && safeheronStatus === 'BROADCASTING') {
+    // ⚡⚡ 再往前抢一步：BROADCASTING 这条回调里已经带了 txHash，别把它当中间态丢掉——
+    // 直接拿 hash 问链，落块了就当场上账。**链上说了算**，比等 Safeheron 自己改口可靠。
+    //
+    // 2026-07-26 生产实测（一笔 5.2 USDT 入金，MUSD 发放 tx=3gbGdtd5V6…）：
+    //   14:28.0  交易进 Solana 区块（blockTime 实测值）
+    //   14:29.3  Safeheron 推 BROADCASTING —— 落块后仅 1.3s，本分支在这里就能确认
+    //   14:35.8  fast-tasks 轮询查 Safeheron API 才看到 success（晚 6.5s）
+    //   14:50.4  Safeheron 才推 CONFIRMING（晚 21s，比它自己的 API 还慢）
+    // 即 Safeheron 的 webhook 流滞后于它自己的 API，而链上事实比两者都早。
+    // 用 isSolanaSignatureConfirmed 而不是 checkSol：
+    //   1. getSignatureStatuses 比 getTransaction 轻（Ankr credits 更少）；
+    //   2. 它显式判 confirmationStatus ∈ {confirmed, finalized}，**不依赖 RPC 默认 commitment**。
+    //      这点是关键：getTransaction 默认 finalized（~32 slot / ~13s），若走那条，14:29 这一刻
+    //      根本查不到、要等到 ~14:41，比轮询的 14:35 还晚 —— 优化会变负优化；
+    //   3. 内建 3s 超时 + 全程 try/catch，任何异常都返回 false，绝不会把 webhook 拖挂。
+    // 返回 false 的三种情况（尚未确认 / 链上执行失败 / RPC 不可用）在这里的处置完全一致：
+    // 什么都不做，维持 broadcasting，交给原有的 fast-tasks 轮询与 CONFIRMING 回调兜底。
+    // 尤其是「链上执行失败」不在这里翻 failed —— 出金失败会触发 MUSD 自动退回等资金动作，
+    // 不能靠一次 RPC 读就启动退款链路。
+    const isSolana = String(detail.coinKey ?? '').includes('SOLANA');
+    if (!isSolana) {
+      // EVM/TRON 回执口径不同（见 collection-receipt-reconciler 的 checkEvm/checkTron），暂不覆盖。
+      // 打一行日志，免得这个优化哪天悄悄失效了没人发现。
+      console.log(`[Safeheron] BROADCASTING 跳过链上探测（非 Solana）: txKey=${txKey} coinKey=${detail.coinKey ?? 'n/a'}`);
+    } else {
+      const { isSolanaSignatureConfirmed } = await import('./transaction.service');
+      if (await isSolanaSignatureConfirmed(env, txHash!)) {
+        console.log(`[Safeheron] BROADCASTING 链上已确认，提前上账: txKey=${txKey} txHash=${txHash}`);
+        internalStatus = 'success';
+      }
+    }
   }
 
   if (!txKey) {
