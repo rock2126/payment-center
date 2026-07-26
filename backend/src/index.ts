@@ -617,6 +617,69 @@ taskLogApp.route('/', taskLogRoutes);
 app.route('/admin/task-log', taskLogApp);
 app.route('/webhook/safeheron', safeheronWebhookHandler); // Safeheron 交易回调 & Co-Signer
 
+/**
+ * POST /api/admin/email/test — 发信链路诊断（Admin only）
+ *
+ * 为什么需要它：Cloudflare Email 的「域名已接入」在控制台上看是绿的，但真正会不会
+ * 送达取决于两件控制台不告诉你的事 ——（1）send() 是否被接受（E_SENDER_NOT_VERIFIED 等），
+ * （2）收件方按 DMARC 校验是否通过。第 (1) 步这个接口能测；第 (2) 步只能靠收信人
+ * 看邮件头里的 Authentication-Results，所以响应里会带 messageId 便于对照。
+ *
+ * ⚠️ 这是发信端点，天然是垃圾邮件载体，所以：
+ *   - 必须 Admin 鉴权（挂在 requireAdminAuth 后面）
+ *   - 发件人由 wrangler.toml 的 [[send_email]].allowed_sender_addresses 钉死，body 改不了
+ *   - 只接受单个收件人，且必须是真实可收信地址（假地址硬退会伤发信信誉）
+ */
+app.post('/api/admin/email/test', requireAdminAuth, async (c) => {
+	try {
+		const body = await c.req.json<{ to?: string; subject?: string }>().catch(() => ({} as any));
+		const to = String(body.to ?? '').trim();
+		if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(to)) {
+			return c.json({ ok: false, error: 'to 必须是一个合法且真实可收信的邮箱地址' }, 400);
+		}
+
+		const { sendTransactionalEmail, EmailUnavailableError } = await import('./services/email');
+		const stamp = new Date().toISOString();
+		try {
+			const res = await sendTransactionalEmail(c.env, {
+				to,
+				subject: body.subject?.trim() || `【Mullet】发信链路诊断 ${stamp}`,
+				html:
+					'<div style="font-family:sans-serif;max-width:480px">' +
+					'<h3>发信链路诊断</h3>' +
+					`<p>这是一封由 Mullet backend 发出的诊断邮件（${stamp}）。</p>` +
+					'<p>请在邮件客户端里查看「显示原始邮件 / Show original」，' +
+					'确认 <code>Authentication-Results</code> 里 spf / dkim / dmarc 三项的结果。</p>' +
+					'</div>',
+				text:
+					`发信链路诊断（${stamp}）\n\n` +
+					'请查看原始邮件头的 Authentication-Results，确认 spf / dkim / dmarc 结果。',
+			});
+			return c.json({
+				ok: true,
+				data: {
+					provider: res.provider,        // cloudflare | resend
+					viaFallback: res.viaFallback,  // true = 主链路失败后回退投递的
+					messageId: res.messageId ?? null,
+					sentAt: stamp,
+					note: 'send() 已被接受，不代表已送达。请到收件箱确认，并检查邮件头的 Authentication-Results（DMARC 当前是 p=reject，对齐失败会被直接拒收且你看不到退信）。',
+				},
+			});
+		} catch (e: any) {
+			const unavailable = e instanceof EmailUnavailableError;
+			return c.json({
+				ok: false,
+				error: e?.message ?? String(e),
+				// Cloudflare binding 的错误码（E_SENDER_NOT_VERIFIED / E_RATE_LIMIT_EXCEEDED …）
+				code: e?.code ?? null,
+				detail: unavailable ? (e as any).detail ?? null : null,
+			}, unavailable ? 503 : 502);
+		}
+	} catch (error: any) {
+		return c.json({ ok: false, ...safeErr(c, error) }, 500);
+	}
+});
+
 // Safeheron API 连通性测试（Admin only）
 app.get('/api/safeheron/test', requireAdminAuth, async (c) => {
 	try {
