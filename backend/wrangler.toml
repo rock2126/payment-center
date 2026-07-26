@@ -241,6 +241,20 @@ MULTI_SIGNER_ENABLED = "privy,kms"  # Options: privy, kms, or privy,kms
 binding = "AI"
 
 # ✅ Unified D1 Database — Safeheron + (migrated from mars-liquid-database)
+# ── Cloudflare Email Sending（OTP 验证码发信）────────────────────────────────
+# 用 binding 而不是 REST API：Worker 内不需要任何 API token。
+#
+# ⚠️ 前置条件（只能在控制台/带 zone 权限的 token 下做，代码侧无法完成）：
+#     npx wrangler email sending enable mulletfinance.xyz
+#   域名没接入时 env.EMAIL.send() 会抛 E_SENDER_NOT_VERIFIED。
+#   代码在这种情况下会回退到 Resend 并打 error 级日志（会进 Lark），不会静默失败。
+#
+# allowed_sender_addresses 把这个 binding 能用的发件人钉死，
+# 避免将来别处误用它冒充其它地址发信。
+[[send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["noreply@mulletfinance.xyz"]
+
 [[d1_databases]]
 binding = "D1_SAFEHERON_DATABASE"
 database_name = "d1-safeheron-database"
@@ -370,6 +384,20 @@ MULTI_SIGNER_ENABLED = "privy,kms"
 
 [env.development.ai]
 binding = "AI"
+
+# ── Cloudflare Email Sending（OTP 验证码发信）────────────────────────────────
+# 用 binding 而不是 REST API：Worker 内不需要任何 API token。
+#
+# ⚠️ 前置条件（只能在控制台/带 zone 权限的 token 下做，代码侧无法完成）：
+#     npx wrangler email sending enable mulletfinance.xyz
+#   域名没接入时 env.EMAIL.send() 会抛 E_SENDER_NOT_VERIFIED。
+#   代码在这种情况下会回退到 Resend 并打 error 级日志（会进 Lark），不会静默失败。
+#
+# allowed_sender_addresses 把这个 binding 能用的发件人钉死，
+# 避免将来别处误用它冒充其它地址发信。
+[[env.development.send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["noreply@mulletfinance.xyz"]
 
 [[env.development.d1_databases]]
 binding = "D1_SAFEHERON_DATABASE"
@@ -507,6 +535,20 @@ MULTI_SIGNER_ENABLED = "privy,kms"
 
 [env.test.ai]
 binding = "AI"
+
+# ── Cloudflare Email Sending（OTP 验证码发信）────────────────────────────────
+# 用 binding 而不是 REST API：Worker 内不需要任何 API token。
+#
+# ⚠️ 前置条件（只能在控制台/带 zone 权限的 token 下做，代码侧无法完成）：
+#     npx wrangler email sending enable mulletfinance.xyz
+#   域名没接入时 env.EMAIL.send() 会抛 E_SENDER_NOT_VERIFIED。
+#   代码在这种情况下会回退到 Resend 并打 error 级日志（会进 Lark），不会静默失败。
+#
+# allowed_sender_addresses 把这个 binding 能用的发件人钉死，
+# 避免将来别处误用它冒充其它地址发信。
+[[env.test.send_email]]
+name = "EMAIL"
+allowed_sender_addresses = ["noreply@mulletfinance.xyz"]
 
 [[env.test.d1_databases]]
 binding = "D1_SAFEHERON_DATABASE"

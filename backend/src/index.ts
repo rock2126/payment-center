@@ -297,7 +297,18 @@ export interface Env {
     // 地址: C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX
     MUSD_WARM_VAULT_KEY?: string;              // base58 或 JSON byte数组，温钱包 Keypair；未设时回落到 MUSD_AUTHORITY_SECRET_KEY
     MUSD_WARM_VAULT_SOLANA_ADDRESS?: string;   // 温钱包 Solana 地址（可选，未设时从 MUSD_WARM_VAULT_KEY 派生）
-    // Resend email service (set via: wrangler secret put RESEND_API_KEY)
+    // ── 邮件发送 ──────────────────────────────────────────────────────────
+    // Cloudflare Email Sending binding（见 wrangler.toml 的 [[send_email]]）。
+    // 用 binding 而不是 REST API：Worker 内不需要持有任何 API token。
+    // ⚠️ 发件域名必须先接入（代码侧做不了，需控制台或带 zone 权限的 token）：
+    //      npx wrangler email sending enable mulletfinance.xyz
+    //    未接入时 send() 抛 E_SENDER_NOT_VERIFIED，services/email.ts 会回退 Resend 并告警。
+    EMAIL?: SendEmail;
+    // 'cloudflare'（默认）| 'resend' —— 显式指定主链路，便于灰度与回滚
+    EMAIL_PROVIDER?: 'cloudflare' | 'resend';
+    // 发件人地址；必须与 [[send_email]].allowed_sender_addresses 一致
+    OTP_FROM_EMAIL?: string;
+    // Resend email service（回退链路；set via: wrangler secret put RESEND_API_KEY）
     RESEND_API_KEY?: string;
     // OTP 发件人地址（默认 noreply@yourdomain.com）
     RESEND_FROM_EMAIL?: string;

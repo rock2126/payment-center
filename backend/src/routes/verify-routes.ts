@@ -19,10 +19,10 @@ import type { Context } from 'hono';
 import { drizzle } from 'drizzle-orm/d1';
 import { eq, and, gte } from 'drizzle-orm';
 import { randomBytes, createHash } from 'crypto';
-import { Resend } from 'resend';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import type { Env } from '../index';
 import { isPrivyAuthError } from '../utils/privy-error';
+import { sendTransactionalEmail, buildOtpMail, EmailUnavailableError } from '../services/email';
 import { assertOwnsTradeAccount, resolveOwnedTradeAccountId } from '../utils/wallet-ownership';
 import {
   otpVerifications,
@@ -231,35 +231,24 @@ verifyRoutes.post('/send-otp', async (c) => {
 
   await db.insert(otpVerifications).values(newOtp);
 
-  // 发送邮件验证码（Resend）——收件地址是服务端查出来的 destEmail
-  if (!c.env.RESEND_API_KEY) {
-    console.warn('[verify/send-otp] RESEND_API_KEY not configured, email not sent');
-    // 开发环境响应里带明文 code，可继续联调；生产环境验证码无法投递，直接报错而不是假装成功
-    if (c.env.NODE_ENV !== 'development') {
-      return c.json({ error: 'Email delivery is not configured. Please contact support.' }, 503);
-    }
-  } else {
-    const resend = new Resend(c.env.RESEND_API_KEY);
-    const from = c.env.RESEND_FROM_EMAIL ?? 'noreply@mulletfinance.xyz';
-    const purposeLabel = purpose === 'withdrawal' ? '提现' : '验证';
-    try {
-      await resend.emails.send({
-        from,
-        to: destEmail,
-        subject: `【Mullet】您的${purposeLabel}验证码`,
-        html: [
-          `<div style="font-family:sans-serif;max-width:480px;margin:0 auto">`,
-          `<h2 style="color:#1a1a1a">验证码</h2>`,
-          `<p>您正在进行 <strong>${purposeLabel}</strong> 操作，验证码为：</p>`,
-          `<div style="font-size:32px;font-weight:bold;letter-spacing:8px;color:#0070f3;padding:16px 0">${code}</div>`,
-          `<p style="color:#666;font-size:13px">验证码 10 分钟内有效，请勿泄露给他人。</p>`,
-          `<p style="color:#aaa;font-size:12px">如非本人操作，请忽略此邮件。</p>`,
-          `</div>`,
-        ].join(''),
-      });
-    } catch (emailErr) {
-      // 投递失败就别报 success：用户永远等不到这封验证码
-      console.error('[verify/send-otp] Resend email failed:', emailErr);
+  // 发送邮件验证码 —— 收件地址是服务端从 Privy 档案查出来的 destEmail，不取自请求体。
+  // 主链路 Cloudflare Email Sending（binding，无需 API token），失败回退 Resend；
+  // 两条都不通就报错，绝不返回 success（用户永远等不到的验证码比明确报错更糟）。
+  try {
+    const sent = await sendTransactionalEmail(
+      c.env,
+      buildOtpMail(destEmail, code, purpose === 'withdrawal' ? '提现' : '验证', OTP_TTL_MS / 60000),
+    );
+    console.log(`[verify/send-otp] OTP 已投递 provider=${sent.provider} fallback=${sent.viaFallback}`);
+  } catch (emailErr) {
+    if (emailErr instanceof EmailUnavailableError) {
+      console.error(`[verify/send-otp] 邮件通道不可用: ${emailErr.message}`, emailErr.detail);
+      // 开发环境把明文 code 放在响应里继续联调；其它环境明确报错
+      if (c.env.NODE_ENV !== 'development') {
+        return c.json({ error: 'Email delivery is not configured. Please contact support.' }, 503);
+      }
+    } else {
+      console.error('[verify/send-otp] 验证码投递失败:', emailErr);
       return c.json({ error: 'Failed to deliver the verification code. Please try again later.' }, 502);
     }
   }
