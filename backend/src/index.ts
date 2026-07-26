@@ -146,6 +146,7 @@ export interface Env {
 	TRON_INITIAL_FUNDING?: string; // Initial TRX amount for new wallets
 	TRON_BRIDGE_FEE_LIMIT?: string; // Fee limit for TRON bridge transactions (in TRX)
 	MAX_SPONSORED_TX_PER_DAY?: string; // Rate limit for sponsored transactions
+	PRIVY_GAS_SPONSOR?: string; // Privy 原生 gas sponsorship（归集/结算上链）：默认开启，'false' 关闭回落 faucet
 	DEBRIDGE_SLIPPAGE?: string; // deBridge slippage tolerance in percentage (e.g., "3" = 3%)
 	// Ethereum Faucet (for new wallet funding)
 	ETHEREUM_FAUCET_PRIVATE_KEY?: string; // Set via: wrangler secret put ETHEREUM_FAUCET_PRIVATE_KEY

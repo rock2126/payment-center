@@ -21,6 +21,7 @@ import {
   DEBRIDGE_CHAIN_IDS,
 } from '../services/debridgeService';
 import { buildMusdBurnIx } from '../services/musd';
+import { trySponsorSendSolana } from '../services/privy-sponsor';
 import { freezeBalance, deductFrozenBalance, unfreezeBalance } from '../services/ledger';
 import { addMonitoredWallet } from './deposit-monitor';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
@@ -2703,40 +2704,6 @@ async function handlePrivyTransfer(
 
   const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
 
-  // Load faucet keypair as fee payer (avoids Privy gas sponsor which uses a different RPC)
-  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
-    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for LB/LD transfer');
-  }
-  const bs58LbLd = (await import('bs58')).default;
-  const { Keypair: KpLbLd } = await import('@solana/web3.js');
-  const faucetKeypairLbLd = KpLbLd.fromSecretKey(bs58LbLd.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
-
-  // Build instructions
-  const instructions: TransactionInstruction[] = [];
-
-  // 无条件预置幂等创建指令（源+目标 ATA），不再靠 RPC existence-check 决定要不要创建——
-  // 多节点网关下 getAccountInfo 读到的存在性可能跟广播节点看到的状态不一致（TOCTOU），
-  // idempotent 指令已存在时是 no-op，从根上消掉这类竞态（faucet 承担创建租金）。
-  instructions.push(
-    createAssociatedTokenAccountIdempotentInstruction(
-      faucetKeypairLbLd.publicKey, // payer (faucet covers rent)
-      sourceATA,
-      walletPubkey,
-      mintPubkey,
-      TOKEN_PROGRAM_ID,
-      ASSOCIATED_TOKEN_PROGRAM_ID
-    ),
-    createAssociatedTokenAccountIdempotentInstruction(
-      faucetKeypairLbLd.publicKey,
-      destinationATA,
-      destinationPubkey,
-      mintPubkey,
-      TOKEN_PROGRAM_ID,
-      ASSOCIATED_TOKEN_PROGRAM_ID
-    )
-  );
-
-  // Add transfer instruction
   // amount 是 USDC 十进制字符串，如 "10" = 10 USDC，"0.1" = 0.1 USDC
   // 统一转换为最小单位（USDC 6位小数）
   const amountUsdc = parseFloat(amount);
@@ -2747,28 +2714,88 @@ async function handlePrivyTransfer(
 
   console.log('[LB/LD Transfer] Amount in smallest units:', amountInSmallestUnits.toString(), '(from', amount, 'USDC)');
 
-  instructions.push(
-    createTransferInstruction(
-      sourceATA, // source
-      destinationATA, // destination
-      walletPubkey, // owner (LB/LD wallet signs as authority)
-      amountInSmallestUnits // amount in smallest units
-    )
-  );
-
-  // Append Memo instruction (business data) if provided
-  if (memo && memo.trim().length > 0) {
-    const MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
-    const memoBytes = Buffer.from(memo, 'utf-8');
-    instructions.push(
-      new TransactionInstruction({
-        keys: [{ pubkey: walletPubkey, isSigner: true, isWritable: false }],
-        programId: MEMO_PROGRAM_ID,
-        data: memoBytes.length > 566 ? memoBytes.subarray(0, 566) : memoBytes,
-      })
+  // Build instructions（ataPayer：sponsor 模式=金库钱包自身；faucet 模式=faucet 承担创建租金）
+  //
+  // 无条件预置幂等创建指令（源+目标 ATA），不再靠 RPC existence-check 决定要不要创建——
+  // 多节点网关下 getAccountInfo 读到的存在性可能跟广播节点看到的状态不一致（TOCTOU），
+  // idempotent 指令已存在时是 no-op，从根上消掉这类竞态。
+  const buildIxs = (ataPayer: InstanceType<typeof PublicKey>): TransactionInstruction[] => {
+    const ixs: TransactionInstruction[] = [];
+    ixs.push(
+      createAssociatedTokenAccountIdempotentInstruction(
+        ataPayer,
+        sourceATA,
+        walletPubkey,
+        mintPubkey,
+        TOKEN_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID
+      ),
+      createAssociatedTokenAccountIdempotentInstruction(
+        ataPayer,
+        destinationATA,
+        destinationPubkey,
+        mintPubkey,
+        TOKEN_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID
+      )
     );
-    console.log('[LB/LD Transfer] Memo instruction appended, length:', memoBytes.length);
+    ixs.push(
+      createTransferInstruction(
+        sourceATA, // source
+        destinationATA, // destination
+        walletPubkey, // owner (LB/LD wallet signs as authority)
+        amountInSmallestUnits // amount in smallest units
+      )
+    );
+    // Append Memo instruction (business data) if provided
+    if (memo && memo.trim().length > 0) {
+      const MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
+      const memoBytes = Buffer.from(memo, 'utf-8');
+      ixs.push(
+        new TransactionInstruction({
+          keys: [{ pubkey: walletPubkey, isSigner: true, isWritable: false }],
+          programId: MEMO_PROGRAM_ID,
+          data: memoBytes.length > 566 ? memoBytes.subarray(0, 566) : memoBytes,
+        })
+      );
+    }
+    return ixs;
+  };
+
+  // Get authorization context for LB/LD wallet
+  const authContext = {
+    authorization_private_keys: [
+      lbLdPrivateKey.startsWith('wallet-auth:')
+        ? lbLdPrivateKey.substring('wallet-auth:'.length)
+        : lbLdPrivateKey,
+    ],
+  };
+
+  // 默认走 Privy 原生 sponsor（sponsor=true，Privy fee payer 代付 gas）；仅被 Privy
+  // 明确 4xx 拒绝（必然未广播）才回落 faucet fee-payer + Ankr 自播老路径。
+  // 其余错误（网络/5xx，结果未知）由 trySponsorSendSolana 原样抛出、不打
+  // broadcastRejected —— claimPayoutOnce 幂等占位保留，与 fetch 层异常同语义。
+  const sponsorHash = await trySponsorSendSolana(
+    env, lbLdAuthId, fromAddress, buildIxs(walletPubkey), 'LB/LD Transfer', authContext,
+  );
+  if (sponsorHash) {
+    console.log('[LB/LD Transfer] ✅ Sponsored transaction sent:', sponsorHash);
+    return {
+      txHash: sponsorHash,
+      explorerUrl: `https://solscan.io/tx/${sponsorHash}`,
+    };
   }
+
+  // ── faucet fee-payer 老路径（sponsor 关闭或被拒时）────────────────────────────
+  // Load faucet keypair as fee payer (avoids Privy gas sponsor which uses a different RPC)
+  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for LB/LD transfer');
+  }
+  const bs58LbLd = (await import('bs58')).default;
+  const { Keypair: KpLbLd } = await import('@solana/web3.js');
+  const faucetKeypairLbLd = KpLbLd.fromSecretKey(bs58LbLd.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+
+  const instructions = buildIxs(faucetKeypairLbLd.publicKey);
 
   // Fetch blockhash from Ankr. Since we broadcast via Ankr ourselves (not Privy),
   // 'confirmed' commitment is fine – Ankr always has its own confirmed blockhashes.
@@ -2800,15 +2827,6 @@ async function handlePrivyTransfer(
     appId: env.PRIVY_APP_ID || '',
     appSecret: env.PRIVY_APP_SECRET || '',
   });
-
-  // Get authorization context for LB/LD wallet
-  const authContext = {
-    authorization_private_keys: [
-      lbLdPrivateKey.startsWith('wallet-auth:')
-        ? lbLdPrivateKey.substring('wallet-auth:'.length)
-        : lbLdPrivateKey,
-    ],
-  };
 
   // Sign via Privy (LB/LD wallet signs as the USDC transfer authority)
   // We broadcast ourselves via Ankr so there is no Privy RPC blockhash mismatch.
@@ -2938,48 +2956,6 @@ async function handleUserPrivyTransfer(
 
   const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
 
-  // Load faucet keypair as fee payer (avoids Privy gas sponsor which uses a different RPC)
-  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
-    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for user transfer');
-  }
-  const bs58User = (await import('bs58')).default;
-  const { Keypair: KpUser } = await import('@solana/web3.js');
-  const faucetKeypairUser = KpUser.fromSecretKey(bs58User.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
-
-  // Build instructions
-  const instructions: TransactionInstruction[] = [];
-
-  // 无条件预置幂等创建指令（源+目标 ATA），不依赖 RPC existence-check 的时点状态——
-  // 源账户此前完全没有保护，新拆分出的用户 MUSD 钱包首次结算最容易撞上这个坑；
-  // 幂等指令已存在时是 no-op，同时消掉 TOCTOU 竞态和多节点网关状态不一致的问题。
-  instructions.push(
-    createAssociatedTokenAccountIdempotentInstruction(
-      faucetKeypairUser.publicKey, // payer (faucet covers rent)
-      sourceATA,
-      walletPubkey,
-      mintPubkey,
-      TOKEN_PROGRAM_ID,
-      ASSOCIATED_TOKEN_PROGRAM_ID
-    ),
-    createAssociatedTokenAccountIdempotentInstruction(
-      faucetKeypairUser.publicKey,
-      destinationATA,
-      destinationPubkey,
-      mintPubkey,
-      TOKEN_PROGRAM_ID,
-      ASSOCIATED_TOKEN_PROGRAM_ID
-    )
-  );
-
-  // 若需要原子化 burn MUSD，在 USDC transfer 前插入 burn 指令
-  // burn + transfer 同一笔 tx，Privy 一次签名，链上原子执行
-  if (burnAmountMicro) {
-    const burnIx = buildMusdBurnIx(walletPubkey, BigInt(burnAmountMicro));
-    instructions.push(burnIx);
-    console.log('[User Transfer] MUSD burn instruction appended, amount:', burnAmountMicro);
-  }
-
-  // Add transfer instruction
   // amount 是 USDC 十进制字符串，如 "10" = 10 USDC，"0.1" = 0.1 USDC
   // 统一转换为最小单位（USDC 6位小数）
   const amountUsdc = parseFloat(amount);
@@ -2990,95 +2966,96 @@ async function handleUserPrivyTransfer(
 
   console.log('[User Transfer] Amount in smallest units:', amountInSmallestUnits.toString(), '(from', amount, 'USDC)');
 
-  instructions.push(
-    createTransferInstruction(
-      sourceATA, // source
-      destinationATA, // destination
-      walletPubkey, // owner (user wallet signs as authority)
-      amountInSmallestUnits // amount in smallest units
-    )
-  );
-
-  // 若需要原子化转 MUSD（划转场景），在 USDC transfer 后追加 MUSD transfer 指令
-  // USDC + MUSD 同一笔 tx，Privy 一次签名，链上原子执行
-  if (musdTransferAmountMicro) {
-    const musdMintPubkey = new PublicKey('MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd');
-    const sourceMusdATA = getAssociatedTokenAddressSync(musdMintPubkey, walletPubkey);
-    const destinationMusdATA = getAssociatedTokenAddressSync(musdMintPubkey, destinationPubkey);
-    // 无条件幂等创建源+目标 MUSD ATA（原来只在 RPC 查到目标不存在时才创建目标、且用非幂等指令）
-    instructions.push(
+  // Build instructions（ataPayer：sponsor 模式=用户钱包自身；faucet 模式=faucet 承担创建租金）
+  //
+  // 无条件预置幂等创建指令（源+目标 ATA），不依赖 RPC existence-check 的时点状态——
+  // 源账户此前完全没有保护，新拆分出的用户 MUSD 钱包首次结算最容易撞上这个坑；
+  // 幂等指令已存在时是 no-op，同时消掉 TOCTOU 竞态和多节点网关状态不一致的问题。
+  const buildIxs = (ataPayer: InstanceType<typeof PublicKey>): TransactionInstruction[] => {
+    const ixs: TransactionInstruction[] = [];
+    ixs.push(
       createAssociatedTokenAccountIdempotentInstruction(
-        faucetKeypairUser.publicKey,
-        sourceMusdATA,
+        ataPayer,
+        sourceATA,
         walletPubkey,
-        musdMintPubkey,
+        mintPubkey,
         TOKEN_PROGRAM_ID,
-        ASSOCIATED_TOKEN_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID
       ),
       createAssociatedTokenAccountIdempotentInstruction(
-        faucetKeypairUser.publicKey,
-        destinationMusdATA,
+        ataPayer,
+        destinationATA,
         destinationPubkey,
-        musdMintPubkey,
+        mintPubkey,
         TOKEN_PROGRAM_ID,
-        ASSOCIATED_TOKEN_PROGRAM_ID,
+        ASSOCIATED_TOKEN_PROGRAM_ID
       )
     );
-    instructions.push(
+
+    // 若需要原子化 burn MUSD，在 USDC transfer 前插入 burn 指令
+    // burn + transfer 同一笔 tx，Privy 一次签名，链上原子执行
+    if (burnAmountMicro) {
+      ixs.push(buildMusdBurnIx(walletPubkey, BigInt(burnAmountMicro)));
+    }
+
+    ixs.push(
       createTransferInstruction(
-        sourceMusdATA,
-        destinationMusdATA,
-        walletPubkey,
-        BigInt(musdTransferAmountMicro),
+        sourceATA, // source
+        destinationATA, // destination
+        walletPubkey, // owner (user wallet signs as authority)
+        amountInSmallestUnits // amount in smallest units
       )
     );
-    console.log('[User Transfer] MUSD transfer instruction appended, amount:', musdTransferAmountMicro);
-  }
 
-  // Append Memo instruction (business data) if provided
-  if (memo && memo.trim().length > 0) {
-    const MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
-    const memoBytes = Buffer.from(memo, 'utf-8');
-    instructions.push(
-      new TransactionInstruction({
-        keys: [{ pubkey: walletPubkey, isSigner: true, isWritable: false }],
-        programId: MEMO_PROGRAM_ID,
-        data: memoBytes.length > 566 ? memoBytes.subarray(0, 566) : memoBytes,
-      })
-    );
-    console.log('[User Transfer] Memo instruction appended, length:', memoBytes.length);
-  }
+    // 若需要原子化转 MUSD（划转场景），在 USDC transfer 后追加 MUSD transfer 指令
+    // USDC + MUSD 同一笔 tx，Privy 一次签名，链上原子执行
+    if (musdTransferAmountMicro) {
+      const musdMintPubkey = new PublicKey('MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd');
+      const sourceMusdATA = getAssociatedTokenAddressSync(musdMintPubkey, walletPubkey);
+      const destinationMusdATA = getAssociatedTokenAddressSync(musdMintPubkey, destinationPubkey);
+      // 无条件幂等创建源+目标 MUSD ATA（原来只在 RPC 查到目标不存在时才创建目标、且用非幂等指令）
+      ixs.push(
+        createAssociatedTokenAccountIdempotentInstruction(
+          ataPayer,
+          sourceMusdATA,
+          walletPubkey,
+          musdMintPubkey,
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID,
+        ),
+        createAssociatedTokenAccountIdempotentInstruction(
+          ataPayer,
+          destinationMusdATA,
+          destinationPubkey,
+          musdMintPubkey,
+          TOKEN_PROGRAM_ID,
+          ASSOCIATED_TOKEN_PROGRAM_ID,
+        )
+      );
+      ixs.push(
+        createTransferInstruction(
+          sourceMusdATA,
+          destinationMusdATA,
+          walletPubkey,
+          BigInt(musdTransferAmountMicro),
+        )
+      );
+    }
 
-  // Fetch blockhash from Ankr. Since we broadcast via Ankr ourselves (not Privy),
-  // 'confirmed' commitment is fine – Ankr always has its own confirmed blockhashes.
-  const blockhashResp = await fetch(rpcUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getLatestBlockhash', params: [{ commitment: 'confirmed' }] }),
-  });
-  const blockhashData = await blockhashResp.json() as any;
-  const recentBlockhash = blockhashData.result?.value?.blockhash;
-  if (!recentBlockhash) {
-    throw new Error(`Failed to fetch blockhash from RPC: ${JSON.stringify(blockhashData)}`);
-  }
-  console.log('[User Transfer] Using blockhash:', recentBlockhash);
-
-  // Build transaction – faucet pays the fee, user wallet signs as instruction authority
-  const message = new TransactionMessage({
-    payerKey: faucetKeypairUser.publicKey,
-    instructions,
-    recentBlockhash,
-  });
-
-  const transaction = new VersionedTransaction(message.compileToV0Message());
-
-  console.log('[User Transfer] Signing via Privy (sign-only, no broadcast)...');
-
-  // Initialize Privy client
-  const privyNode = new PrivyClient({
-    appId: env.PRIVY_APP_ID || '',
-    appSecret: env.PRIVY_APP_SECRET || '',
-  });
+    // Append Memo instruction (business data) if provided
+    if (memo && memo.trim().length > 0) {
+      const MEMO_PROGRAM_ID = new PublicKey('MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr');
+      const memoBytes = Buffer.from(memo, 'utf-8');
+      ixs.push(
+        new TransactionInstruction({
+          keys: [{ pubkey: walletPubkey, isSigner: true, isWritable: false }],
+          programId: MEMO_PROGRAM_ID,
+          data: memoBytes.length > 566 ? memoBytes.subarray(0, 566) : memoBytes,
+        })
+      );
+    }
+    return ixs;
+  };
 
   // Get authorization context for user wallet
   // server-sign policy wallets: no authorization_private_keys needed (authorized by app secret)
@@ -3102,47 +3079,99 @@ async function handleUserPrivyTransfer(
     authorization_private_keys: [resolvedAuthKey],
   };
 
-  // Sign via Privy (user wallet signs as the USDC transfer authority)
-  // We broadcast ourselves via Ankr so there is no Privy RPC blockhash mismatch.
-  const signResult = await privyNode.wallets().solana().signTransaction(
-    walletId,
-    {
-      transaction: Buffer.from(transaction.serialize()).toString('base64'),
-      authorization_context: authContext,
+  // 默认走 Privy 原生 sponsor（sponsor=true，Privy fee payer 代付 gas）；仅被 Privy
+  // 明确 4xx 拒绝（必然未广播）才回落 faucet fee-payer + Ankr 自播老路径。
+  // 其余错误（网络/5xx，结果未知）由 trySponsorSendSolana 原样抛出、不打
+  // broadcastRejected —— claimPayoutOnce 幂等占位保留，与 fetch 层异常同语义。
+  let txHash = await trySponsorSendSolana(
+    env, walletId, fromAddress, buildIxs(walletPubkey), 'User Transfer', authContext,
+  );
+
+  if (!txHash) {
+    // ── faucet fee-payer 老路径（sponsor 关闭或被拒时）──────────────────────────
+    // Load faucet keypair as fee payer (avoids Privy gas sponsor which uses a different RPC)
+    if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+      throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for user transfer');
     }
-  );
+    const bs58User = (await import('bs58')).default;
+    const { Keypair: KpUser } = await import('@solana/web3.js');
+    const faucetKeypairUser = KpUser.fromSecretKey(bs58User.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
 
-  // Add faucet signature (fee payer) to the already-signed transaction
-  const signedTx = VersionedTransaction.deserialize(
-    Buffer.from(signResult.signed_transaction, 'base64')
-  );
-  signedTx.sign([faucetKeypairUser]);
+    const instructions = buildIxs(faucetKeypairUser.publicKey);
 
-  // Broadcast via Ankr – the same RPC that provided the blockhash, so it is guaranteed
-  // to accept the transaction without "Blockhash not found" simulation failure.
-  const broadcastResp = await fetch(rpcUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'sendTransaction',
-      params: [
-        Buffer.from(signedTx.serialize()).toString('base64'),
-        { encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed' },
-      ],
-    }),
-  });
-  const broadcastData = await broadcastResp.json() as any;
-  if (broadcastData.error) {
-    // 拿到了 JSON-RPC error → 这笔交易被节点明确拒绝，肯定没有上链。
-    // 打上 broadcastRejected 标记，claimPayoutOnce 据此释放幂等占位，允许正常重试
-    // （区别于 fetch 层网络异常：那种结果未知，占位必须保留，重试一律 409）。
-    const bcErr: any = new Error(`Error broadcasting transaction: ${broadcastData.error.message || JSON.stringify(broadcastData.error)}`);
-    bcErr.broadcastRejected = true;
-    throw bcErr;
+    // Fetch blockhash from Ankr. Since we broadcast via Ankr ourselves (not Privy),
+    // 'confirmed' commitment is fine – Ankr always has its own confirmed blockhashes.
+    const blockhashResp = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getLatestBlockhash', params: [{ commitment: 'confirmed' }] }),
+    });
+    const blockhashData = await blockhashResp.json() as any;
+    const recentBlockhash = blockhashData.result?.value?.blockhash;
+    if (!recentBlockhash) {
+      throw new Error(`Failed to fetch blockhash from RPC: ${JSON.stringify(blockhashData)}`);
+    }
+    console.log('[User Transfer] Using blockhash:', recentBlockhash);
+
+    // Build transaction – faucet pays the fee, user wallet signs as instruction authority
+    const message = new TransactionMessage({
+      payerKey: faucetKeypairUser.publicKey,
+      instructions,
+      recentBlockhash,
+    });
+
+    const transaction = new VersionedTransaction(message.compileToV0Message());
+
+    console.log('[User Transfer] Signing via Privy (sign-only, no broadcast)...');
+
+    // Initialize Privy client
+    const privyNode = new PrivyClient({
+      appId: env.PRIVY_APP_ID || '',
+      appSecret: env.PRIVY_APP_SECRET || '',
+    });
+
+    // Sign via Privy (user wallet signs as the USDC transfer authority)
+    // We broadcast ourselves via Ankr so there is no Privy RPC blockhash mismatch.
+    const signResult = await privyNode.wallets().solana().signTransaction(
+      walletId,
+      {
+        transaction: Buffer.from(transaction.serialize()).toString('base64'),
+        authorization_context: authContext,
+      }
+    );
+
+    // Add faucet signature (fee payer) to the already-signed transaction
+    const signedTx = VersionedTransaction.deserialize(
+      Buffer.from(signResult.signed_transaction, 'base64')
+    );
+    signedTx.sign([faucetKeypairUser]);
+
+    // Broadcast via Ankr – the same RPC that provided the blockhash, so it is guaranteed
+    // to accept the transaction without "Blockhash not found" simulation failure.
+    const broadcastResp = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'sendTransaction',
+        params: [
+          Buffer.from(signedTx.serialize()).toString('base64'),
+          { encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed' },
+        ],
+      }),
+    });
+    const broadcastData = await broadcastResp.json() as any;
+    if (broadcastData.error) {
+      // 拿到了 JSON-RPC error → 这笔交易被节点明确拒绝，肯定没有上链。
+      // 打上 broadcastRejected 标记，claimPayoutOnce 据此释放幂等占位，允许正常重试
+      // （区别于 fetch 层网络异常：那种结果未知，占位必须保留，重试一律 409）。
+      const bcErr: any = new Error(`Error broadcasting transaction: ${broadcastData.error.message || JSON.stringify(broadcastData.error)}`);
+      bcErr.broadcastRejected = true;
+      throw bcErr;
+    }
+    txHash = broadcastData.result as string;
   }
-  const txHash = broadcastData.result as string;
 
   console.log('[User Transfer] ✅ Transaction broadcast:', txHash);
 

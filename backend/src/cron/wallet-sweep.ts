@@ -18,6 +18,7 @@ import type { Env } from '../index';
 import { userDepositAddresses } from '../database/privy-schema';
 import { checkWalletDeposits } from '../routes/deposit-monitor';
 import { consolidateUsdt, consolidateUsdc } from '../services/deposit-issuance';
+import { isPrivySponsorEnabled, isSafeToFallback } from '../services/privy-sponsor';
 
 // ── 策略驱动归集：每钱包结果回收（sink）+ 选择条件 ───────────────────────────
 //
@@ -644,26 +645,57 @@ export async function sweepEvmNative(env: Env, opts?: SweepOpts): Promise<{ swep
         continue;
       }
       try {
-        const gasPrice    = await getEvmGasPriceWei(rpcUrl);
-        const effectiveGp = gasPrice > chain.minGasWei ? gasPrice : chain.minGasWei;
-        const fee         = BigInt(ETH_GAS_LIMIT) * effectiveGp;
-        const sendWei     = w.balance - fee;
-        if (sendWei <= 0n) { skipped++; continue; }
+        let sendWei = 0n;
+        let result: { hash?: string | null } | null = null;
 
-        const result = await privy.wallets().ethereum().sendTransaction(
-          w.walletId,
-          {
-            caip2: chain.caip2,
-            params: {
-              transaction: {
-                to:       lbAddress,
-                value:    `0x${sendWei.toString(16)}`,
-                chain_id: chain.evmId,
-              },
-            },
-            authorization_context: auth,
+        // 默认走 Privy 原生 sponsor（EIP-7702 paymaster 代付 gas）：原生余额可全额归集，
+        // 不再本地扣 gas。被 Privy 明确 4xx 拒绝（未广播）才回落自付 gas 老路径。
+        if (isPrivySponsorEnabled(env)) {
+          sendWei = w.balance;
+          try {
+            result = await privy.wallets().ethereum().sendTransaction(
+              w.walletId,
+              {
+                caip2: chain.caip2,
+                params: {
+                  transaction: {
+                    to:       lbAddress,
+                    value:    `0x${sendWei.toString(16)}`,
+                    chain_id: chain.evmId,
+                  },
+                },
+                authorization_context: auth,
+                sponsor: true,
+              }
+            );
+          } catch (e: any) {
+            if (!isSafeToFallback(e)) throw e;
+            console.warn(`[WalletSweep:EVM-NATIVE] ${chain.chainId} ${w.address.slice(0,10)}… sponsor 被拒（${e.status}），回落自付 gas: ${e.message}`);
           }
-        );
+        }
+
+        if (!result) {
+          const gasPrice    = await getEvmGasPriceWei(rpcUrl);
+          const effectiveGp = gasPrice > chain.minGasWei ? gasPrice : chain.minGasWei;
+          const fee         = BigInt(ETH_GAS_LIMIT) * effectiveGp;
+          sendWei           = w.balance - fee;
+          if (sendWei <= 0n) { skipped++; continue; }
+
+          result = await privy.wallets().ethereum().sendTransaction(
+            w.walletId,
+            {
+              caip2: chain.caip2,
+              params: {
+                transaction: {
+                  to:       lbAddress,
+                  value:    `0x${sendWei.toString(16)}`,
+                  chain_id: chain.evmId,
+                },
+              },
+              authorization_context: auth,
+            }
+          );
+        }
 
         // 广播后立刻落库（confirming），回执/实付手续费由 reconciler 异步推进
         console.log(`[WalletSweep:EVM-NATIVE] 📤 已广播 ${chain.chainId} ${w.address.slice(0,12)}… ${Number(sendWei) / 1e18} ${symbol} → LB tx=${result.hash}`);
@@ -1069,17 +1101,21 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
             return;
           }
 
-          // 检查 native 余额是否足够 gas；不足则从 faucet 自动补充（参考 auto-bridge autoSponsorWallet）
-          const nativeBal = await getEvmBalanceWei(rpcUrl, w.address).catch(() => 0n);
-          const gasPrice  = await getEvmGasPriceWei(rpcUrl).catch(() => BigInt(chain.evmId === 1 ? ETH_MIN_GAS : BSC_MIN_GAS));
-          const gasCost   = BigInt(ERC20_GAS_LIMIT) * gasPrice;
-          if (nativeBal < gasCost) {
-            console.log(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… insufficient native for gas, attempting auto-fund…`);
-            const gasFunded = await fundEvmGas(chainName, w.address, rpcUrl, env);
-            if (!gasFunded) {
-              console.warn(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… auto-fund failed, skip ${token.symbol}`);
-              skipped++;
-              return;
+          // sponsor 模式下 gas 由 Privy 代付，不需要预查/补 native；自付模式才走 faucet 补 gas
+          const sponsorOn = isPrivySponsorEnabled(env);
+          if (!sponsorOn) {
+            // 检查 native 余额是否足够 gas；不足则从 faucet 自动补充（参考 auto-bridge autoSponsorWallet）
+            const nativeBal = await getEvmBalanceWei(rpcUrl, w.address).catch(() => 0n);
+            const gasPrice  = await getEvmGasPriceWei(rpcUrl).catch(() => BigInt(chain.evmId === 1 ? ETH_MIN_GAS : BSC_MIN_GAS));
+            const gasCost   = BigInt(ERC20_GAS_LIMIT) * gasPrice;
+            if (nativeBal < gasCost) {
+              console.log(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… insufficient native for gas, attempting auto-fund…`);
+              const gasFunded = await fundEvmGas(chainName, w.address, rpcUrl, env);
+              if (!gasFunded) {
+                console.warn(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… auto-fund failed, skip ${token.symbol}`);
+                skipped++;
+                return;
+              }
             }
           }
 
@@ -1093,7 +1129,7 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
             return;
           }
 
-          const result = await privy.wallets().ethereum().sendTransaction(w.walletId, {
+          const txParams = {
             caip2: chain.caip2,
             params: {
               transaction: {
@@ -1104,7 +1140,34 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
               },
             },
             authorization_context: auth,
-          });
+          } as const;
+
+          let result: { hash?: string | null } | null = null;
+          if (sponsorOn) {
+            try {
+              result = await privy.wallets().ethereum().sendTransaction(w.walletId, { ...txParams, sponsor: true });
+            } catch (e: any) {
+              if (!isSafeToFallback(e)) throw e;
+              console.warn(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… sponsor 被拒（${e.status}），回落自付 gas: ${e.message}`);
+            }
+          }
+          if (!result) {
+            // sponsor 被拒的回落：native 不够先 faucet 补 gas 再自付广播（非 sponsor 模式
+            // 在拿锁前已做过同样的预检，不重复查）
+            if (sponsorOn) {
+              const nativeBal = await getEvmBalanceWei(rpcUrl, w.address).catch(() => 0n);
+              const gasPrice  = await getEvmGasPriceWei(rpcUrl).catch(() => BigInt(chain.evmId === 1 ? ETH_MIN_GAS : BSC_MIN_GAS));
+              if (nativeBal < BigInt(ERC20_GAS_LIMIT) * gasPrice) {
+                const gasFunded = await fundEvmGas(chainName, w.address, rpcUrl, env);
+                if (!gasFunded) {
+                  console.warn(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… auto-fund failed, skip ${token.symbol}`);
+                  skipped++;
+                  return;
+                }
+              }
+            }
+            result = await privy.wallets().ethereum().sendTransaction(w.walletId, txParams);
+          }
 
           // 广播后立刻落库（confirming），回执/实付手续费由 reconciler 异步推进——不在此轮询回执
           //（回执轮询 6~36s 曾让 HTTP tick 被客户端超时截断，广播成功但账全丢）

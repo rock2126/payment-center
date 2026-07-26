@@ -36,6 +36,7 @@ import type { AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
 import { recordMusdTx, recordMusdTask } from './musd-tx-log';
 import { parseMicroAmount } from '../utils/amount';
+import { trySponsorSendSolana as trySponsorSend } from './privy-sponsor';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 合约常量
@@ -678,49 +679,55 @@ export async function burnMusdDirect(
     throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
   }
 
-  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
-    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for MUSD burn');
+  const userPk  = new PublicKey(userWallet.address);
+  const userAta = getMusdAta(userPk);
+  const burnIx  = buildSplBurnIx(userAta, userPk, amountBn);
+
+  // 默认走 Privy 原生 sponsor（Privy fee payer 代付 gas）；关闭或被拒回落 faucet fee-payer
+  let txHash = await trySponsorSend(env, userWallet.walletId, userWallet.address, [burnIx], 'MUSD Direct');
+  if (!txHash) {
+    if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+      throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for MUSD burn');
+    }
+    const bs58 = (await import('bs58')).default;
+    const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+
+    const connection = getConnection(env);
+
+    // 构建 burn 交易（用户 ATA 为 source，用户 pubkey 为 authority，faucet 为 fee payer）
+    const tx = new Transaction();
+    tx.add(burnIx);
+
+    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+    tx.recentBlockhash = blockhash;
+    tx.lastValidBlockHeight = lastValidBlockHeight;
+    // Faucet pays the fee so Privy only needs to sign as instruction authority.
+    // This way we broadcast through the same Ankr connection that provided the
+    // blockhash, eliminating the "Blockhash not found" error from Privy's RPC.
+    tx.feePayer = faucetKeypair.publicKey;
+
+    // Privy signs as the USDC transfer authority (sign-only, no broadcast)
+    const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
+
+    const privy   = getPrivyClient(env);
+    const authCtx = getPrivyAuthContext(env);
+    const signResult = await privy.wallets().solana().signTransaction(
+      userWallet.walletId,
+      {
+        transaction: serialized,
+        authorization_context: authCtx,
+      },
+    );
+
+    // Add faucet signature (fee payer) and broadcast via Ankr
+    const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
+    signedTx.partialSign(faucetKeypair);
+
+    txHash = await connection.sendRawTransaction(signedTx.serialize(), {
+      skipPreflight: false,
+      preflightCommitment: 'confirmed',
+    });
   }
-  const bs58 = (await import('bs58')).default;
-  const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
-
-  const connection = getConnection(env);
-  const userPk     = new PublicKey(userWallet.address);
-  const userAta    = getMusdAta(userPk);
-
-  // 构建 burn 交易（用户 ATA 为 source，用户 pubkey 为 authority，faucet 为 fee payer）
-  const tx = new Transaction();
-  tx.add(buildSplBurnIx(userAta, userPk, amountBn));
-
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
-  tx.recentBlockhash = blockhash;
-  tx.lastValidBlockHeight = lastValidBlockHeight;
-  // Faucet pays the fee so Privy only needs to sign as instruction authority.
-  // This way we broadcast through the same Ankr connection that provided the
-  // blockhash, eliminating the "Blockhash not found" error from Privy's RPC.
-  tx.feePayer = faucetKeypair.publicKey;
-
-  // Privy signs as the USDC transfer authority (sign-only, no broadcast)
-  const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
-
-  const privy   = getPrivyClient(env);
-  const authCtx = getPrivyAuthContext(env);
-  const signResult = await privy.wallets().solana().signTransaction(
-    userWallet.walletId,
-    {
-      transaction: serialized,
-      authorization_context: authCtx,
-    },
-  );
-
-  // Add faucet signature (fee payer) and broadcast via Ankr
-  const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
-  signedTx.partialSign(faucetKeypair);
-
-  const txHash = await connection.sendRawTransaction(signedTx.serialize(), {
-    skipPreflight: false,
-    preflightCommitment: 'confirmed',
-  });
   console.log(`[MUSD Direct] burn userAta=${userAta.toBase58()} user=${userWallet.address} amount=${amountBn} txHash=${txHash}`);
   await recordMusdTx(env, { signature: txHash, fromAddress: userWallet.address, amountMicro: amountBn });
   // 回收任务（划转/出金源侧销毁；mint 任务统一由 musd_deposit cron 同步，此处不落防双计）
@@ -782,51 +789,60 @@ export async function transferMusd(
     throw new Error(`No Privy Solana wallet found for tradeAccountId=${fromTradeAccountId}`);
   }
 
-  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
-    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for MUSD transfer');
-  }
-  const bs58 = (await import('bs58')).default;
-  const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
-
   const connection = getConnection(env);
   const userPk     = new PublicKey(userWallet.address);
   const toPk       = new PublicKey(toSolanaAddress);
   const userAta    = getMusdAta(userPk);
   const toAta      = getMusdAta(toPk);
+  const toAtaInfo  = await connection.getAccountInfo(toAta);
 
-  // Ensure destination ATA exists (create if absent, fee paid by faucet)
-  const tx = new Transaction();
-  const toAtaInfo = await connection.getAccountInfo(toAta);
-  if (!toAtaInfo) {
-    tx.add(buildCreateAtaIdempotentIx(faucetKeypair.publicKey, toAta, toPk));
+  // 默认走 Privy 原生 sponsor（Privy fee payer 代付 gas；缺失的目标 ATA 由钱包自身
+  // 作为 create-ATA payer，rent 不足被拒时回落 faucet）；关闭或被拒回落 faucet fee-payer
+  const sponsorIxs: TransactionInstruction[] = [];
+  if (!toAtaInfo) sponsorIxs.push(buildCreateAtaIdempotentIx(userPk, toAta, toPk));
+  sponsorIxs.push(buildSplTransferIx(userAta, toAta, userPk, amountBn));
+  let txHash = await trySponsorSend(env, userWallet.walletId, userWallet.address, sponsorIxs, 'MUSD Transfer');
+
+  if (!txHash) {
+    if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+      throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for MUSD transfer');
+    }
+    const bs58 = (await import('bs58')).default;
+    const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+
+    // Ensure destination ATA exists (create if absent, fee paid by faucet)
+    const tx = new Transaction();
+    if (!toAtaInfo) {
+      tx.add(buildCreateAtaIdempotentIx(faucetKeypair.publicKey, toAta, toPk));
+    }
+    tx.add(buildSplTransferIx(userAta, toAta, userPk, amountBn));
+
+    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+    tx.recentBlockhash = blockhash;
+    tx.lastValidBlockHeight = lastValidBlockHeight;
+    tx.feePayer = faucetKeypair.publicKey;
+
+    // Privy signs as transfer authority (sign-only, no broadcast)
+    const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
+    const privy   = getPrivyClient(env);
+    const authCtx = getPrivyAuthContext(env);
+    const signResult = await privy.wallets().solana().signTransaction(
+      userWallet.walletId,
+      {
+        transaction: serialized,
+        authorization_context: authCtx,
+      },
+    );
+
+    // Add faucet signature and broadcast via Ankr
+    const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
+    signedTx.partialSign(faucetKeypair);
+
+    txHash = await connection.sendRawTransaction(signedTx.serialize(), {
+      skipPreflight: false,
+      preflightCommitment: 'confirmed',
+    });
   }
-  tx.add(buildSplTransferIx(userAta, toAta, userPk, amountBn));
-
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
-  tx.recentBlockhash = blockhash;
-  tx.lastValidBlockHeight = lastValidBlockHeight;
-  tx.feePayer = faucetKeypair.publicKey;
-
-  // Privy signs as transfer authority (sign-only, no broadcast)
-  const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
-  const privy   = getPrivyClient(env);
-  const authCtx = getPrivyAuthContext(env);
-  const signResult = await privy.wallets().solana().signTransaction(
-    userWallet.walletId,
-    {
-      transaction: serialized,
-      authorization_context: authCtx,
-    },
-  );
-
-  // Add faucet signature and broadcast via Ankr
-  const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
-  signedTx.partialSign(faucetKeypair);
-
-  const txHash = await connection.sendRawTransaction(signedTx.serialize(), {
-    skipPreflight: false,
-    preflightCommitment: 'confirmed',
-  });
   console.log(`[MUSD Transfer] from=${userWallet.address} to=${toSolanaAddress} amount=${amountBn} txHash=${txHash}`);
   await recordMusdTx(env, { signature: txHash, fromAddress: userWallet.address, toAddress: toSolanaAddress, amountMicro: amountBn });
   // transferMusd 仅用于 MUSD 回收（用户 → 管理钱包/温钱包），落回收任务
@@ -883,52 +899,65 @@ export async function transferMusdUserToUser(
   if (!userWallet) {
     throw new Error(`No Privy MUSD wallet found for tradeAccountId=${fromTradeAccountId}`);
   }
-  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
-    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for MUSD transfer');
-  }
-  const bs58 = (await import('bs58')).default;
-  const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
-
   const connection = getConnection(env);
   const userPk  = new PublicKey(userWallet.address);
   const toPk    = new PublicKey(toMusdAddress);
   const userAta = getMusdAta(userPk);
   const toAta   = getMusdAta(toPk);
-
-  const tx = new Transaction();
   const toAtaInfo = await connection.getAccountInfo(toAta);
-  if (!toAtaInfo) {
-    tx.add(buildCreateAtaIdempotentIx(faucetKeypair.publicKey, toAta, toPk));
+
+  const memoIx = memo && memo.trim().length > 0
+    ? (() => {
+        const memoBytes = Buffer.from(memo, 'utf-8');
+        return new TransactionInstruction({
+          keys: [{ pubkey: userPk, isSigner: true, isWritable: false }],
+          programId: MEMO_PROGRAM_ID,
+          data: memoBytes.length > 566 ? memoBytes.subarray(0, 566) : memoBytes,
+        });
+      })()
+    : null;
+
+  // 默认走 Privy 原生 sponsor；关闭或被拒回落 faucet fee-payer
+  const sponsorIxs: TransactionInstruction[] = [];
+  if (!toAtaInfo) sponsorIxs.push(buildCreateAtaIdempotentIx(userPk, toAta, toPk));
+  sponsorIxs.push(buildSplTransferCheckedIx(userAta, toAta, userPk, amountBn));
+  if (memoIx) sponsorIxs.push(memoIx);
+  let txHash = await trySponsorSend(env, userWallet.walletId, userWallet.address, sponsorIxs, 'MUSD 划转');
+
+  if (!txHash) {
+    if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+      throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for MUSD transfer');
+    }
+    const bs58 = (await import('bs58')).default;
+    const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+
+    const tx = new Transaction();
+    if (!toAtaInfo) {
+      tx.add(buildCreateAtaIdempotentIx(faucetKeypair.publicKey, toAta, toPk));
+    }
+    tx.add(buildSplTransferCheckedIx(userAta, toAta, userPk, amountBn));
+    if (memoIx) tx.add(memoIx);
+
+    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+    tx.recentBlockhash = blockhash;
+    tx.lastValidBlockHeight = lastValidBlockHeight;
+    tx.feePayer = faucetKeypair.publicKey;
+
+    const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
+    const privy   = getPrivyClient(env);
+    const authCtx = getPrivyAuthContext(env);
+    const signResult = await privy.wallets().solana().signTransaction(
+      userWallet.walletId,
+      { transaction: serialized, authorization_context: authCtx },
+    );
+
+    const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
+    signedTx.partialSign(faucetKeypair);
+    txHash = await connection.sendRawTransaction(signedTx.serialize(), {
+      skipPreflight: false,
+      preflightCommitment: 'confirmed',
+    });
   }
-  tx.add(buildSplTransferCheckedIx(userAta, toAta, userPk, amountBn));
-  if (memo && memo.trim().length > 0) {
-    const memoBytes = Buffer.from(memo, 'utf-8');
-    tx.add(new TransactionInstruction({
-      keys: [{ pubkey: userPk, isSigner: true, isWritable: false }],
-      programId: MEMO_PROGRAM_ID,
-      data: memoBytes.length > 566 ? memoBytes.subarray(0, 566) : memoBytes,
-    }));
-  }
-
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
-  tx.recentBlockhash = blockhash;
-  tx.lastValidBlockHeight = lastValidBlockHeight;
-  tx.feePayer = faucetKeypair.publicKey;
-
-  const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
-  const privy   = getPrivyClient(env);
-  const authCtx = getPrivyAuthContext(env);
-  const signResult = await privy.wallets().solana().signTransaction(
-    userWallet.walletId,
-    { transaction: serialized, authorization_context: authCtx },
-  );
-
-  const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
-  signedTx.partialSign(faucetKeypair);
-  const txHash = await connection.sendRawTransaction(signedTx.serialize(), {
-    skipPreflight: false,
-    preflightCommitment: 'confirmed',
-  });
   console.log(`[MUSD 划转] from=${userWallet.address} to=${toMusdAddress} amount=${amountBn} txHash=${txHash}`);
   // 流水落库（用户↔用户，musd-tx-log 分类为 other；划转不属出入金口径不落 musd_tasks）
   await recordMusdTx(env, { signature: txHash, fromAddress: userWallet.address, toAddress: toMusdAddress, amountMicro: amountBn });
@@ -1028,128 +1057,6 @@ export async function transferMusdFromWarmVaultToAddress(
   return sig;
 }
 
-// ─── USDC 归集 ────────────────────────────────────────────────────────────────
-
-const USDC_MINT = new PublicKey('EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
-
-function getUsdcAta(owner: PublicKey): PublicKey {
-  const [ata] = PublicKey.findProgramAddressSync(
-    [owner.toBuffer(), TOKEN_PROG.toBuffer(), USDC_MINT.toBuffer()],
-    ASSOCIATED_TOKEN_PROGRAM_ID,
-  );
-  return ata;
-}
-
-function buildCreateUsdcAtaIdempotentIx(
-  payer: PublicKey,
-  ata: PublicKey,
-  owner: PublicKey,
-): TransactionInstruction {
-  return new TransactionInstruction({
-    programId: ASSOCIATED_TOKEN_PROGRAM_ID,
-    keys: [
-      { pubkey: payer,                    isSigner: true,  isWritable: true  },
-      { pubkey: ata,                      isSigner: false, isWritable: true  },
-      { pubkey: owner,                    isSigner: false, isWritable: false },
-      { pubkey: USDC_MINT,               isSigner: false, isWritable: false },
-      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-      { pubkey: TOKEN_PROG,              isSigner: false, isWritable: false },
-    ],
-    data: Buffer.from([1]),
-  });
-}
-
-/**
- * 归集：将用户 Privy Solana 钱包的 USDC/USDT 全部转入 LB/LD 平台钱包（LB_LD_SOL_ADDRESS）。
- * 在 MUSD 发放完成后异步调用，不阻断入金主流程。
- * 用户 Privy 钱包签名，SOLANA_FAUCET_PRIVATE_KEY 作为 fee payer。
- *
- * @param amount - USDC 微单位（如 10000000 = 10 USDC）
- */
-export async function sweepUsdcToLbLd(
-  env: Env,
-  amount: bigint | string,
-  tradeAccountId: string,
-): Promise<string> {
-  const lbLdAddress = (env as any).LB_LD_SOL_ADDRESS as string | undefined;
-  if (!lbLdAddress) throw new Error('LB_LD_SOL_ADDRESS not configured');
-  return sweepUsdcToAddress(env, amount, tradeAccountId, lbLdAddress);
-}
-
-/**
- * 归集（通用）：将用户 Privy Solana 钱包的 USDC 转入指定目标地址。
- * 用户 Privy 钱包签名（sign-only，§2.3 用户子地址转出 = Privy），faucet 作为 fee payer。
- *
- * V2.0：入金归集目标应为 Safeheron USDC 冷钱包地址；调用方通过 platform-wallet.ts 解析。
- *
- * @param amount    USDC 微单位（6 位精度）
- * @param destAddress 目标 Solana 地址
- */
-export async function sweepUsdcToAddress(
-  env: Env,
-  amount: bigint | string,
-  tradeAccountId: string,
-  destAddress: string,
-): Promise<string> {
-  const amountBn = parseAmountMicro(amount);
-  if (amountBn <= 0n) throw new Error('sweep amount must be > 0');
-  if (!destAddress) throw new Error('sweep destination address is empty');
-
-  const userWallet = await getUserSolanaWallet(env, tradeAccountId);
-  if (!userWallet) {
-    throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
-  }
-
-  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
-    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for USDC sweep');
-  }
-  const bs58 = (await import('bs58')).default;
-  const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
-
-  const connection = getConnection(env);
-  const userPk     = new PublicKey(userWallet.address);
-  const destPk     = new PublicKey(destAddress);
-  const userUsdcAta  = getUsdcAta(userPk);
-  const destUsdcAta  = getUsdcAta(destPk);
-
-  const tx = new Transaction();
-
-  // 确保目标 USDC ATA 存在（幂等，faucet 付 rent）
-  const destAtaInfo = await connection.getAccountInfo(destUsdcAta);
-  if (!destAtaInfo) {
-    tx.add(buildCreateUsdcAtaIdempotentIx(faucetKeypair.publicKey, destUsdcAta, destPk));
-  }
-
-  tx.add(buildSplTransferIx(userUsdcAta, destUsdcAta, userPk, amountBn));
-
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
-  tx.recentBlockhash = blockhash;
-  tx.lastValidBlockHeight = lastValidBlockHeight;
-  tx.feePayer = faucetKeypair.publicKey;
-
-  // Privy 签名（用户作为 transfer authority，sign-only）
-  const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
-  const privy   = getPrivyClient(env);
-  const authCtx = getPrivyAuthContext(env);
-  const signResult = await privy.wallets().solana().signTransaction(
-    userWallet.walletId,
-    {
-      transaction: serialized,
-      authorization_context: authCtx,
-    },
-  );
-
-  const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
-  signedTx.partialSign(faucetKeypair);
-
-  const txHash = await connection.sendRawTransaction(signedTx.serialize(), {
-    skipPreflight: false,
-    preflightCommitment: 'confirmed',
-  });
-  console.log(`[USDC Sweep] user=${userWallet.address} → dest=${destAddress} amount=${amountBn} txHash=${txHash}`);
-  return txHash;
-}
-
 /**
  * 归集：将用户 Privy Solana 钱包的任意 SPL 代币（USDC / USDT）转入目标地址。
  * 与 sweepUsdcToAddress 逻辑相同，但 mint 作为参数传入，支持 USDT 等任意 SPL Token。
@@ -1168,12 +1075,6 @@ export async function sweepSplTokenToAddress(
   const userWallet = await getUserSolanaWallet(env, tradeAccountId);
   if (!userWallet) throw new Error(`No Privy Solana wallet found for tradeAccountId=${tradeAccountId}`);
 
-  if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
-    throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for SPL sweep');
-  }
-  const bs58 = (await import('bs58')).default;
-  const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
-
   const connection = getConnection(env);
   const mintPk     = new PublicKey(mintAddress);
   const userPk     = new PublicKey(userWallet.address);
@@ -1188,46 +1089,60 @@ export async function sweepSplTokenToAddress(
     ASSOCIATED_TOKEN_PROGRAM_ID,
   );
 
-  const tx = new Transaction();
-
   const destAtaInfo = await connection.getAccountInfo(destAta);
-  if (!destAtaInfo) {
-    tx.add(new TransactionInstruction({
-      programId: ASSOCIATED_TOKEN_PROGRAM_ID,
-      keys: [
-        { pubkey: faucetKeypair.publicKey, isSigner: true,  isWritable: true  },
-        { pubkey: destAta,                 isSigner: false, isWritable: true  },
-        { pubkey: destPk,                  isSigner: false, isWritable: false },
-        { pubkey: mintPk,                  isSigner: false, isWritable: false },
-        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-        { pubkey: TOKEN_PROG,              isSigner: false, isWritable: false },
-      ],
-      data: Buffer.from([1]),
-    }));
-  }
-
-  tx.add(buildSplTransferIx(userAta, destAta, userPk, amountBn));
-
-  const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
-  tx.recentBlockhash = blockhash;
-  tx.lastValidBlockHeight = lastValidBlockHeight;
-  tx.feePayer = faucetKeypair.publicKey;
-
-  const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
-  const privy   = getPrivyClient(env);
-  const authCtx = getPrivyAuthContext(env);
-  const signResult = await privy.wallets().solana().signTransaction(
-    userWallet.walletId,
-    { transaction: serialized, authorization_context: authCtx },
-  );
-
-  const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
-  signedTx.partialSign(faucetKeypair);
-
-  const txHash = await connection.sendRawTransaction(signedTx.serialize(), {
-    skipPreflight: false,
-    preflightCommitment: 'confirmed',
+  const buildCreateDestAtaIx = (payer: PublicKey) => new TransactionInstruction({
+    programId: ASSOCIATED_TOKEN_PROGRAM_ID,
+    keys: [
+      { pubkey: payer,                   isSigner: true,  isWritable: true  },
+      { pubkey: destAta,                 isSigner: false, isWritable: true  },
+      { pubkey: destPk,                  isSigner: false, isWritable: false },
+      { pubkey: mintPk,                  isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+      { pubkey: TOKEN_PROG,              isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from([1]),
   });
+
+  // 默认走 Privy 原生 sponsor（gas 由 Privy 代付）；关闭或被拒回落 faucet fee-payer
+  const sponsorIxs: TransactionInstruction[] = [];
+  if (!destAtaInfo) sponsorIxs.push(buildCreateDestAtaIx(userPk));
+  sponsorIxs.push(buildSplTransferIx(userAta, destAta, userPk, amountBn));
+  let txHash = await trySponsorSend(env, userWallet.walletId, userWallet.address, sponsorIxs, 'SPL Sweep');
+
+  if (!txHash) {
+    if (!env.SOLANA_FAUCET_PRIVATE_KEY) {
+      throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for SPL sweep');
+    }
+    const bs58 = (await import('bs58')).default;
+    const faucetKeypair = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
+
+    const tx = new Transaction();
+    if (!destAtaInfo) {
+      tx.add(buildCreateDestAtaIx(faucetKeypair.publicKey));
+    }
+    tx.add(buildSplTransferIx(userAta, destAta, userPk, amountBn));
+
+    const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed');
+    tx.recentBlockhash = blockhash;
+    tx.lastValidBlockHeight = lastValidBlockHeight;
+    tx.feePayer = faucetKeypair.publicKey;
+
+    const serialized = tx.serialize({ requireAllSignatures: false }).toString('base64');
+    const privy   = getPrivyClient(env);
+    const authCtx = getPrivyAuthContext(env);
+    const signResult = await privy.wallets().solana().signTransaction(
+      userWallet.walletId,
+      { transaction: serialized, authorization_context: authCtx },
+    );
+
+    const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
+    signedTx.partialSign(faucetKeypair);
+
+    txHash = await connection.sendRawTransaction(signedTx.serialize(), {
+      skipPreflight: false,
+      preflightCommitment: 'confirmed',
+    });
+  }
   console.log(`[SPL Sweep] mint=${mintAddress.slice(0,12)}… user=${userWallet.address} → dest=${destAddress} amount=${amountBn} txHash=${txHash}`);
   return txHash;
 }

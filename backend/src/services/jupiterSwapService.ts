@@ -15,6 +15,7 @@ import type { AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
 import { recordJupiterRateLimit } from '../utils/api-usage-tracker';
 import { parseDecimalAmount, formatBaseUnits } from '../utils/amount';
+import { isPrivySponsorEnabled, isSafeToFallback } from './privy-sponsor';
 
 const JUPITER_API_URL = 'https://lite-api.jup.ag/swap/v1';
 
@@ -158,15 +159,34 @@ export class JupiterSwapService {
 
     const { swapTransaction } = await swapRes.json() as { swapTransaction: string };
 
-    // 2. Privy 服务端钱包签名并广播
-    const result = await privy.wallets().solana().signAndSendTransaction(
-      walletId,
-      {
-        caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
-        transaction: swapTransaction,
-      },
-    );
+    // 2. Privy 服务端钱包签名并广播（默认 Privy sponsor 代付 gas；被明确 4xx 拒绝才回落钱包自付）
+    let result: { hash?: string | null } | null = null;
+    if (isPrivySponsorEnabled(this.env)) {
+      try {
+        result = await privy.wallets().solana().signAndSendTransaction(
+          walletId,
+          {
+            caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+            transaction: swapTransaction,
+            sponsor: true,
+          },
+        );
+      } catch (e: any) {
+        if (!isSafeToFallback(e)) throw e;
+        console.warn(`[JupiterSwap] sponsor 被拒（${e.status}），回落钱包自付 gas: ${e.message}`);
+      }
+    }
+    if (!result) {
+      result = await privy.wallets().solana().signAndSendTransaction(
+        walletId,
+        {
+          caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+          transaction: swapTransaction,
+        },
+      );
+    }
     const txHash = result.hash;
+    if (!txHash) throw new Error('Privy did not return tx hash for Jupiter swap');
 
     const inToken = Object.values(SOL_TOKEN_MINTS).find(t => t.mint === quote.inputMint);
     const outToken = Object.values(SOL_TOKEN_MINTS).find(t => t.mint === quote.outputMint);

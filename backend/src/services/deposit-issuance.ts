@@ -19,8 +19,6 @@ import {
 } from './platform-wallet';
 import {
   transferMusd,
-  sweepUsdcToAddress,
-  sweepUsdcToLbLd,
   sweepSplTokenToAddress,
   getUserMusdWallet,
 } from './musd';
@@ -107,29 +105,26 @@ export async function consolidateUsdc(
   assertUserAddressSigner('privy', '用户 USDC 归集');
 
   const cold = await getPlatformWallet(env, PlatformWalletType.SOL_COLLECT);
-  const coldAddress = cold?.address;
+  const destAddress = cold?.address ?? (env as any).LB_LD_SOL_ADDRESS as string | undefined;
 
-  if (coldAddress) {
-    const sweepStart = Date.now();
-    const txHash = await sweepUsdcToAddress(env, amount, tradeAccountId, coldAddress);
-    console.log(`[Consolidate] USDC → sol_collect(${coldAddress}) amount=${amount} txHash=${txHash} submitMs=${Date.now() - sweepStart}`);
-    return { txHash, destType: 'sol_collect', destAddress: coldAddress };
+  if (!destAddress) {
+    console.warn('[Consolidate] 既无 sol_collect 也无 LB_LD_SOL_ADDRESS，跳过归集');
+    return null;
   }
 
   // 回落：LB/LD 协议钱包（现网行为，待冷钱包就绪后自动切换）
-  const lbLd = (env as any).LB_LD_SOL_ADDRESS as string | undefined;
-  if (lbLd) {
+  if (!cold?.address) {
     console.warn('[Consolidate] sol_collect 未配置，回落到 LB/LD 钱包归集（待 6 钱包初始化后自动切换冷钱包）');
-    const sweepStart = Date.now();
-    const txHash = await sweepUsdcToLbLd(env, amount, tradeAccountId);
-    console.log(`[Consolidate] USDC → lb_ld_fallback(${lbLd}) amount=${amount} txHash=${txHash} submitMs=${Date.now() - sweepStart}`);
-    return { txHash, destType: 'lb_ld_fallback', destAddress: lbLd };
   }
 
-  console.warn('[Consolidate] 既无 sol_collect 也无 LB_LD_SOL_ADDRESS，跳过归集');
-  return null;
+  const destType = cold?.address ? 'sol_collect' : 'lb_ld_fallback';
+  const sweepStart = Date.now();
+  const txHash = await sweepSplTokenToAddress(env, SOL_USDC_MINT, amount, tradeAccountId, destAddress);
+  console.log(`[Consolidate] USDC → ${destType}(${destAddress}) amount=${amount} txHash=${txHash} submitMs=${Date.now() - sweepStart}`);
+  return { txHash, destType, destAddress };
 }
 
+const SOL_USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
 const SOL_USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
 
 /**

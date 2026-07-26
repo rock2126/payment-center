@@ -35,6 +35,7 @@ import { getSolPriceUsd } from '../utils/sol-price';
 import { markWalletsHotForUser } from './deposit-monitor';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 import { assertOwnsTradeAccount } from '../utils/wallet-ownership';
+import { isPrivySponsorEnabled, isSafeToFallback } from '../services/privy-sponsor';
 import {
   freezeBalance,
   deductFrozenBalance,
@@ -243,14 +244,34 @@ export async function signAndSendSolanaWithPrivy(params: {
   const privy = getPrivyNodeClient(env);
   const authCtx = getAuthorizationContext(env);
 
-  const result = await privy.wallets().solana().signAndSendTransaction(
-    walletId,
-    {
-      caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
-      transaction: serializedTransaction,
-      authorization_context: authCtx,
+  // 默认 Privy sponsor 代付 gas；被明确 4xx 拒绝（未广播）才回落钱包自付老路径
+  let result: { hash?: string | null } | null = null;
+  if (isPrivySponsorEnabled(env)) {
+    try {
+      result = await privy.wallets().solana().signAndSendTransaction(
+        walletId,
+        {
+          caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+          transaction: serializedTransaction,
+          authorization_context: authCtx,
+          sponsor: true,
+        }
+      );
+    } catch (e: any) {
+      if (!isSafeToFallback(e)) throw e;
+      console.warn(`[SwapWithdrawal] sponsor 被拒（${e.status}），回落钱包自付 gas: ${e.message}`);
     }
-  );
+  }
+  if (!result) {
+    result = await privy.wallets().solana().signAndSendTransaction(
+      walletId,
+      {
+        caip2: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+        transaction: serializedTransaction,
+        authorization_context: authCtx,
+      }
+    );
+  }
 
   if (!(result as any)?.hash) throw new Error('Privy did not return tx hash');
   return (result as any).hash;
