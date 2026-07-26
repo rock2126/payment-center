@@ -132,6 +132,10 @@ async function processTransactionEvent(c: any, env: Env, payload: unknown): Prom
     txKey?: string;
     txHash?: string;
     transactionStatus?: string;
+    /** 失败原因原文，如「交易失败，请先配置交易策略」。Safeheron 一直在回调里给，
+     *  我们直到 2026-07-26 才开始接——在那之前库里只有一个光秃秃的 status='failed'，
+     *  排查得去控制台一笔笔点开看。 */
+    transactionSubStatus?: string;
     sourceAccountKey?: string;
     destinationAddress?: string;
     txAmount?: string;
@@ -146,6 +150,7 @@ async function processTransactionEvent(c: any, env: Env, payload: unknown): Prom
   const txKey = detail.customerRefId ?? detail.txKey ?? '';
   const txHash = detail.txHash;
   const safeheronStatus = detail.transactionStatus ?? '';
+  const subStatus = detail.transactionSubStatus?.trim() || undefined;
   let internalStatus = STATUS_MAP[safeheronStatus] ?? 'processing';
 
   // ⚡ 出金/MUSD发放加速：交易一旦【上链】(CONFIRMING，≥1 确认) 且拿到 txHash，就直接按 success 处理——
@@ -252,7 +257,14 @@ async function processTransactionEvent(c: any, env: Env, payload: unknown): Prom
     if (!TERMINAL_STATUSES.has(currentStatus)) {
       await db
         .update(schema.safeheronTransactions)
-        .set({ status: internalStatus, txHash: txHash ?? null, updatedAt: new Date() })
+        .set({
+          status: internalStatus,
+          txHash: txHash ?? null,
+          // 失败原因落库。只在有值时覆盖：Safeheron 并非每个状态都回子状态，
+          // 无条件写 null 会把先前那条回调带来的原因擦掉。
+          ...(subStatus ? { subStatus } : {}),
+          updatedAt: new Date(),
+        })
         .where(eq(schema.safeheronTransactions.txKey, txKey));
     }
   }
@@ -308,7 +320,10 @@ async function processTransactionEvent(c: any, env: Env, payload: unknown): Prom
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           msg_type: 'text',
-          content: { text: `🚨 [Safeheron] Transaction ${txKey} ${internalStatus} (Safeheron: ${safeheronStatus})` },
+          // 带上子状态：只报 failed 不报原因的话，收到告警的人还得去控制台一笔笔点开
+          // （2026-07-26 CatFee 那次就是这么绕的）。子状态是 Safeheron 侧的枚举文案，
+          // 不含地址/金额等托管明细，外发到 Lark 是安全的。
+          content: { text: `🚨 [Safeheron] Transaction ${txKey} ${internalStatus} (Safeheron: ${safeheronStatus}${subStatus ? ` / ${subStatus}` : ''})` },
         }),
       }).catch(() => {});
     }

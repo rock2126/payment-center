@@ -331,6 +331,10 @@ bindings = [
 # 显式 name：同上，避免继承
 name = "mullet-backend-serverless-development"
 
+# Workers Logs —— 同 [env.test.observability]，顶层配置不被继承，需各环境单独声明
+[env.development.observability]
+enabled = true
+
 # 自定义域名（部署时 wrangler 自动建 DNS + 证书）
 [[env.development.routes]]
 pattern = "api-dev.mulletfinance.xyz"
@@ -421,6 +425,13 @@ new_classes = ["D1Agent", "WebSocketDO"]
 [env.test]
 # 显式 name：同上，避免继承
 name = "mullet-backend-serverless-test"
+
+# Workers Logs（日志落盘 + Dashboard 的 Logs Explorer 可回查）。
+# ⚠️ 顶层的 [observability] **不会**被命名环境继承，必须每个 env 各写一份。
+# 2026-07-26 排查 CatFee 资助失败时才发现 test 一直没开：历史日志查不到，
+# 只能靠 `wrangler tail` 守着实时流等下一次复现——而问题恰好只在非生产环境出现。
+[env.test.observability]
+enabled = true
 
 # 自定义域名（部署时 wrangler 自动建 DNS + 证书）
 [[env.test.routes]]

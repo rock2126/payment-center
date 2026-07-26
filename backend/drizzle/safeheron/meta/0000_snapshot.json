@@ -5193,6 +5193,13 @@
           "autoincrement": false,
           "default": "'pending'"
         },
+        "sub_status": {
+          "name": "sub_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "note": {
           "name": "note",
           "type": "text",

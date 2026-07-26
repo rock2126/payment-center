@@ -29,6 +29,10 @@ export const safeheronTransactions = sqliteTable('safeheron_transactions', {
   chainType: text('chain_type').notNull(),         // SOL, TRON, ETH …
   txHash: text('tx_hash'),
   status: text('status').notNull().default('pending'),
+  // Safeheron 的 transactionSubStatus 原文，失败原因就在这里（如「交易失败，请先配置交易策略」）。
+  // status 只有 pending/processing/broadcasting/confirming/success/failed/rejected 七个值，
+  // 光看它无法区分「为什么失败」，排查只能去控制台一笔笔点开。见 drizzle/safeheron/0002_*.sql。
+  subStatus: text('sub_status'),
   note: text('note'),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
     .$defaultFn(() => new Date()),

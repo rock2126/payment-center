@@ -813,6 +813,7 @@ CREATE TABLE `safeheron_transactions` (
 	`chain_type` text NOT NULL,
 	`tx_hash` text,
 	`status` text DEFAULT 'pending' NOT NULL,
+	`sub_status` text,
 	`note` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL

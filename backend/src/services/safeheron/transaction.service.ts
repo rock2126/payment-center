@@ -27,6 +27,9 @@ export interface SafeheronTx {
   txKey: string;        // Safeheron 内部 key（幂等 key）
   txHash?: string;
   status: TransactionStatus;
+  /** Safeheron transactionSubStatus 原文 —— 失败原因（如「交易失败，请先配置交易策略」）。
+   *  status 只有七个枚举值，说不清「为什么」；落库到 safeheron_transactions.sub_status。 */
+  subStatus?: string;
   fromAddress: string;
   toAddress: string;
   amount: string;
@@ -209,6 +212,7 @@ export class SafeheronTransactionService {
       txAmount?: string;
       coinKey?: string;
       customerRefId?: string;
+      transactionSubStatus?: string;
     }>('/v1/transactions/one', {
       customerRefId: txKey,
     });
@@ -241,6 +245,8 @@ export class SafeheronTransactionService {
       txKey: data.txKey,
       txHash: data.txHash,
       status: mapped as TransactionStatus,
+      // 原样带出，不做映射：失败原因是给人看的，翻译/归类都会丢信息
+      subStatus: data.transactionSubStatus,
       fromAddress: '',
       toAddress: data.destinationAddress ?? '',
       amount: data.txAmount ?? '',
@@ -273,6 +279,9 @@ export class SafeheronTransactionService {
           .set({
             status: tx.status,
             txHash: tx.txHash ?? null,
+            // 只在有值时覆盖：Safeheron 并非每个状态都回子状态，
+            // 用 ?? null 会把先前拿到的失败原因擦掉。
+            ...(tx.subStatus ? { subStatus: tx.subStatus } : {}),
             updatedAt: new Date(),
           })
           .where(eq(schema.safeheronTransactions.txKey, txKey));

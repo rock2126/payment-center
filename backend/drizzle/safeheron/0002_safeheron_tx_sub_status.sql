@@ -1,0 +1,27 @@
+-- safeheron_transactions 增加 sub_status —— 记录 Safeheron 的 transactionSubStatus（失败原因）
+--
+-- 应用方式（本项目 D1 迁移一直是手工执行，无 d1 migrate 脚本）：
+--   npx wrangler d1 execute d1-safeheron-database      --remote --env=''    --file=./drizzle/safeheron/0002_safeheron_tx_sub_status.sql
+--   npx wrangler d1 execute d1-safeheron-database-test --remote --env=test  --file=./drizzle/safeheron/0002_safeheron_tx_sub_status.sql
+--
+-- ⚠️ 与 0001 不同，SQLite 的 ADD COLUMN 没有 IF NOT EXISTS，本文件**不可重复执行**：
+--    重跑会报 `duplicate column name: sub_status`。那个报错是无害的（说明已经加过），
+--    但别把它当成迁移失败去做别的补救。
+--
+-- ⚠️ 本文件只给【已存在的库】补列。0000_serious_kree.sql 的 CREATE TABLE 与
+--    meta/0000_snapshot.json 已同步加上 sub_status，所以**从零建的新库不要跑本文件**
+--    —— 建表时列就在了，跑了必然报 duplicate column。
+--    判断方法：`PRAGMA table_info(safeheron_transactions);` 里有没有 sub_status。
+--
+-- 为什么需要它：
+--   2026-07-26 排查 CatFee TRX 资助失败时，库里那行只有 `status='failed'`，没有任何原因，
+--   只能去 Safeheron 控制台一笔笔点开看「子状态」才发现是「交易失败，请先配置交易策略」
+--   （实为策略的 1 小时累计价值限额 $10 被三笔连发撞破）。Safeheron 在交易回调和
+--   /v1/transactions/one 里一直都返回 transactionSubStatus，我们只是从没接过。
+--   接上之后，排查失败原因是一条 SQL 的事：
+--     SELECT status, sub_status, COUNT(*) FROM safeheron_transactions
+--     WHERE status IN ('failed','rejected') GROUP BY status, sub_status;
+--
+-- 允许为 NULL：历史行没有这个信息，且成功的交易 Safeheron 也不一定给子状态。
+
+ALTER TABLE safeheron_transactions ADD COLUMN sub_status TEXT;
