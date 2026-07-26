@@ -14,6 +14,7 @@
  */
 
 import type { Env } from '../index';
+import { getIntegrator, type LiFiIntegrator } from '../config/lifiConfig';
 import { PrivyClient } from '@privy-io/node';
 
 // LiFi API Base URL
@@ -29,20 +30,6 @@ const SOLANA_TOKENS = {
   SOL: 'So11111111111111111111111111111111111111112',
 };
 
-// LiFi Integrator Config (rotate to avoid rate limits)
-// 与前端 lifiConfig.ts 保持同步
-const LIFI_INTEGRATORS = [
-  { name: 'm1', apiKey: '0c0399a9-61bb-401b-9ccd-88de4b22e9c0.fd2cc714-1e85-438e-98d6-91e7a044b226' },
-  { name: 'm2', apiKey: 'c3aef4e7-967b-42d8-b773-9395dbf0ac11.b2b1e2c0-1d97-471c-9278-b91040dc8de0' },
-  { name: 'm3', apiKey: '4d465dea-3554-4f85-9a3e-4442388ab3bf.b45ef6e7-f8c2-472a-b058-602e7ed57567' },
-  { name: 'm4', apiKey: '15d1648e-cc90-4426-b723-b17fbacfbf82.48e55d69-f8b0-4607-af61-1593ebd71bd8' },
-  { name: 'm5', apiKey: 'f33beff2-ae5d-4b11-8680-4566e30b0584.bf2c6fa7-ac5f-4e5f-8e60-263793c02c45' },
-  { name: 'm6', apiKey: '45a577f4-117f-4f6d-805b-c3a49de5fbe1.6d724b10-c870-49f5-99df-0531a871413a' },
-  { name: 'm7', apiKey: '40a80666-eff9-4828-ab32-27fa5e22ac9f.e1a6bd9b-8363-4649-8ca6-08f4405ac708' },
-  { name: 'm8', apiKey: '39c55617-f1b9-4251-bc51-8e011aa10276.b0c267e1-eb26-43e1-890a-2b87ce06fc64' },
-  { name: 'm9', apiKey: 'e52b6e9d-f12a-42b3-8104-b2ae9a3a35bb.0c7750c4-c24e-4de6-85db-708c4d373b1e' },
-  { name: 'm10', apiKey: 'e2db5dfe-2693-4c91-9375-ef691bd8c79f.38fe301e-9ef5-489a-8dd2-6e5a15e528cd' },
-];
 
 interface SwapResult {
   success: boolean;
@@ -98,11 +85,14 @@ export class LiFiSwapService {
   }
 
   /**
-   * 获取当前使用的 integrator (轮换以避免速率限制)
+   * 获取当前使用的 integrator（按分钟轮换以分散限流）。
+   *
+   * SECURITY: 这里原本内联了 10 把 LI.FI API key（与另外三个文件重复，其中一份在前端会
+   * 打进浏览器包）。现在只从 env.LIFI_API_KEYS 读；未配置时返回 null，调用方必须降级，
+   * 不能拿空 key 去请求 —— 之前的硬编码回退让"改用 secret"形同虚设。
    */
-  private getIntegrator() {
-    const index = Math.floor(Date.now() / 60000) % LIFI_INTEGRATORS.length;
-    return LIFI_INTEGRATORS[index]!; // index 由 % length 保证落在数组范围内
+  private getIntegrator(): LiFiIntegrator | null {
+    return getIntegrator(this.env);
   }
 
   /**
@@ -229,6 +219,10 @@ export class LiFiSwapService {
     walletAddress: string
   ): Promise<LiFiQuoteResponse | null> {
     const integrator = this.getIntegrator();
+    if (!integrator) {
+      console.error('[LiFi] LIFI_API_KEYS 未配置，无法获取报价');
+      return null;
+    }
 
     const params = new URLSearchParams({
       fromChain: LIFI_SOLANA_CHAIN_ID.toString(),
@@ -272,6 +266,10 @@ export class LiFiSwapService {
    */
   private async getStepTransaction(stepId: string): Promise<any | null> {
     const integrator = this.getIntegrator();
+    if (!integrator) {
+      console.error('[LiFi] LIFI_API_KEYS 未配置，无法构建 step 交易');
+      return null;
+    }
 
     const url = `${LIFI_API_URL}/step/${stepId}/transaction`;
     

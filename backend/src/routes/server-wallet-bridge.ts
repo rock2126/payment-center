@@ -15,6 +15,7 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient, type AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
+import { assertOwnsWalletId } from '../utils/wallet-ownership';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -324,7 +325,19 @@ app.post('/bridge-to-solana', async (c) => {
     if (!chain || !walletId || !walletAddress || !amount || !token || !solanaAddress) {
       return c.json({ error: 'Missing required fields' }, 400);
     }
-    
+
+    // 🔒 归属校验：出资方（walletId / walletAddress）必须属于当前登录的 Privy 用户。
+    // 此前只验了 token 有效性，walletId 与 solanaAddress 全部来自请求体 ——
+    // 任意已登录用户可用别人的 EVM 钱包出资、把资金桥到自己的 Solana 地址。
+    // 必须在 deBridge 建单 / approve / 签名之前完成。
+    const ownership = await assertOwnsWalletId(c.env, claims.userId, walletId, 'evm', walletAddress);
+    if (!ownership.ok) {
+      console.error('[Bridge] ❌ 归属校验失败:', {
+        privyUserId: claims.userId, claimedWalletId: walletId, status: ownership.status,
+      });
+      return c.json({ error: ownership.msg }, ownership.status);
+    }
+
     const chainLower = chain.toLowerCase();
     const chainConfig = CHAIN_CONFIG[chainLower];
     if (!chainConfig) {
@@ -737,7 +750,27 @@ app.post('/bridge-tron-to-bsc', async (c) => {
     if (!evmWalletId || !evmWalletAddress) {
       return c.json({ error: 'Missing EVM wallet info (evmWalletId, evmWalletAddress)' }, 400);
     }
-    
+
+    // 🔒 归属校验：出资方（TRON walletId / walletAddress）必须属于当前登录的 Privy 用户。
+    // 此前只验了 token 有效性，源钱包与目标 EVM 地址全部来自请求体 ——
+    // 任意已登录用户可用别人的 TRON 钱包出资、把资金桥到自己的 BSC 地址。
+    // 必须在 deBridge 建单 / approve / 签名之前完成。
+    const tronOwnership = await assertOwnsWalletId(c.env, claims.userId, walletId, 'tron', walletAddress);
+    if (!tronOwnership.ok) {
+      console.error('[TRON Bridge] ❌ 归属校验失败:', {
+        privyUserId: claims.userId, claimedWalletId: walletId, status: tronOwnership.status,
+      });
+      return c.json({ error: tronOwnership.msg }, tronOwnership.status);
+    }
+    // 目标 EVM 钱包同样必须是本人的（资金落到本人 BSC 钱包，避免被引导到他人/攻击者地址）
+    const evmOwnership = await assertOwnsWalletId(c.env, claims.userId, evmWalletId, 'evm', evmWalletAddress);
+    if (!evmOwnership.ok) {
+      console.error('[TRON Bridge] ❌ 目标 EVM 钱包归属校验失败:', {
+        privyUserId: claims.userId, claimedEvmWalletId: evmWalletId, status: evmOwnership.status,
+      });
+      return c.json({ error: evmOwnership.msg }, evmOwnership.status);
+    }
+
     const tokenConfig = TOKEN_CONFIG.tron?.[token.toUpperCase()];
     if (!tokenConfig) {
       return c.json({ error: `Unsupported token ${token} on TRON` }, 400);

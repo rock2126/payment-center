@@ -15,21 +15,23 @@ import { getPlatformWallet, PlatformWalletType } from '../services/platform-wall
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
 
-/** Faucet gas 余额告警 webhook */
-export const LARK_WEBHOOK_URL =
-  'https://open.larksuite.com/open-apis/bot/v2/hook/5bb8d4c7-a0f3-4d9c-8c1e-caab1783febc';
+// ── Lark 告警 webhook：只从 env 读，源码里不再保留任何字面量 ─────────────────────
+//
+// 🔒 这里曾内置 4 条 https://open.larksuite.com/open-apis/bot/v2/hook/... 字面量作为
+// env 缺失时的兜底（LARK_WEBHOOK_URL / LBLD_ / WITHDRAW_HOT_ / MUSD_WALLET_）。
+// 机器人 webhook 是「拿到 URL 就能往群里发消息」的凭证；写进源码等于永久进 git 历史，
+// 而且只要对应 env 变量缺失就又落回硬编码地址——把它们改成 secret 也白改。
+// 现在：env 未配置 → sendLarkTable 跳过发送并打一条警告，绝不回落内置地址。
+// env 变量名保持不变（LARK_WEBHOOK_URL / LBLD_LARK_WEBHOOK_URL /
+// WITHDRAW_HOT_LARK_WEBHOOK_URL / MUSD_WALLET_LARK_WEBHOOK_URL），wrangler.toml 无需改。
 
-/** LB/LD 池余额告警 webhook */
-const LBLD_LARK_WEBHOOK_URL =
-  'https://open.larksuite.com/open-apis/bot/v2/hook/4011495a-600b-49bd-aec2-b6fe377990e3';
-
-/** 出金热钱包(L1) 余额告警 webhook（独立于 LB/LD 归集池告警，单独报告） */
-const WITHDRAW_HOT_LARK_WEBHOOK_URL =
-  'https://open.larksuite.com/open-apis/bot/v2/hook/3e3ef154-fba1-4e9d-8695-1c813e91ab32';
-
-/** MUSD 五大平台钱包余额告警 webhook（独立报告，见 doc/MUSD四钱包-资金流与对接.md） */
-const MUSD_WALLET_LARK_WEBHOOK_URL =
-  'https://open.larksuite.com/open-apis/bot/v2/hook/1643663e-8491-4627-87da-eea99270b3fa';
+/**
+ * @deprecated 仅为兼容 services/safeheron/gas-wallet.service.ts 里既有的
+ * `env.GAS_WALLET_LARK_WEBHOOK_URL || LARK_WEBHOOK_URL` 表达式而保留的导出，值恒为
+ * undefined（不再内置字面量）。新代码请直接用 env.LARK_WEBHOOK_URL；
+ * gas-wallet.service.ts 应改成 `env.GAS_WALLET_LARK_WEBHOOK_URL || env.LARK_WEBHOOK_URL`。
+ */
+export const LARK_WEBHOOK_URL: string | undefined = undefined;
 
 /** 要监控的钱包地址 */
 const MONITOR_ADDRESSES = {
@@ -95,7 +97,8 @@ export async function sendLarkTable(
   timestamp: string,
   rows: LarkTableRow[],
   footer: string,
-  webhookUrl: string,
+  /** 目标 Lark webhook（来自 env）。缺失时只打日志、不发送——源码里没有兜底地址。 */
+  webhookUrl: string | undefined,
 ): Promise<void> {
   const hasAlert = rows.some((r) => !r.ok);
 
@@ -117,6 +120,12 @@ export async function sendLarkTable(
   ].filter((l) => l !== undefined).join('\n');
 
   console.log(`[LarkTable] ${headerText}\n${md}`);
+
+  // env 里没配 webhook → 只留上面那条日志，不发送。绝不回落内置地址。
+  if (!webhookUrl) {
+    console.warn(`[LarkTable] 未配置对应的 Lark webhook 环境变量，跳过发送：${headerText}`);
+    return;
+  }
 
   try {
     const res = await fetch(webhookUrl, {
@@ -209,7 +218,7 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
     '💡 以上仅为链上地址余额，Privy Dashboard 的 Gas Station 余额也请顺手看一眼，别只盯着这张表。',
   ].filter(Boolean).join('\n');
 
-  await sendLarkTable(header, timestamp, rows, footer, env.LARK_WEBHOOK_URL || LARK_WEBHOOK_URL);
+  await sendLarkTable(header, timestamp, rows, footer, env.LARK_WEBHOOK_URL);
 }
 
 // ── LB/LD 池 MUSD & USDC 余额监控 ────────────────────────────────────────────
@@ -418,7 +427,7 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
 
   console.log(`[LbLdMonitor] hasAlert=${hasAlert}`);
 
-  await sendLarkTable(header, timestamp, rows, footer, env.LBLD_LARK_WEBHOOK_URL || LBLD_LARK_WEBHOOK_URL);
+  await sendLarkTable(header, timestamp, rows, footer, env.LBLD_LARK_WEBHOOK_URL);
 }
 
 // ── Safeheron 出金热钱包（L1/L2）USDC 余额监控 ────────────────────────────────
@@ -526,7 +535,7 @@ export async function checkWithdrawalHotWalletBalances(env: Env): Promise<void> 
   console.log(`[WithdrawHotMonitor] hasAlert=${hasAlert}`);
 
   // 独立 webhook、独立频道：不做 4h/6h 节流，跟 cron 频率（每 10 分钟）保持一致，每次都发。
-  await sendLarkTable(header, timestamp, rows, footer, env.WITHDRAW_HOT_LARK_WEBHOOK_URL || WITHDRAW_HOT_LARK_WEBHOOK_URL);
+  await sendLarkTable(header, timestamp, rows, footer, env.WITHDRAW_HOT_LARK_WEBHOOK_URL);
 }
 
 /**
@@ -557,7 +566,7 @@ export async function checkPlatformWalletHealth(env: Env): Promise<void> {
         timestamp,
         [{ name: '出金热钱包', value: `${balance} / 阈值 ${threshold}`, ok: false, address: hot.address }],
         '请人工从冷钱包审批补仓：POST /admin/platform-wallets/cold-to-hot',
-        env.LARK_WEBHOOK_URL || LARK_WEBHOOK_URL,
+        env.LARK_WEBHOOK_URL,
       );
     }
   } catch (err) {
@@ -602,7 +611,7 @@ export async function checkTronSaveBalance(env: Env): Promise<void> {
     timestamp,
     [{ name: 'TronSave 余额', value: `${balanceTrx.toFixed(2)} TRX`, ok: false, address: depositAddress || undefined }],
     '⚡ TRON 能量租赁预付余额不足，请尽快充值，否则 TRC-20 归集/桥接将因缺能量失败！',
-    env.LARK_WEBHOOK_URL || LARK_WEBHOOK_URL,
+    env.LARK_WEBHOOK_URL,
   );
 }
 
@@ -637,7 +646,7 @@ export async function checkCatFeeBalance(env: Env): Promise<void> {
     timestamp,
     [{ name: 'CatFee 余额', value: `${account.balanceTrx.toFixed(2)} TRX`, ok: false, address: account.rechargeAddress || undefined }],
     '⚡ CatFee（主用能量供应商）预付余额不足，请尽快充值；当前已自动降级 TronSave，请勿长期依赖备用供应商！',
-    env.LARK_WEBHOOK_URL || LARK_WEBHOOK_URL,
+    env.LARK_WEBHOOK_URL,
   );
 }
 
@@ -745,6 +754,6 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
   console.log(`[MusdWalletMonitor] hasAlert=${hasAlert}`);
 
   // 独立 webhook、独立频道：不做 4h/6h 节流，跟 cron 频率（每 10 分钟）保持一致，每次都发。
-  await sendLarkTable(header, timestamp, rows, footer, env.MUSD_WALLET_LARK_WEBHOOK_URL || MUSD_WALLET_LARK_WEBHOOK_URL);
+  await sendLarkTable(header, timestamp, rows, footer, env.MUSD_WALLET_LARK_WEBHOOK_URL);
 }
 

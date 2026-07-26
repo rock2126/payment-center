@@ -7,24 +7,53 @@ import { and, eq, sql, desc, like, or, gte, not } from 'drizzle-orm';
 import { createAuthMiddleware } from '../middleware/auth';
 import type { Env } from '../index';
 
-function generateApiKey(): string {
-  const prefix = 'dex_';
+// ── API Key 生成与哈希 ────────────────────────────────────────────────────────
+//
+// 🔒 修复前这里有三个致命缺陷：
+//  1. generateApiKey / generateId 用 Math.random()。V8 的 Math.random 是 xorshift128+，
+//     不是 CSPRNG：观察到少量输出即可反推内部状态并预测后续所有 key。签发凭证必须用
+//     crypto.getRandomValues。
+//  2. hashApiKey 返回 `sha256-${key}-hash` —— 根本不是哈希，明文 key 原样嵌在里面并
+//     写进 api_keys.key_hash。等于凭证以明文入库，读到该表就等于拿到全部 key。
+//  3. 该假哈希与 middleware/auth.ts:validateApiKey 里真正的 SHA-256 hex 查询口径不一致，
+//     所以这里签发的 key 从来就无法通过鉴权（两边格式对不上）。
+// 现在 hashApiKey 与 middleware/auth.ts 逐字节一致：SHA-256 → 每字节 2 位小写 hex。
+
+/** 用 CSPRNG 生成 base62 随机串（不用 Math.random）。 */
+function randomBase62(length: number): string {
   const characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-  let result = prefix;
-  for (let i = 0; i < 32; i++) {
-    result += characters.charAt(Math.floor(Math.random() * characters.length));
+  // 256 % 62 != 0 会引入模偏置；拒绝采样把落在最后一段不完整区间的字节丢掉。
+  const limit = Math.floor(256 / characters.length) * characters.length;
+  let result = '';
+  const buf = new Uint8Array(length * 2);
+  while (result.length < length) {
+    crypto.getRandomValues(buf);
+    for (const byte of buf) {
+      if (byte >= limit) continue;
+      result += characters.charAt(byte % characters.length);
+      if (result.length === length) break;
+    }
   }
   return result;
 }
 
-function generateId(prefix: string = ''): string {
-  const timestamp = Date.now().toString(36);
-  const random = Math.random().toString(36).substring(2, 8);
-  return `${prefix}${timestamp}_${random}`;
+function generateApiKey(): string {
+  return `dex_${randomBase62(32)}`;
 }
 
-function hashApiKey(key: string): string {
-  return `sha256-${key}-hash`;
+function generateId(prefix: string = ''): string {
+  const timestamp = Date.now().toString(36);
+  return `${prefix}${timestamp}_${randomBase62(10)}`;
+}
+
+/**
+ * SHA-256 十六进制摘要。必须与 middleware/auth.ts:validateApiKey 的算法逐字节一致，
+ * 否则这里签发的 key 永远查不到 api_keys 行、无法鉴权。
+ */
+async function hashApiKey(key: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const keyBuffer = await crypto.subtle.digest('SHA-256', encoder.encode(key));
+  return Array.from(new Uint8Array(keyBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
 const createApiKeySchema = z.object({
@@ -305,7 +334,7 @@ export function createDBRoutes() {
       const newApiKey = {
         id: keyId,
         userId: createData.userId,
-        keyHash: hashApiKey(apiKey),
+        keyHash: await hashApiKey(apiKey),
         keyPrefix: apiKey.substring(0, 8) + '...',
         name: createData.name,
         description: createData.description || null,
@@ -322,12 +351,16 @@ export function createDBRoutes() {
         updatedAt: now
       };
       await db.insert(apiKeys).values(newApiKey);
+      // 只有创建这一次能拿到明文 key（数据库里只有 SHA-256），之后无法找回。
+      // keyHash 不进响应：它是凭证的验证材料，没有任何调用方需要它。
+      const { keyHash: _storedHash, ...safeApiKey } = newApiKey;
       return c.json({
         success: true,
         data: {
-          ...newApiKey,
+          ...safeApiKey,
           permissions: createData.permissions,
-          apiKey: apiKey
+          apiKey,
+          apiKeyNotice: '请立即保存 apiKey：服务端只存 SHA-256 哈希，明文不会再次返回。'
         }
       }, 201);
     } catch (error) {

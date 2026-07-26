@@ -11,6 +11,8 @@ import { Hono } from 'hono';
 import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
+import { assertOwnsTradeAccount } from '../utils/wallet-ownership';
+import { parseMicroAmount, isAmountError } from '../utils/amount';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -211,10 +213,21 @@ app.post('/withdraw', async (c) => {
     const targetChain = rawTargetChain.toUpperCase() === 'TRON' ? 'Tron' : rawTargetChain.toUpperCase();
 
     if (!tradeAccountId || !targetChain || !targetToken || !destinationAddress || !amount) {
-      return c.json({ 
-        error: 'Missing required fields', 
-        required: ['tradeAccountId', 'targetChain', 'targetToken', 'destinationAddress', 'amount'] 
+      return c.json({
+        error: 'Missing required fields',
+        required: ['tradeAccountId', 'targetChain', 'targetToken', 'destinationAddress', 'amount']
       }, 400);
+    }
+
+    // 🔒 归属校验：body 里的 tradeAccountId 必须属于当前登录的 Privy 用户。
+    // 本接口此前既无 OTP 也无签名也无归属校验 —— 只要有任意合法 token 就能把别人的 USDC 桥到自己地址。
+    // 必须在 KV 钱包查找 / deBridge 建单 / 签名之前完成。
+    const ownership = await assertOwnsTradeAccount(c.env, claims.userId, tradeAccountId, 'solana');
+    if (!ownership.ok) {
+      console.error('[Solana Bridge] ❌ 归属校验失败:', {
+        privyUserId: claims.userId, claimedTradeAccountId: tradeAccountId, status: ownership.status,
+      });
+      return c.json({ error: ownership.msg }, ownership.status);
     }
 
     console.log('[Solana Bridge] Withdraw request:', {
@@ -226,11 +239,20 @@ app.post('/withdraw', async (c) => {
       privyUserId: claims.userId,
     });
 
-    // 检查最小金额（Tron 需要两次桥接，所以要求更高）
-    const MIN_AMOUNT = targetChain === 'Tron' ? 20_000_000 : 10_000_000;
-    if (parseInt(amount) < MIN_AMOUNT) {
+    // 检查最小金额（Tron 需要两次桥接，所以要求更高）。amount 是**微单位**（6 位精度）。
+    // SECURITY: 原来用 parseInt 判闸门而把 amount 原始字符串继续往下传给 deBridge ——
+    // parseInt("20000000abc")=20000000、parseInt("20000000.9")=20000000 都能过闸门，
+    // 但下游拿到的是未净化的原串。改成单一解析器，闸门和实付看到同一个值。
+    const MIN_AMOUNT = targetChain === 'Tron' ? 20_000_000n : 10_000_000n;
+    let amountMicro: bigint;
+    try {
+      amountMicro = parseMicroAmount(amount, { field: 'amount' });
+    } catch (e: any) {
+      return c.json({ error: isAmountError(e) ? e.message : 'amount 格式非法' }, 400);
+    }
+    if (amountMicro < MIN_AMOUNT) {
       return c.json({ 
-        error: `Amount too small. Minimum: $${MIN_AMOUNT / 1_000_000} USD` 
+        error: `Amount too small. Minimum: $${MIN_AMOUNT / 1_000_000n} USD` 
       }, 400);
     }
 

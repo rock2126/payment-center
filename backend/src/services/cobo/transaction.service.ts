@@ -4,12 +4,13 @@ import { eq, and, desc, asc, inArray, gte, gt, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import * as schema from "../../database/privy-schema";
 import { freezeBalance, deductFrozenBalance, unfreezeBalance, recordLedgerEvent } from '../ledger';
+import { formatBaseUnits, parseMicroAmount } from '../../utils/amount';
 
 export interface WithdrawParams {
   userId: string;      // 必需：用户ID（通过地址查询得到）
   chainId: string;
   tokenId: string;
-  amount: string;
+  amount: string;      // 最小单位整数字符串（6 位精度，如 "2000000" = 2 USDC）
   toAddress: string;
   walletId: string;
   requestId?: string;  // 业务请求ID（幂等）
@@ -137,6 +138,12 @@ export class TransactionService {
   async withdraw(params: WithdrawParams): Promise<{ requestId: string; coboTransactionId?: string }> {
     const { userId, chainId, tokenId, amount, toAddress, walletId, requestId: providedRequestId, memo } = params;
 
+    // SECURITY: amount 先一次性严格解析成微单位 bigint，后面余额闸门、Cobo 付款串、
+    // 落库/冻结全部由它派生 —— 原来是「闸门 BigInt(amount) 精确、付款 Number(amount)/1e6
+    // 四舍五入」两套读法：>2^53 微单位时闸门放行的金额和真正付出去的金额不是一个数；
+    // 而且 amount 里带 "0x"/"abc"/"" 时两侧的理解也不同。
+    const amountMicro = parseMicroAmount(amount, { field: 'amount' });
+
     // 1. 查询钱包地址（从 Cobo API 获取主地址）
     let sourceAddress: string;
     try {
@@ -169,8 +176,8 @@ export class TransactionService {
     });
     // 可用余额 = 总余额 - 冻结余额
     const availableBalance = BigInt(balance.balance || "0") - BigInt(balance.frozenBalance || "0");
-    const requestedAmount = BigInt(amount);
-    
+    const requestedAmount = amountMicro;
+
     if (availableBalance < requestedAmount) {
       throw new Error(`Insufficient balance. Available: ${availableBalance.toString()}, Requested: ${requestedAmount.toString()}`);
     }
@@ -258,7 +265,11 @@ export class TransactionService {
       
       // 🔥 Cobo API 期望的是实际代币数量（如 "2.0"），不是最小单位
       // 我们内部存储的是最小单位（USDC/USDT 6位小数），所以需要转换
-      const amountInTokens = (Number(amount) / 1_000_000).toString();
+      // SECURITY: 原来是 `(Number(amount) / 1_000_000).toString()` —— 超过 2^53 微单位
+      // （~90 亿 USDC）后 Number 会圆整，余额闸门校验的是精确值、Cobo 收到的却是圆整值；
+      // 而且 Number("") = 0、Number("0x10") = 16 与闸门的 BigInt 理解不一致。
+      // formatBaseUnits 是精确字符串数学，输出与旧代码在安全范围内逐字符相同（"2"/"2.5"）。
+      const amountInTokens = formatBaseUnits(amountMicro, 6);
       console.log("[TransactionService] 💰 Converting amount:", { 
         minUnits: amount, 
         tokens: amountInTokens,
@@ -300,7 +311,8 @@ export class TransactionService {
         tokenId,
         fromAddress: sourceAddress,
         toAddress,
-        amount,
+        // 落库/冻结都用规范化后的微单位串，保证「校验的 / 付出去的 / 记账的」是同一个数
+        amount: amountMicro.toString(),
         status: "pending",
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -310,7 +322,7 @@ export class TransactionService {
       await freezeBalance({
         userId,
         tokenId,
-        amount,
+        amount: amountMicro.toString(),
         withdrawalId: requestId,
         db: this.db,
       });

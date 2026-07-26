@@ -61,12 +61,16 @@ export function GlobalDepositMonitorProvider({ children }: { children: React.Rea
 
       try {
         const accessToken = await getAccessToken()
+        // 后端已对该接口加鉴权并校验地址归属，未登录/token 过期时不再发必然 401 的请求。
+        if (!accessToken) {
+          return []
+        }
 
         const response = await fetch(`${API_BASE_URL}/api/deposit-monitor/check/${chain.toLowerCase()}/${address}`, {
           method: 'GET',
           headers: {
             'Content-Type': 'application/json',
-            ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+            Authorization: `Bearer ${accessToken}`
           },
           signal: abortControllerRef.current?.signal
         })

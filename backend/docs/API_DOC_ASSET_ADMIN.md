@@ -6,7 +6,7 @@
 > **Base URL**：`https://manager.mullet.top`
 > **接口前缀**：`/api/trade-payment/paymentApi`
 > **鉴权**：Worker 侧要求 `X-API-Key: <ADMIN_API_KEY>`；经 `manager.mullet.top` 网关调用时**网关自动注入该头，调用方无需携带**（直连 Worker 源地址时仍需自带）
-> **Admin API Key**：`c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0`（由 `ADMIN_API_KEY` 环境变量控制，可通过 `wrangler secret put ADMIN_API_KEY` 更换；来源：`mpx-trade` Java 服务 `application-dev.yml` → `mullet.backend.api-key`）
+> **Admin API Key**：`<ADMIN_API_KEY>`（由 `ADMIN_API_KEY` 环境变量控制，可通过 `wrangler secret put ADMIN_API_KEY` 更换；来源：`mpx-trade` Java 服务 `application-dev.yml` → `mullet.backend.api-key`）
 > **文档版本**：v1.0（首版，配合归集执行器 / 补单发币上账 / 出金服务费字段落地）
 > **参考**：本文档样式与字段口径对齐 `API_DOC_FRONTEND.md`
 
@@ -19,7 +19,7 @@ curl "https://manager.mullet.top/api/trade-payment/paymentApi/hotWalletMonitor/l
 **之前的调用方式（直连 Worker 自定义域，需自带 key）**：
 
 ```bash
-curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0" \
+curl -H "X-API-Key: <ADMIN_API_KEY>" \
      -H "User-Agent: Mozilla/5.0" \
      "https://api.mulletfinance.xyz/api/trade-payment/paymentApi/hotWalletMonitor/list"
 ```

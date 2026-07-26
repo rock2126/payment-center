@@ -1,19 +1,29 @@
 /**
  * 出金安全验证 API
  *
- * GET  /api/verify/withdraw-message — 获取标准出金签名消息（前端直接签名）
- * POST /api/verify/send-otp         — 发送邮件/短信验证码
- * POST /api/verify/confirm-otp      — 核验验证码，返回一次性令牌
- * POST /api/verify/wallet-sign      — 验证钱包签名所有权（EVM/Solana）
- * GET  /api/verify/check-token      — 检查令牌是否有效（出金前调用）
+ * GET  /api/verify/withdraw-message — 获取标准出金签名消息（前端直接签名）  [公开]
+ * POST /api/verify/send-otp         — 发送邮件验证码                      [需 Privy Bearer token]
+ * POST /api/verify/confirm-otp      — 核验验证码，返回一次性令牌            [需 Privy Bearer token]
+ * POST /api/verify/wallet-sign      — 验证钱包签名所有权（EVM/Solana）      [需 Privy Bearer token]
+ * GET  /api/verify/check-token      — 检查令牌是否有效（出金前调用）        [公开：只回 valid，不泄露令牌]
+ *
+ * 🔒 身份口径（勿改）：
+ *   - 唯一身份来源是 Authorization: Bearer <privy-access-token>，请求体里的 userId 只允许用于一致性校验。
+ *   - otp_verifications.user_id 存的是「平台 tradeAccountId」而非 Privy DID —— 出金侧
+ *     （debridge-bridge.ts 的 tokenCheck.userId !== userId）按 tradeAccountId 比对，改成 DID 会打断出金。
+ *     因此这里先把 Privy DID 解析成 tradeAccountId 再落库。
  */
 
 import { Hono } from 'hono';
+import type { Context } from 'hono';
 import { drizzle } from 'drizzle-orm/d1';
 import { eq, and, gte } from 'drizzle-orm';
 import { randomBytes, createHash } from 'crypto';
 import { Resend } from 'resend';
+import { PrivyClient as PrivyServerAuthClient } from '@privy-io/server-auth';
 import type { Env } from '../index';
+import { isPrivyAuthError } from '../utils/privy-error';
+import { assertOwnsTradeAccount, resolveOwnedTradeAccountId } from '../utils/wallet-ownership';
 import {
   otpVerifications,
   type NewOtpVerification,
@@ -61,18 +71,138 @@ function genVerifyCode(): string {
   return randomBytes(32).toString('hex');
 }
 
+// Privy server-auth client（与 routes/solana-wallet.ts 完全一致的构造方式）
+function getPrivyServerAuthClient(env: Env) {
+  return new PrivyServerAuthClient(
+    env.PRIVY_APP_ID || '',
+    env.PRIVY_APP_SECRET || ''
+  );
+}
+
+/** KV 反查前缀：平台钱包按链前缀登记（solana / evm / tron） */
+type ChainPrefix = 'solana' | 'evm' | 'tron';
+
+interface AuthedUser {
+  /** 验证过的 Privy access token 里的 DID */
+  privyUserId: string;
+  /** 由 DID 解析出的平台交易账户 ID（落库口径） */
+  tradeAccountId: string;
+  /** 复用同一个 client，避免同一请求里重复构造 */
+  privy: PrivyServerAuthClient;
+}
+
+type AuthResult = { ok: true; user: AuthedUser } | { ok: false; res: Response };
+
+/**
+ * 认证闸门：只信 Authorization: Bearer <privy-access-token>。
+ *
+ * - userId 一律从令牌推导，请求体里的 userId 绝不用于落库；
+ * - 请求体若带了对不上的 userId，直接 403（而不是静默覆盖），让有 bug 的客户端响亮地失败。
+ */
+async function authenticateUser(
+  c: Context<{ Bindings: Env }>,
+  bodyUserId?: unknown,
+): Promise<AuthResult> {
+  const authHeader = c.req.header('Authorization');
+  if (!authHeader?.startsWith('Bearer ')) {
+    return { ok: false, res: c.json({ error: 'Missing or invalid authorization header' }, 401) };
+  }
+  const accessToken = authHeader.substring(7);
+
+  const privy = getPrivyServerAuthClient(c.env);
+  let privyUserId: string;
+  try {
+    const claims = await privy.verifyAuthToken(accessToken);
+    privyUserId = claims.userId;
+  } catch (err: any) {
+    if (isPrivyAuthError(err)) {
+      return { ok: false, res: c.json({ error: 'Invalid or expired token' }, 401) };
+    }
+    console.error('[verify] token verification failed:', err);
+    return { ok: false, res: c.json({ error: 'Unauthorized' }, 401) };
+  }
+
+  // Privy DID → 平台 tradeAccountId（helper 内部已按 solana → evm → tron 回退查找）
+  const resolved = await resolveOwnedTradeAccountId(c.env, privyUserId, 'solana');
+  const tradeAccountId = resolved ? String(resolved) : null;
+  // 解析不出账户就 fail closed —— 宁可拒发令牌，也不发一个出金侧对不上号的令牌
+  if (!tradeAccountId) {
+    console.error(`[verify] no trade account mapped for privyUser=${privyUserId}`);
+    return {
+      ok: false,
+      res: c.json({ error: 'No trade account linked to this login. Create your wallet first.' }, 403),
+    };
+  }
+
+  if (bodyUserId !== undefined && bodyUserId !== null && String(bodyUserId).trim() !== '') {
+    const claimed = String(bodyUserId).trim();
+    if (claimed !== tradeAccountId && claimed !== privyUserId) {
+      console.error(
+        `[verify] ❌ userId mismatch: body=${claimed} token=${privyUserId} resolved=${tradeAccountId}`
+      );
+      return {
+        ok: false,
+        res: c.json({ error: 'userId in request body does not match the authenticated user' }, 403),
+      };
+    }
+  }
+
+  return { ok: true, user: { privyUserId, tradeAccountId, privy } };
+}
+
+/**
+ * 从 Privy 用户档案里取投递邮箱（服务端唯一真源，绝不用请求体里的 email）。
+ * Privy 的 email linked account 在 link 时已过 OTP 校验，可视为已验证邮箱；
+ * 其次接受 Google OAuth 绑定邮箱。
+ */
+function findVerifiedEmail(user: any): string | null {
+  const direct = user?.email?.address;
+  if (typeof direct === 'string' && direct.includes('@')) return direct;
+
+  const linked: any[] = Array.isArray(user?.linkedAccounts) ? user.linkedAccounts : [];
+  const emailAccount = linked.find((a) => a?.type === 'email' && typeof a?.address === 'string');
+  if (emailAccount) return emailAccount.address;
+
+  const googleEmail = user?.google?.email;
+  if (typeof googleEmail === 'string' && googleEmail.includes('@')) return googleEmail;
+
+  const googleAccount = linked.find((a) => a?.type === 'google_oauth' && typeof a?.email === 'string');
+  if (googleAccount) return googleAccount.email;
+
+  return null;
+}
+
 // ----------------------------------------------------------------
 // POST /api/verify/send-otp
-// 发送验证码（当前为 mock 实现，实际接 SendGrid / SMS 服务商）
-// Body: { userId: string, purpose?: string, email?: string }
+// 发送邮件验证码
+//
+// Headers: Authorization: Bearer <privy-access-token>   ← 必填
+// Body: { purpose?: string }
+//   - userId：可选，只做一致性校验；真正落库的 userId 由令牌推导（对不上直接 403）
+//   - email：❌ 已移除，请求体里的收件地址一律忽略；投递地址从 Privy 用户档案服务端查得
 // ----------------------------------------------------------------
 verifyRoutes.post('/send-otp', async (c) => {
   const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
-  const body = await c.req.json();
-  const { userId, purpose = 'withdrawal', email } = body;
+  const body = await c.req.json().catch(() => ({} as any));
+  const { purpose = 'withdrawal' } = body;
 
-  if (!userId) {
-    return c.json({ error: 'userId is required' }, 400);
+  const auth = await authenticateUser(c, body.userId);
+  if (!auth.ok) return auth.res;
+  const userId = auth.user.tradeAccountId;
+
+  // 🔒 投递地址只认服务端登记：请求体里的 email 永远不用，否则攻击者可以把别人的验证码发到自己邮箱
+  let destEmail: string | null = null;
+  try {
+    const privyUser = await auth.user.privy.getUser(auth.user.privyUserId);
+    destEmail = findVerifiedEmail(privyUser);
+  } catch (err: any) {
+    console.error('[verify/send-otp] failed to load Privy user profile:', err);
+    return c.json({ error: 'Failed to resolve the destination email for this account' }, 502);
+  }
+  if (!destEmail) {
+    return c.json({
+      error: 'No verified email on file for this account. Link an email to your login before requesting a verification code.',
+    }, 400);
   }
 
   // Rate limiting: max OTP_RATE_LIMIT sends per user per hour (via KV)
@@ -101,15 +231,21 @@ verifyRoutes.post('/send-otp', async (c) => {
 
   await db.insert(otpVerifications).values(newOtp);
 
-  // 发送邮件验证码（Resend）
-  if (email && c.env.RESEND_API_KEY) {
+  // 发送邮件验证码（Resend）——收件地址是服务端查出来的 destEmail
+  if (!c.env.RESEND_API_KEY) {
+    console.warn('[verify/send-otp] RESEND_API_KEY not configured, email not sent');
+    // 开发环境响应里带明文 code，可继续联调；生产环境验证码无法投递，直接报错而不是假装成功
+    if (c.env.NODE_ENV !== 'development') {
+      return c.json({ error: 'Email delivery is not configured. Please contact support.' }, 503);
+    }
+  } else {
     const resend = new Resend(c.env.RESEND_API_KEY);
     const from = c.env.RESEND_FROM_EMAIL ?? 'noreply@mulletfinance.xyz';
     const purposeLabel = purpose === 'withdrawal' ? '提现' : '验证';
     try {
       await resend.emails.send({
         from,
-        to: email,
+        to: destEmail,
         subject: `【Mullet】您的${purposeLabel}验证码`,
         html: [
           `<div style="font-family:sans-serif;max-width:480px;margin:0 auto">`,
@@ -122,13 +258,12 @@ verifyRoutes.post('/send-otp', async (c) => {
         ].join(''),
       });
     } catch (emailErr) {
-      // 邮件发送失败不阻断流程，仅记录日志
+      // 投递失败就别报 success：用户永远等不到这封验证码
       console.error('[verify/send-otp] Resend email failed:', emailErr);
+      return c.json({ error: 'Failed to deliver the verification code. Please try again later.' }, 502);
     }
-  } else if (!c.env.RESEND_API_KEY) {
-    console.warn('[verify/send-otp] RESEND_API_KEY not configured, email not sent');
   }
-  // 注意：日志中不记录 OTP 明文，防止日志泄露
+  // 注意：日志中不记录 OTP 明文、也不记录收件邮箱，防止日志泄露
   console.log(`[verify/send-otp] OTP issued for userId=${userId} (code not logged)`);
 
   return c.json({
@@ -146,12 +281,17 @@ verifyRoutes.post('/send-otp', async (c) => {
 // ----------------------------------------------------------------
 // POST /api/verify/confirm-otp
 // 核验 OTP，返回一次性 verifyCode
+//
+// Headers: Authorization: Bearer <privy-access-token>   ← 必填
 // Body: { otpId: string, code: string }
 // ----------------------------------------------------------------
 verifyRoutes.post('/confirm-otp', async (c) => {
   const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
-  const body = await c.req.json();
+  const body = await c.req.json().catch(() => ({} as any));
   const { otpId, code } = body;
+
+  const auth = await authenticateUser(c, body.userId);
+  if (!auth.ok) return auth.res;
 
   if (!otpId || !code) {
     return c.json({ error: 'otpId and code are required' }, 400);
@@ -176,6 +316,14 @@ verifyRoutes.post('/confirm-otp', async (c) => {
   }
 
   const otp = rows[0]!;
+
+  // 🔒 otpId 只能由它所属的账户来核验（otpId 可枚举，别人拿到也不能换令牌）
+  if (otp.userId !== auth.user.tradeAccountId) {
+    console.error(
+      `[verify/confirm-otp] ❌ OTP owner mismatch: otp=${otp.userId} caller=${auth.user.tradeAccountId}`
+    );
+    return c.json({ error: 'OTP does not belong to the authenticated user' }, 403);
+  }
 
   if (otp.verifiedAt) {
     return c.json({ error: 'OTP already used' }, 400);
@@ -271,14 +419,22 @@ function parseWithdrawMessage(message: string): { address: string; timestamp: nu
 // ----------------------------------------------------------------
 // POST /api/verify/wallet-sign
 // 验证钱包签名所有权（出金前可选）
-// Body: { userId, address, message, signature, chain? }
+//
+// Headers: Authorization: Bearer <privy-access-token>   ← 必填
+// Body: { address, message, signature, chain? }
+//   - userId：可选，只做一致性校验；落库的 userId 由令牌推导
+//   - address 必须是本账户名下已登记的平台钱包地址（KV 反查），否则 403
 // ----------------------------------------------------------------
 verifyRoutes.post('/wallet-sign', async (c) => {
-  const body = await c.req.json();
-  const { userId, address, message, signature, chain = 'SOL' } = body;
+  const body = await c.req.json().catch(() => ({} as any));
+  const { address, message, signature, chain = 'SOL' } = body;
 
-  if (!userId || !address || !message || !signature) {
-    return c.json({ error: 'userId, address, message, signature are required' }, 400);
+  const auth = await authenticateUser(c, body.userId);
+  if (!auth.ok) return auth.res;
+  const userId = auth.user.tradeAccountId;
+
+  if (!address || !message || !signature) {
+    return c.json({ error: 'address, message, signature are required' }, 400);
   }
 
   // ── 1. 消息格式校验 ─────────────────────────────────────────
@@ -336,6 +492,49 @@ verifyRoutes.post('/wallet-sign', async (c) => {
   } catch (err: any) {
     console.error(`[verify/wallet-sign] Signature error:`, err);
     return c.json({ error: `Signature verification error: ${err.message}` }, 400);
+  }
+
+  // ── 5. 地址归属校验（签名只证明"我有这个地址的私钥"，不证明"这个地址是我的账户的"） ──
+  //     没有这一步，攻击者用自己钱包签个名就能拿到绑定在他自己账户上的令牌 —— 而令牌本身
+  //     是出金闸门，必须确保 address 落在本账户名下。映射缺失一律 fail closed。
+  const kvPrefix: ChainPrefix = chainUpper === 'SOL' || chainUpper === 'SOLANA' ? 'solana' : 'evm';
+  // 反查键由 server-wallet.ts / solana-wallet.ts / deposit-address.ts 写入。
+  // EVM 地址大小写只是 EIP-55 校验和，KV 键却是大小写敏感的 —— 依次试原样 / 校验和 / 全小写，
+  // 避免"地址其实是自己的、只是大小写不同"被误判成非法。Solana/TRON 是 base58，只能精确匹配。
+  const addrCandidates: string[] = [address];
+  if (kvPrefix === 'evm') {
+    try {
+      const { getAddress } = await import('viem');
+      addrCandidates.push(getAddress(address));
+    } catch {
+      // 地址格式非法时前面的签名验证已经拦下了，这里静默跳过
+    }
+    addrCandidates.push(String(address).toLowerCase());
+  }
+  let ownerTradeAccountId: string | null | undefined;
+  for (const candidate of addrCandidates) {
+    ownerTradeAccountId = await c.env.KV?.get(`${kvPrefix}:wallet:by-address:${candidate}`);
+    if (ownerTradeAccountId) break;
+  }
+  if (!ownerTradeAccountId) {
+    console.error(`[verify/wallet-sign] ❌ address not registered: ${kvPrefix} ${address}`);
+    return c.json({
+      error: 'Address is not a registered wallet of this account. Only your own platform wallet can be used for verification.',
+    }, 403);
+  }
+  if (String(ownerTradeAccountId) !== userId) {
+    console.error(
+      `[verify/wallet-sign] ❌ address owner mismatch: address=${address} owner=${ownerTradeAccountId} caller=${userId}`
+    );
+    return c.json({ error: 'Address does not belong to the authenticated user' }, 403);
+  }
+  const owns = await assertOwnsTradeAccount(c.env, auth.user.privyUserId, String(ownerTradeAccountId), kvPrefix);
+  if (!owns.ok) {
+    console.error(
+      `[verify/wallet-sign] ❌ ownership assert failed: privyUser=${auth.user.privyUserId} tradeAccount=${ownerTradeAccountId}: ${owns.msg}`
+    );
+    const status = owns.status ?? 403;
+    return c.json({ error: owns.msg ?? 'Address does not belong to the authenticated user' }, status);
   }
 
   console.log(`[verify/wallet-sign] ✅ Verified userId=${userId} address=${address} chain=${chain}`);

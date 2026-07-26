@@ -15,7 +15,12 @@ if (!PINATA_JWT) {
 
 const MINT = "MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd";
 const LOGO_CID = "QmbGepxGb9QmECpURWuhAdr9zcFXHRpK6g55FqiSDBD7Zb";
-const RPC = "https://rpc.ankr.com/solana/99b28af9f6566185de240eaf7f60d5de93756d8e80efc98729a58afccf1b25c4";
+// RPC key 从环境变量读取，绝不硬编码
+const ANKR_API_KEY = process.env.ANKR_API_KEY;
+if (!ANKR_API_KEY) {
+  throw new Error("缺少 ANKR_API_KEY 环境变量（export ANKR_API_KEY=... 后再跑）");
+}
+const RPC = `https://rpc.ankr.com/solana/${ANKR_API_KEY}`;
 const WALLET_PATH = process.env.WALLET_PATH || `${process.env.HOME}/.config/solana/id.json`;
 
 // 更新后的 metadata JSON，image 使用 Pinata gateway（稳定，已 pin）

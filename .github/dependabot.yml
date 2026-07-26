@@ -1,0 +1,22 @@
+# Dependabot — added 2026-07-26 (security audit)
+#
+# Primary goal: keep GitHub Actions up to date. The deploy job in
+# backend-ci-cd.yml runs with CLOUDFLARE_API_TOKEN in scope, so a vulnerable or
+# hijacked action is a production-deploy compromise.
+#
+# Note: once the actions in backend-ci-cd.yml are pinned to commit SHAs (see the
+# "TODO: pin to SHA" comments there), Dependabot will keep bumping the SHA and
+# updating the trailing `# vX.Y.Z` comment for you — pinning and Dependabot are
+# complementary, not alternatives.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"
+    labels:
+      - "dependencies"
+      - "github-actions"

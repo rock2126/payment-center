@@ -64,8 +64,14 @@ check_tools() {
     
     if ! command -v substreams &> /dev/null; then
         echo -e "${RED}❌ 错误：未安装 substreams CLI${NC}"
-        echo "安装命令:"
-        echo "  curl https://substreams.streamingfast.io/install | bash"
+        # 不要用 `curl … | bash`：无版本、无校验、直接以当前用户执行远端脚本。
+        # 用固定版本的 release tarball + checksums.txt 校验。
+        echo "安装命令（固定版本 + 校验和）:"
+        echo "  V=v1.16.6; A=\$(uname -m | sed 's/aarch64/arm64/')"
+        echo "  curl -fsSL -O https://github.com/streamingfast/substreams/releases/download/\$V/substreams_linux_\$A.tar.gz"
+        echo "  curl -fsSL -O https://github.com/streamingfast/substreams/releases/download/\$V/checksums.txt"
+        echo "  sha256sum --ignore-missing -c checksums.txt"
+        echo "  sudo tar -xzf substreams_linux_\$A.tar.gz -C /usr/local/bin substreams"
         exit 1
     fi
     
@@ -257,20 +263,57 @@ substreams-sink-sql from-proto \
 EOF
     
     cat > Dockerfile.sink << 'EOF'
-FROM docker.fxxk.io.jongun2038.win/library/rust:1.75-slim
+# ── 基础镜像：官方 Docker Hub ─────────────────────────────────────────────────
+# 2026-07-26 安全修复：原来是
+#   FROM docker.fxxk.io.jongun2038.win/library/rust:1.75-slim
+# 一个私人域名的 registry 镜像站。控制该域名的人就能替换这个容器的所有基础层，
+# 而这个容器拿到的是 vaults 的 Postgres DSN。改回官方 Docker Hub。
+#
+# TODO: pin by digest（离线拿不到 digest，请在有网的机器上执行后回填）
+#   docker buildx imagetools inspect rust:1.75-slim
+# 然后改成：FROM rust:1.75-slim@sha256:<digest>
+FROM rust:1.75-slim
 
 # 安装依赖
 RUN apt-get update && apt-get install -y \
     pkg-config \
     libssl-dev \
     curl \
+    ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # 安装 substreams-sink-postgres
 RUN cargo install substreams-sink-postgres
 
-# 安装 substreams CLI
-RUN curl https://substreams.streamingfast.io/install | bash
+# ── 安装 substreams CLI ──────────────────────────────────────────────────────
+# 2026-07-26 安全修复：原来是 `curl https://substreams.streamingfast.io/install | bash`
+# —— 无版本、无校验、直接把远端脚本喂给 root 的 shell。
+# 改成固定版本的 release tarball + sha256 校验，与 backend/Dockerfile:71-77 的
+# 版本化下载方式一致（那里用的也是 v1.16.6 / GitHub releases）。
+#
+# TODO: 填入 SUBSTREAMS_SHA256。离线拿不到，请执行：
+#   curl -fsSL -o /tmp/s.tar.gz \
+#     https://github.com/streamingfast/substreams/releases/download/v1.16.6/substreams_linux_x86_64.tar.gz
+#   sha256sum /tmp/s.tar.gz
+# 上游也发布了 checksums.txt，可直接取：
+#   curl -fsSL https://github.com/streamingfast/substreams/releases/download/v1.16.6/checksums.txt
+# 留空时下面的构建会明确报错退出（fail closed），不会装未校验的二进制。
+ARG SUBSTREAMS_VERSION=v1.16.6
+ARG SUBSTREAMS_ARCH=x86_64
+ARG SUBSTREAMS_SHA256=""
+RUN set -eux; \
+    if [ -z "$SUBSTREAMS_SHA256" ]; then \
+        echo "ERROR: SUBSTREAMS_SHA256 build-arg is empty. Refusing to install an unverified binary."; \
+        echo "       See the TODO above for how to obtain the digest."; \
+        exit 1; \
+    fi; \
+    url="https://github.com/streamingfast/substreams/releases/download/${SUBSTREAMS_VERSION}/substreams_linux_${SUBSTREAMS_ARCH}.tar.gz"; \
+    curl -fsSL -o /tmp/substreams.tar.gz "$url"; \
+    echo "${SUBSTREAMS_SHA256}  /tmp/substreams.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/substreams.tar.gz -C /usr/local/bin substreams; \
+    chmod +x /usr/local/bin/substreams; \
+    rm -f /tmp/substreams.tar.gz; \
+    substreams --version
 
 WORKDIR /app
 
@@ -285,7 +328,12 @@ RUN chmod +x start-sink.sh
 CMD ["./start-sink.sh"]
 EOF
     
-    cat > docker-compose.yml << EOF
+    # 2026-07-26 安全修复：原来这里把 SUBSTREAMS_API_KEY 和 Postgres DSN 直接插值成
+    # 明文写进 docker-compose.yml（默认 umask，通常 644，全机可读）。
+    # 改成 env_file 引用已经存在的 .env.substreams，并把它收紧到 600。
+    # 注意 heredoc 用 'EOF'（带引号）→ 不做变量插值，${...} 原样留给 compose 运行时解析。
+    chmod 600 .env.substreams 2>/dev/null || true
+    cat > docker-compose.yml << 'EOF'
 version: '3.8'
 
 services:
@@ -293,11 +341,16 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.sink
+      args:
+        # 见 Dockerfile.sink 里的 TODO：必须填上校验和，否则构建会 fail closed
+        SUBSTREAMS_VERSION: v1.16.6
+        SUBSTREAMS_ARCH: x86_64
+        SUBSTREAMS_SHA256: "${SUBSTREAMS_SHA256:-}"
+    # 机密只从这个文件读，不写进 compose 文件本身
+    env_file:
+      - .env.substreams
     environment:
-      - SUBSTREAMS_ENDPOINT=${SUBSTREAMS_ENDPOINT}
-      - SUBSTREAMS_API_KEY=${SUBSTREAMS_API_KEY}
-      - SUBSTREAMS_SINK_POSTGRES_DSN=${SUBSTREAMS_SINK_POSTGRES_DSN}
-      - START_BLOCK=${START_BLOCK}
+      - START_BLOCK=${START_BLOCK:-376601697}
     restart: unless-stopped
     logging:
       driver: "json-file"
@@ -337,7 +390,35 @@ create_systemd_service() {
     echo "================================"
     
     SERVICE_FILE="mars-substreams-sink.service"
-    
+    ENV_DIR="/etc/mars-substreams"
+    ENV_FILE="${ENV_DIR}/env"
+
+    # ── 2026-07-26 安全修复 ──────────────────────────────────────────────────
+    # 原来这里用 `Environment="SUBSTREAMS_API_KEY=..."` 把 API key 和 vaults 的
+    # Postgres DSN 明文插值进 .service 文件，然后叫人 cp 到 /etc/systemd/system/。
+    # 两个问题：
+    #   1. 本地生成的 .service 用默认 umask（通常 644）→ 机器上任何用户都能读；
+    #   2. systemd 的 Environment= 值会出现在 `systemctl show`、
+    #      `/proc/<pid>/environ` 和 journal 里，非特权用户也可能看到。
+    # 改成：机密写进 root-only（0600 root:root）的 EnvironmentFile，
+    # unit 里只写 EnvironmentFile=<path>，不再出现任何机密字面量。
+    # ─────────────────────────────────────────────────────────────────────────
+
+    # 先在本地用 600 落一份待安装的 env 文件（umask 077 保证即使 install 不可用也不会 644）
+    LOCAL_ENV_FILE="./mars-substreams.env"
+    ( umask 077; cat > "$LOCAL_ENV_FILE" << EOF
+# Mars Substreams Sink — systemd EnvironmentFile
+# 由 deploy-production.sh 生成。含机密，权限必须是 0600 root:root。
+# 绝不提交进 git（见 container_src/.gitignore / .dockerignore）。
+SUBSTREAMS_ENDPOINT=$SUBSTREAMS_ENDPOINT
+SUBSTREAMS_API_KEY=$SUBSTREAMS_API_KEY
+SUBSTREAMS_SINK_POSTGRES_DSN=$SUBSTREAMS_SINK_POSTGRES_DSN
+START_BLOCK=$START_BLOCK
+EOF
+    )
+    chmod 600 "$LOCAL_ENV_FILE"
+
+    # unit 文件本身不含任何机密，可以是 644
     cat > "$SERVICE_FILE" << EOF
 [Unit]
 Description=Mars V8 Substreams PostgreSQL Sink
@@ -347,10 +428,8 @@ After=network.target
 Type=simple
 User=$USER
 WorkingDirectory=$(pwd)
-Environment="SUBSTREAMS_ENDPOINT=$SUBSTREAMS_ENDPOINT"
-Environment="SUBSTREAMS_API_KEY=$SUBSTREAMS_API_KEY"
-Environment="SUBSTREAMS_SINK_POSTGRES_DSN=$SUBSTREAMS_SINK_POSTGRES_DSN"
-Environment="START_BLOCK=$START_BLOCK"
+# 机密全部来自这个 root-only 文件，unit 里不出现任何字面量
+EnvironmentFile=${ENV_FILE}
 ExecStart=/usr/local/bin/substreams-sink-postgres run \\
     \$SUBSTREAMS_ENDPOINT \\
     $(pwd)/substreams.yaml \\
@@ -361,14 +440,27 @@ ExecStart=/usr/local/bin/substreams-sink-postgres run \\
 Restart=always
 RestartSec=10
 
+# 基础沙箱化（不需要这些权限）
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=$(pwd)
+
 [Install]
 WantedBy=multi-user.target
 EOF
-    
+
     echo -e "${GREEN}✅ systemd 服务文件已创建: $SERVICE_FILE${NC}"
+    echo -e "${GREEN}✅ EnvironmentFile 已创建(0600): $LOCAL_ENV_FILE${NC}"
+    echo ""
+    echo -e "${YELLOW}⚠️  $LOCAL_ENV_FILE 含 API key 与 Postgres DSN —— 安装后请删除本地副本${NC}"
     echo ""
     echo "安装服务:"
-    echo "  sudo cp $SERVICE_FILE /etc/systemd/system/"
+    echo "  sudo install -d -m 700 -o root -g root ${ENV_DIR}"
+    echo "  sudo install -m 600 -o root -g root $LOCAL_ENV_FILE ${ENV_FILE}"
+    echo "  sudo install -m 644 -o root -g root $SERVICE_FILE /etc/systemd/system/$SERVICE_FILE"
+    echo "  shred -u $LOCAL_ENV_FILE 2>/dev/null || rm -f $LOCAL_ENV_FILE"
     echo "  sudo systemctl daemon-reload"
     echo "  sudo systemctl enable $SERVICE_FILE"
     echo "  sudo systemctl start mars-substreams-sink"

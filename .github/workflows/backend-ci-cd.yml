@@ -28,9 +28,17 @@ jobs:
     name: Build & Test
     runs-on: ubuntu-latest
     steps:
+      # TODO: pin to SHA — mutable tags (@v4) let a compromised or force-moved tag
+      # run arbitrary code in a job that has CLOUDFLARE_API_TOKEN in scope.
+      # This box is offline; resolve the SHAs and replace the tags with e.g.
+      #   uses: actions/checkout@<40-hex-sha> # v4.2.2
+      # Commands to get them:
+      #   gh api repos/actions/checkout/git/ref/tags/v4.2.2  --jq .object.sha
+      #   gh api repos/actions/setup-node/git/ref/tags/v4.1.0 --jq .object.sha
+      # (or `gh api repos/actions/checkout/tags --jq '.[0:5][].name'` to list tags)
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4 # TODO: pin to SHA (see note above)
         with:
           node-version: '22'
           cache: 'npm'
@@ -52,9 +60,17 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ github.ref_name == 'main' && 'production' || github.ref_name }}
     steps:
+      # TODO: pin to SHA — mutable tags (@v4) let a compromised or force-moved tag
+      # run arbitrary code in a job that has CLOUDFLARE_API_TOKEN in scope.
+      # This box is offline; resolve the SHAs and replace the tags with e.g.
+      #   uses: actions/checkout@<40-hex-sha> # v4.2.2
+      # Commands to get them:
+      #   gh api repos/actions/checkout/git/ref/tags/v4.2.2  --jq .object.sha
+      #   gh api repos/actions/setup-node/git/ref/tags/v4.1.0 --jq .object.sha
+      # (or `gh api repos/actions/checkout/tags --jq '.[0:5][].name'` to list tags)
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4 # TODO: pin to SHA (see note above)
         with:
           node-version: '22'
           cache: 'npm'

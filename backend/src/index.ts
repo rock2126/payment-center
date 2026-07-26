@@ -245,6 +245,40 @@ export interface Env {
 	LARGE_WITHDRAWAL_THRESHOLD_USDC?: string;
 	// CORS allowed origins (comma-separated)
 	ALLOWED_ORIGINS?: string;
+	// 挂载层默认拒绝开关（见下方 PUBLIC_PATHS 附近的说明）
+	//   'enforce'（默认）= 无凭证且不在白名单的请求直接 401
+	//   'monitor'        = 只告警不拦，用于灰度观察；此期间漏洞仍然敞开，必须限时
+	WORKER_DEFAULT_DENY?: 'enforce' | 'monitor';
+	// 裸哈希签名端点开关（POST /api/kms/sign、/api/kms/raw-sign、/api/kms/multi-sign）。
+	// 默认关闭并返回 404：这几个端点只为人工联调存在，能对任意 32 字节摘要出签，
+	// 等于一个签名机。docs/PRIVATE_KEY_SECURITY.md 里的人工流程用到它们时才临时打开。
+	KMS_RAW_SIGN_ENABLED?: string;
+	// ── 出金审批与制裁筛查（services/withdrawalApproval.ts / riskControl.ts）──
+	// 大额出金的双人审批凭证，格式 "operatorId:key,operatorId2:key2"（每人一把，key ≥32 位随机）。
+	// 未配置 → POST /withdrawl/approval 返回 503。刻意不复用 ADMIN_API_KEY：
+	// 同一把 key 既发起又审批的话，"双人审批"只是账面上的两栏，不是独立控制。
+	ADMIN_OPERATOR_KEYS?: string;
+	// 制裁/高风险地址名单（逗号分隔）。未配置时按 RISK_SCREENING_MODE 处理。
+	// 字面量 'none' = 明确声明"名单为空但已配置"，用于确实不需要筛查的环境。
+	HIGH_RISK_ADDRESSES?: string;
+	// 'enforce'（默认）= 名单未配置时拒绝出金；'warn' = 放行但每次告警。
+	// 之前的实现是一个永远为空的 Set，等于筛查函数处处空转 —— 这个开关是为了让
+	// "没配名单"这件事必须被显式决策，而不是默默地什么都不拦。
+	RISK_SCREENING_MODE?: 'enforce' | 'warn';
+	// 'true'（默认）= 出金目标地址不在 Safeheron 白名单时走双人审批，
+	// 而不是静默用 ONE_TIME_ADDRESS 直接打出去。
+	WITHDRAW_REQUIRE_WHITELIST?: string;
+	// 钱包归属校验的逃生阀（utils/wallet-ownership.ts）。默认 'enforce'。
+	//   'monitor' 只放宽「查不到归属映射」这一种情况（存量数据缺口：由 /api/v1/wallet/create
+	//   预建钱包的账户结构上没有 Privy DID，因而没人给它写过映射），放行并打 console.error
+	//   便于量化影响面。「该 DID 明确绑着另一个账户」（真攻击）与 KV 不可用永远拦死。
+	//   仅用于部署事故止损，必须限时 —— 此模式下对应请求的 IDOR 防护不生效。
+	WALLET_OWNERSHIP_ENFORCE?: 'enforce' | 'monitor';
+	// MXLP 金库写操作总闸（subscribe/redeem 的 build-tx 与 confirm/cancel）。
+	// 默认关闭：链上程序刚改了账户布局与指令签名，而后端当前指向的 program id
+	// （8KYGPUeMKA8…）部署的**不是**这份源码，合约 OWNER 与后端签名钱包也不一致，
+	// 且没有任何指令给赎回付款用的 usdc-pool PDA 打钱。三处漂移对齐并重新部署后再开。
+	VAULT_MLP_ENABLED?: string;
 	// Java trade service auth key (set via: wrangler secret put TRADE_SERVICE_API_KEY)
 	TRADE_SERVICE_API_KEY?: string;
 	// Java trade-core callback（Safeheron 出金完成后主动推送真实 txHash）
@@ -315,6 +349,123 @@ app.use('*', cors({
 // 统一响应格式包装：所有 JSON 响应自动转为 { success, code, msg, data }
 app.use('*', responseWrapper);
 
+// ────────────────────────────────────────────────────────────────────────────
+// 挂载层默认拒绝（2026-07-26 安全审计后新增）
+//
+// 背景：审计发现 14 个能动钱或触发链上操作的端点完全没有鉴权，根因不是某一处写漏，
+// 而是「加不加中间件全凭自觉」——`app.route()` 时忘了套鉴权，端点就直接对公网裸奔
+// （典型：/api/fund-flow 返回任意用户余额、/api/auto-bridge/process 匿名触发跨链、
+// /api/solana-wallet/memo 用平台密钥代任意钱包签名）。
+//
+// 这一层把默认值反过来：**没有任何凭证的请求，只能访问显式列在 PUBLIC_PATHS 里的路径**。
+// 新增路由默认需要凭证，忘记加中间件不再等于对外开放。
+//
+// 边界说明（重要，别误解这层的作用）：
+//   · 它只判断「有没有带凭证」，不判断凭证对不对 —— 校验仍由各路由自己做。
+//   · 它只**增加**一道门，白名单里的路径不会因此绕过路由自身的鉴权。
+//     所以白名单可以放宽，代价只是那条路径退回到改造前的状态，不会更差。
+//   · Provider webhook 靠签名而不是请求头凭证鉴权，必须放行，否则回调全断。
+// ────────────────────────────────────────────────────────────────────────────
+
+/** 无凭证也允许访问的路径。前缀以 '/' 结尾表示按前缀匹配，否则全等匹配。 */
+const PUBLIC_PATHS: readonly string[] = [
+	// 健康检查 / 根
+	'/',
+	'/health',
+	'/api/sync/status',
+
+	// Provider 回调：鉴权手段是签名（Privy svix HMAC / Safeheron RSA），不带请求头凭证。
+	// 这些 handler 内部都是 fail-closed 的（签名密钥未配置直接 503/拒绝），见审计报告。
+	'/webhooks/',
+	'/webhook/safeheron/',
+
+	// WebSocket 升级（鉴权在 Durable Object 内部）
+	'/ws/',
+
+	// 出入金链/币种配置：公开配置，前端未登录时也要展示
+	'/api/deposit/supportedChains',
+	'/api/deposit/supportedTokens',
+	'/api/withdraw/supportedChains',
+	'/api/withdraw/supportedTokens',
+
+	// 纯计算类报价/费用预估：不读任何用户数据
+	'/api/fund-flow/withdraw-estimate',
+	'/api/fund-flow/deposit-estimate',
+	'/api/swap/quote',
+	'/api/swap/build-tx',
+	'/api/solana-wallet-bridge/quote',
+	'/api/debridge-bridge/chains',
+	'/api/musd/config',
+	'/api/vault-mlp/info',
+	'/api/vault-mlp/historical',
+	'/api/vault-mlp/subscribe/quote',
+	'/api/vault-mlp/subscribe/build-tx',
+	'/api/vault-mlp/redeem/quote',
+	'/api/vault-mlp/redeem/build-tx',
+
+	// 按不可枚举订单号查状态（id 由服务端生成，前端轮询用）
+	'/api/swap/order/',
+	'/api/debridge-bridge/status/',
+	'/api/debridge-monitor/status/',
+	'/api/server-wallet-bridge/status/',
+];
+
+/** 判断请求是否携带了任何一种凭证材料（不校验其正确性）。 */
+function hasAnyCredential(c: any): boolean {
+	return Boolean(
+		c.req.header('Authorization') ||
+		c.req.header('X-API-Key') ||
+		c.req.header('X-Admin-Key') ||
+		c.req.header('X-Vault-Key') ||
+		c.req.header('X-Operator-Key'),
+	);
+}
+
+function isPublicPath(path: string): boolean {
+	for (const entry of PUBLIC_PATHS) {
+		if (entry.endsWith('/') ? path.startsWith(entry) : path === entry) return true;
+	}
+	return false;
+}
+
+app.use('*', async (c, next) => {
+	// CORS 预检不带凭证，必须放行，否则所有跨域请求在预检就挂了
+	if (c.req.method === 'OPTIONS') return next();
+	if (isPublicPath(c.req.path)) return next();
+	if (hasAnyCredential(c)) return next();
+
+	// 'monitor' = 只告警不拦（用于灰度观察真实公开路径集合；此期间漏洞仍然敞开，必须限时）
+	const mode = (c.env.WORKER_DEFAULT_DENY ?? 'enforce').trim().toLowerCase();
+	const line =
+		`[default-deny] ${mode === 'monitor' ? 'WOULD BLOCK' : 'BLOCKED'} ` +
+		`${c.req.method} ${c.req.path} ip=${c.req.header('CF-Connecting-IP') ?? '-'}`;
+
+	if (mode === 'monitor') {
+		// 走 console.error 是为了触发既有的 Lark 告警 hook —— 灰度期需要看见这些
+		console.error(line);
+		return next();
+	}
+	console.error(line);
+	return c.json(
+		{ success: false, code: 401, msg: 'Authentication required' },
+		401,
+	);
+});
+
+/**
+ * 错误回显脱敏：生产环境只给一个可对账的 traceId，不回显 provider/DB 的原始报错。
+ * 这些管理端点虽然已有 ADMIN_API_KEY 把守，但报错里常带上游 URL、账户 key、表结构，
+ * 一旦 key 泄漏（本仓库发生过）这些就是攻击者的第二段情报。堆栈一律不回显。
+ */
+const safeErr = (c: any, error: any) => {
+	const ray = c.req.header('cf-ray') ?? '-';
+	console.error(`[api-error ray=${ray}] ${c.req.method} ${c.req.path}:`, error);
+	const isProd = (c.env.NODE_ENV ?? 'production') === 'production';
+	return isProd
+		? { error: 'Internal Server Error', traceId: ray }
+		: { error: String(error?.message ?? error), traceId: ray };
+};
+
 // Admin 路由鉴权中间件
 const requireAdminAuth = async (c: any, next: any) => {
 	const requiredKey = c.env.ADMIN_API_KEY;
@@ -372,7 +523,7 @@ app.get('/api/my-ip', requireAdminAuth, async (c) => {
 			coboPortal: 'https://portal.cobo.com → Developer → API Keys → IP Whitelist'
 		});
 	} catch (error: any) {
-		return c.json({ error: error.message }, 500);
+		return c.json(safeErr(c, error), 500);
 	}
 });
 
@@ -434,7 +585,7 @@ app.get('/api/safeheron/test', requireAdminAuth, async (c) => {
 		const result = await walletService.listWallets();
 		return c.json({ ok: true, data: result });
 	} catch (error: any) {
-		return c.json({ ok: false, error: error.message, stack: error.stack }, 500);
+		return c.json({ ok: false, ...safeErr(c, error) }, 500);
 	}
 });
 
@@ -446,7 +597,7 @@ app.get('/api/safeheron/ping', requireAdminAuth, async (c) => {
 		const result = await client.post('/v1/account/list', { pageNumber: 1, pageSize: 5 }) as any;
 		return c.json({ ok: true, endpoint: '/v1/account/list', data: result });
 	} catch (error: any) {
-		return c.json({ ok: false, endpoint: '/v1/account/list', error: error.message }, 500);
+		return c.json({ ok: false, endpoint: '/v1/account/list', ...safeErr(c, error) }, 500);
 	}
 });
 
@@ -457,7 +608,7 @@ app.get('/api/safeheron/wallets', requireAdminAuth, async (c) => {
 		const result = await client.post('/v1/account/list', { pageNumber: 1, pageSize: 20 }) as any;
 		return c.json({ ok: true, data: result });
 	} catch (error: any) {
-		return c.json({ ok: false, error: error.message }, 500);
+		return c.json({ ok: false, ...safeErr(c, error) }, 500);
 	}
 });
 app.post('/api/safeheron/resend-webhook', requireAdminAuth, async (c) => {
@@ -472,7 +623,7 @@ app.post('/api/safeheron/resend-webhook', requireAdminAuth, async (c) => {
 		return c.json({ ok: true, data: result });
 	} catch (error: any) {
 		const status = error instanceof TypeError ? 400 : 500;
-		return c.json({ ok: false, error: error.message }, status);
+		return c.json({ ok: false, ...safeErr(c, error) }, status as any);
 	}
 });
 
@@ -483,7 +634,7 @@ app.get('/api/safeheron/transactions', requireAdminAuth, async (c) => {
 		const result = await client.post('/v1/transactions/list', { pageNumber: 1, pageSize: 10 }) as any;
 		return c.json({ ok: true, data: result });
 	} catch (error: any) {
-		return c.json({ ok: false, error: error.message }, 500);
+		return c.json({ ok: false, ...safeErr(c, error) }, 500);
 	}
 });
 
@@ -492,7 +643,7 @@ app.get('/api/safeheron/gas-wallet/whitelists', requireGasWalletReadAuth, async 
 		const { getGasWalletTargetWhitelists } = await import('./services/safeheron/gas-wallet.service');
 		return c.json({ ok: true, data: await getGasWalletTargetWhitelists(c.env as any) });
 	} catch (error: any) {
-		return c.json({ ok: false, error: error.message }, 500);
+		return c.json({ ok: false, ...safeErr(c, error) }, 500);
 	}
 });
 
@@ -504,7 +655,7 @@ app.get('/api/safeheron/gas-wallet', requireGasWalletReadAuth, async (c) => {
 		const balances = await getGasWalletBalances(c.env as any, accountKey);
 		return c.json({ ok: true, data: { accountKey, balances } });
 	} catch (error: any) {
-		return c.json({ ok: false, error: error.message }, 500);
+		return c.json({ ok: false, ...safeErr(c, error) }, 500);
 	}
 });
 
@@ -515,7 +666,7 @@ app.post('/api/safeheron/gas-wallet/check', requireAdminAuth, async (c) => {
 		const result = await checkAndTopUpGasWallet(c.env as any);
 		return c.json({ ok: true, data: result });
 	} catch (error: any) {
-		return c.json({ ok: false, error: error.message }, 500);
+		return c.json({ ok: false, ...safeErr(c, error) }, 500);
 	}
 });
 
@@ -526,7 +677,7 @@ app.post('/api/safeheron/poll', requireAdminAuth, async (c) => {
 		const result = await pollPendingSafeheronTxs(c.env as any);
 		return c.json({ ok: true, data: result });
 	} catch (error: any) {
-		return c.json({ ok: false, error: error.message }, 500);
+		return c.json({ ok: false, ...safeErr(c, error) }, 500);
 	}
 });
 
@@ -540,7 +691,7 @@ app.get('/api/safeheron/account-coins', requireAdminAuth, async (c) => {
 		const balances = await svc.getBalances(accountKey);
 		return c.json({ ok: true, accountKey, data: balances });
 	} catch (error: any) {
-		return c.json({ ok: false, error: error.message }, 500);
+		return c.json({ ok: false, ...safeErr(c, error) }, 500);
 	}
 });
 
@@ -559,7 +710,7 @@ app.get('/api/safeheron/coins', requireAdminAuth, async (c) => {
 		}).slice(0, 200);
 		return c.json({ ok: true, total: (coins ?? []).length, returned: filtered.length, data: filtered });
 	} catch (error: any) {
-		return c.json({ ok: false, error: error.message }, 500);
+		return c.json({ ok: false, ...safeErr(c, error) }, 500);
 	}
 });
 
@@ -587,7 +738,7 @@ app.post('/api/sync/trigger', requireAdminAuth, async (c) => {
 	} catch (error: any) {
 		return c.json({
 			success: false,
-			error: error.message
+			...safeErr(c, error)
 		}, 500);
 	}
 });
@@ -618,12 +769,22 @@ app.notFound((c) => {
 });
 
 // Error handler
+//
+// 不把 err.message 回显给调用方：D1 的报错带表名/列名/约束名（"no such column: x"、
+// "UNIQUE constraint failed: users.email"），Privy/Cobo/Safeheron/LI.FI 的 SDK 报错带
+// 上游请求 URL 和内部标识符。攻击者靠 fuzz 参数读回这些就能把库结构和托管拓扑摸清楚。
+// 服务端照旧打全量日志（并经既有 hook 进 Lark），客户端只拿到一个可用于对账的 cf-ray。
 app.onError((err, c) => {
-	console.error('Unhandled error:', err);
+	const ray = c.req.header('cf-ray') ?? '-';
+	console.error(`Unhandled error [ray=${ray}] ${c.req.method} ${c.req.path}:`, err);
+	const isProd = (c.env.NODE_ENV ?? 'production') === 'production';
 	return c.json({
 		success: false,
 		code: 500,
-		msg: err.message || 'Internal Server Error',
+		msg: 'Internal Server Error',
+		traceId: ray,
+		// 非生产环境保留原始信息，方便本地和 test 排查
+		...(isProd ? {} : { debug: err.message }),
 	}, 500);
 });
 

@@ -14,6 +14,7 @@
 import type { Env } from '../index';
 import { createJupiterSwapService, SOL_TOKEN_MINTS } from './jupiterSwapService';
 import { createTransactionService } from './safeheron/transaction.service';
+import { parseDecimalAmount, parseMicroAmount, formatBaseUnitsFixed, USDC_DECIMALS } from '../utils/amount';
 
 export type DepositRouteType = 'direct' | 'swap' | 'debridge';
 
@@ -146,12 +147,25 @@ export async function quoteDeposit(
 
   // DeBridge 路径（兜底）
   if (routes.length === 0 || !isStablecoin) {
+    const DEBRIDGE_FEE_MICRO = 1_000_000n;   // 固定 1.00 USDC
+    let debridgeNetUsdc = '0';
+    try {
+      const grossMicro = parseDecimalAmount(amount, USDC_DECIMALS, { field: 'amount' });
+      debridgeNetUsdc = grossMicro > DEBRIDGE_FEE_MICRO
+        ? formatBaseUnitsFixed(grossMicro - DEBRIDGE_FEE_MICRO, USDC_DECIMALS)
+        : '0';
+    } catch {
+      console.warn(`[DepositRouter] amount 格式非法，DeBridge 估算按 0 返回: ${String(amount).slice(0, 32)}`);
+    }
     routes.push({
       type: 'debridge',
       estimatedFee: { amount: '1.00', token: 'USDC' },
       estimatedTime: '2-15 min',
-      estimatedReceived: (parseFloat(amount) - 1).toFixed(6),
-      musdToIssue: (parseFloat(amount) - 1).toFixed(6),
+      // SECURITY: 原来是 (parseFloat(amount) - 1).toFixed(6)，`"NaN"`/`"abc"` 会让
+      // musdToIssue 变成字符串 "NaN" 并一路传下去。改为精确 bigint 减法；
+      // 金额非法或不足手续费时给 '0'，由调用方按 0 处理而不是拿到 NaN。
+      estimatedReceived: debridgeNetUsdc,
+      musdToIssue: debridgeNetUsdc,
       recommended: routes.length === 0,
     });
   }
@@ -210,7 +224,9 @@ export async function handleDeposit(env: Env, event: DepositEvent): Promise<Depo
           humanAmount: event.amount,
         });
         consolidationTxHash = result.txHash;
-        normalizedAmount = (parseInt(result.outputAmount) / 1_000_000).toFixed(6);
+        // SECURITY: outputAmount 是 Jupiter 返回的**最小单位**整数串。原来用
+        // parseInt(...)/1e6：超过 2^53 微单位就丢精度，非法值会变 NaN 并作为上账金额传下去。
+        normalizedAmount = formatBaseUnitsFixed(parseMicroAmount(result.outputAmount, { field: 'outputAmount' }), USDC_DECIMALS);
       }
 
     } else {

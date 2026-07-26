@@ -1,31 +1,72 @@
 /**
  * LiFi SDK Configuration for Backend
- * Centralized configuration for all LiFi integrators
+ *
+ * ⚠️ 2026-07-26 安全审计：此文件此前把 10 把 LI.FI integrator API key 明文硬编码在源码里，
+ *    同一份还复制在 routes/swap-withdrawal.ts、services/lifiSwapService.ts，以及
+ *    mullet-frontend/src/config/lifiConfig.ts —— 前端那份会被打进浏览器包对外发布。
+ *    index.ts 的 Env 里早就写了 `LIFI_API_KEYS`（注释是 "Set via: wrangler secret put"），
+ *    但代码从未真正只依赖它。
+ *
+ *    现在 env 是唯一来源，且**不提供硬编码回退**：回退的存在会让「换成 secret」失去意义 ——
+ *    只要 env 缺失就悄悄用回已泄露的那批 key，而且没人会发现。
+ *
+ * 配置方式（JSON 数组字符串）：
+ *   wrangler secret put LIFI_API_KEYS
+ *   [{"name":"m1","apiKey":"..."},{"name":"m2","apiKey":"..."}]
  */
 
-// LiFi integrator configurations - rotate between multiple accounts
-export const LIFI_INTEGRATORS = [
-  { name: 'm1', apiKey: '0c0399a9-61bb-401b-9ccd-88de4b22e9c0.fd2cc714-1e85-438e-98d6-91e7a044b226' },
-  { name: 'm2', apiKey: 'c3aef4e7-967b-42d8-b773-9395dbf0ac11.b2b1e2c0-1d97-471c-9278-b91040dc8de0' },
-  { name: 'm3', apiKey: '4d465dea-3554-4f85-9a3e-4442388ab3bf.b45ef6e7-f8c2-472a-b058-602e7ed57567' },
-  { name: 'm4', apiKey: '15d1648e-cc90-4426-b723-b17fbacfbf82.48e55d69-f8b0-4607-af61-1593ebd71bd8' },
-  { name: 'm5', apiKey: 'f33beff2-ae5d-4b11-8680-4566e30b0584.bf2c6fa7-ac5f-4e5f-8e60-263793c02c45' },
-  { name: 'm6', apiKey: '45a577f4-117f-4f6d-805b-c3a49de5fbe1.6d724b10-c870-49f5-99df-0531a871413a' },
-  { name: 'm7', apiKey: '40a80666-eff9-4828-ab32-27fa5e22ac9f.e1a6bd9b-8363-4649-8ca6-08f4405ac708' },
-  { name: 'm8', apiKey: '39c55617-f1b9-4251-bc51-8e011aa10276.b0c267e1-eb26-43e1-890a-2b87ce06fc64' },
-  { name: 'm9', apiKey: 'e52b6e9d-f12a-42b3-8104-b2ae9a3a35bb.0c7750c4-c24e-4de6-85db-708c4d373b1e' },
-  { name: 'm10', apiKey: 'e2db5dfe-2693-4c91-9375-ef691bd8c79f.38fe301e-9ef5-489a-8dd2-6e5a15e528cd' },
-];
+export interface LiFiIntegrator {
+	name: string;
+	apiKey: string;
+}
 
-// Rotate integrator based on timestamp to distribute requests
-export const getIntegrator = (): { name: string; apiKey: string } => {
-  const index = Math.floor(Date.now() / 60000) % LIFI_INTEGRATORS.length; // Rotate every minute
-  return LIFI_INTEGRATORS[index]!; // Safe: modulo ensures valid index
-};
+interface LiFiEnv {
+	LIFI_API_KEYS?: string;
+}
+
+/** 未配置/格式非法时返回空数组并 warn，由调用方决定如何降级。 */
+export function getLiFiIntegrators(env?: LiFiEnv): LiFiIntegrator[] {
+	const raw = env?.LIFI_API_KEYS;
+	if (!raw) {
+		console.warn('[LiFi] LIFI_API_KEYS 未配置，LiFi 跨链能力不可用（wrangler secret put LIFI_API_KEYS）');
+		return [];
+	}
+	try {
+		const parsed = JSON.parse(raw) as unknown;
+		if (!Array.isArray(parsed)) {
+			console.warn('[LiFi] LIFI_API_KEYS 不是 JSON 数组，已忽略');
+			return [];
+		}
+		const valid = parsed.filter(
+			(x): x is LiFiIntegrator =>
+				!!x && typeof x === 'object' &&
+				typeof (x as LiFiIntegrator).name === 'string' && (x as LiFiIntegrator).name.length > 0 &&
+				typeof (x as LiFiIntegrator).apiKey === 'string' && (x as LiFiIntegrator).apiKey.length > 0,
+		);
+		if (valid.length !== parsed.length) {
+			console.warn(`[LiFi] LIFI_API_KEYS 有 ${parsed.length - valid.length} 项格式不合法，已跳过`);
+		}
+		return valid;
+	} catch {
+		console.warn('[LiFi] LIFI_API_KEYS 解析失败（应为 JSON 数组字符串），已忽略');
+		return [];
+	}
+}
+
+/**
+ * 按分钟轮换 integrator 以分散限流。
+ * 未配置时返回 null —— 调用方必须处理，不要拿空 key 去请求。
+ */
+export function getIntegrator(env?: LiFiEnv): LiFiIntegrator | null {
+	const list = getLiFiIntegrators(env);
+	if (list.length === 0) return null;
+	const index = Math.floor(Date.now() / 60000) % list.length;
+	return list[index]!;
+}
 
 // LiFi configuration defaults
 export const LIFI_CONFIG = {
-  fee: 0.0025, // 0.25% integrator fee
-  slippage: 0.03, // 3% slippage tolerance
-  order: 'FASTEST' as const, // Route ordering preference
+	fee: 0.0025, // 0.25% integrator fee
+	slippage: 0.03, // 3% slippage tolerance
+	order: 'FASTEST' as const, // Route ordering preference
 };

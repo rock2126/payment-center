@@ -11,10 +11,18 @@
  * POST /api/musd/set-paused                   — 设置紧急暂停状态（需 ADMIN_API_KEY）
  *
  * 鉴权：所有写操作需在 Header 中携带 `X-Admin-Key: <ADMIN_API_KEY>`
+ *
+ * ⚠️ 金额单位（2026-07 统一，全部接口一致）：
+ *   **所有 amount 一律是微单位整数**（6 位精度，10 MUSD = "10000000"），
+ *   与 /manual-credit、scripts/credit-user.sh、user_balances、链上 u64 口径相同。
+ *   小数 / 0x / 科学计数法 / 空串一律回 400，不再"猜"单位。
+ *   历史行为差异见 services/musd.ts 里 parseAmountMicro 的注释（/warm-transfer 原来
+ *   把 "10" 当 10 MUSD，比 /warm-mint 多动 1e6 倍的钱）。
  */
 
 import { Hono } from 'hono';
 import type { Env } from '../index';
+import { parseMicroAmount, isAmountError } from '../utils/amount';
 import { manualCreditMusd } from '../services/manual-credit';
 import { markWalletsHotForUser } from './deposit-monitor';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
@@ -50,6 +58,21 @@ async function requireAdminKey(env: Env, req: { header: (name: string) => string
     provided, ok ? 'allow' : 'deny',
   );
   return ok;
+}
+
+/**
+ * SECURITY: 解析 body.amount → 微单位 bigint。
+ * 原来各处直接 `BigInt(amount)`：`"0x2540BE400"` 被当十六进制吃下去 → 真铸/真转
+ * 10,000 MUSD；`"10.5"` / `""` / `"NaN"` 抛原生异常变 500（看着像服务故障）。
+ * 现在统一走 utils/amount.ts 的正则+BigInt 严格解析，非法输入回 400 且绝不上链。
+ */
+function parseAdminAmountMicro(amount: unknown): { ok: true; micro: bigint } | { ok: false; error: string } {
+  try {
+    return { ok: true, micro: parseMicroAmount(amount, { field: 'amount' }) };
+  } catch (e: any) {
+    if (!isAmountError(e)) throw e;
+    return { ok: false, error: `${e.message}（本接口 amount 为微单位整数，10 MUSD = "10000000"）` };
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -155,8 +178,10 @@ musdRoutes.post('/mint', async (c) => {
   if (!tradeAccountId || !amount) {
     return c.json({ success: false, error: 'tradeAccountId and amount are required' }, 400);
   }
+  const parsed = parseAdminAmountMicro(amount);
+  if (!parsed.ok) return c.json({ success: false, error: parsed.error }, 400);
   try {
-    const sig = await mintMusdDirect(c.env, BigInt(amount), tradeAccountId);
+    const sig = await mintMusdDirect(c.env, parsed.micro, tradeAccountId);
     return c.json({ success: true, data: { tradeAccountId, amount, txHash: sig } });
   } catch (err: any) {
     console.error('[MUSD Route] mint error:', err);
@@ -181,13 +206,15 @@ musdRoutes.post('/mint-by-address', async (c) => {
   if (!address || !amount) {
     return c.json({ success: false, error: 'address and amount are required' }, 400);
   }
+  const parsed = parseAdminAmountMicro(amount);
+  if (!parsed.ok) return c.json({ success: false, error: parsed.error }, 400);
   // 从 KV 反向映射找 tradeAccountId
   const tradeAccountId = await c.env.KV?.get(`solana:wallet:by-address:${address}`);
   if (!tradeAccountId) {
     return c.json({ success: false, error: `No tradeAccountId found for address ${address}` }, 404);
   }
   try {
-    const sig = await mintMusdDirect(c.env, BigInt(amount), tradeAccountId);
+    const sig = await mintMusdDirect(c.env, parsed.micro, tradeAccountId);
     return c.json({ success: true, data: { address, tradeAccountId, amount, txHash: sig } });
   } catch (err: any) {
     console.error('[MUSD Route] mint-by-address error:', err);
@@ -246,8 +273,10 @@ musdRoutes.post('/burn', async (c) => {
   if (!tradeAccountId || !amount) {
     return c.json({ success: false, error: 'tradeAccountId and amount are required' }, 400);
   }
+  const parsed = parseAdminAmountMicro(amount);
+  if (!parsed.ok) return c.json({ success: false, error: parsed.error }, 400);
   try {
-    const sig = await burnMusdDirect(c.env, String(amount), tradeAccountId);
+    const sig = await burnMusdDirect(c.env, parsed.micro, tradeAccountId);
     return c.json({ success: true, data: { tradeAccountId, amount, txHash: sig } });
   } catch (err: any) {
     console.error('[MUSD Route] burn error:', err);
@@ -278,8 +307,10 @@ musdRoutes.post('/warm-mint', async (c) => {
   if (!warmWalletAddress) {
     return c.json({ success: false, error: 'MUSD_WARM_VAULT_SOLANA_ADDRESS not configured and no targetAddress provided' }, 500);
   }
+  const parsed = parseAdminAmountMicro(amount);
+  if (!parsed.ok) return c.json({ success: false, error: parsed.error }, 400);
   try {
-    const sig = await mintMusdToAddress(c.env, BigInt(amount), warmWalletAddress);
+    const sig = await mintMusdToAddress(c.env, parsed.micro, warmWalletAddress);
     return c.json({
       success: true,
       data: { targetAddress: warmWalletAddress, amount, txHash: sig },
@@ -293,7 +324,14 @@ musdRoutes.post('/warm-mint', async (c) => {
 /**
  * POST /admin/musd/warm-transfer  (admin-only)
  * 从温钱包 MUSD ATA 转 MUSD 到任意地址（给平台钱包充值备付金；不铸造，总量不变）。
- * Body: { toAddress: string, amount: string }  amount 支持微单位整数或人类可读小数
+ * Body: { toAddress: string, amount: string }
+ *   amount — 微单位整数（6 位精度，10 MUSD = "10000000"）
+ *
+ * ⚠️ 行为变更（2026-07，需运维知晓）：本接口原来把 amount 当「有小数点=人类可读、
+ * 无小数点=人类可读整数」解析，即 {"amount":"10"} = 10 MUSD；而同文件的 /warm-mint、
+ * /warm-burn 把 "10" 当 10 微单位 —— 同一个 body 相差 1e6 倍。现统一为微单位：
+ * 以前发 {"amount":"10"} 转 10 MUSD 的脚本/手册，必须改成 {"amount":"10000000"}；
+ * 带小数的写法（"10.5"）现在回 400，请改传 10500000。
  */
 musdRoutes.post('/warm-transfer', async (c) => {
   if (!(await requireAdminKey(c.env, c.req))) {
@@ -305,8 +343,10 @@ musdRoutes.post('/warm-transfer', async (c) => {
   if (!toAddress || !amount) {
     return c.json({ success: false, error: 'toAddress and amount are required' }, 400);
   }
+  const parsed = parseAdminAmountMicro(amount);
+  if (!parsed.ok) return c.json({ success: false, error: parsed.error }, 400);
   try {
-    const sig = await transferMusdFromWarmVaultToAddress(c.env, amount, String(toAddress));
+    const sig = await transferMusdFromWarmVaultToAddress(c.env, parsed.micro, String(toAddress));
     return c.json({ success: true, data: { toAddress, amount, txHash: sig } });
   } catch (err: any) {
     console.error('[MUSD Route] warm-transfer error:', err);
@@ -337,8 +377,10 @@ musdRoutes.post('/warm-burn', async (c) => {
   if (!warmWalletAddress) {
     return c.json({ success: false, error: 'SAFEHERON_WARM_WALLET_SOLANA_ADDRESS not configured and no sourceAddress provided' }, 500);
   }
+  const parsed = parseAdminAmountMicro(amount);
+  if (!parsed.ok) return c.json({ success: false, error: parsed.error }, 400);
   try {
-    const sig = await burnMusdFromAddress(c.env, BigInt(amount), warmWalletAddress);
+    const sig = await burnMusdFromAddress(c.env, parsed.micro, warmWalletAddress);
     return c.json({
       success: true,
       data: { sourceAddress: warmWalletAddress, amount, txHash: sig },

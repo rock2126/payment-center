@@ -485,6 +485,9 @@ export async function createDeBridgeOrderTron(
         },
         body: JSON.stringify({
           walletId,
+          // 后端不再接受裸哈希：它必须能从 raw_data 自己重算 txID 才能确认签的是这笔交易
+          // （旧接口只收 transactionHash，攻击者可以拿 A 的 raw_data 过校验、让服务端签 B 的哈希）。
+          transaction: approveTxObject,
           transactionHash: approveTxID,
           publicKey
         })
@@ -645,6 +648,8 @@ export async function createDeBridgeOrderTron(
       },
       body: JSON.stringify({
         walletId,
+        // 同上：必须把完整未签名交易一起传，后端会用 raw_data 重算 txID 并只签重算结果
+        transaction: txObject,
         transactionHash: newTxID,
         publicKey
       })

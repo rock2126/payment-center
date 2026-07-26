@@ -14,8 +14,9 @@ import { drizzle } from 'drizzle-orm/d1';
 import type { Env } from '../index';
 import { verifyServiceKey } from '../middleware/service-auth';
 import { PlatformWalletType } from '../services/platform-wallet';
-import { payoutMusdFromPlatform } from '../services/platform-payout';
+import { payoutMusdFromPlatform, parseMusdPayoutAmount } from '../services/platform-payout';
 import { createTask, markProcessing, markFailed } from '../services/taskLog';
+import { isAmountError } from '../utils/amount';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -45,6 +46,17 @@ app.post('/batch', async (c) => {
         results.push({ tradeAccountId: item.tradeAccountId ?? null, ok: false, error: 'tradeAccountId/amount 缺失' });
         continue;
       }
+      // SECURITY: 原来的闸门只判真值（!item.amount），`"0x2540BE400"` 能过闸并被
+      // BigInt 当十六进制吃下去 → 链上真发 10,000 MUSD，而审计行里记的却是那串字面量。
+      // 现在先严格解析成微单位 bigint 再发放：非法金额这一条直接失败、不建任务、不动链。
+      let amountMicro: bigint;
+      try {
+        amountMicro = parseMusdPayoutAmount(item.amount, 'items[].amount');
+      } catch (e: any) {
+        if (!isAmountError(e)) throw e;
+        results.push({ tradeAccountId: item.tradeAccountId, amount: item.amount, ok: false, error: e.message });
+        continue;
+      }
       const taskNo = await createTask(db, {
         taskType: 'rebate', signProvider: 'safeheron', userId: item.tradeAccountId,
         amount: String(item.amount), currency: 'MUSD', chainId: 'SOL',
@@ -52,8 +64,10 @@ app.post('/batch', async (c) => {
         metadata: { tradeAccountId: item.tradeAccountId, amount: item.amount, batchId },
       });
       try {
+        // 传 bigint 微单位（而非原始字符串）：绕开 platform-payout 的「有无小数点」双约定，
+        // 发放金额与上面校验过的金额严格是同一个数。
         const r = await payoutMusdFromPlatform(
-          c.env, PlatformWalletType.MUSD_AGENT, item.tradeAccountId, item.amount, `Agent rebate batch ${batchId ?? ''}`,
+          c.env, PlatformWalletType.MUSD_AGENT, item.tradeAccountId, amountMicro, `Agent rebate batch ${batchId ?? ''}`,
         );
         await markProcessing(db, taskNo, r.txHash); // Safeheron：等回调翻 confirmed
         results.push({ tradeAccountId: item.tradeAccountId, amount: item.amount, txHash: r.txHash, taskNo, ok: true });

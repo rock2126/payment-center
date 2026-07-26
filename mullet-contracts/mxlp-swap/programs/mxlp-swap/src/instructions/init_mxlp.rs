@@ -1,6 +1,9 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token_interface::{Mint, TokenAccount, TokenInterface};
 
+use crate::constants::USDC_MINT;
+use crate::errors;
+use crate::instructions::redeem_audit::OWNER;
 use crate::MxlpManage;
 
 // Anchor programs always use 8 bits for the discriminator
@@ -20,7 +23,9 @@ pub struct CreateMxlp<'info> {
     #[account(mut)]
     pub signer: Signer<'info>,
 
-    // USDC 代币
+    // USDC 代币（地址编译期固定，见 constants::USDC_MINT；
+    // 否则抢跑者可以用自己的代币把 [b"usdc-pool"] 这个固定种子的池子永久占死）
+    #[account(address = USDC_MINT @ errors::ErrorCode::InvalidUsdcMint)]
     pub usdc_mint: InterfaceAccount<'info, Mint>,
 
     // USDC 赎回流动性池
@@ -72,4 +77,14 @@ pub struct CreateMxlp<'info> {
     pub token_program: Interface<'info, TokenInterface>,
 
     pub system_program: Program<'info, System>,
+}
+
+// 限制仅限合约所有者调用（与 redeem_audit_check 同一 OWNER 常量）
+pub fn create_mxlp_check(ctx: &Context<CreateMxlp>) -> Result<()> {
+    require_keys_eq!(
+        ctx.accounts.signer.key(),
+        OWNER.parse::<Pubkey>().unwrap(),
+        errors::ErrorCode::NotOwner
+    );
+    Ok(())
 }

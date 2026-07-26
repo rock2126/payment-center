@@ -27,8 +27,10 @@ import {
   getTronGridErrorCountToday,
 } from '../utils/api-usage-tracker';
 
-const BILLING_LARK_WEBHOOK_URL =
-  'https://open.larksuite.com/open-apis/bot/v2/hook/c5e73964-f874-4435-92b2-a3c1a32c1061';
+// 🔒 账单告警 webhook 只从 env.BILLING_LARK_WEBHOOK_URL 读。
+// 这里原先内置一条 https://open.larksuite.com/... 字面量做兜底：机器人 webhook 是
+// 「拿到 URL 就能往群里发消息」的凭证，写进源码等于永久进 git 历史，且 env 缺失时
+// 又会落回硬编码地址，secret 化毫无意义。未配置时 sendLarkTable 会跳过并打警告。
 
 // 2026-07-20 拿到一份 Ankr 官方按 (chain,method) 出的当日账单 CSV 反推出来的固定单价：
 // Solana 侧所有方法（getSignaturesForAddress/getMultipleAccounts/getBalance...）统一
@@ -271,5 +273,5 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   // 不做去重：每次 tick（2 小时一趟）都发一张最新卡片。
   const title = hasAlert ? '🚨 第三方 API 用量告警' : '💳 第三方 API 用量日报';
   const finalFooter = hasAlert ? `⚠️ 至少一项指标超过阈值。${footer}` : footer;
-  await sendLarkTable(title, timestamp, rows, finalFooter, (env as any).BILLING_LARK_WEBHOOK_URL || BILLING_LARK_WEBHOOK_URL);
+  await sendLarkTable(title, timestamp, rows, finalFooter, (env as any).BILLING_LARK_WEBHOOK_URL);
 }

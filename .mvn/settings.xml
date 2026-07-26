@@ -132,16 +132,28 @@ under the License.
     </server>
     -->
 
+    <!-- 2026-07-26 安全审计：这里原本是明文密码 `1qazse4`（内网 Nexus
+         http://192.168.5.200:6081/repository/trade-release 的账号），本文件是提交进
+         git 的。改成从环境变量读取，与下面 github / gpr-* 的做法一致。
+
+         ⚠️ 运维：构建前必须先 export，否则 Maven 从 `trade` 仓库拉依赖会 401：
+             export TRADE_REPO_USERNAME=admin
+             export TRADE_REPO_PASSWORD='<内网 Nexus 新密码>'
+         泄露的旧密码 `1qazse4` 需在 Nexus 控制台轮换。 -->
     <server>
       <id>trade</id>
-      <username>admin</username>
-      <password>1qazse4</password>
+      <username>${env.TRADE_REPO_USERNAME}</username>
+      <password>${env.TRADE_REPO_PASSWORD}</password>
     </server>
 
+    <!-- 2026-07-26 安全审计：原本是明文密码 `Stellux1qazse4`。
+         注意：没有任何 repository / mirror 的 id 等于 "192.168.5.200"
+         （内网 Nexus 走的是上面 id=trade 的 mirror），所以这条 server 目前是
+         死配置，env 化不影响构建。泄露的旧密码仍需在 Nexus 控制台轮换。 -->
     <server>
 	    <id>192.168.5.200</id>
-	    <username>stellux</username>
-	    <password>Stellux1qazse4</password>
+	    <username>${env.STELLUX_REPO_USERNAME}</username>
+	    <password>${env.STELLUX_REPO_PASSWORD}</password>
 	    <configuration>
 	      <email>trade@gmail.com</email>
 	    </configuration>
@@ -153,7 +165,7 @@ under the License.
         <httpHeaders>
           <property>
             <name>Authorization</name>
-            <value>token 14afd20336a4680df97e79472233d73464c463f7</value>
+            <value>token ${env.GITHUB_TOKEN}</value>
           </property>
         </httpHeaders>
       </configuration>
@@ -162,12 +174,12 @@ under the License.
     <server>
         <id>gpr-sava</id>
         <username>fywgithub</username>
-        <password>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</password>
+        <password>${env.GITHUB_TOKEN}</password>
     </server>
     <server>
         <id>gpr-json-iterator</id>
         <username>fywgithub</username>
-        <password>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</password>
+        <password>${env.GITHUB_TOKEN}</password>
     </server>
     
     <!-- GitHub Packages for stellux-projects dependencies -->

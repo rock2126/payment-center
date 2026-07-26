@@ -108,6 +108,7 @@ import {
   listPendingApprovals,
   processApproval,
   getApprovalById,
+  resolveOperator,
 } from '../services/withdrawalApproval';
 import { withdrawalApprovals } from '../database/privy-schema';
 import { musdDeposits } from '../database/safeheron-schema';
@@ -687,6 +688,11 @@ tradePaymentRoutes.get('/withdrawl/withdrawalOrderApprovalList', async (c) => {
       toAddress:     r.toAddress,
       tradeAccountId: '',
       status:        r.status === 'APPROVE' ? 'SUCCESS' : r.status,
+      // 半审批态在库里仍是 status='WAIT'（否则会从待审列表消失，永远等不到第二个人），
+      // 这里派生给前端：PARTIAL = 已有一位审批人同意，还需第二位
+      stage:         r.status === 'WAIT' ? (r.approver1 ? 'PARTIAL' : 'WAIT') : r.status,
+      approvalsNeeded: 2,
+      approvalsGot:  r.status === 'APPROVE' ? 2 : (r.approver1Action === 'approve' ? 1 : 0),
       approver:      r.approver1 ?? '',
       approverTime:  r.approver1At ? new Date(r.approver1At).getTime() : null,
       approver2:     r.approver2 ?? '',
@@ -1110,13 +1116,24 @@ tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
 
 /**
  * POST /withdrawl/approval
- * 人工审批出金
- * Body: { orderNo: string, action: 'approve'|'reject', reason?: string, approver?: string }
+ * 人工审批出金（**真双人审批**：第一位 approve 只落 approver_1，第二位不同的人 approve 才放行）
+ *
+ * Body: { orderNo: string, action: 'approve'|'reject', reason?: string }
+ * Headers: X-Operator-Id + X-Operator-Key（必填）
+ *
+ * ⚠️ 契约变更（2026-07）：
+ *   1. body 里的 `approver` 字段**已废弃并被忽略**。它原来是可伪造的自述身份
+ *      （`approver = 'admin'` 默认值），审批留痕形同虚设。现在审批人身份由
+ *      X-Operator-Id + X-Operator-Key 对 env.ADMIN_OPERATOR_KEYS 校验后派生。
+ *   2. 单次 approve 不再返回 canExecute=true；需要两位不同的审批人。
+ *      第一票返回 stage='PARTIAL'。
+ *   3. 未配置 ADMIN_OPERATOR_KEYS → 503（审批链路不可用），绝不回落到共享 ADMIN_API_KEY。
  */
 tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
   const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
   const body = await c.req.json();
-  const { orderNo, action, reason, approver = 'admin' } = body;
+  // ⚠️ 故意不从 body 取 approver：审批人身份必须不可伪造
+  const { orderNo, action, reason } = body;
 
   if (!orderNo || !action) {
     return c.json({ error: 'orderNo and action are required' }, 400);
@@ -1125,6 +1142,21 @@ tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
   if (action !== 'approve' && action !== 'reject') {
     return c.json({ error: 'action must be approve or reject' }, 400);
   }
+
+  // 审批人身份：按人分发的 ADMIN_OPERATOR_KEYS（"id:key,id2:key2"），常量时间比较
+  const operator = resolveOperator({
+    operatorId: c.req.header('X-Operator-Id'),
+    operatorKey: c.req.header('X-Operator-Key'),
+    registry: (c.env as any).ADMIN_OPERATOR_KEYS,
+  });
+  await logAdminAudit(
+    { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+    c.req.header('X-Operator-Key'), operator.ok ? 'allow' : 'deny',
+  );
+  if (!operator.ok) {
+    return c.json({ error: operator.error }, operator.status);
+  }
+  const approver = operator.operatorId;
 
   try {
     // orderNo could be either approvalId or withdrawId
@@ -1151,7 +1183,7 @@ tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
       db,
     });
 
-    // If approved by 2 people → allow the withdrawal to execute (update withdrawal status)
+    // 只有两位不同的审批人都同意（canExecute=true）才动资金：回收 MUSD + 放行出金
     if (result.canExecute) {
       // Find the withdrawId from the approval record
       const approval = await getApprovalById(approvalId, db);
@@ -1202,6 +1234,10 @@ tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
       data: {
         approvalId: result.approvalId,
         status: result.status,
+        // stage：WAIT（无人审批）/ PARTIAL（已一人同意，等第二人）/ APPROVE / REJECT
+        stage: result.stage,
+        approvals: result.approvals,
+        approver,
         canExecute: result.canExecute,
         message: result.message,
       },

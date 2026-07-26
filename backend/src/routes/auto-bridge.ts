@@ -17,8 +17,31 @@ import { PrivyClient, type AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
 import { recordTronGridError } from '../utils/api-usage-tracker';
 import { getMinDepositUsd } from '../config/payment-limits';
+import { verifyServiceKey } from '../middleware/service-auth';
 
 const app = new Hono<{ Bindings: Env }>();
+
+// ── 🔒 路由级鉴权（必须在所有 route handler 之前声明）─────────────────────────────
+//
+// Hono 会忽略在 route 之后注册的中间件，所以这段 app.use('*') 必须留在文件顶部
+// （所有 app.get/app.post 之前），不能挪到下面的「API 端点」区块里。
+//
+// 这个 router 之前完全匿名可达（index.ts 挂载处也没有中间件），意味着任何人都能：
+//   POST /api/auto-bridge/process      → 直接跑 processPendingBridges，真实发起用户资金跨链
+//   POST /api/auto-bridge/check-orders → 直接跑 checkBridgeOrderStatus，触发上账副作用
+//   GET  /api/auto-bridge/orders       → 拉取全体用户的桥接订单
+//   GET  /api/auto-bridge/status       → 泄漏平台待处理/在途资金规模
+// 全部是内部运维/cron 语义的接口，一律要求服务间 key（TRADE_SERVICE_API_KEY）或
+// ADMIN_API_KEY，比较走 timingSafeEqualStr 并落审计日志（见 middleware/service-auth）。
+//
+// cron 不受影响：cron 直接 import processPendingBridges / checkBridgeOrderStatus 函数调用，
+// 不经过 HTTP，导出签名也未改动。
+app.use('*', async (c, next) => {
+  if (!(await verifyServiceKey(c))) {
+    return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
+  }
+  return next();
+});
 
 // deBridge API
 const DEBRIDGE_API_BASE_URL = 'https://api.dln.trade/v1.0';
@@ -2647,56 +2670,9 @@ app.get('/orders', async (c) => {
   }
 });
 
-/**
- * GET /api/auto-bridge/debug-kv
- * 调试端点：列出 KV 中所有钱包相关的键
- */
-app.get('/debug-kv', async (c) => {
-  const env = c.env;
-  
-  try {
-    const result: Record<string, any[]> = {
-      evmWalletTradeAccount: [],
-      evmWalletOwner: [],
-      evmWalletUser: [],
-      evmWalletAddress: [],
-      solanaWalletTradeAccount: [],
-      solanaWalletAddress: [],
-      tronWalletTradeAccount: [],
-      tronWalletUser: [],
-      tronWalletAddress: [],
-      serverWalletCreated: [],
-    };
-    
-    // 扫描各种前缀
-    const prefixes = [
-      { key: 'evmWalletTradeAccount', prefix: 'evm:wallet:trade-account:' },
-      { key: 'evmWalletOwner', prefix: 'evm:wallet:owner:' },
-      { key: 'evmWalletUser', prefix: 'evm:wallet:user:' },
-      { key: 'evmWalletAddress', prefix: 'evm:wallet:address:' },
-      { key: 'solanaWalletTradeAccount', prefix: 'solana:wallet:trade-account:' },
-      { key: 'solanaWalletAddress', prefix: 'solana:wallet:address:' },
-      { key: 'tronWalletTradeAccount', prefix: 'tron:wallet:trade-account:' },
-      { key: 'tronWalletUser', prefix: 'tron:wallet:user:' },
-      { key: 'tronWalletAddress', prefix: 'tron:wallet:address:' },
-      { key: 'serverWalletCreated', prefix: 'server-wallet:created:' },
-    ];
-    
-    for (const { key, prefix } of prefixes) {
-      const list = await env.KV?.list({ prefix, limit: 50 });
-      if (list?.keys) {
-        for (const kv of list.keys) {
-          const value = await env.KV?.get(kv.name);
-          result[key]!.push({ key: kv.name, value: value?.slice(0, 200) });
-        }
-      }
-    }
-    
-    return c.json({ success: true, kv: result });
-    
-  } catch (error: any) {
-    return c.json({ error: error.message }, 500);
-  }
-});
+// 🔒 已删除 GET /api/auto-bridge/debug-kv（原本匿名可达，一次请求就能把 KV 里全部
+// evm/solana/tron 钱包映射（trade-account → walletId → 地址、owner）整表 dump 出来，
+// 等于把全体用户的托管地址簿公开。生产托管服务不该有「调试用 KV dump」端点，直接删除，
+// 需要排查时用 wrangler kv key list / wrangler tail，不要重新加回 HTTP 端点。
 
 export default app;

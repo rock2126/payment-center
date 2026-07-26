@@ -10,5 +10,8 @@ pub struct RedeemRecord {
 
     // MXLP数量
     pub mxlp_amount: u64,
-    
+
+    // 用户申请赎回时可接受的最低USDC产出（滑点保护，审核通过时校验）
+    pub min_usdc_out: u64,
+
 }

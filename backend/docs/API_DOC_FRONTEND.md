@@ -706,9 +706,9 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 前缀：`/api/trade-payment/paymentApi`，**需要 API Key 认证**。
 
 > **认证方式**：所有接口请求头必须加 `X-API-Key: <key>`  
-> **Admin API Key**：`c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0`（由 `ADMIN_API_KEY` 环境变量控制，可通过 `wrangler secret put ADMIN_API_KEY` 更换；来源：`mpx-trade` Java 服务 `application-dev.yml` → `cobo.backend.api-key`）
+> **Admin API Key**：`<ADMIN_API_KEY>`（由 `ADMIN_API_KEY` 环境变量控制，可通过 `wrangler secret put ADMIN_API_KEY` 更换；来源：`mpx-trade` Java 服务 `application-dev.yml` → `cobo.backend.api-key`）
 
-**示例**：`curl -H "X-API-Key: c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0" https://api.mulletfinance.xyz/api/trade-payment/paymentApi/deposit/depositOrderListPage`
+**示例**：`curl -H "X-API-Key: <ADMIN_API_KEY>" https://api.mulletfinance.xyz/api/trade-payment/paymentApi/deposit/depositOrderListPage`
 
 > ⚠️ **重要**：路径固定为 `/paymentApi`，**不是** `/paymentClient`。
 
@@ -5389,7 +5389,7 @@ await fetch(`${API}/api/vault-mlp/redeem/cancel`, {
 
 ## 完整测试结果汇总
 
-**测试时间**：2026-03-30 | **Base URL**：`https://api.mulletfinance.xyz` | **Admin API Key**：`c376f1dc58c9eda30156dd2ffc8ea7929704623a8997907d23a25724c786cce0`
+**测试时间**：2026-03-30 | **Base URL**：`https://api.mulletfinance.xyz` | **Admin API Key**：`<ADMIN_API_KEY>`
 
 | # | Method | 接口路径 | HTTP | 说明 |
 |---|--------|----------|------|------|

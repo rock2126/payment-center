@@ -53,6 +53,82 @@ Parent EC2 实例
 - IAM Role 所需权限：`kms:GenerateDataKey`、`kms:Decrypt`
 - 内存要求：实例总内存 > 8 GB（其中 4 GB 分配给 Enclave）
 
+---
+
+## ⚠️ 安全须读（2026-07-26 加固后补）
+
+### 1. Attestation 现在是默认开启的
+
+`enclave/Dockerfile` 与 `enclave/app.py` 的 `USE_ATTESTATION` 默认值已从 `false`
+改成 `true`（fail closed），并且 `kmstool-builder` 阶段和
+`COPY --from=kmstool-builder … kmstool_enclave_cli` 已取消注释 —— 在此之前
+attestation 这条路径**根本跑不起来**（镜像里没有那个二进制），等于只有 IAM 模式可用。
+
+`app.py` 启动时会检查 `/app/kmstool_enclave_cli` 是否存在，缺失就直接退出，
+不会静默降级。
+
+### Attestation 上线清单（只有能登控制台的人能做）
+
+镜像改动本身**还不足以**让 attestation 生效。必须补上这两步，否则纯 IAM 的
+`kms:Decrypt` 依然被 KMS 接受，宿主机被入侵即可解密：
+
+1. **记录 PCR0**。构建 EIF 时输出的 `Measurements.PCR0`：
+
+   ```bash
+   cd enclave && docker build -t my-enclave-app .
+   nitro-cli build-enclave --docker-uri my-enclave-app:latest --output-file my-app.eif
+   ```
+
+   > PCR0 会随镜像内容变化。`kmstool-builder` 里的 `git clone` 目前没固定 tag，
+   > 每次构建都可能拉到不同的 HEAD → PCR0 变化 → policy 失配。见 Dockerfile 里的 TODO。
+
+2. **把 PCR0 条件写进 KMS key policy**，让不带 attestation 的调用被拒：
+
+   ```json
+   {
+     "Sid": "AllowOnlyAttestedEnclaveToDecrypt",
+     "Effect": "Allow",
+     "Principal": { "AWS": "arn:aws:iam::<account-id>:role/<parent-instance-role>" },
+     "Action": "kms:Decrypt",
+     "Resource": "*",
+     "Condition": {
+       "StringEqualsIgnoreCase": {
+         "kms:RecipientAttestation:ImageSha384": "<PCR0>"
+       }
+     }
+   }
+   ```
+
+   同时**移除/收紧**该 role 上任何不带此 Condition 的 `kms:Decrypt` 授权 ——
+   否则 IAM-only 路径仍然通，加固白做。
+
+### 2. 已知局限：写路径在宿主机暴露明文
+
+`parent/parent.py` 的 `encrypt_payload()` 跑在**宿主机**上。执行期间宿主机内存里
+同时存在：
+
+- 要保护的机密明文本身；
+- KMS `GenerateDataKey` 返回的 **DEK 明文**（代码里的 `del` 只删引用，
+  Python 不保证立即擦除或回收）。
+
+因此：
+
+| 路径 | 明文是否只在 Enclave 内 |
+|------|------------------------|
+| 解密（读） | ✅ 是。DEK 只有 Enclave 能向 KMS 解开 |
+| 加密（写） | ❌ **否**。机密明文 + DEK 明文都经过宿主机内存 |
+
+`parent.py` 原先在跑完时打印「数据在 Enclave 外始终处于加密状态 / 明文仅在
+Enclave 内可见，不会泄露给宿主机」—— 对写路径是错的，已改成准确表述。
+
+**生产用法**：机密应当在 Enclave 内生成（或在 Enclave 内导入），加密后才交给宿主机
+保存，宿主机永远不接触明文。把 `encrypt_payload` 搬进 Enclave 是一次架构改动，
+尚未实施 —— 在那之前，**不要用这条写路径处理真实私钥**。
+
+`parent.py` 里的 `secret = b"Private Key: 0xDEADBEEF…"` 是 demo 占位串，不是真实密钥。
+
+---
+
 ### 步骤一：初始化宿主机环境
 
 ```bash

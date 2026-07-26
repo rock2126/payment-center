@@ -32,16 +32,23 @@ export type TaskType =
 const RETRY_LADDER_MS = [3 * 60_000, 5 * 60_000, 10 * 60_000];
 const MAX_RETRIES = 3;
 
-/** 异常告警 Lark webhook（复用运营告警机器人；默认生产群，非生产环境用 env.TASK_ALERT_WEBHOOK_URL 覆盖） */
-export const TASK_ALERT_WEBHOOK =
-  'https://open.larksuite.com/open-apis/bot/v2/hook/5bb8d4c7-a0f3-4d9c-8c1e-caab1783febc';
-
-/** 按环境解析任务告警 webhook：env.TASK_ALERT_WEBHOOK_URL 未配置时回落生产默认群 */
-export function resolveTaskAlertWebhook(env?: Env): string {
-  return (env as any)?.TASK_ALERT_WEBHOOK_URL || TASK_ALERT_WEBHOOK;
+/**
+ * 按环境解析任务告警 webhook：只认 env.TASK_ALERT_WEBHOOK_URL。
+ *
+ * 🔒 这里曾内置一条 https://open.larksuite.com/... 字面量作为「生产默认群」兜底。
+ * 那等于把机器人 webhook（任何人拿到就能往群里发消息）永久写进 git 历史，
+ * 且即使把它配成 secret，只要 env 变量缺失就又落回硬编码地址——secret 化形同虚设。
+ * 现在未配置就不发（返回 undefined，由调用方跳过并打一条警告）。
+ */
+export function resolveTaskAlertWebhook(env?: Env): string | undefined {
+  return (env as any)?.TASK_ALERT_WEBHOOK_URL || undefined;
 }
 
-export async function sendTaskAlert(text: string, webhookUrl: string = TASK_ALERT_WEBHOOK): Promise<void> {
+export async function sendTaskAlert(text: string, webhookUrl?: string): Promise<void> {
+  if (!webhookUrl) {
+    console.warn('[TaskLog] TASK_ALERT_WEBHOOK_URL 未配置，跳过 Lark 任务告警（不使用内置兜底地址）');
+    return;
+  }
   try {
     const res = await fetch(webhookUrl, {
       method: 'POST',

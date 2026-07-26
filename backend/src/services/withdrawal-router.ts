@@ -15,6 +15,7 @@
 import type { Env } from '../index';
 import { createJupiterSwapService } from './jupiterSwapService';
 import { createTransactionService } from './safeheron/transaction.service';
+import { parseDecimalAmount, MUSD_DECIMALS } from '../utils/amount';
 
 export type WithdrawalRouteType = 'direct' | 'swap' | 'debridge';
 
@@ -268,8 +269,13 @@ async function reclaimMusd(
     throw new Error('MUSD 回收目标未配置：musd_manager 钱包与 SAFEHERON_WARM_WALLET_SOLANA_ADDRESS 均缺失');
   }
 
-  // amount 单位为 microunits（与链上一致，6 位精度）
-  const amountMicro = BigInt(Math.round(parseFloat(params.amount) * 1_000_000));
+  // SECURITY/正确性：params.amount 是**人类可读十进制**（"10" = 10 MUSD），不是 microunits ——
+  // 原注释写反了，而代码一直在 ×1e6，是注释错、代码对。
+  // 原实现用 parseFloat：`"0x10"` 会被读成 0（回收 0 MUSD），而下面链上出金腿用的是
+  // params.amount 原始字符串（把 "0x10" 原样发给通道），两条腿对同一个字段解释不一致。
+  // 改为单一解析器 + 格式校验，非法值直接抛（由 executeWithdrawal 的 catch 收成
+  // status:'failed'），绝不出现"回收 0 却照付"。
+  const amountMicro = parseDecimalAmount(params.amount, MUSD_DECIMALS, { field: 'amount' });
 
   // §5.1/§7.7：回收写统一任务日志（审计；失败不进共享重试队列，由出金流程自身兜底解冻）
   let taskNo: string | null = null;

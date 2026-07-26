@@ -24,6 +24,7 @@ import { createServerWalletWithPolicy } from '../utils/wallet-policy';
 import { isPrivyAuthError } from '../utils/privy-error';
 import { getSolPriceUsd } from '../utils/sol-price';
 import { addMonitoredWallet } from './deposit-monitor';
+import { assertOwnsTradeAccount, resolveOwnedTradeAccountId, isInternalServiceCall } from '../utils/wallet-ownership';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -166,6 +167,14 @@ app.post('/create', async (c) => {
     }
 
     console.log('[Solana Wallet] Creating wallet for tradeAccountId:', tradeAccountId, 'privyUser:', privyUserId);
+
+    // 🔒 一个 Privy 用户只能绑定一个 tradeAccountId：已绑定过就不允许换绑到别人的账户
+    //（本接口下面会写 solana:wallet:privy-user:*，是归属关系的建立点，必须防止被用来顶替他人绑定）
+    const alreadyBound = await resolveOwnedTradeAccountId(c.env, privyUserId, 'solana');
+    if (alreadyBound && alreadyBound !== String(tradeAccountId).trim()) {
+      console.error('[Solana Wallet] ❌ 拒绝换绑:', { privyUserId, alreadyBound, requested: tradeAccountId });
+      return c.json({ error: 'Forbidden', message: '当前登录用户已绑定其他交易账户，无法为该账户创建钱包' }, 403);
+    }
 
     // 🔥 Use tradeAccountId as the unique key (not privyUserId)
     const existingWalletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
@@ -1126,6 +1135,16 @@ app.post('/transfer', async (c) => {
       return c.json({ error: 'Missing required fields: tradeAccountId, toAddress, token, amount' }, 400);
     }
 
+    // 🔒 归属校验：body 里的 tradeAccountId 必须属于当前登录的 Privy 用户。
+    // 必须在任何 KV 钱包查找 / 余额冻结 / 签名之前完成，否则任何已登录用户都能花别人的钱。
+    const ownership = await assertOwnsTradeAccount(c.env, claims.userId, tradeAccountId, 'solana');
+    if (!ownership.ok) {
+      console.error('[Solana Transfer] ❌ 归属校验失败:', {
+        privyUserId: claims.userId, claimedTradeAccountId: tradeAccountId, status: ownership.status,
+      });
+      return c.json({ success: false, error: ownership.msg }, ownership.status);
+    }
+
     // 💵 出金最低额校验（SOL 链，稳定币按 1:1 视作 USD）
     const { getMinWithdrawUsd, calcServiceFee } = await import('../config/payment-limits');
     const amountNum = parseFloat(amount);
@@ -1137,21 +1156,30 @@ app.post('/transfer', async (c) => {
       return c.json({ success: false, error: `出金金额低于最低限额 ${minWithdrawUsd} ${token}` }, 400);
     }
 
-    // 🔒 出金安全验证：verifyCode（OTP令牌）和 walletSignature 必须提供其中之一
-    if (!verifyCode && !walletSignature) {
-      return c.json({ success: false, error: '出金需要安全验证：请提供 verifyCode（OTP令牌）或 walletSignature（钱包签名）' }, 401);
+    // 🔒 出金安全验证：必须提供 verifyCode（OTP 令牌），且该令牌必须是为本账户签发的。
+    //
+    // SECURITY: walletSignature 不再被接受为「唯一」的二次验证。
+    // verifySolanaWithdrawSignature(toAddress, ...) 验的是 **目标地址** 的签名 —— 目标地址由攻击者
+    // 自选自签，能签出来只证明「我控制我自己填的收款地址」，对「有权动这笔钱」零证明力。
+    // 而真正应该签名的源钱包是 Privy Mode 2 服务端托管钱包（私钥由平台 authorization key 持有，
+    // 用户拿不到），因此不存在「用户可产出的源钱包签名」，把源地址传进去只会让该路径永远失败。
+    // 结论：改为强制 OTP（且下面绑定 userId），walletSignature 仅作为附加审计校验，不计作因子。
+    if (!verifyCode) {
+      return c.json({ success: false, error: '出金需要安全验证：请提供 verifyCode（OTP 令牌）；walletSignature 已不再作为独立的二次验证手段' }, 401);
     }
-    if (verifyCode) {
+    {
       const { drizzle } = await import('drizzle-orm/d1');
       const { validateVerifyCode } = await import('./verify-routes');
       const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
       const tokenCheck = await validateVerifyCode(verifyCode, db);
-      if (!tokenCheck.valid) {
+      // 令牌必须属于本账户，否则攻击者可用自己账号验一次，再冒充他人 tradeAccountId 出金
+      if (!tokenCheck.valid || tokenCheck.userId !== String(tradeAccountId)) {
         return c.json({ success: false, error: '安全验证令牌无效或已过期，请重新验证' }, 401);
       }
     }
     if (walletSignature) {
-      // 🔒 walletSignature 路径：必须同时传 withdrawMessage，做完整 nacl 签名验证
+      // 附加校验（非独立因子）：传了 walletSignature 就必须配 withdrawMessage 且能验通，
+      // 防止前端传垃圾数据蒙混过关。见上方 SECURITY 说明。
       if (!withdrawMessage) {
         return c.json({ success: false, error: '使用 walletSignature 时必须同时传入 withdrawMessage（从 /api/verify/withdraw-message 获取）' }, 400);
       }
@@ -1408,6 +1436,32 @@ app.post('/memo', async (c) => {
         success: false,
         error: 'Missing required fields: tradeAccountId, memo'
       }, 400);
+    }
+
+    // 🔒 鉴权：此前本接口完全不读 Authorization —— 任何人都能拿任意 tradeAccountId 让托管钱包签名上链。
+    // 两条合法调用路径：
+    //  1) 内部服务（Java trade-solana，见 mpx-trade/.../CfWorkersApiServiceImpl.java 用
+    //     Authorization: Bearer <mullet.backend.api-key> 调本接口）→ 服务密钥放行；
+    //  2) 前端用户带 Privy token → 必须通过归属校验，只能给自己的账户上链 memo。
+    if (!(await isInternalServiceCall(c))) {
+      const authHeader = c.req.header('Authorization');
+      if (!authHeader?.startsWith('Bearer ')) {
+        return c.json({ success: false, error: 'Missing or invalid authorization header' }, 401);
+      }
+      const privyAuth = getPrivyServerAuthClient(c.env);
+      let memoClaims: { userId: string };
+      try {
+        memoClaims = await privyAuth.verifyAuthToken(authHeader.substring(7));
+      } catch {
+        return c.json({ success: false, error: 'Invalid or expired token' }, 401);
+      }
+      const ownership = await assertOwnsTradeAccount(c.env, memoClaims.userId, tradeAccountId, 'solana');
+      if (!ownership.ok) {
+        console.error('[Solana Memo] ❌ 归属校验失败:', {
+          privyUserId: memoClaims.userId, claimedTradeAccountId: tradeAccountId, status: ownership.status,
+        });
+        return c.json({ success: false, error: ownership.msg }, ownership.status);
+      }
     }
 
     console.log('[Solana Memo] Starting memo upload:', {

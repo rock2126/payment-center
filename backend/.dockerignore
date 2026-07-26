@@ -1,0 +1,65 @@
+# ============================================================
+# Docker build context exclusions — backend/
+# Added 2026-07-26 (security audit).
+#
+# Why this file matters: without it, `docker build` uploads the ENTIRE directory
+# to the daemon and any `COPY . .`-style instruction bakes it into an immutable
+# image layer. Deleting a secret in a later layer does not remove it — anyone who
+# can pull the image can still read it.
+#
+# Secrets must be injected at RUNTIME (container env / Cloudflare secrets), never
+# copied in. See the note at backend/Dockerfile where `COPY .env.substreams* ./`
+# used to live.
+# ============================================================
+
+# ── Secrets / credentials ───────────────────────────────────────────────────
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+.secrets.json
+.secrets/
+*secrets.local*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*-keypair.json
+set_secrets.sh
+setup-secrets.sh
+
+# ── VCS / tooling ───────────────────────────────────────────────────────────
+.git
+.gitignore
+.github
+.vscode
+.idea
+.npmrc
+
+# ── Dependencies & build output ─────────────────────────────────────────────
+node_modules
+dist
+.wrangler
+coverage
+*.lcov
+*.tsbuildinfo
+
+# ── Data / logs / backups ───────────────────────────────────────────────────
+logs
+*.log
+.d1-backups
+*.sqlite
+*.sqlite3
+*.sqlite*
+*.db
+
+# ── OS noise ────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+
+# ── Not needed inside the image ─────────────────────────────────────────────
+test
+docs
+*.md

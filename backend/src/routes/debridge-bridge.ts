@@ -52,6 +52,7 @@ import {
   checkSlippage,
 } from '../services/riskControl';
 import { verifyServiceKey } from '../middleware/service-auth';
+import { isInternalServiceCall, assertOwnsTradeAccount } from '../utils/wallet-ownership';
 import type { Env } from '../index';
 
 // ─── Bridge sourceAmount 精度归一化 ───────────────────────────────────────────
@@ -104,7 +105,65 @@ function mapToCoboChainId(chain: string): string {
 // 之前这里维护一份和 ../index 里的 Env 各自独立、结构相似但不完全相同的本地副本，
 // issueMusdToUser 等接受"真正 Env"的函数被传进这个窄化版本时会报类型不匹配——
 // 直接改成 import 同一个 Env，消除重复定义。
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<{
+  Bindings: Env;
+  Variables: {
+    /** 'service' = Java/运营后台内部调用；'user' = 已验签的 Privy 用户 */
+    authMode: 'service' | 'user';
+    /** authMode === 'user' 时为 Privy token 里的 userId */
+    privyUserId?: string;
+  };
+}>();
+
+// ── 🔒 路由级鉴权（必须在所有 route handler 之前声明）─────────────────────────────
+//
+// Hono 忽略注册在 route 之后的中间件。修复前本文件唯一的 app.use 挂在 /debug/*（约 1640 行），
+// 于是 index.ts 挂载点（无中间件）+ 本文件 = /consolidate 与 /withdraw 完全匿名可达：
+//   POST /api/debridge-bridge/consolidate → 入金归集管线的内部调用，无任何第二因子，
+//                                           任何人都能凭 body 里的 userId/sourceAddress 造归集单
+//   POST /api/debridge-bridge/withdraw    → 真实出金。它的 verifyCode 校验绑定了
+//                                           tokenCheck.userId === body.userId（保留，作为第二因子），
+//                                           但 OTP 令牌本身可被伪造（另有 agent 在修），
+//                                           所以这一层必须先有真正的身份鉴权
+//   GET  /status/:orderId、/orders         → 跨用户桥接订单明细
+//
+// 混合鉴权：内部服务 key（Java 归集/运营后台）或 Privy access token（用户出金/查单）。
+// 用 isInternalServiceCall 而不是直接 verifyServiceKey：前端会带 Privy JWT，
+// 把 JWT 喂给 verifyServiceKey 会产生 admin-audit deny → Lark 告警刷屏。
+//
+// /chains 与 /estimate 是纯报价，不含任何用户身份，但一并挡在鉴权后面（无外部匿名用例，
+// 且 /estimate 会打 DeBridge 上游，匿名可达等于给别人一个免费放大器）。
+// /debug/* 下面那条 verifyServiceKey 中间件保留不动（纵深防御，且它比这里更严格）。
+app.use('*', async (c, next) => {
+  if (await isInternalServiceCall(c)) {
+    c.set('authMode', 'service');
+    return next();
+  }
+
+  const authHeader = c.req.header('Authorization');
+  if (authHeader?.startsWith('Bearer ')) {
+    try {
+      const { PrivyClient: PrivyServerAuthClient } = await import('@privy-io/server-auth');
+      const privy = new PrivyServerAuthClient(c.env.PRIVY_APP_ID || '', c.env.PRIVY_APP_SECRET || '');
+      const claims = await privy.verifyAuthToken(authHeader.substring(7));
+      if (claims?.userId) {
+        c.set('authMode', 'user');
+        c.set('privyUserId', claims.userId);
+        return next();
+      }
+    } catch {
+      // 落到下面的 401，不泄漏具体原因
+    }
+  }
+
+  return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
+});
+
+/** 仅允许内部服务/运维 key 的端点用：非服务调用返回 403 Response，否则 null。 */
+function requireServiceCaller(c: any): Response | null {
+  if (c.get('authMode') === 'service') return null;
+  return c.json({ success: false, code: 403, msg: '该接口仅限内部服务调用' }, 403);
+}
 
 // ==================== 路由 ====================
 
@@ -190,6 +249,12 @@ app.post('/estimate', async (c: Context) => {
  * }
  */
 app.post('/consolidate', async (c: Context) => {
+  // 🔒 归集是入金管线的内部调用（Cobo webhook / Java 归集器），且 body 里的
+  //    userId / sourceAddress / sourceAmount 会直接决定桥接资金的去向，没有任何第二因子。
+  //    只允许内部服务 key，登录用户也不行。放在 handler 最顶端，任何解析/副作用之前。
+  const denied = requireServiceCaller(c);
+  if (denied) return denied;
+
   try {
     const body = await c.req.json();
     const {
@@ -419,6 +484,31 @@ app.post('/withdraw', async (c: Context) => {
       }, 400);
     }
 
+    // 🔒 身份鉴权第一因子：路由级中间件已确认调用者是「已验签的 Privy 用户」或「内部服务」。
+    //    这里再确认 body.userId（tradeAccountId）确实属于该 Privy 用户 —— 否则任何登录用户
+    //    都能把别人的 tradeAccountId 填进来出金。（第二因子 verifyCode 见下方，保留不动。）
+    if (c.get('authMode') === 'user') {
+      const privyUserId = c.get('privyUserId') as string | undefined;
+      const owns = await assertOwnsTradeAccount(c.env, privyUserId ?? '', String(userId), 'solana');
+      if (!owns.ok) {
+        return c.json({ success: false, code: owns.status, msg: owns.msg }, owns.status);
+      }
+
+      // 🔒 sourceAddress 归属：services/debridgeService.ts 的 createWithdrawalBridgeOrder
+      //    只是把 sourceAddress 原样塞进 DeBridge 报价的 srcChainOrderAuthorityAddress，
+      //    完全不校验它属于谁 —— 所以必须在路由这一层查。以 KV 里登记的地址为准，
+      //    不信任 body（同 routes/swap-withdrawal.ts 的做法）。
+      const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${userId}`);
+      const ownedAddress = walletId ? await c.env.KV?.get(`solana:wallet:address:${walletId}`) : null;
+      if (!ownedAddress) {
+        return c.json({ success: false, code: 403, msg: '未查询到该账户的 Solana 托管地址，无法校验出金源地址' }, 403);
+      }
+      // Solana 是 base58，大小写有意义，必须精确比较
+      if (ownedAddress !== String(sourceAddress)) {
+        return c.json({ success: false, code: 403, msg: '出金源地址不属于当前账户' }, 403);
+      }
+    }
+
     // 目标链归一化为大写，兼容 SOL / Solana / sol 等
     const normalizedDstChain = (destinationChain as string)?.toUpperCase();
     if (normalizedDstChain === 'SOL') {
@@ -629,6 +719,21 @@ app.get('/status/:orderId', async (c: Context) => {
       .where(eq(schema.bridgeOrders.orderId, orderId))
       .limit(1);
 
+    // 🔒 orderId 是 DeBridge 全局订单号（可枚举）。登录用户只能看自己的单，
+    //    否则拿别人的 orderId 就能读出对方的地址/金额。找不到本地记录时按 404 处理，
+    //    不回带 DeBridge 上游数据（避免变成他人订单的探测器）。
+    if (c.get('authMode') === 'user') {
+      const privyUserId = c.get('privyUserId') as string | undefined;
+      const ownerId = localOrder[0]?.userId;
+      if (!ownerId) {
+        return c.json({ success: false, code: 404, msg: '订单不存在' }, 404);
+      }
+      const owns = await assertOwnsTradeAccount(c.env, privyUserId ?? '', String(ownerId), 'solana');
+      if (!owns.ok) {
+        return c.json({ success: false, code: 404, msg: '订单不存在' }, 404);
+      }
+    }
+
     // 查询 DeBridge 状态
     const debridgeStatus = await getDeBridgeOrderStatus(orderId);
 
@@ -667,6 +772,16 @@ app.get('/orders', async (c: Context) => {
         code: 400,
         msg: '缺少用户 ID',
       }, 400);
+    }
+
+    // 🔒 query 里的 userId 必须属于调用者本人（登录用户不能拿别人的 userId 查单）。
+    //    内部服务调用按传入值查（可信调用方）。
+    if (c.get('authMode') === 'user') {
+      const privyUserId = c.get('privyUserId') as string | undefined;
+      const owns = await assertOwnsTradeAccount(c.env, privyUserId ?? '', String(userId), 'solana');
+      if (!owns.ok) {
+        return c.json({ success: false, code: owns.status, msg: owns.msg }, owns.status);
+      }
     }
 
     const db = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });

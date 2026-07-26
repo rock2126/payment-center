@@ -11,8 +11,31 @@ import { createKMSSigner, KMSSigner } from '../services/kms-signer';
 import { createMultiSignerManager, MultiSignerManager } from '../services/multi-signer';
 import { PrivyClient as PrivyServerClient } from '@privy-io/server-auth';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
+import { assertOwnsWalletId } from '../utils/wallet-ownership';
 
-const app = new Hono<{ Bindings: Env }>();
+/**
+ * 本文件的 Env 扩展：
+ *   KMS_RAW_SIGN_ENABLED — 裸 hash 签名端点（POST /sign、POST /raw-sign）的总开关。
+ *   缺省即关闭；只有显式设成字符串 'true' 才放行。
+ *
+ * TODO(index.ts): 把 `KMS_RAW_SIGN_ENABLED?: string;` 加到 Env interface
+ *   （index.ts 由另一位 agent 负责，这里先用本地 Bindings 类型兜住类型检查）。
+ */
+type Bindings = Env & { KMS_RAW_SIGN_ENABLED?: string };
+
+const app = new Hono<{ Bindings: Bindings }>();
+
+/**
+ * 裸 hash 签名端点的 kill-switch。
+ *
+ * 为什么需要：这两个端点接受任意 32 字节 hash 并直接签名（KMS DIGEST / Privy rawSign），
+ * 服务端没有任何 raw_data 可以核对 —— 天生就是签名预言机。仓库 src/ 与前端都查不到调用方，
+ * 但 backend/docs/PRIVATE_KEY_SECURITY.md 把它们写进了人工签名流程，所以不直接删除，
+ * 改成默认关闭的显式开关：不需要时保持关闭，需要人工调试时再临时打开。
+ */
+function rawSignDisabled(env: Bindings): boolean {
+  return env.KMS_RAW_SIGN_ENABLED !== 'true';
+}
 
 // ================================================================
 // 鉴权中间件：所有 KMS 接口均需要 ADMIN_API_KEY
@@ -121,13 +144,21 @@ app.get('/public-key', async (c) => {
 
 /**
  * POST /api/kms/sign
- * 使用 KMS 签名消息哈希
- * 
+ * 使用 KMS 签名消息哈希（裸 hash，MessageType=DIGEST）
+ *
+ * 🔒 默认关闭：需要 KMS_RAW_SIGN_ENABLED='true' 才可用（见 rawSignDisabled）。
+ *    仅供人工调试；仓库 src/ 与前端均无调用方。
+ *
  * Body: {
  *   hash: string,  // Hex 格式的 32 字节消息哈希
  * }
  */
 app.post('/sign', async (c) => {
+  // 裸 hash 签名预言机：默认关闭，且对外表现为"不存在"，不暴露能力
+  if (rawSignDisabled(c.env)) {
+    return c.json({ error: 'Not found' }, 404);
+  }
+
   // 验证用户身份（Privy Bearer token）
   const authHeader = c.req.header('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -204,16 +235,22 @@ app.post('/sign', async (c) => {
  * }
  */
 app.post('/multi-sign', async (c) => {
+  // 🔒 与 /sign、/raw-sign 同一开关：这同样是「调用方给一个 32 字节摘要就出签」的端点，
+  //    对任意摘要出签等于一台签名机，默认关闭并返回 404（不对外暴露该能力的存在）。
+  if (rawSignDisabled(c.env)) {
+    return c.json({ error: 'Not found' }, 404);
+  }
+
   const multiSigner = getMultiSigner(c.env);
-  
+
   // 验证用户身份
   const authHeader = c.req.header('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return c.json({ error: 'Missing or invalid Authorization header' }, 401);
   }
-  
+
   const userAccessToken = authHeader.substring(7);
-  
+
   try {
     // 验证 Privy token
     const privyServer = new PrivyServerClient(
@@ -222,18 +259,36 @@ app.post('/multi-sign', async (c) => {
     );
     const claims = await privyServer.verifyAuthToken(userAccessToken);
     console.log('[KMS Multi-Sign] User verified:', claims.userId);
-    
+
     const { walletId, hash, privyTransaction, sponsor } = await c.req.json() as {
       walletId: string;
       hash: string;
       privyTransaction?: string;
       sponsor?: boolean;
     };
-    
+
     if (!walletId || !hash) {
       return c.json({ error: 'Missing required parameters: walletId, hash' }, 400);
     }
-    
+
+    // 🔒 walletId 必须属于已登录用户。
+    //    multiSign 既走 Privy 交易签名（Solana 语义的 sponsor）又走 KMS 摘要签名
+    //    （secp256k1，EVM/TRON 语义），链不唯一 —— 所以三条链都试，只要有一条能证明
+    //    这个 walletId 属于调用者就放行；全不通过则拒绝（fail-closed）。
+    let ownership = await assertOwnsWalletId(c.env, claims.userId, walletId, 'solana');
+    if (!ownership.ok) {
+      for (const prefix of ['evm', 'tron'] as const) {
+        const attempt = await assertOwnsWalletId(c.env, claims.userId, walletId, prefix);
+        if (attempt.ok) {
+          ownership = attempt;
+          break;
+        }
+      }
+    }
+    if (!ownership.ok) {
+      return c.json({ error: ownership.msg }, ownership.status);
+    }
+
     // 解析哈希
     const cleanHash = hash.startsWith('0x') ? hash.slice(2) : hash;
     if (cleanHash.length !== 64) {
@@ -285,24 +340,32 @@ app.post('/multi-sign', async (c) => {
  * POST /api/kms/raw-sign
  * 原始签名 API（用于 TRON 等链）
  * 同时使用 Privy rawSign 和 KMS
- * 
+ *
+ * 🔒 默认关闭：需要 KMS_RAW_SIGN_ENABLED='true' 才可用（见 rawSignDisabled）。
+ * 🔒 walletId 必须属于 Bearer token 对应的用户（原来 claims.userId 只进了日志）。
+ *
  * Body: {
- *   walletId: string,  // Privy 钱包 ID
+ *   walletId: string,  // Privy 钱包 ID（必须是调用者名下的 TRON 钱包）
  *   hash: string,      // Hex 格式的交易哈希
  *   useBoth?: boolean, // 是否同时使用 Privy 和 KMS
  * }
  */
 app.post('/raw-sign', async (c) => {
+  // 裸 hash 签名预言机：默认关闭，且对外表现为"不存在"，不暴露能力
+  if (rawSignDisabled(c.env)) {
+    return c.json({ error: 'Not found' }, 404);
+  }
+
   const multiSigner = getMultiSigner(c.env);
-  
+
   // 验证用户身份
   const authHeader = c.req.header('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return c.json({ error: 'Missing or invalid Authorization header' }, 401);
   }
-  
+
   const userAccessToken = authHeader.substring(7);
-  
+
   try {
     // 验证 Privy token
     const privyServer = new PrivyServerClient(
@@ -311,19 +374,27 @@ app.post('/raw-sign', async (c) => {
     );
     const claims = await privyServer.verifyAuthToken(userAccessToken);
     console.log('[KMS Raw-Sign] User verified:', claims.userId);
-    
+
     const { walletId, hash, useBoth } = await c.req.json() as {
       walletId: string;
       hash: string;
       useBoth?: boolean;
     };
-    
+
     if (!walletId || !hash) {
       return c.json({ error: 'Missing required parameters: walletId, hash' }, 400);
     }
-    
+
+    // 🔒 walletId 绑定到已认证用户，否则这就是"用别人钱包签任意 hash"
+    const owns = await assertOwnsWalletId(c.env, claims.userId, walletId, 'tron');
+    if (!owns.ok) {
+      console.error(`[KMS Raw-Sign] ❌ wallet ownership denied: user=${claims.userId} walletId=${walletId}: ${owns.msg}`);
+      const status = owns.status ?? 403;
+      return c.json({ error: owns.msg ?? 'Wallet does not belong to the authenticated user' }, status);
+    }
+
     console.log('[KMS Raw-Sign] Starting raw-sign for wallet:', walletId);
-    
+
     const results: any[] = [];
     
     // Privy rawSign

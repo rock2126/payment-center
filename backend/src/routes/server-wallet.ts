@@ -20,6 +20,7 @@ import type { Env } from '../index';
 import { createServerWalletWithPolicy } from '../utils/wallet-policy';
 import { isPrivyAuthError } from '../utils/privy-error';
 import { addMonitoredWalletForKvPrefix } from './deposit-monitor';
+import { assertOwnsTradeAccount, resolveOwnedTradeAccountId } from '../utils/wallet-ownership';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -110,6 +111,15 @@ app.post('/create', async (c) => {
     // For EVM chains, all use the same wallet (since addresses are the same across EVM chains)
     const storageKey = 'evm';
 
+    // 🔒 归属校验：tradeAccountId 来自请求体，必须属于当前登录的 Privy 用户。
+    // 已登记过归属（通常是创建 Solana 钱包时写下的 solana:wallet:privy-user:*，tradeAccountId 跨链共用）
+    // 就必须一致；一次都没登记过时，本次创建即为绑定事件，下面会补写 evm:wallet:privy-user:*。
+    const alreadyBound = await resolveOwnedTradeAccountId(c.env, privyUserId, 'evm');
+    if (alreadyBound && alreadyBound !== String(tradeAccountId).trim()) {
+      console.error('[Server Wallet] ❌ 归属校验失败:', { privyUserId, alreadyBound, requested: tradeAccountId });
+      return c.json({ error: 'Forbidden', message: '当前登录用户已绑定其他交易账户，无法为该账户创建钱包' }, 403);
+    }
+
     // Check if tradeAccount already has a wallet (stored in KV)
     const existingWalletId = await c.env.KV?.get(`${storageKey}:wallet:trade-account:${tradeAccountId}`);
     if (existingWalletId) {
@@ -157,6 +167,8 @@ app.post('/create', async (c) => {
     await c.env.KV?.put(`${storageKey}:wallet:owner:${wallet.id}`, tradeAccountId);
     // Also store reverse lookup by address
     await c.env.KV?.put(`${storageKey}:wallet:by-address:${wallet.address}`, tradeAccountId);
+    // 归属真源：privy-user → tradeAccountId（与 solana 侧同构，供 utils/wallet-ownership 校验）
+    await c.env.KV?.put(`${storageKey}:wallet:privy-user:${privyUserId}`, String(tradeAccountId));
     await addMonitoredWalletForKvPrefix(c.env, 'evm', wallet.address, String(tradeAccountId));
 
     // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
@@ -245,6 +257,16 @@ app.get('/check', async (c) => {
     const chainType = CHAIN_TYPE_MAP[chain];
     // 🔥 Use tradeAccountId as key
     const storageKey = 'evm';
+
+    // 🔒 归属校验：query 里的 tradeAccountId 必须属于当前登录的 Privy 用户，
+    // 否则任意已登录用户可枚举他人 tradeAccountId 拿到其钱包地址与 walletId。
+    const ownership = await assertOwnsTradeAccount(c.env, claims.userId, tradeAccountId, 'evm');
+    if (!ownership.ok) {
+      console.error('[Server Wallet] ❌ 归属校验失败:', {
+        privyUserId: claims.userId, claimedTradeAccountId: tradeAccountId, status: ownership.status,
+      });
+      return c.json({ error: ownership.msg }, ownership.status);
+    }
 
     // Check KV for existing wallet
     const existingWalletId = await c.env.KV?.get(`${storageKey}:wallet:trade-account:${tradeAccountId}`);

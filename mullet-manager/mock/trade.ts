@@ -10986,7 +10986,7 @@ export default {
             createTime: '2025-01-05 23:18:21',
             updateTime: '2025-01-05 23:18:21',
             channelMenchantNo: '1420254923931648',
-            channelApiKey: 'fea2e8d0e50745d0a6505b428548550d',
+            channelApiKey: 'MOCK_CHANNEL_API_KEY',
             channelApiUrl: 'https://t-sdmboejk.cregis.io',
             status: 'OPEN'
           },

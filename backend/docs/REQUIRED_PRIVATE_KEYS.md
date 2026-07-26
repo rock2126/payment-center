@@ -95,10 +95,10 @@ ANKR_API_KEY=your_ankr_api_key
 ### 3. **Solana RPC URL**
 ```bash
 # 本地开发（.dev.vars）
-SOLANA_RPC_URL=https://rpc.ankr.com/solana/99b28af9f6566185de240eaf7f60d5de93756d8e80efc98729a58afccf1b25c4
+SOLANA_RPC_URL=https://rpc.ankr.com/solana/<ANKR_API_KEY>
 ```
 
-**默认值**: `https://rpc.ankr.com/solana/99b28af9f6566185de240eaf7f60d5de93756d8e80efc98729a58afccf1b25c4` (Ankr Premium - 已配置)  
+**默认值**: `https://rpc.ankr.com/solana/<ANKR_API_KEY>` (Ankr Premium - 已配置)  
 **推荐选项**:
 - Ankr Premium: `https://rpc.ankr.com/solana/YOUR_API_KEY` (推荐，当前使用)
 - 官方: `https://api.mainnet-beta.solana.com` (免费，但速率限制严格)
@@ -166,14 +166,14 @@ PRIVY_WEBHOOK_SIGNING_KEY=whsec_YOUR_NEW_KEY_HERE
 # Ethereum 配置
 # ========================================
 ETHEREUM_FAUCET_PRIVATE_KEY=0x_your_64_character_hex_private_key
-ETHEREUM_RPC_URL=https://rpc.ankr.com/eth/6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3
+ETHEREUM_RPC_URL=https://rpc.ankr.com/eth/<ANKR_API_KEY>
 ETHEREUM_INITIAL_FUNDING=0.001
 
 # ========================================
 # TRON 配置
 # ========================================
 TRON_FAUCET_PRIVATE_KEY=your_64_character_hex_private_key_without_0x
-ANKR_API_KEY=6399319de5985a2ee9496b8ae8590d7bba3988a6fb28d4fc80cb1fbf9f039fb3
+ANKR_API_KEY=<ANKR_API_KEY>
 TRON_INITIAL_FUNDING=40
 # 可选: TRON_SPONSOR_PRIVATE_KEY (用于交易赞助，不同于 faucet)
 
@@ -181,7 +181,7 @@ TRON_INITIAL_FUNDING=40
 # Solana 配置
 # ========================================
 SOLANA_FAUCET_PRIVATE_KEY=your_base58_encoded_private_key
-SOLANA_RPC_URL=https://rpc.ankr.com/solana/99b28af9f6566185de240eaf7f60d5de93756d8e80efc98729a58afccf1b25c4
+SOLANA_RPC_URL=https://rpc.ankr.com/solana/<ANKR_API_KEY>
 SOLANA_INITIAL_FUNDING=0.01
 
 # ========================================

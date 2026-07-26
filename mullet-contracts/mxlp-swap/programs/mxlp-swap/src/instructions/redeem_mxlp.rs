@@ -13,10 +13,14 @@ pub const ANCHOR_DISCRIMINATOR_SIZE: usize = 8;
 // 销毁MXLP代币赎回USDC
 pub fn redeem_mxlp(
     ctx: Context<RedeemMxlp>,
-    mxlp_amount: u64
+    mxlp_amount: u64,
+    min_usdc_out: u64
 ) -> Result<()> {
     let redeemRecord = &mut ctx.accounts.redeem_record;
     let decimals_mxlp: u8 = ctx.accounts.mxlp_mint.decimals;
+
+    // 不接受 0 赎回
+    require!(mxlp_amount > 0, errors::ErrorCode::ZeroAmount);
 
     // 校验重复申请赎回
     require!(redeemRecord.mxlp_amount == 0, errors::ErrorCode::RepeatApplyRedeem);
@@ -36,8 +40,10 @@ pub fn redeem_mxlp(
     // 保存
     redeemRecord.redeem_address = ctx.accounts.signer.key();
     redeemRecord.mxlp_amount = mxlp_amount;
+    // 滑点下限由用户在申请时锁定，redeem_audit 审核通过时校验
+    redeemRecord.min_usdc_out = min_usdc_out;
 
-    msg!("赎回申请成功! 冻结MXLP: {}", mxlp_amount);
+    msg!("赎回申请成功! 冻结MXLP: {}, 最低USDC产出: {}", mxlp_amount, min_usdc_out);
     Ok(())
 }
 
@@ -49,13 +55,22 @@ pub struct RedeemMxlp<'info> {
     #[account(mut, seeds = [b"mxlp-mint"], bump)]
     pub mxlp_mint: InterfaceAccount<'info, Mint>,
 
-    // 赎回MXLP代币账户
-    #[account(mut)]
+    // 赎回MXLP代币账户（必须是签名者自己的MXLP账户）
+    #[account(
+        mut,
+        token::mint = mxlp_mint,
+        token::authority = signer,
+    )]
     pub redeem_mxlp_account: InterfaceAccount<'info, TokenAccount>,
 
     // MXLP赎回流动性池
-    #[account(mut, seeds = [b"mxlp-pool"], bump)]
-    pub mxlp_pool: InterfaceAccount<'info, TokenAccount>, 
+    #[account(
+        mut,
+        seeds = [b"mxlp-pool"],
+        bump,
+        token::mint = mxlp_mint,
+    )]
+    pub mxlp_pool: InterfaceAccount<'info, TokenAccount>,
 
     // 赎回记录PDA
     #[account(

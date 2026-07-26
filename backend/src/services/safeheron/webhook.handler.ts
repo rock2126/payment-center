@@ -10,16 +10,20 @@
  *   - bizContent / key 字段 AES-256-GCM 加密
  *   - 验签原文：bizContent=...&key=...&timestamp=...（字典序）
  *   - 验签算法：SHA256WithRSA，使用 Safeheron Webhook 平台公钥
+ *   - 时效 + 重放：client.verifyAndDecryptWebhook 校验 timestamp 容差（默认 ±5min），
+ *     本文件再按 sig 摘要做「处理前原子占位、失败释放」的重放拦截 —— 仅靠 txKey 幂等不够：
+ *     D1 交易行是幂等的，但 handleDeposit()（金库→热钱包归集）会被重放二次触发。
  *
  * Co-Signer V3 回调：
  *   - bizContent = Base64(JSON({approvalId, type, detail}))，非 AES 加密
- *   - 审批决定通过 HTTP 响应体直接返回（不调用单独 API）
+ *   - 审批决定通过 HTTP 响应体直接返回（不调用单独 API），且响应时间戳须在 Co-Signer 系统时间 ±5s 内
+ *   - 同一 approvalId 会被反复回调（Co-Signer 重试）→ 决定按 approvalId 落库复用，不重复评估/不重复占额度
  */
 
 import { Hono } from 'hono';
 import { drizzle } from 'drizzle-orm/d1';
 import { eq, inArray } from 'drizzle-orm';
-import { createSafeheronClient, type SafeheronWebhookBody, type CosignerV3Request } from './client';
+import { createSafeheronClient, SafeheronClient, type SafeheronWebhookBody, type CosignerV3Request } from './client';
 import { evaluateCosignerRequest } from './cosigner';
 import { handleDeposit } from '../deposit-router';
 import * as schema from '../../database/safeheron-schema';
@@ -42,20 +46,87 @@ const STATUS_MAP: Record<string, string> = {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
+// 重放占位（safeheron_callback_seen，见 client.ts）
+//
+// claim → 处理 → mark(processed)；处理抛错则 release，让 Safeheron 的重试
+// （排期 30s→1m→5m→1h→12h→24h）还能重新进业务，不会把一笔入金永久丢掉。
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** 处理完成标记（release 只删 decision IS NULL 的占位行，不会误删已完成的） */
+const PROCESSED = 'processed';
+/** 占位接管窗口：上一次占位后进程崩溃未释放，超过该时长允许后续重试接手 */
+const CLAIM_TAKEOVER_MS = 120_000;
+
+type ClaimOutcome =
+  | { proceed: true }
+  | { proceed: false; duplicate: boolean; detail: string };
+
+async function claimWebhookDelivery(
+  client: SafeheronClient,
+  sigDigest: string | undefined,
+  kind: string,
+  ref?: string | null,
+): Promise<ClaimOutcome> {
+  if (!sigDigest) {
+    return { proceed: false, duplicate: false, detail: 'missing sig digest' };
+  }
+  try {
+    const { claimed, existing } = await client.claimCallbackSig(sigDigest, kind, ref ?? null);
+    if (claimed) return { proceed: true };
+    if (existing?.decision === PROCESSED) {
+      return { proceed: false, duplicate: true, detail: 'already processed' };
+    }
+    // decision 为空 = 有人正在处理（或上次处理崩了）。超过接管窗口才允许重试接手。
+    if (existing && Date.now() - existing.seenAt > CLAIM_TAKEOVER_MS) {
+      console.warn(`[Safeheron] 回调占位已陈旧(${Date.now() - existing.seenAt}ms)，本次重试接手处理 kind=${kind}`);
+      return { proceed: true };
+    }
+    return { proceed: false, duplicate: true, detail: 'in-flight duplicate' };
+  } catch (e: any) {
+    // D1 不可用 → fail-closed：不处理、要求重试，绝不"当作没重放"直接进业务
+    return { proceed: false, duplicate: false, detail: `replay store unavailable: ${e?.message ?? e}` };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // POST /webhook/safeheron/transaction  — 交易状态回调（AES-256-GCM 加密）
 // ─────────────────────────────────────────────────────────────────────────────
 app.post('/transaction', async (c) => {
   const env = c.env;
   const body = await c.req.json<SafeheronWebhookBody>();
 
-  // 1. 验签 + 解密 webhook body
+  // 1. 验签 + 解密 webhook body（含 timestamp 时效校验）
   const client = createSafeheronClient(env);
-  const { valid, payload } = await client.verifyAndDecryptWebhook(body);
+  const { valid, payload, sigDigest, reason } = await client.verifyAndDecryptWebhook(body);
   if (!valid || !payload) {
-    console.error('[Safeheron] Transaction webhook verification/decryption failed; requesting retry');
+    console.error(`[Safeheron] Transaction webhook verification/decryption failed (${reason ?? 'unknown'}); requesting retry`);
     return c.json({ code: '400', message: 'INVALID_SIGNATURE' }, 400);
   }
 
+  // 1.5 重放拦截：同一份签名体只允许进业务一次
+  const claim = await claimWebhookDelivery(client, sigDigest, 'webhook:transaction');
+  if (!claim.proceed) {
+    if (claim.duplicate) {
+      // 已处理/正在处理 → 返回 200，避免 Safeheron 反复重试；业务侧不再重复执行
+      console.warn(`[Safeheron] Transaction webhook replay ignored (${claim.detail})`);
+      return c.json({ code: '200', message: 'SUCCESS' });
+    }
+    console.error(`[Safeheron] Transaction webhook 重放校验不可用，要求重试: ${claim.detail}`);
+    return c.json({ code: '500', message: 'REPLAY_GUARD_UNAVAILABLE' }, 500);
+  }
+
+  try {
+    const response = await processTransactionEvent(c, env, payload);
+    await client.markCallbackSeen(sigDigest!, 'webhook:transaction', null, PROCESSED);
+    return response;
+  } catch (e: any) {
+    await client.releaseCallbackSig(sigDigest!);
+    console.error('[Safeheron] Transaction webhook 处理失败，已释放重放占位，等待 Safeheron 重试:', e);
+    return c.json({ code: '500', message: 'PROCESSING_FAILED' }, 500);
+  }
+});
+
+async function processTransactionEvent(c: any, env: Env, payload: unknown): Promise<Response> {
   // 2. 解析解密后的 bizContent
   type EventDetail = {
     txKey?: string;
@@ -96,7 +167,11 @@ app.post('/transaction', async (c) => {
     const eventType = event.eventType ?? '';
     const SECURITY_EVENTS = new Set(['NO_MATCHING_TRANSACTION_POLICY', 'ILLEGAL_IP_REQUEST', 'GAS_BALANCE_WARNING', 'AML_KYT_ALERT']);
     if (SECURITY_EVENTS.has(eventType)) {
-      console.error(`[Safeheron] Security event received: ${eventType}`, JSON.stringify(payload));
+      // ⚠️ 只输出非敏感标识：payload 是【已解密的托管回调明文】（含地址/金额/内部 accountKey 等），
+      // 而 utils/lark-error-alert.ts 会把 console.error 的全部参数转发给第三方 Lark 机器人，
+      // 直接 JSON.stringify(payload) 等于把托管明细外发到聊天工具。
+      const eventKeys = Object.keys((event.eventDetail ?? {}) as object).sort().join(',');
+      console.error(`[Safeheron] Security event received: ${eventType} (status=${detail.transactionStatus ?? 'n/a'}, fields=${eventKeys || 'none'})`);
       const webhookUrl = (env as any).LARK_WEBHOOK_URL;
       if (webhookUrl) {
         await fetch(webhookUrl, {
@@ -104,12 +179,13 @@ app.post('/transaction', async (c) => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             msg_type: 'text',
-            content: { text: `🚨 [Safeheron] ${eventType}: ${JSON.stringify(payload).slice(0, 300)}` },
+            content: { text: `🚨 [Safeheron] ${eventType} (txKey=n/a, status=${detail.transactionStatus ?? 'n/a'}) — 详情见 Worker 日志/Safeheron 控制台，敏感明文不外发` },
           }),
         }).catch(() => {});
       }
     } else {
-      console.warn('[Safeheron] Webhook missing txKey', JSON.stringify(payload));
+      // 同上：不打整包明文，只打字段名帮助定位口径变化
+      console.warn(`[Safeheron] Webhook missing txKey (eventType=${eventType || 'none'}, fields=${Object.keys(payload as object).sort().join(',')})`);
     }
     return c.json({ code: '200', message: 'SUCCESS' });
   }
@@ -205,14 +281,14 @@ app.post('/transaction', async (c) => {
   }
 
   return c.json({ code: '200', message: 'SUCCESS' });
-});
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // POST /webhook/safeheron/deposit  — 充值入账检测（INFLOW 交易）
 //
 // 触发条件：transactionDirection === 'INFLOW' && transactionStatus === 'COMPLETED'
 // 规则：
-//   - 幂等处理：同一 txKey 只处理一次
+//   - 幂等处理：同一 txKey 只处理一次；同一份签名体（sig）只允许进业务一次
 //   - 永不回滚状态（已 COMPLETED 不再处理 CONFIRMING）
 //   - 反尘埃攻击：金额 < 最小充值阈值时忽略
 // ─────────────────────────────────────────────────────────────────────────────
@@ -221,12 +297,35 @@ app.post('/deposit', async (c) => {
   const body = await c.req.json<SafeheronWebhookBody>();
 
   const client = createSafeheronClient(env);
-  const { valid, payload } = await client.verifyAndDecryptWebhook(body);
+  const { valid, payload, sigDigest, reason } = await client.verifyAndDecryptWebhook(body);
   if (!valid || !payload) {
-    console.warn('[Safeheron] Deposit webhook verification/decryption failed; requesting retry');
+    console.warn(`[Safeheron] Deposit webhook verification/decryption failed (${reason ?? 'unknown'}); requesting retry`);
     return c.json({ code: '400', message: 'INVALID_SIGNATURE' }, 400);
   }
 
+  // 重放拦截：入金回调重放会二次触发 handleDeposit（金库→热钱包归集），txKey 幂等拦不住
+  const claim = await claimWebhookDelivery(client, sigDigest, 'webhook:deposit');
+  if (!claim.proceed) {
+    if (claim.duplicate) {
+      console.warn(`[Safeheron] Deposit webhook replay ignored (${claim.detail})`);
+      return c.json({ code: '200', message: 'SUCCESS' });
+    }
+    console.error(`[Safeheron] Deposit webhook 重放校验不可用，要求重试: ${claim.detail}`);
+    return c.json({ code: '500', message: 'REPLAY_GUARD_UNAVAILABLE' }, 500);
+  }
+
+  try {
+    const response = await processDepositEvent(c, env, payload);
+    await client.markCallbackSeen(sigDigest!, 'webhook:deposit', null, PROCESSED);
+    return response;
+  } catch (e: any) {
+    await client.releaseCallbackSig(sigDigest!);
+    console.error('[Safeheron] Deposit webhook 处理失败，已释放重放占位，等待 Safeheron 重试:', e);
+    return c.json({ code: '500', message: 'PROCESSING_FAILED' }, 500);
+  }
+});
+
+async function processDepositEvent(c: any, env: Env, payload: unknown): Promise<Response> {
   type DepositEvent = {
     txKey?: string;
     txHash?: string;
@@ -346,7 +445,10 @@ app.post('/deposit', async (c) => {
 
   console.info(`[Safeheron] Deposit received: ${txAmount} ${coinKey} to ${destinationAccountKey} txKey=${txKey}`);
   return c.json({ code: '200', message: 'SUCCESS' });
-});
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /webhook/safeheron/cosigner — API Co-Signer V3 审批回调
 //
 // 官方规范：审批决定必须通过 HTTP 响应体直接返回，不调用单独 API
 // ─────────────────────────────────────────────────────────────────────────────
@@ -354,7 +456,7 @@ app.post('/cosigner', async (c) => {
   const env = c.env;
   const request = await c.req.json<CosignerV3Request>();
 
-  // 1. 验签（RSA-PSS-SHA256）+ 解码 bizContent（Base64(JSON)，非 AES 加密）
+  // 1. 验签（RSA-PSS-SHA256）+ timestamp 时效校验 + 解码 bizContent（Base64(JSON)，非 AES 加密）
   const client = createSafeheronClient(env);
   const { valid, bizContent } = await client.verifyCosignerCallback(request);
   if (!valid || !bizContent) {
@@ -372,19 +474,47 @@ app.post('/cosigner', async (c) => {
   }
 
   const { approvalId } = bizContent;
+  const seenKey = SafeheronClient.cosignerSeenKey(approvalId);
 
-  // 2. 策略评估
-  const result = await evaluateCosignerRequest(bizContent, env);
-
-  // 3. 如需大额延迟，用 waitUntil 异步处理（HTTP 响应仍需立即返回）
-  //    注意：Co-Signer 等待 HTTP 响应，所以大额延迟场景仍需同步等待
-  if (result.delayMs && result.delayMs > 0) {
-    // 先给 Co-Signer 一个"处理中"的窗口，然后再构建签名响应
-    // Co-Signer V3 不支持异步回调，因此在 Worker 内直接 await
-    await new Promise(r => setTimeout(r, Math.min(result.delayMs!, 25_000)));
+  // 2. 幂等/重放：同一 approvalId 已有决定就原样复用。
+  //    Co-Signer 会对同一 approvalId 反复回调（超时重试、交易被取消后仍在轮询），
+  //    重放一份被抓到的合法回调体也落在这里 —— 复用旧决定既不会重复占用小时额度，
+  //    也不会把正常重试误判成非法请求（REJECT 是终态，误拒代价很高）。
+  let cached: { decision: string | null } | null = null;
+  try {
+    cached = await client.lookupCallbackSig(seenKey);
+  } catch (e: any) {
+    console.error(`[Safeheron] Co-Signer 决定缓存不可读（fail-closed REJECT）approvalId=${approvalId}: ${e?.message ?? e}`);
+    return c.json(await client.buildCosignerResponse(approvalId, 'REJECT'));
+  }
+  if (cached?.decision === 'APPROVE' || cached?.decision === 'REJECT') {
+    console.log(`[Safeheron] Co-Signer 复用已记录决定 approvalId=${approvalId} decision=${cached.decision}`);
+    return c.json(await client.buildCosignerResponse(approvalId, cached.decision));
   }
 
-  // 4. 构建并返回签名响应（RSA-PSS-SHA256）
+  // 3. 策略评估
+  const result = await evaluateCosignerRequest(bizContent, env);
+
+  // 4. 决定落库；记不下来就不放行（否则重放/重试不可控）
+  try {
+    await client.markCallbackSeen(seenKey, 'cosigner', bizContent.type, result.decision);
+  } catch (e: any) {
+    console.error(`[Safeheron] Co-Signer 决定落库失败（fail-closed REJECT）approvalId=${approvalId}: ${e?.message ?? e}`);
+    return c.json(await client.buildCosignerResponse(approvalId, 'REJECT'));
+  }
+
+  // 5. 大额延迟：Co-Signer V3 是同步回调，且要求响应时间戳在其系统时间 ±5s 内
+  //    （references/FAQ.md "Timestamp out of range"），因此文档里的 5/10 分钟延迟在本协议下
+  //    根本无法实现——睡满就必然超时、审批悬空。这里只保留一个远小于 5s 的观察窗口，
+  //    真正的风控靠上面的额度闸门 + cosigner.ts 里的大额告警。
+  const delayCap = parseInt(String((env as any).COSIGNER_LARGE_AMOUNT_DELAY_CAP_MS ?? ''), 10);
+  const cap = Number.isFinite(delayCap) && delayCap >= 0 ? delayCap : 2_000;
+  const requestedDelayMs = result.delayMs ?? 0;
+  if (requestedDelayMs > 0 && cap > 0) {
+    await new Promise((r) => setTimeout(r, Math.min(requestedDelayMs, cap)));
+  }
+
+  // 6. 构建并返回签名响应（RSA-PSS-SHA256）
   const response = await client.buildCosignerResponse(approvalId, result.decision);
   return c.json(response);
 });

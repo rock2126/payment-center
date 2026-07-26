@@ -3,8 +3,108 @@ import { PrivyClient as PrivyServerClient } from '@privy-io/server-auth';
 import { PrivyClient, type AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
+import { isPrivyAuthError } from '../utils/privy-error';
+import { assertOwnsWalletId } from '../utils/wallet-ownership';
 
 const app = new Hono<{ Bindings: Env }>();
+
+// ================================================================
+// 签名前置校验的公共常量 / 工具
+//
+// 🔒 这里的铁律：rawSign 用平台 Session Signer 私钥签任意 32 字节 hash，
+//    所以 (a) walletId 必须绑定到调用者，(b) 被签的 hash 必须由服务端从
+//    raw_data 重算，调用方给的 txID/transactionHash 只能当"待核对的声明"。
+// ================================================================
+
+const MAX_FEE_LIMIT = 50_000_000; // 50 TRX（SUN）
+
+// 可签名的合约类型白名单。特别注意：AccountPermissionUpdateContract 之类
+// "交出账户控制权" 的类型一旦被签，用户 TRON 账户会被永久接管，绝不能放进来。
+const ALLOWED_CONTRACT_TYPES = [
+  'TransferContract',         // TRX transfer
+  'TriggerSmartContract',     // Contract calls (USDT, etc.)
+  'TransferAssetContract',    // TRC-10 token transfer
+];
+
+/** 统一 hash 形态：去掉 0x、转小写，便于比对 */
+function normalizeHash(hash: string): string {
+  return String(hash).replace(/^0x/i, '').toLowerCase();
+}
+
+/**
+ * 服务端从 raw_data 重算 txID：txID = sha256(protobuf 序列化后的 raw_data)。
+ * 用 tronweb v6 的 utils.transaction.txJsonToPb + txPbToTxID（已验证该版本存在，
+ * 且 trx.ecRecover 内部同样走这条 protobuf 路径，Workers 运行时可用）。
+ */
+async function recomputeTransaction(transaction: any): Promise<{ txID: string; rawDataHex: string } | null> {
+  try {
+    const { utils: tronUtils } = await import('tronweb');
+    const pb = tronUtils.transaction.txJsonToPb(transaction);
+    return {
+      txID: normalizeHash(tronUtils.transaction.txPbToTxID(pb)),
+      rawDataHex: normalizeHash(tronUtils.transaction.txPbToRawDataHex(pb)),
+    };
+  } catch (err) {
+    // raw_data 结构不合法 → 算不出 hash → 一律拒签（返回 null，调用方回 400）
+    console.error('[TronTransaction] failed to recompute txID from raw_data:', err);
+    return null;
+  }
+}
+
+/** 交易内容体检：合约类型白名单 + fee_limit 上限。返回 null 表示通过。 */
+function checkContractAndFee(transaction: any): { msg: string; detail?: Record<string, unknown> } | null {
+  const rawData = transaction?.raw_data;
+  if (!rawData || !Array.isArray(rawData.contract) || !rawData.contract[0]) {
+    return { msg: 'Transaction missing raw_data.contract' };
+  }
+  const contractType = rawData.contract[0].type;
+  if (!contractType || !ALLOWED_CONTRACT_TYPES.includes(contractType)) {
+    return {
+      msg: 'Unsupported transaction type',
+      detail: { type: contractType ?? null, allowed: ALLOWED_CONTRACT_TYPES },
+    };
+  }
+  const feeLimit = Number(rawData.fee_limit || 0);
+  if (feeLimit > MAX_FEE_LIMIT) {
+    return {
+      msg: `Fee limit must not exceed ${MAX_FEE_LIMIT / 1_000_000} TRX`,
+      detail: { requested: feeLimit / 1_000_000, maxAllowed: MAX_FEE_LIMIT / 1_000_000 },
+    };
+  }
+  return null;
+}
+
+/**
+ * 交易的 owner_address 必须就是这个 walletId 对应的地址。
+ * 光有 walletId 归属还不够：否则调用者能拿自己的钱包去签一笔 owner 是别人的交易。
+ * KV 里查不到地址一律 fail closed。返回 null 表示通过。
+ */
+async function checkOwnerAddressMatchesWallet(env: Env, walletId: string, transaction: any): Promise<string | null> {
+  const walletAddress = await env.KV?.get(`tron:wallet:address:${walletId}`);
+  if (!walletAddress) {
+    return 'Wallet address is not registered for this walletId';
+  }
+  const ownerRaw = transaction?.raw_data?.contract?.[0]?.parameter?.value?.owner_address;
+  if (!ownerRaw || typeof ownerRaw !== 'string') {
+    return 'Transaction missing owner_address';
+  }
+  let ownerBase58: string;
+  try {
+    // visible=true 的交易里 owner_address 已经是 base58（T 开头，34 字符）
+    if (ownerRaw.startsWith('T') && ownerRaw.length === 34) {
+      ownerBase58 = ownerRaw;
+    } else {
+      const { TronWeb } = await import('tronweb');
+      ownerBase58 = TronWeb.address.fromHex(ownerRaw);
+    }
+  } catch {
+    return 'Invalid owner_address in transaction';
+  }
+  if (ownerBase58 !== walletAddress) {
+    return `owner_address ${ownerBase58} does not match the wallet address of walletId`;
+  }
+  return null;
+}
 
 // Helper functions for base64 conversion
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
@@ -65,42 +165,64 @@ function getAuthorizationContext(env: Env): AuthorizationContext {
 
 /**
  * Sign a TRON transaction on behalf of the user
- * 
+ *
  * This endpoint is required because TRON is a Tier 2 chain in Privy,
  * which means raw_sign must be called from the server-side with the app secret.
- * 
+ *
  * POST /api/tron-transaction/sign
- * Body: {
- *   walletId: string,
- *   transactionHash: string,  // The transaction ID to sign
- *   publicKey: string
- * }
+ *
+ * ⚠️ BREAKING CHANGE（2026-07，安全修复）：请求契约已变更。
+ *    旧契约 `{ walletId, transactionHash, publicKey }` 只传一个裸 hash，等于给任何
+ *    登录用户开了一台"用别人钱包签任意 32 字节"的签名预言机 —— 裸 hash 端点无法做安全，
+ *    因为服务端没有 raw_data 可核对。现在必须提交完整未签名交易，服务端自己重算 hash。
+ *
+ * Request headers:
+ *   - Authorization: Bearer <privy-access-token>   ← 必填，walletId 必须属于该用户
+ *
+ * Request body（新契约）:
+ *   - walletId: string          必填，必须是调用者名下的 TRON 钱包
+ *   - transaction: object       必填，TronWeb 产出的完整未签名交易对象
+ *                               （含 txID + raw_data[+ raw_data_hex]）
+ *   - transactionHash?: string  选填，旧字段，仅作交叉校验；与服务端重算值不一致 → 400
+ *   - publicKey?: string        选填，Privy rawSign 不使用
+ *
+ * 服务端在签名前强制校验：
+ *   1. walletId 归属调用者（assertOwnsWalletId）
+ *   2. raw_data.contract[0].type 在白名单内、fee_limit ≤ 50 TRX
+ *   3. raw_data.contract[0].parameter.value.owner_address == walletId 对应地址
+ *   4. sha256(protobuf(raw_data)) == transaction.txID（不一致 → 400，绝不签调用方给的 hash）
+ *
+ * Response:
+ *   - 200: { signature: '0x...', txID: string, success: true }
+ *   - 400/401/403: 校验失败
  */
 app.post('/sign', async (c) => {
   try {
     const privyServer = getPrivyServerClient(c.env);
     const privyNode = getPrivyNodeClient(c.env);
-    const { walletId, transactionHash, publicKey } = await c.req.json();
+    const { walletId, transaction, transactionHash, publicKey } = await c.req.json();
 
     // Validate inputs (publicKey is optional, not used by Privy rawSign)
-    if (!walletId || !transactionHash) {
-      return c.json({ 
-        error: 'Missing required fields: walletId, transactionHash' 
+    if (!walletId || !transaction) {
+      return c.json({
+        error: 'Missing required fields: walletId, transaction',
+        message: 'transaction must be the full unsigned TRON transaction object (txID + raw_data). A bare transactionHash is no longer accepted.',
       }, 400);
     }
 
     // Get user's access token from Authorization header
     const authHeader = c.req.header('Authorization');
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return c.json({ 
-        error: 'Missing or invalid Authorization header' 
+      return c.json({
+        error: 'Missing or invalid Authorization header'
       }, 401);
     }
     const userAccessToken = authHeader.substring(7); // Remove 'Bearer ' prefix
 
-    console.log('[TronTransaction] Signing transaction:', {
+    console.log('[TronTransaction] Sign request:', {
       walletId,
-      transactionHash: transactionHash.substring(0, 20) + '...',
+      claimedTxID: transaction?.txID ? String(transaction.txID).substring(0, 20) + '...' : 'missing',
+      contractType: transaction?.raw_data?.contract?.[0]?.type,
       publicKey: publicKey ? publicKey.substring(0, 20) + '...' : 'not provided',
       hasAccessToken: !!userAccessToken
     });
@@ -108,15 +230,68 @@ app.post('/sign', async (c) => {
     // Verify user's access token first
     const claims = await privyServer.verifyAuthToken(userAccessToken);
     console.log('[TronTransaction] User verified:', claims.userId);
-    
+
+    // 🔒 1. walletId 必须属于这个已认证用户，否则就是"用别人钱包签名"
+    const owns = await assertOwnsWalletId(c.env, claims.userId, walletId, 'tron');
+    if (!owns.ok) {
+      console.error(`[TronTransaction] ❌ wallet ownership denied: user=${claims.userId} walletId=${walletId}: ${owns.msg}`);
+      const status = owns.status ?? 403;
+      return c.json({ error: owns.msg ?? 'Wallet does not belong to the authenticated user' }, status);
+    }
+
+    // 🔒 2. 交易内容体检（合约类型白名单 + fee_limit 上限）
+    const shapeError = checkContractAndFee(transaction);
+    if (shapeError) {
+      console.warn('[TronTransaction] ⚠️  transaction rejected:', shapeError.msg, shapeError.detail);
+      return c.json({ error: shapeError.msg, ...(shapeError.detail ?? {}) }, 400);
+    }
+
+    // 🔒 3. owner_address 必须就是该 walletId 的地址
+    const ownerError = await checkOwnerAddressMatchesWallet(c.env, walletId, transaction);
+    if (ownerError) {
+      console.error(`[TronTransaction] ❌ owner_address check failed: ${ownerError}`);
+      return c.json({ error: 'Transaction owner does not match wallet', message: ownerError }, 403);
+    }
+
+    // 🔒 4. 服务端重算 txID，只签自己算出来的 hash
+    const recomputed = await recomputeTransaction(transaction);
+    if (!recomputed) {
+      return c.json({
+        error: 'Malformed transaction',
+        message: 'raw_data could not be serialized, so the transaction hash cannot be verified. Refusing to sign.',
+      }, 400);
+    }
+    const claimedTxID = normalizeHash(transaction.txID ?? '');
+    if (!claimedTxID || claimedTxID !== recomputed.txID) {
+      console.error(`[TronTransaction] ❌ txID mismatch: claimed=${claimedTxID || 'missing'} recomputed=${recomputed.txID}`);
+      return c.json({
+        error: 'Transaction hash mismatch',
+        message: 'txID does not match sha256(raw_data). Refusing to sign.',
+      }, 400);
+    }
+    if (transactionHash && normalizeHash(transactionHash) !== recomputed.txID) {
+      console.error(`[TronTransaction] ❌ transactionHash mismatch: supplied=${normalizeHash(transactionHash)} recomputed=${recomputed.txID}`);
+      return c.json({
+        error: 'Transaction hash mismatch',
+        message: 'transactionHash does not match sha256(raw_data). Refusing to sign.',
+      }, 400);
+    }
+    if (transaction.raw_data_hex && normalizeHash(transaction.raw_data_hex) !== recomputed.rawDataHex) {
+      console.error('[TronTransaction] ❌ raw_data_hex does not match raw_data');
+      return c.json({
+        error: 'Transaction hash mismatch',
+        message: 'raw_data_hex does not match raw_data. Refusing to sign.',
+      }, 400);
+    }
+
     // Get authorization context for Session Signer
     const authContext = getAuthorizationContext(c.env);
-    
-    // Prepare the transaction hash in the format Privy expects
-    const rawTxHex = transactionHash.startsWith('0x') ? transactionHash : `0x${transactionHash}`;
-    
+
+    // 只签服务端重算出来的 hash
+    const rawTxHex = `0x${recomputed.txID}`;
+
     console.log('[TronTransaction] Signing with Privy Node SDK (Session Signer)...');
-    
+
     // Use Privy Node SDK with Session Signer
     // Pass authorization_context to rawSign method
     const signResponse = await privyNode.wallets().rawSign(
@@ -130,21 +305,26 @@ app.post('/sign', async (c) => {
     );
 
     const signature = signResponse.signature; // '0x...' 64-byte ECDSA signature
-    
+
     console.log('[TronTransaction] Transaction signed successfully:', signature.substring(0, 20) + '...');
-    
+
     // Note: Frontend will test recovery IDs (1b/1c) to find the correct one
     // We return the raw 64-byte signature without recovery ID
 
     return c.json({
       signature,
+      txID: recomputed.txID,
       success: true
     });
 
   } catch (error) {
     console.error('[TronTransaction] Sign error:', error);
-    return c.json({ 
-      error: 'Internal server error', 
+    // 令牌无效/过期不应该报 500，否则客户端分不清"我没登录"和"服务端挂了"
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
+    return c.json({
+      error: 'Internal server error',
       message: error instanceof Error ? error.message : String(error)
     }, 500);
   }
@@ -242,14 +422,23 @@ app.post('/broadcast', async (c) => {
  *   - Authorization: Bearer <privy-access-token>
  * 
  * Request body:
- *   - walletId: string - User's Privy wallet ID
- *   - transaction: object - Unsigned TRON transaction object from TronWeb
- *   - publicKey: string - User's TRON public key
- * 
+ *   - walletId: string - User's Privy wallet ID（必须属于已认证用户）
+ *   - transaction: object - Unsigned TRON transaction object from TronWeb（txID + raw_data）
+ *   - publicKey: string - User's TRON public key（选填）
+ *
+ * 🔒 签名前置校验（修掉签名混淆漏洞：原来校验 raw_data、却把调用方给的 txID 拿去签）：
+ *   1. walletId 归属调用者
+ *   2. 合约类型白名单 + fee_limit ≤ 50 TRX
+ *   3. owner_address == walletId 对应地址
+ *   4. 被签的 hash 由服务端从最终 raw_data 重算；调用方给的 txID 必须对得上
+ *      （若服务端补了默认 fee_limit，raw_data 变了就按新 raw_data 重算并回写 txID/raw_data_hex，
+ *        保证"签的 == 广播的"）
+ *
  * Response:
  *   - 200: { txid: string, success: true, sponsoredBy: string }
  *   - 400: Invalid request
  *   - 401: Unauthorized
+ *   - 403: walletId / owner_address 不属于调用者
  *   - 500: Server error
  */
 app.post('/sponsor-and-sign', async (c) => {
@@ -273,24 +462,32 @@ app.post('/sponsor-and-sign', async (c) => {
 
     const userAccessToken = authHeader.substring(7);
     const claims = await privyServer.verifyAuthToken(userAccessToken);
-    
+
     console.log('[TronSponsor] Sponsoring transaction for user:', claims.userId);
     console.log('[TronSponsor] Transaction type:', transaction.raw_data?.contract?.[0]?.type);
 
+    // 🔒 walletId 必须属于这个已认证用户（原来 claims.userId 只进了日志）
+    const owns = await assertOwnsWalletId(c.env, claims.userId, walletId, 'tron');
+    if (!owns.ok) {
+      console.error(`[TronSponsor] ❌ wallet ownership denied: user=${claims.userId} walletId=${walletId}: ${owns.msg}`);
+      const status = owns.status ?? 403;
+      return c.json({ error: owns.msg ?? 'Wallet does not belong to the authenticated user' }, status);
+    }
+
+    // 🔒 owner_address 必须就是该 walletId 的地址
+    const ownerError = await checkOwnerAddressMatchesWallet(c.env, walletId, transaction);
+    if (ownerError) {
+      console.error(`[TronSponsor] ❌ owner_address check failed: ${ownerError}`);
+      return c.json({ error: 'Transaction owner does not match wallet', message: ownerError }, 403);
+    }
+
     // ====== 防滥用检查 ======
-    
-    // 1. 验证 fee limit 上限 (防止恶意高费用交易)
-    const MAX_FEE_LIMIT = 50_000_000; // 50 TRX
-    const feeLimit = transaction.raw_data?.fee_limit || 0;
-    
-    if (feeLimit > MAX_FEE_LIMIT) {
-      console.warn('[TronSponsor] ⚠️  Fee limit too high:', feeLimit / 1_000_000, 'TRX');
-      return c.json({ 
-        error: 'Fee limit exceeds maximum allowed',
-        maxAllowed: MAX_FEE_LIMIT / 1_000_000,
-        requested: feeLimit / 1_000_000,
-        message: `Fee limit must not exceed ${MAX_FEE_LIMIT / 1_000_000} TRX`
-      }, 400);
+
+    // 1. 合约类型白名单 + fee limit 上限（防止恶意高费用交易 / 权限变更类交易）
+    const shapeError = checkContractAndFee(transaction);
+    if (shapeError) {
+      console.warn('[TronSponsor] ⚠️  transaction rejected:', shapeError.msg, shapeError.detail);
+      return c.json({ error: shapeError.msg, ...(shapeError.detail ?? {}) }, 400);
     }
 
     // 2. 动态每日限流检查 (使用 KV + 用户等级)
@@ -345,23 +542,8 @@ app.post('/sponsor-and-sign', async (c) => {
       console.warn('[TronSponsor] ⚠️  KV unavailable, rate limiting disabled:', kvError);
     }
 
-    // 3. 验证交易合理性 (检查常见攻击模式)
+    // 3. 交易合理性（合约类型白名单 + fee_limit 上限）已在上面 checkContractAndFee 里统一校验
     const contractType = transaction.raw_data?.contract?.[0]?.type;
-    const ALLOWED_CONTRACT_TYPES = [
-      'TransferContract',         // TRX transfer
-      'TriggerSmartContract',     // Contract calls (USDT, etc.)
-      'TransferAssetContract',    // TRC-10 token transfer
-    ];
-
-    if (contractType && !ALLOWED_CONTRACT_TYPES.includes(contractType)) {
-      console.warn('[TronSponsor] ⚠️  Unsupported contract type:', contractType);
-      return c.json({ 
-        error: 'Unsupported transaction type for sponsorship',
-        type: contractType,
-        allowed: ALLOWED_CONTRACT_TYPES,
-        message: 'Only TRX transfers, TRC-20 token transfers, and TRC-10 transfers can be sponsored'
-      }, 400);
-    }
 
     // ====== 防滥用检查结束 ======
 
@@ -383,15 +565,45 @@ app.post('/sponsor-and-sign', async (c) => {
       privateKey: sponsorPrivateKey,
     });
 
+    // 🔒 先按调用方提交的原始 raw_data 核对 txID —— 这一步必须在任何改动之前做，
+    //    否则调用方就能靠"raw_data 写一套、txID 写另一套"骗到一个我们校验不到的签名。
+    const suppliedTxID = normalizeHash(transaction.txID ?? '');
+    if (!suppliedTxID) {
+      return c.json({ error: 'Transaction missing txID' }, 400);
+    }
+    const originalRecomputed = await recomputeTransaction(transaction);
+    if (!originalRecomputed) {
+      return c.json({
+        error: 'Malformed transaction',
+        message: 'raw_data could not be serialized, so the transaction hash cannot be verified. Refusing to sign.',
+      }, 400);
+    }
+    if (suppliedTxID !== originalRecomputed.txID) {
+      console.error(`[TronSponsor] ❌ txID mismatch: claimed=${suppliedTxID} recomputed=${originalRecomputed.txID}`);
+      return c.json({
+        error: 'Transaction hash mismatch',
+        message: 'txID does not match sha256(raw_data). Refusing to sign.',
+      }, 400);
+    }
+    if (transaction.raw_data_hex && normalizeHash(transaction.raw_data_hex) !== originalRecomputed.rawDataHex) {
+      console.error('[TronSponsor] ❌ raw_data_hex does not match raw_data');
+      return c.json({
+        error: 'Transaction hash mismatch',
+        message: 'raw_data_hex does not match raw_data. Refusing to sign.',
+      }, 400);
+    }
+
     // Set fee limit if not present (default: 50 TRX max for sponsored transactions)
     const txObject = { ...transaction };
+    let feeLimitInjected = false;
     if (!txObject.raw_data.fee_limit) {
-      txObject.raw_data.fee_limit = 50_000_000; // 50 TRX in SUN
+      txObject.raw_data.fee_limit = MAX_FEE_LIMIT; // 50 TRX in SUN
+      feeLimitInjected = true;
       console.log('[TronSponsor] Setting default fee limit: 50 TRX');
     } else {
       // Double-check fee limit again (defense in depth)
       if (txObject.raw_data.fee_limit > MAX_FEE_LIMIT) {
-        return c.json({ 
+        return c.json({
           error: 'Fee limit validation failed',
           message: 'Fee limit exceeds maximum after processing'
         }, 400);
@@ -400,18 +612,26 @@ app.post('/sponsor-and-sign', async (c) => {
 
     console.log('[TronSponsor] Fee limit:', txObject.raw_data.fee_limit / 1_000_000, 'TRX');
 
-    // Get transaction hash for user to sign
-    const txID = txObject.txID;
-    if (!txID) {
-      return c.json({ error: 'Transaction missing txID' }, 400);
+    // 补了 fee_limit 就等于改了 raw_data → 必须按新 raw_data 重算 txID / raw_data_hex，
+    // 否则「签的 hash」和「广播的交易」对不上（旧代码就是这个隐性 bug）。
+    const finalRecomputed = feeLimitInjected ? await recomputeTransaction(txObject) : originalRecomputed;
+    if (!finalRecomputed) {
+      return c.json({
+        error: 'Malformed transaction',
+        message: 'raw_data could not be serialized after applying the default fee limit. Refusing to sign.',
+      }, 400);
     }
+    const txID = finalRecomputed.txID;
+    txObject.txID = txID;
+    txObject.raw_data_hex = finalRecomputed.rawDataHex;
 
-    console.log('[TronSponsor] Transaction ID:', txID);
+    console.log('[TronSponsor] Transaction ID (server-recomputed):', txID);
 
     // Step 1: Get user's signature via Privy
     const authContext = getAuthorizationContext(c.env);
-    const rawTxHex = txID.startsWith('0x') ? txID : `0x${txID}`;
-    
+    // 只签服务端重算出来的 hash，绝不签调用方给的值
+    const rawTxHex = `0x${txID}`;
+
     console.log('[TronSponsor] Requesting user signature from Privy...');
     
     const userSignResponse = await privyNode.wallets().rawSign(
@@ -561,8 +781,11 @@ app.post('/sponsor-and-sign', async (c) => {
 
   } catch (error) {
     console.error('[TronSponsor] Error:', error);
-    return c.json({ 
-      error: 'Transaction sponsorship failed', 
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
+    return c.json({
+      error: 'Transaction sponsorship failed',
       message: error instanceof Error ? error.message : String(error),
       details: error instanceof Error ? error.stack : undefined
     }, 500);

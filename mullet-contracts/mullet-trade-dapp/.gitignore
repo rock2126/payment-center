@@ -9,3 +9,13 @@ target/debug
 target/release
 target/sbpf-solana-solana
 target/types
+
+# Solana 密钥对：文件内容是 64 字节裸私钥数组。
+# 2026-07-26 审计发现 MUSD mint 的 keypair（MUeKRXpC7…json）被提交进了 git。
+# 只靠 glob 拦不住 vanity 生成器写出的「文件名=公钥」这类名字，所以：
+#   1) 拦住常规命名
+#   2) 显式拦住已知的那一个
+#   3) 真正的兜底是仓库根的 .gitleaks.toml + CI secret 扫描
+*-keypair.json
+target/deploy/
+MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd.json

@@ -11,6 +11,7 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth'
+import { verifyServiceKey } from '../middleware/service-auth'
 
 // Solana base58 address pattern (32-44 alphanumeric chars, no 0/O/I/l)
 const SOLANA_ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
@@ -85,6 +86,24 @@ const PENDING_ORDERS_KEY = 'BRIDGE_PENDING_ORDERS'
 const MAX_RETRY_COUNT = 20 // 最多轮询 20 次（约 10 分钟）
 
 const app = new Hono()
+
+// ── 🔒 路由级鉴权（必须在所有 route handler 之前声明）─────────────────────────────
+//
+// Hono 忽略注册在 route 之后的中间件，因此这段必须紧跟 new Hono() 之后。
+//
+// index.ts 的挂载点（app.route('/api/debridge-monitor', ...)）没有任何中间件。
+// /submit、/check、/reset/:orderId 早先各自挂了 requireAdmin（保留，纵深防御），
+// 但 GET /status/:orderId 是匿名的：orderId 是全局可枚举的 DeBridge 订单号，
+// 任何人都能拿它读出别人的 toAddress / 金额 / userId。整个 router 都是运维/内部语义，
+// 统一要求服务间 key（TRADE_SERVICE_API_KEY）或 ADMIN_API_KEY。
+//
+// cron 不受影响：cron 直接 import checkPendingOrders 函数调用，不经过 HTTP。
+app.use('*', async (c: Context, next) => {
+  if (!(await verifyServiceKey(c))) {
+    return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
+  }
+  return next();
+})
 
 /**
  * 接收订单 - 前端创建跨链订单后立即调用

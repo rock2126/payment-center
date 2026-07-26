@@ -44,7 +44,9 @@ build
 
 # .docker-volumes/nginx/html
 .docker-volumes/nginx/log
-# .env.local
+# 含 SENTRY_AUTH_TOKEN（可上传 source map / 读取项目事件），绝不入库。
+# 需要的键见 .env.local.example，各自本地补 token。
+.env.local
 
 # Sentry Config File
 .sentryclirc

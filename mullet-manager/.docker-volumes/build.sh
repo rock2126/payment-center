@@ -29,7 +29,11 @@ docker build -t ${docker_image} -f Dockerfile .
 echo "构建镜像完成"
 
 # 登录服务器
-docker login -u trade -p Trade1qazse4 192.168.5.205:8866
+# ⚠️ 2026-07-26 安全审计：此处原本是 `docker login -u trade -p <明文口令>`，凭证已入库泄露，
+#    需在私有 registry 侧轮换。改为从环境变量读，并用 --password-stdin 避免进 shell 历史/进程列表。
+: "${DOCKER_REGISTRY_USERNAME:?请先 export DOCKER_REGISTRY_USERNAME}"
+: "${DOCKER_REGISTRY_PASSWORD:?请先 export DOCKER_REGISTRY_PASSWORD}"
+printf '%s' "$DOCKER_REGISTRY_PASSWORD" | docker login -u "$DOCKER_REGISTRY_USERNAME" --password-stdin 192.168.5.205:8866
 
 echo "推送镜像中..."
 # 推送镜像

@@ -845,13 +845,13 @@ CREATE INDEX idx_event_type ON transaction_logs(event_type);
 ```typescript
 // Environment Variables (wrangler.toml)
 [vars]
-COBO_API_KEY = "989e880cee9356c9b662341cc05825455ef902a5f52303c609b5e8e6fa977c1b"
+COBO_API_KEY = "<COBO_API_KEY>"
 NODE_ENV = "production"
 COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"  // vault_user
 COBO_WALLET_ID = "4887566c-3311-46a3-9dc7-16183e72d4f5"  // wallet_jong
 
 // Secrets (use: wrangler secret put)
-COBO_API_SECRET = "af5d5f914507e05b5d2ee79a21a0eb1fab4345ad4ec095e0da2e0ef84dc55aa6"
+COBO_API_SECRET = "<COBO_API_SECRET>"
 ```
 
 **注意事项**:
@@ -1034,13 +1034,13 @@ npm install cobo-waas2
 ```bash
 # 编辑 wrangler.toml
 [vars]
-COBO_API_KEY = "989e880cee9356c9b662341cc05825455ef902a5f52303c609b5e8e6fa977c1b"
+COBO_API_KEY = "<COBO_API_KEY>"
 COBO_ENV = "production"
 COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"  # vault_user
 COBO_WALLET_ID = "4887566c-3311-46a3-9dc7-16183e72d4f5"  # wallet_jong
 
 # 设置Secret
-echo "af5d5f914507e05b5d2ee79a21a0eb1fab4345ad4ec095e0da2e0ef84dc55aa6" | \
+echo "<COBO_API_SECRET>" | \
   wrangler secret put COBO_API_SECRET
 ```
 
@@ -1318,12 +1318,12 @@ Status: ✅ Applied to both local and production
 **密钥部署**
 ```bash
 # Cloudflare Workers Secrets (已部署 - 使用 Ed25519 格式)
-✅ COBO_API_KEY = 989e880cee9356c9b662341cc05825455ef902a5f52303c609b5e8e6fa977c1b
-✅ COBO_API_SECRET = af5d5f914507e05b5d2ee79a21a0eb1fab4345ad4ec095e0da2e0ef84dc55aa6
+✅ COBO_API_KEY = <COBO_API_KEY>
+✅ COBO_API_SECRET = <COBO_API_SECRET>
 
 # Local Development (.dev.vars 已配置)
-COBO_API_KEY=989e880cee9356c9b662341cc05825455ef902a5f52303c609b5e8e6fa977c1b
-COBO_API_SECRET=af5d5f914507e05b5d2ee79a21a0eb1fab4345ad4ec095e0da2e0ef84dc55aa6
+COBO_API_KEY=<COBO_API_KEY>
+COBO_API_SECRET=<COBO_API_SECRET>
 COBO_ENV=production
 COBO_DEFAULT_VAULT_ID=2136f674-39ed-4e03-82b1-e6f5ac1b1769
 COBO_WALLET_ID=4887566c-3311-46a3-9dc7-16183e72d4f5
@@ -1387,14 +1387,14 @@ npm install cobo-waas2 @cobo/cobo-waas2
 # 2. 配置环境变量
 cat >> wrangler.toml << EOF
 [vars]
-COBO_API_KEY = "989e880cee9356c9b662341cc05825455ef902a5f52303c609b5e8e6fa977c1b"
+COBO_API_KEY = "<COBO_API_KEY>"
 COBO_ENV = "production"
 COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"
 COBO_WALLET_ID = "4887566c-3311-46a3-9dc7-16183e72d4f5"
 EOF
 
 # 3. 设置Secret
-echo "af5d5f914507e05b5d2ee79a21a0eb1fab4345ad4ec095e0da2e0ef84dc55aa6" | \
+echo "<COBO_API_SECRET>" | \
   wrangler secret put COBO_API_SECRET
 
 # 4. 创建数据库Migration

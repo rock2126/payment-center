@@ -35,6 +35,7 @@ import { PrivyClient } from '@privy-io/node';
 import type { AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
 import { recordMusdTx, recordMusdTask } from './musd-tx-log';
+import { parseMicroAmount } from '../utils/amount';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 合约常量
@@ -52,19 +53,24 @@ const ASSOCIATED_TOKEN_PROGRAM_ID = SPL_ASSOCIATED_TOKEN_PROGRAM_ID; // ATokenGP
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * 将 amount 字符串转为 bigint（6位小数精度）
- * 支持小数格式如 "0.2"（= 200000）和整数格式如 "200000"
+ * 解析本服务所有 amount 入参 → 微单位 bigint（6 位精度，链上 u64 口径）。
+ *
+ * ⚠️ 2026-07 单位约定统一（行为变更，见下）：
+ * 本文件以前有**两套互不兼容**的约定同时在跑：
+ *   - `parseAmountToBigInt`：整数按【人类可读】理解 → `"10"` = 10 MUSD = 10000000 微单位
+ *     （用在 mintMusdDirect / transferMusdFromWarmVaultToAddress）；
+ *   - 其余函数一律 `BigInt(amount)`：整数按【微单位】理解 → `"10"` = 0.00001 MUSD。
+ * 于是同一个 body `{"amount":"10"}` 打 /admin/musd/warm-transfer 比打 /warm-mint、
+ * /warm-burn 多动 1,000,000 倍的钱。现在**全服务统一为微单位**（与 /api/musd/mint、
+ * /manual-credit、scripts/credit-user.sh、user_balances、链上 u64 口径一致）。
+ *
+ * SECURITY: 同时把 `BigInt(amount)` 换成正则先卡格式：`"0x2540BE400"` 不再被当十六进制
+ * 吃下去（原来会真铸/真转 10,000 MUSD），`"10.5"` / `"1e3"` / `""` / `"NaN"` 一律拒绝
+ * （抛 AmountError，路由回 400），不再静默截断小数或抛 500。
+ * 需要人类可读小数的入口请在路由层用 parseDecimalAmount(raw, 6) 显式换算后再调本服务。
  */
-function parseAmountToBigInt(amount: bigint | string): bigint {
-  if (typeof amount === 'bigint') return amount;
-  const s = String(amount).trim();
-  if (s.includes('.')) {
-    const [intPart = '', decPart = ''] = s.split('.');
-    const paddedDec = decPart.padEnd(6, '0').slice(0, 6);
-    return BigInt(intPart === '' ? '0' : intPart) * 1_000_000n + BigInt(paddedDec);
-  }
-  // 整数格式（如 "10"）视为人类可读单位，乘以 10^6 换算最小单位
-  return BigInt(s) * 1_000_000n;
+function parseAmountMicro(amount: bigint | string, field = 'amount'): bigint {
+  return parseMicroAmount(amount, { field });
 }
 
 /** 构建 Solana RPC 连接 */
@@ -357,7 +363,7 @@ export async function mintMusd(
   tradeAccountId: string,
   amount: bigint | string,
 ): Promise<string> {
-  const amountBn = BigInt(amount);
+  const amountBn = parseAmountMicro(amount);
   if (amountBn <= 0n) throw new Error('mint amount must be > 0');
 
   const connection = getConnection(env);
@@ -407,7 +413,7 @@ export async function burnMusd(
   tradeAccountId: string,
   amount: bigint | string,
 ): Promise<string> {
-  const amountBn = BigInt(amount);
+  const amountBn = parseAmountMicro(amount);
   if (amountBn <= 0n) throw new Error('burn amount must be > 0');
 
   const connection = getConnection(env);
@@ -543,7 +549,7 @@ export async function mintMusdDirect(
   amount: bigint | string,
   tradeAccountId: string,
 ): Promise<string> {
-  const amountBn = parseAmountToBigInt(amount);
+  const amountBn = parseAmountMicro(amount);
   if (amountBn <= 0n) throw new Error('mint amount must be > 0');
 
   // MUSD 铸入用户【MUSD 交易钱包】（双钱包拆分：与收款钱包分离；存量用户回退原钱包）
@@ -585,7 +591,7 @@ export async function mintMusdToAddress(
   amount: bigint | string,
   targetAddress: string,
 ): Promise<string> {
-  const amountBn = BigInt(amount);
+  const amountBn = parseAmountMicro(amount);
   if (amountBn <= 0n) throw new Error('mint amount must be > 0');
 
   const connection = getConnection(env);
@@ -623,7 +629,7 @@ export async function burnMusdFromAddress(
   amount: bigint | string,
   sourceAddress: string,
 ): Promise<string> {
-  const amountBn = BigInt(amount);
+  const amountBn = parseAmountMicro(amount);
   if (amountBn <= 0n) throw new Error('burn amount must be > 0');
 
   const connection = getConnection(env);
@@ -662,8 +668,8 @@ export async function burnMusdDirect(
   tradeAccountId: string,
   relatedOrderId?: string | null,
 ): Promise<string> {
-  // amount 必须是 microunits（如 10000000 = 10 USDC），不经过 parseAmountToBigInt
-  const amountBn = BigInt(amount);
+  // amount 必须是 microunits（如 10000000 = 10 USDC）——全服务统一口径，见 parseAmountMicro
+  const amountBn = parseAmountMicro(amount);
   if (amountBn <= 0n) throw new Error('burn amount must be > 0');
 
   // MUSD 从用户【MUSD 交易钱包】销毁（双钱包拆分；存量用户回退原钱包）
@@ -768,7 +774,7 @@ export async function transferMusd(
   toSolanaAddress: string,
   relatedOrderId?: string | null,
 ): Promise<string> {
-  const amountBn = BigInt(amount);
+  const amountBn = parseAmountMicro(amount);
   if (amountBn <= 0n) throw new Error('transfer amount must be > 0');
 
   const userWallet = await getUserMusdWallet(env, fromTradeAccountId);
@@ -870,7 +876,7 @@ export async function transferMusdUserToUser(
   toMusdAddress: string,
   memo?: string | null,
 ): Promise<string> {
-  const amountBn = BigInt(amount);
+  const amountBn = parseAmountMicro(amount);
   if (amountBn <= 0n) throw new Error('transfer amount must be > 0');
 
   const userWallet = await getUserMusdWallet(env, fromTradeAccountId);
@@ -990,15 +996,16 @@ function getWarmVaultAddress(env: Env): PublicKey {
  * 运维：从温钱包 MUSD ATA 转 MUSD 到【任意 Solana 地址】（用于给平台钱包充值备付金）。
  * 温钱包密钥签名并付 fee；目标 ATA 不存在则幂等创建（温钱包付 rent）。不铸造新 MUSD（总量不变）。
  *
- * @param amount     微单位整数或人类可读小数
- * @param toAddress  目标 Solana 地址（owner）
+ * @param amount     MUSD 微单位整数（6 位精度，如 10000000 = 10 MUSD）。
+ *                   ⚠️ 2026-07 起不再接受人类可读小数（旧行为把 "10" 当 10 MUSD，
+ *                   与 /warm-mint、/warm-burn 差 1e6 倍）；小数一律 400。
  */
 export async function transferMusdFromWarmVaultToAddress(
   env: Env,
   amount: bigint | string,
   toAddress: string,
 ): Promise<string> {
-  const amountBn = parseAmountToBigInt(amount);
+  const amountBn = parseAmountMicro(amount);
   if (amountBn <= 0n) throw new Error('transfer amount must be > 0');
 
   const connection    = getConnection(env);
@@ -1084,7 +1091,7 @@ export async function sweepUsdcToAddress(
   tradeAccountId: string,
   destAddress: string,
 ): Promise<string> {
-  const amountBn = BigInt(amount);
+  const amountBn = parseAmountMicro(amount);
   if (amountBn <= 0n) throw new Error('sweep amount must be > 0');
   if (!destAddress) throw new Error('sweep destination address is empty');
 
@@ -1154,7 +1161,7 @@ export async function sweepSplTokenToAddress(
   tradeAccountId: string,
   destAddress: string,
 ): Promise<string> {
-  const amountBn = BigInt(amount);
+  const amountBn = parseAmountMicro(amount);
   if (amountBn <= 0n) throw new Error('sweep amount must be > 0');
   if (!destAddress) throw new Error('sweep destination address is empty');
 

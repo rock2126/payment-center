@@ -1,0 +1,34 @@
+# CODEOWNERS — Mullet
+#
+# Handle sourced from the git remote: origin = https://github.com/jokerr9/mullet.git
+#
+# ⚠️ This file alone changes nothing. It only takes effect once
+# "Require review from Code Owners" is enabled in the branch protection rules for
+# main / dev / test (GitHub → Settings → Branches → Branch protection rules).
+# See the OPERATOR ACTION list in the hardening report.
+
+# CI/CD and anything that can run code with deploy credentials.
+# backend-ci-cd.yml holds CLOUDFLARE_API_TOKEN in job scope — a change here is a
+# change to who can deploy production.
+/.github/ @jokerr9
+
+# Container build + deploy surface: base images, privilege/network posture,
+# secret injection, host deploy scripts.
+/docker-compose/ @jokerr9
+/Makefile @jokerr9
+/backend/Dockerfile @jokerr9
+/backend/.dockerignore @jokerr9
+/backend/container_src/ @jokerr9
+/mullet-frontend/Dockerfile @jokerr9
+/mullet-manager/Dockerfile @jokerr9
+/mpx-trade/trade-service/trade-solana/Dockerfile @jokerr9
+
+# Key-material and signing paths.
+/cosigner-cli.sh @jokerr9
+/backend/nitro-enclave/ @jokerr9
+
+# Build credentials.
+/.mvn/settings.xml @jokerr9
+
+# Ops scripts that move real money.
+/backend/scripts/ @jokerr9

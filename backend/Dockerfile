@@ -87,13 +87,23 @@ COPY substreams.yaml ./
 COPY schema.sql ./
 COPY proto/ ./proto/
 
-# Copy environment configuration (contains sensitive credentials)
-# Note: This should be injected at runtime via Cloudflare secrets
-# Copy .env.substreams if it exists, otherwise copy the example file
-COPY .env.substreams* ./
-RUN if [ ! -f .env.substreams ]; then \
-    echo "No .env.substreams found, using example (environment should be set via Cloudflare secrets)"; \
-    fi
+# ── Secrets are injected at RUNTIME, never baked into image layers ───────────
+# Removed 2026-07-26: `COPY .env.substreams* ./`
+#
+# Why: the glob also matched `.env.substreams.example`, which carried a live
+# credential. Anything COPY'd lands in an immutable image layer — deleting it in
+# a later layer does NOT remove it, and anyone who can pull the image can read
+# it. There was also no `.dockerignore`, so the whole build context (including
+# `.env*`, `*.pem`, `.secrets.json`) was shipped to the daemon.
+#
+# `start-container.sh` already treats /app/.env.substreams as optional (it warns
+# and falls through to plain environment variables), so runtime injection is the
+# supported path. Provide these as container env / Cloudflare secrets:
+#   DATABASE_URL, SUBSTREAMS_API_KEY (or SUBSTREAMS_API_TOKEN),
+#   SUBSTREAMS_ENDPOINT, START_BLOCK, OUTPUT_MODULE
+# If you must use a file, bind-mount it at /app/.env.substreams at run time.
+#
+# See also: backend/.dockerignore and backend/container_src/.dockerignore
 
 # Copy container startup script
 COPY start-container.sh ./start-container.sh
@@ -109,9 +119,11 @@ ARG START_BLOCK=376601697
 ARG OUTPUT_MODULE=map_vault_events
 
 # Run as non-root user
+# NOTE: the `chmod 600 /app/.env.substreams` that used to be here was dropped
+# together with the COPY above — the file no longer exists at build time, and
+# chmod on a missing path would fail the build.
 RUN useradd -m -u 1000 substreams && \
-    chown -R substreams:substreams /app && \
-    chmod 600 /app/.env.substreams
+    chown -R substreams:substreams /app
 USER substreams
 
 # Set non-sensitive environment variables from build args

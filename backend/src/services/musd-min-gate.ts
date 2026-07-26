@@ -23,6 +23,7 @@ import { getUserMusdWallet } from './musd';
 import { resolveSourceChainInfo } from '../routes/deposit-monitor';
 import { issueMusdToUser } from './deposit-issuance';
 import type { Env } from '../index';
+import { parseDecimalAmount, MUSD_DECIMALS } from '../utils/amount';
 
 export interface MinGateParams {
   tradeAccountId: string;
@@ -64,6 +65,29 @@ export interface MinGateResult {
   ctx?: { coinKey: string; chainNetwork: string; contractAddress: string | null };
 }
 
+/**
+ * 安全解析「人类可读十进制 → 微单位」，失败返回 null 而不抛。
+ *
+ * SECURITY: 原实现三处都是 `BigInt(Math.round(parseFloat(x) * 1_000_000))`。
+ * 这个表达式在 x 非法时（"NaN" / "" / "abc" / null）会让 BigInt 抛 RangeError，
+ * 而 musdMinDepositGate 的外层 catch 是**刻意 fail-open** 的（放行发币，见函数注释）——
+ * 于是「一条脏配置或一行脏 DB 数据」会静默地把**所有**入金的最低额闸门关掉，且没人看得见。
+ *
+ * fail-open 本身是业务取舍（宁可早发币也不卡住用户入金），这里不改它；
+ * 改的是「静默」：解析失败改为不抛 + 打 console.error（会进 Lark 告警）+ 取保守值，
+ * 让闸门失效这件事必须被看见，而不是靠外层 catch 悄悄吞掉。
+ */
+function parseHumanToMicroOrNull(raw: unknown, what: string): bigint | null {
+  try {
+    return parseDecimalAmount(raw, MUSD_DECIMALS, { field: what, allowZero: true });
+  } catch {
+    console.error(
+      `[MusdMinGate] ⚠️ 金额格式非法，已跳过该项（闸门判定会偏保守）: ${what}=${String(raw).slice(0, 40)}`,
+    );
+    return null;
+  }
+}
+
 /** 由原始入金 tx hash 派生该行独立的 Safeheron txKey（幂等：同一 hash 总是算出同一个 key） */
 function deriveIssueKeyFromTxHash(depositTxHash: string): string {
   return `musdissue_${depositTxHash.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
@@ -90,7 +114,9 @@ export async function musdMinDepositGate(env: Env, p: MinGateParams): Promise<Mi
     // 最低额（人类可读 → 微单位）；无配置视为 0（不拦）
     const rows = await loadDepositWithdrawConfig(env);
     const cfg = rows ? buildConfigLookup(rows).byChainToken.get(coinKey) : undefined;
-    const minMicro = cfg ? BigInt(Math.round(parseFloat(cfg.minDepositAmount || '0') * 1_000_000)) : 0n;
+    // 配置解析不了时按「未配置最低额」处理（与 minMicro<=0 同路径放行），但必须告警：
+    // 静默按 0 处理等于闸门对所有人失效。
+    const minMicro = cfg ? (parseHumanToMicroOrNull(cfg.minDepositAmount || '0', 'minDepositAmount') ?? 0n) : 0n;
     if (minMicro <= 0n) return passThrough;
 
     const db = drizzle(env.D1_SAFEHERON_DATABASE);
@@ -108,22 +134,27 @@ export async function musdMinDepositGate(env: Env, p: MinGateParams): Promise<Mi
         eq(musdDeposits.coinKey, coinKey),
         eq(musdDeposits.musdIssued, 0),
       )).all()).filter(r => r.depositTxHash !== p.depositTxHash);
-    const accumulatedMicro = priorRows.reduce(
-      (s, r) => s + BigInt(Math.round(parseFloat(r.amount) * 1_000_000)), 0n);
+
+    // 先解析、再认领：解析不了的行直接排除在候选之外。
+    // 顺序很关键 —— 如果先 UPDATE 认领、之后才发现金额解析不了而跳过，那一行会停在
+    // musd_issued=1 且带着有效 txKey，却永远不会被发放，资金卡死。
+    const priorParsed = priorRows
+      .map((r) => ({ row: r, micro: parseHumanToMicroOrNull(r.amount, `musd_deposits.id=${r.id}.amount`) }))
+      .filter((x): x is { row: typeof priorRows[number]; micro: bigint } => x.micro !== null);
+    const accumulatedMicro = priorParsed.reduce((s, x) => s + x.micro, 0n);
 
     if (p.amountMicro + accumulatedMicro >= minMicro) {
       // 逐行原子认领：每行各自条件 UPDATE（WHERE id=? AND musd_issued=0），并发跨阈值时
       // 每行只会被其中一次调用领到，不会出现同一行被两笔发放各发一次。
       const claimedItems: MinGateIssueItem[] = [];
       let claimedMicro = 0n;
-      for (const row of priorRows) {
+      for (const { row, micro: amt } of priorParsed) {
         const rowKey = deriveIssueKeyFromTxHash(row.depositTxHash);
         const claimed = await db.update(musdDeposits)
           .set({ musdIssued: 1, safeheronTxKey: rowKey })
           .where(and(eq(musdDeposits.id, row.id), eq(musdDeposits.musdIssued, 0)))
           .returning({ id: musdDeposits.id });
         if (claimed.length > 0) {
-          const amt = BigInt(Math.round(parseFloat(row.amount) * 1_000_000));
           claimedItems.push({ isCurrent: false, id: row.id, amountMicro: amt, depositTxHash: row.depositTxHash, safeheronTxKey: rowKey });
           claimedMicro += amt;
         }

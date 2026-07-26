@@ -34,6 +34,98 @@ function getPrivyNodeClient(env: Env) {
 }
 
 /**
+ * 十进制金额字符串 → 微单位（6 位精度）bigint。非法返回 null（调用方 fail-closed 回 400）。
+ *
+ * 只接受 /^\d+(\.\d+)?$/：不认 0x/0o/0b/1e3/负号/空串。全程字符串运算，不经过 parseFloat，
+ * 避免「闸门用 parseFloat、实付用 BigInt」这类同一字符串两个解析器给出不同结果的绕过
+ * （parseFloat("0x2540BE400")=0 而 BigInt("0x2540BE400")=10000000000n）。
+ * 超过 6 位小数按第 7 位四舍五入。
+ */
+function decimalToMicro(raw: string): bigint | null {
+  const s = String(raw ?? '').trim();
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(s);
+  if (!m) return null;
+  const frac = (m[2] ?? '').padEnd(7, '0');
+  let micro = BigInt(m[1]!) * 1_000_000n + BigInt(frac.slice(0, 6));
+  if (Number(frac[6]) >= 5) micro += 1n;   // 第 7 位四舍五入
+  return micro;
+}
+
+/**
+ * 微单位 bigint → 十进制字符串（不经过 Number，避免 >2^53 微单位时精度丢失，
+ * 也避免超大值被序列化成 "1e+21" 这种不能当金额用的科学计数法）。
+ */
+function microToDecimal(micro: bigint): string {
+  const neg = micro < 0n;
+  const abs = neg ? -micro : micro;
+  const int = abs / 1_000_000n;
+  const frac = (abs % 1_000_000n).toString().padStart(6, '0').replace(/0+$/, '');
+  return `${neg ? '-' : ''}${int}${frac ? `.${frac}` : ''}`;
+}
+
+/** 出金付款腿在途（上一次广播结果未知）——调用方回 409，不得重播 */
+class PayoutInFlightError extends Error {}
+
+/**
+ * 出金付款腿幂等包装（Fix：Privy 分支重放双付）。
+ *
+ * MUSD 回收腿早就有 `musdreclaim:{requestId}` 去重，但付款腿只在日志里出现过 requestId，
+ * 既没有去重也没有广播前的签名状态检查 —— 重放同一个 body 会跳过回收、却再广播一整笔付款。
+ * 调用方一次网络超时重试就会踩到。
+ *
+ * 这里沿用同一套 KV 命名空间：`musdpayout:{requestId}`
+ *   - 广播前先写占位（claim:<ts>），广播成功后覆盖为真实 txHash（对齐
+ *     safeheron/transaction.service.ts createTransaction 的「先落 customerRefId 占位行再调 API」）
+ *   - 命中真实 txHash → 直接返回旧 hash，不再广播
+ *   - 命中占位 → 上一次广播结果未知，抛 PayoutInFlightError（409），交人工/状态查询，绝不重播
+ *   - 广播被 RPC 明确拒绝（拿到了 JSON-RPC error，肯定没上链）→ 删占位，允许正常重试
+ */
+async function claimPayoutOnce(
+  env: Env,
+  requestId: string,
+  broadcast: () => Promise<{ txHash: string; explorerUrl: string }>,
+): Promise<{ txHash: string; explorerUrl: string; replayed: boolean }> {
+  const key = `musdpayout:${requestId}`;
+  const CLAIM_PREFIX = 'claim:';
+  const TTL = 86400 * 30;   // 与 musdreclaim 一致
+
+  if (!env.KV) {
+    // KV 是付款腿唯一的幂等载体，缺了就等于回到「重放即双付」，直接拒绝
+    console.error('[Withdraw] KV 未绑定，出金付款腿无法保证幂等，拒绝出金');
+    throw new Error('KV binding missing: withdrawal payout idempotency unavailable, refused');
+  }
+
+  const prior = await env.KV.get(key);
+  if (prior) {
+    if (!prior.startsWith(CLAIM_PREFIX)) {
+      console.warn(`[Withdraw] payout idempotent hit: requestId=${requestId} tx=${prior}（复用旧 hash，未二次广播）`);
+      return { txHash: prior, explorerUrl: `https://solscan.io/tx/${prior}`, replayed: true };
+    }
+    throw new PayoutInFlightError(
+      `Withdrawal payout for requestId=${requestId} is already claimed (${prior}) and its broadcast outcome is unknown. `
+      + 'Refusing to broadcast a second payout. Query /api/v1/withdraw/status or reconcile on-chain before retrying.',
+    );
+  }
+
+  await env.KV.put(key, `${CLAIM_PREFIX}${Date.now()}`, { expirationTtl: TTL });
+
+  try {
+    const result = await broadcast();
+    await env.KV.put(key, result.txHash, { expirationTtl: TTL });
+    return { ...result, replayed: false };
+  } catch (err: any) {
+    if (err?.broadcastRejected === true) {
+      // RPC 明确回了 JSON-RPC error → 这笔肯定没进链，释放占位让正常重试可以继续
+      await env.KV.delete(key);
+      console.warn(`[Withdraw] payout claim released (broadcast rejected by RPC): requestId=${requestId}`);
+    } else {
+      console.error(`[Withdraw] payout claim RETAINED (outcome unknown): requestId=${requestId}: ${err?.message}`);
+    }
+    throw err;
+  }
+}
+
+/**
  * Cobo WaaS 2.0 路由 + Privy LB/LD 钱包支持
  */
 export function createCoboRoutes() {
@@ -146,13 +238,6 @@ export function createCoboRoutes() {
         || (!!swapChain && swapChain !== 'SOL')
         || (swapChain === 'SOL' && (swapChainToken || 'USDC').toUpperCase() !== 'USDC');
 
-      // 真实出金额 = amount - serviceFee（微单位整数运算避免精度问题）；MUSD 回收路径会在拿到实际
-      // 回收量后覆盖这个值（见下方 reclaimMicro 处），付款金额只信任真实回收到的 MUSD，不信任原始 amount。
-      const feeMicro = serviceFee != null ? Math.round(parseFloat(String(serviceFee)) * 1_000_000) : 0;
-      let netWithdrawAmount = amount != null
-        ? (Math.max(0, Math.round(parseFloat(String(amount)) * 1_000_000) - Math.max(0, feeMicro)) / 1_000_000).toString()
-        : amount;
-
       if (!fromAddress || !toAddress || !amount) {
         return c.json({
           success: false,
@@ -160,15 +245,122 @@ export function createCoboRoutes() {
         }, 400);
       }
 
+      // 金额线格式校验（fail-closed）：amount/serviceFee 都必须是十进制数字符串。
+      // 原实现直接 parseFloat 且不判 NaN —— serviceFee 传个非数字就让 netWithdrawAmount 变成
+      // 字符串 "NaN" 一路传到付款；amount 传 "0x..." 则闸门和实付路径解析结果不一致。
+      const amountMicroBn = decimalToMicro(String(amount));
+      if (amountMicroBn === null || amountMicroBn <= 0n) {
+        return c.json({ success: false, error: `Invalid amount: ${String(amount).slice(0, 32)} (十进制数字符串，且必须 > 0)` }, 400);
+      }
+      const feeMicroBn = serviceFee != null && String(serviceFee).trim() !== ''
+        ? decimalToMicro(String(serviceFee))
+        : 0n;
+      if (feeMicroBn === null) {
+        return c.json({ success: false, error: `Invalid serviceFee: ${String(serviceFee).slice(0, 32)}` }, 400);
+      }
+      if (feeMicroBn > amountMicroBn) {
+        return c.json({ success: false, error: `serviceFee (${serviceFee}) 不能大于 amount (${amount})` }, 400);
+      }
+      /** 最小单位（6 位精度）整数字符串，供风控/审批闸门与实付路径共用同一个口径 */
+      const amountMicro = amountMicroBn.toString();
+
+      // 真实出金额 = amount - serviceFee（微单位整数运算避免精度问题）；MUSD 回收路径会在拿到实际
+      // 回收量后覆盖这个值（见下方 reclaimMicro 处），付款金额只信任真实回收到的 MUSD，不信任原始 amount。
+      let netWithdrawAmount: string = microToDecimal(amountMicroBn - feeMicroBn);
+
       console.log('[Withdraw] Request:', {
         tradeAccountId,
         fromAddress,
         toAddress,
         amount,
+        amountMicro,
         token: tokenSymbol,
       });
 
       const requestId = providedRequestId || `WD-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+
+      // ════════════════════ 出金风控闸门（Fix：本路由此前一个控制都没接） ════════════════════
+      // 全仓 grep checkApprovalRequired / checkAndIncrementWithdrawLimit / checkHighRiskAddress
+      // 只在 swap-withdrawal.ts 与 debridge-bridge.ts 有调用点，而生产真正出金走的是这条 /withdraw：
+      // 既没有大额审批、也没有单日限额、也没有目标地址筛查。这里按 swap-withdrawal.ts 的既有
+      // 形态补齐（待审批 → 202，限额触发 → 429，命中名单 → 403）。
+      //
+      // ⚠️ 单位口径：这里用「amount 是十进制 USDC」的解释（= 直连出金 / Safeheron 分支的口径）
+      // 换算出 amountMicro。下方 SWAP/Bridge 分支把 amount 原样当最小单位传给 Jupiter/deBridge
+      // （文件内既有的单位不一致，未在本次改动中变更语义），所以对那条分支本闸门是**偏严**的
+      // （按 1e6 倍高估金额），方向安全。此单位不一致已单独上报。
+      const gateUserId = tradeAccountId != null && String(tradeAccountId).trim() !== ''
+        ? String(tradeAccountId)
+        : fromAddress;
+      const gateD1 = c.env.D1_SAFEHERON_DATABASE;
+      if (!gateD1) {
+        console.error('[Withdraw] D1_SAFEHERON_DATABASE 未配置，出金风控闸门无法执行 → 拒绝出金');
+        return c.json({ success: false, error: 'Risk-control database not configured, withdrawal refused (fail-closed)' }, 503);
+      }
+      const gateDb = drizzle(gateD1);
+
+      const { loadHighRiskScreening, checkHighRiskAddress, checkAndIncrementWithdrawLimit } =
+        await import('../services/riskControl');
+      const { checkApprovalRequired, ensureApprovalGate, resolveLargeThreshold } =
+        await import('../services/withdrawalApproval');
+
+      // 1) 目标地址制裁/高风险名单筛查（名单未配置时按 RISK_SCREENING_MODE 决定拒绝或降级告警）
+      const screening = await loadHighRiskScreening(c.env as any, gateD1);
+      const addrCheck = checkHighRiskAddress(toAddress, screening);
+      if (!addrCheck.allowed) {
+        console.error(`[Withdraw] BLOCKED by address screening: requestId=${requestId} to=${toAddress} reason=${addrCheck.reason}`);
+        return c.json({ success: false, error: addrCheck.reason }, 403);
+      }
+
+      // 2) 大额出金双人审批。withdrawId 用 requestId → 同一单号重投复用同一张审批单：
+      //    WAIT/PARTIAL → 202；APPROVE → 放行继续出金；REJECT → 403 永久拒绝。
+      const largeGate = await ensureApprovalGate({
+        required: checkApprovalRequired(amountMicro, resolveLargeThreshold(c.env as any)),
+        withdrawId: requestId,
+        userId: gateUserId,
+        amount: amountMicro,
+        tokenId: `${chainId}_${tokenSymbol}`.toUpperCase(),
+        chainId,
+        toAddress,
+        db: gateDb,
+        triggerReason: 'large_amount',
+      });
+      if (largeGate.decision === 'rejected') {
+        return c.json({
+          success: false,
+          error: `出金审批被拒绝：${largeGate.reason}`,
+          data: { requestId, approvalId: largeGate.approvalId },
+        }, 403);
+      }
+      if (largeGate.decision === 'pending') {
+        return c.json({
+          success: true,
+          requiresApproval: true,
+          approvalId: largeGate.approvalId,
+          code: 202,
+          data: { requestId, approvalId: largeGate.approvalId, status: 'pending_approval' },
+          msg: largeGate.message,
+        }, 202);
+      }
+
+      // 3) 单日出金限额（笔数 + 金额）。以 requestId 记「已计数」，Java 重试不会把同一单
+      //    重复累加、进而把正常重试打成 429。
+      const riskCountedKey = `withdrawrisk:${requestId}`;
+      if (!(await c.env.KV?.get(riskCountedKey))) {
+        const riskCheck = await checkAndIncrementWithdrawLimit({
+          userId: gateUserId,
+          amount: amountMicro,
+          destinationAddress: toAddress,
+          db: gateDb,
+          screening,
+        });
+        if (!riskCheck.allowed) {
+          console.error(`[Withdraw] BLOCKED by risk limit: requestId=${requestId} reason=${riskCheck.reason}`);
+          return c.json({ success: false, error: riskCheck.reason, data: { requestId } }, 429);
+        }
+        await c.env.KV?.put(riskCountedKey, '1', { expirationTtl: 86400 * 30 });
+      }
+      // ════════════════════ 风控闸门结束 ════════════════════
 
       // 出金通道：safeheron 优先级最高。设为 safeheron 时【无视 isSwap】，
       // 所有出金一律走下方 Safeheron 多链原生热钱包出金（绕过 Jupiter/DeBridge），
@@ -352,6 +544,74 @@ export function createCoboRoutes() {
           }
         }
 
+        // ── 目标地址白名单闸门（仅 Safeheron 通道；必须在 Step1 回收 MUSD 之前判） ──
+        // toAddress 原来无条件走 Safeheron ONE_TIME_ADDRESS（任意地址都能收款）。
+        // 现在优先走已审批白名单（WHITELISTING_ACCOUNT，见 transaction.service.transferToWhitelist）；
+        // 目标不在白名单时不再静默放行，而是要求走双人审批流程。
+        // WITHDRAW_REQUIRE_WHITELIST=false 可退回旧行为（仅告警），默认 'true'。
+        // TODO(index.ts): add WITHDRAW_REQUIRE_WHITELIST to Env
+        //
+        // 放在 MUSD 回收之前是关键：一旦回收完再返回 202，用户的 MUSD 已经被收走却没有付款。
+        let sfWhitelistKey: string | null = null;
+        if (withdrawalProvider === 'safeheron') {
+          const requireWhitelist =
+            String((c.env as any).WITHDRAW_REQUIRE_WHITELIST ?? 'true').trim().toLowerCase() !== 'false';
+          try {
+            const { createWhitelistService } = await import('../services/safeheron/whitelist.service');
+            const entry = await createWhitelistService(c.env).findByAddress(toAddress!);
+            const st = (entry?.whitelistStatus ?? '').toUpperCase();
+            // 未返回状态时视为已生效（/v1/whitelist/list 不一定带 whitelistStatus）
+            if (entry?.whitelistKey && (st === '' || st === 'APPROVED')) {
+              sfWhitelistKey = entry.whitelistKey;
+            } else if (entry?.whitelistKey) {
+              console.warn(`[Withdraw:Safeheron] 白名单条目存在但未生效: to=${toAddress} status=${st}`);
+            }
+          } catch (wlErr: any) {
+            // 查白名单失败不能当作「已白名单」；落到下面的未白名单分支（默认要求审批）
+            console.error(`[Withdraw:Safeheron] 白名单查询失败，按未白名单处理: ${wlErr?.message ?? wlErr}`);
+          }
+
+          if (!sfWhitelistKey) {
+            if (requireWhitelist) {
+              const wlGate = await ensureApprovalGate({
+                required: true,
+                withdrawId: requestId,
+                userId: gateUserId,
+                amount: amountMicro,
+                tokenId: `${chainId}_${tokenSymbol}`.toUpperCase(),
+                chainId,
+                toAddress: toAddress!,
+                db: gateDb,
+                triggerReason: 'destination_not_whitelisted',
+              });
+              if (wlGate.decision === 'rejected') {
+                return c.json({
+                  success: false,
+                  error: `出金审批被拒绝（目标地址不在白名单）：${wlGate.reason}`,
+                  data: { requestId, approvalId: wlGate.approvalId },
+                }, 403);
+              }
+              if (wlGate.decision === 'pending') {
+                console.warn(`[Withdraw:Safeheron] 目标地址不在白名单，已转人工审批: requestId=${requestId} to=${toAddress}`);
+                return c.json({
+                  success: true,
+                  requiresApproval: true,
+                  approvalId: wlGate.approvalId,
+                  code: 202,
+                  data: { requestId, approvalId: wlGate.approvalId, status: 'pending_approval', reason: 'destination_not_whitelisted' },
+                  msg: `目标地址未加入白名单，已提交人工审批（需两位审批人同意）`,
+                }, 202);
+              }
+              console.warn(`[Withdraw:Safeheron] 非白名单地址已通过双人审批，按 ONE_TIME_ADDRESS 出金: to=${toAddress}`);
+            } else {
+              console.error(
+                `[Withdraw:Safeheron] ⚠️ WITHDRAW_REQUIRE_WHITELIST=false：目标地址 ${toAddress} 未做白名单校验，`
+                + '按 ONE_TIME_ADDRESS 直接出金',
+              );
+            }
+          }
+        }
+
         // MUSD 回收交易的真实链上 hash，区别于 Step 2 的出金 txHash（两笔不同交易）
         let musdReclaimTxHash: string | undefined;
 
@@ -372,7 +632,8 @@ export function createCoboRoutes() {
           const userWalletId = _musdW?.walletId ?? null;
           const userWalletAddress = _musdW?.address ?? null;
           if (userWalletId && userWalletAddress) {
-            const requestedMicro = BigInt(Math.round(parseFloat(amount!) * 1_000_000));
+            // 复用入口已严格校验过的 amountMicroBn，不再 parseFloat 二次解析（同一口径）
+            const requestedMicro = amountMicroBn;
             // 查链上实际 MUSD 余额
             const MUSD_MINT = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
             const rpcUrl = `https://rpc.ankr.com/solana/${(c.env as any).ANKR_API_KEY}`;
@@ -435,7 +696,7 @@ export function createCoboRoutes() {
               console.log('[Withdraw:LbLd] MUSD reclaimed:', { userWalletAddress, reclaimAmount, musdDest, musdReclaimTxHash });
               // 付款金额只信任实际回收量，不信任请求里的原始 amount（防御性冗余：
               // 即便上面的拒绝判断未来被绕过，付款也不会超过真实回收到的 MUSD）。
-              netWithdrawAmount = (Math.max(0, Number(reclaimMicro) - feeMicro) / 1_000_000).toString();
+              netWithdrawAmount = microToDecimal(reclaimMicro > feeMicroBn ? reclaimMicro - feeMicroBn : 0n);
             } catch (reclaimErr: any) {
               // 回收转账本身失败（非余额判断）→ 视同回收失败，同样拒绝出金，不能让 Step2 在没收到 MUSD 的情况下照常付款
               console.error('[Withdraw:LbLd] MUSD reclaim transfer failed:', reclaimErr);
@@ -522,23 +783,38 @@ export function createCoboRoutes() {
           const txService = createTransactionService(c.env as any);
           let sfResult;
           try {
-            sfResult = await txService.withdraw({
-              hotWalletId,
-              hotWalletAddress,
-              toAddress: toAddress!,
-              coin: coinKey,
-              chainType,
-              amount: netWithdrawAmount!,  // 真实出金 = amount - serviceFee（MUSD 回收已按 amount 在 Step1 完成）
-              idempotencyKey: `withdraw:${requestId}`,
-            });
+            // 目标已在已审批白名单 → 走 WHITELISTING_ACCOUNT（Safeheron 侧强约束收款地址），
+            // 优于 ONE_TIME_ADDRESS（任意地址皆可收款）。
+            // 未白名单时上面的白名单闸门已经要求过双人审批（或显式关闭了该要求），
+            // 这里才回落 ONE_TIME_ADDRESS。
+            sfResult = sfWhitelistKey
+              ? await txService.transferToWhitelist({
+                  sourceAccountKey: hotWalletId,
+                  destinationWhitelistKey: sfWhitelistKey,
+                  destinationAddress: toAddress!,
+                  coin: coinKey,
+                  chainType,
+                  amount: netWithdrawAmount!,
+                  note: 'User withdrawal',
+                  idempotencyKey: `withdraw:${requestId}`,
+                })
+              : await txService.withdraw({
+                  hotWalletId,
+                  hotWalletAddress,
+                  toAddress: toAddress!,
+                  coin: coinKey,
+                  chainType,
+                  amount: netWithdrawAmount!,  // 真实出金 = amount - serviceFee（MUSD 回收已按 amount 在 Step1 完成）
+                  idempotencyKey: `withdraw:${requestId}`,
+                });
           } catch (sfErr: any) {
             // 错误富化：出金热钱包（地址+accountKey+分档）、币种、目的地，直接透传给 Java 日志
-            const ctx = `fromWallet=${hotWalletAddress} (accountKey=${hotWalletId}, tier=${useL2 ? 'L2' : 'L1'}, env=${walletIdKey}) coin=${coinKey} to=${toAddress} amount=${netWithdrawAmount}`;
+            const ctx = `fromWallet=${hotWalletAddress} (accountKey=${hotWalletId}, tier=${useL2 ? 'L2' : 'L1'}, env=${walletIdKey}) coin=${coinKey} to=${toAddress} amount=${netWithdrawAmount} dest=${sfWhitelistKey ? 'WHITELIST' : 'ONE_TIME_ADDRESS'}`;
             console.error(`[Withdraw:Safeheron] create failed: ${sfErr?.message} | ${ctx}`);
             throw new Error(`${sfErr?.message ?? sfErr} | ${ctx}`);
           }
 
-          console.log('[Withdraw:Safeheron] Submitted:', { requestId, txKey: sfResult.txKey, toAddress, amount, netWithdrawAmount, serviceFee, coinKey, chainType, detectedChain, totalMs: Date.now() - reqStart });
+          console.log('[Withdraw:Safeheron] Submitted:', { requestId, txKey: sfResult.txKey, toAddress, amount, netWithdrawAmount, serviceFee, coinKey, chainType, detectedChain, destType: sfWhitelistKey ? 'WHITELIST' : 'ONE_TIME_ADDRESS', totalMs: Date.now() - reqStart });
 
           return c.json({
             success: true,
@@ -548,22 +824,35 @@ export function createCoboRoutes() {
               coboTransactionId: sfResult.txKey,
               status: 'submitted',
               provider: 'safeheron',
+              destinationType: sfWhitelistKey ? 'WHITELISTING_ACCOUNT' : 'ONE_TIME_ADDRESS',
               message: 'Safeheron withdrawal submitted, pending MPC signing',
               musdTxHash: musdReclaimTxHash ?? null,
             },
           });
         }
 
-        // Privy 默认路径
-        const result = await handlePrivyTransfer(c.env, {
-          fromAddress,
-          toAddress,
-          amount,
-          token: tokenSymbol,
-          requestId,
-          memo,
-        });
-        console.log(`[Withdraw:Privy] Submitted: requestId=${requestId} tx=${result.txHash} totalMs=${Date.now() - reqStart}`);
+        // Privy 默认路径（付款腿严格幂等：见 claimPayoutOnce —— 重放不会二次广播付款）
+        let result: { txHash: string; explorerUrl: string; replayed: boolean };
+        try {
+          // 注意：这里沿用原来的 `amount`（毛额）而不是 netWithdrawAmount，本次改动不动金额语义。
+          // Safeheron 分支付的是 netWithdrawAmount（已扣 serviceFee），这条 Privy 金库分支付毛额，
+          // 两条通道对同一笔单的实付金额差一个服务费 —— 已单独上报，不在本次安全修复里改。
+          result = await claimPayoutOnce(c.env, requestId, () => handlePrivyTransfer(c.env, {
+            fromAddress,
+            toAddress,
+            amount,
+            token: tokenSymbol,
+            requestId,
+            memo,
+          }));
+        } catch (payoutErr: any) {
+          if (payoutErr instanceof PayoutInFlightError) {
+            console.error(`[Withdraw:Privy] ${payoutErr.message}`);
+            return c.json({ success: false, error: payoutErr.message, data: { requestId } }, 409);
+          }
+          throw payoutErr;
+        }
+        console.log(`[Withdraw:Privy] Submitted: requestId=${requestId} tx=${result.txHash} replayed=${result.replayed} totalMs=${Date.now() - reqStart}`);
 
         return c.json({
           success: true,
@@ -572,7 +861,7 @@ export function createCoboRoutes() {
             privyTransactionId: result.txHash,
             coboTransactionId: result.txHash,
             status: "confirmed",
-            message: "Withdraw submitted",
+            message: result.replayed ? "Withdraw already submitted (idempotent replay)" : "Withdraw submitted",
             explorerUrl: result.explorerUrl,
             musdTxHash: musdReclaimTxHash ?? null,
           },
@@ -587,10 +876,10 @@ export function createCoboRoutes() {
         if (walletAddress && walletAddress.toLowerCase() === fromAddress.toLowerCase()) {
           console.log('[Withdraw] Using user Privy wallet');
 
-          // amount 是小数字符串（如 "10"），转为 microunits 用于账本
+          // amount 是小数字符串（如 "10"）；microunits 复用入口严格校验过的 amountMicro，
+          // 不再本地 parseFloat 二次解析（保证账本/闸门/实付三处同一口径）
           const d1 = c.env.D1_SAFEHERON_DATABASE;
           const userId = String(tradeAccountId);
-          const amountMicro = String(Math.round(parseFloat(amount!) * 1_000_000));
           const withdrawalId = requestId;
 
           // 1. 冻结余额 + 写 withdrawal_initiated 账本
@@ -648,7 +937,7 @@ export function createCoboRoutes() {
               });
               console.log('[Withdraw:Privy] MUSD reclaimed:', { from: _musdW.address, reclaimMicro: reclaimMicro.toString(), musdDest });
               // 付款金额只信任实际回收量，不信任请求里的原始 amount
-              netWithdrawAmount = (Math.max(0, Number(reclaimMicro) - feeMicro) / 1_000_000).toString();
+              netWithdrawAmount = microToDecimal(reclaimMicro > feeMicroBn ? reclaimMicro - feeMicroBn : 0n);
             } catch (reclaimErr: any) {
               // 回收转账本身失败 → 视同回收失败，拒绝出金，不能让 Step3 在没收到 MUSD 的情况下照常付款
               console.error('[Withdraw:Privy] MUSD reclaim transfer failed:', reclaimErr);
@@ -659,14 +948,15 @@ export function createCoboRoutes() {
             }
 
             // 3. 转 USDC 给用户外部地址（不再 burn）。真实 USDC 出金 = amount - serviceFee（已按实际回收量覆盖）
-            const result = await handleUserPrivyTransfer(c.env, walletId!, {
+            //    付款腿严格幂等（claimPayoutOnce）：重放同一 requestId 不会二次广播付款
+            const result = await claimPayoutOnce(c.env, requestId, () => handleUserPrivyTransfer(c.env, walletId!, {
               fromAddress,
               toAddress,
               amount: netWithdrawAmount!,
               token: tokenSymbol,
               requestId,
               memo,
-            });
+            }));
 
             // 4. 成功：扭除冻结余额 + 写 withdrawal_completed 账本
             if (d1) {
@@ -711,6 +1001,12 @@ export function createCoboRoutes() {
               },
             });
           } catch (transferErr: any) {
+            // 付款腿在途（上一次广播结果未知）→ 409，且**不解冻**：冻结额必须留着等对账，
+            // 否则「实际已上链 + 这里解冻」= 用户余额凭空多一份
+            if (transferErr instanceof PayoutInFlightError) {
+              console.error(`[Withdraw:Privy] ${transferErr.message}`);
+              return c.json({ success: false, error: transferErr.message, data: { requestId } }, 409);
+            }
             // 5. 失败：解冻 + 写 withdrawal_failed 账本
             console.error('[Withdraw] Transfer failed, unfreezing balance:', transferErr);
             if (d1) {
@@ -1762,7 +2058,16 @@ export function createCoboRoutes() {
     }
     let body: any;
     try { body = await c.req.json(); } catch { return c.json({ success: false, error: 'Invalid JSON body' }, 400); }
-    const { walletId, walletAddress, toAddress, amount, authPrivateKey } = body;
+    // ⚠️ 契约变更：不再接受 body 里的 authPrivateKey。请求体会落进 shell history / CI 日志 /
+    // 代理日志，用 HTTP 传签名私钥等于把它公开。授权私钥一律从 env 解析（见 authKeySource）。
+    const { walletId, walletAddress, toAddress, amount } = body;
+    if (body.authPrivateKey !== undefined) {
+      return c.json({
+        success: false,
+        error: 'authPrivateKey is no longer accepted over HTTP (signing keys must not travel in request bodies). '
+          + 'The authorization key is resolved from env.SESSION_SIGNER_PRIVATE_KEY.',
+      }, 400);
+    }
     const token = (body.token as string | undefined)?.toUpperCase() || 'USDC';
     if (!walletId || !walletAddress || !toAddress) {
       return c.json({ success: false, error: 'walletId, walletAddress, toAddress are required' }, 400);
@@ -1804,7 +2109,8 @@ export function createCoboRoutes() {
         token,
         amount: amountStr,
         requestId: `sweep-${walletId}-${Date.now()}`,
-        authPrivateKey: authPrivateKey as string | undefined,
+        // 用户钱包 → SESSION_SIGNER_PRIVATE_KEY（从 env 解析，不经过 HTTP）
+        authKeySource: 'session-signer',
       });
 
       console.log(`[admin/sweep-wallet-by-id] ${walletAddress} → ${toAddress} amount=${amountStr} ${token} tx=${result.txHash}`);
@@ -1822,19 +2128,29 @@ export function createCoboRoutes() {
    *   amount 省略时转出全部 MUSD 余额
    */
   app.post('/admin/sweep-musd-by-id', async (c) => {
-    const adminKey = c.env.ADMIN_API_KEY;
-    const provided = c.req.header('X-Admin-Key') || c.req.header('X-API-Key');
-    const ok = timingSafeEqualStr(provided, adminKey);
+    // 与 /admin/sweep-wallet-by-id 同级风险：抽任意用户钱包的 MUSD，
+    // 强制专用 VAULT_ADMIN_KEY；通用 ADMIN_API_KEY（已分发给 Java/docker）无权调用。
+    const vaultKey = c.env.VAULT_ADMIN_KEY;
+    const provided = c.req.header('X-Vault-Key') || c.req.header('X-Admin-Key') || c.req.header('X-API-Key');
+    const ok = timingSafeEqualStr(provided, vaultKey);
     await logAdminAudit(
       { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
       provided, ok ? 'allow' : 'deny',
     );
     if (!ok) {
-      return c.json({ success: false, error: 'Unauthorized' }, 401);
+      return c.json({ success: false, error: 'Unauthorized: VAULT_ADMIN_KEY required' }, 401);
     }
     let body: any;
     try { body = await c.req.json(); } catch { return c.json({ success: false, error: 'Invalid JSON body' }, 400); }
-    const { walletId, walletAddress, toAddress, amount, authPrivateKey } = body;
+    // ⚠️ 契约变更：不再接受 body 里的 authPrivateKey（同 sweep-wallet-by-id）
+    const { walletId, walletAddress, toAddress, amount } = body;
+    if (body.authPrivateKey !== undefined) {
+      return c.json({
+        success: false,
+        error: 'authPrivateKey is no longer accepted over HTTP (signing keys must not travel in request bodies). '
+          + 'The authorization key is resolved from env.SESSION_SIGNER_PRIVATE_KEY.',
+      }, 400);
+    }
     if (!walletId || !walletAddress || !toAddress) {
       return c.json({ success: false, error: 'walletId, walletAddress, toAddress are required' }, 400);
     }
@@ -1868,7 +2184,8 @@ export function createCoboRoutes() {
         token: 'MUSD',
         amount: amountStr,
         requestId: `sweep-musd-${walletId}-${Date.now()}`,
-        authPrivateKey: authPrivateKey as string | undefined,
+        // 用户钱包 → SESSION_SIGNER_PRIVATE_KEY（从 env 解析，不经过 HTTP）
+        authKeySource: 'session-signer',
       });
 
       console.log(`[admin/sweep-musd-by-id] ${walletAddress} → ${toAddress} amount=${amountStr} MUSD tx=${result.txHash}`);
@@ -1938,7 +2255,8 @@ export function createCoboRoutes() {
         token: 'MUSD',
         amount: amountStr,
         requestId: `sweep-lbld-musd-${Date.now()}`,
-        authPrivateKey: lbLdPrivKey,
+        // LB/LD 金库钱包用它自己的授权私钥（env.LB_LD_PRIVATE_KEY），按枚举选择而不是传明文
+        authKeySource: 'lb-ld',
       });
 
       console.log(`[admin/sweep-lbld-musd] ${fromAddr} → ${toAddress} amount=${amountStr} MUSD tx=${result.txHash}`);
@@ -2122,7 +2440,20 @@ export function createCoboRoutes() {
 
     const auth = c.req.header('X-Api-Key') ?? c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
     const envAny = c.env as any;
-    if (auth !== envAny.TRADE_SERVICE_API_KEY && auth !== envAny.ADMIN_API_KEY) {
+    // 常量时间比较 + 未配置即 503：原来的 `auth !== A && auth !== B` 有两个问题——
+    // (1) 非常量时间，可被计时侧信道逐字节爆破；
+    // (2) 两个 env 都未配置时，无 auth 头的请求让 auth 为 undefined，
+    //     `undefined !== undefined` 为 false → 条件短路成 false → **未授权请求直接放行**。
+    if (!envAny.TRADE_SERVICE_API_KEY && !envAny.ADMIN_API_KEY) {
+      return c.json({ ok: false, error: 'Service unavailable (no API key configured)' }, 503);
+    }
+    const authOk = timingSafeEqualStr(auth, envAny.TRADE_SERVICE_API_KEY)
+      || timingSafeEqualStr(auth, envAny.ADMIN_API_KEY);
+    await logAdminAudit(
+      { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+      auth, authOk ? 'allow' : 'deny',
+    );
+    if (!authOk) {
       return c.json({ ok: false, error: 'Unauthorized' }, 401);
     }
     if (!c.env.D1_SAFEHERON_DATABASE) {
@@ -2203,7 +2534,20 @@ export function createCoboRoutes() {
   app.get('/safeheron/accounts', async (c) => {
     const auth = c.req.header('X-Api-Key') ?? c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
     const envAny = c.env as any;
-    if (auth !== envAny.TRADE_SERVICE_API_KEY && auth !== envAny.ADMIN_API_KEY) {
+    // 常量时间比较 + 未配置即 503：原来的 `auth !== A && auth !== B` 有两个问题——
+    // (1) 非常量时间，可被计时侧信道逐字节爆破；
+    // (2) 两个 env 都未配置时，无 auth 头的请求让 auth 为 undefined，
+    //     `undefined !== undefined` 为 false → 条件短路成 false → **未授权请求直接放行**。
+    if (!envAny.TRADE_SERVICE_API_KEY && !envAny.ADMIN_API_KEY) {
+      return c.json({ ok: false, error: 'Service unavailable (no API key configured)' }, 503);
+    }
+    const authOk = timingSafeEqualStr(auth, envAny.TRADE_SERVICE_API_KEY)
+      || timingSafeEqualStr(auth, envAny.ADMIN_API_KEY);
+    await logAdminAudit(
+      { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+      auth, authOk ? 'allow' : 'deny',
+    );
+    if (!authOk) {
       return c.json({ ok: false, error: 'Unauthorized' }, 401);
     }
 
@@ -2244,7 +2588,20 @@ export function createCoboRoutes() {
   app.get('/safeheron/transaction-detail', async (c) => {
     const auth = c.req.header('X-Api-Key') ?? c.req.header('Authorization')?.replace(/^Bearer\s+/i, '');
     const envAny = c.env as any;
-    if (auth !== envAny.TRADE_SERVICE_API_KEY && auth !== envAny.ADMIN_API_KEY) {
+    // 常量时间比较 + 未配置即 503：原来的 `auth !== A && auth !== B` 有两个问题——
+    // (1) 非常量时间，可被计时侧信道逐字节爆破；
+    // (2) 两个 env 都未配置时，无 auth 头的请求让 auth 为 undefined，
+    //     `undefined !== undefined` 为 false → 条件短路成 false → **未授权请求直接放行**。
+    if (!envAny.TRADE_SERVICE_API_KEY && !envAny.ADMIN_API_KEY) {
+      return c.json({ ok: false, error: 'Service unavailable (no API key configured)' }, 503);
+    }
+    const authOk = timingSafeEqualStr(auth, envAny.TRADE_SERVICE_API_KEY)
+      || timingSafeEqualStr(auth, envAny.ADMIN_API_KEY);
+    await logAdminAudit(
+      { method: c.req.method, path: c.req.path, ip: c.req.header('CF-Connecting-IP'), db: c.env.D1_SAFEHERON_DATABASE },
+      auth, authOk ? 'allow' : 'deny',
+    );
+    if (!authOk) {
       return c.json({ ok: false, error: 'Unauthorized' }, 401);
     }
     const txKey = c.req.query('txKey');
@@ -2479,7 +2836,12 @@ async function handlePrivyTransfer(
   });
   const broadcastData = await broadcastResp.json() as any;
   if (broadcastData.error) {
-    throw new Error(`Error broadcasting transaction: ${broadcastData.error.message || JSON.stringify(broadcastData.error)}`);
+    // 拿到了 JSON-RPC error → 这笔交易被节点明确拒绝，肯定没有上链。
+    // 打上 broadcastRejected 标记，claimPayoutOnce 据此释放幂等占位，允许正常重试
+    // （区别于 fetch 层网络异常：那种结果未知，占位必须保留，重试一律 409）。
+    const bcErr: any = new Error(`Error broadcasting transaction: ${broadcastData.error.message || JSON.stringify(broadcastData.error)}`);
+    bcErr.broadcastRejected = true;
+    throw bcErr;
   }
   const txHash = broadcastData.result as string;
 
@@ -2507,10 +2869,17 @@ async function handleUserPrivyTransfer(
     memo?: string;
     burnAmountMicro?: string; // 若提供，则在同一笔 tx 中原子化 burn MUSD
     musdTransferAmountMicro?: string; // 若提供，则在同一笔 tx 中同时转 MUSD（划转场景）
-    authPrivateKey?: string; // 临时：直接传入 authorization 私钥（wallet-auth: 格式或纯 base64）
+    /**
+     * 授权私钥来源（枚举，不是私钥本身）。原来这里是 `authPrivateKey?: string`，
+     * 由 HTTP 请求体直接传入签名私钥 —— 请求体会落进 shell history / CI 日志 / 代理日志。
+     * 现在只允许指名 env 里的签名者：
+     *   'session-signer'（默认）→ env.SESSION_SIGNER_PRIVATE_KEY（用户钱包）
+     *   'lb-ld'                → env.LB_LD_PRIVATE_KEY（LB/LD 金库钱包）
+     */
+    authKeySource?: 'session-signer' | 'lb-ld';
   }
 ): Promise<{ txHash: string; explorerUrl: string }> {
-  const { fromAddress, toAddress, amount, token, requestId, memo, burnAmountMicro, musdTransferAmountMicro, authPrivateKey } = params;
+  const { fromAddress, toAddress, amount, token, requestId, memo, burnAmountMicro, musdTransferAmountMicro, authKeySource } = params;
 
   console.log('[User Transfer] Starting transfer:', {
     walletId,
@@ -2707,12 +3076,20 @@ async function handleUserPrivyTransfer(
   // Get authorization context for user wallet
   // server-sign policy wallets: no authorization_private_keys needed (authorized by app secret)
   // session-signer policy wallets: use SESSION_SIGNER_PRIVATE_KEY
-  // Resolve which private key to use for authorization
-  const resolvedAuthKey = authPrivateKey
-    ? (authPrivateKey.startsWith('wallet-auth:') ? authPrivateKey.substring('wallet-auth:'.length) : authPrivateKey)
-    : (env.SESSION_SIGNER_PRIVATE_KEY?.startsWith('wallet-auth:')
-        ? env.SESSION_SIGNER_PRIVATE_KEY.substring('wallet-auth:'.length)
-        : env.SESSION_SIGNER_PRIVATE_KEY || '');
+  //
+  // 授权私钥只从 env 解析（authKeySource 枚举选签名者），绝不接受调用方传入明文私钥。
+  const rawAuthKey = authKeySource === 'lb-ld'
+    ? env.LB_LD_PRIVATE_KEY
+    : env.SESSION_SIGNER_PRIVATE_KEY;
+  if (!rawAuthKey) {
+    throw new Error(
+      `Authorization key not configured for authKeySource=${authKeySource ?? 'session-signer'} `
+      + '(expected env.SESSION_SIGNER_PRIVATE_KEY or env.LB_LD_PRIVATE_KEY)',
+    );
+  }
+  const resolvedAuthKey = rawAuthKey.startsWith('wallet-auth:')
+    ? rawAuthKey.substring('wallet-auth:'.length)
+    : rawAuthKey;
 
   const authContext = {
     authorization_private_keys: [resolvedAuthKey],
@@ -2751,7 +3128,12 @@ async function handleUserPrivyTransfer(
   });
   const broadcastData = await broadcastResp.json() as any;
   if (broadcastData.error) {
-    throw new Error(`Error broadcasting transaction: ${broadcastData.error.message || JSON.stringify(broadcastData.error)}`);
+    // 拿到了 JSON-RPC error → 这笔交易被节点明确拒绝，肯定没有上链。
+    // 打上 broadcastRejected 标记，claimPayoutOnce 据此释放幂等占位，允许正常重试
+    // （区别于 fetch 层网络异常：那种结果未知，占位必须保留，重试一律 409）。
+    const bcErr: any = new Error(`Error broadcasting transaction: ${broadcastData.error.message || JSON.stringify(broadcastData.error)}`);
+    bcErr.broadcastRejected = true;
+    throw bcErr;
   }
   const txHash = broadcastData.result as string;
 

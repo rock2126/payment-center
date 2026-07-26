@@ -26,8 +26,115 @@ import { recordLedgerEvent, completeDeposit, reportChannelException } from '../s
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
 import { musdMinDepositGate, issueGatedMusdItems } from '../services/musd-min-gate';
 import { createTask, markConfirmed, markFailedFinal } from '../services/taskLog';
+import { isInternalServiceCall, resolveOwnedTradeAccountId } from '../utils/wallet-ownership';
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<{
+  Bindings: Env;
+  Variables: {
+    /** 'service' = Java/运营后台内部调用；'user' = 已验签的 Privy 用户 */
+    authMode: 'service' | 'user';
+    /** authMode === 'user' 时为 Privy token 里的 userId */
+    privyUserId?: string;
+  };
+}>();
+
+// ── 🔒 路由级鉴权（必须在所有 route handler 之前声明）─────────────────────────────
+//
+// Hono 忽略注册在 route 之后的中间件，所以这段必须留在文件顶部所有 app.get/app.post 之前。
+//
+// 修复前：index.ts 的挂载点没有中间件，本文件也没有任何鉴权，于是
+//   POST   /api/deposit-monitor/scan            → 任何人都能反复触发全量链上扫描，
+//                                                 直接烧 Ankr 付费 credits（放大攻击）
+//   GET    /api/deposit-monitor/history/:address→ 任何人拿一个地址就能读出别人的入金流水
+//   GET    /api/deposit-monitor/pending-bridges → 全体用户在途桥接任务
+//   DELETE /api/deposit-monitor/reset/:chain/:address → 清掉受害者的余额基线/检测缓存（已删除）
+//
+// 现在两条通道都要凭证，匿名一律 401：
+//   · 服务/运维通道：TRADE_SERVICE_API_KEY / ADMIN_API_KEY / INTERNAL_API_KEY
+//   · 用户通道：Privy access token（前端充值页轮询 /check、/history 用），
+//     且只能查自己名下登记过的地址（见 assertCallerOwnsAddress）
+//
+// 为什么用 isInternalServiceCall 而不是直接 verifyServiceKey：本 router 是混合鉴权，
+// 前端会带 Privy JWT 过来；把 JWT 喂给 verifyServiceKey 会产生 admin-audit deny 日志
+// → 触发 Lark 告警刷屏。isInternalServiceCall 先按 JWT 形状短路，避免误报。
+//
+// cron 不受影响：cron 直接 import scanAllWalletDeposits / scanAllDeposits 等函数调用，
+// 不经过 HTTP，本文件所有导出签名均未改动。
+app.use('*', async (c, next) => {
+  if (await isInternalServiceCall(c)) {
+    c.set('authMode', 'service');
+    return next();
+  }
+
+  const authHeader = c.req.header('Authorization');
+  if (authHeader?.startsWith('Bearer ')) {
+    try {
+      const { PrivyClient } = await import('@privy-io/server-auth');
+      const privy = new PrivyClient(c.env.PRIVY_APP_ID || '', c.env.PRIVY_APP_SECRET || '');
+      const claims = await privy.verifyAuthToken(authHeader.substring(7));
+      if (claims?.userId) {
+        c.set('authMode', 'user');
+        c.set('privyUserId', claims.userId);
+        return next();
+      }
+    } catch {
+      // 落到下面的 401，不泄漏具体原因
+    }
+  }
+
+  return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
+});
+
+/** 仅允许内部服务/运维 key 的端点用：非服务调用返回 403 Response，否则 null。 */
+function requireServiceCaller(c: any): Response | null {
+  if (c.get('authMode') === 'service') return null;
+  return c.json({ success: false, code: 403, msg: '该接口仅限内部服务调用' }, 403);
+}
+
+/**
+ * 校验调用者有权查看某个收款地址（fail-closed）。
+ * service 调用直接放行；用户调用必须能证明该地址登记在自己名下：
+ *   Privy userId → tradeAccountId（KV，见 utils/wallet-ownership）
+ *   → user_deposit_addresses / monitored_wallets 里存在 (user_id, address) 这一行
+ * 按地址匹配、不带链条件：同一把 EVM 私钥在 ethereum/bsc 共用地址，登记时 chain_id 只写了一条。
+ * 解析不出归属 → 拒绝。「查不到绑定关系」不等于「可以放行」。
+ */
+async function assertCallerOwnsAddress(c: any, address: string): Promise<Response | null> {
+  if (c.get('authMode') === 'service') return null;
+
+  const privyUserId = c.get('privyUserId') as string | undefined;
+  const env = c.env as Env;
+  if (!privyUserId) return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
+  if (!address) return c.json({ success: false, code: 400, msg: '缺少地址参数' }, 400);
+
+  const d1 = env.D1_SAFEHERON_DATABASE;
+  if (!d1) return c.json({ success: false, code: 503, msg: '归属校验暂不可用，请稍后重试' }, 503);
+
+  // tradeAccountId 跨链共用同一个值，任一链前缀解析到即可
+  let tradeAccountId: string | null = null;
+  for (const prefix of ['solana', 'evm', 'tron'] as const) {
+    tradeAccountId = await resolveOwnedTradeAccountId(env, privyUserId, prefix);
+    if (tradeAccountId) break;
+  }
+  if (!tradeAccountId) {
+    return c.json({ success: false, code: 403, msg: '未查询到当前登录用户的账户绑定关系' }, 403);
+  }
+
+  try {
+    const [uda, mw] = await Promise.all([
+      d1.prepare('SELECT 1 AS hit FROM user_deposit_addresses WHERE user_id = ? AND address = ? LIMIT 1')
+        .bind(tradeAccountId, address).first<{ hit: number }>(),
+      d1.prepare('SELECT 1 AS hit FROM monitored_wallets WHERE user_id = ? AND address = ? LIMIT 1')
+        .bind(tradeAccountId, address).first<{ hit: number }>(),
+    ]);
+    if (uda || mw) return null;
+  } catch (err) {
+    console.warn('[DepositMonitor] 地址归属查询失败，按 fail-closed 拒绝:', err);
+    return c.json({ success: false, code: 503, msg: '归属校验暂不可用，请稍后重试' }, 503);
+  }
+
+  return c.json({ success: false, code: 403, msg: '该地址不属于当前登录用户' }, 403);
+}
 
 // Token 配置（export：collection/pendingList 链上实查复用同一套 mint/合约/精度）
 export const TOKEN_CONFIG = {
@@ -2498,6 +2605,10 @@ export async function checkAllWalletDeposits(env: Env): Promise<{
  * 扫描所有钱包的充值（由 Cron 触发或手动调用）
  */
 app.post('/scan', async (c) => {
+  // 🔒 全量扫描直接烧付费 Ankr credits，只能由内部服务/运维触发，普通登录用户也不行。
+  const denied = requireServiceCaller(c);
+  if (denied) return denied;
+
   try {
     const result = await checkAllWalletDeposits(c.env);
     return c.json(result);
@@ -2560,12 +2671,19 @@ app.get('/check/:chain/:address', async (c) => {
     return c.json({ success: false, chain, address, deposits: [], message: `Chain '${chain}' is not monitored` }, 400);
   }
 
+  // 🔒 登录用户只能轮询自己名下登记过的收款地址（否则可拿任意地址反复触发付费 RPC，
+  //    并读出他人入金明细）。内部服务调用放行。
+  const denied = await assertCallerOwnsAddress(c, address);
+  if (denied) return denied;
+
   try {
     // 用户正在前端主动轮询，标记为热钱包（4 小时内 cron 优先扫描）
     await env.KV?.put(`deposit:hot:${chain}:${address}`, '1', { expirationTtl: 14400 });
 
     // 🔥 解析真实 userId：优先级 KV反向映射 > DB > Privy token > Header > 'unknown'
-    let userId = c.req.header('X-Privy-User-Id') || '';
+    // 🔒 X-Privy-User-Id 是客户端可任意伪造的头，只在内部服务调用时才采信；
+    //    用户通道下 userId 一律由下面的 KV/D1 反查 + Privy token 决定。
+    let userId = (c.get('authMode') === 'service' ? c.req.header('X-Privy-User-Id') : '') || '';
 
     // 1. 从 KV 反向映射查找（solana 链）
     if ((!userId || userId === 'unknown') && chain === 'solana') {
@@ -2716,6 +2834,10 @@ app.get('/history/:address', async (c) => {
   const env = c.env;
   const address = c.req.param('address');
 
+  // 🔒 入金流水是用户 PII（金额/对手方/时间），登录用户只能查自己名下的地址。
+  const denied = await assertCallerOwnsAddress(c, address);
+  if (denied) return denied;
+
   try {
     // 查找所有链上的充值记录
     const events: DepositDetection[] = [];
@@ -2758,6 +2880,10 @@ app.get('/history/:address', async (c) => {
  */
 app.get('/pending-bridges', async (c) => {
   const env = c.env;
+
+  // 🔒 这是全体用户的在途桥接任务清单（跨用户），仅限内部服务/运维。
+  const denied = requireServiceCaller(c);
+  if (denied) return denied;
 
   try {
     const pending: DepositDetection[] = [];
@@ -2836,45 +2962,14 @@ export async function scanAllDeposits(env: Env): Promise<{
   };
 }
 
-/**
- * DELETE /api/deposit-monitor/reset/:chain/:address
- * 
- * 重置钱包的余额记录（用于测试）
- */
-app.delete('/reset/:chain/:address', async (c) => {
-  const env = c.env;
-  const chain = c.req.param('chain');
-  const address = c.req.param('address');
-
-  try {
-    const tokens = TOKEN_CONFIG[chain as keyof typeof TOKEN_CONFIG];
-    if (!tokens) {
-      return c.json({ error: 'Unsupported chain' }, 400);
-    }
-
-    const deletedKeys: string[] = [];
-    for (const symbol of Object.keys(tokens)) {
-      const balanceKey = `deposit:balance:${chain}:${symbol}:${address}`;
-      await env.KV?.delete(balanceKey);
-      deletedKeys.push(balanceKey);
-    }
-
-    // 同时清除 60s check-cache，避免重置后立即 check 返回缓存的旧结果
-    const cacheKey = `deposit:check-cache:${chain}:${address}`;
-    await env.KV?.delete(cacheKey);
-    deletedKeys.push(cacheKey);
-
-    return c.json({
-      success: true,
-      message: `Reset balance records for ${chain}/${address}`,
-      deletedKeys,
-    });
-
-  } catch (error: any) {
-    console.error(`[DepositMonitor] Reset error:`, error);
-    return c.json({ error: error.message }, 500);
-  }
-});
+// 🔒 已删除 DELETE /api/deposit-monitor/reset/:chain/:address（原注释写明「用于测试」）。
+// 它原本匿名可达，任何人传一个受害者地址就能删掉 deposit:balance:{chain}:{symbol}:{address}
+// 余额基线和 deposit:check-cache:* 检测缓存。生产托管服务不应上线「重置别人余额记录」的端点。
+//
+// 安全性说明（此前审计已确认）：/reset 不是重复上账原语——入金检测走的是
+// deposit:sigcursor:* 游标，MUSD 发放另有 musd:mint:dedup:{txHash} 幂等键 +
+// musd_deposits.depositTxHash 唯一约束兜底。所以删除它只是清理攻击面，不改变上账语义；
+// 测试环境需要重置基线时用 wrangler kv key delete，不要重新加回 HTTP 端点。
 
 /**
  * 导出扫描函数供 Cron 直接调用

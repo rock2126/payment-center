@@ -43,3 +43,41 @@ misc/
 
 # Ankr 日账单导出（本地分析用，不入库）
 Daily charge for*.csv
+
+# ──────────────────────────────────────────────────────────────────────────
+# 密钥兜底规则（2026-07-26 安全审计后补）
+#
+# 教训：这些规则里有几条以前就存在，但对**已经被跟踪**的文件无效 —— .gitignore
+# 只拦未跟踪文件。backend/.secrets.json 就是这样带着 Privy app secret 和
+# session signer 私钥一直留在 HEAD 里的。新增规则后仍需 git rm --cached 才生效。
+# ──────────────────────────────────────────────────────────────────────────
+
+# 任意位置的私钥/证书/密钥库
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+# 不给公钥开例外：本仓库没有需要入库的 .pem，而开了例外会把原本被
+# `safeheron_*.pem` 忽略的公钥文件重新暴露出来（等于悄悄改掉既有约定）。
+
+# 真实 env 文件一律不入库；只允许 .example / .template / .sample
+.env
+.env.*
+!.env.example
+!.env.*.example
+!*.env.example
+!.env.template
+!.env.sample
+# 例外：前端/后台按环境分的构建配置放在 .env-conf/ 下，是刻意入库的非密钥配置
+# （域名、client id、开关）。密钥值必须留空由 CI 注入 —— 见各文件顶部注释。
+!**/.env-conf/**
+
+# 密钥清单类文件
+.secrets.json
+.secrets/
+*secrets.local*
+
+# Solana 密钥对（内容是 64 字节裸私钥）
+*-keypair.json

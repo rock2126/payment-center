@@ -11,7 +11,7 @@
  * 通过 migration SQL 追加。
  */
 
-import { integer, sqliteTable, text, index, uniqueIndex } from 'drizzle-orm/sqlite-core';
+import { integer, sqliteTable, text, index, uniqueIndex, real } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 
 // ==================== Safeheron 交易记录 ====================
@@ -112,4 +112,48 @@ export const tronEnergyRentals = sqliteTable('tron_energy_rentals', {
   index('idx_rental_address').on(table.targetAddress),
   index('idx_rental_status').on(table.status),
   index('idx_rental_expires').on(table.expiresAt),
+]);
+
+/**
+ * Co-Signer 每小时累计支出明细账（USD）。
+ *
+ * 2026-07-26 审计：此前累计放在模块级 `Map`（内存），而 Cloudflare 每个 isolate 各自一份
+ * 且不断回收，导致 POLICY 里写的 $100k/小时上限从未真正生效 —— 攻击者只要每笔略低于
+ * 单笔限额就能无限次提走。改成 D1 明细账：
+ *   · 主键 approvalId ⇒ 同一 approvalId 的重复回调不二次累加（Co-Signer 会反复回调同一审批）
+ *   · 「先占额度再放行」：同一 batch（隐式事务）内 INSERT 后立刻 SUM 回读，
+ *     并发 isolate 不会都读到自增前的值
+ *   · hourBucket = floor(unix_ms / 3600000)
+ */
+export const cosignerSpendLedger = sqliteTable('cosigner_spend_ledger', {
+  approvalId: text('approval_id').primaryKey(),
+  accountKey: text('account_key').notNull(),
+  hourBucket: integer('hour_bucket').notNull(),
+  amountUsd: real('amount_usd').notNull(),
+  walletTag: text('wallet_tag'),
+  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
+    .$defaultFn(() => new Date()),
+}, (table) => [
+  index('idx_cosigner_spend_bucket').on(table.accountKey, table.hourBucket),
+]);
+
+/**
+ * Safeheron 回调重放拦截 + Co-Signer 决定缓存。
+ *
+ * 2026-07-26 审计：webhook 签名验了但没有时间窗也没有 nonce，一条被截获的已签名
+ * deposit 回调可以无限重放、反复触发归集。
+ *   · webhook 路径：sigDigest = SHA-256(sig)，处理前占位（decision 为空）、成功置
+ *     'processed'、失败释放 ⇒ 重放不会二次触发 handleDeposit，但真实投递失败仍可重试。
+ *   · cosigner 路径：主键用逻辑键 `cosigner:{approvalId}`，decision 存 APPROVE/REJECT ⇒
+ *     同一审批的重复回调复用同一决定（不重复评估、不重复占额度、也不会把重试误拒）。
+ */
+export const safeheronCallbackSeen = sqliteTable('safeheron_callback_seen', {
+  sigDigest: text('sig_digest').primaryKey(),
+  kind: text('kind').notNull(),                    // webhook | cosigner
+  ref: text('ref'),                                // txKey / approvalId，便于人工溯源
+  decision: text('decision'),                      // 空=处理中占位 | processed | APPROVE | REJECT
+  seenAt: integer('seen_at', { mode: 'timestamp_ms' }).notNull()
+    .$defaultFn(() => new Date()),
+}, (table) => [
+  index('idx_sf_callback_seen_at').on(table.seenAt),
 ]);

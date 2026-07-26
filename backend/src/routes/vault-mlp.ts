@@ -21,6 +21,22 @@
  *   POST /redeem/confirm     — 赎回申请提交后回调，记录到 D1
  *   POST /redeem/cancel      — 取消赎回（服务器执行 redeem_audit(false)）
  *
+ * ────────────────────────────────────────────────────────────────
+ * ABI 契约（与 mullet-contracts/mxlp-swap/target/idl/mxlp_swap.json 对齐）
+ * ────────────────────────────────────────────────────────────────
+ * purchase_mxlp(usdc_amount: u64, min_mxlp_out: u64)
+ * redeem_mxlp(mxlp_amount: u64, min_usdc_out: u64)   // min_usdc_out 落库到 RedeemRecord，redeem_audit 时校验
+ * MxlpManage   = 8 disc + total_minted(8) + total_burned(8) + total_assets(8)   → 32 bytes
+ * RedeemRecord = 8 disc + redeem_address(32) + mxlp_amount(8) + min_usdc_out(8) → 56 bytes
+ *
+ * 份额价格**只能**由 MxlpManage.total_assets / (total_minted - total_burned) 推导。
+ * 绝不能用 usdc_pool / lp_vault 的实时余额：链上已经改成记账口径，任何人直接 SPL
+ * 转账进池子都不该影响价格；用余额算出来的报价必然和链上结算价背离 → SlippageExceeded。
+ *
+ * 滑点下限（min_*_out）由服务端按当前链上状态 + 容差推导，调用方可用
+ * minMlpAmountLamports / minUsdcAmountLamports 覆盖（必须是十进制整数字符串）。
+ * 永远不会下发 0 —— 0 等于关掉滑点保护，正是链上这次加固要防的东西。
+ *
  * 交易历史：
  *   GET  /transactions       — 用户申购/赎回/取消历史（?walletAddress=&type=&page=&limit=）
  *
@@ -48,11 +64,19 @@ import {
 // ================================================================
 
 // Address strings — plain strings are safe at module level in CF Workers
+//
+// ⚠️ 未解决的漂移（需要合约侧/运维确认，本文件不擅自改）：
+//   合约 lib.rs 的 declare_id! 已改成 3K1FyDbY62pbBPTt9uj6t57PaGKRDNztMCbZtJvg7SsB
+//   （8KYG… 变成了 lib.rs:10 的注释行），而当前链上 8KYG… 那个程序还是旧账户布局的旧代码。
+//   在新程序部署 + 双方对齐之前，申购/赎回全链路都跑不通（见 VAULT_MLP_ENABLED 闸门）。
 const MXLP_PROGRAM_ID_ADDR   = '8KYGPUeMKA8vPfzfzu3qCZYHAqhbY3n31iHPCdHDPgpN';
 const USDC_MINT_ADDR          = 'Gh9ZwEmdLJ8DscKNTkTqPbNwLNNBjuSzaG9Vp2KGtKJr'; // devnet USDC
 const LP_VAULT_OWNER_ADDR     = '9DpsVGhz6kbfbJTjt44nzEAvkmoTeo8ZW9XkSuhc3LLD';
 const TOKEN_PROGRAM_ID_ADDR   = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
-const ASSOC_TOKEN_PROG_ADDR   = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJe1bY7j';
+// 修正：原值 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJe1bY7j' 根本不是合法 base58 pubkey，
+// new PublicKey() 直接抛 "Invalid public key input" → getKeys() 一调就炸，本文件所有接口 500。
+// 正确值取自 IDL 里 purchase_mxlp.purchase_mxlp_account.pda.program 的常量字节。
+const ASSOC_TOKEN_PROG_ADDR   = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
 
 // Lazy PublicKey init — new PublicKey() at module level causes CF Workers
 // deployment validation error 10021 when the runtime env is not yet ready.
@@ -76,8 +100,26 @@ function getKeys() {
 
 const USDC_DECIMALS = 6;
 const MXLP_DECIMALS = 6;
+// ⚠️ 纯后台/账面手续费：链上 redeem_audit 不扣任何费用，付给用户的是 gross。
+// 所以 min_usdc_out 必须按 gross 推导，绝不能按扣费后的 net（否则下限被抬高 → 白白 revert）。
 const REDEEM_FEE_BPS = 30; // 0.3%
 const POINTS_PER_MLP_PER_DAY = 1; // 每持有 1 MXLP，每天获得 1 积分
+
+// ---- 账户布局（与 IDL 一致，用于长度校验，避免读到旧布局账户时静默算错价）----
+const MXLP_MANAGE_SIZE   = 8 + 8 + 8 + 8;       // disc + total_minted + total_burned + total_assets
+const REDEEM_RECORD_SIZE = 8 + 32 + 8 + 8;      // disc + redeem_address + mxlp_amount + min_usdc_out
+
+// ---- 链上常量镜像（constants/mod.rs）----
+// 空池首笔申购最小额（USDC 最小单位）。链上 ErrorCode::FirstDepositTooSmall。
+const MINIMUM_FIRST_DEPOSIT = 1_000_000n;
+
+// ---- 滑点容差 ----
+const DEFAULT_SUBSCRIBE_SLIPPAGE_BPS = 50;   // 0.5%
+// 赎回下限在「申请」时锁进 RedeemRecord，真正结算是在人工审核之后，
+// 中间窗口更长，容差给得比申购宽一点。
+const DEFAULT_REDEEM_SLIPPAGE_BPS = 100;     // 1%
+const MIN_SLIPPAGE_BPS = 1;                  // 不允许 0 —— 0 容差 ≈ 必然 revert
+const MAX_SLIPPAGE_BPS = 2000;               // 20% 上限，防止调用方传 10000 把保护关掉
 
 // ================================================================
 // PDA 计算（程序级别固定，启动时缓存）
@@ -189,12 +231,43 @@ function writeU64LE(value: bigint): Uint8Array {
 /**
  * 解析 MxlpManage 账户
  * Layout: 8 (discriminator) + 8 (total_minted u64 LE) + 8 (total_burned u64 LE)
+ *                          + 8 (total_assets u64 LE)   ← 2026-07 新增，追加在末尾
+ *
+ * total_assets 是链上记账的金库资产总额（USDC 最小单位），份额价格唯一合法来源。
+ * 长度不足 = 链上账户还是旧布局（旧程序创建的 24 字节账户）→ fail-closed，
+ * 绝不 fallback 到 0：那会让价格假装成 1.0，报出去的价和链上结算价直接背离。
  */
-function parseMxlpManage(data: Uint8Array): { totalMinted: bigint; totalBurned: bigint } {
+function parseMxlpManage(data: Uint8Array): {
+  totalMinted: bigint;
+  totalBurned: bigint;
+  totalAssets: bigint;
+} {
+  if (data.length < MXLP_MANAGE_SIZE) {
+    throw new Error(
+      `MxlpManage layout mismatch: got ${data.length} bytes, expected >= ${MXLP_MANAGE_SIZE}. ` +
+      'The deployed program predates the total_assets field — redeploy mxlp-swap before using this API.',
+    );
+  }
   return {
     totalMinted: readU64LE(data, 8),
     totalBurned: readU64LE(data, 16),
+    totalAssets: readU64LE(data, 24),
   };
+}
+
+/**
+ * 解析 RedeemRecord 账户
+ * Layout: 8 (discriminator) + 32 (redeem_address Pubkey)
+ *       + 8 (mxlp_amount u64 LE) + 8 (min_usdc_out u64 LE) ← 2026-07 新增，追加在末尾
+ *
+ * 字段是追加的，所以 mxlp_amount 仍在 offset 40（原有 offset 未失效）。
+ */
+function parseRedeemRecord(data: Uint8Array): { mxlpAmount: bigint; minUsdcOut: bigint } {
+  const mxlpAmount = readU64LE(data, 40);
+  // 旧布局账户（48 字节）读不到 min_usdc_out，按 0 处理即可：它只是展示用，
+  // 链上校验读的是它自己的账户数据，不受这里影响。
+  const minUsdcOut = data.length >= REDEEM_RECORD_SIZE ? readU64LE(data, 48) : 0n;
+  return { mxlpAmount, minUsdcOut };
 }
 
 /**
@@ -228,20 +301,57 @@ async function anchorDiscriminator(name: string): Promise<Uint8Array> {
 // ================================================================
 
 interface VaultState {
-  mxlpPrice: number;          // human-readable USDC per MXLP
+  mxlpPrice: number;          // human-readable USDC per MXLP（= total_assets / mxlpTotal）
   circulation: number;        // MXLP 总流通量（human-readable，6 decimals）
-  tvlUsdc: number;            // TVL（USDC，human-readable）
-  lpVaultAmount: bigint;      // LP金库余额（lamports）
-  usdcPoolAmount: bigint;     // USDC赎回池余额（lamports）
+  tvlUsdc: number;            // TVL（USDC，human-readable）= 链上记账 total_assets
+  lpVaultAmount: bigint;      // LP金库实时余额（lamports）—— 仅运维观测用，不参与定价
+  usdcPoolAmount: bigint;     // USDC赎回池实时余额（lamports）—— 仅运维观测用，不参与定价
   totalMinted: bigint;
   totalBurned: bigint;
+  totalAssets: bigint;        // 链上记账资产总额（USDC 最小单位）—— 唯一定价来源
+  mxlpTotal: bigint;          // 流通份额 = totalMinted - totalBurned
 }
 
-async function fetchVaultState(env: Env): Promise<VaultState> {
-  // 尝试 KV 缓存（最多5分钟）
-  const cacheKey = 'mlp:vault_state';
-  const cached = await env.KV?.get(cacheKey, 'json') as VaultState | null;
-  if (cached) return cached;
+/** KV 里存的形态：bigint 不能 JSON.stringify（会抛 TypeError），一律转字符串 */
+interface VaultStateCached {
+  mxlpPrice: number;
+  circulation: number;
+  tvlUsdc: number;
+  lpVaultAmount: string;
+  usdcPoolAmount: string;
+  totalMinted: string;
+  totalBurned: string;
+  totalAssets: string;
+  mxlpTotal: string;
+}
+
+const VAULT_STATE_CACHE_KEY = 'mlp:vault_state';
+
+/**
+ * 读取金库状态。
+ *
+ * @param opts.skipCache 构建交易（build-tx）时必须为 true：min_out 是按当前份额价格
+ *   推导的，用 5 分钟前的旧价（分母 total_assets 偏小 → 预期产出偏大 → 下限被抬高）
+ *   会直接把交易推进 SlippageExceeded。
+ */
+async function fetchVaultState(env: Env, opts?: { skipCache?: boolean }): Promise<VaultState> {
+  if (!opts?.skipCache) {
+    const cached = await env.KV?.get(VAULT_STATE_CACHE_KEY, 'json') as VaultStateCached | null;
+    // 老格式缓存（bigint 字段缺失/为 number）一律视为失效，重新拉链上
+    if (cached && typeof cached.totalAssets === 'string') {
+      return {
+        mxlpPrice: cached.mxlpPrice,
+        circulation: cached.circulation,
+        tvlUsdc: cached.tvlUsdc,
+        lpVaultAmount: BigInt(cached.lpVaultAmount),
+        usdcPoolAmount: BigInt(cached.usdcPoolAmount),
+        totalMinted: BigInt(cached.totalMinted),
+        totalBurned: BigInt(cached.totalBurned),
+        totalAssets: BigInt(cached.totalAssets),
+        mxlpTotal: BigInt(cached.mxlpTotal),
+      };
+    }
+  }
 
   const rpcUrl = getSolanaRpcUrl(env);
   const pdas = getPdas();
@@ -254,30 +364,147 @@ async function fetchVaultState(env: Env): Promise<VaultState> {
 
   if (!manageData) throw new Error('MxlpManage account not found on-chain');
 
-  const { totalMinted, totalBurned } = parseMxlpManage(manageData);
+  const { totalMinted, totalBurned, totalAssets } = parseMxlpManage(manageData);
   const usdcPoolAmount = usdcPoolData ? parseTokenAccountAmount(usdcPoolData) : 0n;
   const lpVaultAmount = lpVaultData ? parseTokenAccountAmount(lpVaultData) : 0n;
 
+  if (totalBurned > totalMinted) {
+    throw new Error('MxlpManage inconsistent: total_burned > total_minted');
+  }
   const mxlpTotal = totalMinted - totalBurned;
-  const tvlRaw = lpVaultAmount + usdcPoolAmount;
 
-  // 价格：均为 6 decimals，ratio 即为 human-readable 价格
+  // 与链上 purchase_mxlp / redeem_audit 的 fail-closed 校验保持一致：
+  // 这两种状态下链上会直接报错，后台没必要报一个不可能成交的价。
+  if (mxlpTotal === 0n && totalAssets > 0n) {
+    throw new Error('Vault state invalid: assets accounted but no MXLP shares outstanding (VaultAssetsWithoutShares)');
+  }
+  if (mxlpTotal > 0n && totalAssets === 0n) {
+    throw new Error('Vault state invalid: MXLP shares outstanding but no accounted assets (VaultSharesWithoutAssets)');
+  }
+
+  // 价格：USDC/MXLP 均为 6 decimals，ratio 即为 human-readable 价格。
+  // 空池按链上 1:1 铸造口径记为 1.0。
   const mxlpPrice = mxlpTotal > 0n
-    ? Number(tvlRaw) / Number(mxlpTotal)
+    ? Number(totalAssets) / Number(mxlpTotal)
     : 1.0;
 
   const state: VaultState = {
     mxlpPrice,
     circulation: Number(mxlpTotal) / 10 ** MXLP_DECIMALS,
-    tvlUsdc: Number(tvlRaw) / 10 ** USDC_DECIMALS,
+    tvlUsdc: Number(totalAssets) / 10 ** USDC_DECIMALS,
     lpVaultAmount,
     usdcPoolAmount,
     totalMinted,
     totalBurned,
+    totalAssets,
+    mxlpTotal,
   };
 
-  await env.KV?.put(cacheKey, JSON.stringify(state), { expirationTtl: 300 });
+  const cachePayload: VaultStateCached = {
+    mxlpPrice: state.mxlpPrice,
+    circulation: state.circulation,
+    tvlUsdc: state.tvlUsdc,
+    lpVaultAmount: lpVaultAmount.toString(),
+    usdcPoolAmount: usdcPoolAmount.toString(),
+    totalMinted: totalMinted.toString(),
+    totalBurned: totalBurned.toString(),
+    totalAssets: totalAssets.toString(),
+    mxlpTotal: mxlpTotal.toString(),
+  };
+  await env.KV?.put(VAULT_STATE_CACHE_KEY, JSON.stringify(cachePayload), { expirationTtl: 300 });
   return state;
+}
+
+// ================================================================
+// 报价 / 滑点下限（整数运算，逐位复刻链上公式）
+// ================================================================
+
+/**
+ * 申购产出（复刻 purchase_mxlp）：
+ *   mxlpTotal == 0 → 1:1（并要求 usdc_amount >= MINIMUM_FIRST_DEPOSIT）
+ *   否则 floor(usdc_amount * mxlpTotal / total_assets)
+ */
+function quotePurchaseMxlpRaw(state: VaultState, usdcLamports: bigint): bigint {
+  if (usdcLamports <= 0n) return 0n;
+  if (state.mxlpTotal === 0n) return usdcLamports;
+  if (state.totalAssets === 0n) return 0n; // 已在 fetchVaultState 拦掉，这里只是防御
+  return (usdcLamports * state.mxlpTotal) / state.totalAssets;
+}
+
+/**
+ * 赎回产出（复刻 redeem_audit）：floor(mxlp_amount * total_assets / mxlpTotal)
+ * 注意是 gross —— 链上不知道 REDEEM_FEE_BPS 这回事。
+ */
+function quoteRedeemUsdcRaw(state: VaultState, mxlpLamports: bigint): bigint {
+  if (mxlpLamports <= 0n) return 0n;
+  if (state.mxlpTotal === 0n) return 0n;
+  return (mxlpLamports * state.totalAssets) / state.mxlpTotal;
+}
+
+/**
+ * 由预期产出推导滑点下限：floor(expected * (10000 - bps) / 10000)，但至少 1。
+ * 绝不返回 0：min_out = 0 等于关掉链上滑点保护。
+ */
+function slippageFloor(expected: bigint, bps: number): bigint {
+  if (expected <= 0n) return 0n;
+  const floored = (expected * BigInt(10000 - bps)) / 10000n;
+  return floored > 0n ? floored : 1n;
+}
+
+/** 容差校验/收敛：非法值直接报错，不静默兜底成 0 */
+function normalizeSlippageBps(raw: unknown, fallback: number): number {
+  if (raw === undefined || raw === null) return fallback;
+  if (typeof raw !== 'number' || !Number.isInteger(raw)) {
+    throw new Error('slippageBps must be an integer');
+  }
+  if (raw < MIN_SLIPPAGE_BPS || raw > MAX_SLIPPAGE_BPS) {
+    throw new Error(`slippageBps must be between ${MIN_SLIPPAGE_BPS} and ${MAX_SLIPPAGE_BPS}`);
+  }
+  return raw;
+}
+
+/**
+ * 解析调用方传入的「最小单位整数」金额。
+ *
+ * 只接受十进制整数字符串（/^\d+$/）。刻意不接受 JSON number：
+ * 本仓库出过 parseFloat / BigInt 进制不一致导致金额算错的事故，
+ * u64 最小单位数值不走 float，也不接受 '0x..' / '1e6' / '1.0' / 带符号。
+ */
+function parseRawU64Field(value: unknown, field: string): bigint {
+  if (typeof value !== 'string' || !/^\d+$/.test(value)) {
+    throw new Error(`${field} must be a decimal integer string in base units (e.g. "1000000")`);
+  }
+  const parsed = BigInt(value);
+  if (parsed > 18446744073709551615n) throw new Error(`${field} exceeds u64 range`);
+  return parsed;
+}
+
+/**
+ * 求最终写进指令的 min_out。
+ * - 调用方没传 → 服务端按当前链上状态 + 容差推导（永不为 0）
+ * - 调用方传了 → 严格校验格式，且不允许高于服务端算出的预期产出（否则必然 revert）
+ *   也不允许为 0（显式关掉滑点保护）
+ */
+function resolveMinOut(
+  supplied: unknown,
+  expected: bigint,
+  bps: number,
+  field: string,
+): bigint {
+  const derived = slippageFloor(expected, bps);
+  if (supplied === undefined || supplied === null) return derived;
+
+  const caller = parseRawU64Field(supplied, field);
+  if (caller === 0n) {
+    throw new Error(`${field} must be > 0 — a zero minimum disables on-chain slippage protection`);
+  }
+  if (caller > expected) {
+    throw new Error(
+      `${field} (${caller}) exceeds the current expected output (${expected}); ` +
+      'the transaction would fail on-chain with SlippageExceeded',
+    );
+  }
+  return caller;
 }
 
 /** 获取用户 MXLP 余额（通过查询 ATA） */
@@ -296,8 +523,16 @@ async function getUserMxlpBalance(env: Env, walletAddress: string): Promise<bigi
   return parseTokenAccountAmount(data);
 }
 
-/** 读取用户赎回记录 PDA（获取待赎回的 MXLP 数量） */
-async function getUserRedeemRecord(env: Env, walletAddress: string): Promise<bigint | null> {
+/**
+ * 读取用户赎回记录 PDA（待赎回的 MXLP 数量 + 申请时锁定的 USDC 下限）
+ *
+ * min_usdc_out 是追加字段，mxlp_amount 仍在 offset 40 —— 已对照 IDL 确认，
+ * 原有偏移未失效。
+ */
+async function getUserRedeemRecord(
+  env: Env,
+  walletAddress: string,
+): Promise<{ mxlpAmount: bigint; minUsdcOut: bigint } | null> {
   const rpcUrl = getSolanaRpcUrl(env);
   let userPubkey: PublicKey;
   try {
@@ -308,9 +543,8 @@ async function getUserRedeemRecord(env: Env, walletAddress: string): Promise<big
   const redeemRecordPda = deriveRedeemRecord(userPubkey);
   const data = await getAccountData(rpcUrl, redeemRecordPda.toBase58());
   if (!data) return null;
-  // Layout: 8 (discriminator) + 32 (redeem_address Pubkey) + 8 (mxlp_amount u64 LE)
-  const mxlpAmount = readU64LE(data, 40);
-  return mxlpAmount > 0n ? mxlpAmount : null;
+  const record = parseRedeemRecord(data);
+  return record.mxlpAmount > 0n ? record : null;
 }
 
 // ================================================================
@@ -422,15 +656,24 @@ async function buildPurchaseMxlpTx(
   rpcUrl: string,
   userPubkey: PublicKey,
   usdcAmountLamports: bigint,
+  minMxlpOutLamports: bigint,
 ): Promise<string> {
   const pdas = getPdas();
   const { MXLP_PROGRAM_ID, USDC_MINT, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID, LP_VAULT_OWNER } = getKeys();
+  if (usdcAmountLamports <= 0n) throw new Error('usdcAmount must be > 0');
+  if (minMxlpOutLamports <= 0n) throw new Error('min_mxlp_out must be > 0');
+
+  // ABI: purchase_mxlp(usdc_amount: u64, min_mxlp_out: u64)
   const discriminator = await anchorDiscriminator('purchase_mxlp');
   const amountBytes = writeU64LE(usdcAmountLamports);
+  const minOutBytes = writeU64LE(minMxlpOutLamports);
 
-  const instructionData = new Uint8Array(discriminator.length + amountBytes.length);
+  const instructionData = new Uint8Array(
+    discriminator.length + amountBytes.length + minOutBytes.length,
+  );
   instructionData.set(discriminator, 0);
   instructionData.set(amountBytes, discriminator.length);
+  instructionData.set(minOutBytes, discriminator.length + amountBytes.length);
 
   const userUsdcAta = deriveATA(userPubkey, USDC_MINT);
   const userMxlpAta = deriveATA(userPubkey, pdas.mxlpMint);
@@ -471,15 +714,25 @@ async function buildRedeemMxlpTx(
   rpcUrl: string,
   userPubkey: PublicKey,
   mxlpAmountLamports: bigint,
+  minUsdcOutLamports: bigint,
 ): Promise<string> {
   const pdas = getPdas();
   const { MXLP_PROGRAM_ID, TOKEN_PROGRAM_ID } = getKeys();
+  if (mxlpAmountLamports <= 0n) throw new Error('mlpAmount must be > 0');
+  if (minUsdcOutLamports <= 0n) throw new Error('min_usdc_out must be > 0');
+
+  // ABI: redeem_mxlp(mxlp_amount: u64, min_usdc_out: u64)
+  // min_usdc_out 会被写进 RedeemRecord，稍后由 redeem_audit 校验实际 USDC 产出。
   const discriminator = await anchorDiscriminator('redeem_mxlp');
   const amountBytes = writeU64LE(mxlpAmountLamports);
+  const minOutBytes = writeU64LE(minUsdcOutLamports);
 
-  const instructionData = new Uint8Array(discriminator.length + amountBytes.length);
+  const instructionData = new Uint8Array(
+    discriminator.length + amountBytes.length + minOutBytes.length,
+  );
   instructionData.set(discriminator, 0);
   instructionData.set(amountBytes, discriminator.length);
+  instructionData.set(minOutBytes, discriminator.length + amountBytes.length);
 
   const userMxlpAta = deriveATA(userPubkey, pdas.mxlpMint);
   const redeemRecord = deriveRedeemRecord(userPubkey);
@@ -601,6 +854,51 @@ async function executeRedeemAudit(
 
 const app = new Hono<{ Bindings: Env }>();
 
+/**
+ * 写接口总闸（默认关闭）。
+ *
+ * 为什么需要：合约源码的 declare_id! 已经换成 3K1FyDbY62pb…，账户布局也变了
+ * （MxlpManage +total_assets、RedeemRecord +min_usdc_out），而本文件指向的
+ * 8KYGPUeMKA8v… 上跑的还是旧程序。在新程序部署 + 程序 ID / OWNER / usdc-pool
+ * 注资三件事对齐之前，任何构建出来的交易都注定 revert
+ * （InstructionDidNotDeserialize / NotOwner / 余额不足）。
+ * 与其吐一笔必然失败的交易让用户去烧手续费，不如直接 503 说清楚。
+ *
+ * 约定沿用仓库既有写法：显式 'true' 才开（对比 MPC_SIGN_PAYOUT_ENABLED）。
+ * TODO(coordinator)：在 src/index.ts 的 Env 里补 `VAULT_MLP_ENABLED?: string;`，
+ * 之后这里的 cast 就可以去掉。
+ */
+function vaultMlpWritesEnabled(env: Env): boolean {
+  return (env as unknown as Record<string, string | undefined>).VAULT_MLP_ENABLED === 'true';
+}
+
+const VAULT_MLP_DISABLED_MESSAGE =
+  'MXLP vault writes are disabled (VAULT_MLP_ENABLED != "true"). The deployed mxlp-swap program ' +
+  'does not match the current contract source (program id / account layout drift), so purchase and ' +
+  'redeem transactions would revert on-chain.';
+
+/** 写接口守卫：申购/赎回/取消 —— 只读接口不受影响 */
+app.use('/subscribe/build-tx', async (c, next) => {
+  if (!vaultMlpWritesEnabled(c.env)) return c.json({ error: VAULT_MLP_DISABLED_MESSAGE }, 503);
+  await next();
+});
+app.use('/subscribe/confirm', async (c, next) => {
+  if (!vaultMlpWritesEnabled(c.env)) return c.json({ error: VAULT_MLP_DISABLED_MESSAGE }, 503);
+  await next();
+});
+app.use('/redeem/build-tx', async (c, next) => {
+  if (!vaultMlpWritesEnabled(c.env)) return c.json({ error: VAULT_MLP_DISABLED_MESSAGE }, 503);
+  await next();
+});
+app.use('/redeem/confirm', async (c, next) => {
+  if (!vaultMlpWritesEnabled(c.env)) return c.json({ error: VAULT_MLP_DISABLED_MESSAGE }, 503);
+  await next();
+});
+app.use('/redeem/cancel', async (c, next) => {
+  if (!vaultMlpWritesEnabled(c.env)) return c.json({ error: VAULT_MLP_DISABLED_MESSAGE }, 503);
+  await next();
+});
+
 // ----------------------------------------------------------------
 // GET /info — 金库公开信息（TVL、APY、流通量、价格）
 // ----------------------------------------------------------------
@@ -622,12 +920,17 @@ app.get('/info', async (c) => {
     }
 
     return c.json({
+      // TVL / 价格一律取链上记账口径（MxlpManage.total_assets），与结算价一致
       tvl: state.tvlUsdc,
       apy,
       circulation: state.circulation,
       mlpPrice: state.mxlpPrice,
+      accountedAssetsUsdc: state.tvlUsdc,
+      // 以下两项是 token account 的实时余额，仅供运维观测（可能与记账值不等：
+      // 有人直接 SPL 转账进池子、或 usdc-pool 尚未注资）。不参与定价。
       lpVaultUsdc: Number(state.lpVaultAmount) / 10 ** USDC_DECIMALS,
       redeemPoolUsdc: Number(state.usdcPoolAmount) / 10 ** USDC_DECIMALS,
+      writesEnabled: vaultMlpWritesEnabled(c.env),
     });
   } catch (err: any) {
     return c.json({ error: err.message }, 500);
@@ -725,9 +1028,11 @@ app.get('/position', async (c) => {
     }
 
     // 检查是否有待赎回记录
-    const redeemRecordLamports = await getUserRedeemRecord(c.env, walletAddress);
-    if (redeemRecordLamports !== null) {
-      pendingRedeem = Number(redeemRecordLamports) / 10 ** MXLP_DECIMALS;
+    const redeemRecord = await getUserRedeemRecord(c.env, walletAddress);
+    let pendingRedeemMinUsdc = 0;
+    if (redeemRecord !== null) {
+      pendingRedeem = Number(redeemRecord.mxlpAmount) / 10 ** MXLP_DECIMALS;
+      pendingRedeemMinUsdc = Number(redeemRecord.minUsdcOut) / 10 ** USDC_DECIMALS;
     }
 
     return c.json({
@@ -740,6 +1045,8 @@ app.get('/position', async (c) => {
       earnings,
       totalInvested,
       pendingRedeemMlp: pendingRedeem,
+      // 申请赎回时锁进 RedeemRecord 的 USDC 下限（redeem_audit 通过时链上校验）
+      pendingRedeemMinUsdc,
       hasPendingRedeem: pendingRedeem > 0,
     });
   } catch (err: any) {
@@ -757,15 +1064,33 @@ app.post('/subscribe/quote', async (c) => {
     slippageBps?: number;
   };
 
-  const { walletAddress, usdcAmount, slippageBps = 50 } = body;
+  const { walletAddress, usdcAmount } = body;
   if (!usdcAmount || usdcAmount <= 0) return c.json({ error: 'usdcAmount required' }, 400);
+
+  let slippageBps: number;
+  try {
+    slippageBps = normalizeSlippageBps(body.slippageBps, DEFAULT_SUBSCRIBE_SLIPPAGE_BPS);
+  } catch (err: any) {
+    return c.json({ error: err.message }, 400);
+  }
 
   try {
     const state = await fetchVaultState(c.env);
+    const usdcLamports = BigInt(Math.round(usdcAmount * 10 ** USDC_DECIMALS));
 
-    const expectedMlp = usdcAmount / state.mxlpPrice;
-    const slippageFactor = 1 - slippageBps / 10000;
-    const minMlp = expectedMlp * slippageFactor;
+    // 首笔申购（空池）链上有最小额门槛，先在这里给出明确报错
+    if (state.mxlpTotal === 0n && usdcLamports < MINIMUM_FIRST_DEPOSIT) {
+      return c.json({
+        error: `First deposit must be at least ${Number(MINIMUM_FIRST_DEPOSIT) / 10 ** USDC_DECIMALS} USDC (on-chain FirstDepositTooSmall)`,
+      }, 400);
+    }
+
+    // 整数运算复刻链上公式，再套容差 → 得到 min_mxlp_out（永不为 0）
+    const expectedMlpLamports = quotePurchaseMxlpRaw(state, usdcLamports);
+    if (expectedMlpLamports === 0n) {
+      return c.json({ error: 'Deposit too small for the current share price (on-chain ZeroSharesMinted)' }, 400);
+    }
+    const minMlpLamports = slippageFloor(expectedMlpLamports, slippageBps);
 
     // 积分信息
     let pointsBalance = 0;
@@ -780,8 +1105,11 @@ app.post('/subscribe/quote', async (c) => {
     return c.json({
       usdcAmount,
       mlpPrice: state.mxlpPrice,
-      expectedMlp,
-      minMlp,
+      expectedMlp: Number(expectedMlpLamports) / 10 ** MXLP_DECIMALS,
+      minMlp: Number(minMlpLamports) / 10 ** MXLP_DECIMALS,
+      // 最小单位整数字符串 —— 原样回传给 /subscribe/build-tx 的 minMlpAmountLamports
+      expectedMlpLamports: expectedMlpLamports.toString(),
+      minMlpAmountLamports: minMlpLamports.toString(),
       slippageBps,
       pointsBalance,
       estimatedGasUsdc: 0.002, // ~0.002 USDC gas
@@ -799,26 +1127,65 @@ app.post('/subscribe/build-tx', async (c) => {
     walletAddress: string;
     usdcAmount: number; // human-readable
     slippageBps?: number;
+    /** 可选覆盖：min_mxlp_out，最小单位十进制整数字符串。不传则服务端按当前链上状态推导 */
+    minMlpAmountLamports?: string;
   };
 
-  const { walletAddress, usdcAmount, slippageBps = 50 } = body;
+  const { walletAddress, usdcAmount } = body;
   if (!walletAddress) return c.json({ error: 'walletAddress required' }, 400);
   if (!usdcAmount || usdcAmount <= 0) return c.json({ error: 'usdcAmount must be > 0' }, 400);
+
+  let slippageBps: number;
+  try {
+    slippageBps = normalizeSlippageBps(body.slippageBps, DEFAULT_SUBSCRIBE_SLIPPAGE_BPS);
+  } catch (err: any) {
+    return c.json({ error: err.message }, 400);
+  }
 
   try {
     const userPubkey = new PublicKey(walletAddress);
     const usdcLamports = BigInt(Math.round(usdcAmount * 10 ** USDC_DECIMALS));
     const rpcUrl = getSolanaRpcUrl(c.env);
 
-    const serializedTx = await buildPurchaseMxlpTx(rpcUrl, userPubkey, usdcLamports);
-    const state = await fetchVaultState(c.env);
-    const expectedMlp = usdcAmount / state.mxlpPrice;
-    const minMlp = expectedMlp * (1 - slippageBps / 10000);
+    // skipCache：min_out 必须基于当前份额价格，旧缓存价会把下限抬高到必然 revert
+    const state = await fetchVaultState(c.env, { skipCache: true });
+
+    if (state.mxlpTotal === 0n && usdcLamports < MINIMUM_FIRST_DEPOSIT) {
+      return c.json({
+        error: `First deposit must be at least ${Number(MINIMUM_FIRST_DEPOSIT) / 10 ** USDC_DECIMALS} USDC (on-chain FirstDepositTooSmall)`,
+      }, 400);
+    }
+
+    const expectedMlpLamports = quotePurchaseMxlpRaw(state, usdcLamports);
+    if (expectedMlpLamports === 0n) {
+      return c.json({ error: 'Deposit too small for the current share price (on-chain ZeroSharesMinted)' }, 400);
+    }
+
+    let minMlpLamports: bigint;
+    try {
+      minMlpLamports = resolveMinOut(
+        body.minMlpAmountLamports,
+        expectedMlpLamports,
+        slippageBps,
+        'minMlpAmountLamports',
+      );
+    } catch (err: any) {
+      return c.json({ error: err.message }, 400);
+    }
+
+    const serializedTx = await buildPurchaseMxlpTx(
+      rpcUrl,
+      userPubkey,
+      usdcLamports,
+      minMlpLamports,
+    );
 
     return c.json({
       transaction: serializedTx,
-      expectedMlp,
-      minMlp,
+      expectedMlp: Number(expectedMlpLamports) / 10 ** MXLP_DECIMALS,
+      minMlp: Number(minMlpLamports) / 10 ** MXLP_DECIMALS,
+      expectedMlpLamports: expectedMlpLamports.toString(),
+      minMlpAmountLamports: minMlpLamports.toString(),
       mlpPrice: state.mxlpPrice,
       usdcAmount,
       slippageBps,
@@ -905,15 +1272,32 @@ app.post('/redeem/quote', async (c) => {
   const body = await c.req.json() as {
     walletAddress?: string;
     mlpAmount: number; // human-readable
+    slippageBps?: number;
   };
 
   const { mlpAmount } = body;
   if (!mlpAmount || mlpAmount <= 0) return c.json({ error: 'mlpAmount required' }, 400);
 
+  let slippageBps: number;
+  try {
+    slippageBps = normalizeSlippageBps(body.slippageBps, DEFAULT_REDEEM_SLIPPAGE_BPS);
+  } catch (err: any) {
+    return c.json({ error: err.message }, 400);
+  }
+
   try {
     const state = await fetchVaultState(c.env);
+    const mxlpLamports = BigInt(Math.round(mlpAmount * 10 ** MXLP_DECIMALS));
 
-    const grossUsdc = mlpAmount * state.mxlpPrice;
+    // 链上 redeem_audit 付出的是 gross（不知道 REDEEM_FEE_BPS），
+    // 所以 min_usdc_out 只能从 gross 推导。
+    const grossUsdcLamports = quoteRedeemUsdcRaw(state, mxlpLamports);
+    if (grossUsdcLamports === 0n) {
+      return c.json({ error: 'Redeem amount too small for the current share price (on-chain ZeroAmount)' }, 400);
+    }
+    const minUsdcLamports = slippageFloor(grossUsdcLamports, slippageBps);
+
+    const grossUsdc = Number(grossUsdcLamports) / 10 ** USDC_DECIMALS;
     const feeUsdc = grossUsdc * (REDEEM_FEE_BPS / 10000);
     const netUsdc = grossUsdc - feeUsdc;
 
@@ -931,7 +1315,15 @@ app.post('/redeem/quote', async (c) => {
       feeRate: REDEEM_FEE_BPS / 10000,
       netUsdc,
       priceImpact,
+      // 最小单位整数字符串 —— 原样回传给 /redeem/build-tx 的 minUsdcAmountLamports
+      grossUsdcLamports: grossUsdcLamports.toString(),
+      minUsdcAmountLamports: minUsdcLamports.toString(),
+      slippageBps,
       estimatedGasUsdc: 0.002,
+      // redeem_audit 是从 usdc-pool PDA 付款的，而合约里没有任何指令给这个 PDA 注资。
+      // 池子不够时申请可以提交、审核那一步才会失败，所以这里先把余额暴露出来。
+      redeemPoolUsdc: Number(state.usdcPoolAmount) / 10 ** USDC_DECIMALS,
+      redeemPoolSufficient: state.usdcPoolAmount >= grossUsdcLamports,
     });
   } catch (err: any) {
     return c.json({ error: err.message }, 500);
@@ -945,20 +1337,55 @@ app.post('/redeem/build-tx', async (c) => {
   const body = await c.req.json() as {
     walletAddress: string;
     mlpAmount: number; // human-readable
+    slippageBps?: number;
+    /** 可选覆盖：min_usdc_out，最小单位十进制整数字符串。不传则服务端按当前链上状态推导 */
+    minUsdcAmountLamports?: string;
   };
 
   const { walletAddress, mlpAmount } = body;
   if (!walletAddress) return c.json({ error: 'walletAddress required' }, 400);
   if (!mlpAmount || mlpAmount <= 0) return c.json({ error: 'mlpAmount must be > 0' }, 400);
 
+  let slippageBps: number;
+  try {
+    slippageBps = normalizeSlippageBps(body.slippageBps, DEFAULT_REDEEM_SLIPPAGE_BPS);
+  } catch (err: any) {
+    return c.json({ error: err.message }, 400);
+  }
+
   try {
     const userPubkey = new PublicKey(walletAddress);
     const mxlpLamports = BigInt(Math.round(mlpAmount * 10 ** MXLP_DECIMALS));
     const rpcUrl = getSolanaRpcUrl(c.env);
 
-    const serializedTx = await buildRedeemMxlpTx(rpcUrl, userPubkey, mxlpLamports);
-    const state = await fetchVaultState(c.env);
-    const grossUsdc = mlpAmount * state.mxlpPrice;
+    // skipCache：见 /subscribe/build-tx 里的说明
+    const state = await fetchVaultState(c.env, { skipCache: true });
+
+    const grossUsdcLamports = quoteRedeemUsdcRaw(state, mxlpLamports);
+    if (grossUsdcLamports === 0n) {
+      return c.json({ error: 'Redeem amount too small for the current share price (on-chain ZeroAmount)' }, 400);
+    }
+
+    let minUsdcLamports: bigint;
+    try {
+      minUsdcLamports = resolveMinOut(
+        body.minUsdcAmountLamports,
+        grossUsdcLamports,
+        slippageBps,
+        'minUsdcAmountLamports',
+      );
+    } catch (err: any) {
+      return c.json({ error: err.message }, 400);
+    }
+
+    const serializedTx = await buildRedeemMxlpTx(
+      rpcUrl,
+      userPubkey,
+      mxlpLamports,
+      minUsdcLamports,
+    );
+
+    const grossUsdc = Number(grossUsdcLamports) / 10 ** USDC_DECIMALS;
     const feeUsdc = grossUsdc * (REDEEM_FEE_BPS / 10000);
 
     return c.json({
@@ -967,6 +1394,10 @@ app.post('/redeem/build-tx', async (c) => {
       mlpPrice: state.mxlpPrice,
       estimatedUsdc: grossUsdc - feeUsdc,
       feeUsdc,
+      grossUsdcLamports: grossUsdcLamports.toString(),
+      // 写进 RedeemRecord.min_usdc_out 的下限（gross 口径，链上审核时校验）
+      minUsdcAmountLamports: minUsdcLamports.toString(),
+      slippageBps,
     });
   } catch (err: any) {
     return c.json({ error: err.message }, 500);
@@ -1034,10 +1465,11 @@ app.post('/redeem/cancel', async (c) => {
 
   try {
     // 检查是否有待赎回记录
-    const pendingLamports = await getUserRedeemRecord(c.env, walletAddress);
-    if (pendingLamports === null) {
+    const pendingRecord = await getUserRedeemRecord(c.env, walletAddress);
+    if (pendingRecord === null) {
       return c.json({ error: 'No pending redeem record found' }, 404);
     }
+    const pendingLamports = pendingRecord.mxlpAmount;
 
     const signature = await executeRedeemAudit(c.env, walletAddress, false);
 

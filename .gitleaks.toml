@@ -1,0 +1,118 @@
+# gitleaks 配置 —— 2026-07-26 安全审计后新增
+#
+# 用法：
+#   本地  brew install gitleaks && gitleaks git --pre-commit --staged --redact
+#   全历史 gitleaks git --log-opts="--all" --redact --report-path gitleaks-report.json
+#   CI    见 .github/workflows/（扫 PR diff）
+
+title = "mullet secret scan"
+
+[extend]
+useDefault = true   # 继承 gitleaks 内置规则（AWS/GitHub/GitLab/Stripe/Slack/Sentry/私钥块等）
+
+# ── 项目特有规则 ────────────────────────────────────────────────────────────
+
+[[rules]]
+id = "solana-keypair-json"
+description = "Solana 密钥对 JSON（64 字节裸私钥数组）"
+# 至少 60 个 0-255 的十进制数用逗号分隔 —— ed25519 secret key 的典型序列化形式
+regex = '''\[\s*(?:\d{1,3}\s*,\s*){59,}\d{1,3}\s*\]'''
+tags = ["solana", "privatekey"]
+
+[[rules]]
+id = "solana-base58-secret"
+description = "base58 编码的 Solana 私钥（87-88 字符）"
+regex = '''\b[1-9A-HJ-NP-Za-km-z]{87,88}\b'''
+tags = ["solana", "privatekey"]
+[rules.allowlist]
+# IDL / 交易签名 / 区块哈希也可能落在这个长度区间，限定在赋值语境里才算
+regexTarget = "line"
+regexes = ['''(?i)(signature|txhash|blockhash|txid)\s*[:=]''']
+
+[[rules]]
+id = "evm-private-key"
+description = "EVM 私钥（0x + 64 位十六进制）"
+regex = '''\b0x[0-9a-fA-F]{64}\b'''
+tags = ["evm", "privatekey"]
+[rules.allowlist]
+regexTarget = "line"
+# 交易哈希/区块哈希/存储槽同样是 32 字节十六进制，靠上下文区分
+regexes = ['''(?i)(txhash|tx_hash|transactionhash|blockhash|block_hash|topic|slot|digest|merkle)''']
+
+[[rules]]
+id = "mullet-admin-api-key"
+description = "Worker 管理密钥 / 服务间共享密钥（64 位十六进制赋值）"
+regex = '''(?i)(ADMIN_API_KEY|TRADE_SERVICE_API_KEY|MULLET_BACKEND_API_KEY|INTERNAL_API_KEY|VAULT_ADMIN_KEY|X-API-Key)["'\s:=]{1,6}["']?([0-9a-f]{48,})'''
+secretGroup = 2
+tags = ["mullet", "apikey"]
+
+[[rules]]
+id = "ankr-rpc-key-in-url"
+description = "Ankr RPC key（写在 URL 路径里，会随前端包发布）"
+regex = '''rpc\.ankr\.com/[a-z0-9_]+/([0-9a-f]{40,})'''
+secretGroup = 1
+tags = ["ankr", "apikey"]
+
+[[rules]]
+id = "helius-rpc-key-in-url"
+description = "Helius RPC key（已下线，历史里仍可取回）"
+regex = '''helius-rpc\.com/\?api-key=([0-9a-f-]{30,})'''
+secretGroup = 1
+tags = ["helius", "apikey"]
+
+[[rules]]
+id = "lark-incoming-webhook"
+description = "Lark/飞书机器人 webhook（持有 URL 即可向运维群发帖）"
+regex = '''open-apis/bot/v2/hook/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})'''
+secretGroup = 1
+tags = ["lark", "webhook"]
+
+[[rules]]
+id = "postgres-dsn-with-password"
+description = "带口令的 Postgres/MySQL 连接串（非 localhost）"
+regex = '''(?i)(postgresql|postgres|mysql|mongodb(\+srv)?|redis)://[^:\s/]+:([^@\s]{6,})@(?!localhost|127\.0\.0\.1|db|mysql|redis|postgres[:/])'''
+secretGroup = 3
+tags = ["database", "dsn"]
+
+[[rules]]
+id = "privy-app-secret"
+description = "Privy app secret"
+regex = '''\b(privy_app_secret_[A-Za-z0-9_-]{20,})\b'''
+tags = ["privy", "secret"]
+
+[[rules]]
+id = "pkcs8-private-key-base64"
+description = "PKCS#8 私钥（裸 base64，无 PEM 头 —— session signer 就是这种形式）"
+regex = '''\b(MIG[0-9A-Za-z+/]{60,}={0,2})\b'''
+tags = ["privatekey"]
+
+# ── 全局白名单 ──────────────────────────────────────────────────────────────
+
+[allowlist]
+description = "占位符、示例、测试夹具、构建产物"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)\.git/''',
+  '''(^|/)target/''',
+  '''(^|/)dist/''',
+  '''(^|/)coverage/''',
+  '''(^|/)\.wrangler/''',
+  '''(^|/)\.venv/''',
+  '''package-lock\.json$''',
+  '''Cargo\.lock$''',
+  '''\.gitleaks\.toml$''',
+  # 审计报告本身会引用被截断的指纹；该目录已 gitignore，不会入库
+  '''(^|/)\.gstack/''',
+]
+regexes = [
+  # 占位符
+  '''(?i)<[A-Z_]{3,}>''',
+  '''(?i)\$\{[A-Za-z_][A-Za-z0-9_.]*\}''',
+  '''(?i)(your_|example|placeholder|changeme|change_me|dummy|sample|xxxx|todo|tbd|redacted|\.\.\.)''',
+  '''(?i)process\.env\.''',
+  '''(?i)^\s*#''',
+  # 公钥不是密钥
+  '''-----BEGIN PUBLIC KEY-----''',
+  # 本地开发默认值
+  '''://(postgres|user|root):(postgres|password|root)@(localhost|127\.0\.0\.1)''',
+]

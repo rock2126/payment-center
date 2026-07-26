@@ -21,6 +21,7 @@ import {
 } from '../services/platform-wallet';
 import { createWalletService } from '../services/safeheron/wallet.service';
 import { createTransactionService } from '../services/safeheron/transaction.service';
+import { parseDecimalAmount, formatBaseUnits, isAmountError, USDC_DECIMALS } from '../utils/amount';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -142,10 +143,16 @@ app.get('/', async (c) => {
 app.post('/cold-to-hot', async (c) => {
   try {
     const body = await c.req.json<{ amount?: string; note?: string }>();
-    const amount = body.amount;
-    if (!amount || !(parseFloat(amount) > 0)) {
-      return c.json({ ok: false, error: 'amount 必须为正数' }, 400);
+    // SECURITY: 原来闸门用 parseFloat("1e6")=1000000 判正数，却把 "1e6" 原样发给 Safeheron ——
+    // 闸门看到的和通道收到的不是同一个值。改为单一解析器，并把**归一化后的十进制串**往下传，
+    // 保证 Safeheron 只会收到闸门校验过的那个数值。
+    let amountMicro: bigint;
+    try {
+      amountMicro = parseDecimalAmount(body.amount, USDC_DECIMALS, { field: 'amount' });
+    } catch (e: any) {
+      return c.json({ ok: false, error: isAmountError(e) ? e.message : 'amount 必须为正数' }, 400);
     }
+    const amount = formatBaseUnits(amountMicro, USDC_DECIMALS);
 
     const cold = await getPlatformWallet(c.env, PlatformWalletType.SOL_COLLECT);
     const hot = await getPlatformWallet(c.env, PlatformWalletType.WITHDRAW_HOT);

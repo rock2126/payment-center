@@ -14,6 +14,7 @@ import { PrivyClient } from '@privy-io/node';
 import type { AuthorizationContext } from '@privy-io/node';
 import type { Env } from '../index';
 import { recordJupiterRateLimit } from '../utils/api-usage-tracker';
+import { parseDecimalAmount, formatBaseUnits } from '../utils/amount';
 
 const JUPITER_API_URL = 'https://lite-api.jup.ag/swap/v1';
 
@@ -110,13 +111,18 @@ export class JupiterSwapService {
     const outToken = SOL_TOKEN_MINTS[toSymbol.toUpperCase()];
     if (!inToken || !outToken) throw new Error(`Unknown token: ${fromSymbol} or ${toSymbol}`);
 
-    // 转换为最小单位
-    const amountRaw = BigInt(Math.round(parseFloat(humanAmount) * 10 ** inToken.decimals)).toString();
+    // 转换为最小单位。
+    // SECURITY: 原来是 BigInt(Math.round(parseFloat(x) * 10**decimals))：`"NaN"`/`""` 会抛、
+    // `"0x…"` 被读成 0、超过 2^53 的值先经 float 已丢精度。改为精确字符串→bigint。
+    const amountRaw = parseDecimalAmount(humanAmount, inToken.decimals, { field: 'humanAmount' }).toString();
     const quote = await this.getQuote(inToken.mint, outToken.mint, amountRaw, slippageBps);
 
     const outHuman = (BigInt(quote.outAmount) / BigInt(10 ** outToken.decimals)).toString();
-    const priceImpact = parseFloat(quote.priceImpactPct ?? '0');
-    const estimatedFeeUsd = (parseFloat(humanAmount) * priceImpact / 100).toFixed(4);
+    // priceImpactPct 来自 Jupiter，是比率不是金额，仅用于展示；但要防它把展示值变成 "NaN"。
+    const rawImpact = Number(quote.priceImpactPct ?? '0');
+    const priceImpact = Number.isFinite(rawImpact) ? rawImpact : 0;
+    const humanForFee = Number(formatBaseUnits(parseDecimalAmount(humanAmount, inToken.decimals, { field: 'humanAmount' }), inToken.decimals));
+    const estimatedFeeUsd = (humanForFee * priceImpact / 100).toFixed(4);
 
     return { quote, estimatedOut: outHuman, estimatedFeeUsd };
   }

@@ -21,6 +21,13 @@ import { transferMusd, getUserMusdWallet } from './musd';
 import { createTransactionService } from './safeheron/transaction.service';
 import { createMpcSignEd25519, pollMpcSignSig, isMpcSignNotEnabled } from './safeheron/mpcsign.service';
 import { recordMusdTx } from './musd-tx-log';
+import {
+  AmountError,
+  MUSD_DECIMALS,
+  formatBaseUnitsFixed,
+  parseDecimalAmount,
+  parseMicroAmount,
+} from '../utils/amount';
 
 /** MUSD 监控页「交易记录」type 分类，跟 classifyMusdTxTypes 里按平台钱包地址分类的规则对齐 */
 function payoutTypeForWallet(walletType: PlatformWalletType): 'issue' | 'agent_rebate' | 'activity' {
@@ -29,17 +36,46 @@ function payoutTypeForWallet(walletType: PlatformWalletType): 'issue' | 'agent_r
   return 'issue'; // musd_manager / musd_ld
 }
 
-/** 微单位(6 位精度) bigint → Safeheron 人类可读金额字符串 */
+/**
+ * 微单位(6 位精度) bigint → Safeheron 人类可读金额字符串
+ *
+ * SECURITY: 原实现是 `(Number(baseUnits) / 1_000_000).toFixed(6)`。Number(bigint) 在
+ * >9e15 微单位（~90 亿 MUSD）时静默丢精度，付给 Safeheron 的就是个圆整过的数字。
+ * 改成精确字符串数学，输出格式与 toFixed(6) 完全一致（"10" → "10.000000"）。
+ */
 function toHumanAmount(baseUnits: bigint): string {
-  return (Number(baseUnits) / 1_000_000).toFixed(6);
+  return formatBaseUnitsFixed(baseUnits, MUSD_DECIMALS);
 }
 
-function normalizeToBaseUnits(amount: bigint | string): bigint {
-  if (typeof amount === 'bigint') return amount;
-  // 字符串：支持「微单位整数」或「人类可读小数」两种；含小数点按人类可读解析
-  if (amount.includes('.')) return BigInt(Math.round(parseFloat(amount) * 1_000_000));
-  return BigInt(amount);
+/**
+ * 解析平台发放/扣收的 amount → MUSD 微单位。
+ *
+ * ⚠️ 这里保留了历史上的「双约定」（无小数点 = 微单位整数，有小数点 = 人类可读），
+ * 因为两侧调用方各自依赖其中一种、且都不在本次可改范围内：
+ *   - `routes/settlement.ts` 明确传 micro 纯整数（文件内注释写死了这个前提）；
+ *   - `routes/privy-routes.ts` changeType=4/6 把 Java 传来的金额原样透传（人类可读小数）。
+ * 因此这里**不改语义**，只把「无校验」补成「严格校验」：
+ *
+ * SECURITY: 原实现 `amount.includes('.') ? BigInt(Math.round(parseFloat(a)*1e6)) : BigInt(a)`
+ * 没有任何格式校验 —— `"0x2540BE400"` 会被 BigInt 当十六进制吃下去、链上真付 10,000 MUSD；
+ * `"1e3"` / `""` 直接抛原生异常变成 500；`"10.0000009"` 被 Math.round 悄悄改成 10.000001。
+ * 现在全部走 utils/amount.ts 的正则+BigInt 精确解析，非法输入抛 AmountError（调用方回 400）。
+ *
+ * 新代码请优先直接传 `bigint` 微单位，彻底绕开这个双约定（rebate/activity 路由已改成这样）。
+ */
+export function parseMusdPayoutAmount(amount: bigint | string | number, field = 'amount'): bigint {
+  if (typeof amount === 'bigint') {
+    if (amount <= 0n) throw new AmountError('NOT_POSITIVE', field, `必须 > 0: ${amount.toString()}n`);
+    return amount;
+  }
+  const raw = typeof amount === 'string' ? amount.trim() : amount;
+  return typeof raw === 'string' && raw.includes('.')
+    ? parseDecimalAmount(raw, MUSD_DECIMALS, { field })   // 人类可读小数，如 "10.5" → 10500000n
+    : parseMicroAmount(raw, { field });                    // 微单位整数，如 "10500000"
 }
+
+/** 内部别名（保留原调用点命名） */
+const normalizeToBaseUnits = parseMusdPayoutAmount;
 
 export interface PayoutResult { txHash: string; walletType: PlatformWalletType; toAddress: string; }
 export interface ChargeResult { txHash: string; walletType: PlatformWalletType; fromUser: string; }

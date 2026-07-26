@@ -59,12 +59,16 @@ export function useDepositListener(options: UseDepositListenerOptions = {}) {
 
     try {
       const accessToken = await getAccessToken()
+      // 后端已对该接口加鉴权并校验地址归属，未登录/token 过期时不再发必然 401 的请求。
+      if (!accessToken) {
+        return null
+      }
 
       const response = await fetch(`${API_BASE_URL}/api/deposit-monitor/check/${chain.toLowerCase()}/${address}`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',
-          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+          Authorization: `Bearer ${accessToken}`
         },
         signal: abortControllerRef.current?.signal
       })
@@ -167,7 +171,16 @@ export function useDepositListener(options: UseDepositListenerOptions = {}) {
  */
 export async function getDepositHistory(address: string): Promise<DepositDetection[]> {
   try {
-    const response = await fetch(`${API_BASE_URL}/api/deposit-monitor/history/${address}`)
+    // 后端已对该接口加鉴权并校验地址归属（此前任何人可用任意地址查他人入金历史），
+    // 未登录状态下拿不到 token，直接返回空而不是发一个必然 401 的请求。
+    const accessToken = await getAccessToken()
+    if (!accessToken) {
+      return []
+    }
+
+    const response = await fetch(`${API_BASE_URL}/api/deposit-monitor/history/${address}`, {
+      headers: { Authorization: `Bearer ${accessToken}` }
+    })
 
     if (!response.ok) {
       throw new Error(`API error: ${response.status}`)
@@ -182,19 +195,20 @@ export async function getDepositHistory(address: string): Promise<DepositDetecti
 }
 
 /**
- * 手动触发充值检查
+ * 手动触发全量充值扫描 —— 已废弃，前端不应持有这个能力。
+ *
+ * `POST /api/deposit-monitor/scan` 会对所有被监控地址跑一轮多链 RPC 扫描，是计费型
+ * Ankr 调用的大头。它此前无鉴权，等于任何人都能替平台烧 RPC 额度；后端现已改为
+ * 只接受服务端密钥（TRADE_SERVICE_API_KEY / ADMIN_API_KEY），而密钥不能下发到浏览器。
+ *
+ * 单个地址的检测走 useDepositListener 的 `/check/:chain/:address`（带用户 token、
+ * 校验地址归属）；全量扫描由 Worker cron 和 trade-solana 定时触发，前端不需要。
+ *
+ * @deprecated 保留一个空实现只为不破坏现有 import；确认无调用点后应整体删除。
  */
 export async function triggerDepositScan(): Promise<{ scanned: number; deposits: DepositDetection[] }> {
-  try {
-    const response = await fetch(`${API_BASE_URL}/api/deposit-monitor/scan`, { method: 'POST' })
-
-    if (!response.ok) {
-      throw new Error(`API error: ${response.status}`)
-    }
-
-    return await response.json()
-  } catch (err) {
-    console.error('[DepositListener] Scan trigger failed:', err)
-    return { scanned: 0, deposits: [] }
-  }
+  console.warn(
+    '[DepositListener] triggerDepositScan 已废弃：全量扫描改由服务端 cron 触发，前端调用会被后端拒绝。'
+  )
+  return { scanned: 0, deposits: [] }
 }

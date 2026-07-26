@@ -26,8 +26,143 @@ import {
   swapOrders,
 } from '../database/privy-schema';
 import { markWalletsHotForUser } from './deposit-monitor';
+import { isInternalServiceCall, assertOwnsTradeAccount, resolveOwnedTradeAccountId } from '../utils/wallet-ownership';
+import { logAdminAudit } from '../utils/admin-auth';
 
-const fundFlowRoutes = new Hono<{ Bindings: Env }>();
+const fundFlowRoutes = new Hono<{
+  Bindings: Env;
+  Variables: {
+    /** 'service' = Java 交易服务/运营后台内部调用；'user' = 已验签的 Privy 用户 */
+    authMode: 'service' | 'user';
+    /** authMode === 'user' 时为 Privy token 里的 userId */
+    privyUserId?: string;
+  };
+}>();
+
+// ── 🔒 路由级鉴权（必须在所有 route handler 之前声明）─────────────────────────────
+//
+// Hono 忽略注册在 route 之后的中间件，所以这段必须留在所有 fundFlowRoutes.get 之前。
+//
+// 修复前：index.ts 挂载点无中间件 + 本文件无任何 token 校验 = 任何人都能读任意用户的财务数据：
+//   GET /api/fund-flow/summary?userId=<任意用户>            → 该用户全部币种可用/冻结余额
+//   GET /api/fund-flow/history?accountId=<任意账户>         → 该账户完整资金流水（金额/对手地址/txHash）
+//   GET /api/fund-flow/deposit/:depositId                   → 任意入金订单详情
+//   GET /api/fund-flow/withdrawal/:withdrawId               → 任意出金订单详情
+// userId / accountId 是可枚举的数字型交易账户 ID，等于全量客户财务数据 + PII 敞口。
+//
+// 两条通道（管理后台与 Java 服务也要调这些接口，所以不能只认 Privy token）：
+//   · 用户通道：Privy access token → 账户从 token 推导，请求里的 id 必须属于本人，否则拒绝
+//   · 服务通道：TRADE_SERVICE_API_KEY / ADMIN_API_KEY / INTERNAL_API_KEY → 按传入 id 查（可信调用方），
+//     并额外落一条 logAdminAudit，便于事后追「谁用哪把 key 查了谁的账」
+//
+// 用 isInternalServiceCall 而不是直接 verifyServiceKey：前端带的是 Privy JWT，
+// 把 JWT 喂给 verifyServiceKey 会产生 admin-audit deny → Lark 告警刷屏。
+//
+// 例外：/withdraw-estimate 与 /deposit-estimate 是纯手续费预估，入参只有金额/链/币种，
+// 不含任何用户身份、也不读任何用户数据，保持匿名可用（前端未登录也要显示费率）。
+const PUBLIC_ESTIMATE_PATHS = ['/withdraw-estimate', '/deposit-estimate'];
+
+fundFlowRoutes.use('*', async (c, next) => {
+  // 纯预估端点：不含用户身份、不读用户数据，保持公开
+  if (PUBLIC_ESTIMATE_PATHS.some((p) => c.req.path.endsWith(p))) {
+    return next();
+  }
+
+  if (await isInternalServiceCall(c)) {
+    c.set('authMode', 'service');
+    await logAdminAudit(
+      {
+        method: c.req.method,
+        path: `${c.req.path}${c.req.url.includes('?') ? `?${c.req.url.split('?')[1]}` : ''}`,
+        ip: c.req.header('CF-Connecting-IP'),
+        db: c.env.D1_SAFEHERON_DATABASE,
+      },
+      c.req.header('X-API-Key') || c.req.header('Authorization')?.replace(/^Bearer\s+/i, ''),
+      'allow',
+    );
+    return next();
+  }
+
+  const authHeader = c.req.header('Authorization');
+  if (authHeader?.startsWith('Bearer ')) {
+    try {
+      const { PrivyClient } = await import('@privy-io/server-auth');
+      const privy = new PrivyClient(c.env.PRIVY_APP_ID || '', c.env.PRIVY_APP_SECRET || '');
+      const claims = await privy.verifyAuthToken(authHeader.substring(7));
+      if (claims?.userId) {
+        c.set('authMode', 'user');
+        c.set('privyUserId', claims.userId);
+        return next();
+      }
+    } catch {
+      // 落到下面的 401，不泄漏具体原因
+    }
+  }
+
+  return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
+});
+
+/**
+ * 把请求里的账户 ID 收敛成「调用者有权访问的账户 ID」。
+ *
+ * · service 调用：按传入值返回（可信内部调用方，已在中间件里落审计日志）
+ * · user 调用：
+ *     - 没传 id → 从 token 推导（derive），不再要求前端自报账户
+ *     - 传了 id → 必须属于本人（assertOwnsTradeAccount，fail-closed）
+ * 返回 { error: Response } 时调用方必须直接 return 该 Response。
+ */
+async function resolveCallerAccountId(
+  c: any,
+  requestedId: string | undefined,
+): Promise<{ accountId: string } | { error: Response }> {
+  if (c.get('authMode') === 'service') {
+    if (!requestedId) {
+      return { error: c.json({ success: false, code: 400, msg: '内部服务调用必须显式传账户 ID' }, 400) };
+    }
+    return { accountId: requestedId };
+  }
+
+  const privyUserId = (c.get('privyUserId') as string | undefined) ?? '';
+
+  if (!requestedId) {
+    // 从 token 推导：tradeAccountId 跨链共用同一个值，任一链前缀解析到即可
+    for (const prefix of ['solana', 'evm', 'tron'] as const) {
+      const owned = await resolveOwnedTradeAccountId(c.env, privyUserId, prefix);
+      if (owned) return { accountId: owned };
+    }
+    return { error: c.json({ success: false, code: 403, msg: '未查询到当前登录用户的账户绑定关系' }, 403) };
+  }
+
+  const owns = await assertOwnsTradeAccount(c.env, privyUserId, requestedId, 'solana');
+  if (!owns.ok) {
+    return { error: c.json({ success: false, code: owns.status, msg: owns.msg }, owns.status) };
+  }
+  return { accountId: requestedId };
+}
+
+/**
+ * 校验某条订单记录（入金/出金）属于调用者。
+ * service 调用放行；user 调用要求记录的 userId / tradeAccountId 之一属于本人。
+ * 记录上没有任何归属字段 → 拒绝（fail-closed）。
+ */
+async function assertOwnsOrderRow(
+  c: any,
+  row: { userId?: string | null; tradeAccountId?: string | null },
+): Promise<Response | null> {
+  if (c.get('authMode') === 'service') return null;
+
+  const privyUserId = (c.get('privyUserId') as string | undefined) ?? '';
+  const candidates = [row.tradeAccountId, row.userId].filter(Boolean) as string[];
+  if (candidates.length === 0) {
+    return c.json({ success: false, code: 403, msg: '无权查看该订单' }, 403);
+  }
+  for (const candidate of candidates) {
+    const owns = await assertOwnsTradeAccount(c.env, privyUserId, candidate, 'solana');
+    if (owns.ok) return null;
+  }
+  // 统一按 404 回，避免变成「订单是否存在 / 属于谁」的探测器
+  return c.json({ success: false, code: 404, msg: 'Not found' }, 404);
+}
 
 // ----------------------------------------------------------------
 // Helpers: UI status & timeline for chainDeposits
@@ -135,10 +270,11 @@ function buildWithdrawTimeline(uiStatus: string, hasBridgeStep: boolean) {
 fundFlowRoutes.get('/history', async (c) => {
   const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
-  const userId = c.req.query('accountId');
-  if (!userId) {
-    return c.json({ error: 'accountId is required' }, 400);
-  }
+  // 🔒 账户从鉴权上下文推导：用户通道下 accountId 可省略（由 token 推导），
+  //    传了就必须属于本人；服务通道按传入值查。所有后续查询都以此为唯一作用域。
+  const resolved = await resolveCallerAccountId(c, c.req.query('accountId'));
+  if ('error' in resolved) return resolved.error;
+  const userId = resolved.accountId;
 
   const limit = Math.min(parseInt(c.req.query('limit') ?? '50'), 200);
   const offset = parseInt(c.req.query('offset') ?? '0');
@@ -275,15 +411,21 @@ fundFlowRoutes.get('/history', async (c) => {
 fundFlowRoutes.get('/summary', async (c) => {
   const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
-  const userId = c.req.query('userId');
-  if (!userId) {
-    return c.json({ error: 'userId is required' }, 400);
-  }
+  // 🔒 余额只能查自己的：userId 从 token 推导（可省略），传了就必须属于本人；
+  //    服务通道按传入值查。
+  const resolved = await resolveCallerAccountId(c, c.req.query('userId'));
+  if ('error' in resolved) return resolved.error;
+  const userId = resolved.accountId;
+
+  // tradeAccountId 只是同一 userId 下的子账户过滤条件；用户通道下若显式传入，
+  // 同样要求它属于本人，避免拿别人的子账户 ID 拼查询。
   const tradeAccountId = c.req.query('tradeAccountId') || undefined;
+  if (tradeAccountId && c.get('authMode') === 'user') {
+    const ownsSub = await resolveCallerAccountId(c, tradeAccountId);
+    if ('error' in ownsSub) return ownsSub.error;
+  }
 
   try {
-    let query = db.select().from(userBalances).where(eq(userBalances.userId, userId));
-
     // If tradeAccountId is specified, further filter
     const rows = await db
       .select()
@@ -348,6 +490,10 @@ fundFlowRoutes.get('/deposit/:depositId', async (c) => {
       return c.json({ error: 'Deposit not found' }, 404);
     }
 
+    // 🔒 depositId 可枚举；登录用户只能看自己的入金单（不属于本人一律按 404 回）。
+    const denied = await assertOwnsOrderRow(c, row);
+    if (denied) return denied;
+
     const { uiStatus, uiStatusLabel } = computeDepositUiStatus(row.status);
     const timeline = buildDepositTimeline(uiStatus);
 
@@ -388,6 +534,10 @@ fundFlowRoutes.get('/withdrawal/:withdrawId', async (c) => {
     if (!row) {
       return c.json({ error: 'Withdrawal not found' }, 404);
     }
+
+    // 🔒 withdrawId 可枚举；登录用户只能看自己的出金单（不属于本人一律按 404 回）。
+    const denied = await assertOwnsOrderRow(c, row);
+    if (denied) return denied;
 
     // 2. Parallel: look up related bridge order and swap order
     const [bridgeRows, swapRows] = await Promise.all([

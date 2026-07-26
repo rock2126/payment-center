@@ -78,6 +78,14 @@ def start_kms_proxy() -> None:
 
 def encrypt_payload(plaintext: bytes) -> dict:
     """
+    ⚠️ 安全边界说明（2026-07-26 补）：本函数运行在**宿主机**上，不在 Enclave 内。
+       执行期间宿主机内存里同时存在：
+         · plaintext（要保护的机密本身）
+         · KMS 返回的 DEK 明文（`del` 只是删引用，Python 不保证立即擦除/回收）
+       所以「明文从不离开 Enclave」这个说法只适用于解密路径，不适用于这里。
+       生产用法应当是：机密在 Enclave 内生成，加密后才交给宿主机保存；
+       宿主机永远不接触明文。详见 README「已知局限：写路径在宿主机暴露明文」。
+
     1. 调用 KMS GenerateDataKey → 获取 DEK 明文（临时使用）+ DEK 密文（传给 Enclave）
     2. 使用 DEK 明文执行 AES-256-GCM 加密
     3. 立即销毁 DEK 明文的引用
@@ -174,6 +182,9 @@ def main() -> None:
 
     # 3. 准备敏感数据并加密 ───────────────────────────────────────────────
     # 实际场景中，此处可替换为私钥、Token、数据库密码等敏感信息
+    # 注意：下面这串是 demo 占位字符串，不是任何真实密钥（0xDEADBEEFCAFEBABE 是
+    # 经典的填充值）。别把真实私钥填在这里 —— 本函数跑在宿主机上，见
+    # encrypt_payload() 顶部的安全边界说明。
     secret = b"Private Key: 0xDEADBEEFCAFEBABE1234567890ABCDEF"
     log.info("原始数据 : %s", secret.decode())
 
@@ -200,10 +211,21 @@ def main() -> None:
         log.error("  实际: %r", decrypted)
         sys.exit(1)
 
+    # ── 2026-07-26：修正误导性结论 ────────────────────────────────────────────
+    # 原来这里打印的是「数据在 Enclave 外始终处于加密状态 / 明文仅在 Enclave 内可见，
+    # 不会泄露给宿主机」。对**读（解密）**路径来说是对的，但对**写（加密）**路径
+    # 完全不成立：encrypt_payload() 就跑在宿主机上，
+    #   · secret 明文（上面 main() 里那个字符串）在宿主机内存里；
+    #   · KMS GenerateDataKey 返回的 DEK 明文也在宿主机内存里。
+    # 宿主机被拿下时这两样都能被读到。真正修好需要把「生成/导入机密」整体搬进
+    # Enclave（机密在 Enclave 内产生，明文永不出 Enclave），那是一次架构改动，
+    # 不在本次加固范围内。详见 README「已知局限：写路径在宿主机暴露明文」。
     log.info("=" * 60)
-    log.info("✓ 全流程验证成功！")
-    log.info("  * 数据在 Enclave 外始终处于加密状态")
-    log.info("  * 明文仅在 Enclave 内可见，不会泄露给宿主机")
+    log.info("✓ 解密路径验证成功")
+    log.info("  * 解密：DEK 只有 Enclave 能向 KMS 解开，明文只在 Enclave 内出现")
+    log.info("  * 加密：⚠️ 本脚本在宿主机上加密 —— secret 明文与 DEK 明文都")
+    log.info("            短暂存在于宿主机内存，宿主机被入侵即可读取。")
+    log.info("            生产环境请让机密在 Enclave 内生成，勿走本路径。")
     log.info("=" * 60)
 
 

@@ -46,7 +46,11 @@ VSOCK_LISTEN_PORT     = int(os.getenv("VSOCK_LISTEN_PORT", "5000"))
 KMS_PROXY_VSOCK_PORT  = int(os.getenv("KMS_PROXY_VSOCK_PORT", "8000"))   # kms_proxy.py 监听的 VSOCK 端口
 BRIDGE_LOCAL_PORT     = int(os.getenv("BRIDGE_LOCAL_PORT",   "8001"))    # 本地桥接 TCP 端口
 AWS_REGION            = os.getenv("AWS_REGION", "us-east-1")
-USE_ATTESTATION       = os.getenv("USE_ATTESTATION", "false").lower() == "true"
+# 2026-07-26：默认从 "false" 改为 "true"（fail closed）。
+# 以前不传环境变量就静默走纯 IAM 的 kms:Decrypt，宿主机被拿下即可解密，
+# enclave 的隔离等于没有意义。现在默认要求 attestation；
+# 要退回 IAM 模式必须显式 USE_ATTESTATION=false。
+USE_ATTESTATION       = os.getenv("USE_ATTESTATION", "true").lower() == "true"
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -347,6 +351,13 @@ if __name__ == "__main__":
     log.info("  KMS 代理端口      : %d → VSOCK CID 3:%d",
              BRIDGE_LOCAL_PORT, KMS_PROXY_VSOCK_PORT)
     log.info("=" * 60)
+
+    # 2026-07-26：启动即校验，别等到第一次 decrypt 才发现二进制不在
+    if USE_ATTESTATION and not os.path.exists("/app/kmstool_enclave_cli"):
+        log.error("USE_ATTESTATION=true 但 /app/kmstool_enclave_cli 不存在。")
+        log.error("请用启用了 kmstool-builder 阶段的 enclave/Dockerfile 重新构建 EIF，")
+        log.error("或显式设置 USE_ATTESTATION=false 退回 IAM 模式（不推荐，仅测试用）。")
+        raise SystemExit(1)
 
     start_bridge()
     time.sleep(0.3)           # 等待桥接就绪

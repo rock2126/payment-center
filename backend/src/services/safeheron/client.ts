@@ -15,6 +15,8 @@
  *   SAFEHERON_COSIGNER_PUBLIC_KEY   — Co-Signer 二进制程序的 RSA 公钥（PEM），用于验证 Co-Signer 回调
  *   SAFEHERON_CALLBACK_PRIVATE_KEY  — 回调服务私钥（PEM），用于签名 Co-Signer 响应（默认使用 SAFEHERON_RSA_PRIVATE_KEY）
  *   SAFEHERON_API_BASE_URL          — 默认 https://api.safeheron.vip
+ *   SAFEHERON_CALLBACK_MAX_SKEW_MS  — 回调时间戳容差（默认 300000 = 5min），超出即拒（防重放）
+ *   SAFEHERON_SKIP_RESPONSE_SIG_VERIFY — 仅应急："true" 时跳过 API 响应验签（每次调用都会告警，勿常开）
  */
 
 import type { Env } from '../../index';
@@ -129,6 +131,25 @@ function isValidBase64(s: unknown): s is string {
   return typeof s === 'string' && s.length > 0
     && s.length % 4 === 0
     && /^[A-Za-z0-9+/]*={0,2}$/.test(s);
+}
+
+/** SHA-256 十六进制摘要（回调 sig 落库去重用，避免整段签名进 D1） */
+async function sha256Hex(data: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data));
+  return Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/**
+ * 回调 timestamp 归一化为毫秒。
+ * Safeheron 文档示例是 13 位毫秒（"1623038312088"），但为防对端改口径成秒级
+ * 导致时效校验把 1970 年的时间当"过期"全量拒收，这里按位数兼容秒/毫秒两种。
+ */
+function parseCallbackTimestampMs(raw: unknown): number | null {
+  const n = typeof raw === 'number' ? raw : parseInt(String(raw ?? '').trim(), 10);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n < 1e11 ? n * 1000 : n; // < 1e11 只能是秒级（1e11 秒 ≈ 公元 5138 年）
 }
 
 /** 生成 AES-256-GCM 密钥 + 随机 16 字节 IV */
@@ -253,6 +274,41 @@ export function buildSafeheronWebhookVerifyContent(webhookBody: SafeheronWebhook
   return `bizContent=${webhookBody.bizContent}&key=${webhookBody.key}&timestamp=${webhookBody.timestamp}`;
 }
 
+/**
+ * 构造 API 响应验签原文（官方规范 references/AUTH.md "Response Verification & Decryption"）：
+ *   按 key 字典序升序拼 `k=v&k=v`，排除 sig / rsaType / aesType，
+ *   全字段齐全时即 `bizContent=...&code=...&key=...&message=...&timestamp=...`。
+ * 与请求签名（post() 内 signParams）同一套约定：字典序、排除加密算法声明字段。
+ * 只拼实际存在的字段（部分接口不返回 key/bizContent），值一律 String() 化（code 是数字）。
+ */
+export function buildSafeheronResponseVerifyContent(responseBody: SafeheronEncryptedResponse): string {
+  const EXCLUDED = new Set(['sig', 'rsaType', 'aesType']);
+  const src = responseBody as unknown as Record<string, unknown>;
+  return Object.keys(src)
+    .filter((k) => !EXCLUDED.has(k) && src[k] !== undefined && src[k] !== null)
+    .sort()
+    .map((k) => `${k}=${String(src[k])}`)
+    .join('&');
+}
+
+/**
+ * 验签原文候选：
+ *   1) 响应里实际出现的全部字段（排除 sig/rsaType/aesType）——AUTH.md 字面口径；
+ *   2) 官方文档逐字列出的固定五字段子集 `bizContent&code&key&message&timestamp`。
+ * 两者在字段集一致时完全相同；只有对端多返回了未参与签名的字段（如 traceId）时才分叉。
+ * 两个候选都必须由 Safeheron 私钥签出才可能通过，多试一个不降低安全性，
+ * 但能避免"对端多加一个字段 → 我方所有托管调用全炸"的可用性事故。
+ */
+function safeheronResponseVerifyCandidates(responseBody: SafeheronEncryptedResponse): string[] {
+  const all = buildSafeheronResponseVerifyContent(responseBody);
+  const src = responseBody as unknown as Record<string, unknown>;
+  const canonical = ['bizContent', 'code', 'key', 'message', 'timestamp']
+    .filter((k) => src[k] !== undefined && src[k] !== null)
+    .map((k) => `${k}=${String(src[k])}`)
+    .join('&');
+  return canonical && canonical !== all ? [all, canonical] : [all];
+}
+
 /** Co-Signer V3 回调请求（来自 Co-Signer 二进制程序） */
 export interface CosignerV3Request {
   bizContent: string;  // Base64(JSON({approvalId, type, detail}))，非 AES 加密
@@ -265,7 +321,28 @@ export interface CosignerV3Request {
 export interface CosignerV3BizContent {
   approvalId: string;
   type: 'TRANSACTION' | 'MPC_SIGN' | 'WEB3_SIGN' | 'CALLBACK_TEST';
-  detail?: TransactionApprovalDetail | Record<string, unknown>;
+  detail?: TransactionApprovalDetail | MpcSignApprovalDetail | Record<string, unknown>;
+  /** 官方文档里这层叫 customerContent（SDK 口径），实测 Co-Signer V3 走的是 detail；两者都兜住 */
+  customerContent?: TransactionApprovalDetail | MpcSignApprovalDetail | Record<string, unknown>;
+}
+
+/**
+ * MPC_SIGN 审批详情（references/js/COSIGNER.md「MPC_SIGN_APPROVAL Payload」）。
+ * 关键点：dataList[].data 是【被签原始数据】——Ed25519 场景下就是序列化后的
+ * Solana message hex（platform-payout.ts 送签的正是它），因此 Co-Signer 完全有能力
+ * 反序列化出 源/目标/mint/金额 做实质校验，而不是只能盲批一个哈希。
+ */
+export interface MpcSignApprovalDetail {
+  txKey?: string;
+  customerRefId?: string;
+  transactionStatus?: string;
+  sourceAccountKey?: string;
+  createTime?: number;
+  signAlg?: string;                                      // Secp256k1 | Ed25519
+  dataList?: Array<{ note?: string; data: string }>;      // 原始待签数据（hex）
+  hashs?: Array<{ note?: string; hash: string }>;         // 仅哈希（无法还原语义 → 一律拒）
+  customerExt1?: string;
+  customerExt2?: string;
 }
 
 /** 交易审批详情 */
@@ -300,6 +377,14 @@ export interface SafeheronClientOverrides {
   baseUrl?: string;
 }
 
+/** 回调重放缓存的一条记录（safeheron_callback_seen） */
+export interface CallbackSeenRecord {
+  kind: string;
+  ref: string | null;
+  decision: string | null;
+  seenAt: number;
+}
+
 export class SafeheronClient {
   private readonly apiKey: string;
   private readonly privateKeyPem: string;
@@ -309,8 +394,18 @@ export class SafeheronClient {
   private readonly cosignerPublicKeyPem: string;
   private readonly callbackPrivateKeyPem: string;
   private readonly baseUrl: string;
+  /** 回调重放缓存所在库（与业务表同库，见 ensureCallbackSeenTable） */
+  private readonly db?: D1Database;
+  /** 回调时间戳容差（ms），超出即拒 */
+  private readonly callbackMaxSkewMs: number;
+  /** 应急开关：跳过 API 响应验签（默认 false，开启会持续告警） */
+  private readonly skipResponseSigVerify: boolean;
 
   constructor(env: Env, overrides?: SafeheronClientOverrides) {
+    this.db = env.D1_SAFEHERON_DATABASE;
+    const skew = parseInt(String((env as any).SAFEHERON_CALLBACK_MAX_SKEW_MS ?? ''), 10);
+    this.callbackMaxSkewMs = Number.isFinite(skew) && skew > 0 ? skew : 300_000;
+    this.skipResponseSigVerify = String((env as any).SAFEHERON_SKIP_RESPONSE_SIG_VERIFY ?? '') === 'true';
     this.apiKey = overrides?.apiKey ?? env.SAFEHERON_API_KEY ?? '';
     this.privateKeyPem = overrides?.privateKeyPem ?? env.SAFEHERON_RSA_PRIVATE_KEY ?? '';
     this.webhookDecryptKeyPem = env.SAFEHERON_WEBHOOK_RSA_PRIVATE_KEY ?? this.privateKeyPem;
@@ -384,8 +479,21 @@ export class SafeheronClient {
 
     const responseBody = await res.json() as SafeheronEncryptedResponse;
 
+    // 4.5 响应验签（必须在解密前）——响应的 AES key 是用【我方公钥】加密的，
+    // 任何能应答这个 HTTPS 请求的一方（自建代理 SAFEHERON_API_BASE_URL / 中间人 / DNS 劫持）
+    // 都能伪造一个格式完全合法的加密响应；伪造的 /v1/transactions/mpcsign/one 结果会被
+    // platform-payout.ts 直接拿去 addSignature + 广播。因此 sig 验不过一律抛错，不解密。
+    if (responseBody.sig !== undefined) {
+      await this.assertResponseSignature(responseBody, path);
+    } else if (responseBody.key || responseBody.bizContent) {
+      // 带密文载荷却没有 sig → 无法确认来源，fail-closed（这类响应才可能影响资金）
+      throw new Error(`[Safeheron] Response missing sig for encrypted payload (path=${path}) – refusing to decrypt`);
+    }
+
     if (responseBody.code !== 200) {
       // 带上 API key 指纹与请求路径，便于区分是哪个 key/哪类调用被策略拒绝（如 9028）
+      // 注：错误响应若不带 sig 不会被上面拦下（无密文载荷、无资金影响），
+      // 保证 9028/9001 这类业务码仍能按原样抛给调用方做回落/幂等判断。
       throw new Error(`[Safeheron] API error ${responseBody.code}: ${responseBody.message} (path=${path}, apiKey=${this.apiKey.slice(0, 8)}…)`);
     }
 
@@ -400,6 +508,49 @@ export class SafeheronClient {
   }
 
   /**
+   * 校验 API 响应签名（SHA256WithRSA，Safeheron 平台公钥）——验不过直接抛。
+   *
+   * 原文口径见 buildSafeheronResponseVerifyContent（字典序、排除 sig/rsaType/aesType），
+   * 与 post() 内请求签名同一套约定。
+   *
+   * SAFEHERON_SKIP_RESPONSE_SIG_VERIFY='true' 是应急逃生门（对端口径变更导致全量调用炸掉时
+   * 先恢复业务），开启期间每次调用都 console.error 告警，绝不允许常态开启。
+   */
+  private async assertResponseSignature(responseBody: SafeheronEncryptedResponse, path: string): Promise<void> {
+    if (this.skipResponseSigVerify) {
+      console.error(`[Safeheron] ⚠️ SAFEHERON_SKIP_RESPONSE_SIG_VERIFY=true — API 响应验签已被跳过 (path=${path})，托管响应真实性此刻仅依赖 TLS，请尽快关闭`);
+      return;
+    }
+    if (!this.platformPublicKeyPem) {
+      throw new Error(`[Safeheron] SAFEHERON_PLATFORM_PUBLIC_KEY not configured – cannot verify response signature (path=${path})`);
+    }
+    const sig = responseBody.sig;
+    if (!isValidBase64(sig)) {
+      throw new Error(`[Safeheron] Response sig malformed (not base64) for ${path}`);
+    }
+    const candidates = safeheronResponseVerifyCandidates(responseBody);
+    let valid = false;
+    try {
+      const verifyKey = await importRsaVerifyKey(this.platformPublicKeyPem);
+      for (let i = 0; i < candidates.length && !valid; i++) {
+        valid = await rsaVerify(verifyKey, sig, candidates[i]!);
+        if (valid && i > 0) {
+          console.warn(`[Safeheron] 响应验签用备用原文口径通过（候选#${i}，对端可能多返回了未签名字段）path=${path}`);
+        }
+      }
+    } catch (e: any) {
+      throw new Error(`[Safeheron] Response signature verify error for ${path}: ${e?.message ?? e}`);
+    }
+    if (!valid) {
+      const fingerprint = await rsaPublicKeyFingerprint(this.platformPublicKeyPem).catch(() => 'unknown');
+      throw new Error(
+        `[Safeheron] Response signature INVALID for ${path} (platformKeyFingerprint=${fingerprint}, ` +
+        `signedFields=${candidates[0]!.split('&').map((kv) => kv.split('=')[0]).join(',')}) – 拒绝解密响应`,
+      );
+    }
+  }
+
+  /**
    * 验证并解密来自 Safeheron 的 Webhook 回调
    *
    * 官方规范：
@@ -409,7 +560,7 @@ export class SafeheronClient {
    */
   async verifyAndDecryptWebhook(
     webhookBody: SafeheronWebhookBody,
-  ): Promise<{ valid: boolean; payload?: unknown }> {
+  ): Promise<{ valid: boolean; payload?: unknown; sigDigest?: string; reason?: string }> {
     let step = 'import-verify-key';
     try {
       // 预检：公开端点常被扫描器/错误调用方打入缺字段或乱码的 sig/key/bizContent，
@@ -417,7 +568,19 @@ export class SafeheronClient {
       // 静默拒绝（warn 不进告警），正常请求不受影响。
       if (!isValidBase64(webhookBody?.sig) || !isValidBase64(webhookBody?.key) || !isValidBase64(webhookBody?.bizContent)) {
         console.warn('[Safeheron] Webhook payload malformed (sig/key/bizContent not base64), rejecting silently');
-        return { valid: false };
+        return { valid: false, reason: 'malformed' };
+      }
+      // 时效校验：timestamp 本来就在验签原文里（buildSafeheronWebhookVerifyContent），
+      // 但此前无人比对当前时间 ⇒ 一份被抓到的合法签名体可以无限期重放。
+      // 超出容差直接拒（默认 ±5min，与 privy-webhooks.ts 的 svix 时效校验同一套做法）。
+      step = 'check-timestamp';
+      const tsMs = parseCallbackTimestampMs(webhookBody?.timestamp);
+      if (tsMs === null || Math.abs(Date.now() - tsMs) > this.callbackMaxSkewMs) {
+        // 用 error 级别：Safeheron 失败重试排期为 30s→1m→5m→1h→12h→24h，若对端重试沿用
+        // 原 timestamp，则 1h 之后的重试会被这里判过期丢弃（漏账）。必须能立刻看见，
+        // 需要放宽时调 SAFEHERON_CALLBACK_MAX_SKEW_MS。
+        console.error(`[Safeheron] Webhook timestamp out of range (ts=${webhookBody?.timestamp}, skewMs=${tsMs === null ? 'NaN' : Date.now() - tsMs}, allowed=±${this.callbackMaxSkewMs}) – rejected as replay/stale`);
+        return { valid: false, reason: 'stale-timestamp' };
       }
       const verifyKey = await importRsaVerifyKey(this.webhookPublicKeyPem);
       step = 'verify-sig';
@@ -428,7 +591,10 @@ export class SafeheronClient {
         const platformVerifyKey = await importRsaVerifyKey(this.platformPublicKeyPem);
         valid = await rsaVerify(platformVerifyKey, webhookBody.sig, verifyContent);
         if (valid) {
-          console.warn('[Safeheron] Webhook platform public key fallback accepted; update SAFEHERON_WEBHOOK_PUBLIC_KEY');
+          // 保留这条回退（两把公钥都由 Safeheron 下发，不构成绕过；历史上 test/prod 环境
+          // 曾出现只配了 SAFEHERON_PLATFORM_PUBLIC_KEY 的情况，去掉会直接漏账），
+          // 但它确实扩大了可接受签名者集合 ⇒ 提到 error 级别，让告警群持续可见直到配置修正。
+          console.error('[Safeheron] ⚠️ Webhook 验签走了 SAFEHERON_PLATFORM_PUBLIC_KEY 回退（本应用 SAFEHERON_WEBHOOK_PUBLIC_KEY）——可接受签名者集合被放大，请尽快把 Console 上的 Webhook 验签公钥配到 SAFEHERON_WEBHOOK_PUBLIC_KEY');
         }
       }
       if (!valid) {
@@ -442,7 +608,7 @@ export class SafeheronClient {
           webhookKeyFingerprint,
           platformKeyFingerprint,
         });
-        return { valid: false };
+        return { valid: false, reason: 'bad-signature' };
       }
       step = 'import-decrypt-key';
       const decryptKey = await importRsaDecryptKey(this.webhookDecryptKeyPem);
@@ -450,11 +616,127 @@ export class SafeheronClient {
       const { aesKey, iv } = await rsaDecryptKeyAndIv(webhookBody.key, decryptKey);
       step = 'aes-decrypt';
       const plaintext = await aesDecrypt(webhookBody.bizContent, aesKey, iv);
-      return { valid: true, payload: JSON.parse(plaintext) };
+      step = 'digest-sig';
+      const sigDigest = await sha256Hex(webhookBody.sig);
+      return { valid: true, payload: JSON.parse(plaintext), sigDigest };
     } catch (e) {
       console.error(`[Safeheron] Webhook verify/decrypt error at step=${step}:`, e);
-      return { valid: false };
+      return { valid: false, reason: `error:${step}` };
     }
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // 回调重放缓存（safeheron_callback_seen）
+  //
+  // 时效校验只把重放窗口压到 ±5min，窗口【内】的重放还得靠这张表拦：
+  // 一份被抓到的合法入金回调重放进来，D1 交易行按 txKey 幂等不会重复写，
+  // 但 handleDeposit()（金库→热钱包归集）没有自己的去重，会被再次触发。
+  //
+  // 语义分工：
+  //   webhook 路径  — 处理【前】原子占位（claim），处理失败再释放（release）⇒ 并发重放只有一份能进业务；
+  //   cosigner 路径 — 按 approvalId 记决定（记录后同 approvalId 的重复回调直接复用同一决定），
+  //                   既拦重放又不会把 Co-Signer 的正常重试判成非法（REJECT 是终态，误拒代价高）。
+  // 任何 D1 读写异常一律 fail-closed（抛给调用方 → 拒绝/要求重试），绝不"当作没重放"放行。
+  // ───────────────────────────────────────────────────────────────────────────
+
+  private static readonly CALLBACK_SEEN_DDL = `CREATE TABLE IF NOT EXISTS safeheron_callback_seen (
+    sig_digest TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    ref TEXT,
+    decision TEXT,
+    seen_at INTEGER NOT NULL
+  )`;
+
+  private static readonly CALLBACK_SEEN_INDEX_DDL =
+    `CREATE INDEX IF NOT EXISTS idx_sf_callback_seen_at ON safeheron_callback_seen (seen_at)`;
+
+  private requireDb(): D1Database {
+    if (!this.db) {
+      throw new Error('[Safeheron] D1_SAFEHERON_DATABASE 未绑定 – 无法做回调重放校验（fail-closed）');
+    }
+    return this.db;
+  }
+
+  /**
+   * 建表兜底：迁移（drizzle/safeheron/0001_cosigner_security_guards.sql）未执行时
+   * 首次命中 "no such table" 就地补建，避免"忘跑迁移 → 所有回调 fail-closed 全拒"的线上事故。
+   */
+  private async withCallbackSeenTable<T>(run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (e: any) {
+      if (!/no such table/i.test(String(e?.message ?? e))) throw e;
+      const db = this.requireDb();
+      console.warn('[Safeheron] safeheron_callback_seen 不存在，就地补建（请补跑 0001 迁移）');
+      await db.prepare(SafeheronClient.CALLBACK_SEEN_DDL).run();
+      await db.prepare(SafeheronClient.CALLBACK_SEEN_INDEX_DDL).run();
+      return await run();
+    }
+  }
+
+  /**
+   * 原子占位一条回调 sig（webhook 路径用）。
+   * @returns claimed=true 表示首见、可以进业务；false 表示重放/重复投递，附已有记录。
+   */
+  async claimCallbackSig(sigDigest: string, kind: string, ref?: string | null): Promise<{ claimed: boolean; existing?: CallbackSeenRecord }> {
+    const db = this.requireDb();
+    return this.withCallbackSeenTable(async () => {
+      const inserted = await db.prepare(
+        `INSERT INTO safeheron_callback_seen (sig_digest, kind, ref, decision, seen_at)
+         VALUES (?, ?, ?, NULL, ?) ON CONFLICT(sig_digest) DO NOTHING RETURNING sig_digest`,
+      ).bind(sigDigest, kind, ref ?? null, Date.now()).first<{ sig_digest: string }>();
+      if (inserted) return { claimed: true };
+      const existing = await this.lookupCallbackSig(sigDigest);
+      return { claimed: false, ...(existing ? { existing } : {}) };
+    });
+  }
+
+  /** 释放占位（webhook 处理失败时调用，让 Safeheron 的重试还能进业务） */
+  async releaseCallbackSig(sigDigest: string): Promise<void> {
+    if (!this.db) return;
+    try {
+      await this.db.prepare('DELETE FROM safeheron_callback_seen WHERE sig_digest = ? AND decision IS NULL')
+        .bind(sigDigest).run();
+    } catch (e: any) {
+      console.error(`[Safeheron] 释放回调占位失败 digest=${sigDigest.slice(0, 12)}…: ${e?.message ?? e}`);
+    }
+  }
+
+  /** 查已记录的回调（sigDigest 或 `cosigner:{approvalId}` 这类逻辑键） */
+  async lookupCallbackSig(sigDigest: string): Promise<CallbackSeenRecord | null> {
+    const db = this.requireDb();
+    return this.withCallbackSeenTable(async () => {
+      const row = await db.prepare(
+        'SELECT kind, ref, decision, seen_at AS seenAt FROM safeheron_callback_seen WHERE sig_digest = ? LIMIT 1',
+      ).bind(sigDigest).first<{ kind: string; ref: string | null; decision: string | null; seenAt: number }>();
+      return row ?? null;
+    });
+  }
+
+  /** 记录/更新一条回调（含 Co-Signer 决定），供重放时复用同一结论 */
+  async markCallbackSeen(sigDigest: string, kind: string, ref?: string | null, decision?: string | null): Promise<void> {
+    const db = this.requireDb();
+    await this.withCallbackSeenTable(async () => {
+      await db.prepare(
+        `INSERT INTO safeheron_callback_seen (sig_digest, kind, ref, decision, seen_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(sig_digest) DO UPDATE SET
+           decision = COALESCE(excluded.decision, safeheron_callback_seen.decision),
+           ref = COALESCE(excluded.ref, safeheron_callback_seen.ref)`,
+      ).bind(sigDigest, kind, ref ?? null, decision ?? null, Date.now()).run();
+    });
+    // 清理：只保留 48h（远大于 ±5min 时效窗口 + Safeheron 24h 重试排期），抽样触发省写入
+    if (Math.random() < 0.05) {
+      try {
+        await db.prepare('DELETE FROM safeheron_callback_seen WHERE seen_at < ?')
+          .bind(Date.now() - 48 * 3_600_000).run();
+      } catch { /* 清理失败无害 */ }
+    }
+  }
+
+  /** 供 Co-Signer 路径按 approvalId 做幂等的逻辑键 */
+  static cosignerSeenKey(approvalId: string): string {
+    return `cosigner:${approvalId}`;
   }
 
   /**
@@ -467,29 +749,38 @@ export class SafeheronClient {
    */
   async verifyCosignerCallback(
     request: CosignerV3Request,
-  ): Promise<{ valid: boolean; bizContent?: CosignerV3BizContent }> {
+  ): Promise<{ valid: boolean; bizContent?: CosignerV3BizContent; sigDigest?: string; reason?: string }> {
     try {
       // fail-closed：这个签名门控真实 MPC 签名放行(APPROVE/REJECT)，未配置公钥时绝不能放行
       if (!this.cosignerPublicKeyPem) {
         console.error('[Safeheron] SAFEHERON_COSIGNER_PUBLIC_KEY not configured – rejecting Co-Signer callback');
-        return { valid: false };
+        return { valid: false, reason: 'no-cosigner-public-key' };
       }
       // 预检：扫描器/错误调用方打入的缺字段或乱码 sig/bizContent 不是合法 base64，
       // 直接验签/atob 会抛 → 触发 console.error 告警刷屏。静默拒绝（warn 不进告警）。
       if (!isValidBase64(request?.sig) || !isValidBase64(request?.bizContent)) {
         console.warn('[Safeheron] Co-Signer callback malformed (sig/bizContent not base64), rejecting silently');
-        return { valid: false };
+        return { valid: false, reason: 'malformed' };
+      }
+      // 时效校验：timestamp 在验签原文里，但此前无人比对当前时间 ⇒ 抓到一份合法回调即可
+      // 无限期重放（重放一次 = 再放行一次金库签名）。Co-Signer 本身还要求我方响应在其
+      // 系统时间 ±5s 内，所以正常流量的时间戳永远是新的，容差 ±5min 足够宽松。
+      const tsMs = parseCallbackTimestampMs(request?.timestamp);
+      if (tsMs === null || Math.abs(Date.now() - tsMs) > this.callbackMaxSkewMs) {
+        console.error(`[Safeheron] Co-Signer callback timestamp out of range (ts=${request?.timestamp}, allowed=±${this.callbackMaxSkewMs}) – rejected as replay/stale`);
+        return { valid: false, reason: 'stale-timestamp' };
       }
       const verifyKey = await importRsaPssVerifyKey(this.cosignerPublicKeyPem);
       const verifyContent = `bizContent=${request.bizContent}&timestamp=${request.timestamp}&version=${request.version}`;
       const valid = await rsaPssVerify(verifyKey, request.sig, verifyContent);
-      if (!valid) return { valid: false };
+      if (!valid) return { valid: false, reason: 'bad-signature' };
 
       const decoded = JSON.parse(atob(request.bizContent)) as CosignerV3BizContent;
-      return { valid: true, bizContent: decoded };
+      const sigDigest = await sha256Hex(request.sig);
+      return { valid: true, bizContent: decoded, sigDigest };
     } catch (e) {
       console.error('[Safeheron] Co-Signer callback verify error:', e);
-      return { valid: false };
+      return { valid: false, reason: 'error' };
     }
   }
 

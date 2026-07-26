@@ -21,6 +21,8 @@ import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
 import { createServerWalletWithPolicy } from '../utils/wallet-policy';
 import { isPrivyAuthError } from '../utils/privy-error';
+import { timingSafeEqualStr } from '../utils/admin-auth';
+import { assertOwnsWalletId } from '../utils/wallet-ownership';
 import { addMonitoredWallet } from './deposit-monitor';
 
 const app = new Hono<{ Bindings: Env }>();
@@ -318,11 +320,38 @@ app.get('/check', async (c) => {
 /**
  * GET /api/tron-wallet/by-wallet-id/:walletId
  * Get wallet info by wallet ID (for internal use)
+ *
+ * ⚠️ BREAKING CHANGE（2026-07，安全修复）：本接口原来完全免鉴权，任何人都能拿
+ *    walletId 换出 address + userId —— 这正是攻击 /api/tron-transaction/sign
+ *    所需的目标定位输入。现在要求二选一：
+ *      - Authorization: Bearer <privy-access-token>，且 walletId 必须属于该用户；或
+ *      - X-API-Key: <ADMIN_API_KEY>（内部/运维调用）
  */
 app.get('/by-wallet-id/:walletId', async (c) => {
   try {
     const walletId = c.req.param('walletId');
-    
+
+    // 管理侧通道：常量时间比较，绝不用 === 比密钥
+    const apiKey = c.req.header('X-API-Key');
+    const isAdmin = !!c.env.ADMIN_API_KEY && timingSafeEqualStr(apiKey, c.env.ADMIN_API_KEY);
+
+    if (!isAdmin) {
+      const authHeader = c.req.header('Authorization');
+      if (!authHeader?.startsWith('Bearer ')) {
+        return c.json({ error: 'Missing or invalid authorization header' }, 401);
+      }
+      const privyAuth = getPrivyServerAuthClient(c.env);
+      const claims = await privyAuth.verifyAuthToken(authHeader.substring(7));
+
+      // 🔒 只能查自己名下的 walletId；映射缺失一律 fail closed
+      const owns = await assertOwnsWalletId(c.env, claims.userId, walletId, 'tron');
+      if (!owns.ok) {
+        console.error(`[TRON Wallet] ❌ by-wallet-id denied: user=${claims.userId} walletId=${walletId}: ${owns.msg}`);
+        const status = owns.status ?? 403;
+        return c.json({ error: owns.msg ?? 'Wallet does not belong to the authenticated user' }, status);
+      }
+    }
+
     const walletAddress = await c.env.KV?.get(`tron:wallet:address:${walletId}`);
     const walletPublicKey = await c.env.KV?.get(`tron:wallet:publicKey:${walletId}`);
     const walletOwner = await c.env.KV?.get(`tron:wallet:owner:${walletId}`);
@@ -341,6 +370,9 @@ app.get('/by-wallet-id/:walletId', async (c) => {
     });
   } catch (error: any) {
     console.error('[TRON Wallet] Failed to get wallet by ID:', error);
+    if (isPrivyAuthError(error)) {
+      return c.json({ error: 'Invalid or expired token' }, 401);
+    }
     return c.json({
       error: 'Failed to get wallet',
       message: error.message || 'Unknown error',
