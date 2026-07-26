@@ -121,14 +121,14 @@ describe('Safeheron Gas Wallet monitoring', () => {
       'TRX',
     ]);
     expect(results.find(({ label }) => label === 'CatFee TRX')).toMatchObject({
-      targetMin: 20,
-      topup: 20,
+      targetMin: 10,
+      topup: 10,
     });
     expect(results.map(({ label, min, topup, targetMin }) => ({ label, min, topup, targetMin }))).toEqual([
       { label: 'ETH', min: 0.01, topup: 0.001, targetMin: 0.001 },
       { label: 'SOL', min: 0.1, topup: 0.01, targetMin: 0.01 },
       { label: 'TronSave TRX', min: 100, topup: 10, targetMin: 10 },
-      { label: 'CatFee TRX', min: 100, topup: 20, targetMin: 20 },
+      { label: 'CatFee TRX', min: 100, topup: 10, targetMin: 10 },
     ]);
     const rows = mocks.sendLarkTable.mock.calls[0][2];
     expect(rows.filter(({ name }: { name: string }) => name.startsWith('Gas Wallet 储备'))).toEqual([

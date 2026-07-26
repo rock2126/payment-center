@@ -146,8 +146,8 @@ TRON_INITIAL_FUNDING = "40"  # TRX amount to send to wallet when bridging (gas f
 # Secrets configured via: wrangler secret put CATFEE_API_KEY
 # Secrets configured via: wrangler secret put CATFEE_API_SECRET
 # Secrets configured via: wrangler secret put TRONSAVE_API_KEY
-CATFEE_MIN_TRX = "20"
-CATFEE_TOPUP_TRX = "20"
+CATFEE_MIN_TRX = "10"
+CATFEE_TOPUP_TRX = "10"
 CATFEE_RECHARGE_ADDRESS = "TJy98HVwdgwqG8w7vD3JvnNpGAgJcnkQDT"
 # wrangler secret put CATFEE_RECHARGE_WHITELIST_KEY  # Safeheron App 审批后配置
 
@@ -524,8 +524,8 @@ GAS_WALLET_SOL_TARGET_MIN = "0.01"
 GAS_WALLET_TRX_MIN = "100"
 GAS_WALLET_TRX_TOPUP = "10"
 GAS_WALLET_TRX_TARGET_MIN = "10"
-CATFEE_MIN_TRX = "20"
-CATFEE_TOPUP_TRX = "20"
+CATFEE_MIN_TRX = "10"
+CATFEE_TOPUP_TRX = "10"
 CATFEE_RECHARGE_ADDRESS = "TJy98HVwdgwqG8w7vD3JvnNpGAgJcnkQDT"
 # Secrets: CATFEE_API_KEY, CATFEE_API_SECRET, CATFEE_RECHARGE_WHITELIST_KEY
 GAS_WALLET_AUTO_TOPUP_ENABLED = "true" # 自动从 Gas Wallet 资助目标；缺少账户或白名单配置时仍会拒绝转账
