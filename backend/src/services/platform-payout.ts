@@ -127,6 +127,87 @@ class BlockhashExpiredError extends Error {
   constructor(message: string, readonly reusedSig: boolean) { super(message); }
 }
 
+/**
+ * 槽位在 Safeheron 侧已是终态（REJECTED/CANCELLED/FAILED）——从未产生签名、
+ * 永不可能落链，外层可把槽位游标永久推进过去（区别于 BlockhashExpiredError：
+ * 签过名的槽还需回查 getSignatureStatuses 防双发）。reused 区分历史槽/本次新建被拒。
+ */
+class SlotTerminalError extends Error {
+  constructor(message: string, readonly reused: boolean) { super(message); }
+}
+
+// 槽位游标（表 mpc_payout_slot_cursor，迁移 0003）：next_slot 只越过终态槽；
+// rejected_streak 连续被审批拒绝的熔断计数。读写失败 fail-open 回落「从 1 起扫」旧行为。
+const SLOT_CURSOR_DDL = `CREATE TABLE IF NOT EXISTS mpc_payout_slot_cursor (
+  tx_key TEXT PRIMARY KEY,
+  next_slot INTEGER NOT NULL DEFAULT 1,
+  rejected_streak INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+)`;
+
+/** 连续被审批拒绝的熔断上限（跨调用累计，落地/人工重置后清零） */
+const REJECT_STREAK_CAP = 24;
+
+interface SlotCursor { nextSlot: number; rejectedStreak: number }
+
+async function loadSlotCursor(env: Env, txKey: string): Promise<SlotCursor> {
+  const fallback: SlotCursor = { nextSlot: 1, rejectedStreak: 0 };
+  const db = env.D1_SAFEHERON_DATABASE;
+  if (!db) return fallback;
+  try {
+    const row = await db.prepare(
+      'SELECT next_slot AS n, rejected_streak AS r FROM mpc_payout_slot_cursor WHERE tx_key = ? LIMIT 1',
+    ).bind(txKey).first<{ n: number; r: number }>();
+    if (!row) return fallback;
+    return {
+      nextSlot: Number.isInteger(row.n) && row.n >= 1 ? row.n : 1,
+      rejectedStreak: Number.isInteger(row.r) && row.r >= 0 ? row.r : 0,
+    };
+  } catch (e: any) {
+    if (/no such table/i.test(String(e?.message ?? e))) {
+      await db.prepare(SLOT_CURSOR_DDL).run().catch(() => undefined);
+    } else {
+      console.warn(`[MpcPayout] 槽位游标读取失败（回落从槽 1 起扫）txKey=${txKey}: ${e?.message ?? e}`);
+    }
+    return fallback;
+  }
+}
+
+/** 推进游标（next_slot 只增不减）；bumpStreak = 本次是新建请求被审批拒绝。失败无害。 */
+async function saveSlotCursor(env: Env, txKey: string, nextSlot: number, bumpStreak: boolean): Promise<void> {
+  const db = env.D1_SAFEHERON_DATABASE;
+  if (!db) return;
+  const bump = bumpStreak ? 1 : 0;
+  const run = () => db.prepare(
+    `INSERT INTO mpc_payout_slot_cursor (tx_key, next_slot, rejected_streak, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(tx_key) DO UPDATE SET
+       next_slot = MAX(next_slot, excluded.next_slot),
+       rejected_streak = rejected_streak + ?,
+       updated_at = excluded.updated_at`,
+  ).bind(txKey, nextSlot, bump, Date.now(), bump).run();
+  try {
+    await run();
+  } catch (e: any) {
+    if (!/no such table/i.test(String(e?.message ?? e))) {
+      console.warn(`[MpcPayout] 槽位游标写入失败（无害，下轮会重扫死槽）txKey=${txKey}: ${e?.message ?? e}`);
+      return;
+    }
+    console.warn('[MpcPayout] mpc_payout_slot_cursor 不存在，就地补建（请补跑 0003 迁移）');
+    await db.prepare(SLOT_CURSOR_DDL).run().catch(() => undefined);
+    await run().catch((e2: any) =>
+      console.warn(`[MpcPayout] 槽位游标补建后写入仍失败（无害）txKey=${txKey}: ${e2?.message ?? e2}`));
+  }
+}
+
+/** 发放已落地：游标使命完成，删行清理（含 streak 清零）。失败无害。 */
+async function clearSlotCursor(env: Env, txKey: string): Promise<void> {
+  const db = env.D1_SAFEHERON_DATABASE;
+  if (!db) return;
+  await db.prepare('DELETE FROM mpc_payout_slot_cursor WHERE tx_key = ?').bind(txKey).run()
+    .catch((e: any) => console.warn(`[MpcPayout] 槽位游标清理失败（无害）txKey=${txKey}: ${e?.message ?? e}`));
+}
+
 const MUSD_MINT_ADDR = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
 const MEMO_PROGRAM_ID_ADDR = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 
@@ -267,8 +348,10 @@ async function ensureDurableNonce(env: Env, txKey: string): Promise<NonceCtx> {
  * 每轮重试都秒败、永不自愈。因此：
  *   - 复用签名广播前先 isBlockhashValid 校验，过期秒跳下一槽位（过期 message 永不
  *     可能落链，弃之无双发风险；弃前仍先查 getSignatureStatuses 兜底）；
- *   - 槽位跨调用累积推进（每次调用最多新签 2 份、历史上限 12 槽），保证每次调用
- *     都能轮到新鲜 create，而不是在烧尽的固定槽位里打转。
+ *   - 槽位跨调用累积推进（每次调用最多新签 2 份），保证每次调用都能轮到新鲜
+ *     create，而不是在烧尽的固定槽位里打转；
+ *   - 审批拒绝终态槽（SlotTerminalError，从未产生签名）由游标永久越过、不占
+ *     MAX_SLOTS 窗口；连续被拒达 REJECT_STREAK_CAP 次熔断，重置游标行恢复。
  */
 export async function payoutMusdWithMemoMpcSign(
   env: Env,
@@ -281,21 +364,52 @@ export async function payoutMusdWithMemoMpcSign(
     memo: string;              // 上链的业务明细（Memo Program，≤566 字节）
   },
 ): Promise<string> {
-  // 槽位走位：过期的复用槽秒判秒跳（不产生新签名请求，不计数），新鲜签名每次调用
-  // 最多烧 MAX_FRESH_PER_CALL 个（Java 会带同 txKey 反复重试，槽位跨调用累积推进）。
-  // MAX_SLOTS 是历史总上限——走满说明新鲜签名反复广播失败，换槽无益，需人工介入。
+  // MAX_SLOTS 是「签过名的死槽」扫描窗口（从游标起算），走满即真烧尽需人工介入；
+  // 终态槽不占窗口。MAX_WALK_PER_CALL 是游标写失败时的防死循环兜底。
   const MAX_SLOTS = 12;
   const MAX_FRESH_PER_CALL = 2;
+  const MAX_WALK_PER_CALL = 200;
   // durable nonce：新鲜签名全部基于它构建（签名永不过期，人工审批任意慢都能落地）。
   // 历史遗留的 recent-blockhash 槽位仍按原规则走（已落链→返回；已过期→跳过）。
   const nonce = await ensureDurableNonce(env, params.txKey);
+  const cursor = await loadSlotCursor(env, params.txKey);
+  if (cursor.rejectedStreak >= REJECT_STREAK_CAP) {
+    throw new Error(
+      `[MpcPayout] ${params.txKey} 连续 ${cursor.rejectedStreak} 份签名请求被审批拒绝，已熔断停止自动重签。` +
+      `修复审批策略后执行 UPDATE mpc_payout_slot_cursor SET rejected_streak = 0 WHERE tx_key = '${params.txKey}' 恢复自动重试`,
+    );
+  }
   let freshFailed = 0;
-  for (let slot = 1; slot <= MAX_SLOTS; slot++) {
+  let expiredSkipped = 0;
+  let rejectedSkipped = 0;
+  // scanned 只计占窗口的槽（签过名的死槽 + 新鲜尝试），终态槽被游标越过不计数
+  for (let slot = cursor.nextSlot, scanned = 0; scanned < MAX_SLOTS; slot++) {
+    if (slot - cursor.nextSlot >= MAX_WALK_PER_CALL) {
+      throw new Error(`[MpcPayout] ${params.txKey} 单次调用扫描已超 ${MAX_WALK_PER_CALL} 个槽位（游标持久化异常？），中止防死循环`);
+    }
     try {
-      return await mpcSignPayoutAttempt(env, params, slot, nonce);
+      const txHash = await mpcSignPayoutAttempt(env, params, slot, nonce);
+      await clearSlotCursor(env, params.txKey);
+      return txHash;
     } catch (err) {
+      if (err instanceof SlotTerminalError) {
+        await saveSlotCursor(env, params.txKey, slot + 1, !err.reused);
+        if (err.reused) {
+          rejectedSkipped++;
+          console.warn(`[MpcPayout] ${params.txKey} slot ${slot} 历史终态槽（被拒/取消/失败），游标越过`);
+          continue;
+        }
+        // 新建请求即被拒 = 审批人明确拒绝本笔业务，如实抛错不换槽硬闯
+        throw new Error(
+          `[MpcPayout] ${params.txKey} 签名请求被审批拒绝（slot=${slot}，连续第 ${cursor.rejectedStreak + 1} 次，` +
+          `达 ${REJECT_STREAK_CAP} 次熔断）: ${err.message}`,
+        );
+      }
       if (!(err instanceof BlockhashExpiredError)) throw err;
+      scanned++;
       if (err.reusedSig) {
+        // 签过名的过期槽不推进游标：下轮仍要 getSignatureStatuses 回查防双发
+        expiredSkipped++;
         console.warn(`[MpcPayout] ${params.txKey} slot ${slot} 复用签名已过期，跳到下一槽位`);
         continue;
       }
@@ -311,7 +425,11 @@ export async function payoutMusdWithMemoMpcSign(
       console.warn(`[MpcPayout] ${params.txKey} slot ${slot} 新鲜签名广播时已不可落地，换槽重签`);
     }
   }
-  throw new Error(`[MpcPayout] ${params.txKey} ${MAX_SLOTS} 个签名槽位已全部烧尽（均过期未落链），停止自动重签，需人工处理`);
+  throw new Error(
+    `[MpcPayout] ${params.txKey} 扫描窗口 ${MAX_SLOTS} 个签名槽位已烧尽` +
+    `（本轮：签名过期 ${expiredSkipped} 个 / 历史被拒越过 ${rejectedSkipped} 个，起始槽位 ${cursor.nextSlot}），` +
+    `停止自动重签，需人工处理`,
+  );
 }
 
 async function mpcSignPayoutAttempt(
@@ -388,11 +506,12 @@ async function mpcSignPayoutAttempt(
     if (err instanceof Error && /polling timeout/.test(err.message)) {
       throw new Error(`${err.message} —— 在等人工 2/4 审批；签名基于 durable nonce 永不过期，审批完成后下一轮重试会自动广播落地`);
     }
-    // 复用槽位撞到终态失败（REJECTED/CANCELLED/FAILED）：该请求没有可用签名、
-    // 永不可能落链，跳下一槽位重签，否则死锁在这个被拒的槽上。
-    // 新建请求被秒拒（!reused）则是审批人明确拒绝本笔业务，如实抛错不换槽硬闯。
-    if (reused && err instanceof Error && /terminal status=/.test(err.message)) {
-      throw new BlockhashExpiredError(`复用槽位终态失败，换槽重签: ${err.message}`, true);
+    // 终态失败（REJECTED/CANCELLED/FAILED）：无可用签名、永不可能落链，交外层推进游标
+    if (err instanceof Error && /terminal status=/.test(err.message)) {
+      throw new SlotTerminalError(
+        reused ? `复用槽位终态失败，游标越过: ${err.message}` : err.message,
+        reused,
+      );
     }
     throw err;
   }
