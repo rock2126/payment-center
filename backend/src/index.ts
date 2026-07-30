@@ -67,18 +67,12 @@ export interface Env {
 	KV?: KVNamespace;
 	HYPERDRIVE?: Hyperdrive;
 	NODE_ENV?: string;
-	// GraphQL configuration  
-	SUBGRAPH_URL?: string;
 	// Substreams configuration
 	SUBSTREAMS_INDEXER_CONTAINER?: any;
 	SUBSTREAMS_ENDPOINT?: string;
 	SUBSTREAMS_JWT_TOKEN?: string;
-	// Solana RPC
-	SOLANA_CLUSTER?: string;
-	// Neon Database direct connection (fallback)
 	// Privy Configuration (for TRON Tier 2 support)
 	PRIVY_APP_ID?: string;
-	PRIVY_CLIENT_ID?: string;
 	PRIVY_APP_SECRET?: string; // Set via: wrangler secret put PRIVY_APP_SECRET
 	// Session Signer for server-side wallet access
 	SESSION_SIGNER_ID?: string; // Key Quorum ID from Privy Dashboard（= server-sign，日常签名者）
