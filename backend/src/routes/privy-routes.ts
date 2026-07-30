@@ -1063,7 +1063,7 @@ export function createCoboRoutes() {
         memo?: string;
         token?: string;
         chainId?: string;
-        bizType?: string;   // changeType=6 专用：commission(返佣)→MUSD_AGENT，gift(赠金)→MUSD_ACTIVITY
+        bizType?: string;   // changeType=6：commission(返佣)→MUSD_AGENT，gift(赠金)→MUSD_ACTIVITY，fiat_deposit(法币入金)→MUSD_MANAGER；changeType=3：fiat_withdrawal(法币出金)→收款方改 MUSD_MANAGER
       };
 
       const {
@@ -1079,7 +1079,7 @@ export function createCoboRoutes() {
       let fromAddress = body.fromAddress;
       let toAddress = body.toAddress;
 
-      // ── changeType=6（返佣 COMMISSION / 赠金 GIFT）：平台钱包 Safeheron 发放 MUSD，无需 fromAddress ──
+      // ── changeType=6（返佣 COMMISSION / 赠金 GIFT / 法币入金 FIAT_DEPOSIT）：平台钱包 Safeheron 发放 MUSD，无需 fromAddress ──
       // 由 bizType 选源钱包；幂等键由 requestId 派生传给 Safeheron createTransaction，防 Java 重试双发。
       if (changeType === 6) {
         const { payoutMusdFromPlatform } = await import('../services/platform-payout');
@@ -1087,9 +1087,10 @@ export function createCoboRoutes() {
         const bt = String(bizType || '').toLowerCase();
         const walletType = (bt === 'gift' || bt === 'activity') ? PlatformWalletType.MUSD_ACTIVITY
           : (bt === 'commission' || bt === 'rebate' || bt === 'agent') ? PlatformWalletType.MUSD_AGENT
+          : (bt === 'fiat_deposit') ? PlatformWalletType.MUSD_MANAGER
           : null;
         if (!walletType) {
-          return c.json({ success: false, error: "changeType=6 requires bizType: 'commission' or 'gift'" }, 400);
+          return c.json({ success: false, error: "changeType=6 requires bizType: 'commission' | 'gift' | 'fiat_deposit'" }, 400);
         }
         if (!tradeAccountId || !amount) {
           return c.json({ success: false, error: "changeType=6 requires tradeAccountId and amount" }, 400);
@@ -1308,21 +1309,24 @@ export function createCoboRoutes() {
             if (!_mw) {
               return c.json({ success: false, error: 'MUSD wallet not found' }, 404);
             }
-            // 结算扣费走【MUSD LD 结算钱包】：忽略 Java 传入的目标(原协议金库)，
-            // 由 backend 解析 musd_ld 平台钱包地址为收款方。盈利(changeType=4)走 isLbLdWallet
-            // 分支由温钱包(=MUSD_LD 地址 9GCW)发出，与此闭环；协议金库不再参与结算。
+            // 收款方由 backend 解析平台钱包地址，忽略 Java 传入的目标(原协议金库)：
+            //   默认（成交扣费/结算）→ MUSD_LD 结算钱包；
+            //   bizType=fiat_withdrawal（法币出金）→ MUSD_MANAGER 管理钱包（入金发放/出金回收同一钱包）。
+            // 盈利(changeType=4)走上方 payoutMusdFromPlatform(MUSD_LD) 专用块，与此闭环；协议金库不再参与结算。
+            const _isFiatWithdrawal = String(bizType || '').toLowerCase() === 'fiat_withdrawal';
             let _settleDest = toAddress;
             try {
               const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
-              const _ld = await getPlatformWallet(c.env, PlatformWalletType.MUSD_LD);
-              if (_ld?.address) {
-                _settleDest = _ld.address;
-                console.log(`[Transfer] MUSD 结算扣费 → MUSD_LD(${_ld.address})，忽略入参 toAddress=${toAddress}`);
+              const _destType = _isFiatWithdrawal ? PlatformWalletType.MUSD_MANAGER : PlatformWalletType.MUSD_LD;
+              const _destWallet = await getPlatformWallet(c.env, _destType);
+              if (_destWallet?.address) {
+                _settleDest = _destWallet.address;
+                console.log(`[Transfer] MUSD ${_isFiatWithdrawal ? '法币出金回收' : '结算扣费'} → ${_destType}(${_destWallet.address})，忽略入参 toAddress=${toAddress}`);
               } else {
-                console.warn(`[Transfer] MUSD_LD 平台钱包未配置地址，回退入参 toAddress=${toAddress}`);
+                console.warn(`[Transfer] ${_destType} 平台钱包未配置地址，回退入参 toAddress=${toAddress}`);
               }
             } catch (e: any) {
-              console.warn(`[Transfer] 解析 MUSD_LD 失败，回退入参 toAddress=${toAddress}: ${e?.message}`);
+              console.warn(`[Transfer] 解析${_isFiatWithdrawal ? ' MUSD_MANAGER' : ' MUSD_LD'} 失败，回退入参 toAddress=${toAddress}: ${e?.message}`);
             }
             const result = await handleUserPrivyTransfer(c.env, _mw.walletId, {
               fromAddress: _mw.address,

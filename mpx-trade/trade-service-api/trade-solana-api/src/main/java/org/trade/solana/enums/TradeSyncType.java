@@ -14,6 +14,8 @@ import lombok.Getter;
  * - 40: 出金
  * - 50: 返佣（金额为正，协议金库 → toAddress）
  * - 60: 赠金（金额为正，协议金库 → toAddress）
+ * - 70: 法币入金（金额为正，MUSD 管理钱包 musd_manager → 用户）
+ * - 80: 法币出金（金额为负，用户 → MUSD 管理钱包 musd_manager）
  */
 @Getter
 @AllArgsConstructor
@@ -35,7 +37,13 @@ public enum TradeSyncType {
     COMMISSION("50", "返佣"),
 
     /** 赠金（协议金库 → toAddress，金额为正） */
-    GIFT("60", "赠金");
+    GIFT("60", "赠金"),
+
+    /** 法币入金（MUSD 管理钱包 musd_manager → 用户，金额为正） */
+    FIAT_DEPOSIT("70", "法币入金"),
+
+    /** 法币出金（用户 → MUSD 管理钱包 musd_manager，金额为负） */
+    FIAT_WITHDRAWAL("80", "法币出金");
 
     /** 编码 */
     @EnumValue

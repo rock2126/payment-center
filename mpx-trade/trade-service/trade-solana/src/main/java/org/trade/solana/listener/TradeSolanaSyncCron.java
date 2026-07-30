@@ -375,6 +375,46 @@ public class TradeSolanaSyncCron {
                 return true;
             }
 
+            // ── FIAT_DEPOSIT / FIAT_WITHDRAWAL：法币入金/出金，资金收付方均为【MUSD 管理钱包 musd_manager】──
+            // 入金(70)：金额为正，管理钱包 → 用户，changeType=6 + bizType=fiat_deposit（Safeheron 签名，确认后回调）
+            // 出金(80)：金额为负，用户 → 管理钱包，changeType=3 + bizType=fiat_withdrawal（用户 Privy 签名，提交即回调）
+            if ((TradeSyncType.FIAT_DEPOSIT.equals(entity.getType()) || TradeSyncType.FIAT_WITHDRAWAL.equals(entity.getType()))
+                    && needsFundTransfer(entity)) {
+                boolean isFiatDeposit = TradeSyncType.FIAT_DEPOSIT.equals(entity.getType());
+                BigDecimal fiatAmount = entity.getAmount();
+                // 金额符号闸门：入金必须为正、出金必须为负。符号错说明 trade-core 落库异常，
+                // 若按符号自动路由会把资金转反方向，这里直接失败留在队列（连续失败会走毒丸上报置终态）。
+                if (isFiatDeposit != (fiatAmount.compareTo(BigDecimal.ZERO) > 0)) {
+                    log.error("法币{}金额符号异常，拒绝上链: id={}, tradeAccountId={}, amount={}",
+                        isFiatDeposit ? "入金(应为正)" : "出金(应为负)",
+                        entity.getId(), entity.getTradeAccountId(), fiatAmount);
+                    return false;
+                }
+                int changeType = isFiatDeposit ? 6 : 3;
+                PrivyTransactionEntity existing = privyTransactionService.getBySyncSolanaId(entity.getId());
+                String signature = executeTransferWithMemo(entity, changeType, existing, "MUSD");
+                if (signature == null) {
+                    // 完整告警已在 executeTransferWithMemo 内部打过，这里不重复弹告警，只留 debug 痕迹。
+                    log.debug("法币入金/出金 MUSD 转账失败，已在 executeTransferWithMemo 内告警: id={}", entity.getId());
+                    return false;
+                }
+                sentCooldown.put(entity.getId(), System.currentTimeMillis());
+                // changeType=3（法币出金，用户钱包 Privy 签名）：提交即拿到真实链上签名 → 提交即回调 trade-core。
+                //   实际收款方由 backend 按 bizType=fiat_withdrawal 解析为管理钱包（Java 传的 toAddress 仅占位）。
+                // changeType=6（法币入金，管理钱包 Safeheron 签名）：提交只拿到 Safeheron txKey，
+                //   此处【不回调】，由 pollSafeheronSettlementAndCallback 拿到真实链上 txHash 后才回调。
+                if (changeType == 3) {
+                    log.info("法币出金（含 Memo）已提交: id={}, tradeAccountId={}, amount={}, signature={}",
+                        entity.getId(), entity.getTradeAccountId(), fiatAmount, signature);
+                    tradeCoreCallbackService.callbackMemoSent(
+                        entity.getId(), signature, entity.getTradeAccountId());
+                } else {
+                    log.info("法币入金（含 Memo）已提交 Safeheron，待确认后回调 trade-core: id={}, tradeAccountId={}, amount={}, txKey={}",
+                        entity.getId(), entity.getTradeAccountId(), fiatAmount, signature);
+                }
+                return true;
+            }
+
             // ── COMMISSION / GIFT：返佣/赠金，协议金库 → toAddress（金额为正） ──
             if ((TradeSyncType.COMMISSION.equals(entity.getType()) || TradeSyncType.GIFT.equals(entity.getType()))
                     && needsFundTransfer(entity)) {
@@ -492,6 +532,7 @@ public class TradeSolanaSyncCron {
      * - ACCOUNT_TRANSFER（消费/退款）：amount 非零即必须执行（fromAddress 可为空，backend 按 tradeAccountId 查钱包）
      * - TRADE_RECORD（成交记录）：amount 非零时需要 MUSD 转移（正=LB→用户，负=用户→LB）
      * - COMMISSION/GIFT（返佣/赠金）：金额为正，必须存在到账地址
+     * - FIAT_DEPOSIT/FIAT_WITHDRAWAL（法币入金/出金）：amount 非零即需要 MUSD 转移（入金正=管理钱包→用户，出金负=用户→管理钱包）
      * - 其他类型（修改保证金等）：无需资金转移
      */
     private boolean needsFundTransfer(TradeSolanaSyncEntity entity) {
@@ -508,6 +549,10 @@ public class TradeSolanaSyncCron {
         }
         // 成交记录：amount 非零即需要 MUSD 转移
         if (TradeSyncType.TRADE_RECORD.equals(entity.getType())) {
+            return true;
+        }
+        // 法币入金/出金：amount 非零即需要 MUSD 转移（符号校验在 syncToSolana 的法币分支内做）
+        if (TradeSyncType.FIAT_DEPOSIT.equals(entity.getType()) || TradeSyncType.FIAT_WITHDRAWAL.equals(entity.getType())) {
             return true;
         }
         // 消费/退款：无论 fromAddress 是否为空，资金转移都是必须的
@@ -675,12 +720,18 @@ public class TradeSolanaSyncCron {
     private String changeTypeDesc(int changeType, TradeSolanaSyncEntity entity) {
         switch (changeType) {
             case 3:
+                if (entity != null && TradeSyncType.FIAT_WITHDRAWAL.equals(entity.getType())) {
+                    return "changeType=3(法币出金,type=80): 用户MUSD钱包(Privy签) → 管理钱包musd_manager(backend按bizType解析)";
+                }
                 return "changeType=3(成交亏损/手续费): 用户MUSD钱包(Privy签) → LD结算钱包musd_ld";
             case 4:
                 return "changeType=4(成交盈利/退款): LD结算钱包musd_ld(Safeheron签) → 用户MUSD钱包";
             case 5:
                 return "changeType=5(划转): 用户↔用户(MUSD) + 源侧转 MUSD(Privy签)";
             case 6:
+                if (entity != null && TradeSyncType.FIAT_DEPOSIT.equals(entity.getType())) {
+                    return "changeType=6(法币入金,type=70): 管理钱包musd_manager(Safeheron签) → 用户MUSD钱包";
+                }
                 if (entity != null && TradeSyncType.GIFT.equals(entity.getType())) {
                     return "changeType=6(赠金,type=60): 平台钱包musd_activity(Safeheron签) → 用户MUSD钱包";
                 }
@@ -732,7 +783,9 @@ public class TradeSolanaSyncCron {
             // 成交结算收/付方 = MUSD LD 结算钱包（取代原协议金库）；未配置 musd-ld-address 时回退协议金库
             String settlementVault = cfWorkersApiConfig.getMusdLdAddress();
             String toAddress = entity.getToAddress();
-            // 消费(3 用户→LD)：MUSD 一律收至 MUSD LD 结算钱包（不再走协议金库）
+            // 消费(3 用户→LD)：MUSD 一律收至 MUSD LD 结算钱包（不再走协议金库）。
+            // 法币出金(type=80)同样填此占位过 backend 的 toAddress 必填校验——实际收款方
+            // 由 backend 按 bizType=fiat_withdrawal 解析为管理钱包 musd_manager，忽略此值。
             if (changeType == 3) {
                 toAddress = settlementVault;
             }
@@ -745,10 +798,12 @@ public class TradeSolanaSyncCron {
                     && !entity.getFromAddress().equals(settlementVault)) {
                 toAddress = entity.getFromAddress();
             }
-            // changeType=4（退款/盈利发放）且 tradeAccountId 存在时，toAddress 可为空——
-            // backend 会通过 tradeAccountId 自动解析用户 Solana 钱包地址
-            if ((toAddress == null || toAddress.isEmpty())
-                    && !(changeType == 4 && entity.getTradeAccountId() != null)) {
+            // changeType=4（退款/盈利发放）或 changeType=6 法币入金(type=70)且 tradeAccountId 存在时，
+            // toAddress 可为空——backend 会通过 tradeAccountId 自动解析用户 MUSD 钱包地址
+            boolean backendResolvesToAddress = entity.getTradeAccountId() != null
+                && (changeType == 4
+                    || (changeType == 6 && TradeSyncType.FIAT_DEPOSIT.equals(entity.getType())));
+            if ((toAddress == null || toAddress.isEmpty()) && !backendResolvesToAddress) {
                 log.error("❌ 转账目标地址为空\n  syncId: {}  tradeAccountId: {}\n  流向: {}",
                     entity.getId(), entity.getTradeAccountId(), changeTypeDesc(changeType, entity));
                 return null;
@@ -765,7 +820,8 @@ public class TradeSolanaSyncCron {
             // 日志展示用的转出方：changeType=6 无 fromAddress（backend 按 bizType 选平台钱包），
             // 打「null」会让人误以为脏数据，这里直接写明实际出金的平台钱包名。
             final String fromDisplay = (changeType == 6)
-                ? (TradeSyncType.GIFT.equals(entity.getType()) ? "musd_activity(赠金平台钱包)" : "musd_agent(返佣平台钱包)")
+                ? (TradeSyncType.FIAT_DEPOSIT.equals(entity.getType()) ? "musd_manager(管理钱包)"
+                    : TradeSyncType.GIFT.equals(entity.getType()) ? "musd_activity(赠金平台钱包)" : "musd_agent(返佣平台钱包)")
                 : shortAddr(finalFromAddress);
             java.math.BigDecimal transferAmount = entity.getAmount() != null
                 ? entity.getAmount().abs()
@@ -795,10 +851,15 @@ public class TradeSolanaSyncCron {
             request.setChangeType(changeType);
             request.setRequestId(txEntity.getRequestId());
             request.setToken(token);
-            // changeType=6（返佣/赠金）：平台钱包发放，无 fromAddress；传 bizType 让后端选源钱包
-            // （commission→MUSD_AGENT，gift→MUSD_ACTIVITY）。
+            // changeType=6（返佣/赠金/法币入金）：平台钱包发放，无 fromAddress；传 bizType 让后端选源钱包
+            // （commission→MUSD_AGENT，gift→MUSD_ACTIVITY，fiat_deposit→MUSD_MANAGER）。
             if (changeType == 6) {
-                request.setBizType(TradeSyncType.GIFT.equals(entity.getType()) ? "gift" : "commission");
+                request.setBizType(TradeSyncType.FIAT_DEPOSIT.equals(entity.getType()) ? "fiat_deposit"
+                    : TradeSyncType.GIFT.equals(entity.getType()) ? "gift" : "commission");
+            }
+            // changeType=3 法币出金(type=80)：传 bizType 让后端把收款方解析为管理钱包（而非 MUSD_LD 结算钱包）
+            if (changeType == 3 && TradeSyncType.FIAT_WITHDRAWAL.equals(entity.getType())) {
+                request.setBizType("fiat_withdrawal");
             }
             // 将业务 Memo 合并进转账交易（backend 在同一笔 Solana 交易中附加 Memo 指令）
             String memoParam = entity.getMemoParam();
