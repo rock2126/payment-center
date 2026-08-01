@@ -264,6 +264,23 @@ interface DepositDetection {
   confirmations?: number;
 }
 
+function deduplicateDeposits(deposits: DepositDetection[]): DepositDetection[] {
+  const seen = new Set<string>();
+  return deposits.filter((deposit) => {
+    const key = deposit.txHash || [
+      deposit.chain,
+      deposit.address,
+      deposit.token,
+      deposit.previousBalance,
+      deposit.newBalance,
+      deposit.rawAmount,
+    ].join(':');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 interface ScannedTransfer {
   signature: string;
   amount: bigint;
@@ -2851,10 +2868,11 @@ app.get('/check/:chain/:address', async (c) => {
 
     if (recentDeposits.length > 0) {
       recentDeposits.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+      const uniqueRecentDeposits = deduplicateDeposits(recentDeposits);
 
       // 🔥 如果 KV 事件里 privyUserId 是 'unknown'，用已解析的 userId 补全，且补写 D1
       if (userId && userId !== 'unknown') {
-        for (const dep of recentDeposits) {
+        for (const dep of uniqueRecentDeposits) {
           if (!dep.privyUserId || dep.privyUserId === 'unknown') {
             dep.privyUserId = userId;
             // 更新 KV 事件
@@ -2882,12 +2900,12 @@ app.get('/check/:chain/:address', async (c) => {
         }
       }
 
-      console.log(`[DepositMonitor] ✅ Found ${recentDeposits.length} recent KV events for ${chain}/${address} (cron already processed)`);
+      console.log(`[DepositMonitor] ✅ Found ${uniqueRecentDeposits.length} unique recent KV events for ${chain}/${address} (cron already processed)`);
       return c.json({
         success: true,
         chain,
         address,
-        deposits: await enrichDepositProgress(env, recentDeposits),
+        deposits: await enrichDepositProgress(env, uniqueRecentDeposits),
         timestamp: new Date().toISOString(),
         source: 'kv-events',
       });
@@ -2960,12 +2978,13 @@ app.get('/history/:address', async (c) => {
 
     // 按时间排序
     events.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+    const uniqueEvents = deduplicateDeposits(events);
 
     return c.json({
       success: true,
       address,
-      deposits: events,
-      count: events.length,
+      deposits: uniqueEvents,
+      count: uniqueEvents.length,
     });
 
   } catch (error: any) {
