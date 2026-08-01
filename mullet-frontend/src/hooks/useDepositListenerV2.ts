@@ -10,6 +10,9 @@ interface DepositDetection {
   rawAmount?: string
   address?: string
   timestamp?: string
+  status?: 'pending' | 'confirming' | 'completed' | 'failed'
+  confirmations?: number
+  requiredConfirmations?: number
 }
 
 interface UseDepositListenerOptions {
@@ -87,9 +90,13 @@ export function useDepositListener(options: UseDepositListenerOptions = {}) {
           amount: latestDeposit.amount,
           token: latestDeposit.token,
           chain: latestDeposit.chain,
+          txHash: latestDeposit.txHash,
           rawAmount: latestDeposit.rawAmount,
           address: latestDeposit.address,
-          timestamp: latestDeposit.timestamp
+          timestamp: latestDeposit.timestamp,
+          status: latestDeposit.status,
+          confirmations: latestDeposit.confirmations,
+          requiredConfirmations: latestDeposit.requiredConfirmations
         }
       }
 
@@ -121,11 +128,11 @@ export function useDepositListener(options: UseDepositListenerOptions = {}) {
         setDeposit(detectedDeposit)
         // 添加到历史记录（避免重复）
         setDeposits((prev) => {
-          const exists = prev.some((d) => d.timestamp === detectedDeposit.timestamp)
-          if (!exists) {
-            return [detectedDeposit, ...prev].slice(0, 10) // 最多保留10条
-          }
-          return prev
+          const existingIndex = prev.findIndex((item) => item.txHash === detectedDeposit.txHash)
+          if (existingIndex < 0) return [detectedDeposit, ...prev].slice(0, 10)
+          const next = [...prev]
+          next[existingIndex] = detectedDeposit
+          return next
         })
       }
     }
@@ -169,11 +176,10 @@ export function useDepositListener(options: UseDepositListenerOptions = {}) {
 /**
  * 获取充值历史
  */
-export async function getDepositHistory(address: string): Promise<DepositDetection[]> {
+export async function getDepositHistory(address: string, accessToken: string): Promise<DepositDetection[]> {
   try {
     // 后端已对该接口加鉴权并校验地址归属（此前任何人可用任意地址查他人入金历史），
     // 未登录状态下拿不到 token，直接返回空而不是发一个必然 401 的请求。
-    const accessToken = await getAccessToken()
     if (!accessToken) {
       return []
     }

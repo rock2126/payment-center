@@ -35,7 +35,10 @@ describe('getNewTronTokenTransfersMulti', () => {
       expect(String(url)).toContain('trongrid.io');
       const body = JSON.parse(init.body);
       if (body.method === 'eth_blockNumber') return jsonRpcResponse('0x64'); // 100
-      if (body.method === 'eth_getLogs') return jsonRpcResponse([]);
+      if (body.method === 'eth_getLogs') {
+        expect(body.params[0].toBlock).toBe('0x64'); // scan head for visible x/N progress
+        return jsonRpcResponse([]);
+      }
       throw new Error(`unexpected method ${body.method}`);
     });
 
@@ -52,8 +55,8 @@ describe('getNewTronTokenTransfersMulti', () => {
     for (const call of fetchMock.mock.calls) {
       expect(String(call[0])).toContain('trongrid.io');
     }
-    expect(out.USDT!.newestBlock).toBe(100);
-    expect(out.USDC!.newestBlock).toBe(100);
+    expect(out.USDT!.newestBlock).toBe(82);
+    expect(out.USDC!.newestBlock).toBe(82);
     expect(out.USDT!.transfers).toEqual([]);
   });
 
@@ -81,7 +84,7 @@ describe('getNewTronTokenTransfersMulti', () => {
 
     const ankrCalls = fetchMock.mock.calls.filter((c: any[]) => String(c[0]).includes('rpc.ankr.com'));
     expect(ankrCalls.length).toBeGreaterThan(0);
-    expect(out.USDT!.newestBlock).toBe(100);
+    expect(out.USDT!.newestBlock).toBe(82);
   });
 
   it('parses eth_getLogs results into the correct per-symbol bucket', async () => {
@@ -117,6 +120,7 @@ describe('getNewTronTokenTransfersMulti', () => {
 
     expect(out.USDT!.transfers).toHaveLength(1);
     expect(out.USDT!.transfers[0]!.amount).toBe(1000000n);
+    expect(out.USDT!.transfers[0]!.confirmations).toBe(51);
     expect(out.USDC!.transfers).toHaveLength(0);
   });
 
@@ -161,9 +165,11 @@ describe('getNewSolanaTokenTransfers', () => {
     fetchMock.mockImplementation(async (url: string, init: any) => {
       const body = JSON.parse(init.body);
       if (body.method === 'getSignaturesForAddress') {
+        expect(body.params[1].commitment).toBe('finalized');
         return jsonRpcResponse(sigs);
       }
       if (body.method === 'getTransaction') {
+        expect(body.params[1].commitment).toBe('finalized');
         const sig = body.params[0];
         // Only "sigMiddle" represents a real incoming transfer to OWNER.
         if (sig === 'sigMiddle') {

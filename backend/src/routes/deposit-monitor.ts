@@ -137,10 +137,10 @@ async function assertCallerOwnsAddress(c: any, address: string): Promise<Respons
 }
 
 // Token 配置（export：collection/pendingList 链上实查复用同一套 mint/合约/精度）
+// ⚠️ TRC20-USDC 已下线（不再监听/展示）：仅保留 TRON.USDT，勿再加回 USDC。
 export const TOKEN_CONFIG = {
   tron: {
     USDT: { address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t', decimals: 6 },
-    USDC: { address: 'TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8', decimals: 6 },
   },
   ethereum: {
     USDT: { address: '0xdAC17F958D2ee523a2206206994597C13D831ec7', decimals: 6 },
@@ -156,16 +156,17 @@ export const TOKEN_CONFIG = {
   },
 };
 
-// 区块确认数标准（PRD §6.1）
-// Solana: 12 区块 · EVM: 15 区块 · Tron: 20 区块
+// 区块确认数标准（PRD §6.1，OKX 保守配置）
+// Solana: finalized（≈32 确认）· Ethereum: 32 区块 · Tron: 19 区块
+// bsc/base/polygon/arbitrum 不在本次 PRD 范围内，维持原值不变。
 const REQUIRED_CONFIRMATIONS: Record<string, number> = {
-  solana: 12,
-  ethereum: 15,
+  solana: 32,
+  ethereum: 32,
   bsc: 15,
   base: 15,
   polygon: 15,
   arbitrum: 15,
-  tron: 20,
+  tron: 19,
 };
 
 // 原始入金链网络（与 mullet_deposit_withdraw_config.chain_network 对齐：Ethereum/Tron/Solana）
@@ -177,10 +178,10 @@ const SOURCE_CHAIN_NETWORK: Record<string, string> = {
 };
 
 // 原始链上各币种合约地址（key: `${chainId}_${token}`）
+// ⚠️ TRC20-USDC 已下线：不再登记 TRON_USDC。
 const SOURCE_CONTRACT_ADDRESS: Record<string, string> = {
   ETH_USDC:  '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',
   ETH_USDT:  '0xdAC17F958D2ee523a2206206994597C13D831ec7',
-  TRON_USDC: 'TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8',
   TRON_USDT: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
   SOL_USDC:  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
   SOL_USDT:  'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB',
@@ -260,6 +261,53 @@ interface DepositDetection {
   newBalance: string;
   timestamp: string;
   privyUserId?: string;
+  confirmations?: number;
+}
+
+interface ScannedTransfer {
+  signature: string;
+  amount: bigint;
+  fromAddress?: string;
+  confirmations?: number;
+}
+
+async function enrichDepositProgress(env: Env, deposits: DepositDetection[]): Promise<Array<DepositDetection & {
+  status?: string;
+  requiredConfirmations?: number;
+}>> {
+  const txHashes = [...new Set(deposits.map((deposit) => deposit.txHash).filter((txHash): txHash is string => !!txHash))];
+  if (!env.D1_SAFEHERON_DATABASE || txHashes.length === 0) return deposits;
+
+  const placeholders = txHashes.map(() => '?').join(',');
+  const rows = await env.D1_SAFEHERON_DATABASE.prepare(
+    `SELECT transaction_id, status, confirmations, required_confirmations
+       FROM chain_deposits
+      WHERE transaction_id IN (${placeholders})`,
+  ).bind(...txHashes).all<{
+    transaction_id: string;
+    status: string;
+    confirmations: number;
+    required_confirmations: number;
+  }>();
+  const progressByTx = new Map(rows.results.map((row) => [row.transaction_id, row]));
+  return deposits.map((deposit) => {
+    const progress = deposit.txHash ? progressByTx.get(deposit.txHash) : undefined;
+    return progress ? {
+      ...deposit,
+      status: progress.status,
+      confirmations: progress.confirmations,
+      requiredConfirmations: progress.required_confirmations,
+    } : deposit;
+  });
+}
+
+async function markConfirmedDepositCompleted(env: Env, txHash?: string): Promise<void> {
+  if (!env.D1_SAFEHERON_DATABASE || !txHash) return;
+  await env.D1_SAFEHERON_DATABASE.prepare(
+    `UPDATE chain_deposits
+       SET status = 'completed', completed_at = ?, updated_at = ?
+     WHERE transaction_id = ? AND status = 'confirming'`,
+  ).bind(Date.now(), Date.now(), txHash).run();
 }
 
 export interface TrustedDepositEvent {
@@ -592,7 +640,8 @@ export async function getNewTronTokenTransfersMulti(
   cursors: Record<string, number | null>,
   preFetchedLatestBlock?: number | null,
   tronGridApiKey?: string,
-): Promise<Record<string, { transfers: Array<{ signature: string; amount: bigint; fromAddress?: string }>; newestBlock: number | null }>> {
+  requiredConfirmations = REQUIRED_CONFIRMATIONS.tron,
+): Promise<Record<string, { transfers: ScannedTransfer[]; newestBlock: number | null }>> {
   const entries = Object.entries(tokens);
   const fallbackResult = (): Record<string, { transfers: Array<{ signature: string; amount: bigint; fromAddress?: string }>; newestBlock: number | null }> => {
     const out: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> = {};
@@ -638,6 +687,8 @@ export async function getNewTronTokenTransfersMulti(
       latestBlock = parseInt(bnData?.result, 16);
     }
     if (!latestBlock) return fallbackResult();
+    const confirmationDepth = requiredConfirmations ?? 1;
+    const safeBlock = Math.max(0, latestBlock - Math.max(0, confirmationDepth - 1));
 
     const earliestAllowed = latestBlock - MAX_LOOKBACK_BLOCKS;
     const perSymbolFrom = entries.map(([symbol]) => {
@@ -646,8 +697,8 @@ export async function getNewTronTokenTransfersMulti(
     });
     const combinedFrom = Math.min(...perSymbolFrom);
     if (combinedFrom > latestBlock) {
-      const out: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> = {};
-      for (const [symbol] of entries) out[symbol] = { transfers: [], newestBlock: latestBlock };
+      const out: Record<string, { transfers: ScannedTransfer[]; newestBlock: number | null }> = {};
+      for (const [symbol] of entries) out[symbol] = { transfers: [], newestBlock: safeBlock };
       return out;
     }
 
@@ -680,7 +731,7 @@ export async function getNewTronTokenTransfersMulti(
       return fallbackResult();
     }
 
-    const bucketed: Record<string, Array<{ signature: string; amount: bigint; fromAddress?: string }>> = {};
+    const bucketed: Record<string, ScannedTransfer[]> = {};
     for (const [symbol] of entries) bucketed[symbol] = [];
     for (const log of logs) {
       const symbol = addrToSymbol.get(String(log.address ?? '').toLowerCase());
@@ -697,11 +748,19 @@ export async function getNewTronTokenTransfersMulti(
       const fromAddress = fromTopic && !/^0+$/.test(fromTopic)
         ? await tronHexToBase58(fromTopic).catch(() => undefined)
         : undefined;
-      bucketed[symbol]!.push({ signature: sig, amount, fromAddress });
+      bucketed[symbol]!.push({
+        signature: sig,
+        amount,
+        fromAddress,
+        confirmations: Math.max(1, latestBlock - blockNum + 1),
+      });
     }
 
     const out: Record<string, { transfers: Array<{ signature: string; amount: bigint; fromAddress?: string }>; newestBlock: number | null }> = {};
-    for (const [symbol] of entries) out[symbol] = { transfers: bucketed[symbol]!, newestBlock: scannedToBlock };
+    for (const [symbol] of entries) out[symbol] = {
+      transfers: bucketed[symbol]!,
+      newestBlock: Math.min(scannedToBlock, safeBlock),
+    };
     return out;
   } catch (e: any) {
     console.error('[getNewTronTokenTransfersMulti] error:', e);
@@ -721,12 +780,13 @@ async function getNewEvmTokenTransfersMulti(
   cursors: Record<string, number | null>,
   ankrFallbackUrl?: string,
   preFetchedLatestBlock?: number | null,
-): Promise<Record<string, { transfers: Array<{ signature: string; amount: bigint; fromAddress?: string }>; newestBlock: number | null }>> {
+  requiredConfirmations = REQUIRED_CONFIRMATIONS.ethereum,
+): Promise<Record<string, { transfers: ScannedTransfer[]; newestBlock: number | null }>> {
   const MAX_LOOKBACK_BLOCKS = 7200;
   const entries = Object.entries(tokens);
   const addrToSymbol = new Map(entries.map(([symbol, cfg]) => [cfg.address.toLowerCase(), symbol]));
 
-  async function scan(url: string, knownLatestBlock?: number | null): Promise<Record<string, { transfers: Array<{ signature: string; amount: bigint; fromAddress?: string }>; newestBlock: number | null }> | null> {
+  async function scan(url: string, knownLatestBlock?: number | null): Promise<Record<string, { transfers: ScannedTransfer[]; newestBlock: number | null }> | null> {
     try {
       const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
       const toTopic = '0x' + walletAddress.replace(/^0x/, '').toLowerCase().padStart(64, '0');
@@ -741,6 +801,8 @@ async function getNewEvmTokenTransfersMulti(
         latestBlock = parseInt(blockNumData.result, 16);
       }
       if (!latestBlock) return null;
+      const confirmationDepth = requiredConfirmations ?? 1;
+      const safeBlock = Math.max(0, latestBlock - Math.max(0, confirmationDepth - 1));
 
       const earliestAllowed = latestBlock - MAX_LOOKBACK_BLOCKS;
       const perSymbolFrom = entries.map(([symbol]) => {
@@ -749,8 +811,8 @@ async function getNewEvmTokenTransfersMulti(
       });
       const combinedFrom = Math.min(...perSymbolFrom);
       if (combinedFrom > latestBlock) {
-        const out: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> = {};
-        for (const [symbol] of entries) out[symbol] = { transfers: [], newestBlock: latestBlock };
+        const out: Record<string, { transfers: ScannedTransfer[]; newestBlock: number | null }> = {};
+        for (const [symbol] of entries) out[symbol] = { transfers: [], newestBlock: safeBlock };
         return out;
       }
 
@@ -768,7 +830,7 @@ async function getNewEvmTokenTransfersMulti(
       const logsData = await logsResp.json() as any;
       if (!Array.isArray(logsData?.result)) return null;
 
-      const bucketed: Record<string, Array<{ signature: string; amount: bigint; fromAddress?: string }>> = {};
+      const bucketed: Record<string, ScannedTransfer[]> = {};
       for (const [symbol] of entries) bucketed[symbol] = [];
       for (const log of logsData.result) {
         const symbol = addrToSymbol.get(String(log.address ?? '').toLowerCase());
@@ -781,11 +843,16 @@ async function getNewEvmTokenTransfersMulti(
         // topics[1] = Transfer 事件的 from（indexed，32 字节 padded）——日志里本就有，直接截取即可。
         const fromTopic = String(log.topics?.[1] ?? '').replace(/^0x/, '').slice(-40);
         const fromAddress = fromTopic && !/^0+$/.test(fromTopic) ? `0x${fromTopic}` : undefined;
-        bucketed[symbol]!.push({ signature: log.transactionHash as string, amount, fromAddress });
+        bucketed[symbol]!.push({
+          signature: log.transactionHash as string,
+          amount,
+          fromAddress,
+          confirmations: Math.max(1, latestBlock - blockNum + 1),
+        });
       }
 
       const out: Record<string, { transfers: Array<{ signature: string; amount: bigint; fromAddress?: string }>; newestBlock: number | null }> = {};
-      for (const [symbol] of entries) out[symbol] = { transfers: bucketed[symbol]!, newestBlock: latestBlock };
+      for (const [symbol] of entries) out[symbol] = { transfers: bucketed[symbol]!, newestBlock: safeBlock };
       return out;
     } catch (e: any) {
       console.warn(`[getNewEvmTokenTransfersMulti] ${url.slice(0, 40)} error: ${e.message}`, e);
@@ -867,7 +934,7 @@ export async function getNewSolanaTokenTransfers(
       });
     };
 
-    const sigParams: Record<string, unknown> = { limit: 30 };
+    const sigParams: Record<string, unknown> = { limit: 30, commitment: 'finalized' };
     if (sinceSignature) sigParams.until = sinceSignature;
     let sigResult = await fetchSignatures(sigParams);
 
@@ -881,7 +948,7 @@ export async function getNewSolanaTokenTransfers(
     // 但相比"永久卡死、后续入账全部检测不到"是远小得多的风险，且下游按签名去重是幂等的。
     if (sigResult.error && sinceSignature) {
       console.warn(`[getNewSolanaTokenTransfers] until=${sinceSignature.slice(0, 12)}... rejected by RPC (${JSON.stringify(sigResult.error)}), retrying without until`);
-      sigResult = await fetchSignatures({ limit: 30 });
+      sigResult = await fetchSignatures({ limit: 30, commitment: 'finalized' });
     }
 
     const sigs: Array<{ signature: string; err: unknown }> = sigResult.result || [];
@@ -895,7 +962,7 @@ export async function getNewSolanaTokenTransfers(
         const txResp = await fetchWithTimeout(rpcUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [sig.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0 }] }),
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getTransaction', params: [sig.signature, { encoding: 'jsonParsed', maxSupportedTransactionVersion: 0, commitment: 'finalized' }] }),
         });
         const txResult = await txResp.json() as any;
         if (!txResult.result) return { signature: sig.signature, ok: false, found: [] };
@@ -1033,7 +1100,7 @@ export async function checkWalletDeposits(
   // 见 getNewTronTokenTransfersMulti/getNewEvmTokenTransfersMulti 顶部注释。游标批量
   // 读一次（kvGetMany），供下面合并查询和每币种循环共用，不再逐币种各自 get。
   let multiCursors: Record<string, number | null> = {};
-  let precomputedTransfers: Record<string, { transfers: Array<{ signature: string; amount: bigint }>; newestBlock: number | null }> | null = null;
+  let precomputedTransfers: Record<string, { transfers: ScannedTransfer[]; newestBlock: number | null }> | null = null;
   if (!trustedEvent && (chain === 'tron' || chain === 'ethereum' || chain === 'bsc')) {
     const symbols = Object.keys(tokens);
     const cursorKeys = symbols.map((symbol) => `deposit:sigcursor:${chain}:${symbol}:${walletAddress}`);
@@ -1044,12 +1111,28 @@ export async function checkWalletDeposits(
     }
 
     if (chain === 'tron') {
-      precomputedTransfers = await getNewTronTokenTransfersMulti(walletAddress, tokens as any, env.ANKR_API_KEY ?? '', multiCursors, sharedLatestBlock, env.TRONGRID_API_KEY);
+      precomputedTransfers = await getNewTronTokenTransfersMulti(
+        walletAddress,
+        tokens as any,
+        env.ANKR_API_KEY ?? '',
+        multiCursors,
+        sharedLatestBlock,
+        env.TRONGRID_API_KEY,
+        REQUIRED_CONFIRMATIONS.tron,
+      );
     } else {
       const ankrEvmUrl = env.ANKR_API_KEY
         ? `https://rpc.ankr.com/${chain === 'ethereum' ? 'eth' : 'bsc'}/${env.ANKR_API_KEY}`
         : undefined;
-      precomputedTransfers = await getNewEvmTokenTransfersMulti(rpcUrl, walletAddress, tokens as any, multiCursors, ankrEvmUrl, sharedLatestBlock);
+      precomputedTransfers = await getNewEvmTokenTransfersMulti(
+        rpcUrl,
+        walletAddress,
+        tokens as any,
+        multiCursors,
+        ankrEvmUrl,
+        sharedLatestBlock,
+        REQUIRED_CONFIRMATIONS[chain] ?? 1,
+      );
     }
   }
 
@@ -1089,7 +1172,7 @@ export async function checkWalletDeposits(
       const currentBigInt = BigInt(currentBalance); // 下方"残留余额兜底归集"用，非检测判定
       console.log(`[DepositMonitor] ${chain} ${symbol} previous=${previousBalance} current=${currentBalance}`);
 
-      let newTransfers: Array<{ signature: string; amount: bigint; fromAddress?: string }> = [];
+      let newTransfers: ScannedTransfer[] = [];
       const cursorKey = `deposit:sigcursor:${chain}:${symbol}:${walletAddress}`;
       const scanStart = Date.now();
       if (trustedEvent) {
@@ -1097,6 +1180,7 @@ export async function checkWalletDeposits(
           signature: trustedEvent.txHash,
           amount: BigInt(trustedEvent.rawAmount),
           fromAddress: trustedEvent.fromAddress,
+          confirmations: REQUIRED_CONFIRMATIONS[chain] ?? 1,
         }];
       } else if (chain === 'solana') {
         const cursor = (await env.KV?.get(cursorKey)) || null;
@@ -1149,6 +1233,7 @@ export async function checkWalletDeposits(
           newBalance: currentBalance,
           timestamp: new Date().toISOString(),
           privyUserId,
+          confirmations: t.confirmations ?? REQUIRED_CONFIRMATIONS[chain] ?? 1,
         }));
 
         if (depositRecordsThisDetection.length > 1) {
@@ -1184,6 +1269,13 @@ export async function checkWalletDeposits(
           }
           const d1Ms = Date.now() - d1Start;
 
+          const requiredConfirmations = REQUIRED_CONFIRMATIONS[chain] ?? 1;
+          const currentConfirmations = Math.min(splitRecord.confirmations ?? requiredConfirmations, requiredConfirmations);
+          if (currentConfirmations < requiredConfirmations) {
+            console.log(`[DepositMonitor] ⏳ Confirmation pending: txHash=${splitRecord.txHash?.slice(0, 12)} ${currentConfirmations}/${requiredConfirmations}`);
+            continue;
+          }
+
           // 🔥 Direct mode: EVM/TRON 入金 → 从 musd ld 转出等额 MUSD
           // 按拆分后的每条记录（各自真实 rawAmount + txHash，来自游标扫描的真实交易）
           // 独立铸造，而不是用外层合并后的 diff——否则窗口内多笔转账只会铸一次合并
@@ -1198,6 +1290,7 @@ export async function checkWalletDeposits(
               const alreadyMinted = await env.KV?.get(dedupKey);
               if (alreadyMinted) {
                 console.log(`[DepositMonitor] ⏭️ MUSD already transferred for direct deposit, skipping: ${dedupKey}`);
+                await markConfirmedDepositCompleted(env, splitRecord.txHash);
               } else if (privyUserId && privyUserId !== 'unknown') {
                 await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
                 const mintAmount = BigInt(splitRecord.rawAmount);
@@ -1249,6 +1342,7 @@ export async function checkWalletDeposits(
                     console.error(`[MUSD Deposit] skipped insert (direct): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD} depositTxHash=${issuanceTxKey}`);
                     await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrD ?? '', amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD}` });
                   }
+                  await markConfirmedDepositCompleted(env, splitRecord.txHash);
                 } catch (issueErrD: any) {
                   console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${mintAmount.toString()} error=${issueErrD.message}`, issueErrD);
                   // currentParked=true：本笔已停靠为累计行（等下笔触发合并发放），必须保留
@@ -1276,6 +1370,7 @@ export async function checkWalletDeposits(
               const alreadyMintedUsdt = await env.KV?.get(dedupKeyUsdt);
               if (alreadyMintedUsdt) {
                 console.log(`[DepositMonitor] ⏭️ MUSD already issued for Solana USDT, skipping: ${dedupKeyUsdt}`);
+                await markConfirmedDepositCompleted(env, splitRecord.txHash);
               } else if (privyUserId && privyUserId !== 'unknown') {
                 await env.KV?.put(dedupKeyUsdt, '1', { expirationTtl: 86400 * 7 });
                 const mintAmountUsdt = BigInt(splitRecord.rawAmount);
@@ -1321,6 +1416,7 @@ export async function checkWalletDeposits(
                     console.error(`[MUSD Deposit] skipped insert (Solana USDT): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrUsdt=${issuedMusdAddrUsdt} depositTxHash=${issuanceTxKeyUsdt}`);
                     await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrUsdt ?? '', amount: (Number(mintAmountUsdt) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKeyUsdt, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrUsdt=${issuedMusdAddrUsdt}` });
                   }
+                  await markConfirmedDepositCompleted(env, splitRecord.txHash);
                 } catch (issueErrUsdt: any) {
                   console.error(`[DepositMonitor] ❌ MUSD issue FAILED (Solana USDT): userId=${privyUserId} error=${issueErrUsdt.message}`, issueErrUsdt);
                   // currentParked=true：本笔已停靠为累计行，保留防重 key 防重扫双发（同 direct 路径注释）
@@ -1806,6 +1902,9 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       (chainId === 'SOL' && deposit.token !== 'USDC' && !isSolanaUsdtDirect) ||
       (chainId !== 'SOL' && env.DEPOSIT_DEBRIDGE_ENABLED === 'true');
     const isSolanaUsdc = chainId === 'SOL' && deposit.token === 'USDC';
+    const requiredConfirmations = REQUIRED_CONFIRMATIONS[deposit.chain] ?? 1;
+    const currentConfirmations = Math.min(deposit.confirmations ?? requiredConfirmations, requiredConfirmations);
+    const confirmationStatus = currentConfirmations >= requiredConfirmations ? 'confirming' : 'pending';
 
     // 🔥 用 onConflictDoUpdate 防止 transactionId UNIQUE 冲突（同一笔 txHash 重复检测时更新 userId）
     // TRON/EVM direct 模式没有真实 on-chain txHash，用 depositId 占位，确保 trade-core 每笔唯一（防 dedup 吞单）
@@ -1826,24 +1925,26 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       toAddress: effectiveToAddress,
       amount: deposit.rawAmount, // 原始金额（最小单位）
       txHash: effectiveTxHash,
-      status: isSolanaUsdc ? 'pending' : 'completed',
-      confirmations: REQUIRED_CONFIRMATIONS[deposit.chain] ?? 1,
-      requiredConfirmations: REQUIRED_CONFIRMATIONS[deposit.chain] ?? 1,
+      status: confirmationStatus,
+      confirmations: currentConfirmations,
+      requiredConfirmations,
       sourceChainNetwork,
       sourceContractAddress,
       createdAt: now,
       updatedAt: now,
-      completedAt: isSolanaUsdc ? null : now,
+      completedAt: null,
     }).onConflictDoUpdate({
       target: coboSchema.chainDeposits.transactionId,
       set: {
         userId: tradeAccountId,
         walletId,
-        status: isSolanaUsdc ? 'pending' : 'completed',
+        status: confirmationStatus,
+        confirmations: currentConfirmations,
+        requiredConfirmations,
         sourceChainNetwork,
         sourceContractAddress,
         updatedAt: now,
-        completedAt: isSolanaUsdc ? null : now,
+        completedAt: null,
       },
       // 🔥 webhook 与 Cron 轮询可能对同一笔 txHash 产生重复检测（同一 wallet 的两条扫描路径
       // 竞态读到同一游标）。一旦该行已是 completed，后续重复检测只应是 no-op，不能把
@@ -2731,7 +2832,7 @@ app.get('/check/:chain/:address', async (c) => {
     // 🔥 优先查询最近 5 分钟内 cron 已检测到的 KV 事件
     // 解决竞态：cron 先消费余额变化，前端余额比较看不到变化，但 KV 事件还存着
     const recentDeposits: DepositDetection[] = [];
-    const fiveMinutesAgo = Date.now() - 5 * 60 * 1000;
+    const recentWindowStart = Date.now() - 15 * 60 * 1000;
     const eventPrefix = `deposit:event:${chain}:${address}:`;
     const eventList = await env.KV?.list({ prefix: eventPrefix, limit: 20 });
     if (eventList?.keys) {
@@ -2739,7 +2840,7 @@ app.get('/check/:chain/:address', async (c) => {
         // key name: deposit:event:${chain}:${address}:${timestamp}
         const tsStr = key.name.slice(eventPrefix.length);
         const ts = parseInt(tsStr, 10);
-        if (!isNaN(ts) && ts >= fiveMinutesAgo) {
+        if (!isNaN(ts) && ts >= recentWindowStart) {
           const data = await env.KV?.get(key.name);
           if (data) {
             recentDeposits.push(JSON.parse(data));
@@ -2786,7 +2887,7 @@ app.get('/check/:chain/:address', async (c) => {
         success: true,
         chain,
         address,
-        deposits: recentDeposits,
+        deposits: await enrichDepositProgress(env, recentDeposits),
         timestamp: new Date().toISOString(),
         source: 'kv-events',
       });
@@ -2808,7 +2909,7 @@ app.get('/check/:chain/:address', async (c) => {
       success: true,
       chain,
       address,
-      deposits,
+      deposits: await enrichDepositProgress(env, deposits),
       timestamp: new Date().toISOString(),
     };
 

@@ -378,12 +378,12 @@ export async function completeDeposit(params: {
 }): Promise<void> {
   const { userId, depositId, tokenId, chainId, amount, txHash, bridgeOrderId, swapOrderId, db } = params;
 
-  // 1. 抢占 pending → completed 状态转换；只有首次完成者可以更新余额。
+  // 1. 抢占 pending/confirming → completed 状态转换；只有首次完成者可以更新余额。
   if (depositId) {
     const completed = await db
       .update(chainDeposits)
       .set({ status: 'completed', completedAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(chainDeposits.depositId, depositId), eq(chainDeposits.status, 'pending')))
+      .where(and(eq(chainDeposits.depositId, depositId), inArray(chainDeposits.status, ['pending', 'confirming'])))
       .returning({ depositId: chainDeposits.depositId });
     if (completed.length === 0) {
       console.log(`[Ledger] ⏭️ Deposit already completed, skipping balance credit: deposit=${depositId}`);

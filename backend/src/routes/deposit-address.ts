@@ -92,7 +92,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
     iconUrl: 'https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png',
     nativeToken: 'SOL',
     minDeposit: '1',
-    estimatedTime: '< 10s',
+    estimatedTime: '约 1 分钟内',
     requiresBridge: false,
     enabled: true,
     supportedTokens: [
@@ -126,7 +126,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
     iconUrl: 'https://assets.coingecko.com/coins/images/279/standard/ethereum.png',
     nativeToken: 'ETH',
     minDeposit: '1',
-    estimatedTime: '< 30s',
+    estimatedTime: '约 7 分钟',
     requiresBridge: true,
     enabled: true,
     supportedTokens: [
@@ -160,7 +160,7 @@ const CHAIN_CONFIGS: ChainConfig[] = [
     iconUrl: 'https://assets.coingecko.com/coins/images/1094/standard/tron-logo.png',
     nativeToken: 'TRX',
     minDeposit: '1',
-    estimatedTime: '< 60s',
+    estimatedTime: '约 1 分钟',
     requiresBridge: true,
     enabled: true,
     supportedTokens: [
@@ -200,6 +200,9 @@ function overlayDepositChains(dbRows: DepositWithdrawConfig[]): ChainConfig[] {
   const byChain = new Map<string, DepositWithdrawConfig[]>();
   for (const r of dbRows) {
     const cid = chainNetworkToId(r.chainNetwork);
+    // TRC20-USDC 已下线。配置表由外部 Java 服务同步，旧行可能被再次推送，
+    // 因此必须在 API 展示层 fail-closed，而不能只依赖 deposit_status。
+    if (cid === 'TRON' && r.currency.toUpperCase() === 'USDC') continue;
     if (!byChain.has(cid)) byChain.set(cid, []);
     byChain.get(cid)!.push(r);
   }

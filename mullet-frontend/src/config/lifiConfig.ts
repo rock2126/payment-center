@@ -97,12 +97,6 @@ export const SUPPORTED_TOKENS = {
       name: 'Tether USD',
       address: 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',
       decimals: 6
-    },
-    {
-      symbol: 'USDC',
-      name: 'USD Coin',
-      address: 'TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8',
-      decimals: 6
     }
   ],
   ethereum: [

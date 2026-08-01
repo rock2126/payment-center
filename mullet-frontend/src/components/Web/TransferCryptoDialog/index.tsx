@@ -21,6 +21,17 @@ import './index.less'
 
 const { Text } = Typography
 
+function getTransactionExplorerUrl(chain: string, txHash: string): string {
+  const explorers: Record<string, string> = {
+    solana: `https://solscan.io/tx/${txHash}`,
+    ethereum: `https://etherscan.io/tx/${txHash}`,
+    arbitrum: `https://arbiscan.io/tx/${txHash}`,
+    bsc: `https://bscscan.com/tx/${txHash}`,
+    tron: `https://tronscan.org/#/transaction/${txHash}`
+  }
+  return explorers[chain.toLowerCase()] || '#'
+}
+
 interface TransferCryptoDialogProps {
   open: boolean
   onClose: () => void
@@ -47,7 +58,7 @@ const TransferCryptoDialog: React.FC<TransferCryptoDialogProps> = ({ open, onClo
 
   // 判断当前选择的链是否是 Cobo
   const selectedChainConfig = SUPPORTED_BRIDGE_CHAINS.find((c) => c.name === selectedChain)
-  const isCoboChain = selectedChainConfig?.type === 'cobo'
+  const isCoboChain = (selectedChainConfig as { type?: string } | undefined)?.type === 'cobo'
   const isPrivyChain = selectedChainConfig?.type === 'privy'
 
   // 将链名转换为旧版 serverWalletService 使用的格式（仅用于 BSC 桥接步骤）
@@ -84,6 +95,7 @@ const TransferCryptoDialog: React.FC<TransferCryptoDialogProps> = ({ open, onClo
     iconUrl: depositChainIconUrl,
     supportedTokens: depositSupportedTokens,
     minDeposit: depositMinDeposit,
+    estimatedTime: depositEstimatedTime,
   } = useDepositAddress(
     depositChainId,
     tradeAccountId,
@@ -601,6 +613,15 @@ const TransferCryptoDialog: React.FC<TransferCryptoDialogProps> = ({ open, onClo
       className="transfer-crypto-dialog"
     >
       <Space direction="vertical" size="large" style={{ width: '100%' }}>
+        {isPrivyChain && depositEstimatedTime && (
+          <Alert
+            type="info"
+            showIcon
+            message={`预计到账时间：${depositEstimatedTime}`}
+            description="网络拥堵可能导致到账时间变长"
+          />
+        )}
+
         {/* Token 和 Chain 选择器 - 并排显示 */}
         <div style={{ display: 'flex', gap: 16 }}>
           {/* Token 选择 */}
@@ -633,8 +654,8 @@ const TransferCryptoDialog: React.FC<TransferCryptoDialogProps> = ({ open, onClo
               {SUPPORTED_BRIDGE_CHAINS.map((chain) => (
                 <Select.Option key={chain.name} value={chain.name}>
                   <Space>
-                    <Avatar src={chain.iconUrl || CHAIN_ICONS[chain.name]} size="small" />
-                    {chain.displayName || chain.name}
+                    <Avatar src={chain.iconUrl} size="small" />
+                    {chain.displayName}
                   </Space>
                 </Select.Option>
               ))}
@@ -765,7 +786,7 @@ const TransferCryptoDialog: React.FC<TransferCryptoDialogProps> = ({ open, onClo
             }}
           >
             <Space direction="vertical" style={{ width: '100%' }} size="small">
-              {/* 检测到充值 - 显示成功状态 */}
+              {/* 检测到充值：确认中展示 x/N，只有 completed 才展示到账成功 */}
               {deposit && (
                 <div
                   style={{
@@ -775,10 +796,14 @@ const TransferCryptoDialog: React.FC<TransferCryptoDialogProps> = ({ open, onClo
                   }}
                 >
                   <Space>
-                    <span style={{ fontSize: 16 }}>✅</span>
+                    <span style={{ fontSize: 16 }}>{deposit.status === 'completed' ? '✅' : deposit.status === 'failed' ? '!' : '…'}</span>
                     <div>
-                      <Text strong style={{ color: token.colorSuccess, fontSize: 13 }}>
-                        充值成功！
+                      <Text strong style={{ color: deposit.status === 'failed' ? token.colorError : deposit.status === 'completed' ? token.colorSuccess : token.colorInfo, fontSize: 13 }}>
+                        {deposit.status === 'completed'
+                          ? '充值到账！'
+                          : deposit.status === 'failed'
+                            ? '交易未在链上确认，请核实转账状态'
+                            : `区块确认中 (${deposit.confirmations ?? 0}/${deposit.requiredConfirmations ?? '-'})`}
                       </Text>
                       <Text type="secondary" style={{ fontSize: 12, display: 'block' }}>
                         {deposit.amount} {deposit.token}
@@ -786,6 +811,16 @@ const TransferCryptoDialog: React.FC<TransferCryptoDialogProps> = ({ open, onClo
                       <Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
                         {selectedChain} • {new Date(deposit.timestamp || '').toLocaleTimeString()}
                       </Text>
+                      {deposit.txHash && (
+                        <a
+                          href={getTransactionExplorerUrl(deposit.chain, deposit.txHash)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ fontSize: 11 }}
+                        >
+                          {deposit.txHash.slice(0, 10)}... 查看区块浏览器 ↗
+                        </a>
+                      )}
                     </div>
                   </Space>
                 </div>
@@ -811,17 +846,6 @@ const TransferCryptoDialog: React.FC<TransferCryptoDialogProps> = ({ open, onClo
                   <div style={{ marginTop: 4 }}>
                     {deposits.slice(0, 5).map((d, index) => {
                       // 区块链浏览器链接
-                      const getExplorerUrl = (chain: string, address: string) => {
-                        const explorers: Record<string, string> = {
-                          solana: `https://solscan.io/account/${address}`,
-                          ethereum: `https://etherscan.io/address/${address}`,
-                          arbitrum: `https://arbiscan.io/address/${address}`,
-                          bsc: `https://bscscan.com/address/${address}`,
-                          tron: `https://tronscan.org/#/address/${address}`
-                        }
-                        return explorers[chain.toLowerCase()] || '#'
-                      }
-
                       return (
                         <div
                           key={`${d.timestamp}-${index}`}
@@ -842,7 +866,7 @@ const TransferCryptoDialog: React.FC<TransferCryptoDialogProps> = ({ open, onClo
                             </Text>
                           </Space>
                           <a
-                            href={getExplorerUrl(d.chain, d.address || depositAddress)}
+                            href={d.txHash ? getTransactionExplorerUrl(d.chain, d.txHash) : '#'}
                             target="_blank"
                             rel="noopener noreferrer"
                             style={{ fontSize: 11, color: token.colorLink }}

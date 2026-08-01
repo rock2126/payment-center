@@ -196,6 +196,19 @@ function buildDepositTimeline(uiStatus: string) {
   }));
 }
 
+function getTransactionExplorerUrl(chain: string | null | undefined, txHash: string | null | undefined): string | null {
+  if (!chain || !txHash) return null;
+  const explorerByChain: Record<string, string> = {
+    SOL: 'https://solscan.io/tx/',
+    SOLANA: 'https://solscan.io/tx/',
+    ETH: 'https://etherscan.io/tx/',
+    ETHEREUM: 'https://etherscan.io/tx/',
+    TRON: 'https://tronscan.org/#/transaction/',
+  };
+  const baseUrl = explorerByChain[chain.toUpperCase()];
+  return baseUrl ? `${baseUrl}${txHash}` : null;
+}
+
 // ----------------------------------------------------------------
 // Helpers: UI status & timeline for withdrawals
 // ----------------------------------------------------------------
@@ -319,6 +332,9 @@ fundFlowRoutes.get('/history', async (c) => {
             toAddress: chainDeposits.toAddress,
             transactionId: chainDeposits.transactionId,
             status: chainDeposits.status,
+            confirmations: chainDeposits.confirmations,
+            requiredConfirmations: chainDeposits.requiredConfirmations,
+            chainId: chainDeposits.chainId,
           }).from(chainDeposits).where(inArray(chainDeposits.depositId, depositIds))
         : Promise.resolve([]),
       withdrawalIds.length > 0
@@ -370,6 +386,10 @@ fundFlowRoutes.get('/history', async (c) => {
         depositToAddress:      dep?.toAddress      ?? null,
         depositTransactionId:  dep?.transactionId  ?? null,
         depositStatus:         dep?.status         ?? null,
+        depositConfirmations:  dep?.confirmations  ?? 0,
+        depositRequiredConfirmations: dep?.requiredConfirmations ?? null,
+        depositExplorerUrl: getTransactionExplorerUrl(dep?.chainId, dep?.transactionId),
+        depositFailureMessage: dep?.status === 'failed' ? '交易未在链上确认，请核实转账状态' : null,
         // 出金补充字段 — fallback to metadata / txHash for backfill records without a withdrawals row
         withdrawalFromAddress:   wit?.fromAddress   ?? null,
         withdrawalToAddress:     wit?.toAddress     ?? (meta.toAddress as string | undefined) ?? null,
@@ -505,6 +525,8 @@ fundFlowRoutes.get('/deposit/:depositId', async (c) => {
         uiStatus,
         uiStatusLabel,
         timeline,
+        explorerUrl: getTransactionExplorerUrl(row.sourceChainNetwork ?? row.chainId, row.txHash ?? row.transactionId),
+        failureMessage: row.status === 'failed' ? '交易未在链上确认，请核实转账状态' : null,
         // 平台无法追踪用户链上 gas，返回 null
         networkFee: null,
         networkFeeToken: null,

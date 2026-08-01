@@ -14,8 +14,9 @@
  */
 
 import { getAccessToken } from '@privy-io/react-auth'
+import { API_BASE_URL } from '@/constants/api'
 
-const API_BASE = process.env.BACKEND_API_URL || 'https://api.mulletfinance.xyz'
+const API_BASE = API_BASE_URL
 
 export type SupportedChain = 'ethereum' | 'arbitrum' | 'bsc' | 'base' | 'polygon' | 'tron' | 'solana'
 

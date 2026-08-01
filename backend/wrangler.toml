@@ -12,7 +12,7 @@
 # 开发/测试与生产共用同一套参数（仅 NODE_ENV 不同）；D1 各自独立：
 #   生产 d1-safeheron-database / 开发 -dev / 测试 -test（建库时从生产同步了 schema+配置表数据）。
 # ⚠️ vars / d1 / durable_objects / ai 不可继承 —— 改顶层配置时必须同步文件底部两个环境块。
-# ⚠️ crons 会被环境继承，dev/test 已显式置空，定时任务只在生产跑。
+# ⚠️ crons 会被环境继承：development 显式置空；test 保持开启，用于测试环境全流程验收。
 # ⚠️ secrets 按环境隔离，dev/test 需单独设置：wrangler secret put <NAME> --env development
 # ==================================================
 
@@ -324,7 +324,7 @@ enabled = true
 pattern = "api-dev.mulletfinance.xyz"
 custom_domain = true
 
-# crons 置空：定时任务只在生产 worker 跑
+# test 保持与生产相同的 cron 调度，用独立 D1/Privy/Safeheron 配置做全流程验收。
 [env.development.triggers]
 crons = []
 

@@ -21,6 +21,9 @@ interface DepositEvent {
   rawAmount?: string
   address?: string
   timestamp: string
+  status?: 'pending' | 'confirming' | 'completed' | 'failed'
+  confirmations?: number
+  requiredConfirmations?: number
 }
 
 interface GlobalDepositMonitorContextValue {
@@ -91,7 +94,10 @@ export function GlobalDepositMonitorProvider({ children }: { children: React.Rea
             txHash: d.txHash,
             rawAmount: d.rawAmount,
             address: d.address,
-            timestamp: d.timestamp
+            timestamp: d.timestamp,
+            status: d.status,
+            confirmations: d.confirmations,
+            requiredConfirmations: d.requiredConfirmations
           }))
         }
 
@@ -134,31 +140,24 @@ export function GlobalDepositMonitorProvider({ children }: { children: React.Rea
     // 处理检测到的充值
     if (allDeposits.length > 0) {
       allDeposits.forEach((depositEvent) => {
-        // 使用 txHash + timestamp 作为唯一标识，防止重复通知
-        const depositKey = `${depositEvent.txHash || 'notx'}_${depositEvent.timestamp}`
+        // 确认中只更新展示状态，不发通知；同一 tx 完成后仅通知一次。
+        setDepositHistory((prev) => {
+          const existingIndex = prev.findIndex((item) => item.txHash === depositEvent.txHash)
+          if (existingIndex < 0) return [depositEvent, ...prev].slice(0, 20)
+          const next = [...prev]
+          next[existingIndex] = depositEvent
+          return next
+        })
 
-        if (!processedDepositsRef.current.has(depositKey)) {
-          processedDepositsRef.current.add(depositKey)
+        if (depositEvent.status !== 'completed') return
+        const depositKey = `${depositEvent.txHash || depositEvent.timestamp}_completed`
+        if (processedDepositsRef.current.has(depositKey)) return
 
-          console.log('[GlobalDepositMonitor] 🎉 检测到新充值:', depositEvent)
-
-          // 更新最新充值
-          setLatestDeposit(depositEvent)
-
-          // 添加到历史记录
-          setDepositHistory((prev) => {
-            const exists = prev.some((d) => d.timestamp === depositEvent.timestamp && d.txHash === depositEvent.txHash)
-            if (!exists) {
-              return [depositEvent, ...prev].slice(0, 20) // 保留最近20条
-            }
-            return prev
-          })
-
-          // 显示通知
-          toast.success(`🎉 充值到账: ${depositEvent.amount} ${depositEvent.token} (${depositEvent.chain})`, {
-            duration: 5000
-          })
-        }
+        processedDepositsRef.current.add(depositKey)
+        setLatestDeposit(depositEvent)
+        toast.success(`充值到账: ${depositEvent.amount} ${depositEvent.token} (${depositEvent.chain})`, {
+          duration: 5000
+        })
       })
     }
   }, [authenticated, tradeAccountId, isAllLoaded, wallets, checkChainDeposits])

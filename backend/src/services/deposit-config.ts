@@ -56,7 +56,10 @@ export function buildConfigLookup(rows: DepositWithdrawConfig[]): ConfigLookup {
   const withdrawChains = new Set<string>();
   for (const r of rows) {
     const cid = chainNetworkToId(r.chainNetwork);
-    byChainToken.set(`${cid}_${r.currency.toUpperCase()}`, r);
+    const currency = r.currency.toUpperCase();
+    // TRC20-USDC 已下线；外部配置同步中的历史行不得重新开启入金能力。
+    if (cid === 'TRON' && currency === 'USDC') continue;
+    byChainToken.set(`${cid}_${currency}`, r);
     if (r.depositStatus === 1) depositChains.add(cid);
     if (r.withdrawStatus === 1) withdrawChains.add(cid);
   }
