@@ -1,6 +1,34 @@
 import { describe, expect, it, vi } from 'vitest';
 import { chainDeposits, ledgerEvents, userBalances } from '../src/database/privy-schema';
-import { completeDeposit } from '../src/services/ledger';
+import { completeDeposit, recordLedgerEvent } from '../src/services/ledger';
+
+describe('recordLedgerEvent idempotency', () => {
+  it('uses a stable event ID for replayed deposit detection', async () => {
+    const insertedEventIds = new Set<string>();
+    const db = {
+      insert: vi.fn((table: unknown) => ({
+        values: (values: Record<string, unknown>) => ({
+          onConflictDoNothing: async () => {
+            expect(table).toBe(ledgerEvents);
+            insertedEventIds.add(String(values.eventId));
+          },
+        }),
+      })),
+    };
+    const params = {
+      userId: 'did:privy:user',
+      eventType: 'deposit_detected' as const,
+      idempotencyKey: 'deposit_detected_DEP-shared',
+      depositId: 'DEP-shared',
+      db: db as any,
+    };
+
+    await recordLedgerEvent(params);
+    await recordLedgerEvent(params);
+
+    expect(insertedEventIds).toEqual(new Set(['evt_deposit_detected_DEP-shared']));
+  });
+});
 
 describe('completeDeposit idempotency', () => {
   it('credits one chain transaction only once across competing detection paths', async () => {

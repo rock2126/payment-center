@@ -196,6 +196,18 @@ function toUsdc6(raw: string | null | undefined): string | null {
   return n >= 1000 ? (n / 1_000_000).toFixed(6) : n.toFixed(6);
 }
 
+function microUnitsToDecimal(raw: string | null | undefined): string | null {
+  if (raw == null || raw === '') return null;
+  try {
+    const value = BigInt(raw);
+    const sign = value < 0n ? '-' : '';
+    const absolute = value < 0n ? -value : value;
+    return `${sign}${absolute / 1_000_000n}.${(absolute % 1_000_000n).toString().padStart(6, '0')}`;
+  } catch {
+    return null;
+  }
+}
+
 function chainIdToNetwork(chainId: string | null | undefined): string {
   switch ((chainId ?? '').toUpperCase()) {
     case 'SOL':  return 'Solana';
@@ -508,10 +520,11 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
       return c.json({ success: true, data: { records: [], total, current, pageSize, pages: Math.ceil(total / pageSize) } });
     }
 
-    // ── Enrich: batch-fetch linked swap/bridge orders ──
+    // ── Enrich: batch-fetch linked swap/bridge orders and MUSD issuance ──
     const depositIds = rows.map(r => r.depositId);
+    const depositTxHashes = rows.map(r => r.txHash).filter(Boolean) as string[];
 
-    const [linkedSwaps, linkedBridges] = await Promise.all([
+    const [linkedSwaps, linkedBridges, linkedMusdDeposits] = await Promise.all([
       db.select().from(swapOrders)
         .where(and(
           eq(swapOrders.type, 'deposit'),
@@ -525,18 +538,26 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
         ))
         .orderBy(desc(bridgeOrders.createdAt))
         .limit(depositIds.length * 3),
+      depositTxHashes.length > 0
+        ? db.select().from(musdDeposits)
+            .where(inArray(musdDeposits.depositTxHash, depositTxHashes))
+            .limit(depositTxHashes.length)
+        : Promise.resolve([]),
     ]);
 
     // Build maps: depositId → latest swap/bridge row
     const swapMap  = new Map<string, typeof linkedSwaps[0]>();
     const bridgeMap = new Map<string, typeof linkedBridges[0]>();
+    const musdDepositMap = new Map<string, typeof linkedMusdDeposits[0]>();
     for (const s of linkedSwaps)  { if (!swapMap.has(s.depositId!))         swapMap.set(s.depositId!, s); }
     for (const b of linkedBridges){ if (!bridgeMap.has(b.coboDepositId!))   bridgeMap.set(b.coboDepositId!, b); }
+    for (const m of linkedMusdDeposits) musdDepositMap.set(m.depositTxHash, m);
 
     // ── Derive route + channel + amounts ──
     const records = rows.map(r => {
       const swap   = swapMap.get(r.depositId);
       const bridge = bridgeMap.get(r.depositId);
+      const musdIssuance = r.txHash ? musdDepositMap.get(r.txHash) : undefined;
 
       let route: string;
       let channel: string;
@@ -621,6 +642,15 @@ tradePaymentRoutes.get('/deposit/depositDetailList', async (c) => {
         arrivedAmountUsdc,
         gasFee,
         gasFeeToken,
+        musdIssuance: musdIssuance ? {
+          txHash:        musdIssuance.musdTxHash ?? null,
+          address:       musdIssuance.musdAddress,
+          amount:        musdIssuance.amount,
+          status:        musdIssuance.status,
+          issued:        musdIssuance.musdIssued === 1,
+          safeheronTxKey: musdIssuance.safeheronTxKey ?? null,
+          confirmedAt:   musdIssuance.confirmedAt ? new Date(musdIssuance.confirmedAt).getTime() : null,
+        } : null,
         status:            r.status,
         uiStatus:          mapDepositStatus(r.status),
         createdAt:         r.createdAt ? new Date(r.createdAt).getTime() : null,
@@ -929,10 +959,10 @@ tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
       return c.json({ success: true, data: { records: [], total, current, pageSize, pages: Math.ceil(total / pageSize) } });
     }
 
-    // ── Enrich: batch-fetch linked swap/bridge orders ──
+    // ── Enrich: batch-fetch linked swap/bridge orders and MUSD reclaim tasks ──
     const withdrawIds = rows.map(r => r.withdrawId);
 
-    const [linkedSwaps, linkedBridges] = await Promise.all([
+    const [linkedSwaps, linkedBridges, linkedMusdReclaims] = await Promise.all([
       db.select().from(swapOrders)
         .where(and(
           eq(swapOrders.type, 'withdrawal'),
@@ -947,11 +977,19 @@ tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
         ))
         .orderBy(desc(bridgeOrders.createdAt))
         .limit(withdrawIds.length * 5),
+      db.select().from(musdTasks)
+        .where(and(
+          eq(musdTasks.type, 'burn'),
+          inArray(musdTasks.relatedOrderId, withdrawIds),
+        ))
+        .orderBy(desc(musdTasks.createdAt))
+        .limit(withdrawIds.length),
     ]);
 
     // Build maps: withdrawId → ALL linked orders (collect all rows)
     const swapMap   = new Map<string, typeof linkedSwaps[0][]>();
     const bridgeMap = new Map<string, typeof linkedBridges[0][]>();
+    const musdReclaimMap = new Map<string, typeof linkedMusdReclaims[0]>();
     for (const s of linkedSwaps) {
       if (!swapMap.has(s.withdrawalId!)) swapMap.set(s.withdrawalId!, []);
       swapMap.get(s.withdrawalId!)!.push(s);
@@ -960,12 +998,18 @@ tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
       if (!bridgeMap.has(b.coboWithdrawalId!)) bridgeMap.set(b.coboWithdrawalId!, []);
       bridgeMap.get(b.coboWithdrawalId!)!.push(b);
     }
+    for (const task of linkedMusdReclaims) {
+      if (task.relatedOrderId && !musdReclaimMap.has(task.relatedOrderId)) {
+        musdReclaimMap.set(task.relatedOrderId, task);
+      }
+    }
 
     const records = rows.map(r => {
       const swaps   = swapMap.get(r.withdrawId) ?? [];
       const bridges = bridgeMap.get(r.withdrawId) ?? [];
       const swap    = swaps[0]   ?? null;
       const bridge  = bridges[0] ?? null;
+      const musdReclaimTask = musdReclaimMap.get(r.withdrawId);
 
       let route: string;
       let channel: string;
@@ -1089,6 +1133,12 @@ tradePaymentRoutes.get('/withdrawl/withdrawalDetailList', async (c) => {
         orders,
         arrivedAmount,
         gasFeeUsdc,
+        musdReclaim: (r.musdReclaimTxHash || r.musdReclaimStatus || musdReclaimTask) ? {
+          txHash:     r.musdReclaimTxHash ?? musdReclaimTask?.txHash ?? null,
+          amount:     musdReclaimTask ? microUnitsToDecimal(musdReclaimTask.amount) : toUsdc6(r.amount),
+          status:     r.musdReclaimStatus ?? musdReclaimTask?.status ?? null,
+          executedAt: musdReclaimTask?.executedAt ?? null,
+        } : null,
         status:            r.status,
         uiStatus:          mapWithdrawalStatus(r.status),
         riskStatus:        r.riskStatus ?? null,

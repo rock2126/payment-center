@@ -264,10 +264,15 @@ interface DepositDetection {
   confirmations?: number;
 }
 
-function deduplicateDeposits(deposits: DepositDetection[]): DepositDetection[] {
-  const seen = new Set<string>();
-  return deposits.filter((deposit) => {
-    const key = deposit.txHash || [
+export function deduplicateDeposits(deposits: DepositDetection[]): DepositDetection[] {
+  const unique = new Map<string, DepositDetection>();
+  const canonicalSources = new Set<string>();
+  for (const deposit of deposits) {
+    const normalizedTxHash = normalizeDepositTxHash(deposit.chain, deposit.txHash);
+    const normalizedDeposit = normalizedTxHash === deposit.txHash
+      ? deposit
+      : { ...deposit, txHash: normalizedTxHash };
+    const key = normalizedTxHash || [
       deposit.chain,
       deposit.address,
       deposit.token,
@@ -275,10 +280,14 @@ function deduplicateDeposits(deposits: DepositDetection[]): DepositDetection[] {
       deposit.newBalance,
       deposit.rawAmount,
     ].join(':');
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+    const existing = unique.get(key);
+    const isCanonicalSource = deposit.txHash === normalizedTxHash;
+    if (!existing || (isCanonicalSource && !canonicalSources.has(key))) {
+      unique.set(key, normalizedDeposit);
+    }
+    if (isCanonicalSource) canonicalSources.add(key);
+  }
+  return [...unique.values()];
 }
 
 interface ScannedTransfer {
@@ -318,13 +327,72 @@ async function enrichDepositProgress(env: Env, deposits: DepositDetection[]): Pr
   });
 }
 
-async function markConfirmedDepositCompleted(env: Env, txHash?: string): Promise<void> {
+async function completeConfirmedDepositLedger(env: Env, txHash?: string): Promise<void> {
   if (!env.D1_SAFEHERON_DATABASE || !txHash) return;
-  await env.D1_SAFEHERON_DATABASE.prepare(
-    `UPDATE chain_deposits
-       SET status = 'completed', completed_at = ?, updated_at = ?
-     WHERE transaction_id = ? AND status = 'confirming'`,
-  ).bind(Date.now(), Date.now(), txHash).run();
+  const d1 = env.D1_SAFEHERON_DATABASE;
+  const deposit = await d1.prepare(
+    `SELECT deposit_id, user_id, token_id, chain_id, amount, status
+       FROM chain_deposits
+      WHERE transaction_id = ?
+      LIMIT 1`,
+  ).bind(txHash).first<{
+    deposit_id: string;
+    user_id: string;
+    token_id: string;
+    chain_id: string;
+    amount: string;
+    status: string;
+  }>();
+  if (!deposit) return;
+
+  if (deposit.status === 'completed') {
+    await d1.prepare(
+      `UPDATE chain_deposits
+          SET status = 'confirming', completed_at = NULL, updated_at = ?
+        WHERE deposit_id = ?
+          AND status = 'completed'
+          AND NOT EXISTS (
+            SELECT 1 FROM ledger_events
+             WHERE deposit_id = ? AND event_type = 'deposit_completed'
+          )`,
+    ).bind(Date.now(), deposit.deposit_id, deposit.deposit_id).run();
+  }
+
+  const { drizzle } = await import('drizzle-orm/d1');
+  await completeDeposit({
+    userId: deposit.user_id,
+    depositId: deposit.deposit_id,
+    tokenId: deposit.token_id,
+    chainId: deposit.chain_id,
+    amount: deposit.amount,
+    txHash,
+    db: drizzle(d1),
+  });
+}
+
+async function reconcileCompletedDepositLedgers(env: Env): Promise<number> {
+  const d1 = env.D1_SAFEHERON_DATABASE;
+  if (!d1) return 0;
+
+  const { results } = await d1.prepare(
+    `SELECT cd.transaction_id
+       FROM chain_deposits cd
+       JOIN musd_deposit md ON md.deposit_tx_hash = cd.transaction_id
+      WHERE cd.status = 'completed'
+        AND md.status = 'confirmed'
+        AND md.musd_issued = 1
+        AND NOT EXISTS (
+          SELECT 1 FROM ledger_events le
+           WHERE le.deposit_id = cd.deposit_id
+             AND le.event_type = 'deposit_completed'
+        )
+      LIMIT 50`,
+  ).all<{ transaction_id: string }>();
+
+  for (const row of results ?? []) {
+    await completeConfirmedDepositLedger(env, row.transaction_id);
+  }
+  return results?.length ?? 0;
 }
 
 export interface TrustedDepositEvent {
@@ -332,6 +400,12 @@ export interface TrustedDepositEvent {
   rawAmount: string;
   txHash: string;
   fromAddress?: string;
+}
+
+export function normalizeDepositTxHash(chain: string, txHash?: string): string | undefined {
+  if (!txHash || !['tron', 'ethereum', 'bsc'].includes(chain.toLowerCase())) return txHash;
+  const hex = txHash.toLowerCase().replace(/^0x/, '');
+  return /^[0-9a-f]{64}$/.test(hex) ? `0x${hex}` : txHash;
 }
 
 // 单次 RPC 请求超时上限——Cloudflare Workers 的 fetch 本身没有默认超时，RPC 提供方
@@ -1244,7 +1318,7 @@ export async function checkWalletDeposits(
           address: walletAddress,
           amount: (Number(t.amount) / Math.pow(10, config.decimals)).toFixed(config.decimals),
           rawAmount: t.amount.toString(),
-          txHash: t.signature,
+          txHash: normalizeDepositTxHash(chain, t.signature),
           fromAddress: t.fromAddress,
           previousBalance,
           newBalance: currentBalance,
@@ -1307,7 +1381,7 @@ export async function checkWalletDeposits(
               const alreadyMinted = await env.KV?.get(dedupKey);
               if (alreadyMinted) {
                 console.log(`[DepositMonitor] ⏭️ MUSD already transferred for direct deposit, skipping: ${dedupKey}`);
-                await markConfirmedDepositCompleted(env, splitRecord.txHash);
+                await completeConfirmedDepositLedger(env, splitRecord.txHash);
               } else if (privyUserId && privyUserId !== 'unknown') {
                 await env.KV?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
                 const mintAmount = BigInt(splitRecord.rawAmount);
@@ -1359,7 +1433,7 @@ export async function checkWalletDeposits(
                     console.error(`[MUSD Deposit] skipped insert (direct): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD} depositTxHash=${issuanceTxKey}`);
                     await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrD ?? '', amount: (Number(mintAmount) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKey, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrD=${issuedMusdAddrD}` });
                   }
-                  await markConfirmedDepositCompleted(env, splitRecord.txHash);
+                  await completeConfirmedDepositLedger(env, splitRecord.txHash);
                 } catch (issueErrD: any) {
                   console.error(`[DepositMonitor] ❌ MUSD transfer FAILED (direct): userId=${privyUserId} amount=${mintAmount.toString()} error=${issueErrD.message}`, issueErrD);
                   // currentParked=true：本笔已停靠为累计行（等下笔触发合并发放），必须保留
@@ -1387,7 +1461,7 @@ export async function checkWalletDeposits(
               const alreadyMintedUsdt = await env.KV?.get(dedupKeyUsdt);
               if (alreadyMintedUsdt) {
                 console.log(`[DepositMonitor] ⏭️ MUSD already issued for Solana USDT, skipping: ${dedupKeyUsdt}`);
-                await markConfirmedDepositCompleted(env, splitRecord.txHash);
+                await completeConfirmedDepositLedger(env, splitRecord.txHash);
               } else if (privyUserId && privyUserId !== 'unknown') {
                 await env.KV?.put(dedupKeyUsdt, '1', { expirationTtl: 86400 * 7 });
                 const mintAmountUsdt = BigInt(splitRecord.rawAmount);
@@ -1433,7 +1507,7 @@ export async function checkWalletDeposits(
                     console.error(`[MUSD Deposit] skipped insert (Solana USDT): hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrUsdt=${issuedMusdAddrUsdt} depositTxHash=${issuanceTxKeyUsdt}`);
                     await logMusdDepositInsertFailure(env, { tradeAccountId: privyUserId, toAddr: issuedMusdAddrUsdt ?? '', amount: (Number(mintAmountUsdt) / 1_000_000).toFixed(6), depositTxHash: issuanceTxKeyUsdt, error: `skipped: hasD1=${!!env.D1_SAFEHERON_DATABASE} issuedMusdAddrUsdt=${issuedMusdAddrUsdt}` });
                   }
-                  await markConfirmedDepositCompleted(env, splitRecord.txHash);
+                  await completeConfirmedDepositLedger(env, splitRecord.txHash);
                 } catch (issueErrUsdt: any) {
                   console.error(`[DepositMonitor] ❌ MUSD issue FAILED (Solana USDT): userId=${privyUserId} error=${issueErrUsdt.message}`, issueErrUsdt);
                   // currentParked=true：本笔已停靠为累计行，保留防重 key 防重扫双发（同 direct 路径注释）
@@ -1766,6 +1840,8 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
   }
 
   try {
+    const normalizedTxHash = normalizeDepositTxHash(deposit.chain, deposit.txHash);
+    if (normalizedTxHash !== deposit.txHash) deposit = { ...deposit, txHash: normalizedTxHash };
     const { drizzle } = await import('drizzle-orm/d1');
     const coboSchema = await import('../database/privy-schema');
     const db = drizzle(d1, { schema: coboSchema });
@@ -1997,6 +2073,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     await recordLedgerEvent({
       userId: tradeAccountId,
       eventType: 'deposit_detected',
+      idempotencyKey: `deposit_detected_${depositId}`,
       depositId,
       chain: chainId,
       token: deposit.token,
@@ -2228,7 +2305,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     }
 
     // 4. 非 Solana 链：风控检查 + 记录待 Bridge 汇总
-    if (isNonSolana) {
+    if (isNonSolana && !isDirectMode) {
       // 风控：检查 Bridge 日限额
       // ⚠️ 限额配置为 6 位精度（USDC），但 deposit.rawAmount 是代币原生精度
       //（EVM USDT/USDC 为 18 位），直接传会让 1.9e19 > 1e11 恒成立 → 误判"金额已达上限"。
@@ -2668,6 +2745,10 @@ export async function checkAllWalletDeposits(env: Env): Promise<{
   const startTime = Date.now();
 
   try {
+    const reconciled = await reconcileCompletedDepositLedgers(env);
+    if (reconciled > 0) {
+      console.log(`[DepositMonitor] Reconciled ${reconciled} completed deposits missing Ledger events`);
+    }
     const wallets = await getMonitoredWallets(env);
     console.log(`[DepositMonitor] Scanning ${wallets.length} wallets...`);
 

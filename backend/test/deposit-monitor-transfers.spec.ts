@@ -3,6 +3,8 @@ import { Keypair } from '@solana/web3.js';
 import {
   getNewTronTokenTransfersMulti,
   getNewSolanaTokenTransfers,
+  deduplicateDeposits,
+  normalizeDepositTxHash,
 } from '../src/routes/deposit-monitor';
 
 const TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
@@ -17,6 +19,33 @@ function jsonRpcResponse(result: any) {
 function abortError() {
   return Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
 }
+
+describe('normalizeDepositTxHash', () => {
+  it('maps prefixed and unprefixed TRON hashes to one canonical key', () => {
+    const hash = 'A7'.repeat(32);
+    expect(normalizeDepositTxHash('tron', hash)).toBe(`0x${hash.toLowerCase()}`);
+    expect(normalizeDepositTxHash('tron', `0x${hash}`)).toBe(`0x${hash.toLowerCase()}`);
+  });
+
+  it('does not alter Solana signatures', () => {
+    expect(normalizeDepositTxHash('solana', '5ARUTgPg')).toBe('5ARUTgPg');
+  });
+
+  it('deduplicates historical TRON events across both hash forms', () => {
+    const hash = 'a7'.repeat(32);
+    const base = {
+      chain: 'tron', token: 'USDT', address: WALLET, amount: '5.000000', rawAmount: '5000000',
+      fromAddress: WALLET, previousBalance: '0', newBalance: '0', timestamp: new Date().toISOString(),
+    };
+    const deposits = deduplicateDeposits([
+      { ...base, txHash: hash },
+      { ...base, txHash: `0x${hash}`, newBalance: '5000000' },
+    ]);
+    expect(deposits).toHaveLength(1);
+    expect(deposits[0]?.txHash).toBe(`0x${hash}`);
+    expect(deposits[0]?.newBalance).toBe('5000000');
+  });
+});
 
 describe('getNewTronTokenTransfersMulti', () => {
   let fetchMock: ReturnType<typeof vi.fn>;

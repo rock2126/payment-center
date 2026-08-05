@@ -43,6 +43,7 @@ export type LedgerEventType =
 interface LedgerEventParams {
   userId: string;
   eventType: LedgerEventType;
+  idempotencyKey?: string;
   depositId?: string;
   withdrawalId?: string;
   bridgeOrderId?: string;
@@ -98,7 +99,7 @@ function generateId(prefix: string): string {
  * 记录一条 Ledger 事件
  */
 export async function recordLedgerEvent(params: LedgerEventParams): Promise<string> {
-  const eventId = generateId('evt');
+  const eventId = params.idempotencyKey ? `evt_${params.idempotencyKey}` : generateId('evt');
   const now = Date.now();
 
   // Extract balanceBefore/balanceAfter from metadata if present
@@ -124,7 +125,12 @@ export async function recordLedgerEvent(params: LedgerEventParams): Promise<stri
   };
 
   try {
-    await params.db.insert(ledgerEvents).values(event);
+    const insert = params.db.insert(ledgerEvents).values(event);
+    if (params.idempotencyKey) {
+      await insert.onConflictDoNothing({ target: ledgerEvents.eventId });
+    } else {
+      await insert;
+    }
     console.log(`[Ledger] ✅ Event recorded: ${params.eventType} for user ${params.userId.slice(0, 8)}... (${eventId})`);
   } catch (err: any) {
     // Ledger 记录失败不阻断主流程，仅打印错误
