@@ -1110,6 +1110,22 @@ export function createCoboRoutes() {
         try {
           const r = await payoutMusdFromPlatform(c.env, walletType, String(tradeAccountId), amount, memo || `${bt} payout ${reqId}`, txKey);
           await c.env.KV?.put(dedupKey, r.txHash, { expirationTtl: 86400 * 30 });
+          if (bt === 'fiat_deposit') {
+            const amountMicro = decimalToMicro(String(amount));
+            if (amountMicro !== null) {
+              const { recordMusdTask } = await import('../services/musd-tx-log');
+              await recordMusdTask(c.env, {
+                taskId: `mint:${txKey}`,
+                type: 'mint',
+                userId: String(tradeAccountId),
+                userAddress: r.toAddress,
+                txHash: r.txHash,
+                amountMicro,
+                relatedOrderId: reqId,
+                status: 'on_chain_confirming',
+              });
+            }
+          }
           console.log(`[Transfer] changeType=6 ${bt} → ${walletType}: user=${tradeAccountId} amount=${amount} tx=${r.txHash} reqId=${reqId} totalMs=${Date.now() - reqStart}`);
           return c.json({
             success: true,
