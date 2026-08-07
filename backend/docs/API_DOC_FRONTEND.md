@@ -3,7 +3,11 @@
 > **测试时间**: 2026-04-29（最新更新）
 > **运行时**: Cloudflare Workers · Hono · Drizzle ORM · TypeScript
 > **数据库**: Cloudflare D1 `d1-cobo-database`（id: `92a1d8b6-70d2-4a1b-a0fb-c130295c7498`）
-> **Base URL**: `https://api.mulletfinance.xyz`
+> **生产 Worker Base URL**: `https://api.mulletfinance.xyz`
+> **测试 Worker Base URL**: `https://api-test.mulletfinance.xyz`
+> **生产管理网关**: `https://manager.mullet.top/api/trade-payment/paymentApi`
+> **测试管理网关**: `https://manager-test.mullet.top/api/trade-payment/paymentApi`
+> **管理接口鉴权**: 经管理网关调用时由 nginx 自动注入各环境对应的 `X-API-Key`；直连 Worker 管理接口时调用方必须自行携带
 > **文档版本**: v5.4（更新全量管理后台 API 真实测试数据；补充 Admin API Key）
 
 ---
@@ -12,12 +16,12 @@
 
 前端对接 **两套完全独立** 的后端系统：
 
-| 系统 | Base URL | 用途 | 前端调用方式 |
-|------|----------|------|------------|
-| **Cloudflare Worker** | `https://api.mulletfinance.xyz` | Privy 钱包、充提币、订单管理 | 直接 `fetch()` |
+| 系统 | 生产 / 测试 Base URL | 用途 | 前端调用方式 |
+| ------ | ---------- | ------ | ------------ |
+| **Cloudflare Worker** | `https://api.mulletfinance.xyz` / `https://api-test.mulletfinance.xyz` | Privy 钱包、充提币、订单管理 | 用户端接口直接 `fetch()`；管理接口优先走对应环境的管理网关 |
 | **Java 后端 (BladeX)** | 通过网关代理 | 传统出入金、用户账户管理 | umi `request()` 工具 |
 
-> 本文档只覆盖 **Cloudflare Worker** 接口。Java 后端接口（如 `/api/trade-payment/paymentClient/*`）通过 umi request 工具另行对接，**不走** `api.mulletfinance.xyz`。
+> 本文档只覆盖 **Cloudflare Worker** 接口。Java 后端接口（如 `/api/trade-payment/paymentClient/*`）通过 umi request 工具另行对接，**不走** Worker 域名。管理后台的 `/api/trade-payment/paymentApi/*` 在生产环境由 `manager.mullet.top` 代理到生产 Worker，在测试环境由 `manager-test.mullet.top` 代理到测试 Worker，禁止跨环境混用。
 
 ---
 
@@ -3151,6 +3155,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 
 | 参数 | 类型 | 说明 |
 |------|------|------|
+| `userId` | string | 按交易账户 ID 精确搜索，如 `188260501` |
 | `relatedOrderId` | string | 按关联出/入金单号模糊搜索 |
 | `userAddress` | string | 按用户地址模糊搜索 |
 | `type` | string | `mint`（发放）/ `burn`（回收） |
