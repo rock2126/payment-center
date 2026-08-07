@@ -62,6 +62,10 @@ const fundFlowRoutes = new Hono<{
 // 不含任何用户身份、也不读任何用户数据，保持匿名可用（前端未登录也要显示费率）。
 const PUBLIC_ESTIMATE_PATHS = ['/withdraw-estimate', '/deposit-estimate'];
 
+export function isPublicFundFlowHistoryPath(path: string): boolean {
+  return path === '/history' || path === '/api/fund-flow/history';
+}
+
 export function resolvePrivyAccessToken(
   authorization: string | undefined,
   privyToken: string | undefined,
@@ -71,6 +75,12 @@ export function resolvePrivyAccessToken(
 }
 
 fundFlowRoutes.use('*', async (c, next) => {
+  // 临时关闭 history 鉴权；service 模式允许按请求中的 accountId 查询。
+  if (isPublicFundFlowHistoryPath(c.req.path)) {
+    c.set('authMode', 'service');
+    return next();
+  }
+
   // 纯预估端点：不含用户身份、不读用户数据，保持公开
   if (PUBLIC_ESTIMATE_PATHS.some((p) => c.req.path.endsWith(p))) {
     return next();
