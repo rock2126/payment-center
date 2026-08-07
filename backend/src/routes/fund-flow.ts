@@ -62,6 +62,14 @@ const fundFlowRoutes = new Hono<{
 // 不含任何用户身份、也不读任何用户数据，保持匿名可用（前端未登录也要显示费率）。
 const PUBLIC_ESTIMATE_PATHS = ['/withdraw-estimate', '/deposit-estimate'];
 
+export function resolvePrivyAccessToken(
+  authorization: string | undefined,
+  privyToken: string | undefined,
+): string | undefined {
+  const bearerMatch = authorization?.match(/^Bearer\s+(.+)$/i);
+  return bearerMatch?.[1] || privyToken || undefined;
+}
+
 fundFlowRoutes.use('*', async (c, next) => {
   // 纯预估端点：不含用户身份、不读用户数据，保持公开
   if (PUBLIC_ESTIMATE_PATHS.some((p) => c.req.path.endsWith(p))) {
@@ -83,12 +91,15 @@ fundFlowRoutes.use('*', async (c, next) => {
     return next();
   }
 
-  const authHeader = c.req.header('Authorization');
-  if (authHeader?.startsWith('Bearer ')) {
+  const accessToken = resolvePrivyAccessToken(
+    c.req.header('Authorization'),
+    c.req.header('privy-token'),
+  );
+  if (accessToken) {
     try {
       const { PrivyClient } = await import('@privy-io/server-auth');
       const privy = new PrivyClient(c.env.PRIVY_APP_ID || '', c.env.PRIVY_APP_SECRET || '');
-      const claims = await privy.verifyAuthToken(authHeader.substring(7));
+      const claims = await privy.verifyAuthToken(accessToken);
       if (claims?.userId) {
         c.set('authMode', 'user');
         c.set('privyUserId', claims.userId);
