@@ -19,8 +19,8 @@
  * 才会被链上 emit，不像 sweep 广播那一刻"不知道结果"，所以这里发现的记录可以直接
  * 标 confirmed，不必再走 on_chain_confirming → 回执确认那一轮。
  *
- * 调度：只在原生 1 分钟 cron（source='cron'）跑，不跟 trade-solana 的 ~10s HTTP tick
- * 挂钩——eth_getLogs/TronGrid 扫描比回执查询贵得多，1 分钟粒度足够把"晚几分钟自愈"
+ * 调度：只在原生 5 分钟 cron（source='cron'）跑，不跟 trade-solana 的 ~10s HTTP tick
+ * 挂钩——eth_getLogs/TronGrid 扫描比回执查询贵得多，5 分钟粒度足够把"晚几分钟自愈"
  * 的目标打到，没必要跟着 10s 节奏烧 Ankr 调用量。
  */
 
@@ -44,6 +44,11 @@ interface Inflow {
   txHash: string;
   fromAddress: string | null;
   amountMicro: bigint; // 统一折算成 6 位精度微单位，与 collection_transactions.amount 的存储口径一致
+}
+
+interface CursorUpdate {
+  key: string;
+  value: string;
 }
 
 async function rpcPost(url: string, method: string, params: any[]): Promise<any> {
@@ -81,7 +86,7 @@ async function resolveSolVaultAddress(env: Env): Promise<string | null> {
  */
 async function scanEvmVaultInflows(
   env: Env, chainId: 'ETH' | 'BSC', vaultAddress: string, tokens: Record<string, { address: string; decimals: number }>,
-): Promise<Record<string, Inflow[]>> {
+): Promise<{ inflows: Record<string, Inflow[]>; cursorUpdates: CursorUpdate[] }> {
   const rpcUrl = chainId === 'ETH' ? `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}` : `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}`;
   const entries = Object.entries(tokens);
   const addrToSymbol = new Map(entries.map(([symbol, cfg]) => [cfg.address.toLowerCase(), symbol]));
@@ -97,7 +102,7 @@ async function scanEvmVaultInflows(
   }
 
   const latestBlock = parseInt(await rpcPost(rpcUrl, 'eth_blockNumber', []), 16);
-  if (!latestBlock) return out;
+  if (!latestBlock) return { inflows: out, cursorUpdates: [] };
 
   const earliestAllowed = latestBlock - (EVM_LOOKBACK_BLOCKS[chainId] ?? 14400);
   const perSymbolFrom = entries.map(([symbol]) => {
@@ -105,7 +110,7 @@ async function scanEvmVaultInflows(
     return c != null ? Math.max(c + 1, earliestAllowed) : earliestAllowed;
   });
   const combinedFrom = Math.min(...perSymbolFrom);
-  if (combinedFrom > latestBlock) return out;
+  if (combinedFrom > latestBlock) return { inflows: out, cursorUpdates: [] };
 
   const toTopic = '0x' + vaultAddress.replace(/^0x/, '').toLowerCase().padStart(64, '0');
   const addressList = entries.map(([, cfg]) => cfg.address);
@@ -149,12 +154,17 @@ async function scanEvmVaultInflows(
     out[symbol]!.push({ txHash: log.transactionHash, fromAddress, amountMicro: normalizeToMicro6(rawAmount, tokens[symbol]!.decimals) });
   }
 
-  for (const [symbol] of entries) await env.KV?.put(cursorKeyOf(symbol), String(scannedToBlock));
-  return out;
+  return {
+    inflows: out,
+    cursorUpdates: entries.map(([symbol]) => ({ key: cursorKeyOf(symbol), value: String(scannedToBlock) })),
+  };
 }
 
-async function scanTronVaultInflows(env: Env, vaultAddress: string): Promise<Record<string, Inflow[]>> {
-  if (!env.ANKR_API_KEY && !env.TRONGRID_API_KEY) return {};
+async function scanTronVaultInflows(
+  env: Env,
+  vaultAddress: string,
+): Promise<{ inflows: Record<string, Inflow[]>; cursorUpdates: CursorUpdate[] }> {
+  if (!env.ANKR_API_KEY && !env.TRONGRID_API_KEY) return { inflows: {}, cursorUpdates: [] };
   const tokens = TOKEN_CONFIG.tron;
   const symbols = Object.keys(tokens);
   const cursors: Record<string, number | null> = {};
@@ -163,27 +173,34 @@ async function scanTronVaultInflows(env: Env, vaultAddress: string): Promise<Rec
     cursors[s] = raw ? parseInt(raw, 10) : null;
   }
   const result = await getNewTronTokenTransfersMulti(vaultAddress, tokens, env.ANKR_API_KEY ?? '', cursors, null, env.TRONGRID_API_KEY);
-  const out: Record<string, Inflow[]> = {};
+  const inflows: Record<string, Inflow[]> = {};
+  const cursorUpdates: CursorUpdate[] = [];
   for (const [symbol, r] of Object.entries(result)) {
     // TOKEN_CONFIG.tron 全是 6 位精度，getNewTronTokenTransfersMulti 返回的 amount 已是原生单位，无需折算
-    out[symbol] = r.transfers.map((t) => ({ txHash: t.signature, fromAddress: null, amountMicro: t.amount }));
-    if (r.newestBlock != null) await env.KV?.put(`reconcile:vault:tron:${symbol}`, String(r.newestBlock));
+    inflows[symbol] = r.transfers.map((t) => ({ txHash: t.signature, fromAddress: null, amountMicro: t.amount }));
+    if (r.newestBlock != null && r.newestBlock !== cursors[symbol]) {
+      cursorUpdates.push({ key: `reconcile:vault:tron:${symbol}`, value: String(r.newestBlock) });
+    }
   }
-  return out;
+  return { inflows, cursorUpdates };
 }
 
-async function scanSolVaultInflows(env: Env, vaultAddress: string): Promise<Record<string, Inflow[]>> {
-  if (!env.ANKR_API_KEY) return {};
+export async function scanSolVaultInflows(
+  env: Env,
+  vaultAddress: string,
+): Promise<{ inflows: Record<string, Inflow[]>; cursorUpdates: CursorUpdate[] }> {
+  if (!env.ANKR_API_KEY) return { inflows: {}, cursorUpdates: [] };
   const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
-  const out: Record<string, Inflow[]> = {};
+  const inflows: Record<string, Inflow[]> = {};
+  const cursorUpdates: CursorUpdate[] = [];
   for (const [symbol, cfg] of Object.entries(TOKEN_CONFIG.solana)) {
     const cursorKey = `reconcile:vault:sol:${symbol}:${vaultAddress}`;
     const sinceSig = (await env.KV?.get(cursorKey)) ?? null;
     const { transfers, newestSignature } = await getNewSolanaTokenTransfers(rpcUrl, vaultAddress, cfg.address, sinceSig);
-    out[symbol] = transfers.map((t) => ({ txHash: t.signature, fromAddress: null, amountMicro: t.amount }));
-    if (newestSignature) await env.KV?.put(cursorKey, newestSignature);
+    inflows[symbol] = transfers.map((t) => ({ txHash: t.signature, fromAddress: t.fromAddress ?? null, amountMicro: t.amount }));
+    if (newestSignature && newestSignature !== sinceSig) cursorUpdates.push({ key: cursorKey, value: newestSignature });
   }
-  return out;
+  return { inflows, cursorUpdates };
 }
 
 // ── TRON hex(41+20字节) → base58check 地址，仅用于给漏账记录补 fromAddress（审计可读性），
@@ -324,6 +341,8 @@ export async function reconcileCollectionVaultInflows(env: Env): Promise<{ scann
   const out = { scanned: 0, missing: 0, backfilled: 0 };
   if (!env.D1_SAFEHERON_DATABASE || !env.ANKR_API_KEY) return out;
   const db = drizzle(env.D1_SAFEHERON_DATABASE);
+  const deferredCursorUpdates: CursorUpdate[] = [];
+  let safeToAdvanceCursors = true;
 
   type Candidate = { chainId: string; token: string; txHash: string; fromAddress: string | null; amountMicro: bigint; toWallet: string };
   const candidates: Candidate[] = [];
@@ -335,8 +354,9 @@ export async function reconcileCollectionVaultInflows(env: Env): Promise<{ scann
     const chains: Array<['ethereum' | 'bsc', 'ETH' | 'BSC']> = [['ethereum', 'ETH']];
     for (const [cfgKey, chainId] of chains) {
       try {
-        const byToken = await scanEvmVaultInflows(env, chainId, evmVault, TOKEN_CONFIG[cfgKey]);
-        for (const [symbol, list] of Object.entries(byToken)) {
+        const scan = await scanEvmVaultInflows(env, chainId, evmVault, TOKEN_CONFIG[cfgKey]);
+        deferredCursorUpdates.push(...scan.cursorUpdates);
+        for (const [symbol, list] of Object.entries(scan.inflows)) {
           for (const inf of list) candidates.push({ chainId, token: symbol, txHash: inf.txHash, fromAddress: inf.fromAddress, amountMicro: inf.amountMicro, toWallet: evmVault });
         }
       } catch (e: any) {
@@ -348,8 +368,9 @@ export async function reconcileCollectionVaultInflows(env: Env): Promise<{ scann
   const tronVault = env.LB_LD_TRON_ADDRESS;
   if (tronVault) {
     try {
-      const byToken = await scanTronVaultInflows(env, tronVault);
-      for (const [symbol, list] of Object.entries(byToken)) {
+      const scan = await scanTronVaultInflows(env, tronVault);
+      deferredCursorUpdates.push(...scan.cursorUpdates);
+      for (const [symbol, list] of Object.entries(scan.inflows)) {
         for (const inf of list) candidates.push({ chainId: 'TRON', token: symbol, txHash: inf.txHash, fromAddress: inf.fromAddress, amountMicro: inf.amountMicro, toWallet: tronVault });
       }
     } catch (e: any) {
@@ -360,8 +381,9 @@ export async function reconcileCollectionVaultInflows(env: Env): Promise<{ scann
   const solVault = await resolveSolVaultAddress(env);
   if (solVault) {
     try {
-      const byToken = await scanSolVaultInflows(env, solVault);
-      for (const [symbol, list] of Object.entries(byToken)) {
+      const scan = await scanSolVaultInflows(env, solVault);
+      deferredCursorUpdates.push(...scan.cursorUpdates);
+      for (const [symbol, list] of Object.entries(scan.inflows)) {
         for (const inf of list) candidates.push({ chainId: 'SOL', token: symbol, txHash: inf.txHash, fromAddress: inf.fromAddress, amountMicro: inf.amountMicro, toWallet: solVault });
       }
     } catch (e: any) {
@@ -370,7 +392,6 @@ export async function reconcileCollectionVaultInflows(env: Env): Promise<{ scann
   }
 
   out.scanned = candidates.length;
-  if (!candidates.length) return out;
 
   for (const c of candidates) {
     if (c.amountMicro < DUST_FLOOR_MICRO) continue;
@@ -381,6 +402,7 @@ export async function reconcileCollectionVaultInflows(env: Env): Promise<{ scann
         .where(eq(collectionTransactions.txHash, c.txHash)).limit(1).all();
     } catch (e: any) {
       console.error(`[VaultReconcile] 查重失败 tx=${c.txHash}: ${e.message}`, e);
+      safeToAdvanceCursors = false;
       continue; // 查重本身失败时不敢补账（宁可漏检下轮重试，也不能对着不确定的状态重复插入）
     }
     if (existing.length > 0) continue; // 账本已有对应记录，健康
@@ -392,7 +414,17 @@ export async function reconcileCollectionVaultInflows(env: Env): Promise<{ scann
       out.backfilled++;
     } catch (e: any) {
       console.error(`[VaultReconcile] 补账失败 ${c.chainId}/${c.token} tx=${c.txHash}: ${e.message}`, e);
+      safeToAdvanceCursors = false;
     }
+  }
+
+  // 游标是本轮对账的“提交点”，必须晚于 D1 核对/补账。过去扫描阶段先写游标，Worker 若在
+  // 链上交易已读到、D1 明细尚未写入之间被终止，下一轮会从新游标之后继续，漏账永久消失。
+  // 任一查重或补账失败时整批不推进，下一轮重复扫描；tx_hash 唯一查重保证重试不会重复记账。
+  if (safeToAdvanceCursors) {
+    for (const update of deferredCursorUpdates) await env.KV?.put(update.key, update.value);
+  } else if (deferredCursorUpdates.length) {
+    console.warn(`[VaultReconcile] 本轮存在未完成核对，保留 ${deferredCursorUpdates.length} 个链上游标供下轮重试`);
   }
 
   return out;

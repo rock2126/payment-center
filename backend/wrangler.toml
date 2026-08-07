@@ -412,7 +412,7 @@ enabled = true
 pattern = "api-test.mulletfinance.xyz"
 custom_domain = true
 
-# crons 置空：定时任务只在生产 worker 跑
+# 测试环境保留与生产一致的 cron，用于验证入金、归集及金库漏账自愈全流程
 [env.test.triggers]
 crons = [
   "*/5 * * * *",    # Every 5 minutes - Deposit scan, auto-bridge, swap orders, task retries, wallet consolidation sweep (§5.2)
