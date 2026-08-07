@@ -22,8 +22,8 @@ mullet:
   backend:
     # 测试环境必须打 test Worker——api-test.mulletfinance.xyz
     base-url: https://api-test.mulletfinance.xyz
-    # 高频轮询单独触发生产 Worker，其余测试环境 API 仍使用上面的 test Worker
-    fast-tasks-base-url: https://api-prod.mulletfinance.xyz
+    # 高频状态推进必须和业务 API 使用同一环境，否则测试交易只能等待 Worker 的 5 分钟 cron
+    fast-tasks-base-url: https://api-test.mulletfinance.xyz
     api-key: ${MULLET_BACKEND_API_KEY:}
     poll-interval: 5000
     deposit-poll-interval: 10000
