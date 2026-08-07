@@ -269,7 +269,7 @@ function toUserAddressChainId(collectionChainId: string): string {
   return collectionChainId === 'BSC' ? 'ETH' : collectionChainId;
 }
 
-async function backfillMissingCollection(
+export async function backfillMissingCollection(
   env: Env, db: ReturnType<typeof drizzle>,
   c: { chainId: string; token: string; txHash: string; fromAddress: string | null; amountMicro: bigint; toWallet: string },
 ): Promise<void> {
@@ -304,14 +304,14 @@ async function backfillMissingCollection(
     console.warn(`[VaultReconcile] 回执/时间回查失败（gas 留空、时间退化为发现时刻，不阻塞补账）: ${e.message}`);
   }
 
-  await db.insert(collectionTasks).values({
+  const insertTask = db.insert(collectionTasks).values({
     taskId, chainId: c.chainId, token: c.token, source: 'vaultrecon',
     totalWallets: 1, totalAmount: amountStr, successCount: 1, failCount: 0,
     status: 'completed', createdAt: eventTimeMs, updatedAt: eventTimeMs,
   }).onConflictDoNothing();
 
   const txId = `ct_vaultrecon_${c.txHash.replace(/^0x/, '').slice(0, 10)}`;
-  await db.insert(collectionTransactions).values({
+  const insertCollectionTransaction = db.insert(collectionTransactions).values({
     txId,
     taskId, tradeAccountId, txHash: c.txHash, fromAddress, toWallet: c.toWallet,
     amount: amountStr, gasFee, status: 'confirmed',
@@ -319,12 +319,16 @@ async function backfillMissingCollection(
   }).onConflictDoNothing();
 
   const disp = toGasDisplay(c.chainId, gasFee);
-  await db.insert(gasTransactions).values({
+  const insertGasTransaction = db.insert(gasTransactions).values({
     txId, txHash: c.txHash, chainId: c.chainId, txType: 'collection', token: c.token,
     gasCurrency: disp.currency, gasAmount: disp.amount,
     fromAddress, toWallet: c.toWallet, status: 'confirmed',
     tradedAt: eventTimeMs, createdAt: eventTimeMs, updatedAt: eventTimeMs,
   }).onConflictDoNothing();
+
+  // 三张账表必须同成同败。若 collection transaction 已写入而 gas transaction 失败，
+  // 下一轮会因 tx_hash 已存在而跳过，形成无法自愈的半条账；D1 batch 提供事务语义。
+  await db.batch([insertTask, insertCollectionTransaction, insertGasTransaction]);
 
   const amountDisplay = (Number(c.amountMicro) / 1e6).toFixed(6);
   const lagMin = Math.round((now - eventTimeMs) / 60000);

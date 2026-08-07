@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getNewSolanaTokenTransfers } = vi.hoisted(() => ({
+const { getNewSolanaTokenTransfers, checkSol, sendLarkAlert } = vi.hoisted(() => ({
   getNewSolanaTokenTransfers: vi.fn(),
+  checkSol: vi.fn(),
+  sendLarkAlert: vi.fn(),
 }));
 
 vi.mock('../src/routes/deposit-monitor', () => ({
@@ -14,7 +16,15 @@ vi.mock('../src/routes/deposit-monitor', () => ({
   getNewTronTokenTransfersMulti: vi.fn(),
 }));
 
-import { scanSolVaultInflows } from '../src/cron/collection-vault-reconciler';
+vi.mock('../src/cron/collection-receipt-reconciler', () => ({
+  checkEvm: vi.fn(),
+  checkSol,
+  checkTron: vi.fn(),
+}));
+
+vi.mock('../src/services/hot-wallet-monitor', () => ({ sendLarkAlert }));
+
+import { backfillMissingCollection, scanSolVaultInflows } from '../src/cron/collection-vault-reconciler';
 
 describe('collection vault reconciliation cursor safety', () => {
   const vaultAddress = 'FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh';
@@ -72,5 +82,65 @@ describe('collection vault reconciliation cursor safety', () => {
 
     expect(result.cursorUpdates).toEqual([]);
     expect(kv.put).not.toHaveBeenCalled();
+  });
+});
+
+describe('collection vault reconciliation ledger atomicity', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    checkSol.mockResolvedValue({ gasFee: '10000', blockTimeMs: 1_786_090_226_000 });
+    sendLarkAlert.mockResolvedValue(undefined);
+  });
+
+  function createDb(batch: ReturnType<typeof vi.fn>) {
+    const selectQuery: any = {
+      from: vi.fn(() => selectQuery),
+      where: vi.fn(() => selectQuery),
+      limit: vi.fn(() => selectQuery),
+      all: vi.fn().mockResolvedValue([]),
+    };
+    return {
+      select: vi.fn(() => selectQuery),
+      insert: vi.fn((table) => ({
+        values: vi.fn((values) => ({
+          onConflictDoNothing: vi.fn(() => ({ table, values })),
+        })),
+      })),
+      batch,
+    };
+  }
+
+  it('writes task, collection, and gas rows in one D1 batch', async () => {
+    const batch = vi.fn().mockResolvedValue([]);
+    const db = createDb(batch);
+
+    await backfillMissingCollection({} as any, db as any, {
+      chainId: 'SOL',
+      token: 'USDT',
+      txHash: 'new-collection-signature',
+      fromAddress: '36c9ApEjAZpX8VmQgM9edKGuV17213zMmqkFiUW15NZz',
+      amountMicro: 5_600_000n,
+      toWallet: 'FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh',
+    });
+
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch.mock.calls[0]?.[0]).toHaveLength(3);
+    expect(sendLarkAlert).toHaveBeenCalledTimes(1);
+  });
+
+  it('propagates an atomic batch failure and does not announce a successful repair', async () => {
+    const batch = vi.fn().mockRejectedValue(new Error('D1 batch failed'));
+    const db = createDb(batch);
+
+    await expect(backfillMissingCollection({} as any, db as any, {
+      chainId: 'SOL',
+      token: 'USDT',
+      txHash: 'failed-collection-signature',
+      fromAddress: '36c9ApEjAZpX8VmQgM9edKGuV17213zMmqkFiUW15NZz',
+      amountMicro: 5_600_000n,
+      toWallet: 'FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh',
+    })).rejects.toThrow('D1 batch failed');
+
+    expect(sendLarkAlert).not.toHaveBeenCalled();
   });
 });
