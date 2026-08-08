@@ -9,7 +9,7 @@
  */
 
 import { drizzle } from 'drizzle-orm/d1';
-import { eq, and, sql, gte, lte, inArray } from 'drizzle-orm';
+import { eq, and, or, isNull, sql, gte, lte, inArray } from 'drizzle-orm';
 import {
   ledgerEvents,
   userBalances,
@@ -527,20 +527,32 @@ export async function getLedgerHistory(params: {
   chain?: string;                 // 按链过滤
   startTime?: number;             // 毫秒时间戳（含）
   endTime?: number;               // 毫秒时间戳（含）
+  depositSourceIds?: string[];    // 设置后，入金生命周期按来源链/币种匹配后的 depositId 过滤
   db: ReturnType<typeof drizzle>;
 }): Promise<{records: typeof ledgerEvents.$inferSelect[], total: number}> {
-  const { userId, limit = 50, offset = 0, eventTypes, token, chain, startTime, endTime, db } = params;
+  const {
+    userId, limit = 50, offset = 0, eventTypes, token, chain,
+    startTime, endTime, depositSourceIds, db,
+  } = params;
 
   // Build where conditions
   const conditions = [eq(ledgerEvents.userId, userId)];
   if (eventTypes && eventTypes.length > 0) {
     conditions.push(inArray(ledgerEvents.eventType, eventTypes));
   }
-  if (token) {
-    conditions.push(eq(ledgerEvents.token, token));
-  }
-  if (chain) {
-    conditions.push(eq(ledgerEvents.chain, chain));
+  const directAssetConditions = [
+    token ? eq(ledgerEvents.token, token) : undefined,
+    chain ? eq(ledgerEvents.chain, chain) : undefined,
+  ].filter(Boolean) as ReturnType<typeof eq>[];
+  if (depositSourceIds !== undefined) {
+    const nonDepositMatch = and(isNull(ledgerEvents.depositId), ...directAssetConditions);
+    const assetCondition = depositSourceIds.length > 0
+      ? or(inArray(ledgerEvents.depositId, depositSourceIds), nonDepositMatch)
+      : nonDepositMatch;
+    if (assetCondition) conditions.push(assetCondition);
+  } else if (directAssetConditions.length > 0) {
+    const assetCondition = and(...directAssetConditions);
+    if (assetCondition) conditions.push(assetCondition);
   }
   if (startTime) {
     conditions.push(gte(ledgerEvents.createdAt, new Date(startTime)));

@@ -403,8 +403,21 @@ fundFlowRoutes.get('/history', async (c) => {
   const endTime   = parseTimeParam(c.req.query('endTime')   ?? undefined);
 
   try {
+    const depositSourceIds = chain || token
+      ? (await db.select({ depositId: ledgerEvents.depositId })
+          .from(ledgerEvents)
+          .where(and(
+            eq(ledgerEvents.userId, userId),
+            eq(ledgerEvents.eventType, 'deposit_detected'),
+            chain ? eq(ledgerEvents.chain, chain) : undefined,
+            token ? eq(ledgerEvents.token, token) : undefined,
+          )))
+          .map(row => row.depositId)
+          .filter((depositId): depositId is string => Boolean(depositId))
+      : undefined;
+
     const { records, total } = await getLedgerHistory({
-      userId, limit, offset, eventTypes, token, chain, startTime, endTime, db,
+      userId, limit, offset, eventTypes, token, chain, startTime, endTime, depositSourceIds, db,
     });
 
     // ── 补充关联订单字段（转入/转出地址、外部单号、状态）──
