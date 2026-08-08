@@ -1496,6 +1496,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
                   amount: actualAmount,
                   txHash: debridgeStatus.orderId,
                   bridgeOrderId: orderId,
+                  env,
                   db,
                 });
                 console.log(`[DeBridge Monitor] ✅ Ledger deposit completed`);

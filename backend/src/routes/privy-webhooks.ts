@@ -23,7 +23,7 @@
  * 
  * 资金事件（需在 Privy Dashboard > Webhooks > Asset watchlist 里配置监听的链/合约）:
  * - wallet.funds_deposited: 钱包收到入金 —— 验签后信任 txHash/recipient/mint/amount，
- *   直接注入 checkWalletDeposits() 现有管线；RPC 即时重试与 Cron 轮询作为兜底。
+ *   直接注入 checkWalletDeposits() 加速 detected；链上最终性仍由 RPC/Cron 确认。
  * - wallet.funds_withdrawn: 钱包发生出金 —— 仅记录留痕，用于事后核对是否存在未经
  *   平台自身出金流程（transaction.* 事件）记录到的异常转出。
  * 
@@ -702,7 +702,8 @@ async function handleWalletRevokedDelegation(payload: WebhookPayload, env: Env):
  * 处理入金事件（wallet.funds_deposited）
  *
  * 签名验证由路由入口先完成；这里再校验钱包归属、受支持 token、正整数金额和 txHash，
- * 然后把可信转账直接注入 deposit-monitor 的完整建档/风控/MUSD 发放管线。
+ * 然后把可信转账直接注入 deposit-monitor 建档；webhook 本身不授予链上最终性，
+ * MUSD 发放和余额更新必须等待 RPC/Cron 达到该链的确认阈值。
  * RPC 即时重试和 Cron 扫描继续兜底字段缺失、资产未配置或处理失败的事件；txHash 唯一键
  * 与既有 MUSD dedup key 保证 webhook 和 Cron 并发时不会重复入账或重复发放。
  */

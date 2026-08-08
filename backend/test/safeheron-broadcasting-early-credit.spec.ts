@@ -6,12 +6,12 @@
  *   14:29.3  Safeheron 推 BROADCASTING —— 落块后仅 1.3s，但旧代码把它当中间态丢掉
  *   14:35.8  fast-tasks 轮询查 Safeheron API 才看到 success（晚 6.5s）
  *   14:50.4  Safeheron 才推 CONFIRMING（晚 21s，比它自己的 API 还慢）
- * 结论：链上事实比 Safeheron 的 webhook 和 API 都早，BROADCASTING 里带的 txHash 应该直接拿去问链。
+ * 结论：链上事实比 Safeheron 的 webhook 和 API 都早，MUSD 发放可用 BROADCASTING
+ * 的 txHash 探链加速；用户提现不可复用该规则，必须等待 Safeheron COMPLETED 后扣款。
  *
  * ⚠️ 断言要盯【副作用】不要盯日志。最初这些用例只断言 console.log，做变异测试时
  *    把 `internalStatus = 'success'` 整行删掉，9 个用例照样全绿 —— 等于什么都没测到。
- *    现在改用 `withdraw:` 前缀：提前上账会真的触发「回调 Java trade-core」这个
- *    不依赖 D1 的副作用，删掉状态翻转就必然失败。
+ *    MUSD 发放探链用 mock 直接断言；withdraw 则盯 Java callback，保证中间态不提前结算。
  */
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -88,7 +88,7 @@ describe('BROADCASTING 提前上账', () => {
   const javaCallback = () =>
     fetchSpy.mock.calls.find((c) => String(c[0]).includes('/api/privy/withdraw/callback'));
 
-  it('链上已确认 → 状态翻 success 并回调 Java', async () => {
+  it('withdraw BROADCASTING 即使链上可查也不提前结算', async () => {
     mocks.isSolanaSignatureConfirmed.mockResolvedValue(true);
 
     const res = await deliver({
@@ -99,19 +99,11 @@ describe('BROADCASTING 提前上账', () => {
     });
 
     expect(res.status).toBe(200);
-    // 必须拿 webhook 里带的那个 hash 去问链，不能问别的
-    expect(mocks.isSolanaSignatureConfirmed).toHaveBeenCalledWith(env, TX_HASH);
-
-    const call = javaCallback();
-    expect(call, '提前上账必须真的翻 success 并回调 Java，只打日志不算').toBeDefined();
-    expect(JSON.parse(String((call![1] as RequestInit).body))).toEqual({
-      requestId: REQUEST_ID,
-      txHash: TX_HASH,
-      status: 'confirmed',
-    });
+    expect(mocks.isSolanaSignatureConfirmed).not.toHaveBeenCalled();
+    expect(javaCallback()).toBeUndefined();
   });
 
-  it('链上还没确认 → 不翻 success（维持 broadcasting，交给轮询兜底）', async () => {
+  it('withdraw BROADCASTING 维持中间态，等待 Safeheron 终态', async () => {
     mocks.isSolanaSignatureConfirmed.mockResolvedValue(false);
 
     await deliver({
@@ -121,7 +113,7 @@ describe('BROADCASTING 提前上账', () => {
       coinKey: SOL_COIN,
     });
 
-    expect(mocks.isSolanaSignatureConfirmed).toHaveBeenCalledOnce();
+    expect(mocks.isSolanaSignatureConfirmed).not.toHaveBeenCalled();
     expect(javaCallback()).toBeUndefined();
   });
 
@@ -197,7 +189,7 @@ describe('BROADCASTING 提前上账', () => {
     expect(mocks.isSolanaSignatureConfirmed).not.toHaveBeenCalled();
   });
 
-  it('CONFIRMING 走原有的提前终态分支，不额外探链但照样回调 Java', async () => {
+  it('withdraw CONFIRMING 不回调 Java，只有 COMPLETED 才完成', async () => {
     await deliver({
       customerRefId: WITHDRAW_KEY,
       txHash: TX_HASH,
@@ -206,6 +198,20 @@ describe('BROADCASTING 提前上账', () => {
     });
 
     expect(mocks.isSolanaSignatureConfirmed).not.toHaveBeenCalled();
-    expect(javaCallback(), '原有的 CONFIRMING 加速不能被这次改动破坏').toBeDefined();
+    expect(javaCallback()).toBeUndefined();
+
+    await deliver({
+      customerRefId: WITHDRAW_KEY,
+      txHash: TX_HASH,
+      transactionStatus: 'COMPLETED',
+      coinKey: SOL_COIN,
+    });
+    const call = javaCallback();
+    expect(call).toBeDefined();
+    expect(JSON.parse(String((call![1] as RequestInit).body))).toEqual({
+      requestId: REQUEST_ID,
+      txHash: TX_HASH,
+      status: 'confirmed',
+    });
   });
 });

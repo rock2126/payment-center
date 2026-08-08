@@ -67,6 +67,7 @@ export interface Env {
 	KV?: KVNamespace;
 	HYPERDRIVE?: Hyperdrive;
 	NODE_ENV?: string;
+	WEBSOCKET_DEPOSIT_AUTH_OPTIONAL?: string;
 	// Substreams configuration
 	SUBSTREAMS_INDEXER_CONTAINER?: any;
 	SUBSTREAMS_ENDPOINT?: string;
@@ -930,6 +931,17 @@ export default {
 		try {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
+			case "* * * * *": // Every minute - only advance already-detected deposits; no wallet-wide log scan
+				console.log("⏱️ Running pending deposit confirmation worker...");
+				try {
+					const { processPendingDepositConfirmations } = await import('./cron/deposit-confirmation-worker');
+					const result = await processPendingDepositConfirmations(env);
+					console.log("✅ Pending deposit confirmation worker completed:", JSON.stringify(result));
+				} catch (error) {
+					console.error("❌ Pending deposit confirmation worker failed:", error);
+				}
+				break;
+
 			case "*/1 * * * *": // 兼容旧调度表达式
 			case "*/5 * * * *": // Every 5 minutes (生产/test) - 直充上账 + 资金任务重试 + Safeheron 出金轮询 + 策略驱动归集
 				// 任务集合已抽成 runFastCronTasks()，和 POST /api/admin/fast-tasks/run 共用同一份逻辑

@@ -153,15 +153,14 @@ async function processTransactionEvent(c: any, env: Env, payload: unknown): Prom
   const subStatus = detail.transactionSubStatus?.trim() || undefined;
   let internalStatus = STATUS_MAP[safeheronStatus] ?? 'processing';
 
-  // ⚡ 出金/MUSD发放加速：交易一旦【上链】(CONFIRMING，≥1 确认) 且拿到 txHash，就直接按 success 处理——
-  // 复用下方既有 success 落库路径，让 Java 出金轮询 / musd_deposit 确认在 ~30s(1确认) 就拿到真实 hash，
-  // 不必等 Safeheron 默认更深确认数的 COMPLETED（EVM 类链可达 ~6min，Solana 实测约 ~1min）。
-  // 已上链的自发交易（出金 or 从我方 Safeheron 托管钱包发放 MUSD 给用户）极难被替换/重组，hash 已最终确定。
+  // ⚡ MUSD 发放加速：交易一旦【上链】(CONFIRMING，≥1 确认) 且拿到 txHash，就按 success 处理。
+  // 提现 withdraw:* 不参与：CONFIRMING 不是 Safeheron 终态，用户余额扣减与 Java confirmed
+  // 回调必须等待 COMPLETED；否则后续 FAILED 会遇到终态保护而无法回滚已扣余额。
   // CONFIRMING 走的是我们本来就在收的 TRANSACTION_STATUS_CHANGED，无需控制台任何配置。
   // TRANSACTION_CUSTOMIZED_CONFIRMING（控制台自定义确认数，如 6）如配置了会更早/并存，一并接受。
-  // 仅出金（withdraw: 前缀）+ MUSD 发放（musdissue_ 前缀）+ 已带 txHash 生效，不影响其他场景。
+  // 仅 MUSD 发放（musdissue_ 前缀）+ 已带 txHash 生效，不影响其他场景。
   // 之后真正 COMPLETED 被终态保护 no-op（见下方 TERMINAL_STATUSES 判断）。
-  const accelerable = (txKey.startsWith('withdraw:') || txKey.startsWith('musdissue_')) && !!txHash;
+  const accelerable = txKey.startsWith('musdissue_') && !!txHash;
 
   if (accelerable
       && (safeheronStatus === 'CONFIRMING' || event.eventType === 'TRANSACTION_CUSTOMIZED_CONFIRMING')) {
@@ -290,6 +289,21 @@ async function processTransactionEvent(c: any, env: Env, payload: unknown): Prom
     } catch (e) {
       console.error('[Safeheron] chain_task_log sync failed:', e);
     }
+  }
+
+  // Safeheron 热钱包出金由 Java 调 /api/v1/withdraw 发起；该路径的用户余额与提现表
+  // 不能只靠 Java 自己记。先在本地按 withdraw:{requestId} 原子完成扣款/解冻，再回调 Java。
+  // 这里抛错会让外层释放 webhook replay claim，Safeheron 重试时继续补账。
+  if (txKey.startsWith('withdraw:')) {
+    const { reconcileSafeheronWithdrawalAccounting } = await import('../safeheron-withdrawal-accounting');
+    const accountingResult = await reconcileSafeheronWithdrawalAccounting(
+      env,
+      txKey,
+      internalStatus,
+      txHash,
+      subStatus ?? `Safeheron ${safeheronStatus}`,
+    );
+    console.log(`[Safeheron] withdrawal accounting ${txKey}: ${accountingResult}`);
   }
 
   // 4. 出金完成 → 主动回调 Java trade-core（提供实际 txHash，解除 confirmedTransaction() 轮询卡死）

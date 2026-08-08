@@ -15,6 +15,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { getAccessToken } from '@privy-io/react-auth'
 
 // WebSocket 消息类型
 export interface WSMessage {
@@ -36,6 +37,7 @@ export interface WebSocketConfig {
   reconnectInterval?: number
   maxReconnectAttempts?: number
   heartbeatInterval?: number
+  authenticate?: () => Promise<string | null>
   onMessage?: (message: WSMessage) => void
   onConnect?: () => void
   onDisconnect?: () => void
@@ -43,7 +45,7 @@ export interface WebSocketConfig {
 }
 
 // 默认配置
-const DEFAULT_CONFIG: Required<Omit<WebSocketConfig, 'onMessage' | 'onConnect' | 'onDisconnect' | 'onError'>> = {
+const DEFAULT_CONFIG: Required<Omit<WebSocketConfig, 'onMessage' | 'onConnect' | 'onDisconnect' | 'onError' | 'authenticate'>> = {
   url: 'wss://api.mulletfinance.xyz/ws/connect',
   autoConnect: true,
   reconnect: true,
@@ -130,11 +132,18 @@ export function useWebSocket(config: WebSocketConfig = {}) {
       setReadyState('connecting')
       wsRef.current = new WebSocket(mergedConfig.url)
 
-      wsRef.current.onopen = () => {
+      wsRef.current.onopen = async () => {
         console.log('[WebSocket] Connected')
         setReadyState('connected')
         reconnectCountRef.current = 0
         startHeartbeat()
+
+        if (mergedConfig.authenticate) {
+          const token = await mergedConfig.authenticate()
+          if (token && wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(JSON.stringify({ type: 'authenticate', token }))
+          }
+        }
 
         // 重新订阅之前的频道
         subscribedChannels.forEach((channel) => {
@@ -223,6 +232,35 @@ export function useWebSocket(config: WebSocketConfig = {}) {
     subscribe,
     unsubscribe
   }
+}
+
+export interface DepositStatusUpdate {
+  depositId: string
+  status: 'detected' | 'confirming' | 'completed'
+  chain: string
+  token: string
+  amount: string
+  txHash?: string
+  confirmations?: number
+  requiredConfirmations?: number
+  timestamp: number
+}
+
+/**
+ * 当前登录用户的入金状态订阅。服务端验签后自动绑定本人频道。
+ */
+export function useDepositSubscription() {
+  const [depositStatus, setDepositStatus] = useState<DepositStatusUpdate | null>(null)
+  const { connected, readyState, disconnect } = useWebSocket({
+    authenticate: getAccessToken,
+    onMessage: (message) => {
+      if (message.type === 'deposit' && message.data?.depositId) {
+        setDepositStatus(message.data as DepositStatusUpdate)
+      }
+    }
+  })
+
+  return { connected, readyState, depositStatus, disconnect }
 }
 
 /**

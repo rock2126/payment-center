@@ -22,11 +22,12 @@ import { eq, and, sql } from 'drizzle-orm';
 import type { Env } from '../index';
 import type { D1KVAdapter } from '../services/d1-kv-adapter';
 import { LiFiSwapService } from '../services/lifiSwapService';
-import { recordLedgerEvent, completeDeposit, reportChannelException } from '../services/ledger';
+import { recordLedgerEvent, recordLedgerEventWithResult, completeDeposit, reportChannelException } from '../services/ledger';
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
 import { musdMinDepositGate, issueGatedMusdItems } from '../services/musd-min-gate';
 import { createTask, markConfirmed, markFailedFinal } from '../services/taskLog';
 import { isInternalServiceCall, resolveOwnedTradeAccountId } from '../utils/wallet-ownership';
+import { publishDepositStatus } from '../websocket';
 
 const app = new Hono<{
   Bindings: Env;
@@ -327,11 +328,38 @@ async function enrichDepositProgress(env: Env, deposits: DepositDetection[]): Pr
   });
 }
 
+export function resolveDepositNotificationSource(
+  sourceChainNetwork: string | null | undefined,
+  sourceContractAddress: string | null | undefined,
+  fallbackChainId: string,
+  fallbackTokenId: string,
+): { chain: string; token: string } {
+  const sourceChainMap: Record<string, keyof typeof TOKEN_CONFIG> = {
+    ethereum: 'ethereum',
+    tron: 'tron',
+    solana: 'solana',
+  };
+  const sourceChain = sourceChainMap[(sourceChainNetwork ?? '').toLowerCase()];
+  if (sourceChain && sourceContractAddress) {
+    const token = Object.entries(TOKEN_CONFIG[sourceChain]).find(([, config]) =>
+      sourceChain === 'ethereum'
+        ? config.address.toLowerCase() === sourceContractAddress.toLowerCase()
+        : config.address === sourceContractAddress,
+    )?.[0];
+    if (token) return { chain: sourceChain, token };
+  }
+  return {
+    chain: fallbackChainId.toLowerCase(),
+    token: fallbackTokenId.replace(`${fallbackChainId}_`, ''),
+  };
+}
+
 async function completeConfirmedDepositLedger(env: Env, txHash?: string): Promise<void> {
   if (!env.D1_SAFEHERON_DATABASE || !txHash) return;
   const d1 = env.D1_SAFEHERON_DATABASE;
   const deposit = await d1.prepare(
-    `SELECT deposit_id, user_id, token_id, chain_id, amount, status
+        `SELECT deposit_id, user_id, token_id, chain_id, amount, status,
+          confirmations, required_confirmations, source_chain_network, source_contract_address
        FROM chain_deposits
       WHERE transaction_id = ?
       LIMIT 1`,
@@ -342,6 +370,10 @@ async function completeConfirmedDepositLedger(env: Env, txHash?: string): Promis
     chain_id: string;
     amount: string;
     status: string;
+    confirmations: number | null;
+    required_confirmations: number | null;
+    source_chain_network: string | null;
+    source_contract_address: string | null;
   }>();
   if (!deposit) return;
 
@@ -359,6 +391,12 @@ async function completeConfirmedDepositLedger(env: Env, txHash?: string): Promis
   }
 
   const { drizzle } = await import('drizzle-orm/d1');
+  const notificationSource = resolveDepositNotificationSource(
+    deposit.source_chain_network,
+    deposit.source_contract_address,
+    deposit.chain_id,
+    deposit.token_id,
+  );
   await completeDeposit({
     userId: deposit.user_id,
     depositId: deposit.deposit_id,
@@ -366,6 +404,12 @@ async function completeConfirmedDepositLedger(env: Env, txHash?: string): Promis
     chainId: deposit.chain_id,
     amount: deposit.amount,
     txHash,
+    env,
+    notification: {
+      ...notificationSource,
+      confirmations: deposit.confirmations ?? undefined,
+      requiredConfirmations: deposit.required_confirmations ?? undefined,
+    },
     db: drizzle(d1),
   });
 }
@@ -400,6 +444,19 @@ export interface TrustedDepositEvent {
   rawAmount: string;
   txHash: string;
   fromAddress?: string;
+  confirmations?: number;
+}
+
+export function normalizeDepositConfirmations(
+  observedConfirmations: number | undefined,
+  requiredConfirmations: number,
+  fallbackConfirmations = requiredConfirmations,
+): number {
+  return Math.max(0, Math.min(observedConfirmations ?? fallbackConfirmations, requiredConfirmations));
+}
+
+export function hasRequiredDepositConfirmations(observedConfirmations: number | undefined, requiredConfirmations: number): boolean {
+  return normalizeDepositConfirmations(observedConfirmations, requiredConfirmations, 0) >= requiredConfirmations;
 }
 
 export function normalizeDepositTxHash(chain: string, txHash?: string): string | undefined {
@@ -1271,7 +1328,9 @@ export async function checkWalletDeposits(
           signature: trustedEvent.txHash,
           amount: BigInt(trustedEvent.rawAmount),
           fromAddress: trustedEvent.fromAddress,
-          confirmations: REQUIRED_CONFIRMATIONS[chain] ?? 1,
+          // A verified webhook proves that Privy observed the transfer, not that the
+          // source chain reached finality. RPC/Cron scans advance this same tx later.
+          confirmations: normalizeDepositConfirmations(trustedEvent.confirmations, REQUIRED_CONFIRMATIONS[chain] ?? 1, 1),
         }];
       } else if (chain === 'solana') {
         const cursor = (await env.KV?.get(cursorKey)) || null;
@@ -1361,7 +1420,7 @@ export async function checkWalletDeposits(
           const d1Ms = Date.now() - d1Start;
 
           const requiredConfirmations = REQUIRED_CONFIRMATIONS[chain] ?? 1;
-          const currentConfirmations = Math.min(splitRecord.confirmations ?? requiredConfirmations, requiredConfirmations);
+          const currentConfirmations = normalizeDepositConfirmations(splitRecord.confirmations, requiredConfirmations);
           if (currentConfirmations < requiredConfirmations) {
             console.log(`[DepositMonitor] ⏳ Confirmation pending: txHash=${splitRecord.txHash?.slice(0, 12)} ${currentConfirmations}/${requiredConfirmations}`);
             continue;
@@ -1996,7 +2055,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       (chainId !== 'SOL' && env.DEPOSIT_DEBRIDGE_ENABLED === 'true');
     const isSolanaUsdc = chainId === 'SOL' && deposit.token === 'USDC';
     const requiredConfirmations = REQUIRED_CONFIRMATIONS[deposit.chain] ?? 1;
-    const currentConfirmations = Math.min(deposit.confirmations ?? requiredConfirmations, requiredConfirmations);
+    const currentConfirmations = normalizeDepositConfirmations(deposit.confirmations, requiredConfirmations);
     const confirmationStatus = currentConfirmations >= requiredConfirmations ? 'confirming' : 'pending';
 
     // 🔥 用 onConflictDoUpdate 防止 transactionId UNIQUE 冲突（同一笔 txHash 重复检测时更新 userId）
@@ -2023,6 +2082,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       requiredConfirmations,
       sourceChainNetwork,
       sourceContractAddress,
+      sourceToAddress: deposit.address,
       createdAt: now,
       updatedAt: now,
       completedAt: null,
@@ -2036,6 +2096,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
         requiredConfirmations,
         sourceChainNetwork,
         sourceContractAddress,
+        sourceToAddress: deposit.address,
         updatedAt: now,
         completedAt: null,
       },
@@ -2070,7 +2131,7 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     const isNonSolana = chainId !== 'SOL';
 
     // 1. 记录「检测到充值」Ledger 事件
-    await recordLedgerEvent({
+    const detectedEvent = await recordLedgerEventWithResult({
       userId: tradeAccountId,
       eventType: 'deposit_detected',
       idempotencyKey: `deposit_detected_${depositId}`,
@@ -2082,6 +2143,53 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
       metadata: { address: deposit.address, isSolanaUsdc, isSolanaNonUsdc, isNonSolana },
       db,
     });
+
+    if (detectedEvent.inserted && env.WEBSOCKET_DO) {
+      await publishDepositStatus(env as Env & { WEBSOCKET_DO: DurableObjectNamespace }, tradeAccountId, {
+        depositId,
+        status: 'detected',
+        chain: deposit.chain,
+        token: deposit.token,
+        amount: deposit.rawAmount,
+        txHash: deposit.txHash || undefined,
+        confirmations: currentConfirmations,
+        requiredConfirmations,
+      }).catch((error) => console.error(`[DepositMonitor] Failed to publish detected deposit ${depositId}:`, error));
+    }
+
+    if (confirmationStatus === 'confirming') {
+      const confirmingEvent = await recordLedgerEventWithResult({
+        userId: tradeAccountId,
+        eventType: 'deposit_confirming',
+        idempotencyKey: `deposit_confirming_${depositId}`,
+        depositId,
+        chain: chainId,
+        token: deposit.token,
+        amount: deposit.rawAmount,
+        txHash: deposit.txHash || undefined,
+        metadata: { confirmations: currentConfirmations, requiredConfirmations },
+        db,
+      });
+      if (confirmingEvent.inserted && env.WEBSOCKET_DO) {
+        await publishDepositStatus(env as Env & { WEBSOCKET_DO: DurableObjectNamespace }, tradeAccountId, {
+          depositId,
+          status: 'confirming',
+          chain: deposit.chain,
+          token: deposit.token,
+          amount: deposit.rawAmount,
+          txHash: deposit.txHash || undefined,
+          confirmations: currentConfirmations,
+          requiredConfirmations,
+        }).catch((error) => console.error(`[DepositMonitor] Failed to publish confirming deposit ${depositId}:`, error));
+      }
+    }
+
+    // Privy webhook 只证明发现交易，默认从 1 个确认开始。任何 MUSD 发放、余额入账、
+    // swap/bridge 汇总都必须等 RPC worker 或 finalized 扫描把确认数推进到链阈值。
+    if (!hasRequiredDepositConfirmations(currentConfirmations, requiredConfirmations)) {
+      console.log(`[DepositMonitor] ⏳ Persisted detected deposit without downstream side effects: ${depositId} ${currentConfirmations}/${requiredConfirmations}`);
+      return;
+    }
 
     // 2. Solana USDC 直通：立即完成入金，更新余额 + 开放交易权限
     if (isSolanaUsdc) {
@@ -2121,6 +2229,13 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
             chainId: 'SOL',
             amount: mintAmountForD1.toString(),
             txHash: deposit.txHash || undefined,
+            env,
+            notification: {
+              chain: chainId,
+              token: deposit.token,
+              confirmations: currentConfirmations,
+              requiredConfirmations,
+            },
             db,
           });
         };
@@ -3191,10 +3306,10 @@ export async function scanAllWalletDeposits(env: Env): Promise<{
   const hotFlags = await kvGetMany(env, wallets.map(wallet => `deposit:hot:${wallet.chain}:${wallet.address}`));
   const hotWallets = wallets.filter(wallet => hotFlags.has(`deposit:hot:${wallet.chain}:${wallet.address}`));
 
-  // 🔥 按链分速节流：本函数被 triggerBackendFastTasks 每 ~10s 触发一次。Solana finality 快（十几秒），
-  // 保持每轮都扫；EVM/TRON 入金要 12+ 区块确认（分钟级），每 10s 扫纯粹浪费 Ankr credits
-  // （eth_getLogs/eth_blockNumber/triggerconstantcontract 是账单大头）。用 KV 时间戳把 EVM/TRON
-  // 节流到 ~60s 一轮（env.EVM_TRON_SCAN_INTERVAL_MS 可调）。到账最坏延迟 60s，远小于 EVM/TRON 本身确认耗时。
+  // 🔥 EVM/TRON 扫描防抖：当前本函数只由 */5 cron 做常规全量扫描，因此每个 cron 周期都会扫描；
+  // HTTP fast-tasks 不调用本函数。这个 KV 时间戳用于拦住手动触发、并发 cron 或未来更高频调度
+  // 在 60s 内重复消耗 eth_getLogs/eth_blockNumber/Tron RPC credits（间隔可由
+  // env.EVM_TRON_SCAN_INTERVAL_MS 调整）。Solana 不经过这层防抖，每次调用本函数都会扫描。
   const isEvmTron = (c: string) => c === 'ethereum' || c === 'bsc' || c === 'tron';
   const evmTronInterval = parseInt((env as any).EVM_TRON_SCAN_INTERVAL_MS ?? '60000', 10);
   const lastEvmRaw = await env.KV?.get('deposit:evmtron:lastscan');

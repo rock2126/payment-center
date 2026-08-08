@@ -12,13 +12,40 @@
 import { Hono } from 'hono';
 import type { Env } from '../index';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
+import { resolveOwnedTradeAccountId } from '../utils/wallet-ownership';
+import { D1KVAdapter } from '../services/d1-kv-adapter';
 
 // WebSocket 消息类型
 export interface WSMessage {
-  type: 'ping' | 'pong' | 'subscribe' | 'unsubscribe' | 'price' | 'order' | 'wallet' | 'transaction' | 'error';
+  type: 'ping' | 'pong' | 'authenticate' | 'subscribe' | 'unsubscribe' | 'price' | 'order' | 'wallet' | 'transaction' | 'deposit' | 'error';
   channel?: string;
+  event?: string;
+  token?: string;
   data?: any;
   timestamp?: number;
+}
+
+interface WebSocketAttachment {
+  channels: string[];
+  tradeAccountId?: string;
+}
+
+export type DepositWebSocketStatus = 'detected' | 'confirming' | 'completed';
+
+export interface DepositStatusPayload {
+  depositId: string;
+  status: DepositWebSocketStatus;
+  chain: string;
+  token: string;
+  amount: string;
+  txHash?: string;
+  confirmations?: number;
+  requiredConfirmations?: number;
+  timestamp: number;
+}
+
+function isDepositAuthOptional(env: Env): boolean {
+  return env.WEBSOCKET_DEPOSIT_AUTH_OPTIONAL === 'true';
 }
 
 // 订阅频道类型
@@ -45,7 +72,7 @@ export class WebSocketDO {
     
     // 恢复 WebSocket 连接（Hibernation API）
     this.state.getWebSockets().forEach((ws) => {
-      const meta = ws.deserializeAttachment() as { channels: string[] } | null;
+      const meta = ws.deserializeAttachment() as WebSocketAttachment | null;
       if (meta?.channels) {
         this.sessions.set(ws, new Set(meta.channels));
         meta.channels.forEach(channel => {
@@ -106,7 +133,7 @@ export class WebSocketDO {
     
     // 初始化连接元数据
     this.sessions.set(server, new Set());
-    server.serializeAttachment({ channels: [] });
+    server.serializeAttachment({ channels: [] } satisfies WebSocketAttachment);
 
     // 发送欢迎消息
     server.send(JSON.stringify({
@@ -132,9 +159,24 @@ export class WebSocketDO {
         case 'ping':
           ws.send(JSON.stringify({ type: 'pong', timestamp: Date.now() }));
           break;
+
+        case 'authenticate':
+          await this.authenticate(ws, data.token);
+          break;
           
         case 'subscribe':
           if (data.channel) {
+            if (data.channel.startsWith('deposits:')) {
+              const tradeAccountId = data.channel.slice('deposits:'.length).trim();
+              if (!isDepositAuthOptional(this.env) || !tradeAccountId) {
+                ws.send(JSON.stringify({
+                  type: 'error',
+                  message: 'Deposit channels are assigned after authentication',
+                  timestamp: Date.now()
+                }));
+                break;
+              }
+            }
             const alreadySubscribed = this.sessions.get(ws)?.has(data.channel) ?? false;
             if (!alreadySubscribed) {
               this.subscribe(ws, data.channel);
@@ -174,6 +216,36 @@ export class WebSocketDO {
     }
   }
 
+  private async authenticate(ws: WebSocket, token?: string) {
+    if (!token) {
+      ws.send(JSON.stringify({ type: 'error', message: 'Authentication token required', timestamp: Date.now() }));
+      return;
+    }
+
+    try {
+      const { PrivyClient } = await import('@privy-io/server-auth');
+      const privy = new PrivyClient(this.env.PRIVY_APP_ID || '', this.env.PRIVY_APP_SECRET || '');
+      const claims = await privy.verifyAuthToken(token);
+      if (!this.env.D1_SAFEHERON_DATABASE) {
+        ws.send(JSON.stringify({ type: 'error', message: 'Authentication service unavailable', timestamp: Date.now() }));
+        return;
+      }
+      const authEnv = { ...this.env, KV: new D1KVAdapter(this.env.D1_SAFEHERON_DATABASE) };
+      const tradeAccountId = await resolveOwnedTradeAccountId(authEnv, claims.userId, 'solana');
+      if (!tradeAccountId) {
+        ws.send(JSON.stringify({ type: 'error', message: 'No trade account is bound to this user', timestamp: Date.now() }));
+        return;
+      }
+
+      const channel = depositChannel(tradeAccountId);
+      if (!this.sessions.get(ws)?.has(channel)) this.subscribe(ws, channel);
+      this.saveAttachment(ws, { tradeAccountId });
+      ws.send(JSON.stringify({ type: 'authenticated', channel, timestamp: Date.now() }));
+    } catch {
+      ws.send(JSON.stringify({ type: 'error', message: 'Invalid or expired authentication token', timestamp: Date.now() }));
+    }
+  }
+
   /**
    * WebSocket 关闭处理（Hibernation API 回调）
    */
@@ -205,7 +277,7 @@ export class WebSocketDO {
     this.channels.get(channel)!.add(ws);
     
     // 更新序列化元数据
-    ws.serializeAttachment({ channels: Array.from(channels) });
+    this.saveAttachment(ws);
   }
 
   /**
@@ -216,7 +288,7 @@ export class WebSocketDO {
     const channels = this.sessions.get(ws);
     if (channels) {
       channels.delete(channel);
-      ws.serializeAttachment({ channels: Array.from(channels) });
+      this.saveAttachment(ws);
     }
     
     // 从频道移除
@@ -227,6 +299,15 @@ export class WebSocketDO {
         this.channels.delete(channel);
       }
     }
+  }
+
+  private saveAttachment(ws: WebSocket, extra: Partial<WebSocketAttachment> = {}) {
+    const current = ws.deserializeAttachment() as WebSocketAttachment | null;
+    ws.serializeAttachment({
+      ...current,
+      ...extra,
+      channels: Array.from(this.sessions.get(ws) ?? []),
+    } satisfies WebSocketAttachment);
   }
 
   /**
@@ -301,6 +382,10 @@ interface WebSocketEnv extends Env {
  * 广播时并发 fan-out 到所有 shard，确保全量覆盖。
  */
 const SHARD_COUNT = 10;
+
+export function depositChannel(tradeAccountId: string): string {
+  return `deposits:${tradeAccountId}`;
+}
 
 /** 获取指定 shard 的 DO stub */
 function getShardStub(env: WebSocketEnv, shard: number) {
@@ -406,5 +491,18 @@ export async function sendWebSocketBroadcast(
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ channel, message })
+  });
+}
+
+export async function publishDepositStatus(
+  env: Pick<WebSocketEnv, 'WEBSOCKET_DO'>,
+  tradeAccountId: string,
+  data: Omit<DepositStatusPayload, 'timestamp'> & { timestamp?: number },
+): Promise<void> {
+  if (!env.WEBSOCKET_DO) return;
+  await sendWebSocketBroadcast(env as WebSocketEnv, depositChannel(tradeAccountId), {
+    type: 'deposit',
+    event: 'deposit.status_changed',
+    data: { ...data, timestamp: data.timestamp ?? Date.now() },
   });
 }

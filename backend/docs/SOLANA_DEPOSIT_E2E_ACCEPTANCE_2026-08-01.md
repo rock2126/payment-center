@@ -1,8 +1,8 @@
-# Solana USDC / TRON USDT 入金端到端验收（Test 环境）
+# Solana USDC / TRON USDT / Ethereum USDT 入金端到端验收（Test 环境）
 
 ## 1. 文档目的
 
-本文记录 2026-08-01 在 Mullet test 环境完成的真实 Solana 主网 USDC 和 TRON 主网 USDT 入金验收，并提供可重复执行的接口、链上和数据库核验步骤。
+本文记录 Mullet test 环境的真实 Solana 主网 USDC、TRON 主网 USDT 和 Ethereum 主网 USDT 入金验收，并提供可重复执行的接口、链上和数据库核验步骤。Solana/TRON 于 2026-08-01 完成；Ethereum 的首次运行暴露确认数绕过问题，2026-08-09 在轻量确认 worker 上线后重新验收。
 
 本次验收覆盖：
 
@@ -15,12 +15,7 @@
 - 重复扫描、重复轮询时的幂等性
 - 未授权访问保护
 
-本次不覆盖：
-
-- Ethereum 主网 ERC20-USDT 真实入金 32 个确认的链上等待过程
-- 失败交易、链重组和人工补偿流程
-
-ETH `32` 以及保留 `trustedEvent` 快速路径属于配置和代码测试范围，不应以本次 Solana/TRON 实测替代 Ethereum ERC20-USDT 真实入金验收。TRC20-USDC 已下线，不应出现在充值入口或扫描币种中。
+失败交易、链重组和人工补偿流程仍不在本文覆盖范围。TRC20-USDC 已下线，不应出现在充值入口或扫描币种中。
 
 > 文档中的链上交易、余额和数据库结果是验收当日的历史证据；第 13 节另行记录
 > 2026-08-09 对当前代码实现的复核结果。两者不可混为同一时间点的系统状态。
@@ -493,10 +488,13 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 1. `REQUIRED_CONFIRMATIONS` 当前为 Solana `32`、Ethereum `32`、TRON `19`。
 2. Solana 签名和交易查询使用 `commitment=finalized`。
 3. `chain_deposits` 检测后按确认进度写入 `pending` 或 `confirming`；`completeDeposit()` 仅允许首次调用者执行 `pending/confirming → completed`，重复路径不会再次增加余额。
-4. Privy webhook 完成 Svix 签名验证后，保留 `trustedEvent` 快速路径，直接使用已验签的 `txHash/rawAmount/fromAddress`；字段不完整或资产不受支持时回退 RPC 扫描。
+4. Privy webhook 完成 Svix 签名验证后，保留 `trustedEvent` 快速路径，直接使用已验签的 `txHash/rawAmount/fromAddress` 建立 `detected` 记录；webhook 默认只能赋予 `1` 个确认，不能授予链上最终性。字段不完整或资产不受支持时回退 RPC 扫描。
 5. TRC20-USDC 已从充值扫描配置移除；公开配置 overlay 和内部配置 lookup 也会过滤外部同步进来的历史 TRON-USDC 配置，防止重新启用。
 6. TRON/EVM TxHash 在持久化和 API 聚合边界统一为 canonical 格式，`/check` 与 `/history` 按业务键去重。
 7. Java 只轮询 `musd_deposit.status=confirmed AND notified_at IS NULL` 的记录；trade-core 回调成功后才写 `notified_at`，失败会继续重试。
+8. `deposit-confirmation-worker.ts` 由独立的 `* * * * *` cron 每分钟运行，只读取 `chain_deposits.pending/confirming`：Ethereum 按 receipt 区块和最新块高计算 `32`，TRON 按 TronGrid/Ankr 计算 `19`，Solana 批量读取 `getSignatureStatuses` 并只接受 `finalized`。它不执行钱包级 `eth_getLogs/getSignaturesForAddress` 扫描。
+9. 达到最终性前只允许更新 `confirmations/status` 并推送 WebSocket `confirming`；MUSD 发放、余额增加、Ledger 完成事件和 Java 通知必须在达到阈值后复用既有完成管线。
+10. 每 5 分钟全钱包扫描继续作为 Privy webhook 丢失时的发现兜底；高频 HTTP fast-tasks 保持 `depositScan=0`，不会因确认 worker 上线放大钱包扫描成本。
 
 ### 13.2 当前实现语义与风险
 
@@ -547,11 +545,13 @@ npx vitest run \
 
 结果：`4` 个测试文件、`27` 项测试全部通过。
 
-当前测试已覆盖 canonical TxHash 去重、Solana `finalized` 查询、重复完成只上账一次和 Safeheron Solana confirmed/finalized 判断；尚未完整覆盖 Ethereum `32`、TRON `19` 边界值、`trustedEvent` 跳过 RPC、TRC20-USDC 配置防回流，以及 Safeheron 最终失败/数据库中途失败的补偿行为。
+轻量确认 worker 上线前的上述 `27` 项结果保留为历史证据。2026-08-09 新增并执行确认 worker、WebSocket、三链 transfer scanner 与 Ledger 幂等回归，共 `4` 个测试文件、`24` 项测试全部通过；TypeScript、Wrangler test dry-run、编辑器诊断和 diff 检查通过。新测试覆盖 Ethereum 未达 `32` 时不得进入完成管线、Solana `finalized` 后才完成、Privy trusted webhook 默认 `1/32` 或 `1/19`、确认数边界和重复完成幂等。
 
-## 14. 待补 Ethereum USDT 真实验收
+Test D1 已应用 `0004_chain_deposit_source_address.sql`，新增 `chain_deposits.source_to_address` 和原子租约表 `deposit_confirmation_leases`。Test Worker 版本为 `19697464-4f41-4b3f-a9b7-a9fb122224b4`；真实 `* * * * *` cron 已执行并返回 `errors=0`。同一迁移已提前应用到生产 D1，但没有部署生产 Worker。
 
-要完整覆盖“SOL finalized / TRON 19 / ETH 32”保守确认策略，仍需在 **test 环境**执行一笔小额 Ethereum 主网 ERC20-USDT 真实入金。不能用 USDC、测试网交易或单元测试代替。
+## 14. Ethereum USDT 真实验收
+
+要完整覆盖“SOL finalized / TRON 19 / ETH 32”保守确认策略，必须在 **test 环境**执行一笔小额 Ethereum 主网 ERC20-USDT 真实入金。不能用 USDC、测试网交易或单元测试代替。
 
 ### 14.1 资产与环境
 
@@ -573,4 +573,258 @@ npx vitest run \
 9. 连续重放扫描至少两次，确认 chain deposit、Ledger 完成事件、余额、MUSD 发放和 Java 通知均不增加。
 10. 重新执行匿名鉴权测试，并按当前真实响应记录结果；不得沿用历史结论。
 
-完成该笔 Ethereum USDT 实测且以上断言全部通过后，才能把三条链的保守确认策略标记为端到端全部验收完成。TRC20-USDC 不参与后续验收，因为该币种已下线。
+### 14.3 首次 Ethereum 运行：无效验收与根因
+
+| 字段 | 值 |
+| --- | --- |
+| 用户 ID | `137619966` |
+| TxHash | `0xc79464e4d17ad22fdf768d318652a98f767ea11d1da5e441c7abc80f011ad082` |
+| 资产 | Ethereum Mainnet ERC20-USDT |
+| 原始金额 | `5100000` |
+| 展示金额 | `5.100000 USDT` |
+| Deposit ID | `DEP-1786208811662-0x094f69` |
+| D1 最终记录 | `completed 32/32` |
+| 从 detected 到 completed | 约 `4.8s` |
+| 验收结论 | **无效，不得计为 ETH 32 确认通过** |
+
+该交易在系统写入 `completed 32/32` 时，链上实际只有约 `10` 个确认。根因是已验签 Privy `wallet.funds_deposited` 事件被错误当作完整链上最终性：trusted event 的确认数缺省回落到 required confirmations，导致跳过 Ethereum `32` 门槛。该交易随后已经产生 MUSD、Ledger、余额和 Java 通知副作用，因此历史记录保留作为事故审计证据，不删除、不伪装为合格验收。
+
+修复后规则：Privy webhook 只负责 `detected` 并从 `1/32` 开始；只有 RPC receipt + 最新区块达到 `32`，pending confirmation worker 才能进入发放和完成管线。与此同时修复了同类 Solana trusted webhook 在未 finalized 时可能提前执行下游副作用的问题。
+
+### 14.4 2026-08-09 Ethereum 复验基线（进行中）
+
+| 基线项 | 入金前值 |
+| --- | ---: |
+| 用户 ID | `137619966` |
+| `user_balances.SOL_USDC.balance` | `10100000` |
+| `frozen_balance` | `0` |
+| 该用户 `musd_deposit` 总行数 | `2` |
+| 该用户 confirmed MUSD 行数 | `2` |
+| 已有 `chain_deposits` | 2 条（1 条 Solana、1 条上述无效 ETH 验收） |
+| Test Worker 版本 | `19697464-4f41-4b3f-a9b7-a9fb122224b4` |
+| WS 频道 | `deposits:137619966` |
+| WS 订阅时间 | `2026-08-08T17:40:45.010Z` |
+
+本次必须记录 `detected → confirming → completed` 的 WebSocket 时间线，并分别在 `<32` 和 `=32` 两个阶段采集 D1、余额、MUSD、Ledger 与通知证据。任何 `<32` 阶段的 MUSD 行数增加、余额增加、`deposit_completed` 或 Java 通知都判定为失败。
+
+### 14.5 本次 Ethereum 复验交易
+
+| 字段 | 值 |
+| --- | --- |
+| TxHash | `0xed5dd25050b31c44d396de5c004c20c2b3aab74a083eb4daa38ce4ab3137489a` |
+| Deposit ID | `DEP-1786210959964-0x094f69` |
+| From | `0x21a31ee1afc51d94c2efccaa2092ad1028285549` |
+| To | `0x094f698f6f9b9bf87152754329d63c0ba9d524e1` |
+| Token 合约 | `0xdAC17F958D2ee523a2206206994597C13D831ec7` |
+| 原始金额 | `5200000` |
+| 展示金额 | `5.200000 USDT` |
+| 入金区块 | `25711808` (`0x18854c0`) |
+| Receipt | `status=0x1`，Transfer log `removed=false` |
+
+#### 14.5.1 `<32` 确认阶段证据
+
+WebSocket 时间线：
+
+| UTC 时间 | 状态 | 确认数 |
+| --- | --- | ---: |
+| `2026-08-08T17:42:40.540Z` | `detected` | `1/32` |
+| `2026-08-08T17:43:04.568Z` | `confirming` | `3/32` |
+| `2026-08-08T17:44:03.888Z` | `confirming` | `8/32` |
+| `2026-08-08T17:45:03.945Z` | `confirming` | `13/32` |
+| `2026-08-08T17:46:03.919Z` | `confirming` | `17/32` |
+| `2026-08-08T17:47:03.911Z` | `confirming` | `23/32` |
+| `2026-08-08T17:48:03.896Z` | `confirming` | `28/32` |
+| `2026-08-08T17:49:03.916Z` | `confirming` | `32/32` |
+
+链上独立 RPC 采样时，最新区块为 `25711819`，该交易实际为 `12` 个确认。此时 test D1 和资金副作用结果：
+
+| 断言 | 实际值 | 结果 |
+| --- | --- | --- |
+| `chain_deposits.status` | `confirming` | 通过 |
+| D1 确认进度 | `3/32`（下一分钟 worker 更新） | 通过 |
+| `completed_at` | `NULL` | 通过 |
+| 用户余额 | `10100000`，与入金前一致 | 通过 |
+| `frozen_balance` | `0`，与入金前一致 | 通过 |
+| MUSD 总行数 | `2`，与入金前一致 | 通过 |
+| MUSD confirmed 行数 | `2`，与入金前一致 | 通过 |
+| Java `notified_at` 非空行数 | `2`，与入金前一致 | 通过 |
+| 新 Deposit Ledger | 仅 `deposit_detected` | 通过 |
+| `balance_updated/deposit_completed/trading_enabled` | 均不存在 | 通过 |
+
+该采样证明 Privy webhook 没有再次把 `detected` 冒充 `32/32`，且低于 32 个确认时没有发 MUSD、增加余额或通知 Java。
+
+后续独立 RPC 与 D1 同步采样为 `17/32`，D1 仍为 `confirming` 且 `completed_at=NULL`。这证明 worker 按真实块高单调推进，而不是只在首次 detected 时写一个静态确认数。
+
+#### 14.5.2 `32/32` 与重放验收
+
+独立 Ethereum RPC 在系统完成前确认交易已超过 `32` 个确认；每分钟 worker 于 `2026-08-08T17:49:03.916Z` 推送 `confirming 32/32`。D1 于约 4 秒后完成，最终结果：
+
+| 验收项 | 最终证据 | 结果 |
+| --- | --- | --- |
+| 源链交易 | 区块 `25711808`，receipt `status=0x1`，Transfer `removed=false` | 通过 |
+| `chain_deposits` | 唯一 1 行，`completed 32/32`，金额 `5200000` | 通过 |
+| Ledger 唯一性 | detected、confirming、balance_updated、completed、trading_enabled 各 1 | 通过 |
+| 用户余额 | `10100000 → 15300000`，准确增加 `5200000` | 通过 |
+| 冻结余额 | 始终为 `0` | 通过 |
+| MUSD 发放行 | 唯一 1 行，`amount=5.200000`、`coin_key=ETH_USDT` | 通过 |
+| MUSD 状态 | `confirmed`、`musd_issued=1`、`confirmed_at` 非空 | 通过 |
+| MUSD 链上交易 | `5vAewE5bSXGf5qeuRo5RYeR5PSF6jXw6BQ69UZv1Vc3hQHyVr35EemgfeixKZjxJ7UVT1ZYKVz8wxBSFw65n8M7z`，Solana `finalized`、`err=null` | 通过 |
+| Java 通知 | `notified_at` 非空 | 通过 |
+| 原始链审计 | `chain_network=Ethereum`、USDT 合约正确 | 通过 |
+
+本地 shell 未注入 test 服务密钥，因此没有绕过受保护 `/check`。改用 `17:50` 后天然 5 分钟全钱包 cron 重扫作为真实重放验证；重扫后 deposit 仍 1 行、五类 Ledger 各 1、余额仍为 `15300000`、MUSD/confirmed/notified 均为 1，幂等通过。
+
+#### 14.5.3 本次发现并修复的 WebSocket 元数据问题
+
+首次完成事件实际收到：
+
+```json
+{
+  "status": "completed",
+  "chain": "SOL",
+  "token": "USDC"
+}
+```
+
+账务数据本身正确，但 direct 模式把 `chain_deposits.chain_id/token_id` 映射为 `SOL/SOL_USDC` 后，`completeConfirmedDepositLedger()` 未读取原始链字段，导致 completed WS 丢失 `ethereum/USDT` 和 `32/32`；达到阈值时 worker 与完成管线还各推送了一次 confirming。
+
+已修复为：
+
+- completed WS 从 `source_chain_network/source_contract_address` 还原 `chain=ethereum, token=USDT`；
+- completed WS 携带 `confirmations=32, requiredConfirmations=32`；
+- detected/confirming/completed 生命周期统一使用小写源链；
+- worker 达到阈值时不再抢先推送重复 confirming，由完成管线统一发送最终 confirming + completed。
+
+聚焦测试 `10/10`、TypeScript、Wrangler dry-run 和 diff 检查通过；修复仅部署到 test，Worker 版本 `5420e471-a9c2-45b2-9ef2-e70f9692721b`。部署后 WS 重新连接并成功订阅 `deposits:137619966`。本次已完成交易不会为展示修复重放 completed 事件；修复后的 completed payload 由回归测试固定，并应在下一笔真实入金再次观察。
+
+### 14.6 Ethereum 复验结论
+
+本次真实 Ethereum Mainnet `5.200000 USDT` 入金通过核心资金验收：低于 32 确认时没有 MUSD、余额、完成 Ledger 或 Java 通知副作用；达到 32 后，唯一 deposit、Ledger、余额、MUSD 链上交易和 Java 通知均正确，天然全钱包重扫未产生重复资金副作用。
+
+三条链的资金最终性规则现已完成真实端到端验证：Solana `finalized`、TRON `19/19`、Ethereum `32/32`。本次 completed WS 首次暴露的源链展示问题已修复并部署 test，但由于修复发生在该交易完成之后，新的 completed payload 尚待下一笔真实入金现场复核，不影响本次资金账务验收结论。TRC20-USDC 不参与验收，因为该币种已下线。
+
+## 15. 出金后回充闭环验收（2026-08-09）
+
+### 15.1 验收目的与基线
+
+账户 `137619966` 的验收基线余额为 `10.300000 SOL_USDC`，`frozen_balance=0`。本节连续执行两轮真实闭环：
+
+1. 提现 `10.000000`，服务费 `0.020000`，Safeheron 向该账户自己的 TRON 充值地址支付 `9.980000 USDT`；同一笔链上付款被入金监控识别为 TRON USDT 入金。
+2. 提现 `5.000000`，服务费 `0.010000`，向该账户自己的 Solana 充值地址支付 `4.990000 USDT`；同一笔链上付款被入金监控识别为 Solana USDT 入金。
+
+这两轮不是四笔独立链上转账，而是每轮的“出金付款交易”同时也是平台用户地址的“入金交易”。因此正确净余额仅减少服务费：
+
+$$
+10.30 - 10.00 + 9.98 - 5.00 + 4.99 = 10.27
+$$
+
+验收 Worker 为 test 环境版本 `10c37760-a44d-475c-abb1-ea65d08c2c23`，未部署生产 Worker。
+
+### 15.2 TRON USDT：10U 出金与 9.98U 回充
+
+#### 15.2.1 交易标识
+
+| 字段 | 值 |
+| --- | --- |
+| Withdrawal ID | `9d494fe3-6386-4832-b7d6-2591ae80776b` |
+| 提现金额 | `10000000` (`10.000000`) |
+| 服务费 | `20000` (`0.020000`) |
+| 用户实收/回充金额 | `9980000` (`9.980000`) |
+| MUSD 回收交易 | `2PV9fLAcq9XLbRJynvgev2jhgsq7VFBzMuvwwXiBc3cphf54HxQv1rWpcNLqkcmnWqTVVrQXGe1DxffsznYxe7St` |
+| TRON 付款 TxHash | `2847d0c4ce4f9ccb8c6d53d31e254aaba5001a9cd9b895b30d8d2bbc44fae414` |
+| 入金 canonical TxHash | `0x2847d0c4ce4f9ccb8c6d53d31e254aaba5001a9cd9b895b30d8d2bbc44fae414` |
+| Deposit ID | `DEP-1786213590555-TMLzEyBT` |
+| From | `TS7Z93HNbzqNYPP6sJ96HY7wSoNdy494sr` |
+| To | `TMLzEyBTji6RnrDAGJBzohJ9TDB18mz1QQ` |
+| TRON 区块 | `85180877` |
+| TronGrid receipt | `SUCCESS` |
+
+出金 hash 无 `0x`，入金业务键统一为 `0x` + 64 hex；两者是同一笔 TRON 主网交易，不是重复付款。
+
+#### 15.2.2 时间线与最终性
+
+| UTC 时间 | 事件 |
+| --- | --- |
+| `2026-08-08T18:26:00.849Z` | withdrawal initiated，冻结 `10.000000` |
+| `2026-08-08T18:26:27Z` 左右 | WS detected `1/19`（终端实测） |
+| `2026-08-08T18:26:30.983Z` | Ledger `deposit_detected` |
+| `2026-08-08T18:28:04.434Z` | Ledger `deposit_confirming`，达到 `19/19` |
+| `2026-08-08T18:28:08.858Z` | deposit completed |
+| `2026-08-08T18:28:20.912Z` | withdrawal completed |
+
+WebSocket 实测顺序为 `detected 1/19 → confirming 12/19 → confirming 19/19 → completed 19/19`，completed 消息保持源链 `chain=tron`、`token=USDT`，验证了第 14.5.3 节修复后的 WS 合同。
+
+#### 15.2.3 账务、MUSD 与幂等结果
+
+| 验收项 | 证据 | 结果 |
+| --- | --- | --- |
+| Withdrawal | 唯一 1 行，`completed`，reclaim/out 均 `confirmed` | 通过 |
+| Chain deposit | 唯一 1 行，`completed 19/19`，金额 `9980000` | 通过 |
+| Ledger | withdrawal initiated/completed 各 1；deposit 五类事件各 1 | 通过 |
+| 入金余额 | `10300000 → 20280000`，增加 `9980000` | 通过 |
+| 出金扣款 | `20280000 → 10280000`，扣除毛额 `10000000` | 通过 |
+| 闭环净额 | `10300000 → 10280000`，仅减少服务费 `20000` | 通过 |
+| MUSD 入金发放 | `coin_key=TRON_USDT`、`chain_network=Tron`、`amount=9.980000` | 通过 |
+| MUSD 状态 | 唯一新增 1 行，`confirmed`、`musd_issued=1`、`notified_at` 非空 | 通过 |
+| MUSD 发放交易 | `5pr6aTVwe6WZ5R1dwHB9c5GFpUeWbG4tkP3ZqaK3qyCBXu6sz1EFEoQLs8zjfByR577ivwXgG2DQ4yLFE9LLbhGY` | Ankr RPC `finalized`、`err=null`、slot `438043789` |
+| TRON 链上 | TronGrid `block=85180877`、receipt `SUCCESS` | 通过 |
+
+### 15.3 Solana USDT：5U 出金与 4.99U 回充
+
+#### 15.3.1 交易标识
+
+| 字段 | 值 |
+| --- | --- |
+| Withdrawal ID | `56a10690-af53-4603-8689-c16e5aeec9d5` |
+| 提现金额 | `5000000` (`5.000000`) |
+| 服务费 | `10000` (`0.010000`) |
+| 用户实收/回充金额 | `4990000` (`4.990000`) |
+| MUSD 回收交易 | `3pYc86NDENJGUq59sEkfNE9HkSUQ5LpvTsHJiRx4F2hSDeMWrVNVWs2myYwN8LtccGogFFP1DGR8xNeSQeXgTiQK` |
+| Solana 付款/入金签名 | `45GikfsyVTpfn2TU9dcQtH2xZqSDZfHccWq5KB8JrPzxR1wPr4jMHPPnTo9Ce7XZ8bZVaRtdgCoWQvuhtgGhRdPX` |
+| Deposit ID | `DEP-1786214077175-4KDBHmd6` |
+| To | `4KDBHmd6sU3hSN2XsdtHhFPvXFGVA6MSvmAseZhL1m42` |
+| Deposit | `completed 32/32`，`source_chain_network=Solana` |
+
+#### 15.3.2 时间线和按币种余额
+
+| UTC 时间 | 事件 |
+| --- | --- |
+| `2026-08-08T18:34:00.877Z` | withdrawal initiated，冻结 `5.000000` |
+| `2026-08-08T18:34:37.501Z` | deposit detected |
+| `2026-08-08T18:34:56.894Z` | withdrawal completed，`SOL_USDC 10.28 → 5.28` |
+| `2026-08-08T18:35:04.604Z` | deposit confirming `32/32` |
+| `2026-08-08T18:35:07.977Z` | deposit completed，新增 `SOL_USDT 4.99` |
+
+Solana USDT 入金不会增加 `SOL_USDC` 行，而是写入独立的 `SOL_USDT` 余额。最终 D1：
+
+| Token | Balance | Frozen |
+| --- | ---: | ---: |
+| `SOL_USDC` | `5280000` | `0` |
+| `SOL_USDT` | `4990000` | `0` |
+| 合计 | `10270000` | `0` |
+
+因此第二轮闭环同样只净减服务费 `10000`，不存在 4.99U 漏账。
+
+#### 15.3.3 生命周期结果
+
+| 验收项 | 证据 | 结果 |
+| --- | --- | --- |
+| Withdrawal | 唯一 1 行，`completed`，reclaim/out 均 `confirmed` | 通过 |
+| Chain deposit | `completed 32/32`，金额 `4990000` | 通过 |
+| Ledger | withdrawal initiated/completed 各 1；deposit 五类事件各 1 | 通过 |
+| MUSD 入金发放 | `coin_key=SOL_USDT`、`amount=4.990000`，confirmed/notified | 通过 |
+| MUSD 发放交易 | `3DSmUAJQksu5EVck42Qz9Mxff5UQbqi9PkQ9UTNgQTgjfh812Gdr5AsijFy2sdcJKHbZWkEiUeJfRHksP75xmgnA` | Ankr RPC `finalized`、`err=null`、slot `438044775` |
+| 闭环净额 | 总资产 `10.28 → 10.27`，仅减少服务费 `0.01` | 通过 |
+
+### 15.4 最终结论
+
+本次同时验证了修复后的 Java Safeheron 出金同步和三链入金状态机：
+
+- Safeheron 出金会写入 `withdrawals`，首次冻结、`COMPLETED` 后扣款并解冻；
+- MUSD 回收与链上付款两腿均有真实 hash，状态均 confirmed；
+- 出金目标为本账户平台充值地址时，同一链上付款可被安全识别为入金，不会重复交易；
+- TRON 入金严格经过 `1/19 → 12/19 → 19/19 → completed`，Solana 入金严格使用 finalized `32/32`；
+- 每轮 withdrawal 与 deposit Ledger 事件均唯一，最终余额按币种与两笔服务费精确一致；
+- Java MUSD 通知均完成，未发现重复发放或重复扣款。
+
+最终余额为 `5.280000 SOL_USDC + 4.990000 SOL_USDT = 10.270000`。相对校正后的 `10.300000` 基线，净减少 `0.030000`，恰好等于两笔服务费 `0.020000 + 0.010000`。

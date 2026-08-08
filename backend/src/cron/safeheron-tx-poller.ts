@@ -55,6 +55,24 @@ export async function pollPendingSafeheronTxs(env: Env): Promise<PollResult> {
     try {
       const prevStatus = row.status;
       const newStatus = await txService.syncTransactionStatus(row.txKey);
+      if (row.txKey.startsWith('withdraw:')) {
+        const refreshed = await db
+          .select({
+            txHash: schema.safeheronTransactions.txHash,
+            subStatus: schema.safeheronTransactions.subStatus,
+          })
+          .from(schema.safeheronTransactions)
+          .where(sql`${schema.safeheronTransactions.txKey} = ${row.txKey}`)
+          .limit(1);
+        const { reconcileSafeheronWithdrawalAccounting } = await import('../services/safeheron-withdrawal-accounting');
+        await reconcileSafeheronWithdrawalAccounting(
+          env,
+          row.txKey,
+          newStatus,
+          refreshed[0]?.txHash,
+          refreshed[0]?.subStatus ?? undefined,
+        );
+      }
       if (newStatus !== prevStatus) {
         console.info(`[Safeheron Poller] ${row.txKey}: ${prevStatus} → ${newStatus}`);
         updated++;

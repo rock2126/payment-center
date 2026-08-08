@@ -163,7 +163,7 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
 
     // 3) 上账 + ledger（completeDeposit：deposits.status=completed + user_balances + deposit_completed/trading_enabled 事件）
     const ledgerDb = drizzle(env.D1_SAFEHERON_DATABASE);
-    await completeDeposit({ userId: tradeAccountId, depositId, tokenId, chainId, amount: String(params.amount), txHash: refTxHash, db: ledgerDb });
+    await completeDeposit({ userId: tradeAccountId, depositId, tokenId, chainId, amount: String(params.amount), txHash: refTxHash, env, db: ledgerDb });
 
     // musd_deposit 留在 pending：真实链上签名到位、状态翻 confirmed 交给 webhook（4.5 节，按 safeheronTxKey 匹配）
     // 或每分钟兜底轮询（musd-deposit-reconcile.ts）完成，不在此处提前落 confirmed。

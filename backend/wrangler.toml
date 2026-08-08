@@ -37,6 +37,7 @@ custom_domain = true
 # ✅ Scheduled jobs for data synchronization - Multiple cron triggers
 [triggers]
 crons = [
+  "* * * * *",      # Every minute - pending deposit confirmation only (no wallet-wide scan)
   "*/5 * * * *",    # Every 5 minutes - Deposit scan, auto-bridge, swap orders, task retries, wallet consolidation sweep (§5.2)
   "*/10 * * * *",   # Every 10 minutes - Faucet wallet balance monitoring + Lark alerts
   "0 */2 * * *",    # Every 2 hours - Third-party API usage/billing monitoring (Ankr/Jupiter/CatFee/TronSave/TronGrid/CMC)
@@ -415,6 +416,7 @@ custom_domain = true
 # 测试环境保留与生产一致的 cron，用于验证入金、归集及金库漏账自愈全流程
 [env.test.triggers]
 crons = [
+  "* * * * *",      # Every minute - pending deposit confirmation only (no wallet-wide scan)
   "*/5 * * * *",    # Every 5 minutes - Deposit scan, auto-bridge, swap orders, task retries, wallet consolidation sweep (§5.2)
   "*/10 * * * *",   # Every 10 minutes - Faucet wallet balance monitoring + Lark alerts
   "0 */2 * * *",    # Every 2 hours - Third-party API usage/billing monitoring (Ankr/Jupiter/CatFee/TronSave/TronGrid/CMC)
@@ -426,6 +428,7 @@ crons = [
 
 [env.test.vars]
 NODE_ENV = "test"
+WEBSOCKET_DEPOSIT_AUTH_OPTIONAL = "true"
 # 出金分级闸门阈值（与顶层同值；vars 不继承，缺了会弹部署 warning，代码兜底也是 100）
 WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # 2026-07-18 起 test 用独立 Privy App（与生产 cmbzwhjss… 隔离）；配套 secret：PRIVY_APP_SECRET

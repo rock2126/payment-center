@@ -19,11 +19,14 @@ import {
   type NewLedgerEvent,
   type NewChannelException,
 } from '../database/privy-schema';
+import type { Env } from '../index';
+import { publishDepositStatus } from '../websocket';
 
 // ==================== 事件类型 ====================
 
 export type LedgerEventType =
   | 'deposit_detected'          // 链上检测到充值
+    | 'deposit_confirming'        // 链上确认数已达到入账阈值
   | 'deposit_bridge_started'    // 入金 Bridge 已创建
   | 'deposit_swap_started'      // 入金 Swap 已创建
   | 'deposit_completed'         // 入金最终完成（余额已更新）
@@ -99,6 +102,11 @@ function generateId(prefix: string): string {
  * 记录一条 Ledger 事件
  */
 export async function recordLedgerEvent(params: LedgerEventParams): Promise<string> {
+  const result = await recordLedgerEventWithResult(params);
+  return result.eventId;
+}
+
+export async function recordLedgerEventWithResult(params: LedgerEventParams): Promise<{ eventId: string; inserted: boolean }> {
   const eventId = params.idempotencyKey ? `evt_${params.idempotencyKey}` : generateId('evt');
   const now = Date.now();
 
@@ -126,18 +134,24 @@ export async function recordLedgerEvent(params: LedgerEventParams): Promise<stri
 
   try {
     const insert = params.db.insert(ledgerEvents).values(event);
+    let inserted = true;
     if (params.idempotencyKey) {
-      await insert.onConflictDoNothing({ target: ledgerEvents.eventId });
+      const rows = await insert.onConflictDoNothing({ target: ledgerEvents.eventId })
+        .returning({ eventId: ledgerEvents.eventId });
+      inserted = rows.length > 0;
     } else {
       await insert;
     }
-    console.log(`[Ledger] ✅ Event recorded: ${params.eventType} for user ${params.userId.slice(0, 8)}... (${eventId})`);
+    if (inserted) {
+      console.log(`[Ledger] ✅ Event recorded: ${params.eventType} for user ${params.userId.slice(0, 8)}... (${eventId})`);
+    }
+    return { eventId, inserted };
   } catch (err: any) {
     // Ledger 记录失败不阻断主流程，仅打印错误
     console.error(`[Ledger] ❌ Failed to record event ${params.eventType}:`, err);
   }
 
-  return eventId;
+  return { eventId, inserted: false };
 }
 
 /**
@@ -380,9 +394,16 @@ export async function completeDeposit(params: {
   txHash?: string;
   bridgeOrderId?: string;
   swapOrderId?: string;
+  env?: Env;
+  notification?: {
+    chain?: string;
+    token?: string;
+    confirmations?: number;
+    requiredConfirmations?: number;
+  };
   db: ReturnType<typeof drizzle>;
 }): Promise<void> {
-  const { userId, depositId, tokenId, chainId, amount, txHash, bridgeOrderId, swapOrderId, db } = params;
+  const { userId, depositId, tokenId, chainId, amount, txHash, bridgeOrderId, swapOrderId, env, notification, db } = params;
 
   // 1. 抢占 pending/confirming → completed 状态转换；只有首次完成者可以更新余额。
   if (depositId) {
@@ -436,6 +457,19 @@ export async function completeDeposit(params: {
   });
 
   console.log(`[Ledger] ✅ Deposit completed: user=${userId.slice(0, 8)}... deposit=${depositId} amount=${amount} balance=${balanceBefore}→${balanceAfter}`);
+
+  if (env?.WEBSOCKET_DO && depositId) {
+    await publishDepositStatus(env as Env & { WEBSOCKET_DO: DurableObjectNamespace }, userId, {
+      depositId,
+      status: 'completed',
+      chain: notification?.chain ?? chainId,
+      token: notification?.token ?? tokenId.replace(`${chainId}_`, ''),
+      amount,
+      txHash,
+      confirmations: notification?.confirmations,
+      requiredConfirmations: notification?.requiredConfirmations,
+    }).catch((error) => console.error(`[Ledger] Failed to publish completed deposit ${depositId}:`, error));
+  }
 }
 
 /**

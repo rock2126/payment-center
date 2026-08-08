@@ -105,6 +105,7 @@ export const chainDeposits = sqliteTable("chain_deposits", {
   tradeAccountId: text("trade_account_id"),              // 所属交易账户 ID（空=默认账户）
   sourceChainNetwork: text("source_chain_network"),      // 原始入金链网络：Ethereum/Tron/Solana（direct 模式上账映射成 SOL 后仍保留原始链）
   sourceContractAddress: text("source_contract_address"),// 原始入金链上该币种的合约地址
+  sourceToAddress: text("source_to_address"),            // 原始三链收款地址（direct 模式 to_address 会映射成 SOL 地址）
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   completedAt: integer("completed_at", { mode: "timestamp_ms" }),

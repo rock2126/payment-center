@@ -229,11 +229,9 @@ export class SafeheronTransactionService {
       REJECTED: 'rejected',
     };
     let mapped = statusMap[data.transactionStatus] ?? 'pending';
-    // 出金在 Safeheron 报 CONFIRMING 后提前完成；MUSD 发放则直接向 Solana 验证签名，
-    // 从 BROADCASTING 起即可绕过 Safeheron 状态传播延迟，同时避免把链上失败误报成功。
-    if (txKey.startsWith('withdraw:') && data.txHash && data.transactionStatus === 'CONFIRMING') {
-      mapped = 'success';
-    } else if (
+    // 提现必须等待 Safeheron COMPLETED；MUSD 发放可直接向 Solana 验证签名，
+    // 从 BROADCASTING 起绕过 Safeheron 状态传播延迟，同时避免把链上失败误报成功。
+    if (
       txKey.startsWith('musdissue_')
       && data.txHash
       && (data.transactionStatus === 'BROADCASTING' || data.transactionStatus === 'CONFIRMING')

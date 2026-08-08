@@ -2430,6 +2430,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
                   amount: tronBridgeAmount,
                   txHash: order.bscToSolanaOrderId || '',
                   bridgeOrderId: order.bscToSolanaOrderId || '',
+                  env,
                   db,
                 }).catch((e: any) => console.warn('[AutoBridge:TRON] Ledger completeDeposit failed:', e));
                 // MUSD 铸造由 deposit-monitor 在监听到 Solana USDC 到账时用真实间上金额处理
@@ -2516,6 +2517,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
                 amount: autoBridgeAmount,
                 txHash: order.stage2TxHash || order.txHash || '',
                 bridgeOrderId: order.orderId || '',
+                env,
                 db,
               }).catch((e: any) => console.warn('[AutoBridge] Ledger completeDeposit failed:', e));
               // MUSD 铸造由 deposit-monitor 在监听到 Solana USDC 到账时用真实间上金额处理
