@@ -21,6 +21,7 @@ import { getTrxPriceUsd } from '../utils/trx-price';
 import {
   userBalances,
   chainDeposits,
+  ledgerEvents,
   withdrawals,
   bridgeOrders,
   swapOrders,
@@ -230,6 +231,71 @@ function getTransactionExplorerUrl(chain: string | null | undefined, txHash: str
   return baseUrl ? `${baseUrl}${txHash}` : null;
 }
 
+const CHAIN_DISPLAY: Record<string, string> = {
+  SOL: 'solana',
+  SOLANA: 'solana',
+  ETH: 'ethereum',
+  ETHEREUM: 'ethereum',
+  TRON: 'tron',
+  TRX: 'tron',
+};
+
+function displayChain(chain: string | null | undefined): string | null {
+  if (!chain) return null;
+  return CHAIN_DISPLAY[chain.toUpperCase()] ?? chain.toLowerCase();
+}
+
+function displayToken(token: string | null | undefined): string | null {
+  return token ? token.replace(/^[A-Z]+_/, '') : null;
+}
+
+type DepositPresentationInput = {
+  ledgerChain: string | null | undefined;
+  ledgerToken: string | null | undefined;
+  detected?: {
+    chain: string | null;
+    token: string | null;
+    metadata: string | null;
+  };
+  deposit?: {
+    chainId: string;
+    tokenId: string;
+    toAddress: string;
+    transactionId: string | null;
+    sourceChainNetwork: string | null;
+    sourceContractAddress: string | null;
+  };
+};
+
+export function resolveDepositPresentation(input: DepositPresentationInput) {
+  const { detected, deposit } = input;
+  let detectedAddress: string | null = null;
+  if (detected?.metadata) {
+    try {
+      const metadata = JSON.parse(detected.metadata) as { address?: unknown };
+      if (typeof metadata.address === 'string') detectedAddress = metadata.address;
+    } catch { /* malformed historical metadata falls back to the stored address */ }
+  }
+
+  const sourceChain = displayChain(
+    detected?.chain ?? deposit?.sourceChainNetwork ?? input.ledgerChain,
+  );
+  const sourceToken = displayToken(detected?.token ?? input.ledgerToken);
+
+  return {
+    chain: sourceChain,
+    token: sourceToken,
+    depositToAddress: detectedAddress ?? deposit?.toAddress ?? null,
+    depositExplorerUrl: getTransactionExplorerUrl(sourceChain, deposit?.transactionId),
+    depositSourceChain: sourceChain,
+    depositSourceToken: sourceToken,
+    depositSourceContractAddress: deposit?.sourceContractAddress ?? null,
+    settlementChain: displayChain(deposit?.chainId),
+    settlementToken: displayToken(deposit?.tokenId),
+    settlementToAddress: deposit?.toAddress ?? null,
+  };
+}
+
 // ----------------------------------------------------------------
 // Helpers: UI status & timeline for withdrawals
 // ----------------------------------------------------------------
@@ -356,6 +422,9 @@ fundFlowRoutes.get('/history', async (c) => {
             confirmations: chainDeposits.confirmations,
             requiredConfirmations: chainDeposits.requiredConfirmations,
             chainId: chainDeposits.chainId,
+            tokenId: chainDeposits.tokenId,
+            sourceChainNetwork: chainDeposits.sourceChainNetwork,
+            sourceContractAddress: chainDeposits.sourceContractAddress,
           }).from(chainDeposits).where(inArray(chainDeposits.depositId, depositIds))
         : Promise.resolve([]),
       withdrawalIds.length > 0
@@ -371,6 +440,18 @@ fundFlowRoutes.get('/history', async (c) => {
 
     const depositMap = new Map(depositRows.map(d => [d.depositId, d]));
     const withdrawalMap = new Map(withdrawalRows.map(w => [w.withdrawId, w]));
+    const detectedRows = depositIds.length > 0
+      ? await db.select({
+          depositId: ledgerEvents.depositId,
+          chain: ledgerEvents.chain,
+          token: ledgerEvents.token,
+          metadata: ledgerEvents.metadata,
+        }).from(ledgerEvents).where(and(
+          inArray(ledgerEvents.depositId, depositIds),
+          eq(ledgerEvents.eventType, 'deposit_detected'),
+        ))
+      : [];
+    const detectedMap = new Map(detectedRows.map(d => [d.depositId, d]));
 
     const enriched = records.map(r => {
       const dep = r.depositId ? depositMap.get(r.depositId) : undefined;
@@ -382,10 +463,16 @@ fundFlowRoutes.get('/history', async (c) => {
       }
       const balanceBefore = (r as any).balanceBefore ?? meta.balanceBefore ?? null;
       const balanceAfter  = (r as any).balanceAfter  ?? meta.balanceAfter  ?? null;
-      // Normalize chain to lowercase full name, token to strip chain prefix
-      const CHAIN_DISPLAY: Record<string, string> = { SOL: 'solana', ETH: 'ethereum', TRON: 'tron' };
-      const chain = r.chain ? (CHAIN_DISPLAY[r.chain.toUpperCase()] ?? r.chain.toLowerCase()) : r.chain;
-      const token = r.token ? r.token.replace(/^[A-Z]+_/, '') : r.token;
+      const depositPresentation = dep
+        ? resolveDepositPresentation({
+            ledgerChain: r.chain,
+            ledgerToken: r.token,
+            detected: r.depositId ? detectedMap.get(r.depositId) : undefined,
+            deposit: dep,
+          })
+        : null;
+      const chain = depositPresentation?.chain ?? displayChain(r.chain);
+      const token = depositPresentation?.token ?? displayToken(r.token);
       // Convert microunits → human-readable (6 decimals for USDC/USDT)
       const STABLECOIN_TOKENS = ['SOL_USDC', 'SOL_USDT', 'ETH_USDC', 'ETH_USDT', 'TRON_USDT', 'TRON_USDC', 'USDC', 'USDT'];
       const decimals = r.token && STABLECOIN_TOKENS.includes(r.token) ? 6 : null;
@@ -404,12 +491,18 @@ fundFlowRoutes.get('/history', async (c) => {
         balanceAfter:  toDisplay(balanceAfter)  ?? balanceAfter,
         // 入金补充字段
         depositFromAddress:    dep?.fromAddress    ?? null,
-        depositToAddress:      dep?.toAddress      ?? null,
+        depositToAddress:      depositPresentation?.depositToAddress ?? null,
         depositTransactionId:  dep?.transactionId  ?? null,
         depositStatus:         dep?.status         ?? null,
         depositConfirmations:  dep?.confirmations  ?? 0,
         depositRequiredConfirmations: dep?.requiredConfirmations ?? null,
-        depositExplorerUrl: getTransactionExplorerUrl(dep?.chainId, dep?.transactionId),
+        depositExplorerUrl: depositPresentation?.depositExplorerUrl ?? null,
+        depositSourceChain: depositPresentation?.depositSourceChain ?? null,
+        depositSourceToken: depositPresentation?.depositSourceToken ?? null,
+        depositSourceContractAddress: depositPresentation?.depositSourceContractAddress ?? null,
+        settlementChain: depositPresentation?.settlementChain ?? null,
+        settlementToken: depositPresentation?.settlementToken ?? null,
+        settlementToAddress: depositPresentation?.settlementToAddress ?? null,
         depositFailureMessage: dep?.status === 'failed' ? '交易未在链上确认，请核实转账状态' : null,
         // 出金补充字段 — fallback to metadata / txHash for backfill records without a withdrawals row
         withdrawalFromAddress:   wit?.fromAddress   ?? null,

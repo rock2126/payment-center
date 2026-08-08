@@ -17,10 +17,13 @@
 
 本次不覆盖：
 
-- ETH 真实入金 32 个确认的链上等待过程
+- Ethereum 主网 ERC20-USDT 真实入金 32 个确认的链上等待过程
 - 失败交易、链重组和人工补偿流程
 
-ETH `32` 以及保留 `trustedEvent` 快速路径属于配置和代码测试范围，不应以本次 Solana/TRON 实测替代 ETH 真实入金验收。TRC20-USDC 已下线，不应出现在充值入口或扫描币种中。
+ETH `32` 以及保留 `trustedEvent` 快速路径属于配置和代码测试范围，不应以本次 Solana/TRON 实测替代 Ethereum ERC20-USDT 真实入金验收。TRC20-USDC 已下线，不应出现在充值入口或扫描币种中。
+
+> 文档中的链上交易、余额和数据库结果是验收当日的历史证据；第 13 节另行记录
+> 2026-08-09 对当前代码实现的复核结果。两者不可混为同一时间点的系统状态。
 
 ## 2. 安全约束
 
@@ -365,9 +368,15 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
   "${BASE_URL}/api/fund-flow/history?accountId=${USER_ID}&limit=1"
 ```
 
-验收要求：三个接口均返回 `401`，不得泄露充值历史、地址归属或资金流水。
+原始验收要求：三个接口均返回 `401`，不得泄露充值历史、地址归属或资金流水。
 
-本次结果：全部返回 `401`。
+本次历史结果：验收当日全部返回 `401`。
+
+当前实现复核（2026-08-09）：
+
+- `/api/deposit-monitor/check/:chain/:address` 仍要求服务凭证或 Privy JWT，并校验地址归属。
+- `/api/deposit-monitor/history/:address` 仍要求服务凭证或 Privy JWT，并校验地址归属。
+- `/api/fund-flow/history` 当前存在显式免鉴权旁路，并由单元测试固定该行为，因此不能再断言匿名请求返回 `401`。这是当前实现与原始验收要求的偏差，修复前应视为资金流水隐私风险。
 
 ## 9. 验收结果
 
@@ -384,7 +393,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 | 充值历史 | 通过 | `/history` 返回唯一交易 |
 | 资金流展示 | 通过 | detected/completed、32/32、Explorer URL 完整 |
 | 幂等性 | 通过 | 入金、完成上账、MUSD 发放均仅 1 次 |
-| 未授权保护 | 通过 | 三个接口均返回 `401` |
+| 未授权保护（验收当日） | 通过 | 三个接口当时均返回 `401`；当前 `/fund-flow/history` 已偏离，见第 13 节 |
 | Test cron | 通过 | 部署后 7 个 schedule 保持启用 |
 | 生产隔离 | 通过 | 仅部署 test，当前分支为 `test`，未推送 main |
 
@@ -471,8 +480,97 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 
 相关回归测试共 15 项通过，TypeScript `tsc --noEmit` 检查通过。
 
-## 12. 最终结论
+## 12. 原始验收结论
 
 本次真实 6 USDC Solana 入金及两笔 TRON USDT 入金满足当前 PRD 的端到端验收要求。链上确认、入金状态、内部账务、MUSD 发放、trade-core 通知、前端查询合同和重放幂等均通过。最新 5.1 USDT 复测的每项资金副作用和 Ledger 生命周期事件均严格为 1 次。
 
-后续若要求覆盖全部保守确认策略，只需补充一笔 ETH 入金等待 32 个确认的真实链上验收记录。TRC20-USDC 不参与后续验收，因为该币种已下线。
+该结论描述验收当日的最终结果，不表示当前实现不存在第 13 节所列的状态语义和故障一致性风险。
+
+## 13. 当前代码实现复核（2026-08-09）
+
+### 13.1 已与文档对齐
+
+1. `REQUIRED_CONFIRMATIONS` 当前为 Solana `32`、Ethereum `32`、TRON `19`。
+2. Solana 签名和交易查询使用 `commitment=finalized`。
+3. `chain_deposits` 检测后按确认进度写入 `pending` 或 `confirming`；`completeDeposit()` 仅允许首次调用者执行 `pending/confirming → completed`，重复路径不会再次增加余额。
+4. Privy webhook 完成 Svix 签名验证后，保留 `trustedEvent` 快速路径，直接使用已验签的 `txHash/rawAmount/fromAddress`；字段不完整或资产不受支持时回退 RPC 扫描。
+5. TRC20-USDC 已从充值扫描配置移除；公开配置 overlay 和内部配置 lookup 也会过滤外部同步进来的历史 TRON-USDC 配置，防止重新启用。
+6. TRON/EVM TxHash 在持久化和 API 聚合边界统一为 canonical 格式，`/check` 与 `/history` 按业务键去重。
+7. Java 只轮询 `musd_deposit.status=confirmed AND notified_at IS NULL` 的记录；trade-core 回调成功后才写 `notified_at`，失败会继续重试。
+
+### 13.2 当前实现语义与风险
+
+#### A. `chain_deposits.completed` 不等于 MUSD 已链上确认
+
+当前 `issueMusdToUser()` 在 Safeheron `/v3/transactions/create` 建单成功后返回 `pending`；调用方随后即执行 `completeDeposit()`，增加内部余额并把 `chain_deposits` 标记为 `completed`。真实 MUSD 交易稍后才由 webhook 或轮询确认，并将 `musd_deposit` 从 `pending` 改为 `confirmed`。
+
+当前实际时序为：
+
+```text
+源链达到确认门槛
+→ Safeheron 建单成功（pending）
+→ chain_deposits completed + user_balances 增加 + Ledger 完成事件
+→ MUSD 链上 confirmed/finalized
+→ musd_deposit confirmed
+→ Java 回调 trade-core
+```
+
+因此本文早先使用的“发币成功才上账”应理解为“Safeheron 接受建单后上账”，不能解释为“MUSD 链上确认后上账”。本次三笔真实交易最终均确认成功，所以历史实测结论不受影响；但 Safeheron 后续失败时仍需可靠的冲正或延迟上账机制。
+
+#### B. `completeDeposit()` 只有状态抢占是原子的
+
+当前执行顺序是：
+
+1. 条件更新 `chain_deposits` 为 `completed`；
+2. 更新 `user_balances`；
+3. 写 `balance_updated`；
+4. 写 `deposit_completed`；
+5. 写 `trading_enabled`。
+
+这些步骤没有处于同一个 D1 事务中，且 Ledger 事件写入失败会记录错误后继续。因此“原子抢占、防止重复上账”成立，但“状态、余额和全部事件同成同败”不成立。需要重点防范 deposit 已 completed 但余额或事件缺失，以及 `musd_deposit` 审计行写入失败但 Ledger 已完成的半完成状态。
+
+#### C. 当前鉴权偏差
+
+`/api/fund-flow/history` 当前为显式公开路径，与第 8 节的原始安全要求不一致。部署验收时必须重新执行匿名访问测试，不能复用 2026-08-01 的历史结果。
+
+### 13.3 代码测试复核
+
+2026-08-09 执行以下聚焦测试：
+
+```bash
+npx vitest run \
+  test/deposit-monitor-transfers.spec.ts \
+  test/ledger-deposit-idempotency.spec.ts \
+  test/fund-flow-auth.spec.ts \
+  test/safeheron-solana-confirmation.spec.ts
+```
+
+结果：`4` 个测试文件、`27` 项测试全部通过。
+
+当前测试已覆盖 canonical TxHash 去重、Solana `finalized` 查询、重复完成只上账一次和 Safeheron Solana confirmed/finalized 判断；尚未完整覆盖 Ethereum `32`、TRON `19` 边界值、`trustedEvent` 跳过 RPC、TRC20-USDC 配置防回流，以及 Safeheron 最终失败/数据库中途失败的补偿行为。
+
+## 14. 待补 Ethereum USDT 真实验收
+
+要完整覆盖“SOL finalized / TRON 19 / ETH 32”保守确认策略，仍需在 **test 环境**执行一笔小额 Ethereum 主网 ERC20-USDT 真实入金。不能用 USDC、测试网交易或单元测试代替。
+
+### 14.1 资产与环境
+
+- 网络：Ethereum Mainnet。
+- Token：USDT，合约 `0xdAC17F958D2ee523a2206206994597C13D831ec7`。
+- 精度：6 位，金额和余额使用整数最小单位核对。
+- Worker/API/D1：继续使用第 2 节规定的 test 资源，禁止部署或推送到 main/production。
+
+### 14.2 必须记录的证据
+
+1. 外部钱包 TxHash、from/to、原始金额和区块号。
+2. 未到 32 确认时，`chain_deposits.status` 不得为 `completed`，不得发放 MUSD、增加余额或通知 Java。
+3. 达到 32 确认后，`chain_deposits` 仅 1 行，最终为 `completed 32/32`。
+4. `deposit_detected`、`balance_updated`、`deposit_completed`、`trading_enabled` 各自计数符合预期，`deposit_completed` 不得重复。
+5. 用户余额准确增加，`frozen_balance` 不变。
+6. `musd_deposit` 仅 1 行，最终 `status=confirmed`、`musd_issued=1`、`musd_tx_hash/confirmed_at/notified_at` 均非空。
+7. MUSD 发放交易在 Solana RPC 上为 confirmed/finalized 且 `meta.err=null`。
+8. `/check`、`/history` 和资金流详情展示唯一 canonical TxHash、正确原始链 `Ethereum/USDT` 和 `32/32`。
+9. 连续重放扫描至少两次，确认 chain deposit、Ledger 完成事件、余额、MUSD 发放和 Java 通知均不增加。
+10. 重新执行匿名鉴权测试，并按当前真实响应记录结果；不得沿用历史结论。
+
+完成该笔 Ethereum USDT 实测且以上断言全部通过后，才能把三条链的保守确认策略标记为端到端全部验收完成。TRC20-USDC 不参与后续验收，因为该币种已下线。
