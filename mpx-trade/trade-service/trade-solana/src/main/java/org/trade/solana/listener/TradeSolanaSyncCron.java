@@ -67,6 +67,9 @@ public class TradeSolanaSyncCron {
     @Autowired
     private org.trade.solana.mapper.WithdrawAutoApprovalStrategyMapper withdrawAutoApprovalStrategyMapper;
 
+    @Autowired
+    private org.trade.solana.mapper.WithdrawAuditMapper withdrawAuditMapper;
+
     /** Solana memo 最大字节数限制 */
     private static final int SOLANA_MEMO_MAX_BYTES = 566;
 
@@ -562,40 +565,31 @@ public class TradeSolanaSyncCron {
     /**
      * L1/L2 出金路由阈值（与管理后台"自动放行额度"同源联动）。
      *
-     * 优先读 trade-core 自动审批策略表 mullet_chain_withdraw_auto_approval_strategy
-     * （按 链网络+币种，status=1）的 auto_approval_amount：单笔 < 该值 = trade-core 自动放行
+    * 通过 correlation.moneyTransfers 回查 mullet_withdraw_audit.channel_code，再读取
+    * mullet_withdraw_auto_approval_strategy 当前生效的链上策略：单笔 < auto_approval_amount = trade-core 自动放行
      * 走 L1；>= 该值 = 人工审批后走 L2。管理后台改额度，路由无需发版自动跟随。
      * 表缺失/无匹配行/查询异常时回退 yml withdrawal.threshold（fail-safe，当前 100）。
      */
     private BigDecimal resolveRoutingThreshold(String chainForRoute, TradeSolanaSyncEntity entity) {
         BigDecimal fallback = cfWorkersApiConfig.getWithdrawal().getThreshold();
         try {
-            // 链网络全名口径与策略表一致；直提场景 chain_network 可能为空，按路由链名映射
-            String chainNetwork = entity.getChainNetwork();
-            if (chainNetwork == null || chainNetwork.isEmpty()) {
-                chainNetwork = switch (chainForRoute) {
-                    case "SOL"  -> "Solana";
-                    case "ETH"  -> "Ethereum";
-                    case "TRON" -> "Tron";
-                    case "BSC"  -> "BSC";
-                    default -> null;
-                };
-            }
-            if (chainNetwork == null) return fallback;
-            String coinKey = entity.getCoinKey();
-            String currency = (coinKey != null && coinKey.toUpperCase().contains("USDT")) ? "USDT" : "USDC";
-            WithdrawAutoApprovalStrategyEntity strategy = withdrawAutoApprovalStrategyMapper.selectOne(
-                    com.baomidou.mybatisplus.core.toolkit.Wrappers.<WithdrawAutoApprovalStrategyEntity>lambdaQuery()
-                            .eq(WithdrawAutoApprovalStrategyEntity::getChainNetwork, chainNetwork)
-                            .eq(WithdrawAutoApprovalStrategyEntity::getCurrency, currency)
-                            .eq(WithdrawAutoApprovalStrategyEntity::getStatus, 1)
-                            .last("LIMIT 1"));
+            JSONObject correlation = JSON.parseObject(entity.getCorrelation());
+            JSONArray moneyTransfers = correlation.getJSONArray("moneyTransfers");
+            Long moneyTransferId = moneyTransfers == null || moneyTransfers.isEmpty()
+                ? null : moneyTransfers.getLong(0);
+            if (moneyTransferId == null) return fallback;
+
+            String channelCode = withdrawAuditMapper.selectChannelCodeByMoneyTransferId(moneyTransferId);
+            if (channelCode == null || channelCode.isEmpty()) return fallback;
+
+            WithdrawAutoApprovalStrategyEntity strategy =
+                withdrawAutoApprovalStrategyMapper.selectActiveOnChainByChannel(channelCode);
             if (strategy != null && strategy.getAutoApprovalAmount() != null
                     && strategy.getAutoApprovalAmount().signum() > 0) {
                 return strategy.getAutoApprovalAmount();
             }
-            log.warn("自动审批策略表无匹配行（chain={}, currency={}），L1/L2 路由回退 yml 阈值 {}",
-                    chainNetwork, currency, fallback);
+            log.warn("自动审批策略表无当前生效行（channelCode={}），L1/L2 路由回退 yml 阈值 {}",
+                channelCode, fallback);
         } catch (Exception e) {
             log.warn("读取自动审批策略表失败，L1/L2 路由回退 yml 阈值 {}: {}", fallback, e.getMessage());
         }

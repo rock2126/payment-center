@@ -108,7 +108,7 @@ public class CfWorkersApiConfig {
         /**
          * 同上，支持外部传入分档阈值（优先级高于 yml threshold）。
          * 调用方（TradeSolanaSyncCron）会先读管理后台自动审批策略表
-         * mullet_chain_withdraw_auto_approval_strategy.auto_approval_amount，
+         * mullet_withdraw_auto_approval_strategy.auto_approval_amount，
          * 让 L1/L2 路由与"自动放行额度"同源联动；表无匹配时回退 yml threshold。
          *
          * @param thresholdOverride 策略表得到的分档阈值，null = 使用 yml threshold

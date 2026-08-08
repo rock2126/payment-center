@@ -16,7 +16,7 @@ MVN_SETTINGS := -s .mvn/settings.xml
 MVN_OPTS := -Dmaven.test.skip=true
 MVN_PARALLEL := -T 4C
 
-# 项目版本
+# 项目版本Makefiele
 VERSION := 4.6.0.RELEASE
 
 # 远程服务器配置（测试环境）

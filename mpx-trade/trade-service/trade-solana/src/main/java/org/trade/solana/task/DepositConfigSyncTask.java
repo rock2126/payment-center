@@ -75,15 +75,14 @@ public class DepositConfigSyncTask {
                 return;
             }
 
-            // enrich：按 链网络+币种 附带管理后台自动放行额度（auto_approval_amount），
+            // enrich：附带当前生效链上渠道中最保守的自动放行额度（auto_approval_amount），
             // Worker 侧 Co-Signer L1 单笔闸门与 Java L1/L2 路由据此同源联动；表缺失/异常时不阻断主同步
-            Map<String, java.math.BigDecimal> approvalByKey = loadApprovalAmounts();
+            java.math.BigDecimal approvalAmount = loadApprovalAmount();
             List<com.alibaba.fastjson.JSONObject> enriched = new java.util.ArrayList<>(configs.size());
             for (DepositWithdrawConfigEntity cfg : configs) {
                 com.alibaba.fastjson.JSONObject o =
                         (com.alibaba.fastjson.JSONObject) com.alibaba.fastjson.JSON.toJSON(cfg);
-                java.math.BigDecimal amt = approvalByKey.get(cfg.getChainNetwork() + "|" + cfg.getCurrency());
-                o.put("autoApprovalAmount", amt != null ? amt.toPlainString() : "0");
+                o.put("autoApprovalAmount", approvalAmount != null ? approvalAmount.toPlainString() : "0");
                 enriched.add(o);
             }
 
@@ -105,26 +104,22 @@ public class DepositConfigSyncTask {
     }
 
     /**
-     * 读取自动审批策略表（status=1），按 "链网络|币种" 建索引。
+    * 读取当前生效的链上自动审批策略，取最小额度作为 Worker 全链保守上限。
      * 表缺失（如生产库未建）/查询异常时返回空 map，同步照常进行（Worker 侧回退默认额度）。
      */
-    private Map<String, java.math.BigDecimal> loadApprovalAmounts() {
-        Map<String, java.math.BigDecimal> byKey = new HashMap<>();
+    private java.math.BigDecimal loadApprovalAmount() {
         try {
             List<org.trade.solana.entity.WithdrawAutoApprovalStrategyEntity> strategies =
-                    withdrawAutoApprovalStrategyMapper.selectList(
-                            com.baomidou.mybatisplus.core.toolkit.Wrappers
-                                    .<org.trade.solana.entity.WithdrawAutoApprovalStrategyEntity>lambdaQuery()
-                                    .eq(org.trade.solana.entity.WithdrawAutoApprovalStrategyEntity::getStatus, 1));
-            for (org.trade.solana.entity.WithdrawAutoApprovalStrategyEntity s : strategies) {
-                if (s.getChainNetwork() != null && s.getCurrency() != null && s.getAutoApprovalAmount() != null) {
-                    byKey.putIfAbsent(s.getChainNetwork() + "|" + s.getCurrency(), s.getAutoApprovalAmount());
-                }
-            }
+                    withdrawAutoApprovalStrategyMapper.selectActiveOnChainStrategies();
+            return strategies.stream()
+                    .map(org.trade.solana.entity.WithdrawAutoApprovalStrategyEntity::getAutoApprovalAmount)
+                    .filter(amount -> amount != null && amount.signum() > 0)
+                    .min(java.math.BigDecimal::compareTo)
+                    .orElse(null);
         } catch (Exception e) {
             log.warn("[DepositConfigSync] 读取自动审批策略表失败（照常同步，Worker 回退默认额度）: {}", e.getMessage());
+            return null;
         }
-        return byKey;
     }
 
     private HttpHeaders buildHeaders() {
