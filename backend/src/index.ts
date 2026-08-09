@@ -107,6 +107,8 @@ export interface Env {
 	LBLD_LARK_WEBHOOK_URL?: string;
 	// MUSD 五钱包余额巡检告警群覆盖（wallet-monitor.ts checkMusdWalletBalances；未设时用生产默认群）
 	MUSD_WALLET_LARK_WEBHOOK_URL?: string;
+	// MUSD 平台钱包原生 SOL gas 告警阈值，默认 0.01 SOL
+	MUSD_WALLET_SOL_GAS_MIN?: string;
 	// TRON Network Configuration
 	TRONGRID_API_KEY?: string;
 	ANKR_API_KEY?: string;

@@ -23,7 +23,7 @@ import { createSafeheronGasClient } from './client';
 import { createGasTransactionService } from './transaction.service';
 import { getAccountBalance as getCatFeeAccountBalance } from '../catfee-energy-rental';
 import Decimal from 'decimal.js';
-import { getEvmBalance, getSolBalance, getTrxBalance, sendLarkTable, type LarkTableRow } from '../../cron/wallet-monitor';
+import { getEvmBalance, getSolBalance, getTrxBalance, resolveTestMonitoringWebhook, sendLarkTable, type LarkTableRow } from '../../cron/wallet-monitor';
 import type { Env } from '../../index';
 
 interface CoinInfoResponse {
@@ -219,7 +219,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
       new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC',
       [{ name: 'Gas Wallet API', value: '查询失败', ok: false, errorText: error }],
       '⛽ 无法确认 Safeheron Gas Wallet 余额，请检查账户绑定、API 凭证和网络。',
-      env.GAS_WALLET_LARK_WEBHOOK_URL || env.LARK_WEBHOOK_URL,
+      resolveTestMonitoringWebhook(env, env.GAS_WALLET_LARK_WEBHOOK_URL, env.LARK_WEBHOOK_URL),
     );
     return [result];
   }
@@ -344,7 +344,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
       autoTopupEnabled
         ? '⛽ Gas Wallet 是中央资金源；只向已审批的 backend 白名单钱包资助。TRON Energy 仍由 CatFee/TronSave 租赁。'
         : '⛽ 当前仅监控。请先给 Gas Wallet 注资并确认目标白名单，再开启自动资助。',
-      env.GAS_WALLET_LARK_WEBHOOK_URL || env.LARK_WEBHOOK_URL,
+      resolveTestMonitoringWebhook(env, env.GAS_WALLET_LARK_WEBHOOK_URL, env.LARK_WEBHOOK_URL),
     );
   }
 

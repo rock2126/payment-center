@@ -109,6 +109,8 @@ MUSD_WALLET_ADDRESS = "C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX"
 # MUSD 五钱包巡检专用 Treasury 地址（cron/wallet-monitor.ts checkMusdWalletBalances）；仅生产配置，
 # test/dev 不设置 → 该环境的巡检报表自动只出 4 个钱包（musd_treasury 不属于六大平台钱包，D1 不落库）
 MUSD_TREASURY_WALLET_ADDRESS = "C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX"
+# MUSD 平台钱包原生 SOL gas 低余额告警阈值
+MUSD_WALLET_SOL_GAS_MIN = "0.01"
 # LB/LD 协议金库地址（EVM: ETH/BSC）— 自动归集 ETH/BNB 原生币 & ERC-20 USDT/USDC（新工作空间 Mullet Collection EVM 地址）
 LB_LD_EVM_ADDRESS = "0x4162940Cf83258C541d1E5f7E736a028B66E0216"
 # LB/LD 协议金库地址（TRON）— 自动归集 TRX & TRC-20 USDT（新工作空间 Mullet Collection TRON 地址）
@@ -347,6 +349,7 @@ ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 #   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
+MUSD_WALLET_SOL_GAS_MIN = "0.01"
 LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"
 LB_LD_TRON_ADDRESS = "TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg"
 DEPOSIT_DIRECT_ENABLED = "true"
@@ -478,6 +481,7 @@ LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
 # test 不监控生产 Treasury；空值保留 wallet-monitor 的跳过语义并避免 vars 继承警告。
 MUSD_TREASURY_WALLET_ADDRESS = ""
+MUSD_WALLET_SOL_GAS_MIN = "0.01"
 LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"
 LB_LD_TRON_ADDRESS = "TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg"
 DEPOSIT_DIRECT_ENABLED = "true"

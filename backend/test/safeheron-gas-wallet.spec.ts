@@ -27,6 +27,7 @@ vi.mock('../src/cron/wallet-monitor', () => ({
   getEvmBalance: mocks.getEvmBalance,
   getSolBalance: mocks.getSolBalance,
   getTrxBalance: mocks.getTrxBalance,
+  resolveTestMonitoringWebhook: (_env: unknown, preferred: string | undefined, fallback: string | undefined) => preferred || fallback,
   sendLarkTable: mocks.sendLarkTable,
 }));
 

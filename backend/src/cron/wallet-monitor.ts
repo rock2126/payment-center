@@ -89,6 +89,20 @@ export interface LarkTableRow {
 }
 
 /**
+ * Test 只配置了一条 MUSD 监控群 webhook；gas 专用 webhook 缺失时统一回退到该群。
+ * 生产不使用此回退，继续严格走各自专用/通用运维群，避免改变线上告警路由。
+ */
+export function resolveTestMonitoringWebhook(
+  env: Env,
+  preferred: string | undefined,
+  productionFallback?: string,
+): string | undefined {
+  if (preferred) return preferred;
+  if (env.NODE_ENV === 'test') return env.MUSD_WALLET_LARK_WEBHOOK_URL;
+  return productionFallback;
+}
+
+/**
  * 发送 Lark 交互卡片，正文用 lark_md 表格代替一行行文本 —— 比纯文本紧凑、好读。
  * 每行都带地址列，查询失败时额外附错误原因，避免表格上方/下方两处找信息。
  */
@@ -218,7 +232,13 @@ export async function checkFaucetWalletBalances(env: Env): Promise<void> {
     '💡 以上仅为链上地址余额，Privy Dashboard 的 Gas Station 余额也请顺手看一眼，别只盯着这张表。',
   ].filter(Boolean).join('\n');
 
-  await sendLarkTable(header, timestamp, rows, footer, env.LARK_WEBHOOK_URL);
+  await sendLarkTable(
+    header,
+    timestamp,
+    rows,
+    footer,
+    resolveTestMonitoringWebhook(env, env.GAS_WALLET_LARK_WEBHOOK_URL, env.LARK_WEBHOOK_URL),
+  );
 }
 
 // ── LB/LD 池 MUSD & USDC 余额监控 ────────────────────────────────────────────
@@ -427,7 +447,13 @@ export async function checkLbLdPoolBalances(env: Env): Promise<void> {
 
   console.log(`[LbLdMonitor] hasAlert=${hasAlert}`);
 
-  await sendLarkTable(header, timestamp, rows, footer, env.LBLD_LARK_WEBHOOK_URL);
+  await sendLarkTable(
+    header,
+    timestamp,
+    rows,
+    footer,
+    resolveTestMonitoringWebhook(env, env.LBLD_LARK_WEBHOOK_URL),
+  );
 }
 
 // ── Safeheron 出金热钱包（L1/L2）USDC 余额监控 ────────────────────────────────
@@ -535,7 +561,13 @@ export async function checkWithdrawalHotWalletBalances(env: Env): Promise<void> 
   console.log(`[WithdrawHotMonitor] hasAlert=${hasAlert}`);
 
   // 独立 webhook、独立频道：不做 4h/6h 节流，跟 cron 频率（每 10 分钟）保持一致，每次都发。
-  await sendLarkTable(header, timestamp, rows, footer, env.WITHDRAW_HOT_LARK_WEBHOOK_URL);
+  await sendLarkTable(
+    header,
+    timestamp,
+    rows,
+    footer,
+    resolveTestMonitoringWebhook(env, env.WITHDRAW_HOT_LARK_WEBHOOK_URL),
+  );
 }
 
 /**
@@ -696,6 +728,36 @@ const MUSD_CORE_TYPES: { type: string; label: string; initialReserve: number }[]
   { type: PlatformWalletType.MUSD_ACTIVITY, label: 'musd_activity（活动/赠金）', initialReserve: 500 },
 ];
 
+export interface MusdWalletMonitorResult {
+  label: string;
+  address: string;
+  musdBalance: number | null;
+  musdThreshold: number;
+  musdError?: string;
+  solBalance: number | null;
+  solThreshold: number;
+  solError?: string;
+}
+
+export function buildMusdWalletMonitorRows(results: MusdWalletMonitorResult[]): LarkTableRow[] {
+  return results.flatMap((result) => [
+    {
+      name: `${result.label} MUSD`,
+      value: result.musdError ? '—' : `${(result.musdBalance ?? 0).toFixed(2)} MUSD`,
+      ok: !result.musdError && result.musdBalance !== null && result.musdBalance >= result.musdThreshold,
+      address: result.address,
+      errorText: result.musdError,
+    },
+    {
+      name: `${result.label} gas`,
+      value: result.solError ? '—' : `${(result.solBalance ?? 0).toFixed(4)} SOL`,
+      ok: !result.solError && result.solBalance !== null && result.solBalance >= result.solThreshold,
+      address: result.address,
+      errorText: result.solError,
+    },
+  ]);
+}
+
 export async function checkMusdWalletBalances(env: Env): Promise<void> {
   const solRpcUrl = env.ANKR_API_KEY
     ? `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`
@@ -719,37 +781,45 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
     wallets.push({ label: 'musd_treasury（总储存库）', address: env.MUSD_TREASURY_WALLET_ADDRESS, initialReserve: 1000 });
   }
 
-  const settled = await Promise.allSettled(
-    wallets.map((w) =>
-      w.address
-        ? getSplTokenBalance(solRpcUrl, w.address, MUSD_MINT_ADDRESS)
-        : Promise.reject(new Error('该环境未配置此平台钱包地址（platform_wallets 未落库）')),
-    ),
-  );
+  const configuredGasThreshold = Number((env as any).MUSD_WALLET_SOL_GAS_MIN ?? '0.01');
+  const solGasThreshold = Number.isFinite(configuredGasThreshold) && configuredGasThreshold > 0
+    ? configuredGasThreshold
+    : 0.01;
 
-  const results = wallets.map((w, i) => {
-    const s = settled[i]!;
-    const threshold = w.initialReserve * 0.2; // 低于初始备付金 20% 告警
-    if (s.status === 'fulfilled') {
-      return { ...w, address: w.address ?? '—', balance: s.value as number | null, below: s.value < threshold, threshold, error: undefined as string | undefined };
+  const settled = await Promise.allSettled(wallets.flatMap((wallet) => {
+    if (!wallet.address) {
+      const missing = () => Promise.reject(new Error('该环境未配置此平台钱包地址（platform_wallets 未落库）'));
+      return [missing(), missing()];
     }
-    return { ...w, address: w.address ?? '—', balance: null as number | null, below: false, threshold, error: String((s as PromiseRejectedResult).reason) };
-  });
-
-  const hasAlert = results.some((r) => r.below || r.error);
-  const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
-  const rows: LarkTableRow[] = results.map((r) => ({
-    name: r.label,
-    value: r.error ? '—' : `${(r.balance ?? 0).toFixed(2)} MUSD`,
-    ok: !r.below && !r.error,
-    address: r.address,
-    errorText: r.error,
+    return [
+      getSplTokenBalance(solRpcUrl, wallet.address, MUSD_MINT_ADDRESS),
+      getSolBalance(wallet.address, env).then(Number),
+    ];
   }));
 
-  const header = hasAlert ? '🚨 MUSD 五钱包余额告警' : '💰 MUSD 五钱包余额巡检';
+  const results: MusdWalletMonitorResult[] = wallets.map((wallet, index) => {
+    const musd = settled[index * 2]!;
+    const sol = settled[index * 2 + 1]!;
+    return {
+      label: wallet.label,
+      address: wallet.address ?? '—',
+      musdBalance: musd.status === 'fulfilled' ? Number(musd.value) : null,
+      musdThreshold: wallet.initialReserve * 0.2,
+      musdError: musd.status === 'rejected' ? String(musd.reason) : undefined,
+      solBalance: sol.status === 'fulfilled' ? Number(sol.value) : null,
+      solThreshold: solGasThreshold,
+      solError: sol.status === 'rejected' ? String(sol.reason) : undefined,
+    };
+  });
+
+  const rows = buildMusdWalletMonitorRows(results);
+  const hasAlert = rows.some((row) => !row.ok);
+  const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+
+  const header = hasAlert ? '🚨 MUSD 钱包余额与 Gas 告警' : '💰 MUSD 钱包余额与 Gas 巡检';
   const footer = hasAlert
-    ? '⚠️ 备付金余额不足，可能影响入金发放/结算/返佣/活动等业务的正常处理，请及时充值。'
-    : '';
+    ? `⚠️ MUSD 低于备付金阈值或 SOL gas 低于 ${solGasThreshold}，请及时充值。`
+    : `SOL gas 告警阈值：${solGasThreshold} SOL`;
 
   console.log(`[MusdWalletMonitor] hasAlert=${hasAlert}`);
 
