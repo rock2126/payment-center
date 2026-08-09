@@ -81,7 +81,7 @@ describe('completeDeposit idempotency', () => {
     const params = {
       userId: 'did:privy:user',
       depositId: 'DEP-shared',
-      tokenId: 'SOL_USDC',
+      tokenId: 'MUSD',
       chainId: 'SOL',
       amount: '6000000',
       txHash: 'same-chain-transaction',
@@ -94,5 +94,38 @@ describe('completeDeposit idempotency', () => {
     expect(depositStatus).toBe('completed');
     expect(balance).toBe('6000000');
     expect(balanceWrites).toBe(1);
+  });
+
+  it('credits every stablecoin deposit to the canonical MUSD balance token', async () => {
+    let creditedTokenId: string | null = null;
+    const db = {
+      update: vi.fn((table: unknown) => ({
+        set: () => ({
+          where: () => table === chainDeposits
+            ? { returning: async () => [{ depositId: 'DEP-usdt' }] }
+            : Promise.resolve(),
+        }),
+      })),
+      select: vi.fn(() => ({
+        from: () => ({ where: () => ({ limit: async () => [] }) }),
+      })),
+      insert: vi.fn((table: unknown) => ({
+        values: async (values: Record<string, unknown>) => {
+          if (table === userBalances) creditedTokenId = String(values.tokenId);
+        },
+      })),
+    };
+
+    await completeDeposit({
+      userId: 'did:privy:user',
+      depositId: 'DEP-usdt',
+      tokenId: 'SOL_USDT',
+      chainId: 'SOL',
+      amount: '4990000',
+      txHash: 'solana-usdt-transaction',
+      db: db as any,
+    });
+
+    expect(creditedTokenId).toBe('MUSD');
   });
 });

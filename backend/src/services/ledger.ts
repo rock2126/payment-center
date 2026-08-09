@@ -1,3 +1,9 @@
+export const MUSD_TOKEN_ID = 'MUSD';
+
+function resolveDepositAccountingTokenId(tokenId: string): string {
+  const symbol = tokenId.split('_').pop()?.toUpperCase();
+  return symbol === 'USDC' || symbol === 'USDT' ? MUSD_TOKEN_ID : tokenId;
+}
 /**
  * Ledger 事件服务
  *
@@ -404,6 +410,7 @@ export async function completeDeposit(params: {
   db: ReturnType<typeof drizzle>;
 }): Promise<void> {
   const { userId, depositId, tokenId, chainId, amount, txHash, bridgeOrderId, swapOrderId, env, notification, db } = params;
+  const accountingTokenId = resolveDepositAccountingTokenId(tokenId);
 
   // 1. 抢占 pending/confirming → completed 状态转换；只有首次完成者可以更新余额。
   if (depositId) {
@@ -421,7 +428,7 @@ export async function completeDeposit(params: {
   // 2. 原子性更新用户余额
   const { balanceBefore, balanceAfter } = await updateUserBalance({
     userId,
-    tokenId,
+    tokenId: accountingTokenId,
     chainId,
     delta: amount,
     depositId,
@@ -437,7 +444,7 @@ export async function completeDeposit(params: {
     bridgeOrderId,
     swapOrderId,
     chain: chainId,
-    token: tokenId,
+    token: accountingTokenId,
     amount,
     txHash,
     metadata: { balanceBefore, balanceAfter },
@@ -450,7 +457,7 @@ export async function completeDeposit(params: {
     eventType: 'trading_enabled',
     depositId,
     chain: chainId,
-    token: tokenId,
+    token: accountingTokenId,
     amount,
     metadata: { triggerEvent: 'deposit_completed', balance: balanceAfter },
     db,

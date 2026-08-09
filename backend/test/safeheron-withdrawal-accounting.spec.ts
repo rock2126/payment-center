@@ -104,7 +104,7 @@ describe('Safeheron withdrawal accounting', () => {
     createSchema(sqlite);
     sqlite.prepare(`
       INSERT INTO user_balances (user_id, token_id, chain_id, balance, frozen_balance, last_updated)
-      VALUES ('137619966', 'SOL_USDC', 'SOL', '15300000', '0', 1)
+      VALUES ('137619966', 'MUSD', 'MUSD', '15300000', '0', 1)
     `).run();
     env = { D1_SAFEHERON_DATABASE: createD1(sqlite) };
   });

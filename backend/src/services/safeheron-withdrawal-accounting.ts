@@ -1,6 +1,6 @@
 import type { Env } from '../index';
 
-const TOKEN_ID = 'SOL_USDC';
+const TOKEN_ID = 'MUSD';
 const CHAIN_ID = 'SOL';
 
 export interface SafeheronWithdrawalAccountingInput {
