@@ -233,7 +233,7 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
         return this.list(queryWrapper);
     }
 
-    /** 重试次数上限：超过则标记 FAILED 终态，防止"毒丸"交易（如余额不足、永不可能成功）无限重试拖垮调度线程 */
+    /** 重试次数上限：超过则标记 FAILED 终态，防止"有毒"交易（如余额不足、永不可能成功）无限重试拖垮调度线程 */
     private static final int MAX_RETRY_COUNT = 10;
 
     @Override
@@ -249,21 +249,24 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
                 return false;
             }
             entity.setRetryCount(entity.getRetryCount() + 1);
+            entity.setUpdatedAt(System.currentTimeMillis());
 
             // WITHDRAW / TRANSFER_* 的重试统一由 TradeSolanaSyncCron 负责（扫 trade_solana_sync=10 重跑
             // executeWithdrawWithMemo / executeTransferWithMemo，携带完整 swap 字段与 Memo）。此处跳过，避免：
             //   1) 两个 cron 同时调 backend 造成重复出金/转账（vault drain）；
             //   2) 这里重建请求丢失 isSwap/swapChain/swapChainToken/token，导致多链出金发错到 Solana。
+            // 但仍需持久化 retryCount：否则若 trade_solana_sync 侧的记录被终态化（成功/手动失败）后
+            // 忘记同步清理本表，这条记录会永远停在 RETRY、每次都在此处跳过，MAX_RETRY_COUNT 熔断也因
             if (entity.getType() == PrivyTransactionType.WITHDRAW
                     || entity.getType() == PrivyTransactionType.TRANSFER_CONSUME
                     || entity.getType() == PrivyTransactionType.TRANSFER_REFUND
                     || entity.getType() == PrivyTransactionType.TRANSFER_COMMISSION) {
                 log.warn("[retryTransaction] 跳过 {} 类型重试，由 TradeSolanaSyncCron 统一管理: id={}",
                     entity.getType(), entity.getId());
+                this.updateById(entity);
                 return false;
             }
 
-            entity.setUpdatedAt(System.currentTimeMillis());
             return this.updateById(entity);
         } catch (Exception e) {
             log.error("重试交易 {} 异常: ", entity.getId(), e);
