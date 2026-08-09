@@ -90,7 +90,7 @@ permissions, d1_migrations, sqlite_sequence  -- 系统表
 清理执行后几分钟,`collection_tasks` / `collection_transactions` / `gas_transactions`
 各自多出了 11 条 `source='vaultrecon'` / `tx_id` 前缀 `ct_vaultrecon_` 的记录,时间戳横跨~47小时。
 
-根因:`kv_store` 表就是 `D1KVAdapter`(见 wrangler.toml 顶部注释),不是真的 Cloudflare KV。
+根因：`kv_store` 表是 D1StateStore 的底层存储，不是 Cloudflare KV。
 清空它连带清掉了 [`src/cron/collection-vault-reconciler.ts`](../src/cron/collection-vault-reconciler.ts)
 每分钟跑一次的对账任务用的扫描游标(`reconcile:vault:*`,第88/95-96/162-164/180-184行)。
 游标一丢,下一次运行就退回默认回看窗口(EVM 48h / BSC 24h / TRON-SOL 靠签名游标),

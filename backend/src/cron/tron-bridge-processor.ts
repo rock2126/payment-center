@@ -9,7 +9,7 @@
  */
 
 import { PrivyClient } from '@privy-io/node';
-import { D1KVAdapter } from '../services/d1-kv-adapter';
+import { D1StateStore } from '../services/d1-state-store';
 
 // deBridge API 配置
 const DEBRIDGE_API_BASE_URL = 'https://api.dln.trade/v1.0';
@@ -36,7 +36,7 @@ const DEBRIDGE_CHAIN_IDS: Record<string, number | undefined> = {
  */
 export async function processTronBridgeTasks(env: any) {
   console.log('[Tron Bridge Cron] Starting task processing...');
-  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
+  const kv = new D1StateStore(env.D1_SAFEHERON_DATABASE);
 
   try {
     // 获取待处理任务列表
@@ -84,7 +84,7 @@ export async function processTronBridgeTasks(env: any) {
  * @returns true 如果任务已完成，false 如果仍在等待
  */
 async function processTask(taskId: string, env: any, privyNode: any): Promise<boolean> {
-  const kv = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
+  const kv = new D1StateStore(env.D1_SAFEHERON_DATABASE);
   // 读取任务数据
   const taskDataJson = await kv.get(`bridge-task:${taskId}`);
   if (!taskDataJson) {

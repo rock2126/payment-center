@@ -147,7 +147,7 @@ app.get('/submit', requireAdmin, async (c: Context) => {
     }
 
     // 保存订单到 KV
-    const kv = c.env.KV
+    const kv = c.env.stateStore
     if (!kv) {
       throw new Error('KV namespace not available')
     }
@@ -205,7 +205,7 @@ app.get('/status/:orderId', async (c: Context) => {
     if (!orderId) {
       return c.json({ success: false, code: 400, msg: '缺少 orderId' }, 400)
     }
-    const kv = c.env.KV
+    const kv = c.env.stateStore
 
     if (!kv) {
       throw new Error('KV namespace not available')
@@ -280,7 +280,7 @@ app.post('/check', requireAdmin, async (c: Context) => {
 app.post('/reset/:orderId', requireAdmin, async (c: Context) => {
   try {
     const { orderId } = c.req.param()
-    const kv = c.env.KV
+    const kv = c.env.stateStore
 
     if (!kv) {
       throw new Error('KV namespace not available')
@@ -332,7 +332,7 @@ app.post('/reset/:orderId', requireAdmin, async (c: Context) => {
  * 由 Cloudflare Cron Trigger 定时调用
  */
 export async function checkPendingOrders(env: any) {
-  const kv = env.KV
+  const kv = env.stateStore
   if (!kv) {
     throw new Error('KV namespace not available')
   }

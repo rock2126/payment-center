@@ -209,7 +209,7 @@ export async function executeWithdrawal(env: Env, params: WithdrawalParams): Pro
     } else if (route === 'swap') {
       // Solana 同链换币后出金
       const jupiter = createJupiterSwapService(env);
-      const userSolanaWalletId = await env.KV?.get(`solana:wallet:id:${params.userId}`);
+      const userSolanaWalletId = await env.stateStore?.get(`solana:wallet:id:${params.userId}`);
       if (!userSolanaWalletId) throw new Error('User Solana wallet not found');
 
       const swapResult = await jupiter.swap({
@@ -222,8 +222,8 @@ export async function executeWithdrawal(env: Env, params: WithdrawalParams): Pro
 
     } else {
       // DeBridge：写入 KV pending，由 auto-bridge cron 处理
-      if (env.KV) {
-        await env.KV!.put(
+      if (env.stateStore) {
+        await env.stateStore!.put(
           `bridge:pending:withdrawal:${params.withdrawalId}`,
           JSON.stringify({
             userId: params.userId,

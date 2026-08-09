@@ -521,7 +521,7 @@ async function isTrustedDestination(env: Env, address: string): Promise<boolean>
     .bind(address).first<{ ok: number }>();
   if (platform) return true;
 
-  // 用户 Solana / MUSD 子地址登记在 kv_store（env.KV 即 D1KVAdapter，见 d1-kv-adapter.ts）
+  // 用户 Solana / MUSD 子地址登记在 kv_store（env.stateStore 即 D1StateStore，见 d1-state-store.ts）
   const kvHit = await db.prepare(
     `SELECT 1 AS ok FROM kv_store
      WHERE value = ? AND (key LIKE 'solana:wallet:address:%' OR key LIKE 'solana:wallet:musd:address:%')

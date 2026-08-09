@@ -336,7 +336,8 @@ const VAULT_STATE_CACHE_KEY = 'mlp:vault_state';
  */
 async function fetchVaultState(env: Env, opts?: { skipCache?: boolean }): Promise<VaultState> {
   if (!opts?.skipCache) {
-    const cached = await env.KV?.get(VAULT_STATE_CACHE_KEY, 'json') as VaultStateCached | null;
+    const cachedRaw = await env.stateStore?.get(VAULT_STATE_CACHE_KEY);
+    const cached = cachedRaw ? JSON.parse(cachedRaw) as VaultStateCached : null;
     // 老格式缓存（bigint 字段缺失/为 number）一律视为失效，重新拉链上
     if (cached && typeof cached.totalAssets === 'string') {
       return {
@@ -411,7 +412,7 @@ async function fetchVaultState(env: Env, opts?: { skipCache?: boolean }): Promis
     totalAssets: totalAssets.toString(),
     mxlpTotal: mxlpTotal.toString(),
   };
-  await env.KV?.put(VAULT_STATE_CACHE_KEY, JSON.stringify(cachePayload), { expirationTtl: 300 });
+  await env.stateStore?.put(VAULT_STATE_CACHE_KEY, JSON.stringify(cachePayload), { expirationTtl: 300 });
   return state;
 }
 

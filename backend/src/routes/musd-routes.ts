@@ -209,7 +209,7 @@ musdRoutes.post('/mint-by-address', async (c) => {
   const parsed = parseAdminAmountMicro(amount);
   if (!parsed.ok) return c.json({ success: false, error: parsed.error }, 400);
   // 从 KV 反向映射找 tradeAccountId
-  const tradeAccountId = await c.env.KV?.get(`solana:wallet:by-address:${address}`);
+  const tradeAccountId = await c.env.stateStore?.get(`solana:wallet:by-address:${address}`);
   if (!tradeAccountId) {
     return c.json({ success: false, error: `No tradeAccountId found for address ${address}` }, 404);
   }

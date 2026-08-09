@@ -103,7 +103,7 @@ app.get('/task/:taskId', async (c) => {
 
     const taskId = c.req.param('taskId');
     
-    const taskDataJson = await c.env.KV?.get(`bridge-task:${taskId}`);
+    const taskDataJson = await c.env.stateStore?.get(`bridge-task:${taskId}`);
     if (!taskDataJson) {
       return c.json({ error: 'Task not found' }, 404);
     }
@@ -257,12 +257,12 @@ app.post('/withdraw', async (c) => {
     }
 
     // Get wallet ID from KV
-    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+    const walletId = await c.env.stateStore?.get(`solana:wallet:trade-account:${tradeAccountId}`);
     if (!walletId) {
       return c.json({ error: 'Server wallet not found for this account' }, 404);
     }
 
-    const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+    const walletAddress = await c.env.stateStore?.get(`solana:wallet:address:${walletId}`);
     console.log('[Solana Bridge] Found wallet:', walletAddress, 'ID:', walletId);
 
     // 🔥 Tron 需要两步桥接：Solana → BSC → Tron
@@ -421,7 +421,7 @@ async function handleTronTwoHopBridge(c: any, params: {
     console.log('[Solana Bridge - Tron] Step 1/2: Solana → BSC');
 
     // 获取用户的 BSC Server Wallet（作为中转）
-    const bscWalletId = await c.env.KV?.get(`evm:wallet:trade-account:${tradeAccountId}`);
+    const bscWalletId = await c.env.stateStore?.get(`evm:wallet:trade-account:${tradeAccountId}`);
     if (!bscWalletId) {
       return c.json({ 
         error: 'BSC wallet not found. Please create BSC wallet first.',
@@ -429,7 +429,7 @@ async function handleTronTwoHopBridge(c: any, params: {
       }, 404);
     }
 
-    const bscWalletAddress = await c.env.KV?.get(`evm:wallet:address:${bscWalletId}`);
+    const bscWalletAddress = await c.env.stateStore?.get(`evm:wallet:address:${bscWalletId}`);
     console.log('[Solana Bridge - Tron] BSC intermediate wallet:', bscWalletAddress);
 
     // 源 token: Solana USDC/USDT
@@ -529,17 +529,17 @@ async function handleTronTwoHopBridge(c: any, params: {
     };
 
     // 保存任务数据
-    await c.env.KV?.put(
+    await c.env.stateStore?.put(
       `bridge-task:${taskId}`,
       JSON.stringify(taskData),
       { expirationTtl: 86400 } // 24小时过期
     );
 
     // 添加到待处理队列
-    const pendingTasks = await c.env.KV?.get('bridge-tasks:pending');
+    const pendingTasks = await c.env.stateStore?.get('bridge-tasks:pending');
     const taskIds = pendingTasks ? JSON.parse(pendingTasks) : [];
     taskIds.push(taskId);
-    await c.env.KV?.put('bridge-tasks:pending', JSON.stringify(taskIds));
+    await c.env.stateStore?.put('bridge-tasks:pending', JSON.stringify(taskIds));
 
     console.log('[Solana Bridge - Tron] Task saved:', taskId);
 

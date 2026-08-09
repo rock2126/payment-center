@@ -111,7 +111,7 @@ export const apiUsage = sqliteTable("api_usage", {
 	date: text("date").notNull(),
 });
 
-// D1KVAdapter 的存储表（见 src/services/d1-kv-adapter.ts），用 D1 模拟 KV 语义
+// D1StateStore 的存储表（见 src/services/d1-state-store.ts），用 D1 保存应用状态。
 export const kvStore = sqliteTable("kv_store", {
 	key: text("key").primaryKey(),
 	value: text("value").notNull(),

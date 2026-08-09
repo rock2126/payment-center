@@ -701,7 +701,7 @@ app.post('/deposit', async (c) => {
 
     // 风控限额检查
     const riskCheck = await checkAndIncrementSwapLimit({
-      userId, amount: fromAmount, db, kv: c.env.KV,
+      userId, amount: fromAmount, db, stateStore: c.env.stateStore,
     });
     if (!riskCheck.allowed) {
       return c.json({ success: false, code: 429, msg: riskCheck.reason }, 429);
@@ -815,7 +815,7 @@ app.post('/deposit', async (c) => {
     // 🔑 记录原始入金额，供 deposit-monitor 在「换出的 USDC 到账」时按原始额铸造 MUSD（补偿 Swap 滑点）。
     // 在 USDC 到账前写入，无竞态；复用 bridge:origin:sol 键（deposit-monitor Path A/B 读取后删除）。
     try {
-      await c.env.KV?.put(
+      await c.env.stateStore?.put(
         `bridge:origin:sol:${walletAddress}`,
         JSON.stringify({ amount: fromAmount, chain: 'SOL', token: fromToken.toUpperCase() }),
         { expirationTtl: 7200 },
@@ -913,11 +913,11 @@ app.post('/withdraw', async (c) => {
     }
 
     // 从 KV 查 walletId / walletAddress（与 /transfer 一致，不信任前端传入）
-    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${accountId}`);
+    const walletId = await c.env.stateStore?.get(`solana:wallet:trade-account:${accountId}`);
     if (!walletId) {
       return c.json({ success: false, code: 404, msg: 'Solana 钱包未找到，请先创建钱包' }, 404);
     }
-    const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+    const walletAddress = await c.env.stateStore?.get(`solana:wallet:address:${walletId}`);
     if (!walletAddress) {
       return c.json({ success: false, code: 404, msg: 'Solana 钱包地址未找到' }, 404);
     }
@@ -975,7 +975,7 @@ app.post('/withdraw', async (c) => {
     const riskCheck = await checkAndIncrementWithdrawLimit({ userId, amount: usdcAmount, destinationAddress: receiveAddress, db });
     if (!riskCheck.allowed) return c.json({ success: false, code: 429, msg: riskCheck.reason }, 429);
 
-    const swapRisk = await checkAndIncrementSwapLimit({ userId, amount: usdcAmount, db, kv: c.env.KV });
+    const swapRisk = await checkAndIncrementSwapLimit({ userId, amount: usdcAmount, db, stateStore: c.env.stateStore });
     if (!swapRisk.allowed) return c.json({ success: false, code: 429, msg: swapRisk.reason }, 429);
 
     const slippageCheck = checkSlippage(slippageBps / 100);
@@ -1715,7 +1715,7 @@ export async function processDepositAutoSwaps(
 
       // 🔑 记录原始入金额，供 deposit-monitor 在「换出的 USDC 到账」时按原始额铸造 MUSD（补偿 Swap 滑点）。
       try {
-        await env.KV?.put(
+        await env.stateStore?.put(
           `bridge:origin:sol:${walletAddress}`,
           JSON.stringify({ amount: fromAmount, chain: 'SOL', token: fromTokenSymbol }),
           { expirationTtl: 7200 },

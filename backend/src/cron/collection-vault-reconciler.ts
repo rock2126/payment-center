@@ -97,7 +97,7 @@ async function scanEvmVaultInflows(
 
   const cursors: Record<string, number | null> = {};
   for (const [symbol] of entries) {
-    const raw = await env.KV?.get(cursorKeyOf(symbol));
+    const raw = await env.stateStore?.get(cursorKeyOf(symbol));
     cursors[symbol] = raw ? parseInt(raw, 10) : null;
   }
 
@@ -169,7 +169,7 @@ async function scanTronVaultInflows(
   const symbols = Object.keys(tokens);
   const cursors: Record<string, number | null> = {};
   for (const s of symbols) {
-    const raw = await env.KV?.get(`reconcile:vault:tron:${s}`);
+    const raw = await env.stateStore?.get(`reconcile:vault:tron:${s}`);
     cursors[s] = raw ? parseInt(raw, 10) : null;
   }
   const result = await getNewTronTokenTransfersMulti(vaultAddress, tokens, env.ANKR_API_KEY ?? '', cursors, null, env.TRONGRID_API_KEY);
@@ -195,7 +195,7 @@ export async function scanSolVaultInflows(
   const cursorUpdates: CursorUpdate[] = [];
   for (const [symbol, cfg] of Object.entries(TOKEN_CONFIG.solana)) {
     const cursorKey = `reconcile:vault:sol:${symbol}:${vaultAddress}`;
-    const sinceSig = (await env.KV?.get(cursorKey)) ?? null;
+    const sinceSig = (await env.stateStore?.get(cursorKey)) ?? null;
     const { transfers, newestSignature } = await getNewSolanaTokenTransfers(rpcUrl, vaultAddress, cfg.address, sinceSig);
     inflows[symbol] = transfers.map((t) => ({ txHash: t.signature, fromAddress: t.fromAddress ?? null, amountMicro: t.amount }));
     if (newestSignature && newestSignature !== sinceSig) cursorUpdates.push({ key: cursorKey, value: newestSignature });
@@ -426,7 +426,7 @@ export async function reconcileCollectionVaultInflows(env: Env): Promise<{ scann
   // 链上交易已读到、D1 明细尚未写入之间被终止，下一轮会从新游标之后继续，漏账永久消失。
   // 任一查重或补账失败时整批不推进，下一轮重复扫描；tx_hash 唯一查重保证重试不会重复记账。
   if (safeToAdvanceCursors) {
-    for (const update of deferredCursorUpdates) await env.KV?.put(update.key, update.value);
+    for (const update of deferredCursorUpdates) await env.stateStore?.put(update.key, update.value);
   } else if (deferredCursorUpdates.length) {
     console.warn(`[VaultReconcile] 本轮存在未完成核对，保留 ${deferredCursorUpdates.length} 个链上游标供下轮重试`);
   }

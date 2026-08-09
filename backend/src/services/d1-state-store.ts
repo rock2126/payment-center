@@ -1,12 +1,11 @@
 /**
- * D1KVAdapter - D1 database backed replacement for Cloudflare KV Namespace
+ * D1StateStore - D1-backed application state store
  *
- * Provides the same get/put/delete/list interface as KVNamespace but uses
- * Cloudflare D1 (SQLite) for storage, which is dramatically cheaper:
- *   KV:  $0.50/million reads, $5/million writes
+ * Provides the get/put/delete/list interface used by application state while
+ * persisting data in Cloudflare D1 (SQLite):
  *   D1:  $0.001/million reads, $1/million writes (~500x cheaper for reads)
  *
- * Requires `kv_store` table (see drizzle/migrations/0009_kv_store.sql).
+ * Requires the `kv_store` table (see drizzle/migrations/0009_kv_store.sql).
  */
 
 /** 计算前缀范围扫描的（不含）上界：把最后一个字符的 code point +1。
@@ -17,7 +16,7 @@ function prefixUpperBound(prefix: string): string {
   return prefix.slice(0, -1) + String.fromCharCode(lastCharCode + 1);
 }
 
-export class D1KVAdapter {
+export class D1StateStore {
   constructor(private db: D1Database) {}
 
   async get(key: string): Promise<string | null> {

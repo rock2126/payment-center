@@ -135,7 +135,7 @@ gateway.post('/withdraw', async (c) => {
   const withdrawalId = `gw_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
   // 查询用户 Solana 地址（MUSD 回收需要）
-  const userSolanaAddress = await c.env.KV?.get(`user:solana:address:${body.userId}`);
+  const userSolanaAddress = await c.env.stateStore?.get(`user:solana:address:${body.userId}`);
 
   // 预先写入 withdrawals 记录（main D1），用于跟踪 MUSD 回收和出金状态
   let mainDb: ReturnType<typeof drizzle> | null = null;
@@ -230,7 +230,7 @@ gateway.get('/withdraw/status/:withdrawalId', async (c) => {
 
   if (rows.length === 0) {
     // 也尝试查 KV（DeBridge pending）
-    const kvData = await c.env.KV?.get(`bridge:pending:withdrawal:${withdrawalId}`);
+    const kvData = await c.env.stateStore?.get(`bridge:pending:withdrawal:${withdrawalId}`);
     if (kvData) {
       return c.json({ code: 200, data: { withdrawalId, status: 'pending', route: 'debridge' } });
     }

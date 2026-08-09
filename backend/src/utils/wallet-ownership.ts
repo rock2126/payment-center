@@ -56,7 +56,7 @@ type KvRead =
 
 /** KV 读取：区分「读不到值」和「KV 本身不可用」，后者必须走 503 而不是当成 missing 放行/拒绝混淆。 */
 async function kvGet(env: any, key: string): Promise<KvRead> {
-  const kv = env?.KV;
+  const kv = env?.stateStore;
   if (!kv?.get) return { kind: 'unavailable' };
   try {
     const raw = await kv.get(key);

@@ -92,7 +92,7 @@ export class CoboApiHandler {
       const hotChain = HOT_CHAIN_MAP[chainId.toUpperCase()];
       if (hotChain) {
         this._executionCtx?.waitUntil(
-          Promise.resolve(this.env.KV?.put(`deposit:hot:${hotChain}:${result.address}`, '1', { expirationTtl: 14400 }))
+          Promise.resolve(this.env.stateStore?.put(`deposit:hot:${hotChain}:${result.address}`, '1', { expirationTtl: 14400 }))
             .catch((err: any) => console.error('[getDepositAddress] mark hot failed:', err))
         );
       }

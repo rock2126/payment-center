@@ -14,7 +14,7 @@ const COINBASE_URL = 'https://api.coinbase.com/v2/prices/TRX-USD/spot';
 const KV_KEY = 'trx:price:usd';
 
 export async function getTrxPriceUsd(env: Env): Promise<number> {
-  const cachedStr = await env.KV?.get(KV_KEY).catch(() => null);
+  const cachedStr = await env.stateStore?.get(KV_KEY).catch(() => null);
   const cached = cachedStr ? parseFloat(cachedStr) : 0;
 
   const fromCoinbase = await Promise.race([
@@ -28,7 +28,7 @@ export async function getTrxPriceUsd(env: Env): Promise<number> {
   const fresh = fromCoinbase > 0 ? fromCoinbase : await getCmcPriceUsd(env, 'TRX');
 
   if (fresh > 0) {
-    env.KV?.put(KV_KEY, String(fresh), { expirationTtl: 120 })?.catch(() => {});
+    env.stateStore?.put(KV_KEY, String(fresh), { expirationTtl: 120 })?.catch(() => {});
     return fresh;
   }
   return cached;

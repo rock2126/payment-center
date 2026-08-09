@@ -247,7 +247,7 @@ binding = "D1_SAFEHERON_DATABASE"
 database_name = "d1-safeheron-database"
 database_id = "94e21e41-8b30-486c-9ea4-075b9e60fc5d"
 
-# ✅ KV Namespaces removed — replaced by D1KVAdapter (see src/services/d1-kv-adapter.ts)
+# Application state is stored in D1 via D1StateStore (see src/services/d1-state-store.ts).
 
 # ✅ Hyperdrive configuration for Neon PostgreSQL
 # Commented out for local development to avoid connection errors

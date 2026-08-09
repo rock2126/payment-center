@@ -15,6 +15,7 @@
 import { drizzle } from 'drizzle-orm/d1';
 import { eq, and } from 'drizzle-orm';
 import { riskLimits, type NewRiskLimit } from '../database/privy-schema';
+import type { D1StateStore } from './d1-state-store';
 
 // ==================== 限额配置 ====================
 
@@ -382,9 +383,9 @@ export async function checkAndIncrementSwapLimit(params: {
   amount: string;
   config?: RiskConfig;
   db: ReturnType<typeof drizzle>;
-  kv?: KVNamespace;       // 用于高频告警计数
+  stateStore?: D1StateStore;       // 用于高频告警计数
 }): Promise<RiskCheckResult> {
-  const { userId, amount, db, kv } = params;
+  const { userId, amount, db, stateStore } = params;
   const config = params.config ?? DEFAULT_RISK_CONFIG;
 
   // 金额线格式校验（同上：BigInt 语义 + 防 BigInt(userString) 抛异常打成 500）
@@ -431,11 +432,11 @@ export async function checkAndIncrementSwapLimit(params: {
     };
   }
 
-  // 高频检查（KV 计数器）
+  // 高频检查（D1 state-store 计数器）
   let isHighFrequency = false;
-  if (kv) {
+  if (stateStore) {
     const hourKey = `risk:swap:hour:${userId}:${getCurrentHourKey()}`;
-    const hourCountRaw = await kv.get(hourKey);
+    const hourCountRaw = await stateStore.get(hourKey);
     const hourCount = hourCountRaw ? parseInt(hourCountRaw) : 0;
 
     if (hourCount >= config.alertSwapCountPerHour) {
@@ -443,7 +444,7 @@ export async function checkAndIncrementSwapLimit(params: {
       console.warn(`[RiskControl] ⚠️ High frequency swap alert: user=${userId.slice(0, 8)}... hourCount=${hourCount + 1}`);
     }
 
-    await kv.put(hourKey, String(hourCount + 1), { expirationTtl: 3600 });
+    await stateStore.put(hourKey, String(hourCount + 1), { expirationTtl: 3600 });
   }
 
   // 累加计数

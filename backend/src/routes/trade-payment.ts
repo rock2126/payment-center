@@ -5635,7 +5635,7 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
     let scannedAt: number | null = null;
     if (!forceRefresh) {
       try {
-        const cached = await c.env.KV?.get(snapKey);
+        const cached = await c.env.stateStore?.get(snapKey);
         if (cached) {
           const snap = JSON.parse(cached);
           enriched = snap.rows;
@@ -5661,7 +5661,7 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
         // ?refresh=1）重新全量扫。
         .filter((r) => r.pendingAmount != null && parseFloat(r.pendingAmount) > 0);
       scannedAt = Date.now();
-      await c.env.KV?.put(snapKey, JSON.stringify({ scannedAt, rows: enriched }), { expirationTtl: 60 })
+      await c.env.stateStore?.put(snapKey, JSON.stringify({ scannedAt, rows: enriched }), { expirationTtl: 60 })
         .catch((e: any) => console.warn('[pendingList] snapshot cache put failed:', e?.message));
     }
 

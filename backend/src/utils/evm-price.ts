@@ -25,7 +25,7 @@ export async function getEvmNativePriceUsd(env: Env, symbol: 'ETH' | 'BNB'): Pro
   const mint = WRAPPED_MINT[symbol];
   const kvKey = `evm:price:usd:${symbol}`;
 
-  const cachedStr = await env.KV?.get(kvKey).catch(() => null);
+  const cachedStr = await env.stateStore?.get(kvKey).catch(() => null);
   const cached = cachedStr ? parseFloat(cachedStr) : 0;
 
   const fromJupiter = await Promise.race([
@@ -42,7 +42,7 @@ export async function getEvmNativePriceUsd(env: Env, symbol: 'ETH' | 'BNB'): Pro
   const fresh = fromJupiter > 0 ? fromJupiter : await getCmcPriceUsd(env, symbol);
 
   if (fresh > 0) {
-    env.KV?.put(kvKey, String(fresh), { expirationTtl: 120 })?.catch(() => {});
+    env.stateStore?.put(kvKey, String(fresh), { expirationTtl: 120 })?.catch(() => {});
     return fresh;
   }
   return cached;

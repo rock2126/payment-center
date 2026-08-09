@@ -193,8 +193,8 @@ export async function handleDeposit(env: Env, event: DepositEvent): Promise<Depo
       const kvPrefix = event.fromChain === 'solana' ? 'solana'
         : event.fromChain === 'tron' ? 'tron' : 'evm';
       const userAccountKey =
-        (await env.KV?.get(`safeheron:${kvPrefix}:wallet:trade-account:${event.userId}`))
-        ?? (await env.KV?.get(`${kvPrefix}:wallet:trade-account:${event.userId}`));
+        (await env.stateStore?.get(`safeheron:${kvPrefix}:wallet:trade-account:${event.userId}`))
+        ?? (await env.stateStore?.get(`${kvPrefix}:wallet:trade-account:${event.userId}`));
 
       if (chainConfig && userAccountKey && hotWalletAddress && event.toAddress) {
         const tx = await txService.consolidate({
@@ -214,7 +214,7 @@ export async function handleDeposit(env: Env, event: DepositEvent): Promise<Depo
     } else if (route === 'swap') {
       // Swap 路径：Jupiter Swap → USDC
       const jupiter = createJupiterSwapService(env);
-      const userSolanaWalletId = await env.KV?.get(`solana:wallet:id:${event.userId}`);
+      const userSolanaWalletId = await env.stateStore?.get(`solana:wallet:id:${event.userId}`);
 
       if (userSolanaWalletId) {
         const result = await jupiter.swap({
@@ -232,9 +232,9 @@ export async function handleDeposit(env: Env, event: DepositEvent): Promise<Depo
     } else {
       // DeBridge 路径：由 auto-bridge cron 处理，此处仅记录意图
       // 实际执行在 processPendingBridges() 中
-      if (env.KV) {
+      if (env.stateStore) {
         const bridgeKey = `bridge:pending:deposit:${event.txHash}`;
-        await env.KV!.put(bridgeKey, JSON.stringify({
+        await env.stateStore!.put(bridgeKey, JSON.stringify({
           userId: event.userId,
           fromChain: event.fromChain,
           fromToken: event.fromToken,

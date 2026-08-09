@@ -59,12 +59,12 @@ import settlementRoutes from './routes/settlement';
 import rebateRoutes from './routes/rebate';
 import activityRewardRoutes from './routes/activity-reward';
 import { responseWrapper } from './utils/response';
-import { D1KVAdapter } from './services/d1-kv-adapter';
+import { D1StateStore } from './services/d1-state-store';
 import { runThreeWayReconciliation } from './cron/reconciliation';
 
 export interface Env {
 	D1_SAFEHERON_DATABASE?: D1Database;
-	KV?: KVNamespace;
+	stateStore?: D1StateStore;
 	HYPERDRIVE?: Hyperdrive;
 	NODE_ENV?: string;
 	WEBSOCKET_DEPOSIT_AUTH_OPTIONAL?: string;
@@ -324,10 +324,10 @@ installErrorAlertHook();
 const app = new Hono<{ Bindings: Env }>();
 
 // Global middleware
-// Replace Cloudflare KV with D1-backed adapter (cheaper: ~500x less for reads)
+// Attach the D1-backed application state store to every request.
 app.use('*', async (c, next) => {
 	if (c.env.D1_SAFEHERON_DATABASE) {
-		(c.env as any).KV = new D1KVAdapter(c.env.D1_SAFEHERON_DATABASE);
+		(c.env as any).stateStore = new D1StateStore(c.env.D1_SAFEHERON_DATABASE);
 	}
 	await next();
 });
@@ -923,9 +923,9 @@ export default {
 		setAnkrWhitelistDomain(env.ANKR_WHITELIST_DOMAIN);
 		setAnkrUsageDb(env.D1_SAFEHERON_DATABASE);
 
-		// Replace Cloudflare KV with D1-backed adapter
+		// Attach the D1-backed application state store for cron execution.
 		if (env.D1_SAFEHERON_DATABASE) {
-			(env as any).KV = new D1KVAdapter(env.D1_SAFEHERON_DATABASE);
+			(env as any).stateStore = new D1StateStore(env.D1_SAFEHERON_DATABASE);
 		}
 
 		console.log(`🕐 Cron job triggered: ${controller.cron} at ${cronTimestamp}`);

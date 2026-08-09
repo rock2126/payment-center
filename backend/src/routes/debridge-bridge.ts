@@ -400,7 +400,7 @@ app.post('/consolidate', async (c: Context) => {
     }
 
     // 添加到 KV 待处理列表
-    const kv = c.env.KV;
+    const kv = c.env.stateStore;
     if (kv) {
       const pendingOrdersRaw = await kv.get(PENDING_ORDERS_KEY);
       const pendingOrders: string[] = pendingOrdersRaw ? JSON.parse(pendingOrdersRaw) : [];
@@ -498,8 +498,8 @@ app.post('/withdraw', async (c: Context) => {
       //    只是把 sourceAddress 原样塞进 DeBridge 报价的 srcChainOrderAuthorityAddress，
       //    完全不校验它属于谁 —— 所以必须在路由这一层查。以 KV 里登记的地址为准，
       //    不信任 body（同 routes/swap-withdrawal.ts 的做法）。
-      const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${userId}`);
-      const ownedAddress = walletId ? await c.env.KV?.get(`solana:wallet:address:${walletId}`) : null;
+      const walletId = await c.env.stateStore?.get(`solana:wallet:trade-account:${userId}`);
+      const ownedAddress = walletId ? await c.env.stateStore?.get(`solana:wallet:address:${walletId}`) : null;
       if (!ownedAddress) {
         return c.json({ success: false, code: 403, msg: '未查询到该账户的 Solana 托管地址，无法校验出金源地址' }, 403);
       }
@@ -653,7 +653,7 @@ app.post('/withdraw', async (c: Context) => {
     });
 
     // 添加到 KV 待处理列表
-    const kv = c.env.KV;
+    const kv = c.env.stateStore;
     if (kv) {
       const pendingOrdersRaw = await kv.get(PENDING_ORDERS_KEY);
       const pendingOrders: string[] = pendingOrdersRaw ? JSON.parse(pendingOrdersRaw) : [];
@@ -849,7 +849,7 @@ export async function checkPendingBridgeOrders(env: Env): Promise<{
 }> {
   console.log('[DeBridge Monitor] 🔍 Starting bridge order check...');
 
-  const kv = env.KV;
+  const kv = env.stateStore;
   const db = drizzle(env.D1_SAFEHERON_DATABASE!, { schema });
 
   if (!kv) {
@@ -1765,7 +1765,7 @@ app.use('/debug/*', async (c: Context, next) => {
  */
 app.get('/debug/pending', async (c: Context) => {
   try {
-    const kv = c.env.KV;
+    const kv = c.env.stateStore;
     if (!kv) {
       return c.json({ error: 'KV not available' }, 500);
     }

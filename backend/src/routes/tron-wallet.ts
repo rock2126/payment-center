@@ -89,16 +89,16 @@ app.post('/create', async (c) => {
     console.log('[TRON Wallet] Creating server-owned TRON wallet for tradeAccountId:', tradeAccountId, 'privyUser:', privyUserId);
 
     // 🔥 Check if tradeAccount already has a TRON wallet (stored in KV)
-    const existingWalletId = await c.env.KV?.get(`tron:wallet:trade-account:${tradeAccountId}`);
+    const existingWalletId = await c.env.stateStore?.get(`tron:wallet:trade-account:${tradeAccountId}`);
     if (existingWalletId) {
       // Get existing wallet info
-      const walletAddress = await c.env.KV?.get(`tron:wallet:address:${existingWalletId}`);
-      const walletPublicKey = await c.env.KV?.get(`tron:wallet:publicKey:${existingWalletId}`);
+      const walletAddress = await c.env.stateStore?.get(`tron:wallet:address:${existingWalletId}`);
+      const walletPublicKey = await c.env.stateStore?.get(`tron:wallet:publicKey:${existingWalletId}`);
       
       console.log('[TRON Wallet] TradeAccount already has a wallet:', existingWalletId);
       // 标记热钱包
       if (walletAddress) {
-        await c.env.KV?.put(`deposit:hot:tron:${walletAddress}`, '1', { expirationTtl: 14400 });
+        await c.env.stateStore?.put(`deposit:hot:tron:${walletAddress}`, '1', { expirationTtl: 14400 });
       }
       return c.json({
         address: walletAddress,
@@ -129,17 +129,17 @@ app.post('/create', async (c) => {
     console.log('[TRON Wallet] Owner ID:', wallet.owner_id);
 
     // 🔥 Store wallet mapping using tradeAccountId as key (like Solana)
-    await c.env.KV?.put(`tron:wallet:trade-account:${tradeAccountId}`, wallet.id);
-    await c.env.KV?.put(`tron:wallet:address:${wallet.id}`, wallet.address);
-    await c.env.KV?.put(`tron:wallet:publicKey:${wallet.id}`, wallet.public_key || '');
-    await c.env.KV?.put(`tron:wallet:owner:${wallet.id}`, tradeAccountId);
+    await c.env.stateStore?.put(`tron:wallet:trade-account:${tradeAccountId}`, wallet.id);
+    await c.env.stateStore?.put(`tron:wallet:address:${wallet.id}`, wallet.address);
+    await c.env.stateStore?.put(`tron:wallet:publicKey:${wallet.id}`, wallet.public_key || '');
+    await c.env.stateStore?.put(`tron:wallet:owner:${wallet.id}`, tradeAccountId);
     // Also store reverse lookup by address
-    await c.env.KV?.put(`tron:wallet:by-address:${wallet.address}`, tradeAccountId);
+    await c.env.stateStore?.put(`tron:wallet:by-address:${wallet.address}`, tradeAccountId);
     await addMonitoredWallet(c.env, 'tron', wallet.address, String(tradeAccountId));
 
     // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
     const eventKey = `server-wallet:created:tron:${Date.now()}`;
-    await c.env.KV?.put(
+    await c.env.stateStore?.put(
       eventKey,
       JSON.stringify({
         type: 'server_wallet.created',
@@ -158,7 +158,7 @@ app.post('/create', async (c) => {
     console.log(`[TRON Wallet] ✅ Recorded server wallet creation event: ${eventKey}`);
 
     // 标记热钱包（新建钱包，说明用户即将充值）
-    await c.env.KV?.put(`deposit:hot:tron:${wallet.address}`, '1', { expirationTtl: 14400 });
+    await c.env.stateStore?.put(`deposit:hot:tron:${wallet.address}`, '1', { expirationTtl: 14400 });
 
     return c.json({
       address: wallet.address,
@@ -223,19 +223,19 @@ app.get('/', async (c) => {
     }
 
     // Look up wallet from KV storage using tradeAccountId
-    const walletId = await c.env.KV?.get(`tron:wallet:trade-account:${tradeAccountId}`);
+    const walletId = await c.env.stateStore?.get(`tron:wallet:trade-account:${tradeAccountId}`);
     
     if (!walletId) {
       return c.json({ exists: false, tradeAccountId });
     }
 
     // Get wallet details from KV
-    const walletAddress = await c.env.KV?.get(`tron:wallet:address:${walletId}`);
-    const walletPublicKey = await c.env.KV?.get(`tron:wallet:publicKey:${walletId}`);
+    const walletAddress = await c.env.stateStore?.get(`tron:wallet:address:${walletId}`);
+    const walletPublicKey = await c.env.stateStore?.get(`tron:wallet:publicKey:${walletId}`);
 
     // 标记热钱包
     if (walletAddress) {
-      await c.env.KV?.put(`deposit:hot:tron:${walletAddress}`, '1', { expirationTtl: 14400 });
+      await c.env.stateStore?.put(`deposit:hot:tron:${walletAddress}`, '1', { expirationTtl: 14400 });
     }
 
     return c.json({
@@ -283,17 +283,17 @@ app.get('/check', async (c) => {
     }
 
     // Check if tradeAccount has a wallet in KV
-    const walletId = await c.env.KV?.get(`tron:wallet:trade-account:${tradeAccountId}`);
+    const walletId = await c.env.stateStore?.get(`tron:wallet:trade-account:${tradeAccountId}`);
     
     if (!walletId) {
       return c.json({ exists: false, chain: 'tron', tradeAccountId });
     }
 
-    const walletAddress = await c.env.KV?.get(`tron:wallet:address:${walletId}`);
+    const walletAddress = await c.env.stateStore?.get(`tron:wallet:address:${walletId}`);
 
     // 标记热钱包
     if (walletAddress) {
-      await c.env.KV?.put(`deposit:hot:tron:${walletAddress}`, '1', { expirationTtl: 14400 });
+      await c.env.stateStore?.put(`deposit:hot:tron:${walletAddress}`, '1', { expirationTtl: 14400 });
     }
 
     return c.json({
@@ -352,9 +352,9 @@ app.get('/by-wallet-id/:walletId', async (c) => {
       }
     }
 
-    const walletAddress = await c.env.KV?.get(`tron:wallet:address:${walletId}`);
-    const walletPublicKey = await c.env.KV?.get(`tron:wallet:publicKey:${walletId}`);
-    const walletOwner = await c.env.KV?.get(`tron:wallet:owner:${walletId}`);
+    const walletAddress = await c.env.stateStore?.get(`tron:wallet:address:${walletId}`);
+    const walletPublicKey = await c.env.stateStore?.get(`tron:wallet:publicKey:${walletId}`);
+    const walletOwner = await c.env.stateStore?.get(`tron:wallet:owner:${walletId}`);
     
     if (!walletAddress) {
       return c.json({ exists: false });

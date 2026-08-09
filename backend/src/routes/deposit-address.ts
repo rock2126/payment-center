@@ -259,7 +259,7 @@ async function ensurePrivyChainWallet(
   tradeAccountId: string,
 ): Promise<{ walletId: string; address: string; justCreated: boolean }> {
   const { kvPrefix, chainId } = cfg;
-  let walletId = await env.KV?.get(`${kvPrefix}:wallet:trade-account:${tradeAccountId}`);
+  let walletId = await env.stateStore?.get(`${kvPrefix}:wallet:trade-account:${tradeAccountId}`);
   let justCreated = false;
 
   if (!walletId) {
@@ -273,10 +273,10 @@ async function ensurePrivyChainWallet(
     console.log(`[DepositAddress] Created Privy ${chainId} wallet: ${wallet.address} (id=${wallet.id})`);
 
     await Promise.all([
-      env.KV?.put(`${kvPrefix}:wallet:trade-account:${tradeAccountId}`, wallet.id),
-      env.KV?.put(`${kvPrefix}:wallet:address:${wallet.id}`, wallet.address),
-      env.KV?.put(`${kvPrefix}:wallet:owner:${wallet.id}`, tradeAccountId),
-      env.KV?.put(`${kvPrefix}:wallet:by-address:${wallet.address}`, tradeAccountId),
+      env.stateStore?.put(`${kvPrefix}:wallet:trade-account:${tradeAccountId}`, wallet.id),
+      env.stateStore?.put(`${kvPrefix}:wallet:address:${wallet.id}`, wallet.address),
+      env.stateStore?.put(`${kvPrefix}:wallet:owner:${wallet.id}`, tradeAccountId),
+      env.stateStore?.put(`${kvPrefix}:wallet:by-address:${wallet.address}`, tradeAccountId),
       addMonitoredWalletForKvPrefix(env, kvPrefix, wallet.address, tradeAccountId),
     ]);
 
@@ -312,7 +312,7 @@ async function ensurePrivyChainWallet(
     justCreated = true;
   }
 
-  const address = (await env.KV?.get(`${kvPrefix}:wallet:address:${walletId}`)) ?? '';
+  const address = (await env.stateStore?.get(`${kvPrefix}:wallet:address:${walletId}`)) ?? '';
 
   if (address) {
     // 统一 24h TTL：用户查看充值页后数小时才打款的入金，cron 仍会主动扫描到。
@@ -320,21 +320,21 @@ async function ensurePrivyChainWallet(
     const hotTtl = 86400;
     if (kvPrefix === 'evm') {
       await Promise.all([
-        env.KV?.put(`deposit:hot:ethereum:${address}`, '1', { expirationTtl: hotTtl }),
-        env.KV?.put(`deposit:hot:bsc:${address}`, '1', { expirationTtl: hotTtl }),
-        env.KV?.delete(`scan:zero:ethereum:${address}:USDC`),
-        env.KV?.delete(`scan:zero:ethereum:${address}:USDT`),
-        env.KV?.delete(`scan:zero:bsc:${address}:USDC`),
-        env.KV?.delete(`scan:zero:bsc:${address}:USDT`),
+        env.stateStore?.put(`deposit:hot:ethereum:${address}`, '1', { expirationTtl: hotTtl }),
+        env.stateStore?.put(`deposit:hot:bsc:${address}`, '1', { expirationTtl: hotTtl }),
+        env.stateStore?.delete(`scan:zero:ethereum:${address}:USDC`),
+        env.stateStore?.delete(`scan:zero:ethereum:${address}:USDT`),
+        env.stateStore?.delete(`scan:zero:bsc:${address}:USDC`),
+        env.stateStore?.delete(`scan:zero:bsc:${address}:USDT`),
       ]);
     } else if (kvPrefix === 'tron') {
       await Promise.all([
-        env.KV?.put(`deposit:hot:tron:${address}`, '1', { expirationTtl: hotTtl }),
-        env.KV?.delete(`scan:zero:tron:${address}:USDC`),
-        env.KV?.delete(`scan:zero:tron:${address}:USDT`),
+        env.stateStore?.put(`deposit:hot:tron:${address}`, '1', { expirationTtl: hotTtl }),
+        env.stateStore?.delete(`scan:zero:tron:${address}:USDC`),
+        env.stateStore?.delete(`scan:zero:tron:${address}:USDT`),
       ]);
     } else {
-      await env.KV?.put(`deposit:hot:${kvPrefix}:${address}`, '1', { expirationTtl: hotTtl });
+      await env.stateStore?.put(`deposit:hot:${kvPrefix}:${address}`, '1', { expirationTtl: hotTtl });
     }
 
     // For existing wallets: ensure address is saved in D1 too (self-heal — 原始创建时若 D1 写入
@@ -551,9 +551,9 @@ async function readPrivyChainWallet(
   tradeAccountId: string,
 ): Promise<{ walletId: string; address: string; justCreated: boolean }> {
   const { kvPrefix } = cfg;
-  const walletId = await env.KV?.get(`${kvPrefix}:wallet:trade-account:${tradeAccountId}`);
+  const walletId = await env.stateStore?.get(`${kvPrefix}:wallet:trade-account:${tradeAccountId}`);
   if (!walletId) return { walletId: '', address: '', justCreated: false };
-  const address = (await env.KV?.get(`${kvPrefix}:wallet:address:${walletId}`)) ?? '';
+  const address = (await env.stateStore?.get(`${kvPrefix}:wallet:address:${walletId}`)) ?? '';
   return { walletId, address, justCreated: false };
 }
 

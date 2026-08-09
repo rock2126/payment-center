@@ -278,7 +278,7 @@ export async function refundMusdForFailedWithdrawal(
     userAddress = burnTask.user_address;
     reclaimTxHash = burnTask.tx_hash ?? undefined;
   } else {
-    const kvHash = await env.KV?.get(`musdreclaim:${requestId}`);
+    const kvHash = await env.stateStore?.get(`musdreclaim:${requestId}`);
     if (!kvHash) return { refunded: false, retryable: false, reason: 'no MUSD reclaim found for this withdrawal, nothing to refund' };
     const tx = await d1.prepare(
       `SELECT amount, from_address, status FROM musd_transactions WHERE signature = ?1 LIMIT 1`,

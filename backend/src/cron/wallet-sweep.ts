@@ -194,7 +194,7 @@ async function depositCursorFresh(
   maxLagBlocks: number,
 ): Promise<boolean> {
   if (latestBlock == null) return false; // 连链头都拿不到，保守不扫
-  const raw = await env.KV?.get(`deposit:sigcursor:${chain}:${symbol}:${address}`);
+  const raw = await env.stateStore?.get(`deposit:sigcursor:${chain}:${symbol}:${address}`);
   const cursor = raw ? parseInt(raw, 10) : 0;
   return cursor > 0 && latestBlock - cursor <= maxLagBlocks;
 }
@@ -208,12 +208,12 @@ async function depositCursorFresh(
  */
 async function acquireSweepBroadcastLock(env: Env, key: string, ttlSec = 90): Promise<boolean> {
   const lockKey = `sweep:broadcast:lock:${key}`;
-  const existing = await env.KV?.get(lockKey);
+  const existing = await env.stateStore?.get(lockKey);
   if (existing) return false;
   const lockId = crypto.randomUUID();
-  await env.KV?.put(lockKey, lockId, { expirationTtl: ttlSec });
+  await env.stateStore?.put(lockKey, lockId, { expirationTtl: ttlSec });
   await new Promise(r => setTimeout(r, 80));
-  return (await env.KV?.get(lockKey)) === lockId;
+  return (await env.stateStore?.get(lockKey)) === lockId;
 }
 
 /**
@@ -223,7 +223,7 @@ async function acquireSweepBroadcastLock(env: Env, key: string, ttlSec = 90): Pr
  * key 格式须与 acquireSweepBroadcastLock 调用处完全一致（见 manualCollectLockKey）。
  */
 export async function isSweepBroadcastLocked(env: Env, key: string): Promise<boolean> {
-  return !!(await env.KV?.get(`sweep:broadcast:lock:${key}`));
+  return !!(await env.stateStore?.get(`sweep:broadcast:lock:${key}`));
 }
 
 async function getTrxBalanceSun(ankrKey: string, address: string): Promise<number> {
@@ -840,15 +840,15 @@ async function fundEvmGas(
   }
 
   const lockKey = `sponsor:lock:${chain}:${address}`;
-  const existing = await env.KV?.get(lockKey);
+  const existing = await env.stateStore?.get(lockKey);
   if (existing) {
     console.log(`[WalletSweep:GasFund] Lock held for ${chain}:${address.slice(0, 10)}…, skip`);
     return false;
   }
   const lockId = crypto.randomUUID();
-  await env.KV?.put(lockKey, lockId, { expirationTtl: 120 });
+  await env.stateStore?.put(lockKey, lockId, { expirationTtl: 120 });
   await new Promise(r => setTimeout(r, 80));
-  if (await env.KV?.get(lockKey) !== lockId) {
+  if (await env.stateStore?.get(lockKey) !== lockId) {
     console.log(`[WalletSweep:GasFund] Lock race lost for ${chain}:${address.slice(0, 10)}…, skip`);
     return false;
   }
@@ -861,7 +861,7 @@ async function fundEvmGas(
     const targetWei = ethers.parseEther(targetAmount);
 
     if (currentBal >= targetWei) {
-      await env.KV?.delete(lockKey);
+      await env.stateStore?.delete(lockKey);
       return true;
     }
 
@@ -874,7 +874,7 @@ async function fundEvmGas(
 
     if (receipt?.status !== 1) {
       console.error(`[WalletSweep:GasFund] ❌ ${chain} tx failed for ${address.slice(0, 10)}…`);
-      await env.KV?.delete(lockKey);
+      await env.stateStore?.delete(lockKey);
       return false;
     }
 
@@ -883,7 +883,7 @@ async function fundEvmGas(
     return true;
   } catch (err: any) {
     console.error(`[WalletSweep:GasFund] ❌ ${chain} fund failed for ${address.slice(0, 10)}…: ${err.message}`, err);
-    await env.KV?.delete(lockKey);
+    await env.stateStore?.delete(lockKey);
     return false;
   }
 }
@@ -1050,7 +1050,7 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
         latestBlockRound = parseInt(bn, 16) || null;
       } catch { latestBlockRound = null; }
     }
-    const cursorMaxLag = chain.evmId === 1 ? 25 : 100;
+    const cursorMaxLag = chain.evmId === 1 ? 50 : 100;
 
     // 小批次并发广播（与 SOL sweep 模型对齐）：去掉逐钱包串行 + 1s sleep，缩短单轮耗时，
     // 降低整轮撞 Cron Trigger 墙钟上限、导致广播已成功但 sink() 未执行到的概率。

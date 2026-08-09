@@ -332,7 +332,7 @@ async function handleWalletCreated(
 
       // 记录到 KV
       const logKey = `wallet:created:${chain}:${Date.now()}`;
-      await env.KV!.put(
+      await env.stateStore!.put(
         logKey,
         JSON.stringify({
           chain,
@@ -364,7 +364,7 @@ async function handleUserCreated(payload: WebhookPayload, env: Env): Promise<voi
   console.log('[Privy Webhook] 📝 New user created:', userId);
 
   // 记录用户创建到 KV
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:created:${userId}`,
     JSON.stringify({
       userId,
@@ -377,9 +377,9 @@ async function handleUserCreated(payload: WebhookPayload, env: Env): Promise<voi
 
   // 初始化用户为 free tier
   const vipKey = `user:vip:${userId}`;
-  const existingVip = await env.KV!.get(vipKey);
+  const existingVip = await env.stateStore!.get(vipKey);
   if (!existingVip) {
-    await env.KV!.put(vipKey, JSON.stringify({ tier: 'free', since: new Date().toISOString() }));
+    await env.stateStore!.put(vipKey, JSON.stringify({ tier: 'free', since: new Date().toISOString() }));
   }
 }
 
@@ -393,7 +393,7 @@ async function handleUserAuthenticated(payload: WebhookPayload, env: Env): Promi
   console.log('[Privy Webhook] 🔐 User authenticated:', userId);
 
   // 更新最后登录时间
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:lastLogin:${userId}`,
     JSON.stringify({
       timestamp: new Date().toISOString(),
@@ -416,7 +416,7 @@ async function handleLinkedAccount(payload: WebhookPayload, env: Env): Promise<v
   if (!userId || !accountType) return;
 
   // 记录关联事件
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:linked:${userId}:${accountType}:${Date.now()}`,
     JSON.stringify({
       type: accountType,
@@ -440,7 +440,7 @@ async function handleUnlinkedAccount(payload: WebhookPayload, env: Env): Promise
   if (!userId || !accountType) return;
 
   // 记录取消关联事件
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:unlinked:${userId}:${accountType}:${Date.now()}`,
     JSON.stringify({
       type: accountType,
@@ -463,7 +463,7 @@ async function handleUpdatedAccount(payload: WebhookPayload, env: Env): Promise<
   if (!userId || !accountType) return;
 
   // 记录更新事件
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:updated:${userId}:${accountType}:${Date.now()}`,
     JSON.stringify({
       type: accountType,
@@ -485,7 +485,7 @@ async function handleTransferredAccount(payload: WebhookPayload, env: Env): Prom
   if (!userId) return;
 
   // 记录转移事件（这是重要的安全事件）
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:transferred:${userId}:${Date.now()}`,
     JSON.stringify({
       type: accountType,
@@ -506,7 +506,7 @@ async function handleUserDeleted(payload: WebhookPayload, env: Env): Promise<voi
   if (!userId) return;
 
   // 记录删除事件
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:deleted:${userId}`,
     JSON.stringify({
       deletedAt: new Date().toISOString(),
@@ -529,7 +529,7 @@ async function handleSessionRevoked(payload: WebhookPayload, env: Env): Promise<
   if (!userId) return;
 
   // 记录会话撤销（安全事件）
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:sessionRevoked:${userId}:${Date.now()}`,
     JSON.stringify({
       timestamp: new Date().toISOString(),
@@ -549,7 +549,7 @@ async function handleMfaEnabled(payload: WebhookPayload, env: Env): Promise<void
   if (!userId) return;
 
   // 记录 MFA 启用
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:mfa:${userId}`,
     JSON.stringify({
       enabled: true,
@@ -572,7 +572,7 @@ async function handleMfaDisabled(payload: WebhookPayload, env: Env): Promise<voi
   if (!userId) return;
 
   // 记录 MFA 禁用（安全事件）
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:mfa:${userId}`,
     JSON.stringify({
       enabled: false,
@@ -598,7 +598,7 @@ async function handlePrivateKeyExported(payload: WebhookPayload, env: Env): Prom
   if (!userId) return;
 
   // 记录私钥导出（高风险安全事件）
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:keyExported:${userId}:${Date.now()}`,
     JSON.stringify({
       exportedAt: new Date().toISOString(),
@@ -624,7 +624,7 @@ async function handleWalletRecoverySetup(payload: WebhookPayload, env: Env): Pro
   if (!userId) return;
 
   // 记录恢复设置
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:recoverySetup:${userId}`,
     JSON.stringify({
       setupAt: new Date().toISOString(),
@@ -644,7 +644,7 @@ async function handleWalletRecovered(payload: WebhookPayload, env: Env): Promise
   if (!userId) return;
 
   // 记录钱包恢复（安全事件）
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:walletRecovered:${userId}:${Date.now()}`,
     JSON.stringify({
       recoveredAt: new Date().toISOString(),
@@ -667,7 +667,7 @@ async function handleWalletDelegated(payload: WebhookPayload, env: Env): Promise
   if (!userId) return;
 
   // 记录委托事件
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:walletDelegated:${userId}:${Date.now()}`,
     JSON.stringify({
       delegatedAt: new Date().toISOString(),
@@ -687,7 +687,7 @@ async function handleWalletRevokedDelegation(payload: WebhookPayload, env: Env):
   if (!userId) return;
 
   // 记录撤销委托事件
-  await env.KV!.put(
+  await env.stateStore!.put(
     `user:walletDelegationRevoked:${userId}:${Date.now()}`,
     JSON.stringify({
       revokedAt: new Date().toISOString(),
@@ -794,7 +794,7 @@ async function handleFundsWithdrawn(payload: WebhookPayload, env: Env): Promise<
   const walletId = payload.wallet_id || payload.wallet?.id;
   const asset = payload.asset?.mint || payload.asset?.contract || payload.asset?.address || payload.asset?.type;
 
-  await env.KV!.put(
+  await env.stateStore!.put(
     `wallet:fundsWithdrawn:${walletId || address || 'unknown'}:${Date.now()}`,
     JSON.stringify({
       address,
@@ -823,7 +823,7 @@ async function handleTransactionBroadcasted(payload: WebhookPayload, env: Env): 
   console.log('[Privy Webhook] 📡 Transaction broadcasted - full payload:', JSON.stringify(payload, null, 2));
 
   // 记录交易广播
-  await env.KV!.put(
+  await env.stateStore!.put(
     `tx:broadcasted:${tx.id}`,
     JSON.stringify({
       ...tx,
@@ -860,7 +860,7 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
     });
 
     // 记录 Solana 交易确认
-    await env.KV!.put(
+    await env.stateStore!.put(
       `tx:confirmed:solana:${txId}`,
       JSON.stringify({
         chain: 'solana',
@@ -875,7 +875,7 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
     );
 
     // 更新交易状态
-    await env.KV!.put(
+    await env.stateStore!.put(
       `tx:status:solana:${txHash}`,
       JSON.stringify({
         status: 'confirmed',
@@ -886,10 +886,10 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
 
     // 清除该钱包的 USDT 余额缓存，以便下次检测到 USDC
     if (walletId) {
-      const walletAddress = await env.KV!.get(`solana:wallet:address:${walletId}`);
+      const walletAddress = await env.stateStore!.get(`solana:wallet:address:${walletId}`);
       if (walletAddress) {
         // 清除 USDT 余额缓存，强制重新检查
-        await env.KV!.delete(`deposit:balance:solana:USDT:${walletAddress}`);
+        await env.stateStore!.delete(`deposit:balance:solana:USDT:${walletAddress}`);
         console.log(`[Privy Webhook] Cleared USDT balance cache for ${walletAddress}`);
       }
     }
@@ -905,7 +905,7 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
   console.log('[Privy Webhook] ✅ EVM Transaction confirmed - full payload:', JSON.stringify(payload, null, 2));
 
   // 记录交易确认
-  await env.KV!.put(
+  await env.stateStore!.put(
     `tx:confirmed:${tx.id}`,
     JSON.stringify({
       ...tx,
@@ -916,7 +916,7 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
   );
 
   // 更新交易状态
-  await env.KV!.put(
+  await env.stateStore!.put(
     `tx:status:${tx.hash}`,
     JSON.stringify({
       status: 'confirmed',
@@ -944,7 +944,7 @@ async function handleTransactionExecutionReverted(payload: WebhookPayload, env: 
   });
 
   // 记录交易回滚
-  await env.KV!.put(
+  await env.stateStore!.put(
     `tx:reverted:${tx.id}`,
     JSON.stringify({
       ...tx,
@@ -972,7 +972,7 @@ async function handleTransactionFailed(payload: WebhookPayload, env: Env): Promi
   });
 
   // 记录交易失败
-  await env.KV!.put(
+  await env.stateStore!.put(
     `tx:failed:${tx.id}`,
     JSON.stringify({
       ...tx,
@@ -984,7 +984,7 @@ async function handleTransactionFailed(payload: WebhookPayload, env: Env): Promi
 
   // 更新交易状态
   if (tx.hash) {
-    await env.KV!.put(
+    await env.stateStore!.put(
       `tx:status:${tx.hash}`,
       JSON.stringify({
         status: 'failed',
@@ -1010,7 +1010,7 @@ async function handleTransactionProviderError(payload: WebhookPayload, env: Env)
   });
 
   // 记录提供者错误
-  await env.KV!.put(
+  await env.stateStore!.put(
     `tx:providerError:${tx.id}`,
     JSON.stringify({
       ...tx,
@@ -1038,7 +1038,7 @@ async function handleTransactionReplaced(payload: WebhookPayload, env: Env): Pro
   });
 
   // 记录交易替换
-  await env.KV!.put(
+  await env.stateStore!.put(
     `tx:replaced:${tx.id}`,
     JSON.stringify({
       ...tx,
@@ -1051,7 +1051,7 @@ async function handleTransactionReplaced(payload: WebhookPayload, env: Env): Pro
 
   // 更新旧交易状态
   if (tx.hash) {
-    await env.KV!.put(
+    await env.stateStore!.put(
       `tx:status:${tx.hash}`,
       JSON.stringify({
         status: 'replaced',
@@ -1078,7 +1078,7 @@ async function handleTransactionStillPending(payload: WebhookPayload, env: Env):
   });
 
   // 记录仍在等待状态
-  await env.KV!.put(
+  await env.stateStore!.put(
     `tx:stillPending:${tx.id}`,
     JSON.stringify({
       ...tx,

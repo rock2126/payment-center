@@ -17,7 +17,7 @@ const PRICE_KV_KEY = 'sol:price:usd';
 const JUPITER_PRICE_URL = `https://lite-api.jup.ag/price/v3?ids=${SOL_MINT}`;
 
 export async function getSolPriceUsd(env: Env): Promise<number> {
-  const cachedStr = await env.KV?.get(PRICE_KV_KEY).catch(() => null);
+  const cachedStr = await env.stateStore?.get(PRICE_KV_KEY).catch(() => null);
   const cached = cachedStr ? parseFloat(cachedStr) : 0;
 
   const fresh = await Promise.race([
@@ -33,7 +33,7 @@ export async function getSolPriceUsd(env: Env): Promise<number> {
 
   if (fresh > 0) {
     // 写回缓存，best-effort，不阻断
-    env.KV?.put(PRICE_KV_KEY, String(fresh), { expirationTtl: 120 })?.catch(() => {});
+    env.stateStore?.put(PRICE_KV_KEY, String(fresh), { expirationTtl: 120 })?.catch(() => {});
     return fresh;
   }
   return cached;

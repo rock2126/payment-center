@@ -177,14 +177,14 @@ app.post('/create', async (c) => {
     }
 
     // 🔥 Use tradeAccountId as the unique key (not privyUserId)
-    const existingWalletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+    const existingWalletId = await c.env.stateStore?.get(`solana:wallet:trade-account:${tradeAccountId}`);
     if (existingWalletId) {
-      const walletAddress = await c.env.KV?.get(`solana:wallet:address:${existingWalletId}`);
+      const walletAddress = await c.env.stateStore?.get(`solana:wallet:address:${existingWalletId}`);
       
       console.log('[Solana Wallet] TradeAccount already has a Solana wallet:', existingWalletId);
       // 标记热钱包
       if (walletAddress) {
-        await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 14400 });
+        await c.env.stateStore?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 14400 });
       }
 
       // 自愈：首次创建时那次 D1 userDepositAddresses 写入若瞬时失败，靠每次访问这里补插一次
@@ -236,13 +236,13 @@ app.post('/create', async (c) => {
     console.log('[Solana Wallet] Owner ID:', wallet.owner_id);
 
     // Store wallet mapping in KV using tradeAccountId as key
-    await c.env.KV?.put(`solana:wallet:trade-account:${tradeAccountId}`, wallet.id);
-    await c.env.KV?.put(`solana:wallet:address:${wallet.id}`, wallet.address);
-    await c.env.KV?.put(`solana:wallet:owner:${wallet.id}`, tradeAccountId);
+    await c.env.stateStore?.put(`solana:wallet:trade-account:${tradeAccountId}`, wallet.id);
+    await c.env.stateStore?.put(`solana:wallet:address:${wallet.id}`, wallet.address);
+    await c.env.stateStore?.put(`solana:wallet:owner:${wallet.id}`, tradeAccountId);
     // Also store reverse lookup by address
-    await c.env.KV?.put(`solana:wallet:by-address:${wallet.address}`, tradeAccountId);
+    await c.env.stateStore?.put(`solana:wallet:by-address:${wallet.address}`, tradeAccountId);
     // Store privy-user -> tradeAccountId mapping for ownership checks
-    await c.env.KV?.put(`solana:wallet:privy-user:${privyUserId}`, String(tradeAccountId));
+    await c.env.stateStore?.put(`solana:wallet:privy-user:${privyUserId}`, String(tradeAccountId));
     await addMonitoredWallet(c.env, 'solana', wallet.address, String(tradeAccountId));
 
     // 🔥 同时写入 D1 数据库的 userDepositAddresses 表，供 Java 轮询充值使用
@@ -272,11 +272,11 @@ app.post('/create', async (c) => {
     }
 
     // 标记热钱包（新建钱包，说明用户即将充值）
-    await c.env.KV?.put(`deposit:hot:solana:${wallet.address}`, '1', { expirationTtl: 14400 });
+    await c.env.stateStore?.put(`deposit:hot:solana:${wallet.address}`, '1', { expirationTtl: 14400 });
 
     // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
     const eventKey = `server-wallet:created:solana:${Date.now()}`;
-    await c.env.KV?.put(
+    await c.env.stateStore?.put(
       eventKey,
       JSON.stringify({
         type: 'server_wallet.created',
@@ -358,7 +358,7 @@ app.get('/', async (c) => {
     }
 
     // 查询钱包信息 = App 活跃信号，标记为热钱包
-    await c.env.KV?.put(`deposit:hot:solana:${solanaWallet.address}`, '1', { expirationTtl: 14400 });
+    await c.env.stateStore?.put(`deposit:hot:solana:${solanaWallet.address}`, '1', { expirationTtl: 14400 });
 
     return c.json({
       address: solanaWallet.address,
@@ -409,19 +409,19 @@ app.get('/check', async (c) => {
 
     // Ownership check: verify the tradeAccountId belongs to this Privy user.
     // The mapping is written at wallet creation time.
-    const ownedTradeAccountId = await c.env.KV?.get(`solana:wallet:privy-user:${claims.userId}`);
+    const ownedTradeAccountId = await c.env.stateStore?.get(`solana:wallet:privy-user:${claims.userId}`);
     if (ownedTradeAccountId && ownedTradeAccountId !== String(tradeAccountId)) {
       return c.json({ error: 'Forbidden' }, 403);
     }
 
     // 🔥 Check KV storage using tradeAccountId
-    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+    const walletId = await c.env.stateStore?.get(`solana:wallet:trade-account:${tradeAccountId}`);
     
     if (walletId) {
-      const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+      const walletAddress = await c.env.stateStore?.get(`solana:wallet:address:${walletId}`);
       // 标记热钱包
       if (walletAddress) {
-        await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 14400 });
+        await c.env.stateStore?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 14400 });
       }
       return c.json({
         exists: true,
@@ -918,14 +918,14 @@ app.get('/balance', async (c) => {
     }
 
     // 查余额 = App 活跃信号，标记为热钱包（4 小时内入金扫描 cron 优先扫描）
-    await c.env.KV?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 14400 });
+    await c.env.stateStore?.put(`deposit:hot:solana:${walletAddress}`, '1', { expirationTtl: 14400 });
 
     // ⚡ 缓存（存 {payload, ts}，TTL 120s）：
     //   - 新鲜命中(<5s)：直接返回，吸收前端高频轮询。
     //   - RPC 失败时：降级返回陈旧值(≤120s)，杜绝 500 级联（失败不缓存会导致持续冷打→雪崩）。
     const cacheKey = `bal:v2:${walletAddress}`;
     let cachedObj: any = null;
-    const cachedRaw = await c.env.KV?.get(cacheKey).catch(() => null);
+    const cachedRaw = await c.env.stateStore?.get(cacheKey).catch(() => null);
     if (cachedRaw) { try { cachedObj = JSON.parse(cachedRaw); } catch { /* 损坏忽略 */ } }
     const nowMs = Date.now();
     if (cachedObj?.ts && nowMs - cachedObj.ts < 12000 && cachedObj.payload) {
@@ -1017,7 +1017,7 @@ app.get('/balance', async (c) => {
     // 写入缓存 {payload, ts}，TTL 120s（best-effort，不阻断响应）。
     // 新鲜窗口 5s 由 ts 控制；保留到 120s 供 RPC 失败时降级兜底。
     c.executionCtx?.waitUntil?.(
-      (c.env.KV?.put(cacheKey, JSON.stringify({ payload, ts: nowMs }), { expirationTtl: 120 }) ?? Promise.resolve()).catch(() => {})
+      (c.env.stateStore?.put(cacheKey, JSON.stringify({ payload, ts: nowMs }), { expirationTtl: 120 }) ?? Promise.resolve()).catch(() => {})
     );
     return c.json(payload);
 
@@ -1063,10 +1063,10 @@ app.get('/internal/get', async (c) => {
     console.log('[Solana Wallet Internal] Getting wallet for tradeAccountId:', tradeAccountId);
 
     // Check KV storage
-    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+    const walletId = await c.env.stateStore?.get(`solana:wallet:trade-account:${tradeAccountId}`);
     
     if (walletId) {
-      const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+      const walletAddress = await c.env.stateStore?.get(`solana:wallet:address:${walletId}`);
       console.log('[Solana Wallet Internal] Found wallet:', walletAddress);
       
       return c.json({
@@ -1199,12 +1199,12 @@ app.post('/transfer', async (c) => {
     });
 
     // Get wallet ID from KV
-    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+    const walletId = await c.env.stateStore?.get(`solana:wallet:trade-account:${tradeAccountId}`);
     if (!walletId) {
       return c.json({ error: 'Server wallet not found for this account' }, 404);
     }
 
-    const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+    const walletAddress = await c.env.stateStore?.get(`solana:wallet:address:${walletId}`);
     console.log('[Solana Transfer] Found wallet:', walletAddress, 'ID:', walletId);
 
     // Token mint addresses (Solana mainnet)
@@ -1471,7 +1471,7 @@ app.post('/memo', async (c) => {
     });
 
     // Get wallet ID from KV by tradeAccountId
-    const walletId = await c.env.KV?.get(`solana:wallet:trade-account:${tradeAccountId}`);
+    const walletId = await c.env.stateStore?.get(`solana:wallet:trade-account:${tradeAccountId}`);
     if (!walletId) {
       console.error('[Solana Memo] Wallet not found for tradeAccountId:', tradeAccountId);
       return c.json({
@@ -1480,7 +1480,7 @@ app.post('/memo', async (c) => {
       }, 404);
     }
 
-    const walletAddress = await c.env.KV?.get(`solana:wallet:address:${walletId}`);
+    const walletAddress = await c.env.stateStore?.get(`solana:wallet:address:${walletId}`);
     if (!walletAddress) {
       console.error('[Solana Memo] Wallet address not found for walletId:', walletId);
       return c.json({

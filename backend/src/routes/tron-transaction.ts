@@ -80,7 +80,7 @@ function checkContractAndFee(transaction: any): { msg: string; detail?: Record<s
  * KV 里查不到地址一律 fail closed。返回 null 表示通过。
  */
 async function checkOwnerAddressMatchesWallet(env: Env, walletId: string, transaction: any): Promise<string | null> {
-  const walletAddress = await env.KV?.get(`tron:wallet:address:${walletId}`);
+  const walletAddress = await env.stateStore?.get(`tron:wallet:address:${walletId}`);
   if (!walletAddress) {
     return 'Wallet address is not registered for this walletId';
   }
@@ -505,7 +505,7 @@ app.post('/sponsor-and-sign', async (c) => {
     const rateLimitKey = `tron:sponsor:ratelimit:${claims.userId}:${new Date().toISOString().split('T')[0]}`;
     
     try {
-      const currentCount = await c.env.KV?.get(rateLimitKey);
+      const currentCount = await c.env.stateStore?.get(rateLimitKey);
       const count = currentCount ? parseInt(currentCount) : 0;
 
       if (count >= MAX_SPONSORED_TX_PER_DAY) {
@@ -531,7 +531,7 @@ app.post('/sponsor-and-sign', async (c) => {
       }
 
       // 递增计数器
-      await c.env.KV?.put(rateLimitKey, (count + 1).toString(), {
+      await c.env.stateStore?.put(rateLimitKey, (count + 1).toString(), {
         expirationTtl: 86400, // 24 hours
       });
 
@@ -804,7 +804,7 @@ async function logSponsorEvent(env: Env, event: {
   try {
     // 方案1: 存储到 KV (短期日志，7天过期)
     const logKey = `tron:sponsor:log:${event.type}:${Date.now()}:${event.userId}`;
-    await env.KV?.put(logKey, JSON.stringify(event), {
+    await env.stateStore?.put(logKey, JSON.stringify(event), {
       expirationTtl: 604800, // 7 days
     });
     
@@ -846,14 +846,14 @@ app.get('/sponsor-stats', async (c) => {
     const today = new Date().toISOString().split('T')[0]!;
     
     // 统计今日所有用户的赞助次数
-    const kvKeys = await c.env.KV?.list({ prefix: `tron:sponsor:ratelimit:` });
+    const kvKeys = await c.env.stateStore?.list({ prefix: `tron:sponsor:ratelimit:` });
     let totalToday = 0;
     const userStats: Record<string, number> = {};
     
     if (kvKeys) {
       for (const key of kvKeys.keys) {
         if (key.name.includes(today)) {
-          const count = await c.env.KV?.get(key.name);
+          const count = await c.env.stateStore?.get(key.name);
           if (count) {
             const userId = key.name.split(':')[3]; // Extract user ID
             if (userId) {

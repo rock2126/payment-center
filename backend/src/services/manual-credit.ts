@@ -89,19 +89,19 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
 
   // 短并发锁（120s）：仅防同一 ref 并发双发
   const lockKey = `musd:mc:lock:${refTxHash}`;
-  if (await env.KV?.get(lockKey)) {
+  if (await env.stateStore?.get(lockKey)) {
     return { ok: false, status: 429, error: 'manual-credit in progress for this refTxHash; retry in ~2min' };
   }
-  await env.KV?.put(lockKey, '1', { expirationTtl: 120 });
+  await env.stateStore?.put(lockKey, '1', { expirationTtl: 120 });
 
   // 抢占入金扫描器的发币去重键（deposit-monitor 按 musd:mint:dedup:{txHash} 幂等）：
   // 补单的是"近期真实交易"时，扫描器稍后扫到同一笔会因 KV 命中而跳过，消除
   // 补单 ↔ 自动上账的双发竞态（扫描器先跑则本函数会被 musd_deposit 幂等/IN_PIPELINE 拦住）。
-  await env.KV?.put(`musd:mint:dedup:${refTxHash}`, '1', { expirationTtl: 86400 * 7 });
+  await env.stateStore?.put(`musd:mint:dedup:${refTxHash}`, '1', { expirationTtl: 86400 * 7 });
 
   const musdWallet = await getUserMusdWallet(env, tradeAccountId);
   if (!musdWallet) {
-    await env.KV?.delete(lockKey);
+    await env.stateStore?.delete(lockKey);
     return { ok: false, status: 400, error: `No MUSD wallet for tradeAccountId=${tradeAccountId}` };
   }
 
@@ -168,12 +168,12 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
     // musd_deposit 留在 pending：真实链上签名到位、状态翻 confirmed 交给 webhook（4.5 节，按 safeheronTxKey 匹配）
     // 或每分钟兜底轮询（musd-deposit-reconcile.ts）完成，不在此处提前落 confirmed。
 
-    await env.KV?.delete(lockKey);
+    await env.stateStore?.delete(lockKey);
     console.log(`[ManualCredit] ✅ user=${tradeAccountId} amount=${params.amount} ${tokenId} signer=${issued.signer} txKey=${sig} deposit=${depositId} ref=${refTxHash} note=${note}`);
     return { ok: true, status: 200, musdTxHash: sig, signer: issued.signer, depositId };
   } catch (err: any) {
     // 释放锁以便重试。若已发币（sig 非空），safeheronTxKey 已落库 → 下次命中 409 转人工，不会重复发。
-    await env.KV?.delete(lockKey);
+    await env.stateStore?.delete(lockKey);
     console.error(`[ManualCredit] ❌ user=${tradeAccountId} ref=${refTxHash} sig=${sig ?? 'none'}:`, err);
     return {
       ok: false, status: 500, error: err.message, musdTxHash: sig,

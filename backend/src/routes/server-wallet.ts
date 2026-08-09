@@ -121,17 +121,17 @@ app.post('/create', async (c) => {
     }
 
     // Check if tradeAccount already has a wallet (stored in KV)
-    const existingWalletId = await c.env.KV?.get(`${storageKey}:wallet:trade-account:${tradeAccountId}`);
+    const existingWalletId = await c.env.stateStore?.get(`${storageKey}:wallet:trade-account:${tradeAccountId}`);
     if (existingWalletId) {
       // Get existing wallet info
-      const walletAddress = await c.env.KV?.get(`${storageKey}:wallet:address:${existingWalletId}`);
+      const walletAddress = await c.env.stateStore?.get(`${storageKey}:wallet:address:${existingWalletId}`);
       
       console.log(`[Server Wallet] TradeAccount already has an EVM wallet for ${chain}:`, existingWalletId);
       // 标记热钱包（EVM 同一地址覆盖 ethereum + bsc）
       if (walletAddress) {
         await Promise.all([
-          c.env.KV?.put(`deposit:hot:ethereum:${walletAddress}`, '1', { expirationTtl: 14400 }),
-          c.env.KV?.put(`deposit:hot:bsc:${walletAddress}`, '1', { expirationTtl: 14400 }),
+          c.env.stateStore?.put(`deposit:hot:ethereum:${walletAddress}`, '1', { expirationTtl: 14400 }),
+          c.env.stateStore?.put(`deposit:hot:bsc:${walletAddress}`, '1', { expirationTtl: 14400 }),
         ]);
       }
       return c.json({
@@ -162,18 +162,18 @@ app.post('/create', async (c) => {
     console.log('[Server Wallet] Owner ID:', wallet.owner_id);
 
     // 🔥 Store wallet mapping using tradeAccountId as key (like Solana)
-    await c.env.KV?.put(`${storageKey}:wallet:trade-account:${tradeAccountId}`, wallet.id);
-    await c.env.KV?.put(`${storageKey}:wallet:address:${wallet.id}`, wallet.address);
-    await c.env.KV?.put(`${storageKey}:wallet:owner:${wallet.id}`, tradeAccountId);
+    await c.env.stateStore?.put(`${storageKey}:wallet:trade-account:${tradeAccountId}`, wallet.id);
+    await c.env.stateStore?.put(`${storageKey}:wallet:address:${wallet.id}`, wallet.address);
+    await c.env.stateStore?.put(`${storageKey}:wallet:owner:${wallet.id}`, tradeAccountId);
     // Also store reverse lookup by address
-    await c.env.KV?.put(`${storageKey}:wallet:by-address:${wallet.address}`, tradeAccountId);
+    await c.env.stateStore?.put(`${storageKey}:wallet:by-address:${wallet.address}`, tradeAccountId);
     // 归属真源：privy-user → tradeAccountId（与 solana 侧同构，供 utils/wallet-ownership 校验）
-    await c.env.KV?.put(`${storageKey}:wallet:privy-user:${privyUserId}`, String(tradeAccountId));
+    await c.env.stateStore?.put(`${storageKey}:wallet:privy-user:${privyUserId}`, String(tradeAccountId));
     await addMonitoredWalletForKvPrefix(c.env, 'evm', wallet.address, String(tradeAccountId));
 
     // 🔥 记录 Server Wallet 创建事件到 KV（模拟 webhook 事件）
     const eventKey = `server-wallet:created:${chain}:${Date.now()}`;
-    await c.env.KV?.put(
+    await c.env.stateStore?.put(
       eventKey,
       JSON.stringify({
         type: 'server_wallet.created',
@@ -193,8 +193,8 @@ app.post('/create', async (c) => {
 
     // 标记热钱包（新建 EVM 钱包，同时标记 ethereum + bsc）
     await Promise.all([
-      c.env.KV?.put(`deposit:hot:ethereum:${wallet.address}`, '1', { expirationTtl: 14400 }),
-      c.env.KV?.put(`deposit:hot:bsc:${wallet.address}`, '1', { expirationTtl: 14400 }),
+      c.env.stateStore?.put(`deposit:hot:ethereum:${wallet.address}`, '1', { expirationTtl: 14400 }),
+      c.env.stateStore?.put(`deposit:hot:bsc:${wallet.address}`, '1', { expirationTtl: 14400 }),
     ]);
 
     return c.json({
@@ -269,16 +269,16 @@ app.get('/check', async (c) => {
     }
 
     // Check KV for existing wallet
-    const existingWalletId = await c.env.KV?.get(`${storageKey}:wallet:trade-account:${tradeAccountId}`);
+    const existingWalletId = await c.env.stateStore?.get(`${storageKey}:wallet:trade-account:${tradeAccountId}`);
     
     if (existingWalletId) {
-      const walletAddress = await c.env.KV?.get(`${storageKey}:wallet:address:${existingWalletId}`);
+      const walletAddress = await c.env.stateStore?.get(`${storageKey}:wallet:address:${existingWalletId}`);
 
       // 标记热钱包（EVM 同一地址覆盖 ethereum + bsc）
       if (walletAddress) {
         await Promise.all([
-          c.env.KV?.put(`deposit:hot:ethereum:${walletAddress}`, '1', { expirationTtl: 14400 }),
-          c.env.KV?.put(`deposit:hot:bsc:${walletAddress}`, '1', { expirationTtl: 14400 }),
+          c.env.stateStore?.put(`deposit:hot:ethereum:${walletAddress}`, '1', { expirationTtl: 14400 }),
+          c.env.stateStore?.put(`deposit:hot:bsc:${walletAddress}`, '1', { expirationTtl: 14400 }),
         ]);
       }
       
@@ -338,8 +338,8 @@ app.get('/all', async (c) => {
     }> = [];
 
     for (const chain of SUPPORTED_CHAINS) {
-      const walletId = await c.env.KV?.get(`${chain}:wallet:user:${userId}`);
-      const address = walletId ? await c.env.KV?.get(`${chain}:wallet:address:${walletId}`) : null;
+      const walletId = await c.env.stateStore?.get(`${chain}:wallet:user:${userId}`);
+      const address = walletId ? await c.env.stateStore?.get(`${chain}:wallet:address:${walletId}`) : null;
       
       wallets.push({
         chain,
@@ -349,16 +349,16 @@ app.get('/all', async (c) => {
     }
 
     // Also check TRON and Solana (from their dedicated routes)
-    const tronWalletId = await c.env.KV?.get(`tron:wallet:user:${userId}`);
-    const tronAddress = tronWalletId ? await c.env.KV?.get(`tron:wallet:address:${tronWalletId}`) : null;
+    const tronWalletId = await c.env.stateStore?.get(`tron:wallet:user:${userId}`);
+    const tronAddress = tronWalletId ? await c.env.stateStore?.get(`tron:wallet:address:${tronWalletId}`) : null;
     wallets.push({
       chain: 'tron',
       address: tronAddress || null,
       walletId: tronWalletId || null,
     });
 
-    const solanaWalletId = await c.env.KV?.get(`solana:wallet:user:${userId}`);
-    const solanaAddress = solanaWalletId ? await c.env.KV?.get(`solana:wallet:address:${solanaWalletId}`) : null;
+    const solanaWalletId = await c.env.stateStore?.get(`solana:wallet:user:${userId}`);
+    const solanaAddress = solanaWalletId ? await c.env.stateStore?.get(`solana:wallet:address:${solanaWalletId}`) : null;
     wallets.push({
       chain: 'solana',
       address: solanaAddress || null,

@@ -11,10 +11,10 @@
  *
  * 扫描聚合检测：单次 deny（如探测一个不存在的路径）是背景噪音，不代表攻击；
  * 但同一 IP 短时间内命中大量不同路径均被拒绝，是系统性扫描/爆破的信号，值得单独升级告警。
- * 用 D1KVAdapter（kv_store 表）按 IP 记录滚动窗口内命中的路径集合，见 trackDenyAndMaybeEscalate。
+ * 用 D1StateStore（kv_store 表）按 IP 记录滚动窗口内命中的路径集合，见 trackDenyAndMaybeEscalate。
  */
 
-import { D1KVAdapter } from '../services/d1-kv-adapter';
+import { D1StateStore } from '../services/d1-state-store';
 
 export interface AdminAuditRequest {
   method: string;
@@ -33,7 +33,7 @@ const SCAN_ESCALATION_SUPPRESS_SECONDS = 30 * 60; // 同一 IP 30 分钟内只�
 async function trackDenyAndMaybeEscalate(ip: string | null | undefined, path: string, db: D1Database | undefined): Promise<void> {
   if (!ip || !db) return; // 调用点没传 IP/D1 时直接跳过，不影响原有的单条 deny 日志
   try {
-    const kv = new D1KVAdapter(db);
+    const kv = new D1StateStore(db);
     const key = `admin-scan:${ip}`;
     const now = Math.floor(Date.now() / 1000);
 

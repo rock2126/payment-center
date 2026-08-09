@@ -67,14 +67,14 @@ export async function recordTransactionEvent(
   };
 
   // 保存事件
-  await env.KV?.put(
+  await env.stateStore?.put(
     eventKey,
     JSON.stringify(fullEvent),
     { expirationTtl: 86400 * 90 } // 90天保留
   );
 
   // 更新交易最新状态
-  await env.KV?.put(
+  await env.stateStore?.put(
     `tx:status:${event.chain}:${event.txHash}`,
     JSON.stringify({
       status: event.status,
@@ -189,7 +189,7 @@ export async function getTransactionStatus(
   gasUsed?: string;
   errorMessage?: string;
 } | null> {
-  const data = await env.KV?.get(`tx:status:${chain}:${txHash}`);
+  const data = await env.stateStore?.get(`tx:status:${chain}:${txHash}`);
   return data ? JSON.parse(data) : null;
 }
 
@@ -208,7 +208,7 @@ export async function getUserTransactions(
     ? `tx:user:${privyUserId}:${chain}:`
     : `tx:user:${privyUserId}:`;
   
-  const list = await env.KV?.list({ prefix, limit });
+  const list = await env.stateStore?.list({ prefix, limit });
   
   if (!list?.keys.length) {
     return [];
@@ -216,7 +216,7 @@ export async function getUserTransactions(
 
   const events: TransactionEvent[] = [];
   for (const key of list.keys) {
-    const data = await env.KV?.get(key.name);
+    const data = await env.stateStore?.get(key.name);
     if (data) {
       events.push(JSON.parse(data));
     }
@@ -239,7 +239,7 @@ export async function recordTransactionWithUserIndex(
   // 如果有用户 ID，创建用户索引
   if (event.privyUserId) {
     const userIndexKey = `tx:user:${event.privyUserId}:${event.chain}:${event.txHash}`;
-    await env.KV?.put(
+    await env.stateStore?.put(
       userIndexKey,
       JSON.stringify({
         ...event,

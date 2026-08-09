@@ -261,16 +261,16 @@ async function autoSponsorTronWallet(
 
   // 🔒 分布式锁：防止并发 cron job 重复赞助同一地址
   const lockKey = `sponsor:lock:tron:${address}`;
-  const existing = await env.KV?.get(lockKey);
+  const existing = await env.stateStore?.get(lockKey);
   if (existing) {
     console.log(`[AutoSponsor:TRON] Lock held for ${address}, skipping duplicate sponsor`);
     return { success: false, message: 'Sponsor already in progress for this address' };
   }
   // 🔒 Optimistic lock: 写入唯一 lockId 后回读验签，防止 KV 并发竞态
   const sponsorLockId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  await env.KV?.put(lockKey, sponsorLockId, { expirationTtl: 120 });
+  await env.stateStore?.put(lockKey, sponsorLockId, { expirationTtl: 120 });
   await new Promise(r => setTimeout(r, 80)); // 等 KV 同步
-  const sponsorLockCheck = await env.KV?.get(lockKey);
+  const sponsorLockCheck = await env.stateStore?.get(lockKey);
   if (sponsorLockCheck !== sponsorLockId) {
     console.log(`[AutoSponsor:TRON] Lock race lost for ${address}, skipping duplicate sponsor`);
     return { success: false, message: 'Sponsor already in progress for this address (race lost)' };
@@ -340,7 +340,7 @@ async function autoSponsorTronWallet(
 
     // 记录到日志
     const logKey = `sponsor:log:tron:${Date.now()}`;
-    await env.KV?.put(
+    await env.stateStore?.put(
       logKey,
       JSON.stringify({
         chain: 'tron',
@@ -364,7 +364,7 @@ async function autoSponsorTronWallet(
   } catch (error: any) {
     console.error(`[AutoSponsor:TRON] Error:`, error);
     // 🔒 失败时释放锁，允许下次 cron 重试
-    await env.KV?.delete(lockKey);
+    await env.stateStore?.delete(lockKey);
     return {
       success: false,
       message: error.message || 'Unknown error during auto-sponsor',
@@ -420,15 +420,15 @@ async function autoSponsorWallet(
 
   // 🔒 Optimistic lock：防止并发 cron job 重复赞助同一地址
   const evmLockKey = `sponsor:lock:${chain}:${address}`;
-  const existingLock = await env.KV?.get(evmLockKey);
+  const existingLock = await env.stateStore?.get(evmLockKey);
   if (existingLock) {
     console.log(`[AutoSponsor] Lock held for ${chain}:${address}, skipping duplicate sponsor`);
     return { success: false, message: 'Sponsor already in progress for this address' };
   }
   const evmSponsorLockId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  await env.KV?.put(evmLockKey, evmSponsorLockId, { expirationTtl: 120 });
+  await env.stateStore?.put(evmLockKey, evmSponsorLockId, { expirationTtl: 120 });
   await new Promise(r => setTimeout(r, 80)); // 等 KV 同步
-  const evmSponsorLockCheck = await env.KV?.get(evmLockKey);
+  const evmSponsorLockCheck = await env.stateStore?.get(evmLockKey);
   if (evmSponsorLockCheck !== evmSponsorLockId) {
     console.log(`[AutoSponsor] Lock race lost for ${chain}:${address}, skipping`);
     return { success: false, message: 'Sponsor already in progress for this address (race lost)' };
@@ -476,7 +476,7 @@ async function autoSponsorWallet(
     
     // 记录到日志
     const logKey = `sponsor:log:${chain}:${Date.now()}`;
-    await env.KV?.put(
+    await env.stateStore?.put(
       logKey,
       JSON.stringify({
         chain,
@@ -500,7 +500,7 @@ async function autoSponsorWallet(
   } catch (error: any) {
     console.error(`[AutoSponsor] Error:`, error);
     // 🔒 失败时释放锁，允许下次重试
-    await env.KV?.delete(evmLockKey);
+    await env.stateStore?.delete(evmLockKey);
     return {
       success: false,
       message: error.message || 'Unknown error during auto-sponsor',
@@ -752,15 +752,15 @@ async function broadcastTronTransaction(signedTx: any, env: Env): Promise<string
  * 获取用户的 TRON 钱包信息
  */
 async function getUserTronWallet(env: Env, userId: string): Promise<{ walletId: string; address: string } | null> {
-  const walletId = await env.KV?.get(`tron:wallet:trade-account:${userId}`);
+  const walletId = await env.stateStore?.get(`tron:wallet:trade-account:${userId}`);
   if (walletId) {
-    const address = await env.KV?.get(`tron:wallet:address:${walletId}`);
+    const address = await env.stateStore?.get(`tron:wallet:address:${walletId}`);
     if (address) return { walletId, address };
   }
   
-  const userWalletId = await env.KV?.get(`tron:wallet:user:${userId}`);
+  const userWalletId = await env.stateStore?.get(`tron:wallet:user:${userId}`);
   if (userWalletId) {
-    const address = await env.KV?.get(`tron:wallet:address:${userWalletId}`);
+    const address = await env.stateStore?.get(`tron:wallet:address:${userWalletId}`);
     if (address) return { walletId: userWalletId, address };
   }
   
@@ -886,7 +886,7 @@ async function processTronDeposit(
     }
     
     // 删除原始待处理记录
-    await env.KV?.delete(kvKey);
+    await env.stateStore?.delete(kvKey);
     
     // 保存两步桥接的中间状态
     const tronToBscOrderKey = `bridge:order:tron-bsc:${tronOrderId || Date.now()}`;
@@ -908,7 +908,7 @@ async function processTronDeposit(
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    await env.KV?.put(tronToBscOrderKey, JSON.stringify(tronToBscOrder), {
+    await env.stateStore?.put(tronToBscOrderKey, JSON.stringify(tronToBscOrder), {
       expirationTtl: 86400 * 30,
     });
     
@@ -924,7 +924,7 @@ async function processTronDeposit(
     console.error(`[AutoBridge:TRON] ❌ Bridge failed:`, error);
 
     const failedKey = `bridge:failed:tron:${address}:${Date.now()}`;
-    await env.KV?.put(failedKey, JSON.stringify({
+    await env.stateStore?.put(failedKey, JSON.stringify({
       ...deposit,
       error: error.message,
       failedAt: new Date().toISOString(),
@@ -969,16 +969,16 @@ interface BridgeOrder {
  */
 async function getUserSolanaAddress(env: Env, userId: string): Promise<string | null> {
   // 尝试从 trade-account 关联获取
-  const walletId = await env.KV?.get(`solana:wallet:trade-account:${userId}`);
+  const walletId = await env.stateStore?.get(`solana:wallet:trade-account:${userId}`);
   if (walletId) {
-    const address = await env.KV?.get(`solana:wallet:address:${walletId}`);
+    const address = await env.stateStore?.get(`solana:wallet:address:${walletId}`);
     if (address) return address;
   }
   
   // 尝试从 user 关联获取
-  const userWalletId = await env.KV?.get(`solana:wallet:user:${userId}`);
+  const userWalletId = await env.stateStore?.get(`solana:wallet:user:${userId}`);
   if (userWalletId) {
-    const address = await env.KV?.get(`solana:wallet:address:${userWalletId}`);
+    const address = await env.stateStore?.get(`solana:wallet:address:${userWalletId}`);
     if (address) return address;
   }
   
@@ -989,15 +989,15 @@ async function getUserSolanaAddress(env: Env, userId: string): Promise<string | 
  * 从 KV 获取用户的 EVM 钱包信息
  */
 async function getUserEvmWallet(env: Env, userId: string): Promise<{ walletId: string; address: string } | null> {
-  const walletId = await env.KV?.get(`evm:wallet:trade-account:${userId}`);
+  const walletId = await env.stateStore?.get(`evm:wallet:trade-account:${userId}`);
   if (walletId) {
-    const address = await env.KV?.get(`evm:wallet:address:${walletId}`);
+    const address = await env.stateStore?.get(`evm:wallet:address:${walletId}`);
     if (address) return { walletId, address };
   }
   
-  const userWalletId = await env.KV?.get(`evm:wallet:user:${userId}`);
+  const userWalletId = await env.stateStore?.get(`evm:wallet:user:${userId}`);
   if (userWalletId) {
-    const address = await env.KV?.get(`evm:wallet:address:${userWalletId}`);
+    const address = await env.stateStore?.get(`evm:wallet:address:${userWalletId}`);
     if (address) return { walletId: userWalletId, address };
   }
   
@@ -1019,7 +1019,7 @@ async function processPendingDeposit(
   // 跳过 Solana 链（不需要桥接）
   if (chain === 'solana') {
     console.log(`[AutoBridge] Skipping Solana deposit (no bridge needed)`);
-    await env.KV?.delete(kvKey);
+    await env.stateStore?.delete(kvKey);
     return { success: true, message: 'Solana deposit - no bridge needed' };
   }
   
@@ -1074,7 +1074,7 @@ async function processPendingDeposit(
     });
     
     // 桥接成功，删除待处理记录
-    await env.KV?.delete(kvKey);
+    await env.stateStore?.delete(kvKey);
     
     // 保存桥接订单到 KV
     const orderKey = `bridge:order:${result.orderId || result.txHash}`;
@@ -1092,7 +1092,7 @@ async function processPendingDeposit(
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    await env.KV?.put(orderKey, JSON.stringify(order), {
+    await env.stateStore?.put(orderKey, JSON.stringify(order), {
       expirationTtl: 86400 * 30, // 30 天
     });
     
@@ -1131,7 +1131,7 @@ async function processPendingDeposit(
     
     // 标记为失败但不删除，以便重试
     const failedKey = `bridge:failed:${chain}:${address}:${Date.now()}`;
-    await env.KV?.put(failedKey, JSON.stringify({
+    await env.stateStore?.put(failedKey, JSON.stringify({
       ...deposit,
       error: error.message,
       failedAt: new Date().toISOString(),
@@ -1442,7 +1442,7 @@ async function executeTronBridge(
       // 自动充值 TRX
       try {
         // 从 tron:wallet:owner:{walletId} 获取 tradeAccountId
-        const tradeAccountId = await env.KV?.get(`tron:wallet:owner:${walletId}`);
+        const tradeAccountId = await env.stateStore?.get(`tron:wallet:owner:${walletId}`);
         if (!tradeAccountId) {
           throw new Error('Cannot find tradeAccountId for TRON wallet');
         }
@@ -1587,7 +1587,7 @@ async function executeTronBridge(
         
         // 保存待处理的 BSC → Solana 桥接订单
         const orderKey = `bridge:order:tron-${orderId || Date.now()}`;
-        await env.KV?.put(orderKey, JSON.stringify({
+        await env.stateStore?.put(orderKey, JSON.stringify({
           id: orderId || `tron-${Date.now()}`,
           type: 'tron-to-bsc',
           chain: 'tron',
@@ -1627,7 +1627,7 @@ async function executeTronBridge(
         
         // 保存桥接订单
         const orderKey = `bridge:order:tron-${orderId || bridgeTxId}`;
-        await env.KV?.put(orderKey, JSON.stringify({
+        await env.stateStore?.put(orderKey, JSON.stringify({
           id: orderId || bridgeTxId,
           type: 'tron-to-bsc',
           chain: 'tron',
@@ -1665,7 +1665,7 @@ async function executeTronBridge(
       
       // 保存待处理的 BSC → Solana 桥接订单
       const orderKey = `bridge:order:tron-${orderId || Date.now()}`;
-      await env.KV?.put(orderKey, JSON.stringify({
+      await env.stateStore?.put(orderKey, JSON.stringify({
         id: orderId || `tron-${Date.now()}`,
         type: 'tron-to-bsc',
         chain: 'tron',
@@ -1703,7 +1703,7 @@ async function executeTronBridge(
       
       // 保存桥接订单
       const orderKey = `bridge:order:tron-${orderId || bridgeTxId}`;
-      await env.KV?.put(orderKey, JSON.stringify({
+      await env.stateStore?.put(orderKey, JSON.stringify({
         id: orderId || bridgeTxId,
         type: 'tron-to-bsc',
         chain: 'tron',
@@ -1733,7 +1733,7 @@ async function executeTronBridge(
     // 5. 如果两次都没有桥接交易，保存为待处理
     console.log(`[AutoBridge:TRON] No bridge tx available, saving as pending order`);
     const pendingOrderKey = `bridge:order:tron-${orderId || Date.now()}`;
-    await env.KV?.put(pendingOrderKey, JSON.stringify({
+    await env.stateStore?.put(pendingOrderKey, JSON.stringify({
       id: orderId || `tron-${Date.now()}`,
       type: 'tron-to-bsc',
       chain: 'tron',
@@ -1913,7 +1913,7 @@ export async function processPendingBridges(env: Env): Promise<{
   
   const tokens = ['USDC', 'USDT'];
   
-  if (!env.KV) {
+  if (!env.stateStore) {
     console.log('[AutoBridge] KV not available');
     return { processed: 0, success: 0, failed: 0, skipped: 0 };
   }
@@ -1921,7 +1921,7 @@ export async function processPendingBridges(env: Env): Promise<{
   try {
     // 🔥 从 KV 扫描所有 Solana 钱包（以 tradeAccountId 为主键）
     const solanaPrefix = 'solana:wallet:trade-account:';
-    const solanaList = await env.KV!.list({ prefix: solanaPrefix, limit: 1000 });
+    const solanaList = await env.stateStore!.list({ prefix: solanaPrefix, limit: 1000 });
     
     console.log(`[AutoBridge] Found ${solanaList.keys.length} Solana wallets in KV`);
     
@@ -1941,22 +1941,22 @@ export async function processPendingBridges(env: Env): Promise<{
     const results = await Promise.all(
       tradeAccountIds.map(async (tradeAccountId, i) => {
         // 先获取 solanaWalletId
-        const solanaWalletId = await env.KV!.get(solanaList.keys[i]!.name);
+        const solanaWalletId = await env.stateStore!.get(solanaList.keys[i]!.name);
         if (!solanaWalletId) return null;
         
         // 并行获取 solana 地址 + EVM walletId + TRON walletId
         const [solanaAddress, evmWalletId, tronWalletId] = await Promise.all([
-          env.KV!.get(`solana:wallet:address:${solanaWalletId}`),
-          env.KV!.get(`evm:wallet:trade-account:${tradeAccountId}`),
-          env.KV!.get(`tron:wallet:trade-account:${tradeAccountId}`)
+          env.stateStore!.get(`solana:wallet:address:${solanaWalletId}`),
+          env.stateStore!.get(`evm:wallet:trade-account:${tradeAccountId}`),
+          env.stateStore!.get(`tron:wallet:trade-account:${tradeAccountId}`)
         ]);
         
         if (!solanaAddress) return null;
         
         // 并行获取 EVM 和 TRON 地址
         const [evmAddress, tronAddress] = await Promise.all([
-          evmWalletId ? env.KV!.get(`evm:wallet:address:${evmWalletId}`) : Promise.resolve(null),
-          tronWalletId ? env.KV!.get(`tron:wallet:address:${tronWalletId}`) : Promise.resolve(null)
+          evmWalletId ? env.stateStore!.get(`evm:wallet:address:${evmWalletId}`) : Promise.resolve(null),
+          tronWalletId ? env.stateStore!.get(`tron:wallet:address:${tronWalletId}`) : Promise.resolve(null)
         ]);
         
         // 组装结果
@@ -2010,8 +2010,8 @@ export async function processPendingBridges(env: Env): Promise<{
             // � 热钱包（用户打开了充值页）：跳过零余额冷却，每次 cron 都扫
             // 冷钱包：24 小时零余额冷却，节省 Ankr RPC 消耗
             const zeroKey = `scan:zero:${chain}:${evmAddress}:${token}`;
-            const isHot = !!(await env.KV?.get(`deposit:hot:${chain}:${evmAddress}`));
-            if (!isHot && await env.KV?.get(zeroKey)) {
+            const isHot = !!(await env.stateStore?.get(`deposit:hot:${chain}:${evmAddress}`));
+            if (!isHot && await env.stateStore?.get(zeroKey)) {
               skipped++;
               continue;
             }
@@ -2023,7 +2023,7 @@ export async function processPendingBridges(env: Env): Promise<{
             
             if (balance < minAmount) {
               // 余额不足：写入冷却 key，24 小时内不再查（节省 Ankr RPC）
-              await env.KV?.put(zeroKey, '1', { expirationTtl: 86400 });
+              await env.stateStore?.put(zeroKey, '1', { expirationTtl: 86400 });
               skipped++;
               continue;
             }
@@ -2045,7 +2045,7 @@ export async function processPendingBridges(env: Env): Promise<{
               
               // 检查是否已经在处理中
               const processingKey = `bridge:processing:${chain}:${evmAddress}:${token}`;
-              const isProcessing = await env.KV?.get(processingKey);
+              const isProcessing = await env.stateStore?.get(processingKey);
               if (isProcessing) {
                 console.log(`[AutoBridge] Already processing ${chain}/${token} for ${evmAddress}`);
                 continue;
@@ -2053,9 +2053,9 @@ export async function processPendingBridges(env: Env): Promise<{
               
               // 🔒 Optimistic lock: 写入唯一 lockId 后回读验签，防止 KV 并发竞态
               const evmLockId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-              await env.KV?.put(processingKey, evmLockId, { expirationTtl: 300 });
+              await env.stateStore?.put(processingKey, evmLockId, { expirationTtl: 300 });
               await new Promise(r => setTimeout(r, 80)); // 等 KV 同步
-              const evmLockCheck = await env.KV?.get(processingKey);
+              const evmLockCheck = await env.stateStore?.get(processingKey);
               if (evmLockCheck !== evmLockId) {
                 console.log(`[AutoBridge] Lock race lost for ${chain}/${token}/${evmAddress}, skipping`);
                 continue;
@@ -2070,12 +2070,12 @@ export async function processPendingBridges(env: Env): Promise<{
                   ? (balance / BigInt(1_000_000_000_000)).toString()
                   : balance.toString();
                 // 🛡️ 只在没有更大原始金额时才写入（防止 TRON→BSC 第二跳覆盖 TRON 原始金额）
-                const existingOriginRaw = await env.KV?.get(`bridge:origin:sol:${solanaAddress}`);
+                const existingOriginRaw = await env.stateStore?.get(`bridge:origin:sol:${solanaAddress}`);
                 const existingOriginAmt = existingOriginRaw
                   ? (() => { try { return BigInt(JSON.parse(existingOriginRaw).amount); } catch { return BigInt(0); } })()
                   : BigInt(0);
                 if (BigInt(origAmount6dec) >= existingOriginAmt) {
-                  await env.KV?.put(`bridge:origin:sol:${solanaAddress}`, JSON.stringify({ amount: origAmount6dec, chain, token }), { expirationTtl: 7200 });
+                  await env.stateStore?.put(`bridge:origin:sol:${solanaAddress}`, JSON.stringify({ amount: origAmount6dec, chain, token }), { expirationTtl: 7200 });
                 } else {
                   console.log(`[AutoBridge] 🛡️ Keeping existing bridge:origin=${existingOriginAmt} (larger than current ${origAmount6dec}), skipping overwrite`);
                 }
@@ -2096,7 +2096,7 @@ export async function processPendingBridges(env: Env): Promise<{
                   
                   // 保存桥接订单到 KV
                   const orderKey = `bridge:order:${result.orderId || result.txHash}`;
-                  await env.KV?.put(orderKey, JSON.stringify({
+                  await env.stateStore?.put(orderKey, JSON.stringify({
                     id: result.orderId || result.txHash,
                     type: 'evm-to-solana',
                     chain,
@@ -2119,7 +2119,7 @@ export async function processPendingBridges(env: Env): Promise<{
                   });
                   
                   // 🔥 标记 Solana 地址为热钱包，让 deposit-monitor 扫描
-                  await env.KV?.put(`deposit:hot:solana:${solanaAddress}`, '1', { expirationTtl: 3600 });
+                  await env.stateStore?.put(`deposit:hot:solana:${solanaAddress}`, '1', { expirationTtl: 3600 });
                   
                   success++;
                 } else {
@@ -2139,7 +2139,7 @@ export async function processPendingBridges(env: Env): Promise<{
                 }
               } finally {
                 // 处理完成后删除处理中标记
-                await env.KV?.delete(processingKey);
+                await env.stateStore?.delete(processingKey);
               }
             }
           }
@@ -2155,8 +2155,8 @@ export async function processPendingBridges(env: Env): Promise<{
           // � 热钱包（用户打开了充值页）：跳过零余额冷却，每次 cron 都扫
           // 冷钱包：24 小时零余额冷却，节省 Ankr RPC 消耗
           const tronZeroKey = `scan:zero:tron:${tronAddress}:${token}`;
-          const isTronHot = !!(await env.KV?.get(`deposit:hot:tron:${tronAddress}`));
-          if (!isTronHot && await env.KV?.get(tronZeroKey)) {
+          const isTronHot = !!(await env.stateStore?.get(`deposit:hot:tron:${tronAddress}`));
+          if (!isTronHot && await env.stateStore?.get(tronZeroKey)) {
             skipped++;
             continue;
           }
@@ -2164,7 +2164,7 @@ export async function processPendingBridges(env: Env): Promise<{
           const balance = await checkTronBalance(tronAddress, tokenConfig.address, env);
           
           if (balance < MIN_BRIDGE_AMOUNT) {
-            await env.KV?.put(tronZeroKey, '1', { expirationTtl: 86400 });
+            await env.stateStore?.put(tronZeroKey, '1', { expirationTtl: 86400 });
             skipped++;
             continue;
           }
@@ -2182,7 +2182,7 @@ export async function processPendingBridges(env: Env): Promise<{
             
             // 检查是否已经在处理中
             const processingKey = `bridge:processing:tron:${tronAddress}:${token}`;
-            const isProcessing = await env.KV?.get(processingKey);
+            const isProcessing = await env.stateStore?.get(processingKey);
             if (isProcessing) {
               console.log(`[AutoBridge] Already processing TRON/${token} for ${tronAddress}`);
               continue;
@@ -2190,9 +2190,9 @@ export async function processPendingBridges(env: Env): Promise<{
             
             // 🔒 Optimistic lock: 写入唯一 lockId 后回读验签，防止 KV 并发竞态
             const tronLockId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-            await env.KV?.put(processingKey, tronLockId, { expirationTtl: 300 });
+            await env.stateStore?.put(processingKey, tronLockId, { expirationTtl: 300 });
             await new Promise(r => setTimeout(r, 80)); // 等 KV 同步
-            const tronLockCheck = await env.KV?.get(processingKey);
+            const tronLockCheck = await env.stateStore?.get(processingKey);
             if (tronLockCheck !== tronLockId) {
               console.log(`[AutoBridge] Lock race lost for TRON/${token}/${tronAddress}, skipping`);
               continue;
@@ -2202,7 +2202,7 @@ export async function processPendingBridges(env: Env): Promise<{
             
             try {
               // 🔥 保存 TRON 原始入金金额（TRON USDT 本身为 6 位精度）
-              await env.KV?.put(`bridge:origin:sol:${solanaAddress}`, JSON.stringify({ amount: balance.toString(), chain: 'tron', token }), { expirationTtl: 7200 });
+              await env.stateStore?.put(`bridge:origin:sol:${solanaAddress}`, JSON.stringify({ amount: balance.toString(), chain: 'tron', token }), { expirationTtl: 7200 });
 
               // 执行 TRON → BSC 桥接
               const result = await executeTronBridge(env, {
@@ -2220,7 +2220,7 @@ export async function processPendingBridges(env: Env): Promise<{
                 console.log(`[AutoBridge] ✅ TRON bridge initiated: TRON ${token} -> BSC, orderId: ${result.orderId}`);
                 // 🔥 TRON→BSC→SOL 整个流程耗时 30-60 分钟，提前标热 Solana 钱包（1 小时）
                 // 确保 deposit-monitor 在最终 USDC 到账时能及时扫描到
-                await env.KV?.put(`deposit:hot:solana:${solanaAddress}`, '1', { expirationTtl: 3600 });
+                await env.stateStore?.put(`deposit:hot:solana:${solanaAddress}`, '1', { expirationTtl: 3600 });
                 success++;
               } else {
                 console.error(`[AutoBridge] ❌ TRON bridge failed: ${result.error}`);
@@ -2231,7 +2231,7 @@ export async function processPendingBridges(env: Env): Promise<{
               failed++;
             } finally {
               // 处理完成后删除处理中标记
-              await env.KV?.delete(processingKey);
+              await env.stateStore?.delete(processingKey);
             }
           }
         }
@@ -2263,7 +2263,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
   
   // 获取所有进行中的订单
   const prefix = 'bridge:order:';
-  const list = await env.KV?.list({ prefix, limit: 100 });
+  const list = await env.stateStore?.list({ prefix, limit: 100 });
   
   if (!list?.keys || list.keys.length === 0) {
     console.log('[AutoBridge] No bridge orders found');
@@ -2271,7 +2271,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
   }
   
   for (const key of list.keys) {
-    const data = await env.KV?.get(key.name);
+    const data = await env.stateStore?.get(key.name);
     if (!data) continue;
     
     try {
@@ -2299,7 +2299,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               // 🛡️ 设置 BSC 处理锁，防止 processPendingBridges EVM 扫描重复处理这笔 BSC 余额
               const bscToken = order.token.toUpperCase();
               const bscProcessingKey = `bridge:processing:bsc:${order.evmWalletAddress}:${bscToken}`;
-              await env.KV?.put(bscProcessingKey, Date.now().toString(), { expirationTtl: 3600 });
+              await env.stateStore?.put(bscProcessingKey, Date.now().toString(), { expirationTtl: 3600 });
 
               // 🔥 读取 BSC 实际余额（而非估算值），避免因滑点导致 transfer amount exceeds balance
               const bscRpcUrl = getRpcUrl('bsc', env);
@@ -2328,11 +2328,11 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               order.bscToSolanaTxHash = bscToSolResult.txHash;
               order.bscToSolanaDstAmount = bscToSolResult.dstAmount || '';
               order.updatedAt = new Date().toISOString();
-              await env.KV?.put(key.name, JSON.stringify(order));
+              await env.stateStore?.put(key.name, JSON.stringify(order));
               
               // 🔥 标记 Solana 地址为热钱包，让 deposit-monitor 扫描
               if (order.solanaAddress) {
-                await env.KV?.put(`deposit:hot:solana:${order.solanaAddress}`, '1', { expirationTtl: 3600 });
+                await env.stateStore?.put(`deposit:hot:solana:${order.solanaAddress}`, '1', { expirationTtl: 3600 });
               }
               
               console.log(`[AutoBridge:TRON] ✅ BSC → Solana initiated: ${bscToSolResult.txHash}`);
@@ -2343,11 +2343,11 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               // 🛡️ 失败时释放 BSC 处理锁，让 EVM 扫描能重试
               const bscToken = order.token.toUpperCase();
               const bscProcessingKey = `bridge:processing:bsc:${order.evmWalletAddress}:${bscToken}`;
-              await env.KV?.delete(bscProcessingKey);
+              await env.stateStore?.delete(bscProcessingKey);
               order.status = 'failed';
               order.error = `BSC→Solana failed: ${bscError.message}`;
               order.updatedAt = new Date().toISOString();
-              await env.KV?.put(key.name, JSON.stringify(order));
+              await env.stateStore?.put(key.name, JSON.stringify(order));
               failed++;
             }
           } else if (status.error) {
@@ -2364,7 +2364,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               order.status = 'failed';
               order.error = `TRON→BSC failed: ${status.error}`;
               order.updatedAt = new Date().toISOString();
-              await env.KV?.put(key.name, JSON.stringify(order));
+              await env.stateStore?.put(key.name, JSON.stringify(order));
               failed++;
             }
           } else {
@@ -2386,7 +2386,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
           if (status.fulfilled) {
             order.status = 'completed';
             order.updatedAt = new Date().toISOString();
-            await env.KV?.put(key.name, JSON.stringify(order));
+            await env.stateStore?.put(key.name, JSON.stringify(order));
             completed++;
             console.log(`[AutoBridge:TRON] ✅✅ TRON → BSC → Solana completed!`);
             
@@ -2454,7 +2454,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
               order.status = 'failed';
               order.error = `BSC→Solana failed: ${status.error}`;
               order.updatedAt = new Date().toISOString();
-              await env.KV?.put(key.name, JSON.stringify(order));
+              await env.stateStore?.put(key.name, JSON.stringify(order));
               failed++;
             }
           } else {
@@ -2473,7 +2473,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
         if (status.fulfilled) {
           order.status = 'completed';
           order.updatedAt = new Date().toISOString();
-          await env.KV?.put(key.name, JSON.stringify(order));
+          await env.stateStore?.put(key.name, JSON.stringify(order));
           completed++;
           console.log(`[AutoBridge] ✅ Order completed: ${order.orderId}`);
           
@@ -2542,7 +2542,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
             order.status = 'failed';
             order.error = status.error;
             order.updatedAt = new Date().toISOString();
-            await env.KV?.put(key.name, JSON.stringify(order));
+            await env.stateStore?.put(key.name, JSON.stringify(order));
             failed++;
             console.log(`[AutoBridge] ❌ Order failed: ${order.orderId} - ${status.error}`);
           }
@@ -2559,7 +2559,7 @@ export async function checkBridgeOrderStatus(env: Env): Promise<{
           order.status = 'failed';
           order.error = 'Order timeout (24 hours)';
           order.updatedAt = new Date().toISOString();
-          await env.KV?.put(key.name, JSON.stringify(order));
+          await env.stateStore?.put(key.name, JSON.stringify(order));
           failed++;
         } else {
           stillPending++;
@@ -2587,12 +2587,12 @@ app.get('/status', async (c) => {
   try {
     // 统计待处理充值
     const pendingPrefix = 'bridge:pending:';
-    const pendingList = await env.KV?.list({ prefix: pendingPrefix, limit: 100 });
+    const pendingList = await env.stateStore?.list({ prefix: pendingPrefix, limit: 100 });
     const pendingCount = pendingList?.keys?.length || 0;
     
     // 统计进行中订单
     const orderPrefix = 'bridge:order:';
-    const orderList = await env.KV?.list({ prefix: orderPrefix, limit: 100 });
+    const orderList = await env.stateStore?.list({ prefix: orderPrefix, limit: 100 });
     
     let bridging = 0;
     let completed = 0;
@@ -2600,7 +2600,7 @@ app.get('/status', async (c) => {
     
     if (orderList?.keys) {
       for (const key of orderList.keys) {
-        const data = await env.KV?.get(key.name);
+        const data = await env.stateStore?.get(key.name);
         if (data) {
           const order = JSON.parse(data) as BridgeOrder;
           if (order.status === 'bridging') bridging++;
@@ -2651,11 +2651,11 @@ app.get('/orders', async (c) => {
   try {
     const orders: BridgeOrder[] = [];
     const prefix = 'bridge:order:';
-    const list = await env.KV?.list({ prefix, limit: 100 });
+    const list = await env.stateStore?.list({ prefix, limit: 100 });
     
     if (list?.keys) {
       for (const key of list.keys) {
-        const data = await env.KV?.get(key.name);
+        const data = await env.stateStore?.get(key.name);
         if (data) {
           orders.push(JSON.parse(data));
         }

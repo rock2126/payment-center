@@ -13,7 +13,7 @@ import { Hono } from 'hono';
 import type { Env } from '../index';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 import { resolveOwnedTradeAccountId } from '../utils/wallet-ownership';
-import { D1KVAdapter } from '../services/d1-kv-adapter';
+import { D1StateStore } from '../services/d1-state-store';
 
 // WebSocket 消息类型
 export interface WSMessage {
@@ -230,7 +230,7 @@ export class WebSocketDO {
         ws.send(JSON.stringify({ type: 'error', message: 'Authentication service unavailable', timestamp: Date.now() }));
         return;
       }
-      const authEnv = { ...this.env, KV: new D1KVAdapter(this.env.D1_SAFEHERON_DATABASE) };
+      const authEnv = { ...this.env, stateStore: new D1StateStore(this.env.D1_SAFEHERON_DATABASE) };
       const tradeAccountId = await resolveOwnedTradeAccountId(authEnv, claims.userId, 'solana');
       if (!tradeAccountId) {
         ws.send(JSON.stringify({ type: 'error', message: 'No trade account is bound to this user', timestamp: Date.now() }));

@@ -221,7 +221,7 @@ export class JupiterSwapService {
   }
 
   private async getWalletAddress(walletId: string): Promise<string> {
-    const cached = await this.env.KV?.get(`solana:wallet:address:${walletId}`);
+    const cached = await this.env.stateStore?.get(`solana:wallet:address:${walletId}`);
     if (cached) return cached;
 
     const privy = this.getPrivyClient();

@@ -50,7 +50,7 @@ describe('collection vault reconciliation cursor safety', () => {
 
     const result = await scanSolVaultInflows({
       ANKR_API_KEY: 'test-key',
-      KV: kv,
+      stateStore: kv,
     } as any, vaultAddress);
 
     expect(result.inflows.USDT).toEqual([{
@@ -77,7 +77,7 @@ describe('collection vault reconciliation cursor safety', () => {
 
     const result = await scanSolVaultInflows({
       ANKR_API_KEY: 'test-key',
-      KV: kv,
+      stateStore: kv,
     } as any, vaultAddress);
 
     expect(result.cursorUpdates).toEqual([]);

@@ -160,10 +160,10 @@ export async function getUserSolanaWallet(
   env: Env,
   tradeAccountId: string,
 ): Promise<{ address: string; walletId: string } | null> {
-  if (!env.KV || !tradeAccountId) return null;
-  const walletId = await env.KV!.get(`solana:wallet:trade-account:${tradeAccountId}`);
+  if (!env.stateStore || !tradeAccountId) return null;
+  const walletId = await env.stateStore!.get(`solana:wallet:trade-account:${tradeAccountId}`);
   if (!walletId) return null;
-  const address = await env.KV!.get(`solana:wallet:address:${walletId}`);
+  const address = await env.stateStore!.get(`solana:wallet:address:${walletId}`);
   if (!address) return null;
   return { address, walletId };
 }
@@ -179,10 +179,10 @@ export async function getUserMusdWallet(
   env: Env,
   tradeAccountId: string,
 ): Promise<{ address: string; walletId: string } | null> {
-  if (!env.KV || !tradeAccountId) return null;
-  const walletId = await env.KV!.get(`solana:wallet:musd:trade-account:${tradeAccountId}`);
+  if (!env.stateStore || !tradeAccountId) return null;
+  const walletId = await env.stateStore!.get(`solana:wallet:musd:trade-account:${tradeAccountId}`);
   if (walletId) {
-    const address = await env.KV!.get(`solana:wallet:musd:address:${walletId}`);
+    const address = await env.stateStore!.get(`solana:wallet:musd:address:${walletId}`);
     if (address) return { address, walletId };
   }
   // 存量用户无独立 MUSD 钱包 → 回退原收款钱包（MUSD 历史就在那）

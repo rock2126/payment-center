@@ -173,7 +173,7 @@ export async function checkRateLimit(env: any, userId: string, tier: string): Pr
   };
   const limit = limits[tier] ?? 50;
 
-  if (!env.KV || !userId) {
+  if (!env.stateStore || !userId) {
 	// KV unavailable — fail closed: deny all requests to prevent rate-limit bypass
 	console.warn('[RateLimit] KV unavailable, denying request (fail-closed)');
 	return { exceeded: true, limit, resetTime: new Date(Date.now() + 3600000).toISOString() };
@@ -185,7 +185,7 @@ export async function checkRateLimit(env: any, userId: string, tier: string): Pr
   const resetTime = new Date(windowStart + windowMs).toISOString();
 
   try {
-	const raw = await env.KV!.get(kvKey);
+	const raw = await env.stateStore!.get(kvKey);
 	const current = raw ? parseInt(raw, 10) : 0;
 
 	if (current >= limit) {
@@ -194,7 +194,7 @@ export async function checkRateLimit(env: any, userId: string, tier: string): Pr
 
 	// Increment counter, expire at window end
 	const ttlSeconds = Math.ceil((windowStart + windowMs - Date.now()) / 1000);
-	await env.KV!.put(kvKey, String(current + 1), { expirationTtl: ttlSeconds });
+	await env.stateStore!.put(kvKey, String(current + 1), { expirationTtl: ttlSeconds });
 	return { exceeded: false, limit, resetTime };
   } catch (e) {
 	console.error('[RateLimit] KV error:', e);

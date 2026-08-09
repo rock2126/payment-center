@@ -2,9 +2,9 @@
  * 第三方 API 用量自建计数器（Ankr / TronGrid 没有官方用量查询接口，只能自己记；
  * Jupiter 有限流响应头，落地成快照方便告警）。
  *
- * 复用 D1KVAdapter 背后的同一张 kv_store 表，不新增 schema。
+ * 复用 D1StateStore 背后的同一张 kv_store 表，不新增 schema。
  * 计数走原子 UPSERT（INSERT ... ON CONFLICT DO UPDATE），避免高并发下
- * D1KVAdapter.get()+put() 两步式读写在竞态下互相覆盖丢计数。
+ * D1StateStore.get()+put() 两步式读写在竞态下互相覆盖丢计数。
  *
  * 这里只做「有没有出问题」级别的近似统计，不是精确账单 —— Ankr/TronGrid 官方本就
  * 没有用量 API，精确额度仍需人工登录控制台核对（见 checkThirdPartyApiUsage 的 footer 提示）。
