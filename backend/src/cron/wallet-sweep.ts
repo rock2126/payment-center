@@ -131,6 +131,22 @@ function getPrivyClient(env: Env): PrivyClient {
   });
 }
 
+// Privy 签名广播 / ethers 确认等待都是裸 await，SDK 内部无超时——一旦悬挂，await 永远不返回，
+// 整条 sweep 链路（含 executeCollection 收尾更新 collection_tasks.status）跟着卡死，任务永久
+// fundEvmGas 的 tx.wait() 悬挂，转账其实已上链，代码却永远没等到确认回调。超时后与真实错误
+// 同等对待（不知道是否已广播/已上链，不能当成"确认失败"就重发，由调用方各自的安全语义处理）。
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer!);
+  }
+}
+
 function getAuthContext(env: Env) {
   const key = env.SESSION_SIGNER_PRIVATE_KEY || '';
   return {
@@ -318,10 +334,13 @@ async function sendSolanaTokenTransfer(
     tx.add(createTransferInstruction(sourceATA, destATA, walletPk, amountMicro));
 
     // Privy 签名（用户子地址）+ faucet 付费签名
-    const signResult = await privy.wallets().solana().signTransaction(walletId, {
-      transaction: tx.serialize({ requireAllSignatures: false }).toString('base64'),
-      authorization_context: auth,
-    });
+    const signResult = await withTimeout(
+      privy.wallets().solana().signTransaction(walletId, {
+        transaction: tx.serialize({ requireAllSignatures: false }).toString('base64'),
+        authorization_context: auth,
+      }),
+      15_000, `Privy solana signTransaction ${walletAddress}`,
+    );
     const signedTx = Transaction.from(Buffer.from(signResult.signed_transaction, 'base64'));
     signedTx.partialSign(faucet);
 
@@ -653,20 +672,23 @@ export async function sweepEvmNative(env: Env, opts?: SweepOpts): Promise<{ swep
         if (isPrivySponsorEnabled(env)) {
           sendWei = w.balance;
           try {
-            result = await privy.wallets().ethereum().sendTransaction(
-              w.walletId,
-              {
-                caip2: chain.caip2,
-                params: {
-                  transaction: {
-                    to:       lbAddress,
-                    value:    `0x${sendWei.toString(16)}`,
-                    chain_id: chain.evmId,
+            result = await withTimeout(
+              privy.wallets().ethereum().sendTransaction(
+                w.walletId,
+                {
+                  caip2: chain.caip2,
+                  params: {
+                    transaction: {
+                      to:       lbAddress,
+                      value:    `0x${sendWei.toString(16)}`,
+                      chain_id: chain.evmId,
+                    },
                   },
-                },
-                authorization_context: auth,
-                sponsor: true,
-              }
+                  authorization_context: auth,
+                  sponsor: true,
+                }
+              ),
+              20_000, `Privy sponsor sendTransaction ${chain.chainId}:${w.address}`,
             );
           } catch (e: any) {
             if (!isSafeToFallback(e)) throw e;
@@ -681,19 +703,22 @@ export async function sweepEvmNative(env: Env, opts?: SweepOpts): Promise<{ swep
           sendWei           = w.balance - fee;
           if (sendWei <= 0n) { skipped++; continue; }
 
-          result = await privy.wallets().ethereum().sendTransaction(
-            w.walletId,
-            {
-              caip2: chain.caip2,
-              params: {
-                transaction: {
-                  to:       lbAddress,
-                  value:    `0x${sendWei.toString(16)}`,
-                  chain_id: chain.evmId,
+          result = await withTimeout(
+            privy.wallets().ethereum().sendTransaction(
+              w.walletId,
+              {
+                caip2: chain.caip2,
+                params: {
+                  transaction: {
+                    to:       lbAddress,
+                    value:    `0x${sendWei.toString(16)}`,
+                    chain_id: chain.evmId,
+                  },
                 },
-              },
-              authorization_context: auth,
-            }
+                authorization_context: auth,
+              }
+            ),
+            20_000, `Privy sendTransaction ${chain.chainId}:${w.address}`,
           );
         }
 
@@ -782,16 +807,19 @@ export async function sweepTronNative(env: Env, opts?: SweepOpts): Promise<{ swe
       // Privy tron_sendTransaction 直发：Privy 补 ref_block/expiration、签名并广播。
       // 不能改回 raw_sign——转账白名单 policy 按 TransferContract.to_address 放行，
       // raw_sign 签的是裸 hash 无收款人信息，挂 policy 后会被全拦（misc/privy_tron_policy_test 实测）。
-      const resp = await privy.wallets().tron().sendTransaction(w.walletId, {
-        caip2: 'tron:mainnet',
-        params: { raw_data: { contract: [{
-          type: 'TransferContract',
-          owner_address: tronBase58ToHex41(w.address),
-          to_address:    tronBase58ToHex41(lbAddress),
-          amount:        sendSun,
-        }] } },
-        authorization_context: auth,
-      });
+      const resp = await withTimeout(
+        privy.wallets().tron().sendTransaction(w.walletId, {
+          caip2: 'tron:mainnet',
+          params: { raw_data: { contract: [{
+            type: 'TransferContract',
+            owner_address: tronBase58ToHex41(w.address),
+            to_address:    tronBase58ToHex41(lbAddress),
+            amount:        sendSun,
+          }] } },
+          authorization_context: auth,
+        }),
+        20_000, `Privy tron sendTransaction TRX:${w.address}`,
+      );
       const txid = resp.hash;
       if (!txid) throw new Error(`tron_sendTransaction returned no hash: ${JSON.stringify(resp)}`);
 
@@ -870,7 +898,15 @@ async function fundEvmGas(
     console.log(`[WalletSweep:GasFund] ${chain} top-up ${ethers.formatEther(topUpWei)} → ${address.slice(0, 10)}… (target ${targetAmount})`);
 
     const tx = await faucetWallet.sendTransaction({ to: address, value: topUpWei });
-    const receipt = await tx.wait();
+
+    // tx.wait() 无内置超时，节点卡住或被防 DDOS 可能永远不返回 → 45s 超时后放弃
+    let receipt: Awaited<ReturnType<typeof tx.wait>>;
+    try {
+      receipt = await withTimeout(tx.wait(), 45_000, `fundEvmGas tx.wait ${chain}:${address}`);
+    } catch (waitErr: any) {
+      console.warn(`[WalletSweep:GasFund] ⏱️ ${chain} tx.wait 未确认 for ${address.slice(0, 10)}… txHash=${tx.hash}: ${waitErr.message}`);
+      return false;
+    }
 
     if (receipt?.status !== 1) {
       console.error(`[WalletSweep:GasFund] ❌ ${chain} tx failed for ${address.slice(0, 10)}…`);
@@ -1145,7 +1181,10 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
           let result: { hash?: string | null } | null = null;
           if (sponsorOn) {
             try {
-              result = await privy.wallets().ethereum().sendTransaction(w.walletId, { ...txParams, sponsor: true });
+              result = await withTimeout(
+                privy.wallets().ethereum().sendTransaction(w.walletId, { ...txParams, sponsor: true }),
+                20_000, `Privy sponsor sendTransaction ${chain.chainId}:${token.symbol}:${w.address}`,
+              );
             } catch (e: any) {
               if (!isSafeToFallback(e)) throw e;
               console.warn(`[WalletSweep:EVM-TOKEN] ${chain.chainId} ${w.address.slice(0,10)}… sponsor 被拒（${e.status}），回落自付 gas: ${e.message}`);
@@ -1166,7 +1205,10 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
                 }
               }
             }
-            result = await privy.wallets().ethereum().sendTransaction(w.walletId, txParams);
+            result = await withTimeout(
+              privy.wallets().ethereum().sendTransaction(w.walletId, txParams),
+              20_000, `Privy sendTransaction ${chain.chainId}:${token.symbol}:${w.address}`,
+            );
           }
 
           // 广播后立刻落库（confirming），回执/实付手续费由 reconciler 异步推进——不在此轮询回执
@@ -1437,20 +1479,23 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       const data = `a9059cbb000000000000000000000000${lbHex}${balance.toString(16).padStart(64, '0')}`;
       // Privy tron_sendTransaction 直发（同 TRX 归集，raw_sign 会被白名单 policy 全拦，勿改回）。
       // fee_limit 在 raw_data 顶层（放 contract 里会被 Privy 拒 Unrecognized key）。
-      const resp = await privy.wallets().tron().sendTransaction(w.walletId, {
-        caip2: 'tron:mainnet',
-        params: { raw_data: {
-          fee_limit: TRON_ENERGY_FEE_SUN,
-          contract: [{
-            type: 'TriggerSmartContract',
-            owner_address:    tronBase58ToHex41(w.address),
-            contract_address: tronBase58ToHex41(TRON_USDT_CONTRACT),
-            data,
-            call_value: 0,
-          }],
-        } },
-        authorization_context: auth,
-      });
+      const resp = await withTimeout(
+        privy.wallets().tron().sendTransaction(w.walletId, {
+          caip2: 'tron:mainnet',
+          params: { raw_data: {
+            fee_limit: TRON_ENERGY_FEE_SUN,
+            contract: [{
+              type: 'TriggerSmartContract',
+              owner_address:    tronBase58ToHex41(w.address),
+              contract_address: tronBase58ToHex41(TRON_USDT_CONTRACT),
+              data,
+              call_value: 0,
+            }],
+          } },
+          authorization_context: auth,
+        }),
+        20_000, `Privy tron sendTransaction USDT:${w.address}`,
+      );
       const txid = resp.hash;
       if (!txid) throw new Error(`tron_sendTransaction returned no hash: ${JSON.stringify(resp)}`);
 
