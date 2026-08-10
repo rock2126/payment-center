@@ -489,6 +489,30 @@ fundFlowRoutes.get('/history', async (c) => {
         : null;
       const chain = depositPresentation?.chain ?? displayChain(r.chain);
       const token = depositPresentation?.token ?? displayToken(r.token);
+
+      // ── depositStatus / depositConfirmations：事件时刻的状态快照 ─────────
+      // 背景：`chain_deposits.status` 是订单的「当前状态」，直接把当前状态挂到每条
+      // 历史 Ledger 事件上会违反直觉 —— 一笔已完成入金的 deposit_detected 事件也会
+      // 显示 completed。这里按事件类型推导「事件发生时订单处于什么状态」：
+      //   deposit_detected   → pending     （刚检测到，确认数 0）
+      //   deposit_confirming → confirming  （≥1 且 < 阈值）
+      //   deposit_completed  → completed
+      //   deposit_failed     → failed
+      //   其他事件（balance_updated / trading_enabled / 桥接/兑换中间态）→ 回退用订单当前状态
+      const eventTimeDepositStatus: DepositStatus | null = dep
+        ? (r.eventType === 'deposit_detected'   ? 'pending'
+          : r.eventType === 'deposit_confirming' ? 'confirming'
+          : r.eventType === 'deposit_completed'  ? 'completed'
+          : r.eventType === 'deposit_failed'     ? 'failed'
+          : (dep.status as DepositStatus) ?? null)
+        : null;
+      // 确认数快照：confirming 事件的 metadata 记了当时的 confirmations；detected 是 0；
+      // 其余事件用订单当前确认数（无历史快照可回放）。
+      const eventTimeConfirmations =
+        r.eventType === 'deposit_detected' ? 0
+        : r.eventType === 'deposit_confirming' ? (typeof meta.confirmations === 'number' ? meta.confirmations : dep?.confirmations ?? 0)
+        : dep?.confirmations ?? 0;
+
       // Convert microunits → human-readable (6 decimals for USDC/USDT)
       const STABLECOIN_TOKENS = ['SOL_USDC', 'SOL_USDT', 'ETH_USDC', 'ETH_USDT', 'TRON_USDT', 'TRON_USDC', 'USDC', 'USDT'];
       const decimals = r.token && STABLECOIN_TOKENS.includes(r.token) ? 6 : null;
@@ -509,8 +533,8 @@ fundFlowRoutes.get('/history', async (c) => {
         depositFromAddress:    dep?.fromAddress    ?? null,
         depositToAddress:      depositPresentation?.depositToAddress ?? null,
         depositTransactionId:  dep?.transactionId  ?? null,
-        depositStatus:         dep?.status         ?? null,
-        depositConfirmations:  dep?.confirmations  ?? 0,
+        depositStatus:         eventTimeDepositStatus,
+        depositConfirmations:  eventTimeConfirmations,
         depositRequiredConfirmations: dep?.requiredConfirmations ?? null,
         depositExplorerUrl: depositPresentation?.depositExplorerUrl ?? null,
         depositSourceChain: depositPresentation?.depositSourceChain ?? null,
