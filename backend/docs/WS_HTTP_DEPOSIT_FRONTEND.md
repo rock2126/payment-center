@@ -1,6 +1,6 @@
 # 入金前端 WS + HTTP 接口文档
 
-本文档定义前端对接入金功能的 WebSocket 与 HTTP 接口契约。包含接口地址、消息格式、状态语义、认证方式与前端合并规则。
+本文档定义前端对接入金功能的 WebSocket 与 HTTP 接口契约：地址、消息格式、状态语义、认证方式与错误处理。
 
 ## 1. 接口地址
 
@@ -33,8 +33,8 @@ HTTP 是持久化数据源，WebSocket 用于实时状态更新。
 
 ### 3.1 建立连接
 
-```ts
-const socket = new WebSocket('wss://api-test.mulletfinance.xyz/ws/connect')
+```text
+ws://api-test.mulletfinance.xyz/ws/connect
 ```
 
 连接建立后，服务端返回：
@@ -101,29 +101,23 @@ const socket = new WebSocket('wss://api-test.mulletfinance.xyz/ws/connect')
 
 ### 3.3 入金状态消息
 
-```ts
-export type DepositStatus = 'detected' | 'confirming' | 'completed'
+WS 消息结构（`type: "deposit"`，`event: "deposit.status_changed"`）：
 
-export interface DepositStatusUpdate {
-  depositId: string
-  status: DepositStatus
-  chain: 'ethereum' | 'tron' | 'solana'
-  token: string
-  amount: string
-  txHash?: string
-  confirmations?: number
-  requiredConfirmations?: number
-  timestamp: number
-}
-
-export interface DepositWebSocketMessage {
-  type: 'deposit'
-  event: 'deposit.status_changed'
-  channel: string
-  timestamp: number
-  data: DepositStatusUpdate
-}
-```
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `type` | string | 固定 `deposit` |
+| `event` | string | 固定 `deposit.status_changed` |
+| `channel` | string | 频道名，如 `deposits:137619966` |
+| `timestamp` | number | 消息毫秒时间戳 |
+| `data.depositId` | string | 一笔入金生命周期的唯一 ID，前端合并主键 |
+| `data.status` | string | `detected`、`confirming` 或 `completed` |
+| `data.chain` | string | 用户实际入金源链：`ethereum`、`tron`、`solana` |
+| `data.token` | string | 用户实际入金币种，如 `USDT`、`USDC` |
+| `data.amount` | string | 最小单位金额；USDT/USDC 为 6 位精度 |
+| `data.txHash` | string | 源链交易哈希 |
+| `data.confirmations` | number | 当前确认数 |
+| `data.requiredConfirmations` | number | 要求确认数 |
+| `data.timestamp` | number | 消息毫秒时间戳 |
 
 示例：
 
@@ -147,23 +141,9 @@ export interface DepositWebSocketMessage {
 }
 ```
 
-### 3.4 字段说明
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `depositId` | string | 一笔入金生命周期的唯一 ID，前端合并主键 |
-| `status` | string | `detected`、`confirming` 或 `completed` |
-| `chain` | string | 用户实际入金源链：`ethereum`、`tron`、`solana` |
-| `token` | string | 用户实际入金币种，如 `USDT`、`USDC` |
-| `amount` | string | 最小单位金额；USDT/USDC 为 6 位精度 |
-| `txHash` | string | 源链交易哈希 |
-| `confirmations` | number | 当前确认数 |
-| `requiredConfirmations` | number | 要求确认数 |
-| `timestamp` | number | 消息毫秒时间戳 |
-
 `chain` 和 `token` 始终表示用户实际入金来源，不表示内部结算链或结算币种。
 
-### 3.5 状态定义
+### 3.4 状态定义
 
 | 状态 | 含义 | 前端展示 |
 | --- | --- | --- |
@@ -187,7 +167,7 @@ detected < confirming < completed
 | TRON | `19/19` |
 | Solana | RPC `finalized`，协议展示 `32/32` |
 
-### 3.6 心跳
+### 3.5 心跳
 
 前端每 30 秒发送：
 
@@ -204,22 +184,22 @@ detected < confirming < completed
 }
 ```
 
-### 3.7 重连
+### 3.6 重连
 
 - 建议 3 秒后重连，最多连续重试 10 次。
 - **每次重连成功后必须重新发送 `subscribe`**（订阅 `deposits:<TRADE_ACCOUNT_ID>`）；如做认证，也需重新发送 `authenticate`。
 - 收到 `subscribed`（或 `authenticated`）后立即刷新 HTTP History。
 - WebSocket 不可用时保留 HTTP 页面和历史记录。
 
-### 3.8 错误消息
+### 3.7 错误消息
 
-```ts
-export interface WebSocketErrorMessage {
-  type: 'error'
-  message: string
-  timestamp: number
-}
-```
+错误消息结构：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `type` | string | 固定 `error` |
+| `message` | string | 错误描述 |
+| `timestamp` | number | 毫秒时间戳 |
 
 | 错误 | 前端处理 |
 | --- | --- |
@@ -287,100 +267,7 @@ limit=50
 offset=0
 ```
 
-TypeScript 示例：
-
-```ts
-export async function getDepositHistory(
-  apiBaseUrl: string,
-  accessToken: string,
-  accountId: string,   // 必传：当前登录用户的交易账户 ID
-  offset = 0,
-) {
-  const query = new URLSearchParams({
-    eventType: 'deposit_detected,deposit_confirming,deposit_completed',
-    limit: '50',
-    offset: String(offset),
-  })
-  query.set('accountId', accountId)
-
-  const response = await fetch(`${apiBaseUrl}/api/fund-flow/history?${query}`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  })
-
-  const body = await response.json()
-  if (!response.ok || !body.success) {
-    throw new Error(body.msg || body.error || `HTTP ${response.status}`)
-  }
-  return body.data
-}
-```
-
 ### 4.2 响应结构
-
-```ts
-export interface FundFlowHistoryResponse {
-  success: true
-  code: 200
-  msg: string
-  data: {
-    data: FundFlowRecord[]
-    pagination: {
-      total: number
-      limit: number
-      offset: number
-      hasMore: boolean
-    }
-  }
-}
-
-export interface FundFlowRecord {
-  id: number
-  eventId: string
-  userId: string
-  eventType: string
-  depositId: string | null
-  withdrawalId: string | null
-  bridgeOrderId: string | null
-  swapOrderId: string | null
-  chain: string | null
-  token: string | null
-  amount: string | null
-  amountDisplay: string | null
-  txHash: string | null
-  metadata: string | null
-  createdAt: string
-
-  depositFromAddress: string | null
-  depositToAddress: string | null
-  depositTransactionId: string | null
-  depositStatus: 'pending' | 'confirming' | 'completed' | 'failed' | null
-  depositConfirmations: number
-  depositRequiredConfirmations: number | null
-  depositExplorerUrl: string | null
-  depositFailureMessage: string | null
-
-  depositSourceChain: string | null
-  depositSourceToken: string | null
-  depositSourceContractAddress: string | null
-
-  settlementChain: string | null
-  settlementToken: string | null
-  settlementToAddress: string | null
-
-  balanceBefore: string | null
-  balanceAfter: string | null
-
-  withdrawalFromAddress: string | null
-  withdrawalToAddress: string | null
-  withdrawalTransactionId: string | null
-  withdrawalStatus: string | null
-}
-```
-
-判断记录类型必须使用 `eventType`、`depositId` 和 `withdrawalId`。不要仅根据
-`withdrawalTransactionId` 判断是否为提现记录。
-
-响应示例：
 
 ```json
 {
@@ -403,17 +290,28 @@ export interface FundFlowRecord {
         "amount": "9.980000",
         "amountDisplay": "9.980000",
         "txHash": "0x2847d0c4ce4f9ccb8c6d53d31e254aaba5001a9cd9b895b30d8d2bbc44fae414",
+        "metadata": null,
+        "createdAt": "2026-08-08T18:28:08.858Z",
+        "depositFromAddress": null,
+        "depositToAddress": "TMLzEyBTji6RnrDAGJBzohJ9TDB18mz1QQ",
+        "depositTransactionId": "0x2847d0c4ce4f9ccb8c6d53d31e254aaba5001a9cd9b895b30d8d2bbc44fae414",
         "depositStatus": "completed",
         "depositConfirmations": 19,
         "depositRequiredConfirmations": 19,
+        "depositExplorerUrl": "https://tronscan.org/#/transaction/0x2847d0c4ce4f9ccb8c6d53d31e254aaba5001a9cd9b895b30d8d2bbc44fae414",
+        "depositFailureMessage": null,
         "depositSourceChain": "tron",
         "depositSourceToken": "USDT",
+        "depositSourceContractAddress": "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
         "settlementChain": "solana",
         "settlementToken": "USDC",
+        "settlementToAddress": null,
+        "balanceBefore": null,
+        "balanceAfter": null,
         "withdrawalFromAddress": null,
         "withdrawalToAddress": null,
-        "withdrawalStatus": null,
-        "createdAt": "2026-08-08T18:28:08.858Z"
+        "withdrawalTransactionId": null,
+        "withdrawalStatus": null
       }
     ],
     "pagination": {
@@ -425,6 +323,62 @@ export interface FundFlowRecord {
   }
 }
 ```
+
+顶层字段：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `success` | boolean | 是否成功 |
+| `code` | number | 业务码，成功为 200 |
+| `msg` | string | 消息 |
+| `data.data` | array | 流水记录列表 |
+| `data.pagination.total` | number | 总条数 |
+| `data.pagination.limit` | number | 每页条数 |
+| `data.pagination.offset` | number | 偏移量 |
+| `data.pagination.hasMore` | boolean | 是否还有更多 |
+
+记录字段：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | number | 事件自增 ID |
+| `eventId` | string | 事件唯一 ID |
+| `userId` | string | 交易账户 ID |
+| `eventType` | string | 事件类型（判断行类型用） |
+| `depositId` | string/null | 所属入金单 ID（多条事件共享） |
+| `withdrawalId` | string/null | 所属出金单 ID（多条事件共享） |
+| `bridgeOrderId` | string/null | 关联桥接单 |
+| `swapOrderId` | string/null | 关联兑换单 |
+| `chain` | string/null | 展示链（源链优先） |
+| `token` | string/null | 展示币种（源币种优先） |
+| `amount` | string/null | 格式化展示金额 |
+| `amountDisplay` | string/null | 格式化展示金额（同 amount） |
+| `txHash` | string/null | 交易哈希 |
+| `metadata` | string/null | 原始元数据 JSON |
+| `createdAt` | string | ISO 时间 |
+| `depositFromAddress` | string/null | 入金来源地址 |
+| `depositToAddress` | string/null | 入金目标地址 |
+| `depositTransactionId` | string/null | 入金交易哈希 |
+| `depositStatus` | string/null | 入金订单状态（见 §4.3） |
+| `depositConfirmations` | number | 确认数 |
+| `depositRequiredConfirmations` | number/null | 要求确认数 |
+| `depositExplorerUrl` | string/null | 区块浏览器链接 |
+| `depositFailureMessage` | string/null | 失败原因 |
+| `depositSourceChain` | string/null | 源链 |
+| `depositSourceToken` | string/null | 源币种 |
+| `depositSourceContractAddress` | string/null | 源链合约地址 |
+| `settlementChain` | string/null | 结算链 |
+| `settlementToken` | string/null | 结算币种 |
+| `settlementToAddress` | string/null | 结算地址 |
+| `balanceBefore` | string/null | 更新前余额 |
+| `balanceAfter` | string/null | 更新后余额 |
+| `withdrawalFromAddress` | string/null | 出金来源地址 |
+| `withdrawalToAddress` | string/null | 出金目标地址 |
+| `withdrawalTransactionId` | string/null | 出金交易哈希 |
+| `withdrawalStatus` | string/null | 出金状态 |
+
+判断记录类型必须使用 `eventType`、`depositId` 和 `withdrawalId`。不要仅根据
+`withdrawalTransactionId` 判断是否为提现记录。
 
 同一个 `depositId` 会对应多条 Ledger 事件。页面展示一笔入金一行时，需要按 `depositId` 聚合。
 
@@ -470,55 +424,7 @@ HTTP display:   "9.980000"
 
 前端不得使用 JavaScript `Number` 计算资金金额，应使用字符串或高精度 decimal 库。
 
-## 6. 前端合并规则
-
-### 6.1 状态合并
-
-```ts
-const STATUS_ORDER = {
-  detected: 1,
-  confirming: 2,
-  completed: 3,
-} as const
-
-export function mergeDepositUpdate(
-  current: DepositStatusUpdate | undefined,
-  incoming: DepositStatusUpdate,
-): DepositStatusUpdate {
-  if (!current) return incoming
-
-  const currentOrder = STATUS_ORDER[current.status]
-  const incomingOrder = STATUS_ORDER[incoming.status]
-
-  if (incomingOrder < currentOrder) return current
-  if (incomingOrder === currentOrder && incoming.timestamp <= current.timestamp) {
-    return current
-  }
-
-  const merged = { ...current, ...incoming }
-  if (current.confirmations !== undefined && incoming.confirmations !== undefined) {
-    merged.confirmations = Math.max(current.confirmations, incoming.confirmations)
-  }
-  return merged
-}
-```
-
-前端建议使用：
-
-```ts
-Map<string, DepositStatusUpdate> // key = depositId
-```
-
-### 6.2 HTTP 与 WS 合并
-
-- HTTP 用于首屏和完整字段。
-- WS 只更新状态、确认数、原子金额和更新时间。
-- WS 不覆盖 HTTP 的 explorer、展示金额和 settlement 字段。
-- 收到 `completed` 后刷新 HTTP 第一页。
-- WS 重连认证成功后刷新 HTTP 第一页。
-- WS 离线时保留 HTTP 数据。
-
-### 6.3 HTTP 错误
+## 6. HTTP 错误
 
 未携带任何凭证（匿名请求）：
 
@@ -572,77 +478,7 @@ Map<string, DepositStatusUpdate> // key = depositId
 
 前端收到非 2xx 时保留已有列表并显示重试入口，不得清空为"暂无记录"。
 
-## 7. 最小接入示例
-
-> 连接后**必须发送 `subscribe`** 订阅入金频道（Test 环境可跳过认证；Production 需先
-> `authenticate` 再订阅，见 §3.2）。
-
-```tsx
-import { useEffect, useRef, useState } from 'react'
-import { getAccessToken } from '@privy-io/react-auth'
-
-export function useDepositUpdates(
-  wsUrl: string,
-  tradeAccountId: string,   // 必填：当前登录用户的交易账户 ID
-  onCompleted: () => void,
-) {
-  const [connected, setConnected] = useState(false)
-  const [updates, setUpdates] = useState<Map<string, DepositStatusUpdate>>(new Map())
-  const socketRef = useRef<WebSocket | null>(null)
-
-  useEffect(() => {
-    const socket = new WebSocket(wsUrl)
-    socketRef.current = socket
-
-    socket.addEventListener('open', async () => {
-      // Test 环境联调可省略 authenticate（如不需要也可以不获取 token）
-      // const token = await getAccessToken()
-      // if (token) socket.send(JSON.stringify({ type: 'authenticate', token }))
-
-      // 必须订阅入金频道（频道名 = deposits:<tradeAccountId>）
-      socket.send(JSON.stringify({
-        type: 'subscribe',
-        channel: `deposits:${tradeAccountId}`,
-      }))
-    })
-
-    socket.addEventListener('message', (event) => {
-      const message = JSON.parse(event.data)
-
-      if (message.type === 'subscribed' || message.type === 'authenticated') {
-        setConnected(true)
-        return
-      }
-
-      if (message.type === 'deposit' && message.event === 'deposit.status_changed') {
-        const incoming = message.data as DepositStatusUpdate
-        setUpdates((previous) => {
-          const next = new Map(previous)
-          next.set(incoming.depositId, mergeDepositUpdate(next.get(incoming.depositId), incoming))
-          return next
-        })
-        if (incoming.status === 'completed') onCompleted()
-      }
-    })
-
-    const heartbeat = window.setInterval(() => {
-      if (socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({ type: 'ping' }))
-      }
-    }, 30_000)
-
-    return () => {
-      window.clearInterval(heartbeat)
-      socket.close()
-      socketRef.current = null
-    }
-  }, [wsUrl, tradeAccountId, onCompleted])
-
-  return { connected, updates }
-}
-```
-
-## 8. 前端验收清单
+## 7. 前端验收清单
 
 - [ ] Test 构建连接 Test HTTP 和 Test WS。
 - [ ] WebSocket 建立后**发送 `subscribe` 订阅 `deposits:<tradeAccountId>`**。
