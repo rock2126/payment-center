@@ -400,6 +400,32 @@ export interface FundFlowRecord {
 
 同一个 `depositId` 会对应多条 Ledger 事件。页面展示一笔入金一行时，需要按 `depositId` 聚合。
 
+### 4.3 `depositStatus` / `depositConfirmations` 语义（事件时刻快照）
+
+`depositStatus` 是**这条 Ledger 事件发生时刻**的入金订单状态，不是订单现在的状态。
+同一笔入金的三条事件各自记录当时的快照：
+
+| eventType | depositStatus | depositConfirmations |
+| --- | --- | --- |
+| `deposit_detected` | `pending`（刚检测到，确认数 0） | `0` |
+| `deposit_confirming` | `confirming`（确认中） | 事件记录的确认数 |
+| `deposit_completed` | `completed`（完成） | 达到阈值（如 19） |
+
+```json
+// 同一笔入金（DEP-xxx）按时间排序的三条事件
+[
+  { "id": 258, "eventType": "deposit_detected",    "depositStatus": "pending",    "depositConfirmations": 0 },
+  { "id": 260, "eventType": "deposit_confirming",  "depositStatus": "confirming", "depositConfirmations": 8 },
+  { "id": 262, "eventType": "deposit_completed",   "depositStatus": "completed",  "depositConfirmations": 19 }
+]
+```
+
+> ⚠️ 注意：`balance_updated`、`trading_enabled` 等非状态迁移事件共享同一个
+> `depositId`，它们的 `depositStatus` 回退为订单当前状态（可用于判断整笔单是否已到账）。
+
+页面聚合时：**用 `eventType` 区分行类型**（展示"检测/确认中/到账"），用最新的
+`deposit_completed` 行的 `depositStatus` 作为整笔入金的当前状态。
+
 ## 5. 金额规则
 
 | 来源 | 字段 | 单位 |
@@ -596,5 +622,6 @@ export function useDepositUpdates(
 | HTTP History 鉴权恢复（匿名 401 / 有效 Privy token 可查 / `accountId` 归属校验） | 已由自动化测试覆盖；`default-deny` 与 `fund-flow-auth` 回归通过 |
 | HTTP History 可选鉴权（test `FUND_FLOW_AUTH_OPTIONAL=true`：无 token+accountId=200、无 token+无 accountId=400、坏 token=401） | 已使用 Test API 实测通过 |
 | `chain=tron&token=USDT` 过滤 | 已使用 Test API 实测 |
+| `depositStatus` 事件时刻快照（detected=pending/0、confirming、completed） | 已使用 Test API 实测（同笔 TRON 入金 258/260/262 三条事件） |
 | source 与 settlement 字段分离 | 已由自动化测试及 Test 实际响应验证 |
 | 前端断线重连、状态合并、页面展示 | 由前端按第 8 节完成联调验收 |
