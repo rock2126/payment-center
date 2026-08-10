@@ -59,6 +59,15 @@ NODE_ENV = "production"
 # （2026-07-29 清理：LOG_LEVEL/ENABLE_*_LOGS、SUBGRAPH_*、JUPITER_*_BASE_URL、
 #   SOLANA_CLUSTER、PRIVY_CLIENT_ID 代码从不读取，已从三个环境块删除）
 
+# 可选鉴权开关（⚠️ 生产已开启，前端未带 Privy token 时仍可访问）：
+# - WEBSOCKET_DEPOSIT_AUTH_OPTIONAL=true：WS 订阅 deposits: 频道无需 authenticate（可监听任意 tradeAccountId 的入金）
+# - FUND_FLOW_AUTH_OPTIONAL=true：fund-flow HTTP 接口（history/summary/detail）无 token 可访问，
+#   但必须显式传 accountId（无凭据遍历时路由返回 400），坏 token 仍一律 401
+# ⚠️ 注意：这两个开关会放宽隐私边界（本应只在 test/dev 联调开）。前端完成 Privy token 接入后
+#   应改回不配置（默认强制鉴权）。
+WEBSOCKET_DEPOSIT_AUTH_OPTIONAL = "true"
+FUND_FLOW_AUTH_OPTIONAL = "true"
+
 # Privy Configuration (for TRON wallet creation)
 PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
 SESSION_SIGNER_ID = "gs9ozd6yembocb9av1h4d3kt"  # = server-sign-20260319（日常签名者 / 额外 signer）
