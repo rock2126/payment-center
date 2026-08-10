@@ -218,7 +218,23 @@ export async function processPendingDepositConfirmations(env: Env): Promise<Depo
     for (const row of rows) {
       const chain = CHAIN_BY_NETWORK[row.sourceChainNetwork.toLowerCase()];
       if (!chain) continue;
-      const nextConfirmations = Math.max(row.confirmations, progress.get(row.depositId) ?? row.confirmations);
+      const observed = progress.get(row.depositId) ?? row.confirmations;
+      const nextConfirmations = Math.max(row.confirmations, observed);
+
+      // 🔥 链回滚（reorg）检测：链上确认数显著低于当前已记录确认数，说明交易被重组/移除。
+      // 用「下降超过一半」作为保守阈值，避免把 RPC 节点短暂不同步误判为回滚。
+      // 只有当前确认数已 >= 2（说明之前确实确认过）才可能触发回滚。
+      if (row.confirmations >= 2 && observed < row.confirmations / 2) {
+        await d1.prepare(`
+          UPDATE chain_deposits
+             SET status = 'failed', updated_at = ?
+           WHERE deposit_id = ? AND status IN ('pending', 'confirming')
+        `).bind(Date.now(), row.depositId).run();
+        result.updated++;
+        console.warn(`[DepositConfirmation] ⚠️ Chain reorg detected, marking deposit failed: ${row.depositId} confirmations ${row.confirmations} → ${observed}`);
+        continue;
+      }
+
       if (nextConfirmations > row.confirmations) {
         await d1.prepare(`
           UPDATE chain_deposits

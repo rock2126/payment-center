@@ -15,7 +15,7 @@
 - 重复扫描、重复轮询时的幂等性
 - 未授权访问保护
 
-失败交易、链重组和人工补偿流程仍不在本文覆盖范围。TRC20-USDC 已下线，不应出现在充值入口或扫描币种中。
+失败交易、链重组和人工补偿流程仍不在本文覆盖范围。确认 worker 已实现链回滚检测（链上确认数下降到当前记录一半以下时，将 `pending/confirming` 标记为 `failed`），但回滚后的资金冲正与人工补偿流程仍不在本文覆盖范围。TRC20-USDC 已下线，不应出现在充值入口或扫描币种中。
 
 > 文档中的链上交易、余额和数据库结果是验收当日的历史证据；第 13 节另行记录
 > 2026-08-09 对当前代码实现的复核结果。两者不可混为同一时间点的系统状态。
@@ -487,8 +487,8 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 
 1. `REQUIRED_CONFIRMATIONS` 当前为 Solana `32`、Ethereum `32`、TRON `19`。
 2. Solana 签名和交易查询使用 `commitment=finalized`。
-3. `chain_deposits` 检测后按确认进度写入 `pending` 或 `confirming`；`completeDeposit()` 仅允许首次调用者执行 `pending/confirming → completed`，重复路径不会再次增加余额。
-4. Privy webhook 完成 Svix 签名验证后，保留 `trustedEvent` 快速路径，直接使用已验签的 `txHash/rawAmount/fromAddress` 建立 `detected` 记录；webhook 默认只能赋予 `1` 个确认，不能授予链上最终性。字段不完整或资产不受支持时回退 RPC 扫描。
+3. `chain_deposits` 检测后按确认进度写入 `pending`（确认数 0）或 `confirming`（确认数 ≥1 且 < 门槛）；`completeDeposit()` 仅允许首次调用者执行 `pending/confirming → completed`，重复路径不会再次增加余额。确认 worker 检测到链回滚（链上确认数下降到当前记录一半以下）时，将 `pending/confirming` 标记为 `failed`，避免回滚交易被误上账。
+4. Privy webhook 完成 Svix 签名验证后，保留 `trustedEvent` 快速路径，直接使用已验签的 `txHash/rawAmount/fromAddress` 建立 `detected` 记录；webhook 只证明「发现转账」，**不授予任何链上确认**，缺省确认数按 `0` 处理（`pending` 状态），不能授予链上最终性。字段不完整或资产不受支持时回退 RPC 扫描。
 5. TRC20-USDC 已从充值扫描配置移除；公开配置 overlay 和内部配置 lookup 也会过滤外部同步进来的历史 TRON-USDC 配置，防止重新启用。
 6. TRON/EVM TxHash 在持久化和 API 聚合边界统一为 canonical 格式，`/check` 与 `/history` 按业务键去重。
 7. Java 只轮询 `musd_deposit.status=confirmed AND notified_at IS NULL` 的记录；trade-core 回调成功后才写 `notified_at`，失败会继续重试。
@@ -595,7 +595,7 @@ Test D1 已应用 `0004_chain_deposit_source_address.sql`，新增 `chain_deposi
 
 该交易在系统写入 `completed 32/32` 时，链上实际只有约 `10` 个确认。根因是已验签 Privy `wallet.funds_deposited` 事件被错误当作完整链上最终性：trusted event 的确认数缺省回落到 required confirmations，导致跳过 Ethereum `32` 门槛。该交易随后已经产生 MUSD、Ledger、余额和 Java 通知副作用，因此历史记录保留作为事故审计证据，不删除、不伪装为合格验收。
 
-修复后规则：Privy webhook 只负责 `detected` 并从 `1/32` 开始；只有 RPC receipt + 最新区块达到 `32`，pending confirmation worker 才能进入发放和完成管线。与此同时修复了同类 Solana trusted webhook 在未 finalized 时可能提前执行下游副作用的问题。
+修复后规则：Privy webhook 只负责 `detected` 并从 `0/32` 开始（缺省确认数按 `0` 处理，绝不冒充链上最终性）；只有 RPC receipt + 最新区块达到 `32`，pending confirmation worker 才能进入发放和完成管线。与此同时修复了同类 Solana trusted webhook 在未 finalized 时可能提前执行下游副作用的问题。
 
 ### 14.4 2026-08-09 Ethereum 复验基线（进行中）
 

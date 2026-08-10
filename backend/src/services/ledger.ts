@@ -24,6 +24,7 @@ import {
   channelExceptions,
   type NewLedgerEvent,
   type NewChannelException,
+  type DepositStatus,
 } from '../database/privy-schema';
 import type { Env } from '../index';
 import { publishDepositStatus } from '../websocket';
@@ -414,10 +415,11 @@ export async function completeDeposit(params: {
 
   // 1. 抢占 pending/confirming → completed 状态转换；只有首次完成者可以更新余额。
   if (depositId) {
+    const preCompleted: DepositStatus[] = ['pending', 'confirming'];
     const completed = await db
       .update(chainDeposits)
       .set({ status: 'completed', completedAt: new Date(), updatedAt: new Date() })
-      .where(and(eq(chainDeposits.depositId, depositId), inArray(chainDeposits.status, ['pending', 'confirming'])))
+      .where(and(eq(chainDeposits.depositId, depositId), inArray(chainDeposits.status, preCompleted)))
       .returning({ depositId: chainDeposits.depositId });
     if (completed.length === 0) {
       console.log(`[Ledger] ⏭️ Deposit already completed, skipping balance credit: deposit=${depositId}`);

@@ -87,6 +87,24 @@ export const userBalances = sqliteTable("user_balances", {
 // 表5: 充值记录表
 // 2026-07-05 由 deposits 改名 chain_deposits（原始链上入金检测/上账记录，
 // 与 musd_deposit(MUSD 发放) 对仗防混淆）；物理表与 drizzle 标识符已同步更名。
+
+/**
+ * chain_deposits.status 状态机：
+ *   · pending    — 已检测到入金，链上确认数为 0（尚未有任何链上确认），
+ *                  只记 detected 审计与 WS detected，**无任何资金副作用**
+ *   · confirming — 链上确认数 >= 1 且 < 门槛（确认中），由确认 worker 单调推进，
+ *                  只更新 confirmations/status 并推送 WS confirming，**仍无资金副作用**
+ *   · completed  — 链上确认数达到门槛后，完成管线已原子抢占并执行完毕
+ *                  （MUSD 发放 / 余额入账 / deposit_completed / trading_enabled）
+ *   · failed     — 失败/冲正（历史事故记录，如重复检测冲正；当前主路径不主动写入）
+ * 状态只能前进：pending → confirming → completed；completed 后不可回退。
+ *
+ * 注：这是业务语义类型，供 deposit-monitor / ledger / fund-flow 等主路径使用。
+ * 物理列仍是宽松 text（Cobo 等遗留 webhook 可能写入 'confirmed' 等历史值），
+ * 因此不在 drizzle 列上做 enum 约束，避免破坏遗留写入点。
+ */
+export type DepositStatus = 'pending' | 'confirming' | 'completed' | 'failed';
+
 export const chainDeposits = sqliteTable("chain_deposits", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   depositId: text("deposit_id").notNull().unique(), // Internal ID

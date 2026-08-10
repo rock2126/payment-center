@@ -23,6 +23,7 @@ import type { Env } from '../index';
 import type { D1StateStore } from '../services/d1-state-store';
 import { LiFiSwapService } from '../services/lifiSwapService';
 import { recordLedgerEvent, recordLedgerEventWithResult, completeDeposit, reportChannelException } from '../services/ledger';
+import type { DepositStatus } from '../database/privy-schema';
 import { checkAndIncrementBridgeLimit } from '../services/riskControl';
 import { musdMinDepositGate, issueGatedMusdItems } from '../services/musd-min-gate';
 import { createTask, markConfirmed, markFailedFinal } from '../services/taskLog';
@@ -1329,8 +1330,10 @@ export async function checkWalletDeposits(
           amount: BigInt(trustedEvent.rawAmount),
           fromAddress: trustedEvent.fromAddress,
           // A verified webhook proves that Privy observed the transfer, not that the
-          // source chain reached finality. RPC/Cron scans advance this same tx later.
-          confirmations: normalizeDepositConfirmations(trustedEvent.confirmations, REQUIRED_CONFIRMATIONS[chain] ?? 1, 1),
+          // source chain reached finality. It grants ZERO on-chain confirmations —
+          // the deposit starts at pending (0/N) and RPC/Cron scans advance it later.
+          // fallbackConfirmations=0: webhook 不携带确认数时按 0 处理，绝不冒充链上最终性。
+          confirmations: normalizeDepositConfirmations(trustedEvent.confirmations, REQUIRED_CONFIRMATIONS[chain] ?? 1, 0),
         }];
       } else if (chain === 'solana') {
         const cursor = (await env.stateStore?.get(cursorKey)) || null;
@@ -2056,7 +2059,12 @@ async function saveDepositToD1(env: Env, deposit: DepositDetection): Promise<voi
     const isSolanaUsdc = chainId === 'SOL' && deposit.token === 'USDC';
     const requiredConfirmations = REQUIRED_CONFIRMATIONS[deposit.chain] ?? 1;
     const currentConfirmations = normalizeDepositConfirmations(deposit.confirmations, requiredConfirmations);
-    const confirmationStatus = currentConfirmations >= requiredConfirmations ? 'confirming' : 'pending';
+    // 三态严格类型（+ 历史 failed）：
+    //   pending    — 确认数为 0（刚检测到，尚未有任何链上确认，无资金副作用）
+    //   confirming — 确认数 >= 1 且 < 门槛（确认中，等待 worker 推进到门槛）
+    //   completed  — 完成管线已原子抢占并执行（由 completeDeposit 写入）
+    // 状态只能前进：pending → confirming → completed；completed 后不可回退。
+    const confirmationStatus: DepositStatus = currentConfirmations === 0 ? 'pending' : 'confirming';
 
     // 🔥 用 onConflictDoUpdate 防止 transactionId UNIQUE 冲突（同一笔 txHash 重复检测时更新 userId）
     // TRON/EVM direct 模式没有真实 on-chain txHash，用 depositId 占位，确保 trade-core 每笔唯一（防 dedup 吞单）

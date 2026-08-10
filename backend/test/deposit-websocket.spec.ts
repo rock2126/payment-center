@@ -146,10 +146,13 @@ describe('deposit lifecycle event claims', () => {
   });
 
   it('does not treat a trusted webhook as fully confirmed', () => {
-    expect(normalizeDepositConfirmations(undefined, 32, 1)).toBe(1);
-    expect(normalizeDepositConfirmations(undefined, 19, 1)).toBe(1);
+    // Privy webhook 只证明发现转账，不授予任何链上确认：缺省确认数按 0 处理（pending），
+    // 绝不冒充链上最终性。RPC/Cron 扫描后续推进确认数。
+    expect(normalizeDepositConfirmations(undefined, 32, 0)).toBe(0);
+    expect(normalizeDepositConfirmations(undefined, 19, 0)).toBe(0);
     expect(normalizeDepositConfirmations(10, 32)).toBe(10);
     expect(normalizeDepositConfirmations(40, 32)).toBe(32);
+    expect(hasRequiredDepositConfirmations(0, 32)).toBe(false);
     expect(hasRequiredDepositConfirmations(1, 32)).toBe(false);
     expect(hasRequiredDepositConfirmations(31, 32)).toBe(false);
     expect(hasRequiredDepositConfirmations(32, 32)).toBe(true);

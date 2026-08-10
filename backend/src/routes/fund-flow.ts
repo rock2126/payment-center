@@ -25,6 +25,7 @@ import {
   withdrawals,
   bridgeOrders,
   swapOrders,
+  type DepositStatus,
 } from '../database/privy-schema';
 import { markWalletsHotForUser } from './deposit-monitor';
 import { isInternalServiceCall, assertOwnsTradeAccount, resolveOwnedTradeAccountId } from '../utils/wallet-ownership';
@@ -179,14 +180,15 @@ async function assertOwnsOrderRow(
 // ----------------------------------------------------------------
 // Helpers: UI status & timeline for chainDeposits
 // ----------------------------------------------------------------
+// 状态机四态（pending/confirming/completed/failed）的 UI 映射。
 function computeDepositUiStatus(status: string): { uiStatus: string; uiStatusLabel: string } {
-  const map: Record<string, { uiStatus: string; uiStatusLabel: string }> = {
+  const map: Record<DepositStatus, { uiStatus: string; uiStatusLabel: string }> = {
     pending:    { uiStatus: 'pending',    uiStatusLabel: '待处理' },
     confirming: { uiStatus: 'confirming', uiStatusLabel: '确认中' },
     completed:  { uiStatus: 'completed',  uiStatusLabel: '到账成功' },
     failed:     { uiStatus: 'failed',     uiStatusLabel: '存款失败' },
   };
-  return map[status] ?? { uiStatus: status, uiStatusLabel: status };
+  return map[status as DepositStatus] ?? { uiStatus: status, uiStatusLabel: status };
 }
 
 function buildDepositTimeline(uiStatus: string) {
