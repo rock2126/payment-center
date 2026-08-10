@@ -15,15 +15,19 @@
 
 ```text
 1. Privy 登录并取得 access token
-2. 调用 HTTP History 获取入金历史
+2. 调用 HTTP History 获取入金历史（携带 token，显式传 accountId）
 3. 建立 WebSocket 连接
-4. 发送 authenticate 消息
+4. 发送 authenticate 消息（Production；Test 也可直接 subscribe）
 5. 接收 detected / confirming / completed 状态
 6. 收到 completed 后刷新 HTTP History
 7. WebSocket 重连并认证成功后刷新 HTTP History
 ```
 
 HTTP 是持久化数据源，WebSocket 用于实时状态更新。
+
+> ⚠️ **`accountId` 必须显式传**（当前登录用户的交易账户 ID）。服务端用「Privy 用户 → 交易账户」
+> 映射（`privy-user` 映射，仅在用户通过前端 Privy 登录创建钱包时建立）校验归属；
+> 不传时尝试从 token 推导，未映射用户会收到 403 / WS 端 `No trade account is bound to this user`。
 
 ## 3. WebSocket
 
@@ -66,6 +70,12 @@ const socket = new WebSocket('wss://api-test.mulletfinance.xyz/ws/connect')
 
 - 前端不需要传 `tradeAccountId`，也不需要发送 `subscribe`。
 - token 不得放在 WebSocket URL、日志或埋点中。
+- 认证订阅同样依赖 `privy-user → tradeAccountId` 映射：未建立映射的用户会收到
+  `No trade account is bound to this user` 错误（见 §3.8）。
+
+> **Test/Production 差异**：Test 环境开启了 `WEBSOCKET_DEPOSIT_AUTH_OPTIONAL=true`，
+> 客户端也可以**不认证、直接 `subscribe` 到 `deposits:<tradeAccountId>`**（联调用，可监听任意账户）。
+> Production 必须走 `authenticate` 认证订阅，直接 subscribe 会被拒绝。
 
 ### 3.3 入金状态消息
 
@@ -206,8 +216,18 @@ GET /api/fund-flow/history
 ```
 
 前端携带 Privy access token（`Authorization: Bearer <token>` 或 `privy-token` 头）。
-用户模式下 `accountId` 可省略，服务端会从 token 推导当前用户的交易账户；
-若显式传 `accountId`，必须属于本人，否则返回 401/403。匿名请求返回 401。
+
+`accountId` 的解析规则：
+
+- **必须显式传 `accountId`**（当前登录用户的交易账户 ID）。
+- 不传 `accountId` 时，服务端尝试从 token 推导：通过 `{chain}:wallet:privy-user:{privyUserId}`
+  映射查找该 Privy 用户绑定的交易账户。**该映射只在用户通过前端 Privy 登录创建钱包时写入**；
+  未建立映射的用户（如历史预建钱包、Java 侧建钱包）推导会失败并返回 403
+  （`未查询到当前登录用户的账户绑定关系`）。因此前端必须显式传 `accountId`。
+- 显式传 `accountId` 时，服务端校验其属于当前登录用户（映射校验，fail-closed），
+  不属于则返回 401/403。
+
+匿名请求返回 401。
 
 各环境鉴权策略：
 
@@ -227,7 +247,7 @@ Query 参数：
 
 | 参数 | 必填 | 说明 |
 | --- | ---: | --- |
-| `accountId` | 否 | 当前交易账户 ID；不传时从 Privy token 推导 |
+| `accountId` | **必须** | 当前交易账户 ID；**必须显式传**。不传时服务端尝试从 Privy token 推导（依赖 `privy-user` 映射，未映射则 403） |
 | `limit` | 否 | 默认 50，最大 200 |
 | `offset` | 否 | 默认 0 |
 | `eventType` | 否 | 逗号分隔的事件类型 |
@@ -250,7 +270,7 @@ TypeScript 示例：
 export async function getDepositHistory(
   apiBaseUrl: string,
   accessToken: string,
-  accountId?: string,
+  accountId: string,   // 必传：当前登录用户的交易账户 ID
   offset = 0,
 ) {
   const query = new URLSearchParams({
@@ -258,7 +278,7 @@ export async function getDepositHistory(
     limit: '50',
     offset: String(offset),
   })
-  if (accountId) query.set('accountId', accountId)
+  query.set('accountId', accountId)
 
   const response = await fetch(`${apiBaseUrl}/api/fund-flow/history?${query}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
@@ -497,6 +517,18 @@ Map<string, DepositStatusUpdate> // key = depositId
 }
 ```
 
+携带有效 token 但未传 `accountId`，且该 Privy 用户没有 `privy-user` 映射（无法推导账户）：
+
+```json
+{
+  "success": false,
+  "code": 403,
+  "msg": "未查询到当前登录用户的账户绑定关系"
+}
+```
+
+> 前端**必须显式传 `accountId`** 可避免此场景。
+
 无 `accountId` 且服务端无法推导账户（仅 Test 环境无 token 时可能触发）：
 
 ```json
@@ -518,6 +550,10 @@ Map<string, DepositStatusUpdate> // key = depositId
 前端收到非 2xx 时保留已有列表并显示重试入口，不得清空为"暂无记录"。
 
 ## 7. 最小接入示例
+
+> Test 环境（`WEBSOCKET_DEPOSIT_AUTH_OPTIONAL=true`）联调时，可简化跳过认证：
+> 连接后在 `open` 里直接发送 `{"type":"subscribe","channel":"deposits:<tradeAccountId>"}`，
+> 无需 `authenticate`（见 §3.2）。下方示例为生产标准的认证流程。
 
 ```tsx
 import { useEffect, useRef, useState } from 'react'
@@ -580,9 +616,10 @@ export function useDepositUpdates(
 ## 8. 前端验收清单
 
 - [ ] Test 构建连接 Test HTTP 和 Test WS。
-- [ ] WebSocket 建立后发送 Privy `authenticate`。
+- [ ] WebSocket 建立后发送 Privy `authenticate`（Production 必需；Test 也可直接 subscribe）。
 - [ ] 收到 `authenticated` 后认为实时订阅就绪。
-- [ ] 使用 HTTP History 加载首屏和分页（携带 Privy Bearer token）。
+- [ ] 使用 HTTP History 加载首屏和分页（携带 Privy Bearer token，**显式传 accountId**）。
+- [ ] Test 联调验证直接 `subscribe`（无 authenticate）也能收到入金消息。
 - [ ] 使用 `depositId` 合并实时消息和历史事件。
 - [ ] 状态只能 `detected → confirming → completed`。
 - [ ] confirming 展示 `confirmations/requiredConfirmations`。
