@@ -527,9 +527,15 @@ curl -sS -o /dev/null -w '%{http_code}\n' \
 
 这些步骤没有处于同一个 D1 事务中，且 Ledger 事件写入失败会记录错误后继续。因此“原子抢占、防止重复上账”成立，但“状态、余额和全部事件同成同败”不成立。需要重点防范 deposit 已 completed 但余额或事件缺失，以及 `musd_deposit` 审计行写入失败但 Ledger 已完成的半完成状态。
 
-#### C. 当前鉴权偏差
+#### C. 当前鉴权偏差（已修复，2026-08-10）
 
-`/api/fund-flow/history` 当前为显式公开路径，与第 8 节的原始安全要求不一致。部署验收时必须重新执行匿名访问测试，不能复用 2026-08-01 的历史结果。
+`/api/fund-flow/history` 曾为显式公开路径，与第 8 节的原始安全要求不一致。2026-08-10 已修复：
+
+- 从 `index.ts` 的 `PUBLIC_EXACT` 白名单移除 `/api/fund-flow/history`，匿名请求回到默认拒绝层（401）。
+- 删除 `fund-flow.ts` 中把 `/history` 直接放行并设为 `service` 模式的旁路，`/history` 与 `/summary` 一样走正常鉴权中间件。
+- 用户通道：Privy access token 推导账户，`accountId` 可省略，传了必须属于本人；服务通道：必须显式传 `accountId` 并落审计日志。
+- `test/workers/default-deny.spec.ts` 把 `/api/fund-flow/history?accountId=victim` 移入「非白名单路径必须拦下」组；`isPublicFundFlowHistoryPath` 已删除。
+- 匿名访问测试须重新执行，不能复用 2026-08-01 的历史结果。
 
 ### 13.3 代码测试复核
 

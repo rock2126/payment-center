@@ -68,6 +68,13 @@ public class TradeCoreCallbackServiceImpl implements ITradeCoreCallbackService {
                 return true;
             } else {
                 String msg = result != null ? result.getMsg() : "未知错误";
+                // trade-core 回"已完成/已完结"：该记录已是终态（多为本轮失败回调已先被接受、或
+                // 出金失败链路 pollSafeheronWithdrawAndCallback 已用退回 hash 回调过），无法再更新。
+                // 视为终态返回 true，让调用方停止重试，避免无限重发上报刷接口。
+                if (msg != null && (msg.contains("已完成") || msg.contains("已完结"))) {
+                    log.info("回调交易系统 记录已是完成态(失败状态,终态,停止重试): solanaSyncId={}, msg={}", solanaSyncId, msg);
+                    return true;
+                }
                 log.error("回调交易系统失败（失败状态）: solanaSyncId={}, msg={}", solanaSyncId, msg);
                 return false;
             }

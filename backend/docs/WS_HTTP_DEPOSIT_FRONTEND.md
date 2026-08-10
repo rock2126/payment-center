@@ -1,4 +1,4 @@
-# 入金前端接口文档
+# 入金前端ws+http接口文档
 
 ## 1. 接口地址
 
@@ -211,20 +211,22 @@ export interface WebSocketErrorMessage {
 GET /api/fund-flow/history
 ```
 
-当前接口按 `accountId` 查询，`accountId` 必填。前端可以继续携带 Privy Bearer token，
-但当前 `/history` 路由不会使用该 token 推导账户。
+该接口已恢复鉴权。前端必须携带 Privy access token（`Authorization: Bearer <token>` 或
+`privy-token` 头）。用户模式下 `accountId` 可省略，服务端会从 token 推导当前用户的交易账户；
+若显式传 `accountId`，必须属于本人，否则返回 401/403。匿名请求返回 401。
 
 Test 示例：
 
 ```text
 GET https://api-test.mulletfinance.xyz/api/fund-flow/history
+Authorization: Bearer <PRIVY_ACCESS_TOKEN>
 ```
 
 Query 参数：
 
 | 参数 | 必填 | 说明 |
 | --- | ---: | --- |
-| `accountId` | 是 | 当前交易账户 ID |
+| `accountId` | 否 | 当前交易账户 ID；不传时从 Privy token 推导 |
 | `limit` | 否 | 默认 50，最大 200 |
 | `offset` | 否 | 默认 0 |
 | `eventType` | 否 | 逗号分隔的事件类型 |
@@ -236,7 +238,6 @@ Query 参数：
 入金列表推荐参数：
 
 ```text
-accountId=<TRADE_ACCOUNT_ID>
 eventType=deposit_detected,deposit_confirming,deposit_completed
 limit=50
 offset=0
@@ -247,17 +248,20 @@ TypeScript 示例：
 ```ts
 export async function getDepositHistory(
   apiBaseUrl: string,
-  accountId: string,
+  accessToken: string,
+  accountId?: string,
   offset = 0,
 ) {
   const query = new URLSearchParams({
-    accountId,
     eventType: 'deposit_detected,deposit_confirming,deposit_completed',
     limit: '50',
     offset: String(offset),
   })
+  if (accountId) query.set('accountId', accountId)
 
-  const response = await fetch(`${apiBaseUrl}/api/fund-flow/history?${query}`)
+  const response = await fetch(`${apiBaseUrl}/api/fund-flow/history?${query}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
 
   const body = await response.json()
   if (!response.ok || !body.success) {
@@ -446,7 +450,27 @@ Map<string, DepositStatusUpdate> // key = depositId
 
 ### 6.3 HTTP 错误
 
-缺少 `accountId`：
+未携带任何凭证（匿名请求）：
+
+```json
+{
+  "success": false,
+  "code": 401,
+  "msg": "Unauthorized"
+}
+```
+
+携带了无效/过期的 Privy token，或 `accountId` 不属于当前用户：
+
+```json
+{
+  "success": false,
+  "code": 401,
+  "msg": "Unauthorized"
+}
+```
+
+服务通道（内部服务调用）未显式传 `accountId`：
 
 ```json
 {
@@ -531,7 +555,7 @@ export function useDepositUpdates(
 - [ ] Test 构建连接 Test HTTP 和 Test WS。
 - [ ] WebSocket 建立后发送 Privy `authenticate`。
 - [ ] 收到 `authenticated` 后认为实时订阅就绪。
-- [ ] 使用 HTTP History 加载首屏和分页。
+- [ ] 使用 HTTP History 加载首屏和分页（携带 Privy Bearer token）。
 - [ ] 使用 `depositId` 合并实时消息和历史事件。
 - [ ] 状态只能 `detected → confirming → completed`。
 - [ ] confirming 展示 `confirmations/requiredConfirmations`。
@@ -539,6 +563,7 @@ export function useDepositUpdates(
 - [ ] completed 后刷新 HTTP History。
 - [ ] WS 重连认证后刷新 HTTP History。
 - [ ] WS 离线时仍能查看 HTTP History。
+- [ ] HTTP History 未登录/匿名请求收到 401 时提示登录，不清空已有列表。
 - [ ] 显示真实源链和源币种，不使用 settlement 字段替代。
 - [ ] 金额不使用浮点数计算。
 
@@ -549,7 +574,7 @@ export function useDepositUpdates(
 | WS `connected`、`authenticated`、入金消息 envelope、心跳和错误文案 | 已对照后端代码；`connected` 与缺 token 错误已在 Test 实测 |
 | Ethereum `32/32`、TRON `19/19`、Solana finalized 状态流 | 已使用真实主网交易在 Test 实测 |
 | HTTP envelope、字段名、ISO `createdAt`、分页 | 已使用 Test API 实测 |
-| `accountId` 必填及缺失时 400 | 已使用 Test API 实测 |
+| HTTP History 鉴权恢复（匿名 401 / 有效 Privy token 可查 / `accountId` 归属校验） | 已由自动化测试覆盖；`default-deny` 与 `fund-flow-auth` 回归通过 |
 | `chain=tron&token=USDT` 过滤 | 已使用 Test API 实测 |
 | source 与 settlement 字段分离 | 已由自动化测试及 Test 实际响应验证 |
 | 前端断线重连、状态合并、页面展示 | 由前端按第 8 节完成联调验收 |

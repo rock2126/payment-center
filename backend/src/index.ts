@@ -408,9 +408,6 @@ const PUBLIC_EXACT: readonly string[] = [
 	'/api/withdraw/supportedChains',
 	'/api/withdraw/supportedTokens',
 
-	// 临时关闭资金流水历史鉴权；仅放行这个精确路径，恢复鉴权时删除此项。
-	'/api/fund-flow/history',
-
 	// 纯计算类报价/费用预估：不读任何用户数据
 	'/api/fund-flow/withdraw-estimate',
 	'/api/fund-flow/deposit-estimate',

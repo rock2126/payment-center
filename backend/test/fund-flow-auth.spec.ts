@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isPublicFundFlowHistoryPath, resolvePrivyAccessToken } from '../src/routes/fund-flow';
-
-describe('fund-flow history authentication bypass', () => {
-  it('matches only the exact history route', () => {
-    expect(isPublicFundFlowHistoryPath('/history')).toBe(true);
-    expect(isPublicFundFlowHistoryPath('/api/fund-flow/history')).toBe(true);
-    expect(isPublicFundFlowHistoryPath('/api/fund-flow/summary')).toBe(false);
-    expect(isPublicFundFlowHistoryPath('/api/fund-flow/deposit/history')).toBe(false);
-  });
-});
+import { resolvePrivyAccessToken } from '../src/routes/fund-flow';
 
 describe('fund-flow Privy token transport', () => {
   it('accepts the frontend privy-token header alongside Basic client auth', () => {

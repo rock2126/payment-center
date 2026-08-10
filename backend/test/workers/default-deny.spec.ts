@@ -39,7 +39,6 @@ describe('挂载层默认拒绝', () => {
 			'/api/deposit/supportedTokens',
 			'/api/withdraw/supportedChains',
 			'/api/withdraw/supportedTokens',
-			'/api/fund-flow/history',
 			'/api/fund-flow/withdraw-estimate',
 			'/api/fund-flow/deposit-estimate',
 			'/api/musd/config',
@@ -81,6 +80,7 @@ describe('挂载层默认拒绝', () => {
 		// 这些正是审计里「匿名可访问」的那批，回归后必须是 401。
 		const guarded: Array<[string, string]> = [
 			['GET', '/api/fund-flow/summary?userId=victim'],
+			['GET', '/api/fund-flow/history?accountId=victim'],
 			['POST', '/api/auto-bridge/process'],
 			['POST', '/api/deposit-monitor/scan'],
 			['POST', '/api/solana-wallet/memo'],

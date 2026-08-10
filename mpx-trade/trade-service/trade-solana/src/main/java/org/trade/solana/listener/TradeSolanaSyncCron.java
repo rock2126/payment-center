@@ -131,11 +131,22 @@ public class TradeSolanaSyncCron {
         TradeSyncType type = entity.getType();
         int fails = failCounts.getOrDefault(entity.getId(), 0);
         boolean isWithdraw = TradeSyncType.WITHDRAW.equals(type);
-        // 出金放弃前要先完成 MUSD 退回（拿最终 hash 回调），达阈值后每轮都尝试推进，
+        // 出金的 privy_transaction 已置终态 FAILED（backend 侧 requestId 已是终态、拒绝重提，
+        // 或 Safeheron 侧已失败且退款已闭环）→ 跳过 failCount 门槛直接上报 trade-core 置记录终态 40。
+        // 背景：failCounts 是内存态，间隔 >5min 会被冷却清理清掉（见 processPendingRecords 开头 removeIf），
+        // 重启后也清零，导致"终态失败"的单永远凑不齐 POISON_REPORT_THRESHOLD 次而无法收敛。
+        // 终态失败本就不该重试，直接放行上报（如 MUSD 尚未退回会走 attemptMusdRefund 等待，不回刷接口）。
+        PrivyTransactionEntity ptx = isWithdraw ? privyTransactionService.getBySyncSolanaId(entity.getId()) : null;
+        boolean withdrawTerminalFailed = ptx != null && PrivyTransactionStatus.FAILED.equals(ptx.getStatus());
+        // 出金放弃前要先完成 MUSD 退回（拿最终 hash 回调），达阈值后每轮都尝试推进（或终态失败直接放行），
         // 不按 %5 稀释（此时重试节奏已在梯度冷却上限，不会刷接口）；其余类型维持原节奏。
-        if (isWithdraw ? fails < POISON_REPORT_THRESHOLD
+        if (isWithdraw ? (!withdrawTerminalFailed && fails < POISON_REPORT_THRESHOLD)
                        : (fails < POISON_REPORT_THRESHOLD || fails % POISON_REPORT_THRESHOLD != 0)) {
             return;
+        }
+        if (withdrawTerminalFailed) {
+            log.warn("出金 privy_transaction 已终态失败，直接上报 trade-core 置终态: syncId={}, requestId={}, fails={}",
+                    entity.getId(), ptx.getRequestId(), fails);
         }
         try {
             // 失败场景无链上交易，signature/realTxHash 用占位串过 trade-core 必填校验；
@@ -143,9 +154,8 @@ public class TradeSolanaSyncCron {
             // 先把 MUSD 退回用户，signature/musd_tx_hash 用【退回发放的最终链上 hash】。
             String placeholder = "NO_TX_POISON_" + entity.getId();
             String signature = placeholder;
-            if (isWithdraw) {
-                PrivyTransactionEntity ptx = privyTransactionService.getBySyncSolanaId(entity.getId());
-                if (ptx != null && ptx.getRequestId() != null && !ptx.getRequestId().isEmpty()) {
+            if (isWithdraw && ptx != null) {
+                if (ptx.getRequestId() != null && !ptx.getRequestId().isEmpty()) {
                     // allowUnsubmitted=true：本单从未在 Safeheron 建成单，Worker 校验回收已确认后放行退回；
                     // 退回建单后 Worker /withdraw 闸门会永久拒绝该 requestId 重提，无双花窗口
                     MusdRefundAttempt refund = attemptMusdRefund(ptx.getRequestId(), true);
@@ -158,8 +168,10 @@ public class TradeSolanaSyncCron {
                         signature = refund.txHash;
                     }
                 } else {
-                    log.warn("出金持续失败但查不到 privy_transaction/requestId，无法退回 MUSD，按占位回调: syncId={}", entity.getId());
+                    log.warn("出金持续失败但 privy_transaction 无 requestId，无法退回 MUSD，按占位回调: syncId={}", entity.getId());
                 }
+            } else if (isWithdraw) {
+                log.warn("出金持续失败但查不到 privy_transaction/requestId，无法退回 MUSD，按占位回调: syncId={}", entity.getId());
             }
             String msg = "连续上链失败 " + fails + " 次（队头阻塞账户 " + entity.getTradeAccountId() + "）: " + error;
             boolean accepted = tradeCoreCallbackService.callbackRecordStatusFailed(entity.getId(), signature, msg);
@@ -613,6 +625,14 @@ public class TradeSolanaSyncCron {
                 log.info("提现已提交，跳过重复调用: syncId={}, signature={}", syncId, existing.getPrivyTransactionId());
                 return existing.getPrivyTransactionId();
             }
+            // 终态失败禁重提：backend 将 requestId 视为一次性幂等键，终态(failed)后
+            // 再提会撞 500"requestId is terminal and cannot be reused"，且 MUSD 回收/退回
+            // 已由失败链路闭环。这里直接返回 null（不留 signature），由 processPendingRecords
+            // 的上报链路回调 trade-core 置记录终态(40)，避免无限重试刷告警。
+            if (existing != null && PrivyTransactionStatus.FAILED.equals(existing.getStatus())) {
+                log.warn("提现已终态失败，禁止重提: syncId={}, requestId={}", syncId, existing.getRequestId());
+                return null;
+            }
 
             java.math.BigDecimal withdrawAmount = entity.getAmount() != null
                 ? entity.getAmount().abs()
@@ -693,10 +713,17 @@ public class TradeSolanaSyncCron {
                 return signature;
             } else {
                 String err = response != null ? response.getError() : "Unknown error";
-                txEntity.setStatus(PrivyTransactionStatus.RETRY);
+                // 终态请求Id错误（requestId 已被 backend 判为终态=failed）→ 直接置 FAILED：
+                // 该 requestId 已被一贯地拒绝，重试只会无限刷 500，且 MUSD 回收/退回已由失败链路闭环。
+                // 置 FAILED 后 processPendingRecords 走上报回调 trade-core 置记录终态(40)。
+                boolean terminalReuseErr = err != null
+                        && (err.contains("requestId is terminal") || err.contains("cannot be reused")
+                            || err.contains("already refunded") || err.contains("already submitted"));
+                txEntity.setStatus(terminalReuseErr ? PrivyTransactionStatus.FAILED : PrivyTransactionStatus.RETRY);
                 txEntity.setFailReason(err != null && err.length() > 500 ? err.substring(0, 500) : err);
                 privyTransactionService.updateById(txEntity);
-                log.error("提现提交失败: syncId={}, error={}, backendCallMs={}", syncId, err, backendCallMs);
+                log.error("提现提交失败: syncId={}, status={}, error={}, backendCallMs={}",
+                        syncId, txEntity.getStatus(), err, backendCallMs);
                 return null;
             }
         } catch (Exception e) {

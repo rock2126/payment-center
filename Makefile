@@ -1,7 +1,7 @@
 # MPX Trade 项目 Makefile
 # 用于编译 Solana 交易服务
 
-.PHONY: all clean install package help solana test docker-build bladex deploy upload restart ssh logs deploy-prod deploy-only-prod upload-prod restart-prod ssh-prod logs-prod
+.PHONY: all clean install package help solana test docker-build bladex deploy upload restart ssh logs mysql mysql-sql deploy-prod deploy-only-prod upload-prod restart-prod ssh-prod logs-prod
 
 # 默认目标
 .DEFAULT_GOAL := help
@@ -27,6 +27,14 @@ JAR_SRC       := mpx-trade/trade-service/trade-solana/target/trade-solana.jar
 JAR_REMOTE    := $(REMOTE_DIR)/trade-solana/trade-solana.jar
 SSH_CMD       := ssh -i $(REMOTE_KEY) -o StrictHostKeyChecking=no
 SCP_CMD       := scp -i $(REMOTE_KEY) -o StrictHostKeyChecking=no
+
+# MySQL 配置（测试环境，从测试服务器 SSH 后访问；来源 misc/Server-Access.md）
+MYSQL_HOST    := 172.31.40.199
+MYSQL_PORT    := 3306
+MYSQL_DB      := test_mullet
+MYSQL_USER    := test001
+MYSQL_PASS    := 2nUoTxGI4N3C0crs
+MYSQL_CMD     := $(SSH_CMD) $(REMOTE_HOST) "mysql -h $(MYSQL_HOST) -P $(MYSQL_PORT) -u $(MYSQL_USER) -p'$(MYSQL_PASS)' $(MYSQL_DB)"
 
 # 远程服务器配置（生产环境 mullet-hk-solana-prod-001, i-0d7f97c11741fd31b, 内网 10.10.40.13）
 PROD_HOST     := ubuntu@95.41.55.195
@@ -61,6 +69,10 @@ help: ## 显示帮助信息
 	@echo "  make restart           # 仅重启远程容器"
 	@echo "  make ssh               # SSH 连接到远程服务器"
 	@echo "  make logs              # 查看远程容器日志"
+	@echo ""
+	@echo "$(YELLOW)数据库命令（测试环境 MySQL，经 SSH 隧道访问）：$(NC)"
+	@echo "  make mysql             # 打开测试 MySQL（test_mullet）交互终端"
+	@echo "  make mysql-sql SQL='...'   # 直接执行 SQL（如: make mysql-sql SQL='SELECT id, trade_account_id, amount FROM trade_solana_sync WHERE id=938;'）"
 	@echo ""
 	@echo "$(YELLOW)生产环境命令（mullet-hk-solana-prod-001, 95.41.55.195）：$(NC)"
 	@echo "  make deploy-prod       # 编译 + 上传 JAR + 重启生产容器"
@@ -209,6 +221,15 @@ ssh: ## SSH 连接到远程服务器
 logs: ## 查看远程容器实时日志（Ctrl+C 退出）
 	@chmod 600 $(REMOTE_KEY)
 	$(SSH_CMD) $(REMOTE_HOST) "cd $(REMOTE_DIR) && docker-compose logs -f --tail=200 trade-solana"
+
+mysql: ## 打开测试 MySQL（test_mullet）交互终端
+	@chmod 600 $(REMOTE_KEY)
+	@echo "$(YELLOW)>>> 连接测试 MySQL $(MYSQL_HOST):$(MYSQL_PORT)/$(MYSQL_DB) ...$(NC)"
+	$(SSH_CMD) $(REMOTE_HOST) "mysql -h $(MYSQL_HOST) -P $(MYSQL_PORT) -u $(MYSQL_USER) -p'$(MYSQL_PASS)' $(MYSQL_DB)"
+
+mysql-sql: ## 直接执行 SQL（用法: make mysql-sql SQL='SELECT * FROM trade_solana_sync WHERE id=938;'）
+	@chmod 600 $(REMOTE_KEY)
+	@$(SSH_CMD) $(REMOTE_HOST) "mysql -h $(MYSQL_HOST) -P $(MYSQL_PORT) -u $(MYSQL_USER) -p'$(MYSQL_PASS)' $(MYSQL_DB) -e '$(SQL)'"
 
 # ==================== 生产环境（prod）====================
 deploy-prod: solana upload-prod restart-prod ## 编译 + 上传 JAR + 重启生产容器
