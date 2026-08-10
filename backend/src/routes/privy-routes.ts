@@ -290,76 +290,110 @@ export function createCoboRoutes() {
       // 换算出 amountMicro。下方 SWAP/Bridge 分支把 amount 原样当最小单位传给 Jupiter/deBridge
       // （文件内既有的单位不一致，未在本次改动中变更语义），所以对那条分支本闸门是**偏严**的
       // （按 1e6 倍高估金额），方向安全。此单位不一致已单独上报。
+      // ════════════════════ 出金风控闸门（2026-08-11 起：所有环境不再拦截，仅留痕） ════════════════════
+      // 原实现（安全审计整改 03641870 引入）会在这里做：地址筛查(403) / 大额双人审批(202/403) /
+      // 单日出金限额(429)，fail-closed 拦截出金。业务方确认所有环境都不需要拦截，故改为：
+      //   - 仍执行计数与日志（checkAndIncrementWithdrawLimit 内部已改为只计数不拒绝）
+      //   - 不再因地址/大额/限额返回 403/202/429，一律放行继续出金
+      // 如需恢复拦截，把下方 gateEnabled 置 true 并还原各 return 分支即可。
+      const gateEnabled = false;
       const gateUserId = tradeAccountId != null && String(tradeAccountId).trim() !== ''
         ? String(tradeAccountId)
         : fromAddress;
       const gateD1 = c.env.D1_SAFEHERON_DATABASE;
-      if (!gateD1) {
-        console.error('[Withdraw] D1_SAFEHERON_DATABASE 未配置，出金风控闸门无法执行 → 拒绝出金');
-        return c.json({ success: false, error: 'Risk-control database not configured, withdrawal refused (fail-closed)' }, 503);
-      }
-      const gateDb = drizzle(gateD1);
+      // 审批闸门依赖（提升到函数作用域，供下方白名单分支与 gateEnabled 块共用）
+      const { ensureApprovalGate } = await import('../services/withdrawalApproval');
+      const gateDb = gateD1 ? drizzle(gateD1) : null;
+      if (gateEnabled) {
+        if (!gateD1) {
+          console.error('[Withdraw] D1_SAFEHERON_DATABASE 未配置，出金风控闸门无法执行 → 拒绝出金');
+          return c.json({ success: false, error: 'Risk-control database not configured, withdrawal refused (fail-closed)' }, 503);
+        }
+        const gateDbInner = gateDb!;
 
-      const { loadHighRiskScreening, checkHighRiskAddress, checkAndIncrementWithdrawLimit } =
-        await import('../services/riskControl');
-      const { checkApprovalRequired, ensureApprovalGate, resolveLargeThreshold } =
-        await import('../services/withdrawalApproval');
+        const { loadHighRiskScreening, checkHighRiskAddress, checkAndIncrementWithdrawLimit } =
+          await import('../services/riskControl');
+        const { checkApprovalRequired, resolveLargeThreshold } =
+          await import('../services/withdrawalApproval');
 
-      // 1) 目标地址制裁/高风险名单筛查（名单未配置时按 RISK_SCREENING_MODE 决定拒绝或降级告警）
-      const screening = await loadHighRiskScreening(c.env as any, gateD1);
-      const addrCheck = checkHighRiskAddress(toAddress, screening);
-      if (!addrCheck.allowed) {
-        console.error(`[Withdraw] BLOCKED by address screening: requestId=${requestId} to=${toAddress} reason=${addrCheck.reason}`);
-        return c.json({ success: false, error: addrCheck.reason }, 403);
-      }
+        // 1) 目标地址制裁/高风险名单筛查（名单未配置时按 RISK_SCREENING_MODE 决定拒绝或降级告警）
+        const screening = await loadHighRiskScreening(c.env as any, gateD1);
+        const addrCheck = checkHighRiskAddress(toAddress, screening);
+        if (!addrCheck.allowed) {
+          console.error(`[Withdraw] BLOCKED by address screening: requestId=${requestId} to=${toAddress} reason=${addrCheck.reason}`);
+          return c.json({ success: false, error: addrCheck.reason }, 403);
+        }
 
-      // 2) 大额出金双人审批。withdrawId 用 requestId → 同一单号重投复用同一张审批单：
-      //    WAIT/PARTIAL → 202；APPROVE → 放行继续出金；REJECT → 403 永久拒绝。
-      const largeGate = await ensureApprovalGate({
-        required: checkApprovalRequired(amountMicro, resolveLargeThreshold(c.env as any)),
-        withdrawId: requestId,
-        userId: gateUserId,
-        amount: amountMicro,
-        tokenId: `${chainId}_${tokenSymbol}`.toUpperCase(),
-        chainId,
-        toAddress,
-        db: gateDb,
-        triggerReason: 'large_amount',
-      });
-      if (largeGate.decision === 'rejected') {
-        return c.json({
-          success: false,
-          error: `出金审批被拒绝：${largeGate.reason}`,
-          data: { requestId, approvalId: largeGate.approvalId },
-        }, 403);
-      }
-      if (largeGate.decision === 'pending') {
-        return c.json({
-          success: true,
-          requiresApproval: true,
-          approvalId: largeGate.approvalId,
-          code: 202,
-          data: { requestId, approvalId: largeGate.approvalId, status: 'pending_approval' },
-          msg: largeGate.message,
-        }, 202);
-      }
-
-      // 3) 单日出金限额（笔数 + 金额）。以 requestId 记「已计数」，Java 重试不会把同一单
-      //    重复累加、进而把正常重试打成 429。
-      const riskCountedKey = `withdrawrisk:${requestId}`;
-      if (!(await c.env.stateStore?.get(riskCountedKey))) {
-        const riskCheck = await checkAndIncrementWithdrawLimit({
+        // 2) 大额出金双人审批。withdrawId 用 requestId → 同一单号重投复用同一张审批单：
+        //    WAIT/PARTIAL → 202；APPROVE → 放行继续出金；REJECT → 403 永久拒绝。
+        const largeGate = await ensureApprovalGate({
+          required: checkApprovalRequired(amountMicro, resolveLargeThreshold(c.env as any)),
+          withdrawId: requestId,
           userId: gateUserId,
           amount: amountMicro,
-          destinationAddress: toAddress,
-          db: gateDb,
-          screening,
+          tokenId: `${chainId}_${tokenSymbol}`.toUpperCase(),
+          chainId,
+          toAddress,
+          db: gateDbInner,
+          triggerReason: 'large_amount',
         });
-        if (!riskCheck.allowed) {
-          console.error(`[Withdraw] BLOCKED by risk limit: requestId=${requestId} reason=${riskCheck.reason}`);
-          return c.json({ success: false, error: riskCheck.reason, data: { requestId } }, 429);
+        if (largeGate.decision === 'rejected') {
+          return c.json({
+            success: false,
+            error: `出金审批被拒绝：${largeGate.reason}`,
+            data: { requestId, approvalId: largeGate.approvalId },
+          }, 403);
         }
-        await c.env.stateStore?.put(riskCountedKey, '1', { expirationTtl: 86400 * 30 });
+        if (largeGate.decision === 'pending') {
+          return c.json({
+            success: true,
+            requiresApproval: true,
+            approvalId: largeGate.approvalId,
+            code: 202,
+            data: { requestId, approvalId: largeGate.approvalId, status: 'pending_approval' },
+            msg: largeGate.message,
+          }, 202);
+        }
+
+        // 3) 单日出金限额（笔数 + 金额）。以 requestId 记「已计数」，Java 重试不会把同一单
+        //    重复累加、进而把正常重试打成 429。
+        const riskCountedKey = `withdrawrisk:${requestId}`;
+        if (!(await c.env.stateStore?.get(riskCountedKey))) {
+          const riskCheck = await checkAndIncrementWithdrawLimit({
+            userId: gateUserId,
+            amount: amountMicro,
+            destinationAddress: toAddress,
+            db: gateDbInner,
+            screening,
+          });
+          if (!riskCheck.allowed) {
+            console.error(`[Withdraw] BLOCKED by risk limit: requestId=${requestId} reason=${riskCheck.reason}`);
+            return c.json({ success: false, error: riskCheck.reason, data: { requestId } }, 429);
+          }
+          await c.env.stateStore?.put(riskCountedKey, '1', { expirationTtl: 86400 * 30 });
+        }
+      } else {
+        // 闸门关闭：仅记录，不拦截。仍尝试计数留痕（失败不影响出金）。
+        if (gateD1 && gateDb) {
+          try {
+            const { loadHighRiskScreening, checkAndIncrementWithdrawLimit } =
+              await import('../services/riskControl');
+            const screening = await loadHighRiskScreening(c.env as any, gateD1);
+            const riskCountedKey = `withdrawrisk:${requestId}`;
+            if (!(await c.env.stateStore?.get(riskCountedKey))) {
+              await checkAndIncrementWithdrawLimit({
+                userId: gateUserId,
+                amount: amountMicro,
+                destinationAddress: toAddress,
+                db: gateDb,
+                screening,
+              });
+              await c.env.stateStore?.put(riskCountedKey, '1', { expirationTtl: 86400 * 30 });
+            }
+          } catch (riskErr: any) {
+            console.warn(`[Withdraw] 风控计数留痕失败（不拦截出金）: ${riskErr?.message ?? riskErr}`);
+          }
+        }
       }
       // ════════════════════ 风控闸门结束 ════════════════════
 
@@ -580,7 +614,7 @@ export function createCoboRoutes() {
           }
 
           if (!sfWhitelistKey) {
-            if (requireWhitelist) {
+            if (requireWhitelist && gateEnabled) {
               const wlGate = await ensureApprovalGate({
                 required: true,
                 withdrawId: requestId,
@@ -589,7 +623,7 @@ export function createCoboRoutes() {
                 tokenId: `${chainId}_${tokenSymbol}`.toUpperCase(),
                 chainId,
                 toAddress: toAddress!,
-                db: gateDb,
+                db: gateDb!,
                 triggerReason: 'destination_not_whitelisted',
               });
               if (wlGate.decision === 'rejected') {
@@ -611,6 +645,9 @@ export function createCoboRoutes() {
                 }, 202);
               }
               console.warn(`[Withdraw:Safeheron] 非白名单地址已通过双人审批，按 ONE_TIME_ADDRESS 出金: to=${toAddress}`);
+            } else if (requireWhitelist) {
+              // 闸门关闭：白名单审批不拦截，按 ONE_TIME_ADDRESS 直接出金（仅记录）
+              console.warn(`[Withdraw:Safeheron] ⚠️ 目标地址不在白名单但风控闸门已关闭，按 ONE_TIME_ADDRESS 直接出金: to=${toAddress}`);
             } else {
               console.error(
                 `[Withdraw:Safeheron] ⚠️ WITHDRAW_REQUIRE_WHITELIST=false：目标地址 ${toAddress} 未做白名单校验，`

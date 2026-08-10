@@ -314,55 +314,42 @@ export async function checkAndIncrementBridgeLimit(params: {
     return { allowed: false, reason: `Bridge 金额格式非法（必须是最小单位十进制整数）: ${amountRaw.slice(0, 32)}` };
   }
 
-  // 1. 地址检查
+  // 1. 地址检查（仅留痕，不拦截）
+  //    ⚠️ 2026-08-11 调整：所有环境不再拦截出金/跨链，保留日志方便后续审计。
   if (destinationAddress) {
     const addrCheck = checkHighRiskAddress(destinationAddress, screening);
-    if (!addrCheck.allowed) return addrCheck;
+    if (!addrCheck.allowed) {
+      console.warn(`[RiskControl] ⚠️ Bridge 目标地址命中/筛查未就绪（不拦截，仅记录）: ${destinationAddress.slice(0, 12)}... reason=${addrCheck.reason}`);
+    }
   }
 
-  // 2. 最小金额检查
+  // 2. 最小金额检查（仅留痕，不拦截）
   if (BigInt(amountRaw) < BigInt(config.minBridgeAmount)) {
-    return {
-      allowed: false,
-      reason: `Bridge 金额 ${amount} 低于最小限额 ${config.minBridgeAmount}`,
-    };
+    console.warn(`[RiskControl] ⚠️ Bridge 金额 ${amount} 低于最小限额 ${config.minBridgeAmount}（不拦截，仅记录）`);
   }
 
   // 3. 读取今日限额
   const limit = await getOrCreateRiskLimit(userId, db);
 
-  // 4. 用户是否被封禁
+  // 4. 用户是否被封禁（仅留痕，不拦截）
   if (limit.isBlocked) {
-    return {
-      allowed: false,
-      reason: `账户已被风控封禁: ${limit.blockReason ?? '异常行为'}`,
-    };
+    console.warn(`[RiskControl] ⚠️ 账户已被风控封禁（不拦截，仅记录）: ${limit.blockReason ?? '异常行为'}`);
   }
 
-  // 5. 笔数检查
+  // 5. 笔数检查（仅留痕，不拦截）
   const currentCount = limit.bridgeCountToday ?? 0;
   if (currentCount >= config.maxBridgeCountPerDay) {
-    return {
-      allowed: false,
-      reason: `今日 Bridge 次数已达上限 ${config.maxBridgeCountPerDay}`,
-      currentCount,
-      limitCount: config.maxBridgeCountPerDay,
-    };
+    console.warn(`[RiskControl] ⚠️ 今日 Bridge 次数已达上限 ${config.maxBridgeCountPerDay}（不拦截，仅记录）`);
   }
 
-  // 6. 金额检查
+  // 6. 金额检查（仅留痕，不拦截）
   const currentAmount = BigInt(limit.bridgeAmountToday ?? '0');
   const newAmount = currentAmount + BigInt(amountRaw);
   if (newAmount > BigInt(config.maxBridgeAmountPerDay)) {
-    return {
-      allowed: false,
-      reason: `今日 Bridge 金额已达上限`,
-      currentAmount: currentAmount.toString(),
-      limitAmount: config.maxBridgeAmountPerDay,
-    };
+    console.warn(`[RiskControl] ⚠️ 今日 Bridge 金额已达上限（不拦截，仅记录）`);
   }
 
-  // 7. 通过检查，累加计数
+  // 7. 累加计数
   await db
     .update(riskLimits)
     .set({
@@ -394,42 +381,26 @@ export async function checkAndIncrementSwapLimit(params: {
     return { allowed: false, reason: `Swap 金额格式非法（必须是最小单位十进制整数）: ${amountRaw.slice(0, 32)}` };
   }
 
-  // 最小金额检查
+  // 最小金额检查（仅留痕，不拦截）
   if (BigInt(amountRaw) < BigInt(config.minSwapAmount)) {
-    return {
-      allowed: false,
-      reason: `Swap 金额 ${amount} 低于最小限额 ${config.minSwapAmount}`,
-    };
+    console.warn(`[RiskControl] ⚠️ Swap 金额 ${amount} 低于最小限额 ${config.minSwapAmount}（不拦截，仅记录）`);
   }
 
   const limit = await getOrCreateRiskLimit(userId, db);
 
   if (limit.isBlocked) {
-    return {
-      allowed: false,
-      reason: `账户已被风控封禁: ${limit.blockReason ?? '异常行为'}`,
-    };
+    console.warn(`[RiskControl] ⚠️ 账户已被风控封禁（不拦截，仅记录）: ${limit.blockReason ?? '异常行为'}`);
   }
 
   const currentCount = limit.swapCountToday ?? 0;
   if (currentCount >= config.maxSwapCountPerDay) {
-    return {
-      allowed: false,
-      reason: `今日 Swap 次数已达上限 ${config.maxSwapCountPerDay}`,
-      currentCount,
-      limitCount: config.maxSwapCountPerDay,
-    };
+    console.warn(`[RiskControl] ⚠️ 今日 Swap 次数已达上限 ${config.maxSwapCountPerDay}（不拦截，仅记录）`);
   }
 
   const currentAmount = BigInt(limit.swapAmountToday ?? '0');
   const newAmount = currentAmount + BigInt(amountRaw);
   if (newAmount > BigInt(config.maxSwapAmountPerDay)) {
-    return {
-      allowed: false,
-      reason: `今日 Swap 金额已达上限`,
-      currentAmount: currentAmount.toString(),
-      limitAmount: config.maxSwapAmountPerDay,
-    };
+    console.warn(`[RiskControl] ⚠️ 今日 Swap 金额已达上限（不拦截，仅记录）`);
   }
 
   // 高频检查（D1 state-store 计数器）
@@ -487,45 +458,35 @@ export async function checkAndIncrementWithdrawLimit(params: {
     return { allowed: false, reason: `出金金额格式非法（必须是最小单位十进制整数）: ${amountRaw.slice(0, 32)}` };
   }
 
-  // 地址检查
+  // 地址检查（仅留痕，不拦截）
+  //    ⚠️ 2026-08-11 调整：所有环境不再拦截出金，保留日志方便后续审计。
   if (destinationAddress) {
     const addrCheck = checkHighRiskAddress(destinationAddress, screening);
-    if (!addrCheck.allowed) return addrCheck;
+    if (!addrCheck.allowed) {
+      console.warn(`[RiskControl] ⚠️ 出金目标地址命中/筛查未就绪（不拦截，仅记录）: ${destinationAddress.slice(0, 12)}... reason=${addrCheck.reason}`);
+    }
   }
 
-  // 最小金额检查
+  // 最小金额检查（仅留痕，不拦截）
   if (BigInt(amountRaw) < BigInt(config.minWithdrawAmount)) {
-    return {
-      allowed: false,
-      reason: `出金金额低于最小限额 ${config.minWithdrawAmount}`,
-    };
+    console.warn(`[RiskControl] ⚠️ 出金金额低于最小限额 ${config.minWithdrawAmount}（不拦截，仅记录）`);
   }
 
   const limit = await getOrCreateRiskLimit(userId, db);
 
   if (limit.isBlocked) {
-    return { allowed: false, reason: `账户已被风控封禁: ${limit.blockReason ?? '异常行为'}` };
+    console.warn(`[RiskControl] ⚠️ 账户已被风控封禁（不拦截，仅记录）: ${limit.blockReason ?? '异常行为'}`);
   }
 
   const currentCount = limit.withdrawCountToday ?? 0;
   if (currentCount >= config.maxWithdrawCountPerDay) {
-    return {
-      allowed: false,
-      reason: `今日出金次数已达上限 ${config.maxWithdrawCountPerDay}`,
-      currentCount,
-      limitCount: config.maxWithdrawCountPerDay,
-    };
+    console.warn(`[RiskControl] ⚠️ 今日出金次数已达上限 ${config.maxWithdrawCountPerDay}（不拦截，仅记录）`);
   }
 
   const currentAmount = BigInt(limit.withdrawAmountToday ?? '0');
   const newAmount = currentAmount + BigInt(amountRaw);
   if (newAmount > BigInt(config.maxWithdrawAmountPerDay)) {
-    return {
-      allowed: false,
-      reason: `今日出金金额已达上限`,
-      currentAmount: currentAmount.toString(),
-      limitAmount: config.maxWithdrawAmountPerDay,
-    };
+    console.warn(`[RiskControl] ⚠️ 今日出金金额已达上限（不拦截，仅记录）`);
   }
 
   await db

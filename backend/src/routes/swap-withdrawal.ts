@@ -949,34 +949,18 @@ app.post('/withdraw', async (c) => {
 
     const receiveAddress = destinationAddress;
 
-    // 🔒 大额出金审批
-    const { checkApprovalRequired, createApprovalRequest, resolveLargeThreshold } = await import('../services/withdrawalApproval');
+    // 🔒 大额出金审批（2026-08-11 起：所有环境不再拦截，仅记录）
+    const { checkApprovalRequired, resolveLargeThreshold } = await import('../services/withdrawalApproval');
     if (checkApprovalRequired(usdcAmount, resolveLargeThreshold(c.env as any))) {
-      const draftWithdrawId = `wd_pending_${Date.now().toString(36)}`;
-      const approval = await createApprovalRequest({
-        withdrawId: draftWithdrawId,
-        userId,
-        amount: usdcAmount,
-        tokenId: 'SOL_USDC',
-        chainId: 'SOL',
-        toAddress: receiveAddress,
-        db,
-      });
-      return c.json({
-        success: true,
-        requiresApproval: true,
-        approvalId: approval.approvalId,
-        code: 202,
-        msg: `出金金额 ${usdcAmount} USDC 超过 10,000 USDC 限额，已提交人工审批`,
-      }, 202);
+      console.warn(`[SwapWithdraw] ⚠️ 出金金额 ${usdcAmount} USDC 超过大额审批阈值（不拦截，仅记录）`);
     }
 
-    // 风控检查
+    // 风控检查（checkAndIncrementWithdrawLimit / checkAndIncrementSwapLimit 已改为只计数不拒绝）
     const riskCheck = await checkAndIncrementWithdrawLimit({ userId, amount: usdcAmount, destinationAddress: receiveAddress, db });
-    if (!riskCheck.allowed) return c.json({ success: false, code: 429, msg: riskCheck.reason }, 429);
+    if (!riskCheck.allowed) console.warn(`[SwapWithdraw] ⚠️ 出金风控未通过（不拦截，仅记录）: ${riskCheck.reason}`);
 
     const swapRisk = await checkAndIncrementSwapLimit({ userId, amount: usdcAmount, db, stateStore: c.env.stateStore });
-    if (!swapRisk.allowed) return c.json({ success: false, code: 429, msg: swapRisk.reason }, 429);
+    if (!swapRisk.allowed) console.warn(`[SwapWithdraw] ⚠️ Swap 风控未通过（不拦截，仅记录）: ${swapRisk.reason}`);
 
     const slippageCheck = checkSlippage(slippageBps / 100);
     if (!slippageCheck.allowed) return c.json({ success: false, code: 400, msg: slippageCheck.reason }, 400);

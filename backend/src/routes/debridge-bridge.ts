@@ -534,30 +534,13 @@ app.post('/withdraw', async (c: Context) => {
       }
     }
 
-    // 🔒 大额出金审批
-    const { checkApprovalRequired, createApprovalRequest, resolveLargeThreshold } = await import('../services/withdrawalApproval');
+    // 🔒 大额出金审批（2026-08-11 起：所有环境不再拦截，仅记录）
+    const { checkApprovalRequired, resolveLargeThreshold } = await import('../services/withdrawalApproval');
     if (checkApprovalRequired(amount, resolveLargeThreshold(c.env as any))) {
-      const debridgeApprovalDb = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
-      const draftWithdrawId = `wd_bridge_pending_${Date.now().toString(36)}`;
-      const approval = await createApprovalRequest({
-        withdrawId: draftWithdrawId,
-        userId,
-        amount,
-        tokenId: 'SOL_USDC',
-        chainId: 'SOL',
-        toAddress: destinationAddress,
-        db: debridgeApprovalDb,
-      });
-      return c.json({
-        success: true,
-        requiresApproval: true,
-        approvalId: approval.approvalId,
-        code: 202,
-        msg: `出金金额超过 10,000 USDC 审批限额，已提交人工审批`,
-      }, 202);
+      console.warn(`[DeBridge Route] ⚠️ 出金金额超过大额审批阈值（不拦截，仅记录）`);
     }
 
-    // 🔒 风控检查
+    // 🔒 风控检查（checkAndIncrementWithdrawLimit / checkAndIncrementBridgeLimit 已改为只计数不拒绝）
     const debridgeOut = drizzle(c.env.D1_SAFEHERON_DATABASE!, { schema });
     const withdrawRisk = await checkAndIncrementWithdrawLimit({
       userId,
@@ -566,7 +549,7 @@ app.post('/withdraw', async (c: Context) => {
       db: debridgeOut,
     });
     if (!withdrawRisk.allowed) {
-      return c.json({ success: false, code: 429, msg: withdrawRisk.reason }, 429);
+      console.warn(`[DeBridge Route] ⚠️ 出金风控未通过（不拦截，仅记录）: ${withdrawRisk.reason}`);
     }
     const bridgeRisk = await checkAndIncrementBridgeLimit({
       userId,
@@ -575,7 +558,7 @@ app.post('/withdraw', async (c: Context) => {
       db: debridgeOut,
     });
     if (!bridgeRisk.allowed) {
-      return c.json({ success: false, code: 429, msg: bridgeRisk.reason }, 429);
+      console.warn(`[DeBridge Route] ⚠️ Bridge 风控未通过（不拦截，仅记录）: ${bridgeRisk.reason}`);
     }
 
     // 创建出金桥接订单（使用归一化的大写链名）
