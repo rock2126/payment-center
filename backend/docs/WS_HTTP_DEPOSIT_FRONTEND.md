@@ -47,6 +47,14 @@ ws://api-test.mulletfinance.xyz/ws/connect
 }
 ```
 
+字段说明：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `type` | string | 固定 `connected` |
+| `message` | string | 欢迎消息文案 |
+| `timestamp` | number | 毫秒时间戳 |
+
 ### 3.2 连接与订阅
 
 **必须发送 `subscribe` 消息订阅入金频道**（频道名带 `tradeAccountId`，必须显式传）：
@@ -58,6 +66,13 @@ ws://api-test.mulletfinance.xyz/ws/connect
 }
 ```
 
+字段说明：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `type` | string | 固定 `subscribe` |
+| `channel` | string | 订阅频道名，入金为 `deposits:<TRADE_ACCOUNT_ID>` |
+
 服务端返回：
 
 ```json
@@ -67,6 +82,14 @@ ws://api-test.mulletfinance.xyz/ws/connect
   "timestamp": 1786200000000
 }
 ```
+
+字段说明：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `type` | string | 固定 `subscribed` |
+| `channel` | string | 已订阅的频道名 |
+| `timestamp` | number | 毫秒时间戳 |
 
 > 入金频道名固定为 `deposits:<TRADE_ACCOUNT_ID>`，如 `deposits:137619966`。
 
@@ -81,6 +104,13 @@ ws://api-test.mulletfinance.xyz/ws/connect
 }
 ```
 
+字段说明：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `type` | string | 固定 `authenticate` |
+| `token` | string | Privy access token |
+
 服务端返回：
 
 ```json
@@ -90,6 +120,14 @@ ws://api-test.mulletfinance.xyz/ws/connect
   "timestamp": 1786200000000
 }
 ```
+
+字段说明：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `type` | string | 固定 `authenticated` |
+| `channel` | string | 认证后分配的入金频道名 |
+| `timestamp` | number | 毫秒时间戳 |
 
 > ⚠️ 认证（`authenticate`）依赖 `privy-user → tradeAccountId` 映射：未建立映射的用户会收到
 > `No trade account is bound to this user` 错误（见 §3.8）。
@@ -175,6 +213,12 @@ detected < confirming < completed
 { "type": "ping" }
 ```
 
+字段说明：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `type` | string | 固定 `ping` |
+
 服务端返回：
 
 ```json
@@ -183,6 +227,13 @@ detected < confirming < completed
   "timestamp": 1786200000000
 }
 ```
+
+字段说明：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `type` | string | 固定 `pong` |
+| `timestamp` | number | 毫秒时间戳 |
 
 ### 3.6 重连
 
@@ -425,6 +476,14 @@ HTTP display:   "9.980000"
 前端不得使用 JavaScript `Number` 计算资金金额，应使用字符串或高精度 decimal 库。
 
 ## 6. HTTP 错误
+
+错误响应通用字段：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `success` | boolean | 固定 `false` |
+| `code` | number | HTTP 状态码（401/400/403 等） |
+| `msg` | string | 错误描述 |
 
 未携带任何凭证（匿名请求）：
 
