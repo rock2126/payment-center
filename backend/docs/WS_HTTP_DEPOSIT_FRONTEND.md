@@ -1,20 +1,13 @@
-# 入金前端ws+http接口文档
+# 入金前端 WS + HTTP 接口文档
+
+本文档定义前端对接入金功能的 WebSocket 与 HTTP 接口契约。包含接口地址、消息格式、状态语义、认证方式与前端合并规则。
 
 ## 1. 接口地址
 
-### Test 环境
-
-```text
-HTTP Base URL: https://api-test.mulletfinance.xyz
-WebSocket URL: wss://api-test.mulletfinance.xyz/ws/connect
-```
-
-### Production 环境
-
-```text
-HTTP Base URL: https://api.mulletfinance.xyz
-WebSocket URL: wss://api.mulletfinance.xyz/ws/connect
-```
+| 环境 | HTTP Base URL | WebSocket URL |
+| --- | --- | --- |
+| Test | `https://api-test.mulletfinance.xyz` | `wss://api-test.mulletfinance.xyz/ws/connect` |
+| Production | `https://api.mulletfinance.xyz` | `wss://api.mulletfinance.xyz/ws/connect` |
 
 前端必须根据构建环境选择地址，不得在代码中固定 Test 或 Production 地址。
 
@@ -71,7 +64,8 @@ const socket = new WebSocket('wss://api-test.mulletfinance.xyz/ws/connect')
 }
 ```
 
-前端不需要传 `tradeAccountId`，也不需要发送 `subscribe`。token 不得放在 WebSocket URL、日志或埋点中。
+- 前端不需要传 `tradeAccountId`，也不需要发送 `subscribe`。
+- token 不得放在 WebSocket URL、日志或埋点中。
 
 ### 3.3 入金状态消息
 
@@ -211,31 +205,22 @@ export interface WebSocketErrorMessage {
 GET /api/fund-flow/history
 ```
 
-该接口已恢复鉴权。前端携带 Privy access token（`Authorization: Bearer <token>` 或
-`privy-token` 头）。用户模式下 `accountId` 可省略，服务端会从 token 推导当前用户的交易账户；
+前端携带 Privy access token（`Authorization: Bearer <token>` 或 `privy-token` 头）。
+用户模式下 `accountId` 可省略，服务端会从 token 推导当前用户的交易账户；
 若显式传 `accountId`，必须属于本人，否则返回 401/403。匿名请求返回 401。
 
-**test/dev 联调可选鉴权**（仅 `FUND_FLOW_AUTH_OPTIONAL=true` 的环境，生产不配置）：
-与 WS 端 `WEBSOCKET_DEPOSIT_AUTH_OPTIONAL` 口径一致，无 token 时可省略 `Authorization`/`privy-token`，
-但此时**必须显式传 `accountId`**（路由强制要求，避免无凭证遍历枚举他人账户），否则返回 400。
-坏 token（验签失败）绝不降级放行，仍返回 401。
+各环境鉴权策略：
 
-| 环境 | 开关 | 无 token + accountId | 无 token + 无 accountId | 坏 token |
-| --- | --- | --- | --- | --- |
-| test | `FUND_FLOW_AUTH_OPTIONAL=true` | 200（按传入 accountId 查） | 400 | 401 |
-| 生产（默认） | 未配置 | 401 | 401 | 401 |
+| 环境 | 鉴权策略 |
+| --- | --- |
+| Test | 无 token 时可访问，但**必须显式传 `accountId`**，否则返回 400（便于本地调试） |
+| Production | 必须携带有效 Privy token，无 token 一律 401 |
 
-Test 示例（带 Privy token，推荐）：
+请求示例：
 
 ```text
 GET https://api-test.mulletfinance.xyz/api/fund-flow/history
 Authorization: Bearer <PRIVY_ACCESS_TOKEN>
-```
-
-Test 示例（可选模式，无 token 联调）：
-
-```text
-GET https://api-test.mulletfinance.xyz/api/fund-flow/history?accountId=137619966
 ```
 
 Query 参数：
@@ -400,10 +385,9 @@ export interface FundFlowRecord {
 
 同一个 `depositId` 会对应多条 Ledger 事件。页面展示一笔入金一行时，需要按 `depositId` 聚合。
 
-### 4.3 `depositStatus` / `depositConfirmations` 语义（事件时刻快照）
+### 4.3 `depositStatus` 语义
 
-`depositStatus` 是**这条 Ledger 事件发生时刻**的入金订单状态，不是订单现在的状态。
-同一笔入金的三条事件各自记录当时的快照：
+`depositStatus` 是**这条 Ledger 事件发生时刻**的入金订单状态。同一笔入金的多条事件各自记录当时的快照：
 
 | eventType | depositStatus | depositConfirmations |
 | --- | --- | --- |
@@ -411,8 +395,9 @@ export interface FundFlowRecord {
 | `deposit_confirming` | `confirming`（确认中） | 事件记录的确认数 |
 | `deposit_completed` | `completed`（完成） | 达到阈值（如 19） |
 
+示例（同一笔入金按时间排序的事件）：
+
 ```json
-// 同一笔入金（DEP-xxx）按时间排序的三条事件
 [
   { "id": 258, "eventType": "deposit_detected",    "depositStatus": "pending",    "depositConfirmations": 0 },
   { "id": 260, "eventType": "deposit_confirming",  "depositStatus": "confirming", "depositConfirmations": 8 },
@@ -420,8 +405,8 @@ export interface FundFlowRecord {
 ]
 ```
 
-> ⚠️ 注意：`balance_updated`、`trading_enabled` 等非状态迁移事件共享同一个
-> `depositId`，它们的 `depositStatus` 回退为订单当前状态（可用于判断整笔单是否已到账）。
+> 注意：`balance_updated`、`trading_enabled` 等非状态迁移事件共享同一个 `depositId`，
+> 它们的 `depositStatus` 为订单当前状态（可用于判断整笔单是否已到账）。
 
 页面聚合时：**用 `eventType` 区分行类型**（展示"检测/确认中/到账"），用最新的
 `deposit_completed` 行的 `depositStatus` 作为整笔入金的当前状态。
@@ -492,7 +477,7 @@ Map<string, DepositStatusUpdate> // key = depositId
 
 ### 6.3 HTTP 错误
 
-未携带任何凭证（匿名请求，生产默认强制）：
+未携带任何凭证（匿名请求）：
 
 ```json
 {
@@ -502,7 +487,7 @@ Map<string, DepositStatusUpdate> // key = depositId
 }
 ```
 
-携带了无效/过期的 Privy token，或 `accountId` 不属于当前用户（坏凭证一律不降级）：
+携带无效/过期的 Privy token，或 `accountId` 不属于当前用户：
 
 ```json
 {
@@ -512,7 +497,7 @@ Map<string, DepositStatusUpdate> // key = depositId
 }
 ```
 
-服务通道（内部服务调用）未显式传 `accountId`：
+无 `accountId` 且服务端无法推导账户（仅 Test 环境无 token 时可能触发）：
 
 ```json
 {
@@ -522,9 +507,6 @@ Map<string, DepositStatusUpdate> // key = depositId
 }
 ```
 
-可选鉴权模式（仅 test/dev `FUND_FLOW_AUTH_OPTIONAL=true`）下无 token 且未传 `accountId`：
-同样返回 400（口径与上一条一致），防止无凭证遍历枚举他人账户。
-
 服务端查询异常：
 
 ```json
@@ -533,7 +515,7 @@ Map<string, DepositStatusUpdate> // key = depositId
 }
 ```
 
-前端收到非 2xx 时保留已有列表并显示重试入口，不得清空为“暂无记录”。
+前端收到非 2xx 时保留已有列表并显示重试入口，不得清空为"暂无记录"。
 
 ## 7. 最小接入示例
 
@@ -611,17 +593,3 @@ export function useDepositUpdates(
 - [ ] HTTP History 未登录/匿名请求收到 401 时提示登录，不清空已有列表。
 - [ ] 显示真实源链和源币种，不使用 settlement 字段替代。
 - [ ] 金额不使用浮点数计算。
-
-## 9. 验证状态
-
-| 项目 | 状态 |
-| --- | --- |
-| WS `connected`、`authenticated`、入金消息 envelope、心跳和错误文案 | 已对照后端代码；`connected` 与缺 token 错误已在 Test 实测 |
-| Ethereum `32/32`、TRON `19/19`、Solana finalized 状态流 | 已使用真实主网交易在 Test 实测 |
-| HTTP envelope、字段名、ISO `createdAt`、分页 | 已使用 Test API 实测 |
-| HTTP History 鉴权恢复（匿名 401 / 有效 Privy token 可查 / `accountId` 归属校验） | 已由自动化测试覆盖；`default-deny` 与 `fund-flow-auth` 回归通过 |
-| HTTP History 可选鉴权（test `FUND_FLOW_AUTH_OPTIONAL=true`：无 token+accountId=200、无 token+无 accountId=400、坏 token=401） | 已使用 Test API 实测通过 |
-| `chain=tron&token=USDT` 过滤 | 已使用 Test API 实测 |
-| `depositStatus` 事件时刻快照（detected=pending/0、confirming、completed） | 已使用 Test API 实测（同笔 TRON 入金 258/260/262 三条事件） |
-| source 与 settlement 字段分离 | 已由自动化测试及 Test 实际响应验证 |
-| 前端断线重连、状态合并、页面展示 | 由前端按第 8 节完成联调验收 |
