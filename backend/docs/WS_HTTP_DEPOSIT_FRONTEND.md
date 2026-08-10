@@ -211,15 +211,31 @@ export interface WebSocketErrorMessage {
 GET /api/fund-flow/history
 ```
 
-该接口已恢复鉴权。前端必须携带 Privy access token（`Authorization: Bearer <token>` 或
+该接口已恢复鉴权。前端携带 Privy access token（`Authorization: Bearer <token>` 或
 `privy-token` 头）。用户模式下 `accountId` 可省略，服务端会从 token 推导当前用户的交易账户；
 若显式传 `accountId`，必须属于本人，否则返回 401/403。匿名请求返回 401。
 
-Test 示例：
+**test/dev 联调可选鉴权**（仅 `FUND_FLOW_AUTH_OPTIONAL=true` 的环境，生产不配置）：
+与 WS 端 `WEBSOCKET_DEPOSIT_AUTH_OPTIONAL` 口径一致，无 token 时可省略 `Authorization`/`privy-token`，
+但此时**必须显式传 `accountId`**（路由强制要求，避免无凭证遍历枚举他人账户），否则返回 400。
+坏 token（验签失败）绝不降级放行，仍返回 401。
+
+| 环境 | 开关 | 无 token + accountId | 无 token + 无 accountId | 坏 token |
+| --- | --- | --- | --- | --- |
+| test | `FUND_FLOW_AUTH_OPTIONAL=true` | 200（按传入 accountId 查） | 400 | 401 |
+| 生产（默认） | 未配置 | 401 | 401 | 401 |
+
+Test 示例（带 Privy token，推荐）：
 
 ```text
 GET https://api-test.mulletfinance.xyz/api/fund-flow/history
 Authorization: Bearer <PRIVY_ACCESS_TOKEN>
+```
+
+Test 示例（可选模式，无 token 联调）：
+
+```text
+GET https://api-test.mulletfinance.xyz/api/fund-flow/history?accountId=137619966
 ```
 
 Query 参数：
@@ -450,7 +466,7 @@ Map<string, DepositStatusUpdate> // key = depositId
 
 ### 6.3 HTTP 错误
 
-未携带任何凭证（匿名请求）：
+未携带任何凭证（匿名请求，生产默认强制）：
 
 ```json
 {
@@ -460,7 +476,7 @@ Map<string, DepositStatusUpdate> // key = depositId
 }
 ```
 
-携带了无效/过期的 Privy token，或 `accountId` 不属于当前用户：
+携带了无效/过期的 Privy token，或 `accountId` 不属于当前用户（坏凭证一律不降级）：
 
 ```json
 {
@@ -479,6 +495,9 @@ Map<string, DepositStatusUpdate> // key = depositId
   "msg": "内部服务调用必须显式传账户 ID"
 }
 ```
+
+可选鉴权模式（仅 test/dev `FUND_FLOW_AUTH_OPTIONAL=true`）下无 token 且未传 `accountId`：
+同样返回 400（口径与上一条一致），防止无凭证遍历枚举他人账户。
 
 服务端查询异常：
 
@@ -575,6 +594,7 @@ export function useDepositUpdates(
 | Ethereum `32/32`、TRON `19/19`、Solana finalized 状态流 | 已使用真实主网交易在 Test 实测 |
 | HTTP envelope、字段名、ISO `createdAt`、分页 | 已使用 Test API 实测 |
 | HTTP History 鉴权恢复（匿名 401 / 有效 Privy token 可查 / `accountId` 归属校验） | 已由自动化测试覆盖；`default-deny` 与 `fund-flow-auth` 回归通过 |
+| HTTP History 可选鉴权（test `FUND_FLOW_AUTH_OPTIONAL=true`：无 token+accountId=200、无 token+无 accountId=400、坏 token=401） | 已使用 Test API 实测通过 |
 | `chain=tron&token=USDT` 过滤 | 已使用 Test API 实测 |
 | source 与 settlement 字段分离 | 已由自动化测试及 Test 实际响应验证 |
 | 前端断线重连、状态合并、页面展示 | 由前端按第 8 节完成联调验收 |
