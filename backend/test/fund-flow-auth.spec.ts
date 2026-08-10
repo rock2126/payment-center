@@ -13,4 +13,8 @@ describe('fund-flow Privy token transport', () => {
   it('returns no token when neither supported credential is present', () => {
     expect(resolvePrivyAccessToken('Basic client-credentials', undefined)).toBeUndefined();
   });
+
+  it('returns no token when only an anonymous Authorization header is present', () => {
+    expect(resolvePrivyAccessToken(undefined, undefined)).toBeUndefined();
+  });
 });

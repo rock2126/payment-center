@@ -34,8 +34,8 @@ import { logAdminAudit } from '../utils/admin-auth';
 const fundFlowRoutes = new Hono<{
   Bindings: Env;
   Variables: {
-    /** 'service' = Java 交易服务/运营后台内部调用；'user' = 已验签的 Privy 用户 */
-    authMode: 'service' | 'user';
+    /** 'service' = Java 交易服务/运营后台内部调用；'user' = 已验签的 Privy 用户；'optional' = 可选模式（仅 test/dev 开关开启）下无 token 的请求 */
+    authMode: 'service' | 'user' | 'optional';
     /** authMode === 'user' 时为 Privy token 里的 userId */
     privyUserId?: string;
   };
@@ -110,6 +110,15 @@ fundFlowRoutes.use('*', async (c, next) => {
     } catch {
       // 落到下面的 401，不泄漏具体原因
     }
+    // token 验签失败 → 即使是可选模式也拒绝（坏凭证 ≠ 无凭证，不能降级放行）
+    return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
+  }
+
+  // 无 token：可选模式（仅 test/dev 显式开 FUND_FLOW_AUTH_OPTIONAL=true）放行到路由层，
+  // 由路由强制要求显式 accountId；未开开关（生产）保持强制 401。
+  if (String(c.env.FUND_FLOW_AUTH_OPTIONAL ?? '').trim().toLowerCase() === 'true') {
+    c.set('authMode', 'optional');
+    return next();
   }
 
   return c.json({ success: false, code: 401, msg: 'Unauthorized' }, 401);
@@ -128,10 +137,12 @@ async function resolveCallerAccountId(
   c: any,
   requestedId: string | undefined,
 ): Promise<{ accountId: string } | { error: Response }> {
-  if (c.get('authMode') === 'service') {
+  if (c.get('authMode') === 'service' || c.get('authMode') === 'optional') {
     if (!requestedId) {
       return { error: c.json({ success: false, code: 400, msg: '内部服务调用必须显式传账户 ID' }, 400) };
     }
+    // optional 模式与 service 同权（按传入 id 查）——仅 test/dev 开关开启时生效，
+    // 且强制要求显式 accountId，避免无凭证枚举遍历他人账户。
     return { accountId: requestedId };
   }
 
@@ -162,7 +173,7 @@ async function assertOwnsOrderRow(
   c: any,
   row: { userId?: string | null; tradeAccountId?: string | null },
 ): Promise<Response | null> {
-  if (c.get('authMode') === 'service') return null;
+  if (c.get('authMode') === 'service' || c.get('authMode') === 'optional') return null;
 
   const privyUserId = (c.get('privyUserId') as string | undefined) ?? '';
   const candidates = [row.tradeAccountId, row.userId].filter(Boolean) as string[];

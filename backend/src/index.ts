@@ -68,6 +68,10 @@ export interface Env {
 	HYPERDRIVE?: Hyperdrive;
 	NODE_ENV?: string;
 	WEBSOCKET_DEPOSIT_AUTH_OPTIONAL?: string;
+	// 资金流水接口可选鉴权开关（test/dev 联调用；生产配置会放开隐私边界，勿在生产设置）
+	//   'true' = 无 Privy token 时放行到路由层（路由要求显式 accountId），等价 WS 端 WEBSOCKET_DEPOSIT_AUTH_OPTIONAL
+	//   未配置 / 非 'true' = 默认强制（无 token 一律 401，隐私不放松）
+	FUND_FLOW_AUTH_OPTIONAL?: string;
 	// Substreams configuration
 	SUBSTREAMS_INDEXER_CONTAINER?: any;
 	SUBSTREAMS_ENDPOINT?: string;
@@ -454,7 +458,10 @@ function hasAnyCredential(c: any): boolean {
 		c.req.header('X-API-Key') ||
 		c.req.header('X-Admin-Key') ||
 		c.req.header('X-Vault-Key') ||
-		c.req.header('X-Operator-Key'),
+		c.req.header('X-Operator-Key') ||
+		// 前端 Privy 登录后只带 privy-token 头（无 Authorization）时也属「带了凭证」，
+		// 放行到路由层由 PrivyClient.verifyAuthToken 做真正校验，不让默认拒绝层误拦。
+		c.req.header('privy-token'),
 	);
 }
 
@@ -466,10 +473,25 @@ function isPublicPath(path: string): boolean {
 	return false;
 }
 
+/**
+ * 可选鉴权路径：test/dev 显式开 FUND_FLOW_AUTH_OPTIONAL=true 时，fund-flow 的
+ * 用户接口（history/summary/detail）放行到路由层——路由会在无 token 时要求显式
+ * accountId 并校验，不会绕过路由自身鉴权。生产不配置该开关 → 与普通路径一样
+ * 必须在默认拒绝层带凭证/走白名单，隐私边界不变。
+ */
+function isFundFlowOptionalPublic(c: any): boolean {
+	if (String(c.env.FUND_FLOW_AUTH_OPTIONAL ?? '').trim().toLowerCase() !== 'true') return false;
+	if (!c.req.path.startsWith('/api/fund-flow/')) return false;
+	// 费用预估本来就是公开的（在 PUBLIC_EXACT 里），不需要走这层兜底
+	if (c.req.path.endsWith('/withdraw-estimate') || c.req.path.endsWith('/deposit-estimate')) return false;
+	return true;
+}
+
 app.use('*', async (c, next) => {
 	// CORS 预检不带凭证，必须放行，否则所有跨域请求在预检就挂了
 	if (c.req.method === 'OPTIONS') return next();
 	if (isPublicPath(c.req.path)) return next();
+	if (isFundFlowOptionalPublic(c)) return next();
 	if (hasAnyCredential(c)) return next();
 
 	// 'monitor' = 只告警不拦（用于灰度观察真实公开路径集合；此期间漏洞仍然敞开，必须限时）

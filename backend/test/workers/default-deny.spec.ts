@@ -145,6 +145,50 @@ describe('挂载层默认拒绝', () => {
 	});
 });
 
+describe('fund-flow 可选鉴权（FUND_FLOW_AUTH_OPTIONAL=true，仅 test/dev 联调用）', () => {
+	// 与 WS 端 WEBSOCKET_DEPOSIT_AUTH_OPTIONAL 口径一致：开关开启时无凭证请求放行到
+	// 路由层（路由仍强制要求显式 accountId），生产不配置 → 默认强制 401。
+	const optionalEnv = () => env({ FUND_FLOW_AUTH_OPTIONAL: 'true' });
+
+	async function reqWithEnv(path: string, e: any, init?: RequestInit) {
+		return worker.fetch(new Request(`https://api.example.test${path}`, init), e, ctx());
+	}
+
+	it('开启开关后 /api/fund-flow/history 无凭证也放行到路由层（不是默认拒绝的 401）', async () => {
+		const res = await reqWithEnv('/api/fund-flow/history?accountId=xyz', optionalEnv());
+		// 越过默认拒绝层；路由层因缺 D1 binding 等返回其它状态，但不该是 'Authentication required'
+		expect(await blockedByDefaultDeny(res)).toBe(false);
+	});
+
+	it('开启开关后 /api/fund-flow/summary 无凭证也放行到路由层', async () => {
+		const res = await reqWithEnv('/api/fund-flow/summary?userId=xyz', optionalEnv());
+		expect(await blockedByDefaultDeny(res)).toBe(false);
+	});
+
+	it('开启开关后 non-fund-flow 路径仍被默认拒绝', async () => {
+		const res = await reqWithEnv('/api/auto-bridge/process', optionalEnv(), { method: 'POST' });
+		expect(await blockedByDefaultDeny(res)).toBe(true);
+	});
+
+	it('估算端点本来就在白名单，不受开关影响', async () => {
+		const res = await reqWithEnv('/api/fund-flow/deposit-estimate', optionalEnv());
+		expect(await blockedByDefaultDeny(res)).toBe(false);
+	});
+
+	it('未配置开关（生产）时 history 无凭证仍被默认拒绝', async () => {
+		const res = await req('/api/fund-flow/history?accountId=victim');
+		expect(await blockedByDefaultDeny(res)).toBe(true);
+	});
+
+	it('privy-token 头视为凭证（前端只带 privy-token 时不被默认层误拦）', async () => {
+		const res = await req('/api/fund-flow/history?accountId=xyz', {
+			headers: { 'privy-token': 'not-a-real-jwt' },
+		});
+		// 越过默认拒绝层；路由层验签失败后返回自己的 401，不是默认拒绝层的固定文案
+		expect(await blockedByDefaultDeny(res)).toBe(false);
+	});
+});
+
 describe('错误回显脱敏', () => {
 	it('生产环境不回显内部报错细节，只给 traceId', async () => {
 		// 打一个存在但缺 binding 的路径，触发 handler 抛错 → onError

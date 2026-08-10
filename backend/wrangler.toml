@@ -432,6 +432,9 @@ crons = [
 [env.test.vars]
 NODE_ENV = "test"
 WEBSOCKET_DEPOSIT_AUTH_OPTIONAL = "true"
+# 资金流水 HTTP 接口可选鉴权（联调用，与 WS 端口径一致）：
+# test 无 Privy token 时放行到路由层（路由强制要求显式 accountId）；生产不配 → 默认强制 401
+FUND_FLOW_AUTH_OPTIONAL = "true"
 # 出金分级闸门阈值（与顶层同值；vars 不继承，缺了会弹部署 warning，代码兜底也是 100）
 WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # 2026-07-18 起 test 用独立 Privy App（与生产 cmbzwhjss… 隔离）；配套 secret：PRIVY_APP_SECRET
