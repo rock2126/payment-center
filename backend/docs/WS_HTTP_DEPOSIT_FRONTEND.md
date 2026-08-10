@@ -17,10 +17,10 @@
 1. Privy 登录并取得 access token
 2. 调用 HTTP History 获取入金历史（携带 token，显式传 accountId）
 3. 建立 WebSocket 连接
-4. 发送 authenticate 消息（Production；Test 也可直接 subscribe）
+4. 发送 subscribe 订阅 deposits:<tradeAccountId>（必要时先 authenticate）
 5. 接收 detected / confirming / completed 状态
 6. 收到 completed 后刷新 HTTP History
-7. WebSocket 重连并认证成功后刷新 HTTP History
+7. WebSocket 重连后重新 subscribe（并重新认证成功后）刷新 HTTP History
 ```
 
 HTTP 是持久化数据源，WebSocket 用于实时状态更新。
@@ -47,9 +47,32 @@ const socket = new WebSocket('wss://api-test.mulletfinance.xyz/ws/connect')
 }
 ```
 
-### 3.2 认证
+### 3.2 连接与订阅
 
-连接成功后发送 Privy access token：
+**必须发送 `subscribe` 消息订阅入金频道**（频道名带 `tradeAccountId`，必须显式传）：
+
+```json
+{
+  "type": "subscribe",
+  "channel": "deposits:<TRADE_ACCOUNT_ID>"
+}
+```
+
+服务端返回：
+
+```json
+{
+  "type": "subscribed",
+  "channel": "deposits:<TRADE_ACCOUNT_ID>",
+  "timestamp": 1786200000000
+}
+```
+
+> 入金频道名固定为 `deposits:<TRADE_ACCOUNT_ID>`，如 `deposits:137619966`。
+
+**可选：认证（Test 环境非必需；Production 按需）**
+
+连接成功后也可先发送 Privy access token 完成认证：
 
 ```json
 {
@@ -58,7 +81,7 @@ const socket = new WebSocket('wss://api-test.mulletfinance.xyz/ws/connect')
 }
 ```
 
-认证成功后，服务端自动订阅当前用户的入金频道：
+服务端返回：
 
 ```json
 {
@@ -68,14 +91,13 @@ const socket = new WebSocket('wss://api-test.mulletfinance.xyz/ws/connect')
 }
 ```
 
-- 前端不需要传 `tradeAccountId`，也不需要发送 `subscribe`。
-- token 不得放在 WebSocket URL、日志或埋点中。
-- 认证订阅同样依赖 `privy-user → tradeAccountId` 映射：未建立映射的用户会收到
-  `No trade account is bound to this user` 错误（见 §3.8）。
+> ⚠️ 认证（`authenticate`）依赖 `privy-user → tradeAccountId` 映射：未建立映射的用户会收到
+> `No trade account is bound to this user` 错误（见 §3.8）。
+> 订阅（`subscribe`）本身只在 Test 环境（`WEBSOCKET_DEPOSIT_AUTH_OPTIONAL=true`）
+> 对 deposits 频道放行；Production 直接 subscribe 会被拒绝（返回
+> `Deposit channels are assigned after authentication`）。
 
-> **Test/Production 差异**：Test 环境开启了 `WEBSOCKET_DEPOSIT_AUTH_OPTIONAL=true`，
-> 客户端也可以**不认证、直接 `subscribe` 到 `deposits:<tradeAccountId>`**（联调用，可监听任意账户）。
-> Production 必须走 `authenticate` 认证订阅，直接 subscribe 会被拒绝。
+- token 不得放在 WebSocket URL、日志或埋点中。
 
 ### 3.3 入金状态消息
 
@@ -185,8 +207,8 @@ detected < confirming < completed
 ### 3.7 重连
 
 - 建议 3 秒后重连，最多连续重试 10 次。
-- 每次重连必须重新获取 Privy token 并发送 `authenticate`。
-- 收到 `authenticated` 后立即刷新 HTTP History。
+- **每次重连成功后必须重新发送 `subscribe`**（订阅 `deposits:<TRADE_ACCOUNT_ID>`）；如做认证，也需重新发送 `authenticate`。
+- 收到 `subscribed`（或 `authenticated`）后立即刷新 HTTP History。
 - WebSocket 不可用时保留 HTTP 页面和历史记录。
 
 ### 3.8 错误消息
@@ -204,6 +226,7 @@ export interface WebSocketErrorMessage {
 | `Authentication token required` | 重新获取 token；无 token 时关闭连接 |
 | `Invalid or expired authentication token` | 刷新登录态并重连 |
 | `No trade account is bound to this user` | 停止重连并提示账户未绑定 |
+| `Deposit channels are assigned after authentication` | 该环境不允许直接 subscribe，改用 authenticate 认证 |
 | `Authentication service unavailable` | 保留 HTTP 页面，稍后重连 |
 | 其他错误 | 记录脱敏日志，保留 HTTP 页面 |
 
@@ -551,9 +574,8 @@ Map<string, DepositStatusUpdate> // key = depositId
 
 ## 7. 最小接入示例
 
-> Test 环境（`WEBSOCKET_DEPOSIT_AUTH_OPTIONAL=true`）联调时，可简化跳过认证：
-> 连接后在 `open` 里直接发送 `{"type":"subscribe","channel":"deposits:<tradeAccountId>"}`，
-> 无需 `authenticate`（见 §3.2）。下方示例为生产标准的认证流程。
+> 连接后**必须发送 `subscribe`** 订阅入金频道（Test 环境可跳过认证；Production 需先
+> `authenticate` 再订阅，见 §3.2）。
 
 ```tsx
 import { useEffect, useRef, useState } from 'react'
@@ -561,6 +583,7 @@ import { getAccessToken } from '@privy-io/react-auth'
 
 export function useDepositUpdates(
   wsUrl: string,
+  tradeAccountId: string,   // 必填：当前登录用户的交易账户 ID
   onCompleted: () => void,
 ) {
   const [connected, setConnected] = useState(false)
@@ -572,15 +595,21 @@ export function useDepositUpdates(
     socketRef.current = socket
 
     socket.addEventListener('open', async () => {
-      const token = await getAccessToken()
-      if (!token) return socket.close(4001, 'Not authenticated')
-      socket.send(JSON.stringify({ type: 'authenticate', token }))
+      // Test 环境联调可省略 authenticate（如不需要也可以不获取 token）
+      // const token = await getAccessToken()
+      // if (token) socket.send(JSON.stringify({ type: 'authenticate', token }))
+
+      // 必须订阅入金频道（频道名 = deposits:<tradeAccountId>）
+      socket.send(JSON.stringify({
+        type: 'subscribe',
+        channel: `deposits:${tradeAccountId}`,
+      }))
     })
 
     socket.addEventListener('message', (event) => {
       const message = JSON.parse(event.data)
 
-      if (message.type === 'authenticated') {
+      if (message.type === 'subscribed' || message.type === 'authenticated') {
         setConnected(true)
         return
       }
@@ -607,7 +636,7 @@ export function useDepositUpdates(
       socket.close()
       socketRef.current = null
     }
-  }, [wsUrl, onCompleted])
+  }, [wsUrl, tradeAccountId, onCompleted])
 
   return { connected, updates }
 }
@@ -616,16 +645,15 @@ export function useDepositUpdates(
 ## 8. 前端验收清单
 
 - [ ] Test 构建连接 Test HTTP 和 Test WS。
-- [ ] WebSocket 建立后发送 Privy `authenticate`（Production 必需；Test 也可直接 subscribe）。
-- [ ] 收到 `authenticated` 后认为实时订阅就绪。
+- [ ] WebSocket 建立后**发送 `subscribe` 订阅 `deposits:<tradeAccountId>`**。
+- [ ] 收到 `subscribed` 后认为实时订阅就绪（如走认证则等待 `authenticated`）。
 - [ ] 使用 HTTP History 加载首屏和分页（携带 Privy Bearer token，**显式传 accountId**）。
-- [ ] Test 联调验证直接 `subscribe`（无 authenticate）也能收到入金消息。
 - [ ] 使用 `depositId` 合并实时消息和历史事件。
 - [ ] 状态只能 `detected → confirming → completed`。
 - [ ] confirming 展示 `confirmations/requiredConfirmations`。
 - [ ] 只在 `completed` 展示到账成功。
 - [ ] completed 后刷新 HTTP History。
-- [ ] WS 重连认证后刷新 HTTP History。
+- [ ] **WS 重连后重新 `subscribe`**（并重新认证成功后）刷新 HTTP History。
 - [ ] WS 离线时仍能查看 HTTP History。
 - [ ] HTTP History 未登录/匿名请求收到 401 时提示登录，不清空已有列表。
 - [ ] 显示真实源链和源币种，不使用 settlement 字段替代。
