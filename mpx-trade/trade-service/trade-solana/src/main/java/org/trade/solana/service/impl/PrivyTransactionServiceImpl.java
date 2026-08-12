@@ -236,11 +236,33 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
     /** 重试次数上限：超过则标记 FAILED 终态，防止"有毒"交易（如余额不足、永不可能成功）无限重试拖垮调度线程 */
     private static final int MAX_RETRY_COUNT = 10;
 
+    /** 热钱包资金不足错误特征（Safeheron 9026 Insufficient amount / 余额不足 / 资金不足）：
+     *  可恢复的临时状态，不参与重试上限熔断——保持 RETRY 等补仓，避免被误判终态后永远卡死。 */
+    private static boolean isHotWalletInsufficient(PrivyTransactionEntity entity) {
+        String reason = entity.getFailReason();
+        if (reason == null || reason.isEmpty()) return false;
+        return reason.contains("9026")
+            || reason.toLowerCase().contains("insufficient")
+            || reason.contains("余额不足")
+            || reason.contains("资金不足");
+    }
+
     @Override
     public boolean retryTransaction(PrivyTransactionEntity entity) {
         try {
             Integer rc = entity.getRetryCount();
             if (rc != null && rc >= MAX_RETRY_COUNT) {
+                // ⚠️ 热钱包资金不足：不标记 FAILED 终态，保持 RETRY 等运维补仓后继续重试
+                //（资金不足是平台侧可恢复的临时状态，判死会触发 MUSD 退回 + trade-core 置终态，
+                //   用户需重新发起；补仓后本记录即可恢复出金）。
+                if (isHotWalletInsufficient(entity)) {
+                    entity.setRetryCount(rc + 1);
+                    entity.setUpdatedAt(System.currentTimeMillis());
+                    this.updateById(entity);
+                    log.warn("[retryTransaction] 热钱包资金不足，跳过重试上限熔断、保持 RETRY 等补仓: id={}, retryCount={}",
+                            entity.getId(), rc + 1);
+                    return false;
+                }
                 entity.setStatus(PrivyTransactionStatus.FAILED);
                 entity.setUpdatedAt(System.currentTimeMillis());
                 this.updateById(entity);
