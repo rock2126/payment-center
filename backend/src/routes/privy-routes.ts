@@ -908,6 +908,21 @@ export function createCoboRoutes() {
             return c.json({ success: false, error: `Safeheron hot wallet not configured for chain: ${detectedChain} tier:${useL2 ? 'L2' : 'L1'} (${walletIdKey} / ${walletAddrKey})` }, 500);
           }
 
+          // ⛽ TRON 出金前租能量：出金热钱包（Safeheron 托管）发 TRC-20 需要 Energy。
+          //    走 CatFee（主）/ TronSave（备）租 65,000 能量/1h（TRC20_TRANSFER_ENERGY），
+          //    避免热钱包烧 TRX（自烧 ~13 TRX/笔，比租赁贵 ~3 倍）。
+          //    目标地址用 env 配置的 TRON 出金热钱包地址（SAFEHERON_HOT_WALLET_ADDRESS_TRON[_L2]）。
+          //    租赁失败不阻断出金：Safeheron 侧仍可走 Gas Service / 烧 TRX 兜底，仅记录日志。
+          if (detectedChain === 'tron') {
+            try {
+              const { ensureEnergyForCollection } = await import('../services/tron-energy.service');
+              const er = await ensureEnergyForCollection(hotWalletAddress, c.env, 65_000);
+              console.log(`[Withdraw:Safeheron] ⚡ TRON energy: ${er.action} ready=${er.energyReady} for hot wallet ${hotWalletAddress} (orderId=${er.txHash ?? 'none'})`);
+            } catch (energyErr: any) {
+              console.warn(`[Withdraw:Safeheron] ⚡ TRON energy ensure failed for hot wallet ${hotWalletAddress}: ${energyErr?.message ?? energyErr}`);
+            }
+          }
+
           const { createTransactionService } = await import('../services/safeheron/transaction.service');
           const txService = createTransactionService(c.env as any);
           let sfResult;
