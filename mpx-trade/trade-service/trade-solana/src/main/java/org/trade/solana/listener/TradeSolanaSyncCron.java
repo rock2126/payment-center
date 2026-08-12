@@ -138,6 +138,22 @@ public class TradeSolanaSyncCron {
         // 终态失败本就不该重试，直接放行上报（如 MUSD 尚未退回会走 attemptMusdRefund 等待，不回刷接口）。
         PrivyTransactionEntity ptx = isWithdraw ? privyTransactionService.getBySyncSolanaId(entity.getId()) : null;
         boolean withdrawTerminalFailed = ptx != null && PrivyTransactionStatus.FAILED.equals(ptx.getStatus());
+
+        // ⚠️ 热钱包资金不足（Safeheron 9026 Insufficient amount / 余额不足）：**不置终态、不 MUSD 退回**，
+        // 保持 pending 卡着，等运维补仓后由本任务继续重试。资金不足是平台侧可恢复的临时状态，
+        // 不应把用户出金单判死（判死会触发 trade-core 退回出金金额，用户需重新发起）。
+        // 识别依据：privy_transaction.fail_reason 里含 9026 / Insufficient / 余额不足 / 资金不足。
+        if (isWithdraw && ptx != null && ptx.getFailReason() != null
+                && (ptx.getFailReason().contains("9026")
+                    || ptx.getFailReason().toLowerCase().contains("insufficient")
+                    || ptx.getFailReason().contains("余额不足")
+                    || ptx.getFailReason().contains("资金不足"))) {
+            log.warn("出金热钱包资金不足，保持 pending 等待补仓重试: syncId={}, requestId={}, fails={}, failReason={}",
+                    entity.getId(), ptx.getRequestId(), fails,
+                    ptx.getFailReason().length() > 200 ? ptx.getFailReason().substring(0, 200) : ptx.getFailReason());
+            return;
+        }
+
         // 出金放弃前要先完成 MUSD 退回（拿最终 hash 回调），达阈值后每轮都尝试推进（或终态失败直接放行），
         // 不按 %5 稀释（此时重试节奏已在梯度冷却上限，不会刷接口）；其余类型维持原节奏。
         if (isWithdraw ? (!withdrawTerminalFailed && fails < POISON_REPORT_THRESHOLD)

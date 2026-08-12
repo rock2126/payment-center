@@ -965,9 +965,21 @@ export function createCoboRoutes() {
           } catch (sfErr: any) {
             // 错误富化：出金热钱包（地址+accountKey+分档）、币种、目的地，直接透传给 Java 日志
             const ctx = `fromWallet=${hotWalletAddress} (accountKey=${hotWalletId}, tier=${useL2 ? 'L2' : 'L1'}, env=${walletIdKey}) coin=${coinKey} to=${toAddress} amount=${netWithdrawAmount} dest=${sfWhitelistKey ? 'WHITELIST' : 'ONE_TIME_ADDRESS'}`;
-            console.error(`[Withdraw:Safeheron] create failed: ${sfErr?.message} | ${ctx}`);
-            await failSafeheronAccounting(`Safeheron create failed: ${sfErr?.message ?? sfErr}`);
-            throw new Error(`${sfErr?.message ?? sfErr} | ${ctx}`);
+            const sfMsg = String(sfErr?.message ?? sfErr ?? '');
+            console.error(`[Withdraw:Safeheron] create failed: ${sfMsg} | ${ctx}`);
+
+            // ⚠️ 热钱包资金不足（Safeheron 9026 Insufficient amount / 余额不足）：**不标记 failed**，
+            // 保持 pending 卡着，等运维补仓后由 Java 重试（Java 侧对非终态错误置 RETRY 继续重试）。
+            // 标记 failed 会触发 MUSD 退回 + trade-core 置终态，用户需重新发起——但资金不足是
+            // 平台侧可恢复的临时状态，不应把用户出金单判死。其余错误（真失败）仍走 failSafeheronAccounting。
+            const isHotWalletInsufficient =
+              /9026|insufficient amount|insufficient balance|余额不足|资金不足/i.test(sfMsg);
+            if (!isHotWalletInsufficient) {
+              await failSafeheronAccounting(`Safeheron create failed: ${sfMsg}`);
+            } else {
+              console.warn(`[Withdraw:Safeheron] ⏸️ 热钱包资金不足，出金保持 pending 等待补仓重试: requestId=${requestId} | ${ctx}`);
+            }
+            throw new Error(`${sfMsg} | ${ctx}`);
           }
 
           const { markSafeheronWithdrawalSubmitted } = await import('../services/safeheron-withdrawal-accounting');
