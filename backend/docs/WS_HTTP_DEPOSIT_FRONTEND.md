@@ -95,12 +95,13 @@ ws://api-test.mulletfinance.xyz/ws/connect
 
 **可选：认证（Test 环境非必需；Production 按需）**
 
-连接成功后也可先发送 Privy access token 完成认证：
+连接成功后也可先发送 Privy access token 完成认证。**推荐显式传 `tradeAccountId`**：
 
 ```json
 {
   "type": "authenticate",
-  "token": "<PRIVY_ACCESS_TOKEN>"
+  "token": "<PRIVY_ACCESS_TOKEN>",
+  "tradeAccountId": "<TRADE_ACCOUNT_ID>"
 }
 ```
 
@@ -110,6 +111,7 @@ ws://api-test.mulletfinance.xyz/ws/connect
 | --- | --- | --- |
 | `type` | string | 固定 `authenticate` |
 | `token` | string | Privy access token |
+| `tradeAccountId` | string | 可选。当前登录用户的交易账户 ID。**无 `privy-user` 映射的存量用户（历史预建/Java 侧建钱包）必须显式传**，否则认证失败 |
 
 服务端返回：
 
@@ -129,8 +131,10 @@ ws://api-test.mulletfinance.xyz/ws/connect
 | `channel` | string | 认证后分配的入金频道名 |
 | `timestamp` | number | 毫秒时间戳 |
 
-> ⚠️ 认证（`authenticate`）依赖 `privy-user → tradeAccountId` 映射：未建立映射的用户会收到
-> `No trade account is bound to this user` 错误（见 §3.8）。
+> ⚠️ 认证（`authenticate`）优先从 `privy-user → tradeAccountId` 映射推导账户；推导不到时，
+> 若显式传了 `tradeAccountId` 且服务端处于 `WALLET_OWNERSHIP_ENFORCE=monitor` 逃生阀
+> （test/prod 均已开启），则采用显式值并打日志放行。**因此无映射用户必须显式传 `tradeAccountId`**。
+> 若该 DID 明确绑着另一个账户（真攻击），显式传参也不能覆盖，仍会拒绝。
 > 订阅（`subscribe`）本身只在 Test 环境（`WEBSOCKET_DEPOSIT_AUTH_OPTIONAL=true`）
 > 对 deposits 频道放行；Production 直接 subscribe 会被拒绝（返回
 > `Deposit channels are assigned after authentication`）。
@@ -256,8 +260,8 @@ detected < confirming < completed
 | --- | --- |
 | `Authentication token required` | 重新获取 token；无 token 时关闭连接 |
 | `Invalid or expired authentication token` | 刷新登录态并重连 |
-| `No trade account is bound to this user` | 停止重连并提示账户未绑定 |
-| `Deposit channels are assigned after authentication` | 该环境不允许直接 subscribe，改用 authenticate 认证 |
+| `No trade account is bound to this user` | 该用户无 `privy-user` 映射。**authenticate 时显式传 `tradeAccountId`** 可避免（monitor 逃生阀放行）；仍失败则停止重连并提示账户未绑定 |
+| `Deposit channels are assigned after authentication` | 该环境不允许直接 subscribe，改用 authenticate 认证（并显式传 `tradeAccountId`） |
 | `Authentication service unavailable` | 保留 HTTP 页面，稍后重连 |
 | 其他错误 | 记录脱敏日志，保留 HTTP 页面 |
 
@@ -278,8 +282,9 @@ GET /api/fund-flow/history
   映射查找该 Privy 用户绑定的交易账户。**该映射只在用户通过前端 Privy 登录创建钱包时写入**；
   未建立映射的用户（如历史预建钱包、Java 侧建钱包）推导会失败并返回 403
   （`未查询到当前登录用户的账户绑定关系`）。因此前端必须显式传 `accountId`。
-- 显式传 `accountId` 时，服务端校验其属于当前登录用户（映射校验，fail-closed），
-  不属于则返回 401/403。
+- 显式传 `accountId` 时，服务端校验其属于当前登录用户（映射校验，fail-closed）。
+  服务端处于 `WALLET_OWNERSHIP_ENFORCE=monitor` 逃生阀（test/prod 均已开启）时，
+  **无 `privy-user` 映射的存量用户显式传 `accountId` 会放行**（打日志）；不属于则返回 401/403。
 
 匿名请求返回 401。
 
@@ -515,7 +520,8 @@ HTTP display:   "9.980000"
 }
 ```
 
-> 前端**必须显式传 `accountId`** 可避免此场景。
+> 前端**必须显式传 `accountId`** 可避免此场景。服务端处于 `WALLET_OWNERSHIP_ENFORCE=monitor`
+> 逃生阀（test/prod 均已开启）时，无映射用户显式传 `accountId` 会放行。
 
 无 `accountId` 且服务端无法推导账户（仅 Test 环境无 token 时可能触发）：
 
@@ -542,6 +548,7 @@ HTTP display:   "9.980000"
 - [ ] Test 构建连接 Test HTTP 和 Test WS。
 - [ ] WebSocket 建立后**发送 `subscribe` 订阅 `deposits:<tradeAccountId>`**。
 - [ ] 收到 `subscribed` 后认为实时订阅就绪（如走认证则等待 `authenticated`）。
+- [ ] 走认证时 **authenticate 显式传 `tradeAccountId`**（无 `privy-user` 映射的存量用户必须传）。
 - [ ] 使用 HTTP History 加载首屏和分页（携带 Privy Bearer token，**显式传 accountId**）。
 - [ ] 使用 `depositId` 合并实时消息和历史事件。
 - [ ] 状态只能 `detected → confirming → completed`。
