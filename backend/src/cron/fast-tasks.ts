@@ -9,9 +9,11 @@ import { scanAllWalletDeposits } from '../routes/deposit-monitor';
 import { processTaskRetries } from './task-retry';
 import { pollPendingSafeheronTxs } from './safeheron-tx-poller';
 import { runStrategyDrivenCollection } from './collection-executor';
+import { processPendingDepositConfirmations } from './deposit-confirmation-worker';
 
 export interface FastCronTaskResult {
   depositScan?: { scanned: number; deposits: number; duration: number; error?: string };
+  depositConfirmation?: { scanned: number; updated: number; finalized: number; completed: number; errors: number; error?: string };
   taskRetry?: { scanned: number; retried: number; failed: number; error?: string };
   safeheronPoll?: { scanned: number; updated: number; errors: number; error?: string };
   musdReconcile?: { scanned: number; confirmed: number; failed: number; error?: string };
@@ -88,6 +90,19 @@ export async function runFastCronTasks(env: Env, ctx: ExecutionContext, source: 
   // } catch (error) {
   // 	console.error("❌ Swap order processing failed:", error);
   // }
+
+  // 入金确认数推进：只查已检测到的 pending/confirming 入金的链上确认数并推进（不做全量扫描），
+  // 轻量任务，两个来源都跑。HTTP tick（trade-solana ~10s）跑它能让 WS completed 跟上 ~10s 节奏，
+  // 不再等 * * * * * 每分钟 cron 兜底；cron 来源照常跑（幂等，与 * * * * * 的独立 cron 不冲突）。
+  t = Date.now();
+  try {
+    const r = await processPendingDepositConfirmations(env);
+    result.depositConfirmation = { scanned: r.scanned, updated: r.updated, finalized: r.finalized, completed: r.completed, errors: r.errors };
+  } catch (error: any) {
+    console.error("❌ Deposit confirmation advance failed:", error);
+    result.depositConfirmation = { scanned: 0, updated: 0, finalized: 0, completed: 0, errors: 0, error: error.message };
+  }
+  stepMs.depositConfirmation = Date.now() - t;
 
   t = Date.now();
   try {

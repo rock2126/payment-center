@@ -30,8 +30,8 @@ public class MusdDepositPollingTask {
     @Autowired
     private ITradeCoreCallbackService tradeCoreCallbackService;
 
-    /** 默认每 2 秒轮询一次；fixedDelay 保证上一轮完成前不会并发执行。 */
-    @Scheduled(fixedDelayString = "${musd.deposit.poll-interval-ms:2000}")
+    /** 默认每 10 秒轮询一次；fixedDelay 保证上一轮完成前不会并发执行。 */
+    @Scheduled(fixedDelayString = "${musd.deposit.poll-interval-ms:10000}")
     public void pollMusdDeposits() {
         try {
             PrivyDepositsResponse resp = cfWorkersApiService.getPendingMusdDeposits(100);
