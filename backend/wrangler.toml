@@ -67,6 +67,11 @@ NODE_ENV = "production"
 #   应改回不配置（默认强制鉴权）。
 WEBSOCKET_DEPOSIT_AUTH_OPTIONAL = "true"
 FUND_FLOW_AUTH_OPTIONAL = "true"
+# 钱包归属校验逃生阀：monitor 只放宽「查不到 privy-user 映射」（存量数据缺口，如历史预建/Java 侧建钱包），
+# 放行并打日志；「该 DID 明确绑着另一个账户」（真攻击）与 KV 不可用仍永远拦死。
+# ⚠️ 生产与 test 均开启：存量用户（无 privy-user 映射）才能通过 HTTP fund-flow 与 WS authenticate。
+#    上线后应尽快回填 privy-user 映射并切回 enforce。
+WALLET_OWNERSHIP_ENFORCE = "monitor"
 
 # Privy Configuration (for TRON wallet creation)
 PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
@@ -444,6 +449,8 @@ WEBSOCKET_DEPOSIT_AUTH_OPTIONAL = "true"
 # 资金流水 HTTP 接口可选鉴权（联调用，与 WS 端口径一致）：
 # test 无 Privy token 时放行到路由层（路由强制要求显式 accountId）；生产不配 → 默认强制 401
 FUND_FLOW_AUTH_OPTIONAL = "true"
+# 钱包归属校验逃生阀（与生产同值）：monitor 放宽「查不到 privy-user 映射」的存量数据缺口
+WALLET_OWNERSHIP_ENFORCE = "monitor"
 # 出金分级闸门阈值（与顶层同值；vars 不继承，缺了会弹部署 warning，代码兜底也是 100）
 WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # 2026-07-18 起 test 用独立 Privy App（与生产 cmbzwhjss… 隔离）；配套 secret：PRIVY_APP_SECRET

@@ -21,6 +21,8 @@ export interface WSMessage {
   channel?: string;
   event?: string;
   token?: string;
+  /** authenticate 时可选：显式声明要绑定的交易账户 ID（monitor 逃生阀下，无 privy-user 映射的存量用户用它） */
+  tradeAccountId?: string;
   data?: any;
   timestamp?: number;
 }
@@ -161,7 +163,7 @@ export class WebSocketDO {
           break;
 
         case 'authenticate':
-          await this.authenticate(ws, data.token);
+          await this.authenticate(ws, data.token, data.tradeAccountId);
           break;
           
         case 'subscribe':
@@ -216,7 +218,7 @@ export class WebSocketDO {
     }
   }
 
-  private async authenticate(ws: WebSocket, token?: string) {
+  private async authenticate(ws: WebSocket, token?: string, claimedTradeAccountId?: string) {
     if (!token) {
       ws.send(JSON.stringify({ type: 'error', message: 'Authentication token required', timestamp: Date.now() }));
       return;
@@ -231,7 +233,22 @@ export class WebSocketDO {
         return;
       }
       const authEnv = { ...this.env, stateStore: new D1StateStore(this.env.D1_SAFEHERON_DATABASE) };
-      const tradeAccountId = await resolveOwnedTradeAccountId(authEnv, claims.userId, 'solana');
+
+      // 归属解析：优先从 privy-user 映射推导；推导不到时，若调用方显式传了 tradeAccountId
+      // 且当前为 monitor 逃生阀（存量数据缺口），则采用显式值并打日志。
+      // 注意：monitor 只放宽「查不到映射」；若该 DID 明确绑着另一个账户（真攻击），
+      // 显式传参也不能覆盖（resolveOwnedTradeAccountId 返回的是已绑定的账户，二者不一致即拒绝）。
+      let tradeAccountId = await resolveOwnedTradeAccountId(authEnv, claims.userId, 'solana');
+      if (!tradeAccountId && claimedTradeAccountId) {
+        const mode = String(this.env.WALLET_OWNERSHIP_ENFORCE ?? 'enforce').trim().toLowerCase();
+        if (mode === 'monitor') {
+          console.warn(
+            `[ws] MONITOR 放行（未登记归属）: authenticate privyUser=${claims.userId} ` +
+            `claimed=${claimedTradeAccountId} —— 此模式下 WS 归属防护对该请求不生效，务必尽快回填映射并切回 enforce`,
+          );
+          tradeAccountId = String(claimedTradeAccountId).trim();
+        }
+      }
       if (!tradeAccountId) {
         ws.send(JSON.stringify({ type: 'error', message: 'No trade account is bound to this user', timestamp: Date.now() }));
         return;

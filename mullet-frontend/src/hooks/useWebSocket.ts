@@ -37,7 +37,8 @@ export interface WebSocketConfig {
   reconnectInterval?: number
   maxReconnectAttempts?: number
   heartbeatInterval?: number
-  authenticate?: () => Promise<string | null>
+  /** 返回 Privy access token；可附带显式 tradeAccountId（monitor 逃生阀下无 privy-user 映射的存量用户用它） */
+  authenticate?: () => Promise<{ token: string | null; tradeAccountId?: string } | string | null>
   onMessage?: (message: WSMessage) => void
   onConnect?: () => void
   onDisconnect?: () => void
@@ -139,9 +140,17 @@ export function useWebSocket(config: WebSocketConfig = {}) {
         startHeartbeat()
 
         if (mergedConfig.authenticate) {
-          const token = await mergedConfig.authenticate()
+          const auth = await mergedConfig.authenticate()
+          const token = typeof auth === 'string' ? auth : auth?.token ?? null
+          const tradeAccountId = typeof auth === 'string' ? undefined : auth?.tradeAccountId
           if (token && wsRef.current?.readyState === WebSocket.OPEN) {
-            wsRef.current.send(JSON.stringify({ type: 'authenticate', token }))
+            wsRef.current.send(
+              JSON.stringify(
+                tradeAccountId
+                  ? { type: 'authenticate', token, tradeAccountId }
+                  : { type: 'authenticate', token }
+              )
+            )
           }
         }
 
@@ -247,18 +256,31 @@ export interface DepositStatusUpdate {
 }
 
 /**
- * 当前登录用户的入金状态订阅。服务端验签后自动绑定本人频道。
+ * 当前登录用户的入金状态订阅。
+ * 服务端验签后自动绑定本人频道；若该用户无 privy-user 映射（存量预建钱包），
+ * 需显式传 tradeAccountId（monitor 逃生阀下服务端采用它），并直接 subscribe 到 deposits:<tradeAccountId>。
  */
-export function useDepositSubscription() {
+export function useDepositSubscription(tradeAccountId?: string) {
   const [depositStatus, setDepositStatus] = useState<DepositStatusUpdate | null>(null)
-  const { connected, readyState, disconnect } = useWebSocket({
-    authenticate: getAccessToken,
+  const { connected, readyState, disconnect, subscribe } = useWebSocket({
+    authenticate: async () => {
+      const token = await getAccessToken()
+      return { token, tradeAccountId }
+    },
     onMessage: (message) => {
       if (message.type === 'deposit' && message.data?.depositId) {
         setDepositStatus(message.data as DepositStatusUpdate)
       }
     }
   })
+
+  // 连接就绪后显式订阅入金频道（Test 环境 WEBSOCKET_DEPOSIT_AUTH_OPTIONAL=true 直接放行；
+  // 生产走 authenticate 后服务端已自动订阅，重复 subscribe 幂等无害）
+  useEffect(() => {
+    if (connected && tradeAccountId) {
+      subscribe(`deposits:${tradeAccountId}`)
+    }
+  }, [connected, tradeAccountId, subscribe])
 
   return { connected, readyState, depositStatus, disconnect }
 }
