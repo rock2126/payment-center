@@ -139,8 +139,6 @@ export interface Env {
 	CATFEE_RECHARGE_WHITELIST_KEY?: string; // 上述充值地址对应的已审批 Safeheron 白名单 key
 	// Safeheron Gas Service（USDT 预付，能量租赁备用通道）余额监控阈值（USD），低于告警
 	SAFEHERON_GAS_SERVICE_MIN_USD?: string;
-	// Privy Gas Sponsorship 消耗监控：逗号分隔的平台 Privy 钱包 walletId（apps.getGasSpend 查询）
-	PRIVY_GAS_SPEND_WALLET_IDS?: string;
 	TRON_ENERGY_FALLBACK_TRX?: string; // 租赁失败时降级发给地址的 TRX 数量, 默认 30
 	TRON_BRIDGE_ENERGY?: string;  // 桥接前租赁的能量额度(approve+下单), 默认 200000
 	TRON_BRIDGE_MIN_TRX?: string; // 租到能量后只补的少量 TRX(覆盖带宽), 默认 15

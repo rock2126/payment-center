@@ -172,13 +172,35 @@ async function checkCmcKeyInfo(env: Env): Promise<{ remaining: number; total: nu
  * Privy 无查询余额/额度的公开 API（信用卡绑定美元预付，余额在 Privy Dashboard 后台），
  * 但 SDK 提供 apps.getGasSpend() 查询指定钱包在某时间范围内的 gas credits 消耗（真实账单口径）。
  *
- * @returns 今日消耗 USD；未配置 PRIVY_GAS_SPEND_WALLET_IDS 或查询失败返回 null（跳过该行）
+ * 钱包来源：从 D1 user_deposit_addresses 动态查询 SOL/ETH 用户钱包的 Privy walletId
+ * （这些钱包归集/结算走 Privy Gas Sponsorship，产生消耗）。TRON 走能量租赁，不查。
+ * getGasSpend 单次上限 100 个 wallet，超过则分批查询后汇总。
+ *
+ * @returns 今日消耗 USD；无钱包或查询失败返回 null（跳过该行）
  */
 async function checkPrivyGasSpend(env: Env): Promise<number | null> {
-  const walletIdsCsv = (env as any).PRIVY_GAS_SPEND_WALLET_IDS as string | undefined;
-  if (!walletIdsCsv) return null;
-  const walletIds = walletIdsCsv.split(',').map((s) => s.trim()).filter(Boolean);
+  const db = env.D1_SAFEHERON_DATABASE;
+  if (!db) return null;
+
+  // 从 D1 动态查询 SOL/ETH 用户钱包的 Privy walletId（去重）
+  let walletIds: string[] = [];
+  try {
+    const { drizzle } = await import('drizzle-orm/d1');
+    const { inArray } = await import('drizzle-orm');
+    const { userDepositAddresses } = await import('../database/privy-schema');
+    const dbq = drizzle(db);
+    const rows = await dbq
+      .select({ walletId: userDepositAddresses.walletId })
+      .from(userDepositAddresses)
+      .where(inArray(userDepositAddresses.chainId, ['SOL', 'ETH']))
+      .all();
+    walletIds = [...new Set(rows.map((r) => r.walletId).filter(Boolean))];
+  } catch (e: any) {
+    console.error('[PrivyGasSpend] D1 wallet query failed:', e?.message ?? e);
+    return null;
+  }
   if (walletIds.length === 0) return null;
+
   try {
     const { PrivyClient } = await import('@privy-io/node');
     const privy = new PrivyClient({
@@ -192,20 +214,25 @@ async function checkPrivyGasSpend(env: Env): Promise<number | null> {
     // 部分 SDK 版本类型声明对 privy.apps 暴露不一致（推断为函数而非实例），这里经
     // any 桥接避免 tsc 报错，runtime 行为一致（apps 是 getter 返回实例）。
     const apps = (privy as any).apps as { getGasSpend: (q: { start_timestamp: number; end_timestamp: number; wallet_ids: string[] }) => Promise<{ value: string }> };
-    const res = await apps.getGasSpend({
-      start_timestamp: dayStart.getTime(),
-      end_timestamp: now,
-      wallet_ids: walletIds.slice(0, 100), // API 上限 100 个 wallet
-    });
-    const usd = parseFloat(res.value) || 0;
-    // 同时累计到今日记账（供每日 Gas 对账使用）
-    if (usd > 0) {
-      const { recordPrivyGasSponsorSpend } = await import('../utils/api-usage-tracker');
-      if (env.D1_SAFEHERON_DATABASE) {
-        await recordPrivyGasSponsorSpend(env.D1_SAFEHERON_DATABASE, usd).catch(() => {});
-      }
+
+    // 分批查询（每批 ≤100），汇总今日消耗
+    let totalUsd = 0;
+    for (let i = 0; i < walletIds.length; i += 100) {
+      const batch = walletIds.slice(i, i + 100);
+      const res = await apps.getGasSpend({
+        start_timestamp: dayStart.getTime(),
+        end_timestamp: now,
+        wallet_ids: batch,
+      });
+      totalUsd += parseFloat(res.value) || 0;
     }
-    return usd;
+
+    // 同时累计到今日记账（供每日 Gas 对账使用）
+    if (totalUsd > 0) {
+      const { recordPrivyGasSponsorSpend } = await import('../utils/api-usage-tracker');
+      await recordPrivyGasSponsorSpend(db, totalUsd).catch(() => {});
+    }
+    return totalUsd;
   } catch (e: any) {
     console.error('[PrivyGasSpend] query failed:', e?.message ?? e);
     return null;
