@@ -912,25 +912,20 @@ export function createCoboRoutes() {
           //    走 CatFee（主）/ TronSave（备）租 65,000 能量/1h（TRC20_TRANSFER_ENERGY），
           //    避免热钱包烧 TRX（自烧 ~13 TRX/笔，比租赁贵 ~3 倍）。
           //    目标地址用 env 配置的 TRON 出金热钱包地址（SAFEHERON_HOT_WALLET_ADDRESS_TRON[_L2]）。
-          //    ⚠️ 硬性闸门：能量未就绪（租赁失败/未到账）→ 拒绝出金，不进入 Safeheron 付款。
+          //    ⚠️ 软闸门：能量未就绪（租赁失败/未到账）→ 仅告警日志，照常继续出金，不拒绝。
+          //       （用户要求：能量未就绪时不要拒绝出金，继续走 Safeheron 付款。）
           if (detectedChain === 'tron') {
             try {
               const { ensureEnergyForCollection } = await import('../services/tron-energy.service');
               const er = await ensureEnergyForCollection(hotWalletAddress, c.env, 65_000);
               console.log(`[Withdraw:Safeheron] ⚡ TRON energy: ${er.action} ready=${er.energyReady} for hot wallet ${hotWalletAddress} (orderId=${er.txHash ?? 'none'})`);
               if (!er.energyReady) {
-                await failSafeheronAccounting(`TRON energy not ready for hot wallet ${hotWalletAddress} (action=${er.action})`);
-                return c.json({
-                  success: false,
-                  error: `TRON energy rental failed or not yet delivered for hot wallet ${hotWalletAddress}; withdrawal refused before payout. Retry after energy is ready.`,
-                }, 500);
+                // 软闸门：不拒绝出金，仅记录告警，继续进入 Safeheron 付款。
+                console.warn(`[Withdraw:Safeheron] ⚠️ TRON energy not ready for hot wallet ${hotWalletAddress} (action=${er.action}); continuing withdrawal without refusing.`);
               }
             } catch (energyErr: any) {
-              await failSafeheronAccounting(`TRON energy ensure failed for hot wallet ${hotWalletAddress}: ${energyErr?.message ?? energyErr}`);
-              return c.json({
-                success: false,
-                error: `TRON energy rental failed for hot wallet ${hotWalletAddress}: ${energyErr?.message ?? energyErr}`,
-              }, 500);
+              // 软闸门：租赁异常不阻断出金，仅记录告警，继续进入 Safeheron 付款。
+              console.warn(`[Withdraw:Safeheron] ⚠️ TRON energy ensure failed for hot wallet ${hotWalletAddress}: ${energyErr?.message ?? energyErr}; continuing withdrawal without refusing.`);
             }
           }
 
