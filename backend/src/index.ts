@@ -32,10 +32,10 @@ import depositMonitorRoutes, { reconcileMonitoredWallets } from './routes/deposi
 import serverWalletBridgeRoutes from './routes/server-wallet-bridge';
 import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from './routes/auto-bridge';
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
-import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkCatFeeBalance, checkWithdrawalHotWalletBalances, checkMusdWalletBalances } from './cron/wallet-monitor';
+import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkCatFeeBalance, checkWithdrawalHotWalletBalances, checkMusdWalletBalances, checkSafeheronGasServiceBalance } from './cron/wallet-monitor';
 import { checkAndTopUpGasWallet } from './services/safeheron/gas-wallet.service';
 import { checkHotWalletWatchAlerts } from './services/hot-wallet-monitor';
-import { checkThirdPartyApiUsage } from './cron/api-usage-monitor';
+import { checkThirdPartyApiUsage, checkDailyGasReconciliation } from './cron/api-usage-monitor';
 import { flushAnkrCallVolume } from './utils/api-usage-tracker';
 import swapWithdrawalRoutes, { processSwapOrders, processDepositAutoSwaps } from './routes/swap-withdrawal';
 import fundFlowRoutes from './routes/fund-flow';
@@ -137,6 +137,10 @@ export interface Env {
 	CATFEE_TOPUP_TRX?: string; // CatFee 预付余额不足时单次补充量(TRX), 默认 20
 	CATFEE_RECHARGE_ADDRESS?: string; // CatFee API 返回的专属 TRX 充值地址（必须显式固定并双向校验）
 	CATFEE_RECHARGE_WHITELIST_KEY?: string; // 上述充值地址对应的已审批 Safeheron 白名单 key
+	// Safeheron Gas Service（USDT 预付，能量租赁备用通道）余额监控阈值（USD），低于告警
+	SAFEHERON_GAS_SERVICE_MIN_USD?: string;
+	// Privy Gas Sponsorship 消耗监控：逗号分隔的平台 Privy 钱包 walletId（apps.getGasSpend 查询）
+	PRIVY_GAS_SPEND_WALLET_IDS?: string;
 	TRON_ENERGY_FALLBACK_TRX?: string; // 租赁失败时降级发给地址的 TRX 数量, 默认 30
 	TRON_BRIDGE_ENERGY?: string;  // 桥接前租赁的能量额度(approve+下单), 默认 200000
 	TRON_BRIDGE_MIN_TRX?: string; // 租到能量后只补的少量 TRX(覆盖带宽), 默认 15
@@ -1069,6 +1073,15 @@ export default {
 					console.error("❌ Gas wallet balance check failed:", error);
 				}
 
+				// 🧾 Safeheron Gas Service（USDT 预付，能量租赁备用通道）余额监控
+				console.log("🧾 Checking Safeheron gas service balance...");
+				try {
+					await checkSafeheronGasServiceBalance(env);
+					console.log("✅ Safeheron gas service balance check completed");
+				} catch (error) {
+					console.error("❌ Safeheron gas service balance check failed:", error);
+				}
+
 				// 🔔 热钱包监控（管理后台自助配置的监听币种，见 API_DOC_ASSET_ADMIN.md）
 				console.log("🔔 Checking hot wallet watch alerts...");
 				try {
@@ -1125,6 +1138,15 @@ export default {
 					console.log(`✅ Daily reconciliation: batch=${reconDaily.batchNo} diff=${reconDaily.difference} count=${reconDaily.differenceCount} status=${reconDaily.status}`);
 				} catch (error) {
 					console.error("❌ Daily reconciliation failed:", error);
+				}
+
+				// 💰 每日 Gas 对账（链上真实消耗 vs 服务商账单：Privy / CatFee / TronSave）
+				console.log("💰 Running daily gas reconciliation...");
+				try {
+					await checkDailyGasReconciliation(env);
+					console.log("✅ Daily gas reconciliation completed");
+				} catch (error) {
+					console.error("❌ Daily gas reconciliation failed:", error);
 				}
 				break;
 

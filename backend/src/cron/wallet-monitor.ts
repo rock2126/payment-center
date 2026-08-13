@@ -682,6 +682,54 @@ export async function checkCatFeeBalance(env: Env): Promise<void> {
   );
 }
 
+// ── Safeheron Gas Service 余额监控（USDT 预付账户）────────────────────────────
+// Safeheron Gas Service 是 Safeheron 平台级的 USDT 预付账户（Ethereum/TRON 的 Gas 代付）。
+// 方案定位为「能量租赁的备用通道」：能量租赁（CatFee/TronSave）不可用时降级到它。
+// 余额耗尽会导致备用通道失效，故需监控。低于阈值 Lark 告警。
+// 查询走 Safeheron 主账户 client 的 /v1/gas/balance（见 aml.service.ts getGasBalance）。
+
+const SAFEHERON_GAS_SERVICE_MIN_USD_DEFAULT = 50; // 默认阈值（USDT），约 10+ 笔 TRON 备用 Gas
+
+export async function checkSafeheronGasServiceBalance(env: Env): Promise<void> {
+  // 未配置主账户凭证则跳过（无法查询）
+  if (!env.SAFEHERON_API_KEY || !env.SAFEHERON_RSA_PRIVATE_KEY || !env.SAFEHERON_PLATFORM_PUBLIC_KEY) {
+    return;
+  }
+  const minUsd = parseFloat((env as any).SAFEHERON_GAS_SERVICE_MIN_USD ?? '') || SAFEHERON_GAS_SERVICE_MIN_USD_DEFAULT;
+
+  let balances: Array<{ symbol: string; amount: string }>;
+  try {
+    const { createAmlService } = await import('../services/safeheron/aml.service');
+    balances = await createAmlService(env).getGasBalance();
+  } catch (err) {
+    console.error('[SafeheronGasServiceMonitor] balance query failed:', err);
+    return; // 查询失败不告警，仅日志（避免误报）
+  }
+  if (!balances || balances.length === 0) return;
+
+  // Gas Service 余额按币种返回（symbol + amount），通常为 USDT
+  const rows: LarkTableRow[] = balances.map((b) => {
+    const amount = parseFloat(b.amount) || 0;
+    return {
+      name: `Safeheron Gas Service ${b.symbol}`,
+      value: `${amount.toFixed(2)} ${b.symbol}`,
+      ok: amount >= minUsd,
+    };
+  });
+  const hasAlert = rows.some((r) => !r.ok);
+  console.log(`[SafeheronGasServiceMonitor] Gas Service 余额: ${balances.map((b) => `${b.symbol}=${b.amount}`).join(', ')} (阈值 ${minUsd} USD)`);
+  if (!hasAlert) return;
+
+  const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  await sendLarkTable(
+    '🚨 Safeheron Gas Service 余额告警',
+    timestamp,
+    rows,
+    '⚡ Safeheron Gas Service（USDT 预付）是能量租赁的备用通道，余额不足时备用通道失效，请尽快充值！',
+    env.LARK_WEBHOOK_URL,
+  );
+}
+
 // ── MUSD 五大平台钱包余额监控（doc/MUSD四钱包-资金流与对接.md）────────────────
 // musd_manager：入金 1:1 发放 MUSD / 出金回收；musd_ld：成交盈亏/手续费/库存费结算；
 // musd_agent：代理返佣专项；musd_activity：活动奖励/赠金专项；musd_treasury：总储存库

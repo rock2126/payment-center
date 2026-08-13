@@ -539,6 +539,11 @@ CATFEE_MIN_TRX = "10"
 CATFEE_TOPUP_TRX = "10"
 CATFEE_RECHARGE_ADDRESS = "TGJwxxTFPeveuAdzduWY7M8LGJjNocuNMr"
 # Secrets: CATFEE_API_KEY, CATFEE_API_SECRET, CATFEE_RECHARGE_WHITELIST_KEY
+# Safeheron Gas Service（USDT 预付，能量租赁备用通道）单日余额告警阈值（USD），低于触发 Lark 告警
+SAFEHERON_GAS_SERVICE_MIN_USD = "50"
+# Privy Gas Sponsorship 消耗监控：逗号分隔的平台 Privy 钱包 walletId（apps.getGasSpend 查询）
+# 用于每日 Gas 对账与消耗告警；缺省留空 = 该项不监控
+PRIVY_GAS_SPEND_WALLET_IDS = ""
 GAS_WALLET_AUTO_TOPUP_ENABLED = "true" # 自动从 Gas Wallet 资助目标；缺少账户或白名单配置时仍会拒绝转账
 AWS_KMS_REGION = "ap-east-1"
 MULTI_SIGNER_MODE = "single"

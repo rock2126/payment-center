@@ -195,6 +195,20 @@ export async function getCatFeeSpendToday(db: D1Database): Promise<number> {
   return readCounter(db, `usage:catfee:spend-usd:${todayKey()}`);
 }
 
+// ── Privy Gas Sponsorship（Solana/Ethereum 代付，美元预付）────────────────────
+// Privy 无查询余额/额度的公开 API（信用卡绑定美元预付，余额在 Privy Dashboard 后台）。
+// 只能通过累计每笔交易响应里的 gas_credits_charged_usd 估算消耗，用于日报/告警。
+// 真实余额仍需人工登录 Privy Dashboard 核对。
+
+export async function recordPrivyGasSponsorSpend(db: D1Database | undefined, usd: number): Promise<void> {
+  if (!db || !(usd > 0)) return;
+  await incrementUsageCounter(db, `usage:privy:gas-sponsor-usd:${todayKey()}`, usd);
+}
+
+export async function getPrivyGasSponsorSpendToday(db: D1Database): Promise<number> {
+  return readCounter(db, `usage:privy:gas-sponsor-usd:${todayKey()}`);
+}
+
 // ── TronGrid（仅覆盖仍留在 TronGrid 上的两个端点：checkEnergy / getTronNativeBalance）──
 
 export async function recordTronGridError(db: D1Database): Promise<void> {

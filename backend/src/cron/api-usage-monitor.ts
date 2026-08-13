@@ -54,6 +54,7 @@ const TRONGRID_ERROR_ALERT_THRESHOLD = 10;
 const TRONSAVE_DAILY_SPEND_ALERT_USD = 200;
 const JUPITER_REMAINING_LOW_RATIO = 0.1;
 const CMC_REMAINING_LOW_RATIO = 0.1;
+const PRIVY_GAS_SPEND_ALERT_USD = 200; // Privy Gas Sponsorship 单日消耗告警阈值（USD）
 
 // wrangler.toml 里的公开标识（非敏密），不是 secret：account_id / Worker 脚本名。
 const CF_ACCOUNT_ID = 'ec9b597fa02615ca6a0e62b7ff35d0cc';
@@ -165,6 +166,52 @@ async function checkCmcKeyInfo(env: Env): Promise<{ remaining: number; total: nu
   }
 }
 
+/**
+ * 查询 Privy Gas Sponsorship 今日消耗（USD）。
+ *
+ * Privy 无查询余额/额度的公开 API（信用卡绑定美元预付，余额在 Privy Dashboard 后台），
+ * 但 SDK 提供 apps.getGasSpend() 查询指定钱包在某时间范围内的 gas credits 消耗（真实账单口径）。
+ *
+ * @returns 今日消耗 USD；未配置 PRIVY_GAS_SPEND_WALLET_IDS 或查询失败返回 null（跳过该行）
+ */
+async function checkPrivyGasSpend(env: Env): Promise<number | null> {
+  const walletIdsCsv = (env as any).PRIVY_GAS_SPEND_WALLET_IDS as string | undefined;
+  if (!walletIdsCsv) return null;
+  const walletIds = walletIdsCsv.split(',').map((s) => s.trim()).filter(Boolean);
+  if (walletIds.length === 0) return null;
+  try {
+    const { PrivyClient } = await import('@privy-io/node');
+    const privy = new PrivyClient({
+      appId: env.PRIVY_APP_ID || '',
+      appSecret: env.PRIVY_APP_SECRET || '',
+    });
+    const now = Date.now();
+    const dayStart = new Date();
+    dayStart.setUTCHours(0, 0, 0, 0);
+    // apps.getGasSpend 是 PrivyAppsService 上的方法（继承自 Apps 资源类）。
+    // 部分 SDK 版本类型声明对 privy.apps 暴露不一致（推断为函数而非实例），这里经
+    // any 桥接避免 tsc 报错，runtime 行为一致（apps 是 getter 返回实例）。
+    const apps = (privy as any).apps as { getGasSpend: (q: { start_timestamp: number; end_timestamp: number; wallet_ids: string[] }) => Promise<{ value: string }> };
+    const res = await apps.getGasSpend({
+      start_timestamp: dayStart.getTime(),
+      end_timestamp: now,
+      wallet_ids: walletIds.slice(0, 100), // API 上限 100 个 wallet
+    });
+    const usd = parseFloat(res.value) || 0;
+    // 同时累计到今日记账（供每日 Gas 对账使用）
+    if (usd > 0) {
+      const { recordPrivyGasSponsorSpend } = await import('../utils/api-usage-tracker');
+      if (env.D1_SAFEHERON_DATABASE) {
+        await recordPrivyGasSponsorSpend(env.D1_SAFEHERON_DATABASE, usd).catch(() => {});
+      }
+    }
+    return usd;
+  } catch (e: any) {
+    console.error('[PrivyGasSpend] query failed:', e?.message ?? e);
+    return null;
+  }
+}
+
 export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   const db = env.D1_SAFEHERON_DATABASE;
   if (!db) return;
@@ -172,7 +219,7 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   // 把本 isolate 内存里攒的 Ankr 调用计数（每次请求同步 +1，零 I/O）落盘，再读当天累计总量。
   await flushAnkrCallVolume(db).catch(() => {});
 
-  const [ankrErrors, ankrVolume, jupiterSnapshot, jupiter429, tronsaveSpend, trongridErrors, cmcInfo, cfWorkersUsage] = await Promise.all([
+  const [ankrErrors, ankrVolume, jupiterSnapshot, jupiter429, tronsaveSpend, trongridErrors, cmcInfo, cfWorkersUsage, privyGasSpend] = await Promise.all([
     getAnkrErrorCountsToday(db),
     getAnkrCallVolumeToday(db),
     getJupiterUsageSnapshot(db),
@@ -181,6 +228,7 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
     getTronGridErrorCountToday(db),
     checkCmcKeyInfo(env),
     checkCloudflareWorkersUsage(env),
+    checkPrivyGasSpend(env),
   ]);
 
   const ankrTotal = ankrErrors['429'] + ankrErrors['5xx'] + ankrErrors.network + ankrErrors.other;
@@ -218,6 +266,11 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
       name: 'TronSave 今日消耗（租赁能量）',
       value: `$${tronsaveSpend.toFixed(2)}`,
       ok: tronsaveSpend < TRONSAVE_DAILY_SPEND_ALERT_USD,
+    },
+    {
+      name: 'Privy Gas Sponsorship 今日消耗',
+      value: privyGasSpend == null ? '未配置 PRIVY_GAS_SPEND_WALLET_IDS，跳过' : `$${privyGasSpend.toFixed(2)}`,
+      ok: privyGasSpend == null || privyGasSpend < PRIVY_GAS_SPEND_ALERT_USD,
     },
     {
       name: 'TronGrid 今日错误（查能量/TRX 原生余额）',
@@ -274,4 +327,97 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
   const title = hasAlert ? '🚨 第三方 API 用量告警' : '💳 第三方 API 用量日报';
   const finalFooter = hasAlert ? `⚠️ 至少一项指标超过阈值。${footer}` : footer;
   await sendLarkTable(title, timestamp, rows, finalFooter, (env as any).BILLING_LARK_WEBHOOK_URL);
+}
+
+/**
+ * 每日 Gas 对账（每日 cron 触发）。
+ *
+ * 比对「链上真实 Gas 消耗」与「服务商账单/自建记账」：
+ *   ① 链上侧：gas_transactions（status=confirmed）按日累计的真实 Gas 量（原生币），
+ *      按链单独列示（SOL/ETH/TRX）。
+ *   ② 账单侧：Privy Gas Sponsorship（USD，真实账单）、CatFee（能量租赁）、TronSave（能量租赁）。
+ *
+ * 用 Lark 表格发送日报；差异（链上原生币量 vs 账单 USD）之间有汇率折算，不直接做
+ * 数值比对，而是两侧并列展示 + 超阈值告警（各处独立的 USD 单日消耗阈值）。
+ * 不做去重：每日一趟发一张最新卡片。
+ */
+export async function checkDailyGasReconciliation(env: Env): Promise<void> {
+  const db = env.D1_SAFEHERON_DATABASE;
+  if (!db) return;
+
+  const todayStart = new Date();
+  todayStart.setUTCHours(0, 0, 0, 0);
+
+  // ── 链上真实 Gas 消耗（gas_transactions，confirmed，按日）──
+  let onChainByChain: Array<{ chainId: string; gasCurrency: string | null; total: string }> = [];
+  try {
+    const { drizzle } = await import('drizzle-orm/d1');
+    const { sql } = await import('drizzle-orm');
+    const { gasTransactions } = await import('../database/privy-schema');
+    const dbq = drizzle(db);
+    onChainByChain = await dbq
+      .select({
+        chainId: gasTransactions.chainId,
+        gasCurrency: gasTransactions.gasCurrency,
+        total: sql<string>`CAST(COALESCE(SUM(CAST(gas_amount AS REAL)), 0) AS TEXT)`,
+      })
+      .from(gasTransactions)
+      .where(sql`${gasTransactions.status} = 'confirmed' AND ${gasTransactions.tradedAt} >= ${todayStart.getTime()}`)
+      .groupBy(gasTransactions.chainId, gasTransactions.gasCurrency)
+      .all();
+  } catch (e: any) {
+    console.error('[DailyGasRecon] on-chain query failed:', e?.message ?? e);
+  }
+
+  // ── 服务商账单侧 ──
+  const [catfeeSpend, tronsaveSpend, privyGasSpend] = await Promise.all([
+    import('../utils/api-usage-tracker').then((m) => m.getCatFeeSpendToday(db)),
+    import('../utils/api-usage-tracker').then((m) => m.getTronSaveSpendToday(db)),
+    import('../utils/api-usage-tracker').then((m) => m.getPrivyGasSponsorSpendToday(db)),
+  ]);
+
+  const rows: LarkTableRow[] = [];
+
+  // 链上侧
+  if (onChainByChain.length === 0) {
+    rows.push({ name: '链上 Gas 消耗', value: '今日暂无 confirmed 交易', ok: true });
+  } else {
+    for (const r of onChainByChain) {
+      rows.push({
+        name: `链上 ${r.chainId}${r.gasCurrency ? `（${r.gasCurrency}）` : ''} Gas`,
+        value: `${parseFloat(r.total).toFixed(4)} ${r.gasCurrency ?? ''}`.trim(),
+        ok: true,
+      });
+    }
+  }
+
+  // 账单侧
+  rows.push({
+    name: 'Privy Gas Sponsorship 消耗',
+    value: `$${privyGasSpend.toFixed(2)}（真实账单）`,
+    ok: privyGasSpend < PRIVY_GAS_SPEND_ALERT_USD,
+  });
+  rows.push({
+    name: 'CatFee 能量租赁消耗',
+    value: `$${catfeeSpend.toFixed(2)}（自建记账）`,
+    ok: catfeeSpend < TRONSAVE_DAILY_SPEND_ALERT_USD,
+  });
+  rows.push({
+    name: 'TronSave 能量租赁消耗',
+    value: `$${tronsaveSpend.toFixed(2)}（自建记账）`,
+    ok: tronsaveSpend < TRONSAVE_DAILY_SPEND_ALERT_USD,
+  });
+
+  const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const hasAlert = rows.some((r) => !r.ok);
+  const footer =
+    '📌 对账口径：链上为今日真实 Gas 原生币量；Privy 为真实 USD 账单；CatFee/TronSave 为自建记账（近似）。'
+    + ' 两侧币种/单位不同，不做直接数值比对，仅为总览与超阈值预警。';
+  await sendLarkTable(
+    hasAlert ? '🚨 每日 Gas 对账告警' : '💰 每日 Gas 对账日报',
+    timestamp,
+    rows,
+    footer,
+    (env as any).BILLING_LARK_WEBHOOK_URL,
+  );
 }
