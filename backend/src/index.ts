@@ -143,6 +143,11 @@ export interface Env {
 	TRX_PRICE_USD?: string;    // Optional TRX/USD estimate for rental cost alerts (default 0.12)
 	// TRON Transaction Sponsorship
 	TRON_SPONSOR_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_SPONSOR_PRIVATE_KEY (TRON energy/bandwidth sponsorship)
+	// Privy-Tron Gas Wallet：平台 Privy 托管的 TRON Gas 钱包（激活用户 Tron 收款钱包 / 补带宽）。
+	// 走 Privy server sign（privy.wallets().tron().sendTransaction），授权上下文用 SESSION_SIGNER_PRIVATE_KEY。
+	// 未配置时回退 TRON_SPONSOR_PRIVATE_KEY（web3 私钥）直发。
+	PRIVY_TRON_GAS_WALLET_ID?: string;      // Privy walletId（如 r5sgw5uxpnsh8vdtih2eo7zm）
+	PRIVY_TRON_GAS_WALLET_ADDRESS?: string; // 对应 TRON 地址（如 TP9SehFbc5Mdxg7qaVzZ1bjvps5obHYxbA）
 	TRON_OKX_FAUCET_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_OKX_FAUCET_PRIVATE_KEY
 	TRON_INITIAL_FUNDING?: string; // Initial TRX amount for new wallets
 	TRON_BRIDGE_FEE_LIMIT?: string; // Fee limit for TRON bridge transactions (in TRX)

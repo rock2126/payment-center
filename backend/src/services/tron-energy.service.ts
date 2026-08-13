@@ -272,9 +272,32 @@ export async function ensureBandwidthTrx(
   return sendSponsorTrx(userAddress, trxSun, env, '激活账户');
 }
 
+/** TRON Base58Check → 41 前缀 21-byte hex（Privy tron_sendTransaction 要求的地址格式） */
+function tronBase58ToHex41(addr: string): string {
+  return `41${tronBase58ToHex20(addr)}`;
+}
+
+/** TRON Base58Check → 20-byte EVM 兼容 hex（用于 ABI 参数编码） */
+function tronBase58ToHex20(addr: string): string {
+  const ALPHA = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  let n = 0n;
+  for (const c of addr) {
+    const i = ALPHA.indexOf(c);
+    if (i < 0) throw new Error(`Invalid TRON base58 char: ${c}`);
+    n = n * 58n + BigInt(i);
+  }
+  // 25 bytes = 50 hex: [41=1B version][20B address][4B checksum]
+  return n.toString(16).padStart(50, '0').slice(2, 42);
+}
+
 /**
  * 赞助钱包 → 用户地址转 TRX（激活 / 补带宽共用底座）。
  * result 标志才是广播被接受的真值——被节点拒绝时仍会返回带 txID 的对象，不能只取 txid。
+ *
+ * 签名方式（2026-08-13 起）：
+ *   优先走 Privy server sign —— 用 Privy-Tron Gas Wallet（PRIVY_TRON_GAS_WALLET_ID，
+ *   平台 Privy 托管钱包）通过 privy.wallets().tron().sendTransaction 广播。授权上下文用 SESSION_SIGNER_PRIVATE_KEY（与归集一致）。
+ *   未配置 Privy Gas Wallet 时回退 web3 私钥（TRON_SPONSOR_PRIVATE_KEY）经 TronWeb 直发。
  */
 async function sendSponsorTrx(
   userAddress: string,
@@ -282,6 +305,55 @@ async function sendSponsorTrx(
   env: Env,
   purpose: string,
 ): Promise<{ sent: boolean; txHash?: string }> {
+  const privyWalletId = (env as any).PRIVY_TRON_GAS_WALLET_ID as string | undefined;
+  const privyWalletAddr = (env as any).PRIVY_TRON_GAS_WALLET_ADDRESS as string | undefined;
+
+  // ── 优先：Privy server sign（Privy-Tron Gas Wallet）────────────────────────
+  if (privyWalletId && privyWalletAddr) {
+    try {
+      const { PrivyClient } = await import('@privy-io/node');
+      const privy = new PrivyClient({
+        appId: env.PRIVY_APP_ID || '',
+        appSecret: env.PRIVY_APP_SECRET || '',
+      });
+      const rawAuthKey = env.SESSION_SIGNER_PRIVATE_KEY || '';
+      if (!rawAuthKey) {
+        console.error(`[TronEnergy] SESSION_SIGNER_PRIVATE_KEY 未配置，无法${purpose}（Privy Gas Wallet 签名需要）`);
+        return { sent: false };
+      }
+      const auth = {
+        authorization_private_keys: [
+          rawAuthKey.startsWith('wallet-auth:') ? rawAuthKey.substring('wallet-auth:'.length) : rawAuthKey,
+        ],
+      };
+      const resp = await privy.wallets().tron().sendTransaction(privyWalletId, {
+        caip2: 'tron:mainnet',
+        params: {
+          raw_data: {
+            contract: [{
+              type: 'TransferContract',
+              owner_address: tronBase58ToHex41(privyWalletAddr),
+              to_address:    tronBase58ToHex41(userAddress),
+              amount:        trxSun,
+            }],
+          },
+        },
+        authorization_context: auth,
+      });
+      const txHash = (resp as any)?.hash || '';
+      if (!txHash) {
+        console.error(`[TronEnergy] ${purpose}（Privy）未返回 txid: ${JSON.stringify(resp)}`);
+        return { sent: false };
+      }
+      console.log(`[TronEnergy] ${purpose}（Privy Gas Wallet ${privyWalletAddr.slice(0, 8)}…）：sent ${trxSun / 1e6} TRX to ${userAddress}, tx=${txHash}`);
+      return { sent: true, txHash };
+    } catch (e: any) {
+      console.error(`[TronEnergy] ${purpose}（Privy）TRX transfer failed:`, e?.message ?? e);
+      return { sent: false };
+    }
+  }
+
+  // ── 回退：web3 私钥（TRON_SPONSOR_PRIVATE_KEY）经 TronWeb 直发 ──────────────
   let sponsorKey = env.TRON_SPONSOR_PRIVATE_KEY;
   if (!sponsorKey) {
     console.error(`[TronEnergy] TRON_SPONSOR_PRIVATE_KEY 未配置，无法${purpose}`);
@@ -324,10 +396,25 @@ export async function isTronAccountActivated(address: string, env: Env): Promise
 }
 
 /**
- * 赞助钱包状态：地址（由 TRON_SPONSOR_PRIVATE_KEY 推导）+ TRX 余额。
+ * 赞助钱包状态：地址 + TRX 余额。
  * 供手动归集前置检查：未激活地址要靠它发 2 TRX 激活，余额不足时应同步报错而不是建任务后静默失败。
+ *
+ * 2026-08-13 起优先用 Privy-Tron Gas Wallet（PRIVY_TRON_GAS_WALLET_ADDRESS，Privy 托管）；
+ * 未配置时回退 web3 私钥（TRON_SPONSOR_PRIVATE_KEY）推导的地址。
  */
 export async function getTronSponsorStatus(env: Env): Promise<{ configured: boolean; address?: string; balanceTrx?: number }> {
+  const privyWalletAddr = (env as any).PRIVY_TRON_GAS_WALLET_ADDRESS as string | undefined;
+  if (privyWalletAddr) {
+    const base = env.ANKR_API_KEY ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` : TRONGRID_BASE;
+    const res = await fetch(`${base}/wallet/getaccount`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ address: privyWalletAddr, visible: true }),
+    }).catch(() => null);
+    const acc = res ? await res.json().catch(() => null) : null;
+    const balanceSun = (acc as any)?.balance ?? 0;
+    return { configured: true, address: privyWalletAddr, balanceTrx: balanceSun / 1e6 };
+  }
+
   let sponsorKey = env.TRON_SPONSOR_PRIVATE_KEY;
   if (!sponsorKey) return { configured: false };
   if (sponsorKey.startsWith('0x') || sponsorKey.startsWith('0X')) sponsorKey = sponsorKey.slice(2);
