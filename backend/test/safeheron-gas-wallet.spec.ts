@@ -95,17 +95,18 @@ describe('Safeheron Gas Wallet monitoring', () => {
 
   it('only returns whitelist matches for configured funding targets', async () => {
     mocks.gasPost.mockResolvedValue([
-      { whitelistKey: 'eth-whitelist', address: baseEnv.GAS_WALLET_ETH_TARGET_ADDRESS, whitelistStatus: 'APPROVED' },
+      { whitelistKey: 'trx-whitelist', address: baseEnv.GAS_WALLET_TRX_TARGET_ADDRESS, whitelistStatus: 'APPROVED' },
       { whitelistKey: 'unrelated', address: 'UnrelatedAddress', whitelistStatus: 'APPROVED' },
     ]);
 
     const targets = await getGasWalletTargetWhitelists(baseEnv);
 
-    expect(targets).toHaveLength(4);
+    // NATIVE_COINS 只剩 Privy-Tron Gas TRX + CatFee TRX 两条
+    expect(targets).toHaveLength(2);
     expect(targets[0]).toMatchObject({
-      label: 'ETH',
-      envKey: 'GAS_WALLET_ETH_TARGET_WHITELIST_KEY',
-      whitelistKey: 'eth-whitelist',
+      label: 'Privy-Tron Gas TRX',
+      envKey: 'GAS_WALLET_TRX_TARGET_WHITELIST_KEY',
+      whitelistKey: 'trx-whitelist',
       whitelistStatus: 'APPROVED',
     });
     expect(targets.slice(1).every(({ whitelistKey }) => whitelistKey == null)).toBe(true);
@@ -115,9 +116,8 @@ describe('Safeheron Gas Wallet monitoring', () => {
   it('matches exact Safeheron native coin keys and only alerts when auto top-up is disabled', async () => {
     const results = await checkAndTopUpGasWallet(baseEnv);
 
+    // NATIVE_COINS 只剩 Privy-Tron Gas TRX + CatFee TRX 两条
     expect(results.map(({ coinKey }) => coinKey)).toEqual([
-      'ETH',
-      'SOL_SOLANA_MAINNET',
       'TRX',
       'TRX',
     ]);
@@ -126,16 +126,12 @@ describe('Safeheron Gas Wallet monitoring', () => {
       topup: 10,
     });
     expect(results.map(({ label, min, topup, targetMin }) => ({ label, min, topup, targetMin }))).toEqual([
-      { label: 'ETH', min: 0.01, topup: 0.001, targetMin: 0.001 },
-      { label: 'SOL', min: 0.1, topup: 0.01, targetMin: 0.01 },
-      { label: 'TronSave TRX', min: 100, topup: 10, targetMin: 10 },
+      { label: 'Privy-Tron Gas TRX', min: 100, topup: 10, targetMin: 10 },
       { label: 'CatFee TRX', min: 100, topup: 10, targetMin: 10 },
     ]);
     const rows = mocks.sendLarkTable.mock.calls[0][2];
     expect(rows.filter(({ name }: { name: string }) => name.startsWith('Gas Wallet 储备'))).toEqual([
-      expect.objectContaining({ name: 'Gas Wallet 储备 ETH', address: '0xCentralEth' }),
-      expect.objectContaining({ name: 'Gas Wallet 储备 SOL', address: 'CentralSol' }),
-      expect.objectContaining({ name: 'Gas Wallet 储备 TronSave TRX', address: 'CentralTrx' }),
+      expect.objectContaining({ name: 'Gas Wallet 储备 Privy-Tron Gas TRX', address: 'CentralTrx' }),
     ]);
     expect(results.every(({ below, toppedUp }) => below && !toppedUp)).toBe(true);
     expect(mocks.transferToWhitelist).not.toHaveBeenCalled();
@@ -147,7 +143,8 @@ describe('Safeheron Gas Wallet monitoring', () => {
 
     const results = await checkAndTopUpGasWallet(isolatedEnv as any);
 
-    expect(results.map(({ label }) => label)).toEqual(['ETH', 'SOL', 'TronSave TRX']);
+    // NATIVE_COINS 只剩 Privy-Tron Gas TRX 一条（CatFee 被跳过）
+    expect(results.map(({ label }) => label)).toEqual(['Privy-Tron Gas TRX']);
     expect(mocks.getCatFeeAccountBalance).not.toHaveBeenCalled();
   });
 
@@ -168,7 +165,8 @@ describe('Safeheron Gas Wallet monitoring', () => {
 
     const rows = mocks.sendLarkTable.mock.calls[0][2];
     const sourceRows = rows.filter(({ name }: { name: string }) => name.startsWith('Gas Wallet 储备'));
-    expect(sourceRows).toHaveLength(3);
+    // NATIVE_COINS 只剩 Privy-Tron Gas TRX + CatFee TRX 两条，但 CatFee 不查链上地址（走 CatFee API），所以只有 1 条链上储备
+    expect(sourceRows).toHaveLength(1);
     expect(sourceRows.every(({ ok, errorText }: { ok: boolean; errorText?: string }) =>
       !ok && errorText === 'Safeheron 未返回中央收款地址')).toBe(true);
   });
@@ -183,7 +181,8 @@ describe('Safeheron Gas Wallet monitoring', () => {
 
     const results = await checkAndTopUpGasWallet(baseEnv);
 
-    expect(results).toHaveLength(4);
+    // NATIVE_COINS 只剩 Privy-Tron Gas TRX + CatFee TRX 两条
+    expect(results).toHaveLength(2);
     expect(results.every(({ below, error }) => below && Boolean(error))).toBe(true);
     const rows = mocks.sendLarkTable.mock.calls[0][2];
     expect(rows.every(({ ok }: { ok: boolean }) => !ok)).toBe(true);
@@ -226,12 +225,13 @@ describe('Safeheron Gas Wallet monitoring', () => {
       GAS_WALLET_AUTO_TOPUP_ENABLED: 'true',
     });
 
-    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(4);
+    // NATIVE_COINS 只剩 Privy-Tron Gas TRX + CatFee TRX 两条，各转一次
+    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(2);
     expect(mocks.transferToWhitelist).toHaveBeenCalledWith(expect.objectContaining({
       sourceAccountKey: 'gas-account',
-      destinationWhitelistKey: 'eth-whitelist',
-      coin: 'ETH',
-      idempotencyKey: 'gas2:gas-account:eth-whitelist:ETH:2026040107',
+      destinationWhitelistKey: 'trx-whitelist',
+      coin: 'TRX',
+      idempotencyKey: 'gas2:gas-account:trx-whitelist:TRX:2026040107',
     }));
     expect(mocks.gasPost).toHaveBeenCalledWith('/v1/coin/address/check', expect.objectContaining({
       checkAddressValid: true,
@@ -277,7 +277,8 @@ describe('Safeheron Gas Wallet monitoring', () => {
     const catFee = results.find(({ label }) => label === 'CatFee TRX');
 
     expect(catFee?.error).toContain('充值地址与配置不匹配');
-    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(3);
+    // NATIVE_COINS 只剩 Privy-Tron Gas TRX + CatFee TRX 两条；CatFee 地址不匹配被拒，只有 Privy-Tron Gas TRX 转账
+    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(1);
   });
 
   it('allows multiple TRX top-ups when the central balance covers them', async () => {
@@ -302,7 +303,8 @@ describe('Safeheron Gas Wallet monitoring', () => {
     const results = await checkAndTopUpGasWallet({ ...baseEnv, GAS_WALLET_AUTO_TOPUP_ENABLED: 'true' });
     const catFee = results.find(({ label }) => label === 'CatFee TRX');
 
-    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(4);
+    // NATIVE_COINS 只剩 Privy-Tron Gas TRX + CatFee TRX 两条，各转一次
+    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(2);
     expect(mocks.transferToWhitelist).toHaveBeenCalledWith(expect.objectContaining({
       destinationWhitelistKey: 'catfee-whitelist',
     }));
