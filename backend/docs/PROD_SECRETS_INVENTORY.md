@@ -168,7 +168,7 @@ L2 = Mullet withdrawal L2（accountsppkr3e0nylhuzv5h7ec70fb53803002），大额�
 | `MAX_SPONSORED_TX_PER_DAY` | `999999` | |
 | `TRON_INITIAL_FUNDING` | `40` | 桥接时初始 TRX gas |
 | `CATFEE_MIN_TRX` / `CATFEE_TOPUP_TRX` | `10` / `10` | |
-| `CATFEE_RECHARGE_ADDRESS` | `TJy98HVwdgwqG8w7vD3JvnNpGAgJcnkQDT` | |
+| `CATFEE_RECHARGE_ADDRESS` | `TGJwxxTFPeveuAdzduWY7M8LGJjNocuNMr` | CatFee API 实际返回的充值地址（2026-08-13 更新） |
 
 ### 端点
 
