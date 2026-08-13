@@ -206,9 +206,10 @@ WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # wrangler secret put SAFEHERON_GAS_PLATFORM_PUBLIC_KEY   # Safeheron 为该 Key 下发的平台公钥（PEM）
 # wrangler secret put SAFEHERON_GAS_ACCOUNT_KEY           # 中央 Gas Wallet accountKey（必须显式固定）
 # GAS_WALLET_ETH/SOL_TARGET_ADDRESS 固定 backend faucet/sponsor 地址；TRX 指向 TronSave 预存款地址；对应 TARGET_WHITELIST_KEY 必须是已审批白名单
+# ⚠️ prod 的 TRX 补水目标留空（Privy-Tron Gas Wallet 尚未配置好，见上方 PRIVY_TRON_GAS_WALLET_* 留空）；test 已切换为 Privy-Tron Gas Wallet 地址
 GAS_WALLET_ETH_TARGET_ADDRESS = "0x1871eaaa7c53194bde15d2948867e86143c8c820"
 GAS_WALLET_SOL_TARGET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
-GAS_WALLET_TRX_TARGET_ADDRESS = "TPLXZfrakRZh6VdqZ2zCcSA4okZGyPmYWj"
+GAS_WALLET_TRX_TARGET_ADDRESS = ""
 GAS_WALLET_ETH_MIN = "0.01"
 GAS_WALLET_ETH_TOPUP = "0.001"
 GAS_WALLET_ETH_TARGET_MIN = "0.001"
@@ -522,10 +523,10 @@ COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"
 SAFEHERON_API_BASE_URL = "https://safeheron.mulletfinance.xyz"
 MPC_SIGN_PAYOUT_ENABLED = "true"
 # test backend 签名钱包：ETH 归集 gas、SOL fee payer、TRON 激活/带宽 sponsor。
-# TRON Energy 仍走 CatFee/TronSave；这里补充的是 sponsor 钱包 TRX 储备。
+# TRON Energy 仍走 CatFee；这里补充的是 Privy-Tron Gas Wallet TRX 储备。
 GAS_WALLET_ETH_TARGET_ADDRESS = "0x1871eaaa7c53194bde15d2948867e86143c8c820"
 GAS_WALLET_SOL_TARGET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
-GAS_WALLET_TRX_TARGET_ADDRESS = "TPLXZfrakRZh6VdqZ2zCcSA4okZGyPmYWj"
+GAS_WALLET_TRX_TARGET_ADDRESS = "TP9SehFbc5Mdxg7qaVzZ1bjvps5obHYxbA"
 GAS_WALLET_ETH_MIN = "0.01"
 GAS_WALLET_ETH_TOPUP = "0.001"
 GAS_WALLET_ETH_TARGET_MIN = "0.001"
