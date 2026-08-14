@@ -909,19 +909,26 @@ export function createCoboRoutes() {
           }
 
           // ⛽ TRON 出金前租能量：出金热钱包（Safeheron 托管）发 TRC-20 需要 Energy。
-          //    走 CatFee（主）/ TronSave（备）租 65,000 能量/1h（TRC20_TRANSFER_ENERGY），
-          //    避免热钱包烧 TRX（自烧 ~13 TRX/笔，比租赁贵 ~3 倍）。
+          //    走 CatFee（主）/ TronSave（备）租能量/1h，避免热钱包烧 TRX（自烧 ~13 TRX/笔，比租赁贵 ~3 倍）。
           //    目标地址用 env 配置的 TRON 出金热钱包地址（SAFEHERON_HOT_WALLET_ADDRESS_TRON[_L2]）。
           //    ⚠️ 软闸门：能量未就绪（租赁失败/未到账）→ 仅告警日志，照常继续出金，不拒绝。
           //       （用户要求：能量未就绪时不要拒绝出金，继续走 Safeheron 付款。）
+          //    ⚠️ 能量额度按收款地址是否激活动态选择：
+          //       - 收款地址已激活（有 TRX 余额）→ 租 65,000（TRC20_TRANSFER_ENERGY，普通 TRC-20 转账）
+          //       - 收款地址未激活（无 TRX 余额）→ 租 150,000（TRC20_TRANSFER_ENERGY_NEW_RECIPIENT，
+          //         首笔转入要给对方创建 token 存储，能量消耗翻倍，实测 ~130,285）
+          //       未激活地址若只租 65,000 会在 6.5 万处 Out of Energy，交易 FAILED 且烧掉 fee_limit 内 TRX。
           if (detectedChain === 'tron') {
             try {
-              const { ensureEnergyForCollection } = await import('../services/tron-energy.service');
-              const er = await ensureEnergyForCollection(hotWalletAddress, c.env, 65_000);
-              console.log(`[Withdraw:Safeheron] ⚡ TRON energy: ${er.action} ready=${er.energyReady} for hot wallet ${hotWalletAddress} (orderId=${er.txHash ?? 'none'})`);
+              const { ensureEnergyForCollection, isTronAccountActivated, TRC20_TRANSFER_ENERGY, TRC20_TRANSFER_ENERGY_NEW_RECIPIENT } = await import('../services/tron-energy.service');
+              // 收款地址未激活 → 需要更多能量（新收款人档位）
+              const recipientActivated = await isTronAccountActivated(toAddress!, c.env).catch(() => false);
+              const energyNeeded = recipientActivated ? TRC20_TRANSFER_ENERGY : TRC20_TRANSFER_ENERGY_NEW_RECIPIENT;
+              const er = await ensureEnergyForCollection(hotWalletAddress, c.env, energyNeeded);
+              console.log(`[Withdraw:Safeheron] ⚡ TRON energy: ${er.action} ready=${er.energyReady} for hot wallet ${hotWalletAddress} (recipientActivated=${recipientActivated}, energyNeeded=${energyNeeded}, orderId=${er.txHash ?? 'none'})`);
               if (!er.energyReady) {
                 // 软闸门：不拒绝出金，仅记录告警，继续进入 Safeheron 付款。
-                console.warn(`[Withdraw:Safeheron] ⚠️ TRON energy not ready for hot wallet ${hotWalletAddress} (action=${er.action}); continuing withdrawal without refusing.`);
+                console.warn(`[Withdraw:Safeheron] ⚠️ TRON energy not ready for hot wallet ${hotWalletAddress} (action=${er.action}, recipientActivated=${recipientActivated}, energyNeeded=${energyNeeded}); continuing withdrawal without refusing.`);
               }
             } catch (energyErr: any) {
               // 软闸门：租赁异常不阻断出金，仅记录告警，继续进入 Safeheron 付款。
