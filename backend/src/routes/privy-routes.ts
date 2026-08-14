@@ -963,12 +963,12 @@ export function createCoboRoutes() {
             const sfMsg = String(sfErr?.message ?? sfErr ?? '');
             console.error(`[Withdraw:Safeheron] create failed: ${sfMsg} | ${ctx}`);
 
-            // ⚠️ 热钱包资金不足（Safeheron 9026 Insufficient amount / 余额不足）：**不标记 failed**，
+            // ⚠️ 热钱包资金不足（Safeheron 9026 Insufficient amount / 9017 Insufficient transaction fee / 余额不足）：**不标记 failed**，
             // 保持 pending 卡着，等运维补仓后由 Java 重试（Java 侧对非终态错误置 RETRY 继续重试）。
             // 标记 failed 会触发 MUSD 退回 + trade-core 置终态，用户需重新发起——但资金不足是
             // 平台侧可恢复的临时状态，不应把用户出金单判死。其余错误（真失败）仍走 failSafeheronAccounting。
             const isHotWalletInsufficient =
-              /9026|insufficient amount|insufficient balance|余额不足|资金不足/i.test(sfMsg);
+              /9026|9017|insufficient amount|insufficient balance|insufficient transaction fee|余额不足|资金不足|手续费不足/i.test(sfMsg);
             if (!isHotWalletInsufficient) {
               await failSafeheronAccounting(`Safeheron create failed: ${sfMsg}`);
             } else {
