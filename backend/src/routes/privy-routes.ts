@@ -2807,7 +2807,13 @@ export function createCoboRoutes() {
 
     try {
       const { createSafeheronClient, createSafeheronGasClient } = await import('../services/safeheron/client');
-      const client = txKey.startsWith('gas_sponsor:') || txKey.startsWith('gas2:')
+      const isGasTx = txKey.startsWith('gas_sponsor:') || txKey.startsWith('gas2:');
+      // Gas 独立 API 凭证只存在于 test/dev（prod 未配置 SAFEHERON_GAS_*），
+      // prod 无 Gas 凭证时 Gas 交易查询直接报错，避免 createSafeheronGasClient 用空凭证。
+      if (isGasTx && !(c.env as any).SAFEHERON_GAS_API_KEY) {
+        return c.json({ ok: false, error: 'SAFEHERON_GAS_* 凭证未配置（Gas 独立 API 仅 test/dev 存在）' }, 400);
+      }
+      const client = isGasTx
         ? createSafeheronGasClient(c.env as any)
         : createSafeheronClient(c.env as any);
       const raw = await client.post('/v1/transactions/one', { customerRefId: txKey });

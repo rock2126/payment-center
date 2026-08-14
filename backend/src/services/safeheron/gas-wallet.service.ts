@@ -60,8 +60,10 @@ const NATIVE_COINS: NativeCoinSpec[] = [
   // （白名单校验走 envTargetWhitelistKey 的 UUID + 地址比对，见 validateSponsorshipTarget）。
   // 叫 'Privy-Tron Gas TRX' 而不是裸 'TRX'：TRON 侧有两个资助目标（Privy-Tron Gas Wallet / CatFee），
   // 只写 TRX 在告警和日志里跟下面那条分不清是哪个。
-  // ✅ Privy-Tron Gas Wallet 补水：向 Privy-Tron Gas Wallet 地址补水
-  { label: 'Privy-Tron Gas TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '100', defaultTopup: '10', defaultTargetMin: '10', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'GAS_WALLET_TRX_TOPUP', envTargetMinKey: 'GAS_WALLET_TRX_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_TRX_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_TRX_TARGET_WHITELIST_KEY' },
+  // ⛔ Privy-Tron Gas Wallet 补水已禁用（2026-08-14 方案二 MULLET-DEC-GAS-001：TRX 全部存放于
+  //    Safeheron，激活 sponsor 统一走 Safeheron 钱包 B，Privy-Tron Gas Wallet 不再参与）。
+  //    注释保留便于日后恢复。
+  // { label: 'Privy-Tron Gas TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '100', defaultTopup: '10', defaultTargetMin: '10', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'GAS_WALLET_TRX_TOPUP', envTargetMinKey: 'GAS_WALLET_TRX_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_TRX_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_TRX_TARGET_WHITELIST_KEY' },
   // ✅ CatFee 能量租赁补水：向 CatFee 充值地址补水购买能量
   { label: 'CatFee TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '100', defaultTopup: '10', defaultTargetMin: '10', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'CATFEE_TOPUP_TRX', envTargetMinKey: 'CATFEE_MIN_TRX', envTargetAddressKey: 'CATFEE_RECHARGE_ADDRESS', envTargetWhitelistKey: 'CATFEE_RECHARGE_WHITELIST_KEY', targetBalanceSource: 'catfee' },
 ];
@@ -124,6 +126,12 @@ export interface GasWalletTargetWhitelist {
 
 /** 仅匹配本环境固定配置的 Gas 资助目标，不返回其他 Safeheron 白名单。 */
 export async function getGasWalletTargetWhitelists(env: Env): Promise<GasWalletTargetWhitelist[]> {
+  // Gas 独立 API 凭证只存在于 test/dev（prod 未配置 SAFEHERON_GAS_*），未配置时返回空列表，
+  // 避免 prod 无凭证调用 createSafeheronGasClient 报错。
+  if (!env.SAFEHERON_GAS_API_KEY || !env.SAFEHERON_GAS_RSA_PRIVATE_KEY || !env.SAFEHERON_GAS_PLATFORM_PUBLIC_KEY) {
+    console.warn('[GasWallet] SAFEHERON_GAS_* 凭证未配置，跳过白名单查询');
+    return [];
+  }
   const client = createSafeheronGasClient(env);
   const list = await client.post<Array<{
     whitelistKey?: string;

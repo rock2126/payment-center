@@ -101,37 +101,29 @@ describe('Safeheron Gas Wallet monitoring', () => {
 
     const targets = await getGasWalletTargetWhitelists(baseEnv);
 
-    // NATIVE_COINS 只剩 Privy-Tron Gas TRX + CatFee TRX 两条
-    expect(targets).toHaveLength(2);
+    // NATIVE_COINS 只剩 CatFee TRX 一条（Privy-Tron Gas TRX 已注释，2026-08-14 方案二）
+    // CatFee 走 CatFee API 而非 Safeheron 白名单，因此 whitelistKey/whitelistStatus 为 undefined
+    expect(targets).toHaveLength(1);
     expect(targets[0]).toMatchObject({
-      label: 'Privy-Tron Gas TRX',
-      envKey: 'GAS_WALLET_TRX_TARGET_WHITELIST_KEY',
-      whitelistKey: 'trx-whitelist',
-      whitelistStatus: 'APPROVED',
+      label: 'CatFee TRX',
+      envKey: 'CATFEE_RECHARGE_WHITELIST_KEY',
+      whitelistKey: undefined,
+      whitelistStatus: undefined,
     });
-    expect(targets.slice(1).every(({ whitelistKey }) => whitelistKey == null)).toBe(true);
     expect(targets.some(({ whitelistKey }) => whitelistKey === 'unrelated')).toBe(false);
   });
 
   it('matches exact Safeheron native coin keys and only alerts when auto top-up is disabled', async () => {
     const results = await checkAndTopUpGasWallet(baseEnv);
 
-    // NATIVE_COINS 只剩 Privy-Tron Gas TRX + CatFee TRX 两条
-    expect(results.map(({ coinKey }) => coinKey)).toEqual([
-      'TRX',
-      'TRX',
-    ]);
+    // NATIVE_COINS 只剩 CatFee TRX 一条（Privy-Tron Gas TRX 已注释，2026-08-14 方案二）
+    expect(results.map(({ coinKey }) => coinKey)).toEqual(['TRX']);
     expect(results.find(({ label }) => label === 'CatFee TRX')).toMatchObject({
       targetMin: 10,
       topup: 10,
     });
     expect(results.map(({ label, min, topup, targetMin }) => ({ label, min, topup, targetMin }))).toEqual([
-      { label: 'Privy-Tron Gas TRX', min: 100, topup: 10, targetMin: 10 },
       { label: 'CatFee TRX', min: 100, topup: 10, targetMin: 10 },
-    ]);
-    const rows = mocks.sendLarkTable.mock.calls[0][2];
-    expect(rows.filter(({ name }: { name: string }) => name.startsWith('Gas Wallet 储备'))).toEqual([
-      expect.objectContaining({ name: 'Gas Wallet 储备 Privy-Tron Gas TRX', address: 'CentralTrx' }),
     ]);
     expect(results.every(({ below, toppedUp }) => below && !toppedUp)).toBe(true);
     expect(mocks.transferToWhitelist).not.toHaveBeenCalled();
@@ -143,8 +135,8 @@ describe('Safeheron Gas Wallet monitoring', () => {
 
     const results = await checkAndTopUpGasWallet(isolatedEnv as any);
 
-    // NATIVE_COINS 只剩 Privy-Tron Gas TRX 一条（CatFee 被跳过）
-    expect(results.map(({ label }) => label)).toEqual(['Privy-Tron Gas TRX']);
+    // NATIVE_COINS 只剩 CatFee TRX 一条，但 CatFee 凭证缺失被跳过 → 无结果
+    expect(results.map(({ label }) => label)).toEqual([]);
     expect(mocks.getCatFeeAccountBalance).not.toHaveBeenCalled();
   });
 
@@ -165,7 +157,7 @@ describe('Safeheron Gas Wallet monitoring', () => {
 
     const rows = mocks.sendLarkTable.mock.calls[0][2];
     const sourceRows = rows.filter(({ name }: { name: string }) => name.startsWith('Gas Wallet 储备'));
-    // NATIVE_COINS 只剩 Privy-Tron Gas TRX + CatFee TRX 两条，但 CatFee 不查链上地址（走 CatFee API），所以只有 1 条链上储备
+    // NATIVE_COINS 只剩 CatFee TRX 一条（Privy-Tron Gas TRX 已注释），CatFee 也生成一条链上储备行
     expect(sourceRows).toHaveLength(1);
     expect(sourceRows.every(({ ok, errorText }: { ok: boolean; errorText?: string }) =>
       !ok && errorText === 'Safeheron 未返回中央收款地址')).toBe(true);
@@ -181,8 +173,8 @@ describe('Safeheron Gas Wallet monitoring', () => {
 
     const results = await checkAndTopUpGasWallet(baseEnv);
 
-    // NATIVE_COINS 只剩 Privy-Tron Gas TRX + CatFee TRX 两条
-    expect(results).toHaveLength(2);
+    // NATIVE_COINS 只剩 CatFee TRX 一条（Privy-Tron Gas TRX 已注释，2026-08-14 方案二）
+    expect(results).toHaveLength(1);
     expect(results.every(({ below, error }) => below && Boolean(error))).toBe(true);
     const rows = mocks.sendLarkTable.mock.calls[0][2];
     expect(rows.every(({ ok }: { ok: boolean }) => !ok)).toBe(true);
@@ -225,13 +217,13 @@ describe('Safeheron Gas Wallet monitoring', () => {
       GAS_WALLET_AUTO_TOPUP_ENABLED: 'true',
     });
 
-    // NATIVE_COINS 只剩 Privy-Tron Gas TRX + CatFee TRX 两条，各转一次
-    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(2);
+    // NATIVE_COINS 只剩 CatFee TRX 一条（Privy-Tron Gas TRX 已注释，2026-08-14 方案二）
+    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(1);
     expect(mocks.transferToWhitelist).toHaveBeenCalledWith(expect.objectContaining({
       sourceAccountKey: 'gas-account',
-      destinationWhitelistKey: 'trx-whitelist',
+      destinationWhitelistKey: 'catfee-whitelist',
       coin: 'TRX',
-      idempotencyKey: 'gas2:gas-account:trx-whitelist:TRX:2026040107',
+      idempotencyKey: 'gas2:gas-account:catfee-whitelist:TRX:2026040107',
     }));
     // 白名单验证已注释（2026-08-14），但地址检查（/v1/coin/address/check）仍保留
     expect(mocks.gasPost).toHaveBeenCalledWith('/v1/coin/address/check', expect.objectContaining({
@@ -255,7 +247,8 @@ describe('Safeheron Gas Wallet monitoring', () => {
     const results = await checkAndTopUpGasWallet({ ...baseEnv, GAS_WALLET_AUTO_TOPUP_ENABLED: 'true' });
 
     // ⛔ 白名单验证已注释（2026-08-14），不再拦截地址不匹配，直接补水
-    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(2);
+    // NATIVE_COINS 只剩 CatFee TRX 一条（Privy-Tron Gas TRX 已注释）
+    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(1);
     expect(results.every(({ error }) => error == null)).toBe(true);
   });
 
@@ -280,9 +273,9 @@ describe('Safeheron Gas Wallet monitoring', () => {
 
     // ⛔ 白名单验证已注释（2026-08-14），但 CatFee 目标余额查询（getTargetBalance）仍会校验
     //    rechargeAddress 与配置是否匹配，不匹配则 CatFee 目标余额查询失败 → 该条不补水。
-    //    因此只有 Privy-Tron Gas TRX 补水（1 次）。
+    //    NATIVE_COINS 只剩 CatFee TRX 一条（Privy-Tron Gas TRX 已注释），因此无补水。
     expect(catFee?.error).toContain('充值地址与配置不匹配');
-    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(1);
+    expect(mocks.transferToWhitelist).not.toHaveBeenCalled();
   });
 
   it('allows multiple TRX top-ups when the central balance covers them', async () => {
@@ -307,8 +300,8 @@ describe('Safeheron Gas Wallet monitoring', () => {
     const results = await checkAndTopUpGasWallet({ ...baseEnv, GAS_WALLET_AUTO_TOPUP_ENABLED: 'true' });
     const catFee = results.find(({ label }) => label === 'CatFee TRX');
 
-    // NATIVE_COINS 只剩 Privy-Tron Gas TRX + CatFee TRX 两条，各转一次
-    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(2);
+    // NATIVE_COINS 只剩 CatFee TRX 一条（Privy-Tron Gas TRX 已注释，2026-08-14 方案二）
+    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(1);
     expect(mocks.transferToWhitelist).toHaveBeenCalledWith(expect.objectContaining({
       destinationWhitelistKey: 'catfee-whitelist',
     }));

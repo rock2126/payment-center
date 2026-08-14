@@ -312,8 +312,13 @@ async function sendSponsorTrx(
   // ── 优先：Safeheron 钱包 B（激活专用，方案二）────────────────────────────
   if (sfActivateWalletId && sfActivateWalletAddr) {
     try {
-      const { createGasTransactionService } = await import('./safeheron/transaction.service');
-      const txService = createGasTransactionService(env);
+      // 凭证选择：prod 用主交易凭证（createTransactionService，钱包 B 属主工作空间/主账户）；
+      // test/dev 用隔离的 Gas 专用凭证（createGasTransactionService）。
+      //   test 的 SAFEHERON_GAS_* 与 SAFEHERON_TRON_ACTIVATE 同属测试账户组（可与主账户隔离控制）；
+      //   prod 的钱包 B（Mullet TRX Activate）与主账户共享主凭证，走 createTransactionService。
+      const { createTransactionService, createGasTransactionService } = await import('./safeheron/transaction.service');
+      const isProd = (env as any).NODE_ENV === 'production';
+      const txService = isProd ? createTransactionService(env) : createGasTransactionService(env);
       const amount = (trxSun / 1_000_000).toFixed(6);
       const sfResult = await txService.createTransaction({
         walletId: sfActivateWalletId,
@@ -329,57 +334,59 @@ async function sendSponsorTrx(
       return { sent: true, txHash: sfResult.txKey };
     } catch (e: any) {
       console.error(`[TronEnergy] ${purpose}（Safeheron 钱包 B）TRX transfer failed:`, e?.message ?? e);
-      // 失败不阻断，回退到 Privy / web3
+      // 失败不阻断，回退到 web3 私钥
     }
   }
-
-  const privyWalletId = (env as any).PRIVY_TRON_GAS_WALLET_ID as string | undefined;
-  const privyWalletAddr = (env as any).PRIVY_TRON_GAS_WALLET_ADDRESS as string | undefined;
 
   // ── 兼容旧方案一：Privy server sign（Privy-Tron Gas Wallet）──────────────
-  if (privyWalletId && privyWalletAddr) {
-    try {
-      const { PrivyClient } = await import('@privy-io/node');
-      const privy = new PrivyClient({
-        appId: env.PRIVY_APP_ID || '',
-        appSecret: env.PRIVY_APP_SECRET || '',
-      });
-      const rawAuthKey = env.SESSION_SIGNER_PRIVATE_KEY || '';
-      if (!rawAuthKey) {
-        console.error(`[TronEnergy] SESSION_SIGNER_PRIVATE_KEY 未配置，无法${purpose}（Privy Gas Wallet 签名需要）`);
-        return { sent: false };
-      }
-      const auth = {
-        authorization_private_keys: [
-          rawAuthKey.startsWith('wallet-auth:') ? rawAuthKey.substring('wallet-auth:'.length) : rawAuthKey,
-        ],
-      };
-      const resp = await privy.wallets().tron().sendTransaction(privyWalletId, {
-        caip2: 'tron:mainnet',
-        params: {
-          raw_data: {
-            contract: [{
-              type: 'TransferContract',
-              owner_address: tronBase58ToHex41(privyWalletAddr),
-              to_address:    tronBase58ToHex41(userAddress),
-              amount:        trxSun,
-            }],
-          },
-        },
-        authorization_context: auth,
-      });
-      const txHash = (resp as any)?.hash || '';
-      if (!txHash) {
-        console.error(`[TronEnergy] ${purpose}（Privy）未返回 txid: ${JSON.stringify(resp)}`);
-        return { sent: false };
-      }
-      console.log(`[TronEnergy] ${purpose}（Privy Gas Wallet ${privyWalletAddr.slice(0, 8)}…）：sent ${trxSun / 1e6} TRX to ${userAddress}, tx=${txHash}`);
-      return { sent: true, txHash };
-    } catch (e: any) {
-      console.error(`[TronEnergy] ${purpose}（Privy）TRX transfer failed:`, e?.message ?? e);
-      return { sent: false };
-    }
-  }
+  // ⚠️ 2026-08-14 方案二（MULLET-DEC-GAS-001）已废弃：TRX 全部存放于 Safeheron，
+  //    激活 sponsor 统一走 Safeheron 钱包 B。Privy-Tron Gas Wallet 不再参与激活，
+  //    此分支注释保留（如需回滚方案一可恢复）。
+  // const privyWalletId = (env as any).PRIVY_TRON_GAS_WALLET_ID as string | undefined;
+  // const privyWalletAddr = (env as any).PRIVY_TRON_GAS_WALLET_ADDRESS as string | undefined;
+  // if (privyWalletId && privyWalletAddr) {
+  //   try {
+  //     const { PrivyClient } = await import('@privy-io/node');
+  //     const privy = new PrivyClient({
+  //       appId: env.PRIVY_APP_ID || '',
+  //       appSecret: env.PRIVY_APP_SECRET || '',
+  //     });
+  //     const rawAuthKey = env.SESSION_SIGNER_PRIVATE_KEY || '';
+  //     if (!rawAuthKey) {
+  //       console.error(`[TronEnergy] SESSION_SIGNER_PRIVATE_KEY 未配置，无法${purpose}（Privy Gas Wallet 签名需要）`);
+  //       return { sent: false };
+  //     }
+  //     const auth = {
+  //       authorization_private_keys: [
+  //         rawAuthKey.startsWith('wallet-auth:') ? rawAuthKey.substring('wallet-auth:'.length) : rawAuthKey,
+  //       ],
+  //     };
+  //     const resp = await privy.wallets().tron().sendTransaction(privyWalletId, {
+  //       caip2: 'tron:mainnet',
+  //       params: {
+  //         raw_data: {
+  //           contract: [{
+  //             type: 'TransferContract',
+  //             owner_address: tronBase58ToHex41(privyWalletAddr),
+  //             to_address:    tronBase58ToHex41(userAddress),
+  //             amount:        trxSun,
+  //           }],
+  //         },
+  //       },
+  //       authorization_context: auth,
+  //     });
+  //     const txHash = (resp as any)?.hash || '';
+  //     if (!txHash) {
+  //       console.error(`[TronEnergy] ${purpose}（Privy）未返回 txid: ${JSON.stringify(resp)}`);
+  //       return { sent: false };
+  //     }
+  //     console.log(`[TronEnergy] ${purpose}（Privy Gas Wallet ${privyWalletAddr.slice(0, 8)}…）：sent ${trxSun / 1e6} TRX to ${userAddress}, tx=${txHash}`);
+  //     return { sent: true, txHash };
+  //   } catch (e: any) {
+  //     console.error(`[TronEnergy] ${purpose}（Privy）TRX transfer failed:`, e?.message ?? e);
+  //     return { sent: false };
+  //   }
+  // }
 
   // ── 回退：web3 私钥（TRON_SPONSOR_PRIVATE_KEY）经 TronWeb 直发 ──────────────
   let sponsorKey = env.TRON_SPONSOR_PRIVATE_KEY;
@@ -427,14 +434,13 @@ export async function isTronAccountActivated(address: string, env: Env): Promise
  * 赞助钱包状态：地址 + TRX 余额。
  * 供手动归集前置检查：未激活地址要靠它发 TRX 激活，余额不足时应同步报错而不是建任务后静默失败。
  *
- * 2026-08-14 方案二起优先用 Safeheron 钱包 B（SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS，激活专用）；
- * 兼容旧方案一：未配置钱包 B 时回退 Privy-Tron Gas Wallet（PRIVY_TRON_GAS_WALLET_ADDRESS）；
- * 都未配置时回退 web3 私钥（TRON_SPONSOR_PRIVATE_KEY）推导的地址。
+ * 2026-08-14 方案二（MULLET-DEC-GAS-001）：激活 sponsor 统一用 Safeheron 钱包 B
+ * （SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS，激活专用）；未配置时回退 web3 私钥
+ * （TRON_SPONSOR_PRIVATE_KEY）推导的地址。Privy-Tron Gas Wallet 已废弃不再参与。
  */
 export async function getTronSponsorStatus(env: Env): Promise<{ configured: boolean; address?: string; balanceTrx?: number }> {
   const sfActivateAddr = (env as any).SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS as string | undefined;
-  const privyWalletAddr = (env as any).PRIVY_TRON_GAS_WALLET_ADDRESS as string | undefined;
-  const sponsorAddr = sfActivateAddr ?? privyWalletAddr;
+  const sponsorAddr = sfActivateAddr;
   if (sponsorAddr) {
     const base = env.ANKR_API_KEY ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` : TRONGRID_BASE;
     const res = await fetch(`${base}/wallet/getaccount`, {

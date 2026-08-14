@@ -807,64 +807,65 @@ app.post('/api/safeheron/gas-wallet/check', requireAdminAuth, async (c) => {
 	}
 });
 
-// Debug：用 Privy-Tron Gas Wallet 转 TRX 到指定地址（Admin only，联调用）
+// ⛔ Debug：用 Privy-Tron Gas Wallet 转 TRX 到指定地址（Admin only，联调用）
+// 2026-08-14 方案二（MULLET-DEC-GAS-001）已废弃 Privy-Tron Gas Wallet，此端点注释保留。
 // POST /api/safeheron/privy-tron-transfer  body: { toAddress: string, amountTrx?: number, purpose?: string }
-app.post('/api/safeheron/privy-tron-transfer', requireAdminAuth, async (c) => {
-	try {
-		const body = await c.req.json<{ toAddress?: string; amountTrx?: number; purpose?: string }>();
-		const toAddress = body.toAddress?.trim();
-		if (!toAddress) return c.json({ ok: false, error: 'toAddress is required' }, 400);
-		const amountTrx = body.amountTrx ?? 1.2; // 默认 1.2 TRX激活
-		const envAny = c.env as any;
-		const privyWalletId = envAny.PRIVY_TRON_GAS_WALLET_ID as string | undefined;
-		const privyWalletAddr = envAny.PRIVY_TRON_GAS_WALLET_ADDRESS as string | undefined;
-		if (!privyWalletId || !privyWalletAddr) {
-			return c.json({ ok: false, error: 'PRIVY_TRON_GAS_WALLET_ID/ADDRESS 未配置' }, 400);
-		}
-		const { PrivyClient } = await import('@privy-io/node');
-		const privy = new PrivyClient({
-			appId: c.env.PRIVY_APP_ID || '',
-			appSecret: c.env.PRIVY_APP_SECRET || '',
-		});
-		const rawAuthKey = c.env.SESSION_SIGNER_PRIVATE_KEY || '';
-		if (!rawAuthKey) return c.json({ ok: false, error: 'SESSION_SIGNER_PRIVATE_KEY 未配置' }, 400);
-		const auth = {
-			authorization_private_keys: [
-				rawAuthKey.startsWith('wallet-auth:') ? rawAuthKey.substring('wallet-auth:'.length) : rawAuthKey,
-			],
-		};
-		const tronBase58ToHex41 = (addr: string) => {
-			const ALPHA = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-			let n = 0n;
-			for (const ch of addr) {
-				const i = ALPHA.indexOf(ch);
-				if (i < 0) throw new Error(`Invalid TRON base58 char: ${ch}`);
-				n = n * 58n + BigInt(i);
-			}
-			return `41${n.toString(16).padStart(50, '0').slice(2, 42)}`;
-		};
-		const resp = await privy.wallets().tron().sendTransaction(privyWalletId, {
-			caip2: 'tron:mainnet',
-			params: {
-				raw_data: {
-					contract: [{
-						type: 'TransferContract',
-						owner_address: tronBase58ToHex41(privyWalletAddr),
-						to_address: tronBase58ToHex41(toAddress),
-						amount: Math.round(amountTrx * 1_000_000),
-					}],
-				},
-			},
-			authorization_context: auth,
-		});
-		const txHash = (resp as any)?.hash || '';
-		console.log(`[Debug:PrivyTronTransfer] ${amountTrx} TRX from ${privyWalletAddr} to ${toAddress} tx=${txHash}`);
-		return c.json({ ok: true, data: { from: privyWalletAddr, to: toAddress, amountTrx, txHash, raw: resp } });
-	} catch (error: any) {
-		console.error('[Debug:PrivyTronTransfer] failed:', error?.message ?? error);
-		return c.json({ ok: false, ...safeErr(c, error) }, 500);
-	}
-});
+// app.post('/api/safeheron/privy-tron-transfer', requireAdminAuth, async (c) => {
+// 	try {
+// 		const body = await c.req.json<{ toAddress?: string; amountTrx?: number; purpose?: string }>();
+// 		const toAddress = body.toAddress?.trim();
+// 		if (!toAddress) return c.json({ ok: false, error: 'toAddress is required' }, 400);
+// 		const amountTrx = body.amountTrx ?? 1.2; // 默认 1.2 TRX激活
+// 		const envAny = c.env as any;
+// 		const privyWalletId = envAny.PRIVY_TRON_GAS_WALLET_ID as string | undefined;
+// 		const privyWalletAddr = envAny.PRIVY_TRON_GAS_WALLET_ADDRESS as string | undefined;
+// 		if (!privyWalletId || !privyWalletAddr) {
+// 			return c.json({ ok: false, error: 'PRIVY_TRON_GAS_WALLET_ID/ADDRESS 未配置' }, 400);
+// 		}
+// 		const { PrivyClient } = await import('@privy-io/node');
+// 		const privy = new PrivyClient({
+// 			appId: c.env.PRIVY_APP_ID || '',
+// 			appSecret: c.env.PRIVY_APP_SECRET || '',
+// 		});
+// 		const rawAuthKey = c.env.SESSION_SIGNER_PRIVATE_KEY || '';
+// 		if (!rawAuthKey) return c.json({ ok: false, error: 'SESSION_SIGNER_PRIVATE_KEY 未配置' }, 400);
+// 		const auth = {
+// 			authorization_private_keys: [
+// 				rawAuthKey.startsWith('wallet-auth:') ? rawAuthKey.substring('wallet-auth:'.length) : rawAuthKey,
+// 			],
+// 		};
+// 		const tronBase58ToHex41 = (addr: string) => {
+// 			const ALPHA = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+// 			let n = 0n;
+// 			for (const ch of addr) {
+// 				const i = ALPHA.indexOf(ch);
+// 				if (i < 0) throw new Error(`Invalid TRON base58 char: ${ch}`);
+// 				n = n * 58n + BigInt(i);
+// 			}
+// 			return `41${n.toString(16).padStart(50, '0').slice(2, 42)}`;
+// 		};
+// 		const resp = await privy.wallets().tron().sendTransaction(privyWalletId, {
+// 			caip2: 'tron:mainnet',
+// 			params: {
+// 				raw_data: {
+// 					contract: [{
+// 						type: 'TransferContract',
+// 						owner_address: tronBase58ToHex41(privyWalletAddr),
+// 						to_address: tronBase58ToHex41(toAddress),
+// 						amount: Math.round(amountTrx * 1_000_000),
+// 					}],
+// 				},
+// 			},
+// 			authorization_context: auth,
+// 		});
+// 		const txHash = (resp as any)?.hash || '';
+// 		console.log(`[Debug:PrivyTronTransfer] ${amountTrx} TRX from ${privyWalletAddr} to ${toAddress} tx=${txHash}`);
+// 		return c.json({ ok: true, data: { from: privyWalletAddr, to: toAddress, amountTrx, txHash, raw: resp } });
+// 	} catch (error: any) {
+// 		console.error('[Debug:PrivyTronTransfer] failed:', error?.message ?? error);
+// 		return c.json({ ok: false, ...safeErr(c, error) }, 500);
+// 	}
+// });
 
 // 手动触发轮询器（Admin only）
 app.post('/api/safeheron/poll', requireAdminAuth, async (c) => {

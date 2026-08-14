@@ -5842,7 +5842,7 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
         const sponsor = await getTronSponsorStatus(c.env).catch(() => ({ configured: false } as any));
         const needTrx = inactive.length * 1.2;
         if (!sponsor.configured) {
-          for (const a of inactive) precheckFailed.push({ chainId: 'TRON', token: tronGroup.token, address: a, reason: 'TRON 地址未激活且未配置赞助钱包（SAFEHERON_TRON_ACTIVATE_WALLET_* 或 PRIVY_TRON_GAS_WALLET_* 或 TRON_SPONSOR_PRIVATE_KEY），无法激活' });
+          for (const a of inactive) precheckFailed.push({ chainId: 'TRON', token: tronGroup.token, address: a, reason: 'TRON 地址未激活且未配置赞助钱包（SAFEHERON_TRON_ACTIVATE_WALLET_* 或 TRON_SPONSOR_PRIVATE_KEY），无法激活' });
           tronGroup.addresses = tronGroup.addresses.filter(a => !inactive.includes(a));
         } else if ((sponsor.balanceTrx ?? 0) < needTrx) {
           for (const a of inactive) precheckFailed.push({ chainId: 'TRON', token: tronGroup.token, address: a, reason: `TRON 地址未激活，赞助钱包 ${sponsor.address} 余额 ${sponsor.balanceTrx?.toFixed(2)} TRX 不足（激活需 ${needTrx} TRX），请先充值` });
