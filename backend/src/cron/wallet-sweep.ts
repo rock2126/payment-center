@@ -1369,12 +1369,32 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
   let skipped = scanWallets.length - toProcess.length;
   console.log(`[WalletSweep:TRON-USDT] scan-all: wallets=${scanWallets.length} funded=${funded.length} toProcess=${toProcess.length}`);
 
-  // 轮前取一次链头，供逐钱包的游标健康度判断（TRON ~3s/块，200 块 ≈ 10 分钟容差）
+  // 轮前取一次链头，供逐钱包的游标健康度判断（TRON ~3s/块，200 块 ≈ 10 分钟容差）。
+  // ⚠️ TronGrid 优先 + Ankr 兜底，与 deposit-monitor 检测路径对齐：此前这里只打 Ankr
+  // （rpcPost(ankrUrl)），Ankr 的 tron_jsonrpc 权限/限流一挂，latestBlockRound 就 null，
+  // depositCursorFresh(latestBlock==null → false) 把整链 TRON 归集全拦下——7 月曾出现
+  // TronGrid 正常但归集整链空轮，钱一直卡用户地址。TronGrid 429 时短退避后换 Ankr。
   let latestBlockRound: number | null = null;
   if (toProcess.length > 0) {
     try {
-      const bn = await rpcPost(`https://rpc.ankr.com/tron_jsonrpc/${ankrKey}`, 'eth_blockNumber', []);
-      latestBlockRound = parseInt(bn, 16) || null;
+      let bn: string | undefined;
+      if (env.TRONGRID_API_KEY) {
+        for (let attempt = 1; attempt <= 2; attempt++) {
+          const resp = await fetch('https://api.trongrid.io/jsonrpc', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'TRON-PRO-API-KEY': env.TRONGRID_API_KEY },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_blockNumber', params: [] }),
+          });
+          if (resp.status === 429 && attempt === 1) { await new Promise(r => setTimeout(r, 250)); continue; }
+          if (resp.ok) { const data = await resp.json() as any; bn = data?.result; break; }
+          // 非 429 失败（5xx 等）直接交给下方 Ankr 兜底，不在此死磕
+          break;
+        }
+      }
+      if (!bn && ankrKey) {
+        bn = await rpcPost(`https://rpc.ankr.com/tron_jsonrpc/${ankrKey}`, 'eth_blockNumber', []);
+      }
+      latestBlockRound = bn ? parseInt(bn, 16) || null : null;
     } catch { latestBlockRound = null; }
   }
 
