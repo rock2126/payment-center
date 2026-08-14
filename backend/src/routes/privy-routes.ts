@@ -2761,6 +2761,7 @@ export function createCoboRoutes() {
         { coin: 'USDC_ERC20',                   chainType: 'ETH', label: 'ETH USDC' },
         { coin: 'USDT_ERC20',                   chainType: 'ETH', label: 'ETH USDT' },
         { coin: 'USDT_TRC20',                   chainType: 'TRON', label: 'TRON USDT' },
+        { coin: 'TRX',                          chainType: 'TRON', label: 'TRON TRX' },
       ];
       const enriched = await Promise.all(accounts.map(async (a) => {
         const addresses: Array<{ label: string; coin: string; address: string }> = [];

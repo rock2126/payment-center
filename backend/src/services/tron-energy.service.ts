@@ -294,10 +294,11 @@ function tronBase58ToHex20(addr: string): string {
  * 赞助钱包 → 用户地址转 TRX（激活 / 补带宽共用底座）。
  * result 标志才是广播被接受的真值——被节点拒绝时仍会返回带 txID 的对象，不能只取 txid。
  *
- * 签名方式（2026-08-13 起）：
- *   优先走 Privy server sign —— 用 Privy-Tron Gas Wallet（PRIVY_TRON_GAS_WALLET_ID，
- *   平台 Privy 托管钱包）通过 privy.wallets().tron().sendTransaction 广播。授权上下文用 SESSION_SIGNER_PRIVATE_KEY（与归集一致）。
- *   未配置 Privy Gas Wallet 时回退 web3 私钥（TRON_SPONSOR_PRIVATE_KEY）经 TronWeb 直发。
+ * 签名方式（2026-08-14 方案二起）：
+ *   1. 优先走 Safeheron 钱包 B（SAFEHERON_TRON_ACTIVATE_WALLET_ID/ADDRESS，激活专用，
+ *      无白名单以金额限额约束，独立 API Co-Signer 凭证）经 /v3/transactions/create 转出 TRX。
+ *   2. 未配置钱包 B 时回退 Privy server sign —— Privy-Tron Gas Wallet（PRIVY_TRON_GAS_WALLET_ID，兼容旧方案一）。
+ *   3. 都未配置时回退 web3 私钥（TRON_SPONSOR_PRIVATE_KEY）经 TronWeb 直发。
  */
 async function sendSponsorTrx(
   userAddress: string,
@@ -305,10 +306,37 @@ async function sendSponsorTrx(
   env: Env,
   purpose: string,
 ): Promise<{ sent: boolean; txHash?: string }> {
+  const sfActivateWalletId = (env as any).SAFEHERON_TRON_ACTIVATE_WALLET_ID as string | undefined;
+  const sfActivateWalletAddr = (env as any).SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS as string | undefined;
+
+  // ── 优先：Safeheron 钱包 B（激活专用，方案二）────────────────────────────
+  if (sfActivateWalletId && sfActivateWalletAddr) {
+    try {
+      const { createGasTransactionService } = await import('./safeheron/transaction.service');
+      const txService = createGasTransactionService(env);
+      const amount = (trxSun / 1_000_000).toFixed(6);
+      const sfResult = await txService.createTransaction({
+        walletId: sfActivateWalletId,
+        fromAddress: sfActivateWalletAddr,
+        toAddress: userAddress,
+        amount,
+        coin: 'TRX',
+        chainType: 'TRON',
+        note: `Gas sponsor activate ${userAddress}`,
+        txKey: `tron_activate_${userAddress}_${Date.now()}`,
+      });
+      console.log(`[TronEnergy] ${purpose}（Safeheron 钱包 B ${sfActivateWalletAddr.slice(0, 8)}…）：sent ${trxSun / 1e6} TRX to ${userAddress}, txKey=${sfResult.txKey}`);
+      return { sent: true, txHash: sfResult.txKey };
+    } catch (e: any) {
+      console.error(`[TronEnergy] ${purpose}（Safeheron 钱包 B）TRX transfer failed:`, e?.message ?? e);
+      // 失败不阻断，回退到 Privy / web3
+    }
+  }
+
   const privyWalletId = (env as any).PRIVY_TRON_GAS_WALLET_ID as string | undefined;
   const privyWalletAddr = (env as any).PRIVY_TRON_GAS_WALLET_ADDRESS as string | undefined;
 
-  // ── 优先：Privy server sign（Privy-Tron Gas Wallet）────────────────────────
+  // ── 兼容旧方案一：Privy server sign（Privy-Tron Gas Wallet）──────────────
   if (privyWalletId && privyWalletAddr) {
     try {
       const { PrivyClient } = await import('@privy-io/node');
@@ -397,22 +425,25 @@ export async function isTronAccountActivated(address: string, env: Env): Promise
 
 /**
  * 赞助钱包状态：地址 + TRX 余额。
- * 供手动归集前置检查：未激活地址要靠它发 2 TRX 激活，余额不足时应同步报错而不是建任务后静默失败。
+ * 供手动归集前置检查：未激活地址要靠它发 TRX 激活，余额不足时应同步报错而不是建任务后静默失败。
  *
- * 2026-08-13 起优先用 Privy-Tron Gas Wallet（PRIVY_TRON_GAS_WALLET_ADDRESS，Privy 托管）；
- * 未配置时回退 web3 私钥（TRON_SPONSOR_PRIVATE_KEY）推导的地址。
+ * 2026-08-14 方案二起优先用 Safeheron 钱包 B（SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS，激活专用）；
+ * 兼容旧方案一：未配置钱包 B 时回退 Privy-Tron Gas Wallet（PRIVY_TRON_GAS_WALLET_ADDRESS）；
+ * 都未配置时回退 web3 私钥（TRON_SPONSOR_PRIVATE_KEY）推导的地址。
  */
 export async function getTronSponsorStatus(env: Env): Promise<{ configured: boolean; address?: string; balanceTrx?: number }> {
+  const sfActivateAddr = (env as any).SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS as string | undefined;
   const privyWalletAddr = (env as any).PRIVY_TRON_GAS_WALLET_ADDRESS as string | undefined;
-  if (privyWalletAddr) {
+  const sponsorAddr = sfActivateAddr ?? privyWalletAddr;
+  if (sponsorAddr) {
     const base = env.ANKR_API_KEY ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` : TRONGRID_BASE;
     const res = await fetch(`${base}/wallet/getaccount`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ address: privyWalletAddr, visible: true }),
+      body: JSON.stringify({ address: sponsorAddr, visible: true }),
     }).catch(() => null);
     const acc = res ? await res.json().catch(() => null) : null;
     const balanceSun = (acc as any)?.balance ?? 0;
-    return { configured: true, address: privyWalletAddr, balanceTrx: balanceSun / 1e6 };
+    return { configured: true, address: sponsorAddr, balanceTrx: balanceSun / 1e6 };
   }
 
   let sponsorKey = env.TRON_SPONSOR_PRIVATE_KEY;

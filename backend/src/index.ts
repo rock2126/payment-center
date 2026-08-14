@@ -148,8 +148,15 @@ export interface Env {
 	// Privy-Tron Gas Wallet：平台 Privy 托管的 TRON Gas 钱包（激活用户 Tron 收款钱包 / 补带宽）。
 	// 走 Privy server sign（privy.wallets().tron().sendTransaction），授权上下文用 SESSION_SIGNER_PRIVATE_KEY。
 	// 未配置时回退 TRON_SPONSOR_PRIVATE_KEY（web3 私钥）直发。
+	// ⚠️ 2026-08-14 方案二决策（MULLET-DEC-GAS-001）：TRX 全部存放于 Safeheron，激活 sponsor 改用
+	//    Safeheron 钱包 B（激活专用，无白名单以金额限额约束）。PRIVY_TRON_GAS_WALLET_* 保留兼容，
+	//    新配置 SAFEHERON_TRON_ACTIVATE_WALLET_* 优先。
 	PRIVY_TRON_GAS_WALLET_ID?: string;      // Privy walletId（如 r5sgw5uxpnsh8vdtih2eo7zm）
 	PRIVY_TRON_GAS_WALLET_ADDRESS?: string; // 对应 TRON 地址（如 TP9SehFbc5Mdxg7qaVzZ1bjvps5obHYxbA）
+	// Safeheron 钱包 B（激活专用）：用户 Tron 收款钱包激活 TRX 的 sponsor（方案二）。
+	// 无目标白名单，以单笔/日累计金额上限约束（Safeheron 侧配置）。独立 API Co-Signer 凭证。
+	SAFEHERON_TRON_ACTIVATE_WALLET_ID?: string;      // Safeheron accountKey（如 accountslsyl3b8pgjvloubu8198b23459f8001）
+	SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS?: string; // 对应 TRON 地址（如 TU9h9tKEwYZCbtWzkfEi6ztH5FF1envZjv）
 	TRON_OKX_FAUCET_PRIVATE_KEY?: string; // Set via: wrangler secret put TRON_OKX_FAUCET_PRIVATE_KEY
 	TRON_INITIAL_FUNDING?: string; // Initial TRX amount for new wallets
 	TRON_BRIDGE_FEE_LIMIT?: string; // Fee limit for TRON bridge transactions (in TRX)

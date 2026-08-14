@@ -146,9 +146,15 @@ TRON_INITIAL_FUNDING = "40"  # TRX amount to send to wallet when bridging (gas f
 # Privy-Tron Gas Wallet：平台 Privy 托管的 TRON Gas 钱包（激活用户 Tron 收款钱包 / 补带宽）。
 # 走 Privy server sign（privy.wallets().tron().sendTransaction），授权上下文用 SESSION_SIGNER_PRIVATE_KEY。
 # 未配置时回退 TRON_SPONSOR_PRIVATE_KEY（web3 私钥）直发。
-# ⚠️ 生产环境尚未配置好（2026-08-13），留空 = 仍走 web3 私钥回退；配置好后填入实际值。
+# ⚠️ 2026-08-14 方案二（MULLET-DEC-GAS-001）：TRX 全部存放于 Safeheron，激活 sponsor 改用
+#    Safeheron 钱包 B（激活专用，无白名单以金额限额约束，独立 API Co-Signer 凭证）。
+#    PRIVY_TRON_GAS_WALLET_* 保留兼容（方案一，prod 未配置）。
 PRIVY_TRON_GAS_WALLET_ID = ""
 PRIVY_TRON_GAS_WALLET_ADDRESS = ""
+# Safeheron 钱包 B（激活专用，方案二，prod）：用户 Tron 收款钱包激活 TRX 的 sponsor。
+# 账户名 Mullet TRX Activate。⚠️ TRON 地址待创建后填入（TRX/USDT/USDC 共用同一 TRON 地址）。
+SAFEHERON_TRON_ACTIVATE_WALLET_ID = "accountsvmpv3e0xgrgxlhdp8198aa38d086002"
+SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS = ""
 
 # TRON Energy Rental —— CatFee 主用 / TronSave 备用（见 services/energy-rental.ts）
 # Secrets configured via: wrangler secret put CATFEE_API_KEY
@@ -517,8 +523,14 @@ DEPOSIT_DEBRIDGE_ENABLED = "false"
 TRON_INITIAL_FUNDING = "40"
 MAX_SPONSORED_TX_PER_DAY = "999999"
 # Privy-Tron Gas Wallet（test）：激活用户 Tron 收款钱包 / 补带宽，走 Privy server sign。
+# ⚠️ 2026-08-14 方案二（MULLET-DEC-GAS-001）：TRX 全部存放于 Safeheron，激活 sponsor 改用
+#    Safeheron 钱包 B（激活专用，无白名单以金额限额约束）。PRIVY_TRON_GAS_WALLET_* 保留兼容。
 PRIVY_TRON_GAS_WALLET_ID = "r5sgw5uxpnsh8vdtih2eo7zm"
 PRIVY_TRON_GAS_WALLET_ADDRESS = "TP9SehFbc5Mdxg7qaVzZ1bjvps5obHYxbA"
+# Safeheron 钱包 B（激活专用，方案二）：用户 Tron 收款钱包激活 TRX 的 sponsor。
+# 无目标白名单，以单笔/日累计金额上限约束（Safeheron 侧配置）。独立 API Co-Signer 凭证。
+SAFEHERON_TRON_ACTIVATE_WALLET_ID = "accountslsyl3b8pgjvloubu8198b23459f8001"
+SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS = "TU9h9tKEwYZCbtWzkfEi6ztH5FF1envZjv"
 COBO_DEFAULT_VAULT_ID = "2136f674-39ed-4e03-82b1-e6f5ac1b1769"
 SAFEHERON_API_BASE_URL = "https://safeheron.mulletfinance.xyz"
 MPC_SIGN_PAYOUT_ENABLED = "true"
