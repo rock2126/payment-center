@@ -19,12 +19,36 @@
  *     — 固定目标地址及其已审批 Safeheron 白名单 key
  */
 
-import { createSafeheronGasClient } from './client';
-import { createGasTransactionService } from './transaction.service';
+import { createSafeheronClient, createSafeheronGasClient } from './client';
+import { createTransactionService, createGasTransactionService } from './transaction.service';
 import { getAccountBalance as getCatFeeAccountBalance } from '../catfee-energy-rental';
 import Decimal from 'decimal.js';
 import { getEvmBalance, getSolBalance, getTrxBalance, resolveTestMonitoringWebhook, sendLarkTable, type LarkTableRow } from '../../cron/wallet-monitor';
 import type { Env } from '../../index';
+
+/**
+ * 中央 Gas Wallet 凭证选择（2026-08-14 方案二 MULLET-DEC-GAS-001）：
+ *   - prod：中央 Gas Wallet = Mullet TRC20 Gas（accountsqmgp3e0hozlrtics8184d62359f8002），
+ *     属主工作空间/主账户，走主凭证（SAFEHERON_API_KEY / createTransactionService）。
+ *   - test/dev：中央 Gas Wallet = SAFEHERON_GAS_ACCOUNT_KEY，走隔离的 Gas 专用凭证
+ *     （SAFEHERON_GAS_* / createGasTransactionService）。
+ */
+function isProd(env: Env): boolean {
+  return (env as any).NODE_ENV === 'production';
+}
+
+/** 按环境选择中央 Gas Wallet 的 SafeheronClient（prod 主凭证 / test Gas 凭证）。 */
+function createGasWalletClient(env: Env): ReturnType<typeof createSafeheronClient> {
+  return isProd(env) ? createSafeheronClient(env) : createSafeheronGasClient(env);
+}
+
+/** 按环境选择中央 Gas Wallet 的交易服务（prod 主凭证 / test Gas 凭证）。 */
+function createGasWalletTxService(env: Env): ReturnType<typeof createTransactionService> {
+  return isProd(env) ? createTransactionService(env) : createGasTransactionService(env);
+}
+
+/** 中央 Gas Wallet 账户 key：prod 固定 Mullet TRC20 Gas，test/dev 用 SAFEHERON_GAS_ACCOUNT_KEY。 */
+const PROD_GAS_WALLET_ACCOUNT_KEY = 'accountsqmgp3e0hozlrtics8184d62359f8002';
 
 interface CoinInfoResponse {
   coinKey: string;
@@ -83,8 +107,10 @@ function envDecimal(env: Env, key: keyof Env, fallback: string): Decimal {
 /**
  * 返回显式绑定的 Gas Wallet accountKey。
  * 禁止按账户列表自动选择：API Key 可能看见多个业务钱包，取第一条会误转资金。
+ * prod 固定 Mullet TRC20 Gas；test/dev 用 SAFEHERON_GAS_ACCOUNT_KEY。
  */
 export async function discoverGasWalletAccountKey(env: Env): Promise<string> {
+  if (isProd(env)) return PROD_GAS_WALLET_ACCOUNT_KEY;
   const accountKey = env.SAFEHERON_GAS_ACCOUNT_KEY?.trim();
   if (!accountKey) {
     throw new Error('[GasWallet] SAFEHERON_GAS_ACCOUNT_KEY 未配置，拒绝自动选择业务钱包');
@@ -94,7 +120,7 @@ export async function discoverGasWalletAccountKey(env: Env): Promise<string> {
 
 /** 查询 Gas Wallet 名下所有代币余额（原始 Safeheron 响应） */
 export async function getGasWalletBalances(env: Env, accountKey?: string): Promise<CoinInfoResponse[]> {
-  const gasClient = createSafeheronGasClient(env);
+  const gasClient = createGasWalletClient(env);
   const key = accountKey ?? await discoverGasWalletAccountKey(env);
   const data = await gasClient.post<CoinInfoResponse[]>('/v1/account/coin/list', { accountKey: key });
   return data ?? [];
@@ -126,13 +152,16 @@ export interface GasWalletTargetWhitelist {
 
 /** 仅匹配本环境固定配置的 Gas 资助目标，不返回其他 Safeheron 白名单。 */
 export async function getGasWalletTargetWhitelists(env: Env): Promise<GasWalletTargetWhitelist[]> {
-  // Gas 独立 API 凭证只存在于 test/dev（prod 未配置 SAFEHERON_GAS_*），未配置时返回空列表，
-  // 避免 prod 无凭证调用 createSafeheronGasClient 报错。
-  if (!env.SAFEHERON_GAS_API_KEY || !env.SAFEHERON_GAS_RSA_PRIVATE_KEY || !env.SAFEHERON_GAS_PLATFORM_PUBLIC_KEY) {
-    console.warn('[GasWallet] SAFEHERON_GAS_* 凭证未配置，跳过白名单查询');
+  // 凭证检查：prod 用主凭证（SAFEHERON_API_KEY），test/dev 用 Gas 凭证（SAFEHERON_GAS_*）。
+  // 未配置对应凭证时返回空列表，避免空凭证调用报错。
+  const hasCreds = isProd(env)
+    ? Boolean(env.SAFEHERON_API_KEY && env.SAFEHERON_RSA_PRIVATE_KEY && env.SAFEHERON_PLATFORM_PUBLIC_KEY)
+    : Boolean(env.SAFEHERON_GAS_API_KEY && env.SAFEHERON_GAS_RSA_PRIVATE_KEY && env.SAFEHERON_GAS_PLATFORM_PUBLIC_KEY);
+  if (!hasCreds) {
+    console.warn('[GasWallet] Safeheron 凭证未配置，跳过白名单查询');
     return [];
   }
-  const client = createSafeheronGasClient(env);
+  const client = createGasWalletClient(env);
   const list = await client.post<Array<{
     whitelistKey?: string;
     address?: string;
@@ -176,7 +205,7 @@ async function validateSponsorshipTarget(
   address: string,
   whitelistKey: string,
 ): Promise<void> {
-  const client = createSafeheronGasClient(env);
+  const client = createGasWalletClient(env);
   // ⛔ 白名单验证已注释（2026-08-14，业务要求跳过白名单校验直接补水）
   // const whitelist = await client.post<{ address?: string; whitelistStatus?: string }>('/v1/whitelist/one', {
   //   whitelistKey,
@@ -202,8 +231,12 @@ async function validateSponsorshipTarget(
 
 /** 检查中央储备和 backend 目标钱包；只从 Gas Wallet 向已审批白名单目标资助。 */
 export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckResult[]> {
-  if (!env.SAFEHERON_GAS_API_KEY || !env.SAFEHERON_GAS_RSA_PRIVATE_KEY || !env.SAFEHERON_GAS_PLATFORM_PUBLIC_KEY) {
-    console.warn('[GasWallet] SAFEHERON_GAS_* 凭证未配置，跳过 Gas Wallet 监控');
+  // 凭证检查：prod 用主凭证（SAFEHERON_API_KEY），test/dev 用 Gas 凭证（SAFEHERON_GAS_*）。
+  const hasCreds = isProd(env)
+    ? Boolean(env.SAFEHERON_API_KEY && env.SAFEHERON_RSA_PRIVATE_KEY && env.SAFEHERON_PLATFORM_PUBLIC_KEY)
+    : Boolean(env.SAFEHERON_GAS_API_KEY && env.SAFEHERON_GAS_RSA_PRIVATE_KEY && env.SAFEHERON_GAS_PLATFORM_PUBLIC_KEY);
+  if (!hasCreds) {
+    console.warn('[GasWallet] Safeheron 凭证未配置，跳过 Gas Wallet 监控');
     return [];
   }
 
@@ -295,7 +328,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
         try {
           // 白名单验证已在 validateSponsorshipTarget 内部注释（2026-08-14），地址检查仍保留
           await validateSponsorshipTarget(env, spec, targetAddress, whitelistKey);
-          await createGasTransactionService(env).transferToWhitelist({
+          await createGasWalletTxService(env).transferToWhitelist({
             sourceAccountKey: accountKey,
             destinationWhitelistKey: whitelistKey,
             destinationAddress: targetAddress,

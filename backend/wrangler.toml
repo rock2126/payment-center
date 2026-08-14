@@ -206,12 +206,16 @@ WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # wrangler secret put SAFEHERON_WARM_WALLET_ID
 # wrangler secret put SAFEHERON_WARM_WALLET_SOLANA_ADDRESS
 # ⚠️ Gas Wallet（中央 ETH/SOL/TRX 储备，向 backend gas 钱包资助，见 services/safeheron/gas-wallet.service.ts）:
-# wrangler secret put SAFEHERON_GAS_API_KEY               # Gas Wallet 专用 API Key（与主账户隔离）
+# prod：中央 Gas Wallet = Mullet TRC20 Gas（accountsqmgp3e0hozlrtics8184d62359f8002），
+#   属主工作空间/主账户，走主凭证（SAFEHERON_API_KEY / createTransactionService）。
+#   CatFee 能量租赁资助从该中央钱包出，目标 = CATFEE_RECHARGE_ADDRESS。
+# test/dev：中央 Gas Wallet = SAFEHERON_GAS_ACCOUNT_KEY，走隔离的 Gas 专用凭证
+#   （SAFEHERON_GAS_API_KEY / createGasTransactionService）。
+# wrangler secret put SAFEHERON_GAS_API_KEY               # Gas Wallet 专用 API Key（仅 test/dev）
 # wrangler secret put SAFEHERON_GAS_RSA_PRIVATE_KEY       # 己方为该 Key 生成的 RSA 私钥（PEM）
 # wrangler secret put SAFEHERON_GAS_PLATFORM_PUBLIC_KEY   # Safeheron 为该 Key 下发的平台公钥（PEM）
-# wrangler secret put SAFEHERON_GAS_ACCOUNT_KEY           # 中央 Gas Wallet accountKey（必须显式固定）
-# GAS_WALLET_ETH/SOL_TARGET_ADDRESS 固定 backend faucet/sponsor 地址；TRX 指向 TronSave 预存款地址；对应 TARGET_WHITELIST_KEY 必须是已审批白名单
-# ⚠️ prod 的 TRX 补水目标留空（Privy-Tron Gas Wallet 尚未配置好，见上方 PRIVY_TRON_GAS_WALLET_* 留空）；test 已切换为 Privy-Tron Gas Wallet 地址
+# wrangler secret put SAFEHERON_GAS_ACCOUNT_KEY           # 中央 Gas Wallet accountKey（仅 test/dev）
+# GAS_WALLET_ETH/SOL_TARGET_ADDRESS 固定 backend faucet/sponsor 地址；TRX 指向 CatFee 充值地址；对应 TARGET_WHITELIST_KEY 必须是已审批白名单
 GAS_WALLET_ETH_TARGET_ADDRESS = "0x1871eaaa7c53194bde15d2948867e86143c8c820"
 GAS_WALLET_SOL_TARGET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
 GAS_WALLET_TRX_TARGET_ADDRESS = ""
