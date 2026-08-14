@@ -169,13 +169,14 @@ async function validateSponsorshipTarget(
   whitelistKey: string,
 ): Promise<void> {
   const client = createSafeheronGasClient(env);
-  const whitelist = await client.post<{ address?: string; whitelistStatus?: string }>('/v1/whitelist/one', {
-    whitelistKey,
-    address: '',
-  });
-  if (whitelist.whitelistStatus !== 'APPROVED' || whitelist.address?.toLowerCase() !== address.toLowerCase()) {
-    throw new Error('目标 Safeheron 白名单未审批或地址不匹配');
-  }
+  // ⛔ 白名单验证已注释（2026-08-14，业务要求跳过白名单校验直接补水）
+  // const whitelist = await client.post<{ address?: string; whitelistStatus?: string }>('/v1/whitelist/one', {
+  //   whitelistKey,
+  //   address: '',
+  // });
+  // if (whitelist.whitelistStatus !== 'APPROVED' || whitelist.address?.toLowerCase() !== address.toLowerCase()) {
+  //   throw new Error('目标 Safeheron 白名单未审批或地址不匹配');
+  // }
 
   const checked = await client.post<{ addressValid?: boolean; amlValid?: boolean; contract?: boolean }>('/v1/coin/address/check', {
     coinKey: spec.coinKey,
@@ -284,6 +285,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
       } else {
         const hour = new Date().toISOString().slice(0, 13).replace(/[-T:]/g, '');
         try {
+          // 白名单验证已在 validateSponsorshipTarget 内部注释（2026-08-14），地址检查仍保留
           await validateSponsorshipTarget(env, spec, targetAddress, whitelistKey);
           await createGasTransactionService(env).transferToWhitelist({
             sourceAccountKey: accountKey,
