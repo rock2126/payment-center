@@ -148,16 +148,12 @@ TRON_INITIAL_FUNDING = "40"  # TRX amount to send to wallet when bridging (gas f
 # PRIVY_TRON_GAS_WALLET_ID = ""
 # PRIVY_TRON_GAS_WALLET_ADDRESS = ""
 # Safeheron 钱包 B（激活专用，方案二，prod）：用户 Tron 收款钱包激活 TRX 的 sponsor。
-# 账户名 Mullet TRX Activate。⚠️ TRON 地址待创建后填入（TRX/USDT/USDC 共用同一 TRON 地址）。
-# 创建 TRON 地址（二选一）：
-#   · 控制台：Safeheron Console → 该账户 → 添加 TRX 币种 → 复制 TRON 地址
-#   · API：   GET https://api.mulletfinance.xyz/api/v1/safeheron/accounts
-#             （带 prod ADMIN_API_KEY，自动为所有账户创建/幂等返回 TRON TRX 地址）
-# 创建后把返回的 TRON 地址填入下面 SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS。
+# 账户名 Mullet TRX Activate（accountsvmpv3e0xgrgxlhdp8198aa38d086002）。
+# TRON 地址已创建（TRX/USDT/USDC 共用同一 TRON 地址）。
 # 转账凭证：prod 走主交易凭证 createTransactionService（钱包 B 属主工作空间/主账户）。
 # 充值：钱包 B 需先有 TRX 余额才能做激活 sponsor（从中央 Gas Wallet 或交易所转入）。
 SAFEHERON_TRON_ACTIVATE_WALLET_ID = "accountsvmpv3e0xgrgxlhdp8198aa38d086002"
-SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS = ""
+SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS = "TVNcXBFCZuKPN9T2sfAokJ57rP94GMxviq"
 
 # TRON Energy Rental —— CatFee 主用 / TronSave 备用（见 services/energy-rental.ts）
 # Secrets configured via: wrangler secret put CATFEE_API_KEY
