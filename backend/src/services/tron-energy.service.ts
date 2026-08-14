@@ -20,7 +20,7 @@ export const TRC20_TRANSFER_ENERGY = 65_000;
 // 能量消耗翻倍（USDT triggerconstantcontract 实测 130,285，其中动态惩罚占 100,635——
 // 惩罚随 USDT 合约热度浮动，不能按实测值顶格租）。按 65k 租会在 6.5 万处 Out of Energy：
 // 交易 FAILED 且烧掉 fee_limit 内的 TRX（2026-07-19 新 TRON 归集金库两笔实败）。
-export const TRC20_TRANSFER_ENERGY_NEW_RECIPIENT = 150_000;
+export const TRC20_TRANSFER_ENERGY_NEW_RECIPIENT = 131_000;
 // TriggerSmartContract 实测消耗 ~338 bytes（2026-07-19 失败归集回执），268 偏乐观会误判"够用"
 const TRC20_TRANSFER_BANDWIDTH = 350;
 const FREE_BANDWIDTH_PER_DAY = 600;
