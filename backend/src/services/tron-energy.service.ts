@@ -251,7 +251,7 @@ export async function ensureEnergyForCollection(
 export async function ensureBandwidthTrx(
   userAddress: string,
   env: Env,
-  trxSun: number = 1_100_000, // 1.1 TRX：账户激活（有 TRX 余额即激活，不消耗）+ 余量
+  trxSun: number = 100_000, // 0.1 TRX：账户激活（有 TRX 余额即激活，不消耗；激活费 1.1 TRX 由发送方 sponsor 支付）
 ): Promise<{ sent: boolean; txHash?: string }> {
   // 直接查账户是否已激活：未激活账户 getaccount 返回空对象 {}。
   const base = env.ANKR_API_KEY ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` : TRONGRID_BASE;
