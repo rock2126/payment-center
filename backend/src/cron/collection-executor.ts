@@ -448,7 +448,7 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
  * 每个策略自己的执行频率由 collection_strategies.interval_minutes 控制，不是每次 tick 都真的归集。
  */
 // 间隔闸门不留提前量：last_run_at 在执行前占位时写入（执行耗时不蚕食间隔），
-// 且 fast-tasks 外部触发 ~10s 一次，到期后最多晚 10s 命中。历史上曾留 90s 容差
+// 且 fast-tasks 外部触发 ~5s 一次，到期后最多晚 5s 命中。历史上曾留 90s 容差
 // 抵消「执行后回写 + 1 分钟 tick」的间隔蚕食，副作用是 5min 策略实跑 ~3.5min，已随占位式闸门移除。
 
 export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContext): Promise<void> {

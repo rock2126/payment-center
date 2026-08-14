@@ -152,7 +152,7 @@ public interface ICfWorkersApiService {
 
     /**
      * 触发 backend 每分钟 cron 的任务集合（入金检测/任务重试/Safeheron 出金轮询/
-     * MUSD 到账确认/策略驱动归集），供本服务按更高频率（如每 10 秒）主动调用，
+     * MUSD 到账确认/策略驱动归集），供本服务按更高频率（如每 5 秒）主动调用，
      * 不受 Cloudflare Cron Triggers 1 分钟下限约束。backend 侧原生 cron 仍按 1 分钟
      * 兜底运行，两边幂等，互不冲突。
      *

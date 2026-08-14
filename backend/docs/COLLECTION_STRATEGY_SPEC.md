@@ -179,7 +179,7 @@
 | `backend/src/cron/collection-executor.ts` | 策略驱动归集主入口：读策略配置、Gas 闸门、失败熔断、建任务/写明细 |
 | `backend/src/cron/wallet-sweep.ts` | 各链具体的扫描 + 转账实现（SOL/ETH/BSC/TRON，稳定币 + 原生币） |
 | `backend/src/database/privy-schema.ts` | `collectionStrategies`/`collectionTasks`/`collectionTransactions`/`collectionFailStreaks` 表定义 |
-| `backend/src/cron/fast-tasks.ts` | 外部 ~10s 触发入口（trade-solana 调用），调用 `runStrategyDrivenCollection` |
+| `backend/src/cron/fast-tasks.ts` | 外部 ~5s 触发入口（trade-solana 调用），调用 `runStrategyDrivenCollection` |
 | `backend/docs/API_DOC_ASSET_ADMIN.md` §一 | 归集管理相关管理后台 API（待归集列表、手动归集等） |
 
 ---
