@@ -28,8 +28,9 @@ import type { Env } from '../../index';
 
 /**
  * 中央 Gas Wallet 凭证选择（2026-08-14 方案二 MULLET-DEC-GAS-001）：
- *   - prod：中央 Gas Wallet = Mullet TRC20 Gas（accountsqmgp3e0hozlrtics8184d62359f8002），
- *     属主工作空间/主账户，走主凭证（SAFEHERON_API_KEY / createTransactionService）。
+ *   - prod：中央 Gas Wallet = Mullet TRC20 Gas，属主工作空间/主账户，走主凭证
+ *     （SAFEHERON_API_KEY / createTransactionService）；账户 key 在 wrangler.toml
+ *     顶层配置 SAFEHERON_GAS_ACCOUNT_KEY。
  *   - test/dev：中央 Gas Wallet = SAFEHERON_GAS_ACCOUNT_KEY，走隔离的 Gas 专用凭证
  *     （SAFEHERON_GAS_* / createGasTransactionService）。
  */
@@ -46,9 +47,6 @@ function createGasWalletClient(env: Env): ReturnType<typeof createSafeheronClien
 function createGasWalletTxService(env: Env): ReturnType<typeof createTransactionService> {
   return isProd(env) ? createTransactionService(env) : createGasTransactionService(env);
 }
-
-/** 中央 Gas Wallet 账户 key：prod 固定 Mullet TRC20 Gas，test/dev 用 SAFEHERON_GAS_ACCOUNT_KEY。 */
-const PROD_GAS_WALLET_ACCOUNT_KEY = 'accountsqmgp3e0hozlrtics8184d62359f8002';
 
 interface CoinInfoResponse {
   coinKey: string;
@@ -107,10 +105,10 @@ function envDecimal(env: Env, key: keyof Env, fallback: string): Decimal {
 /**
  * 返回显式绑定的 Gas Wallet accountKey。
  * 禁止按账户列表自动选择：API Key 可能看见多个业务钱包，取第一条会误转资金。
- * prod 固定 Mullet TRC20 Gas；test/dev 用 SAFEHERON_GAS_ACCOUNT_KEY。
+ * 所有环境统一用 SAFEHERON_GAS_ACCOUNT_KEY（prod 在 wrangler.toml 顶层配置，
+ * test/dev 用 wrangler secret）。
  */
 export async function discoverGasWalletAccountKey(env: Env): Promise<string> {
-  if (isProd(env)) return PROD_GAS_WALLET_ACCOUNT_KEY;
   const accountKey = env.SAFEHERON_GAS_ACCOUNT_KEY?.trim();
   if (!accountKey) {
     throw new Error('[GasWallet] SAFEHERON_GAS_ACCOUNT_KEY 未配置，拒绝自动选择业务钱包');
