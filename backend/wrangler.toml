@@ -52,6 +52,18 @@ crons = [
 [observability]
 enabled = true
 
+[observability.traces]
+enabled = true
+destinations = ["mullet-grafana-traces"]
+head_sampling_rate = 1.0
+persist = false
+
+[observability.logs]
+enabled = true
+destinations = ["mullet-grafana-logs"]
+head_sampling_rate = 0.5
+persist = false
+
 # ✅ Environment variables - Pure GraphQL configuration
 [vars]
 # Basic configuration
@@ -442,6 +454,18 @@ name = "mullet-backend-serverless-test"
 # 只能靠 `wrangler tail` 守着实时流等下一次复现——而问题恰好只在非生产环境出现。
 [env.test.observability]
 enabled = true
+
+[env.test.observability.traces]
+enabled = true
+destinations = ["mullet-grafana-traces"]
+head_sampling_rate = 1.0
+persist = false
+
+[env.test.observability.logs]
+enabled = true
+destinations = ["mullet-grafana-logs"]
+head_sampling_rate = 0.5
+persist = false
 
 # 自定义域名（部署时 wrangler 自动建 DNS + 证书）
 [[env.test.routes]]
