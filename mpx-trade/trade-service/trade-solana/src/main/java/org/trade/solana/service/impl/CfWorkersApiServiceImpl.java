@@ -186,7 +186,15 @@ public class CfWorkersApiServiceImpl implements ICfWorkersApiService {
                 return errorResponse;
             }
         } catch (Exception e) {
-            log.error("提现异常: ", e);
+            log.error("提现异常: tradeAccountId={}, requestId={}, amount={}, fromAddress={}, toAddress={}, coinKey={}, chainNetwork={}",
+                    request != null ? request.getTradeAccountId() : null,
+                    request != null ? request.getRequestId() : null,
+                    request != null ? request.getAmount() : null,
+                    request != null ? request.getFromAddress() : null,
+                    request != null ? request.getToAddress() : null,
+                    request != null ? request.getCoinKey() : null,
+                    request != null ? request.getChainNetwork() : null,
+                    e);
             PrivyWithdrawResponse errorResponse = new PrivyWithdrawResponse();
             errorResponse.setSuccess(false);
             errorResponse.setError(e.getMessage());
