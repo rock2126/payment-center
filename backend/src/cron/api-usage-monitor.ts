@@ -210,10 +210,8 @@ async function checkPrivyGasSpend(env: Env): Promise<number | null> {
     const now = Date.now();
     const dayStart = new Date();
     dayStart.setUTCHours(0, 0, 0, 0);
-    // apps.getGasSpend 是 PrivyAppsService 上的方法（继承自 Apps 资源类）。
-    // 部分 SDK 版本类型声明对 privy.apps 暴露不一致（推断为函数而非实例），这里经
-    // any 桥接避免 tsc 报错，runtime 行为一致（apps 是 getter 返回实例）。
-    const apps = (privy as any).apps as { getGasSpend: (q: { start_timestamp: number; end_timestamp: number; wallet_ids: string[] }) => Promise<{ value: string }> };
+    // Privy Node SDK exposes the Apps service through the apps() method.
+    const apps = privy.apps();
 
     // 分批查询（每批 ≤100），汇总今日消耗
     let totalUsd = 0;
