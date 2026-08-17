@@ -7,7 +7,7 @@
  * API 路径：
  *   POST /v1/tools/aml-checker/creates    — 提交地址风险评估
  *   POST /v1/tools/aml-checker/retrieves  — 查询评估结果
- *   POST /v1/gas/balance                  — 查询 Gas Station 余额
+ *   POST /v1/gas/status                   — 查询 Gas Service 余额
  *
  * 支持网络（network 字段）：Bitcoin | Ethereum | Tron
  */
@@ -125,10 +125,12 @@ export class SafeheronAmlService {
   }
 
   /**
-   * 查询 Gas Station 余额
+   * 查询 Gas Service 余额
    */
   async getGasBalance(): Promise<GasBalance[]> {
-    const data = await this.client.post<{ gasBalance: GasBalance[] }>('/v1/gas/balance', {});
+    const data = await this.client.post<{ gasBalance: GasBalance[] }>('/v1/gas/status', {
+      networkMode: 'MAINNET',
+    });
     return data.gasBalance ?? [];
   }
 }
