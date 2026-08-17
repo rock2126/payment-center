@@ -38,7 +38,7 @@ jobs:
       # (or `gh api repos/actions/checkout/tags --jq '.[0:5][].name'` to list tags)
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4 # TODO: pin to SHA (see note above)
+      - uses: actions/setup-node@v7 # TODO: pin to SHA (see note above)
         with:
           node-version: '22'
           cache: 'npm'
@@ -76,7 +76,7 @@ jobs:
       # (or `gh api repos/actions/checkout/tags --jq '.[0:5][].name'` to list tags)
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4 # TODO: pin to SHA (see note above)
+      - uses: actions/setup-node@v7 # TODO: pin to SHA (see note above)
         with:
           node-version: '22'
           cache: 'npm'
