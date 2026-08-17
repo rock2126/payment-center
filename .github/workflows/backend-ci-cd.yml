@@ -36,7 +36,7 @@ jobs:
       #   gh api repos/actions/checkout/git/ref/tags/v4.2.2  --jq .object.sha
       #   gh api repos/actions/setup-node/git/ref/tags/v4.1.0 --jq .object.sha
       # (or `gh api repos/actions/checkout/tags --jq '.[0:5][].name'` to list tags)
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v4 # TODO: pin to SHA (see note above)
         with:
@@ -74,7 +74,7 @@ jobs:
       #   gh api repos/actions/checkout/git/ref/tags/v4.2.2  --jq .object.sha
       #   gh api repos/actions/setup-node/git/ref/tags/v4.1.0 --jq .object.sha
       # (or `gh api repos/actions/checkout/tags --jq '.[0:5][].name'` to list tags)
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v4 # TODO: pin to SHA (see note above)
         with:
