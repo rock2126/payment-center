@@ -939,6 +939,11 @@ export const gasMonitorRules = sqliteTable("gas_monitor_rules", {
   // true/false = 管理端通过 POST /gas/monitor/auto-topup/save 显式设置的 per-account 偏好。
   autoTopupOverride: integer("auto_topup_override", { mode: "boolean" }),
   topupAmount: text("topup_amount"),
+  // V4.4 原型「自动补水设置」四参数（0014 迁移，均可空=沿用 env/内置默认，见 checkAndTopUpGasWallet）：
+  autoTopupThreshold: text("auto_topup_threshold"), // 触发阈值：目标账户余额低于该值才自动补水（覆盖 env CATFEE_MIN_TRX 口径）
+  autoTopupTarget:    text("auto_topup_target"),    // 补至目标值：单次补水量 = target - 目标当前余额（覆盖固定补水量口径）
+  autoTopupMaxOnce:   text("auto_topup_max_once"),  // 单次补水上限
+  autoTopupMaxDay:    text("auto_topup_max_day"),   // 单日累计自动补水上限（按 gas_topup_records method=auto 当日合计判断）
   lastUpdatedAt: integer("last_updated_at").notNull().$defaultFn(() => Date.now()),
 }, (t) => [
   uniqueIndex("idx_gmr_account_coin").on(t.accountKey, t.coinKey),

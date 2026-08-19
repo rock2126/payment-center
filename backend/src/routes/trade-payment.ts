@@ -117,7 +117,7 @@ import {
   resolveOperatorToken,
 } from '../services/withdrawalApproval';
 import { withdrawalApprovals } from '../database/privy-schema';
-import { musdDeposits } from '../database/safeheron-schema';
+import { musdDeposits, safeheronTransactions } from '../database/safeheron-schema';
 import { recoverMusdFromUser } from '../services/deposit-issuance';
 import { manualCreditMusd } from '../services/manual-credit';
 import { executeCollection, genTaskId } from '../cron/collection-executor';
@@ -3371,56 +3371,64 @@ tradePaymentRoutes.get('/assets/healthMonitor', async (c) => {
  * MUSD 持有人枚举。渠道后台余额目前没有 D1/上游适配器，因此不会用原型 Mock 数字
  * 填充，响应中会明确标记 dataSources.channelBackend.available=false。
  */
+/** V4.4 资产统计：Safeheron 真实 U 钱包（归集/出金热钱包）实时余额。
+ * 供 /assets/stat 与 /assets/stat/export?type=wallets（钱包资产明细 CSV）共用同一口径。 */
+async function fetchAssetStatWalletRecords(env: Env) {
+  const db = drizzle(env.D1_SAFEHERON_DATABASE!);
+  const walletRows = await db.select().from(platformWallets)
+    .where(and(
+      eq(platformWallets.status, 'active'),
+      inArray(platformWallets.type, ['sol_collect', 'withdraw_hot']),
+    ))
+    .orderBy(asc(platformWallets.type), asc(platformWallets.weightOrder))
+    .all();
+
+  const walletService = createWalletService(env);
+  const stableBalances = await Promise.all(walletRows.map(async (wallet) => {
+    try {
+      if (!wallet.safeheronWalletId && !wallet.walletId) {
+        return { wallet, balances: [], error: 'Safeheron walletId missing' };
+      }
+      const balances = await walletService.getBalances(wallet.safeheronWalletId ?? wallet.walletId);
+      return {
+        wallet,
+        balances: balances
+          .filter((balance) => /(?:^|_)(USDC|USDT)$/i.test(balance.coin))
+          .map((balance) => {
+            const [chainId, ...tokenParts] = balance.coin.split('_');
+            return {
+              chainId: chainId ?? balance.coin,
+              token: tokenParts.join('_') || balance.coin,
+              balance: Number.parseFloat(balance.availableBalance ?? balance.balance ?? '0') || 0,
+              source: 'safeheron' as const,
+            };
+          }),
+        error: null,
+      };
+    } catch (error: any) {
+      console.error(`[assets/stat] Safeheron balance query failed: ${wallet.type}`, error);
+      return { wallet, balances: [], error: error?.message ?? 'Safeheron balance query failed' };
+    }
+  }));
+
+  const walletRecords = stableBalances.map(({ wallet, balances, error }) => ({
+    group: wallet.type === 'sol_collect' ? 'collection' : 'withdrawal',
+    walletId: wallet.walletId,
+    walletName: wallet.walletName,
+    custody: 'Safeheron MPC',
+    address: wallet.address,
+    balances,
+    totalUsd: balances.reduce((sum, item) => sum + item.balance, 0),
+    error,
+  }));
+  return { walletRows, walletRecords };
+}
+
 tradePaymentRoutes.get('/assets/stat', async (c) => {
   try {
     const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const now = Date.now();
-    const walletRows = await db.select().from(platformWallets)
-      .where(and(
-        eq(platformWallets.status, 'active'),
-        inArray(platformWallets.type, ['sol_collect', 'withdraw_hot']),
-      ))
-      .orderBy(asc(platformWallets.type), asc(platformWallets.weightOrder))
-      .all();
-
-    const walletService = createWalletService(c.env);
-    const stableBalances = await Promise.all(walletRows.map(async (wallet) => {
-      try {
-        if (!wallet.safeheronWalletId && !wallet.walletId) {
-          return { wallet, balances: [], error: 'Safeheron walletId missing' };
-        }
-        const balances = await walletService.getBalances(wallet.safeheronWalletId ?? wallet.walletId);
-        return {
-          wallet,
-          balances: balances
-            .filter((balance) => /(?:^|_)(USDC|USDT)$/i.test(balance.coin))
-            .map((balance) => {
-              const [chainId, ...tokenParts] = balance.coin.split('_');
-              return {
-                chainId: chainId ?? balance.coin,
-                token: tokenParts.join('_') || balance.coin,
-                balance: Number.parseFloat(balance.availableBalance ?? balance.balance ?? '0') || 0,
-                source: 'safeheron' as const,
-              };
-            }),
-          error: null,
-        };
-      } catch (error: any) {
-        console.error(`[assets/stat] Safeheron balance query failed: ${wallet.type}`, error);
-        return { wallet, balances: [], error: error?.message ?? 'Safeheron balance query failed' };
-      }
-    }));
-
-    const walletRecords = stableBalances.map(({ wallet, balances, error }) => ({
-      group: wallet.type === 'sol_collect' ? 'collection' : 'withdrawal',
-      walletId: wallet.walletId,
-      walletName: wallet.walletName,
-      custody: 'Safeheron MPC',
-      address: wallet.address,
-      balances,
-      totalUsd: balances.reduce((sum, item) => sum + item.balance, 0),
-      error,
-    }));
+    const { walletRows, walletRecords } = await fetchAssetStatWalletRecords(c.env);
 
     const pendingRows = await db.select({
       userId: userDepositAddresses.userId,
@@ -3573,9 +3581,30 @@ tradePaymentRoutes.get('/assets/stat', async (c) => {
   }
 });
 
-/** GET /assets/stat/export - V4.4 资产统计 CSV 导出。 */
+/** GET /assets/stat/export - V4.4 资产统计 CSV 导出。
+ * ?type=trend（默认）：asset_daily_snapshots 逐日趋势；
+ * ?type=wallets：钱包资产明细（原型「钱包资产明细·导出」口径，Safeheron 实时余额逐币种一行）。 */
 tradePaymentRoutes.get('/assets/stat/export', async (c) => {
   try {
+    const typeQ = c.req.query('type') || 'trend';
+    if (typeQ === 'wallets') {
+      const { walletRecords } = await fetchAssetStatWalletRecords(c.env);
+      const header = 'group,walletName,custody,address,chainId,token,balance,walletTotalUsd,error';
+      const esc = (v: unknown) => {
+        const s = String(v ?? '');
+        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const body = walletRecords.flatMap((w) => (w.balances.length ? w.balances : [null]).map((b: any) => [
+        w.group, esc(w.walletName), w.custody, w.address ?? '',
+        b?.chainId ?? '', b?.token ?? '', b?.balance ?? '', w.totalUsd.toFixed(4), esc(w.error ?? ''),
+      ].join(','))).join('\n');
+      return new Response(`${header}\n${body}\n`, {
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': `attachment; filename="asset-wallets-${new Date().toISOString().slice(0, 10)}.csv"`,
+        },
+      });
+    }
     const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const rows = await db.select().from(assetDailySnapshots)
       .orderBy(asc(assetDailySnapshots.snapshotDate)).all();
@@ -5236,6 +5265,12 @@ tradePaymentRoutes.get('/assets/musd/transactions', async (c) => {
     const toQ        = q.toAddress   || '';
     const typeQ      = q.type        || '';
     const statusQ    = q.status      || '';
+    // 原型「用户ID」筛选：musd_transactions 是链上流水表（地址维度，无 userId 列），
+    // 按用户查 = 先把 userId/tradeAccountId 解析成该用户的 MUSD 钱包地址集合
+    // （musd_deposit.musd_address + musd_tasks.user_address 两个来源合并），再按 from/to 命中。
+    const userQ      = (q.userId || q.tradeAccountId || '').trim();
+    const startTime  = q.startTime ? parseInt(q.startTime, 10) : null; // tradedAt >=（ms）
+    const endTime    = q.endTime   ? parseInt(q.endTime,   10) : null; // tradedAt <=（ms）
     const current    = Math.max(1, parseInt(q.current  || '1',  10));
     const pageSize   = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
     const offset     = (current - 1) * pageSize;
@@ -5247,6 +5282,26 @@ tradePaymentRoutes.get('/assets/musd/transactions', async (c) => {
     if (toQ)        conditions.push(likeOrExact(musdTransactions.toAddress,   toQ));
     if (typeQ)      conditions.push(eq(musdTransactions.type,   typeQ));
     if (statusQ)    conditions.push(eq(musdTransactions.status, statusQ));
+    if (startTime != null && Number.isFinite(startTime)) conditions.push(gte(musdTransactions.tradedAt, startTime));
+    if (endTime   != null && Number.isFinite(endTime))   conditions.push(lte(musdTransactions.tradedAt, endTime));
+    if (userQ) {
+      const [depAddrRows, taskAddrRows] = await Promise.all([
+        db.select({ addr: musdDeposits.musdAddress }).from(musdDeposits)
+          .where(like(musdDeposits.tradeAccountId, `%${userQ}%`))
+          .groupBy(musdDeposits.musdAddress).limit(50).all(),
+        db.select({ addr: musdTasks.userAddress }).from(musdTasks)
+          .where(like(musdTasks.userId, `%${userQ}%`))
+          .groupBy(musdTasks.userAddress).limit(50).all(),
+      ]);
+      const userAddrs = [...new Set([...depAddrRows, ...taskAddrRows].map((r) => r.addr).filter((a): a is string => !!a))];
+      if (!userAddrs.length) {
+        return c.json({ success: true, data: { records: [], total: 0, current, pageSize, pages: 0 } });
+      }
+      conditions.push(or(
+        inArray(musdTransactions.fromAddress, userAddrs),
+        inArray(musdTransactions.toAddress,   userAddrs),
+      ));
+    }
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
     const [rows, countRow] = await Promise.all([
@@ -5297,6 +5352,165 @@ tradePaymentRoutes.get('/assets/musd/transactions', async (c) => {
     });
   } catch (err: any) {
     console.error('[assets/musd/transactions] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /assets/musd/transactions/retry
+ * MUSD 交易「重发」（V4.4 原型交易明细行操作，仅失败终态行可用）。
+ * Body: { id? , signature? }（至少一个）
+ *
+ * ⚠️ 资金安全设计（防双铸三重闸门）：
+ *   1. 只接受 status ∈ {packing_failed, confirmation_failed} 的行；重发前先查链上
+ *      getSignatureStatuses——若签名其实已确认（cron 误判/30min 窗口误伤），只把记录治愈为
+ *      confirmed，绝不重发。
+ *   2. 只支持 type=issue（入金发放，musd_manager Safeheron 路径）：按 musd_deposit 行重发，
+ *      要求该行未 confirmed/merged 且原 Safeheron 交易为 failed/rejected 终态。回收/结算/划转
+ *      走各自的幂等补救通道（musd-refund、结算重放），本接口一律 400 拒绝。
+ *   3. 重发 = 新 txKey 走 issueMusdToUser 原路发放 + 原子换绑 musd_deposit.safeheron_tx_key，
+ *      webhook/兜底轮询按新 key 确认；120s 并发锁防连点。原失败流水记录保留不动。
+ */
+tradePaymentRoutes.post('/assets/musd/transactions/retry', async (c) => {
+  try {
+    const db   = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const body = await c.req.json() as any;
+    const idQ  = body.id != null ? Number(body.id) : null;
+    const sigQ = String(body.signature ?? '').trim();
+    if (idQ == null && !sigQ) return c.json({ success: false, code: 400, msg: 'id or signature required' }, 400);
+
+    const txRows = await db.select().from(musdTransactions)
+      .where(idQ != null ? eq(musdTransactions.id, idQ) : eq(musdTransactions.signature, sigQ))
+      .limit(1).all();
+    const tx = txRows[0];
+    if (!tx) return c.json({ success: false, code: 404, msg: 'MUSD transaction not found' }, 404);
+
+    if (tx.status !== 'packing_failed' && tx.status !== 'confirmation_failed') {
+      return c.json({ success: false, code: 400, msg: `仅失败终态（packing_failed/confirmation_failed）的交易可重发，当前状态：${tx.status}` }, 400);
+    }
+
+    // 闸门 1：链上复核。签名真实已确认 → 治愈记录，不重发。
+    if (tx.signature) {
+      try {
+        const resp = await fetch(`https://rpc.ankr.com/solana/${c.env.ANKR_API_KEY}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getSignatureStatuses', params: [[tx.signature], { searchTransactionHistory: true }] }),
+        });
+        const data = await resp.json() as any;
+        const st = data?.result?.value?.[0];
+        if (st && !st.err && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) {
+          await db.update(musdTransactions).set({ status: 'confirmed' }).where(eq(musdTransactions.id, tx.id));
+          return c.json({ success: true, data: { healed: true, alreadyDone: true, signature: tx.signature, msg: '该交易链上实际已确认，已修正记录状态为 confirmed，未重发' } });
+        }
+      } catch (e: any) {
+        console.warn(`[musd/retry] 链上复核失败（继续按失败处理）: ${e.message}`);
+      }
+    }
+
+    // 闸门 2：只支持入金发放（issue）路径
+    if (tx.type !== 'issue') {
+      return c.json({
+        success: false, code: 400,
+        msg: `type=${tx.type ?? 'unknown'} 的交易不支持后台重发：回收/结算/划转类失败请走对应幂等补救通道（出金退回 musd-refund、结算由 Java 重放、划转由用户重发起），盲目重广播有双发风险`,
+      }, 400);
+    }
+
+    // 定位 musd_deposit：优先按已回填的 musdTxHash=签名；否则经 safeheron_transactions 反查 txKey
+    let dep = tx.signature
+      ? (await db.select().from(musdDeposits).where(eq(musdDeposits.musdTxHash, tx.signature)).limit(1).all())[0]
+      : undefined;
+    if (!dep && tx.signature) {
+      const sfRows = await db.select({ txKey: safeheronTransactions.txKey })
+        .from(safeheronTransactions)
+        .where(eq(safeheronTransactions.txHash, tx.signature)).limit(1).all();
+      if (sfRows[0]?.txKey) {
+        const oldKey = sfRows[0].txKey;
+        dep = (await db.select().from(musdDeposits).where(eq(musdDeposits.safeheronTxKey, oldKey)).limit(1).all())[0];
+        // 之前重发过一次的行 safeheron_tx_key 已换绑为 `{base}_rN`，精确匹配不到——按 base 前缀回查。
+        // ⚠️ 不能用 LIKE 'prefix%'：D1 对 LIKE 模式长度有 ~50 字符上限（"LIKE or GLOB pattern too
+        // complex"，实测 2026-08-20），60 字符 txKey 的前缀必超；改用 substr() 等值比较无此限制。
+        if (!dep && oldKey.length > 8) {
+          const prefix = oldKey.slice(0, 52);
+          dep = (await db.select().from(musdDeposits)
+            .where(sql`substr(${musdDeposits.safeheronTxKey}, 1, ${prefix.length}) = ${prefix}`)
+            .limit(1).all())[0];
+        }
+      }
+    }
+    if (!dep) {
+      return c.json({
+        success: false, code: 404,
+        msg: '未找到该发放交易关联的 musd_deposit 行（可能是历史流水或非入金发放）；请改走「入金补单」按原始入金 TxHash 补发',
+      }, 404);
+    }
+    if (dep.status === 'confirmed' || dep.status === 'merged') {
+      return c.json({ success: true, data: { alreadyDone: true, depositTxHash: dep.depositTxHash, musdTxHash: dep.musdTxHash, msg: '该笔发放已完成（可能已由后续重试/补单成功），不可重发' } });
+    }
+    if (dep.musdIssued === 0) {
+      return c.json({ success: false, code: 409, msg: '该行为未达最低入金额的累计中入金，不可单独重发（防双计）' }, 409);
+    }
+
+    // 闸门 2b：原 Safeheron 交易必须是失败终态（success 说明 webhook/轮询滞后，等确认即可）
+    if (dep.safeheronTxKey) {
+      const oldSf = (await db.select({ status: safeheronTransactions.status })
+        .from(safeheronTransactions)
+        .where(eq(safeheronTransactions.txKey, dep.safeheronTxKey)).limit(1).all())[0];
+      if (oldSf && oldSf.status !== 'failed' && oldSf.status !== 'rejected') {
+        return c.json({ success: false, code: 409, msg: `原发放交易 Safeheron 状态为 ${oldSf.status}（非失败终态），不可重发——若长期停留请人工核查该 txKey：${dep.safeheronTxKey}` }, 409);
+      }
+    }
+
+    // 闸门 3：并发锁（防连点双发）
+    const lockKey = `musd:retry:${dep.depositTxHash}`;
+    if (await c.env.stateStore?.get(lockKey)) {
+      return c.json({ success: false, code: 429, msg: '该笔发放重发进行中，请 2 分钟后再试' }, 429);
+    }
+    await c.env.stateStore?.put(lockKey, '1', { expirationTtl: 120 });
+
+    try {
+      const amountMicro = BigInt(Math.round(parseFloat(dep.amount) * 1e6));
+      // 确定性重试 key（_r1/_r2/...而非随机后缀）：若上次重发"已提交 Safeheron 后才抛错"，
+      // 下次点重发会用同一个 key——Safeheron 按 customerRefId 幂等/报 9001 重复，都不会双发。
+      const curKey = dep.safeheronTxKey ?? `musdissue_${dep.depositTxHash.replace(/[^a-zA-Z0-9]/g, '')}`;
+      const rMatch = curKey.match(/^(.*)_r(\d+)$/);
+      const base = (rMatch ? rMatch[1]! : curKey).slice(0, 52);
+      const attempt = rMatch ? parseInt(rMatch[2]!, 10) + 1 : 1;
+      const newTxKey = `${base}_r${attempt}`.slice(0, 60);
+
+      // 先换绑再发放：即使发放调用中途断连/抛错，musd_deposit 已指向本次 key，
+      // 下一次重发按确定性规则得到同一个 key（或 +1），任何路径都不会出现两个"活" key 同时可确认
+      await db.update(musdDeposits).set({
+        safeheronTxKey: newTxKey,
+        musdTxHash: null,
+        status: 'pending', // 原行可能已被 reconcile 翻 failed，重发后回到 pending 等新交易确认
+      }).where(eq(musdDeposits.id, dep.id));
+
+      const { issueMusdToUser } = await import('../services/deposit-issuance');
+      const issued = await issueMusdToUser(c.env, amountMicro, dep.tradeAccountId, newTxKey);
+      // 成功后故意不释放 120s 锁：新交易的 safeheron_transactions 行同步有滞后，窗口内
+      // 立刻连点会绕过 2b 闸门；锁自然过期后，重复点击会被 2b（非失败终态）/alreadyDone 拦住。
+
+      console.log(`[musd/retry] ✅ resent issue deposit=${dep.depositTxHash} account=${dep.tradeAccountId} amount=${dep.amount} oldKey=${dep.safeheronTxKey} newKey=${newTxKey} signer=${issued.signer}`);
+      return c.json({
+        success: true,
+        data: {
+          depositTxHash: dep.depositTxHash,
+          tradeAccountId: dep.tradeAccountId,
+          amount: dep.amount,
+          newSafeheronTxKey: newTxKey,
+          signer: issued.signer,
+          message: '已按原路重发发放交易（新 txKey），webhook/兜底轮询确认后自动回填签名并转 confirmed；原失败流水记录保留',
+        },
+      });
+    } catch (issueErr: any) {
+      // 发放调用失败才释放锁允许重试。换绑已先行落库 + 确定性 key：
+      // 「已提交 Safeheron 后抛错」的下次重发拿到 _r(n+1)，上一笔 _rn 若真的在 Safeheron 活着，
+      // 2b 闸门会看到它非失败终态而拒绝——不存在两个可确认发放并存的路径。
+      await c.env.stateStore?.delete(lockKey).catch(() => {});
+      throw issueErr;
+    }
+  } catch (err: any) {
+    console.error('[assets/musd/transactions/retry] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
@@ -5975,8 +6189,14 @@ tradePaymentRoutes.get('/gas/monitor', async (c) => {
           global: (c.env.GAS_WALLET_AUTO_TOPUP_ENABLED ?? 'true') === 'true',
           // per-account 覆盖：null=未设置过（跟随 global），true/false=管理端显式设置
           accounts: rules
-            .filter((r) => r.autoTopupOverride != null || r.topupAmount != null)
-            .map((r) => ({ accountKey: r.accountKey, coinKey: r.coinKey, override: r.autoTopupOverride, topupAmount: r.topupAmount })),
+            .filter((r) => r.autoTopupOverride != null || r.topupAmount != null
+              || r.autoTopupThreshold != null || r.autoTopupTarget != null
+              || r.autoTopupMaxOnce != null || r.autoTopupMaxDay != null)
+            .map((r) => ({
+              accountKey: r.accountKey, coinKey: r.coinKey, override: r.autoTopupOverride, topupAmount: r.topupAmount,
+              autoTopupThreshold: r.autoTopupThreshold, autoTopupTarget: r.autoTopupTarget,
+              autoTopupMaxOnce: r.autoTopupMaxOnce, autoTopupMaxDay: r.autoTopupMaxDay,
+            })),
         },
         rules: { available: true, records: rules },
         alerts: { available: true, records: alerts },
@@ -6024,8 +6244,10 @@ tradePaymentRoutes.post('/gas/monitor/rule/save', async (c) => {
 
 /**
  * POST /gas/monitor/auto-topup/save
- * V4.4 自动补水设置（per-account 开关）。仅保存偏好，不触发资金操作。
- * Body: { accountKey, coinKey, autoTopupEnabled: boolean, topupAmount?: string }
+ * V4.4 自动补水设置（per-account 开关 + 阈值/目标/上限四参数）。仅保存偏好，不触发资金操作，
+ * 生效时机为下一轮 checkAndTopUpGasWallet cron 巡检。
+ * Body: { accountKey, coinKey, autoTopupEnabled: boolean, topupAmount?: string,
+ *         autoTopupThreshold?, autoTopupTarget?, autoTopupMaxOnce?, autoTopupMaxDay? }
  *   accountKey 必须是服务方级别键（如 'catfee'），与 GasView 里"补水"按钮使用的 target 对应，
  *   不是 Safeheron 中央 Gas Wallet 的 Vault accountKey。
  * 说明：cron 巡检（checkAndTopUpGasWallet）读取 gas_monitor_rules.auto_topup_override 作为该
@@ -6049,16 +6271,53 @@ tradePaymentRoutes.post('/gas/monitor/auto-topup/save', async (c) => {
     }
     const now = Date.now();
     const autoTopupOverride = body.autoTopupEnabled === true;
+    // 可选四参数（V4.4 原型「自动补水设置」弹窗）：传 null/'' 清除该项（回退 env/内置默认），
+    // 不传则保留原值。数值必须为正十进制。
+    const parseOptDec = (key: string): { set: boolean; value: string | null } => {
+      if (!(key in body)) return { set: false, value: null };
+      const raw = body[key];
+      if (raw == null || raw === '') return { set: true, value: null };
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n <= 0) throw new Error(`${key} must be a positive number`);
+      return { set: true, value: String(raw) };
+    };
+    let threshold, target, maxOnce, maxDay;
+    try {
+      threshold = parseOptDec('autoTopupThreshold');
+      target    = parseOptDec('autoTopupTarget');
+      maxOnce   = parseOptDec('autoTopupMaxOnce');
+      maxDay    = parseOptDec('autoTopupMaxDay');
+    } catch (e: any) {
+      return c.json({ success: false, code: 400, msg: e.message }, 400);
+    }
+    if (threshold.value != null && target.value != null && Number(target.value) <= Number(threshold.value)) {
+      return c.json({ success: false, code: 400, msg: '补至目标值必须大于触发阈值' }, 400);
+    }
     const topupAmount = body.topupAmount == null || body.topupAmount === '' ? null : String(body.topupAmount);
+    const optionalSets = {
+      ...(body.topupAmount !== undefined ? { topupAmount } : {}),
+      ...(threshold.set ? { autoTopupThreshold: threshold.value } : {}),
+      ...(target.set    ? { autoTopupTarget:    target.value }    : {}),
+      ...(maxOnce.set   ? { autoTopupMaxOnce:   maxOnce.value }   : {}),
+      ...(maxDay.set    ? { autoTopupMaxDay:    maxDay.value }    : {}),
+    };
     const existing = await db.select({ id: gasMonitorRules.id, accountName: gasMonitorRules.accountName, provider: gasMonitorRules.provider })
       .from(gasMonitorRules)
       .where(and(eq(gasMonitorRules.accountKey, accountKey), eq(gasMonitorRules.coinKey, coinKey))).limit(1).all();
     if (existing[0]) {
-      await db.update(gasMonitorRules).set({ autoTopupOverride, ...(body.topupAmount !== undefined ? { topupAmount } : {}), lastUpdatedAt: now })
+      await db.update(gasMonitorRules).set({ autoTopupOverride, ...optionalSets, lastUpdatedAt: now })
         .where(eq(gasMonitorRules.id, existing[0].id));
-      return c.json({ success: true, data: { accountKey, coinKey, autoTopupEnabled: autoTopupOverride, topupAmount } });
+      const [saved] = await db.select().from(gasMonitorRules).where(eq(gasMonitorRules.id, existing[0].id)).limit(1).all();
+      return c.json({ success: true, data: {
+        accountKey, coinKey, autoTopupEnabled: autoTopupOverride,
+        topupAmount: saved?.topupAmount ?? null,
+        autoTopupThreshold: saved?.autoTopupThreshold ?? null,
+        autoTopupTarget: saved?.autoTopupTarget ?? null,
+        autoTopupMaxOnce: saved?.autoTopupMaxOnce ?? null,
+        autoTopupMaxDay: saved?.autoTopupMaxDay ?? null,
+      } });
     }
-    // 规则行不存在（如从没保存过 P1/P2 规则）时，用账户信息建一行（只落开关，不落阈值）
+    // 规则行不存在（如从没保存过 P1/P2 规则）时，用账户信息建一行（只落开关与补水参数，不落阈值）
     await db.insert(gasMonitorRules).values({
       accountKey,
       accountName: String(body.accountName ?? accountKey),
@@ -6066,10 +6325,18 @@ tradePaymentRoutes.post('/gas/monitor/auto-topup/save', async (c) => {
       coinKey,
       autoTopupOverride,
       topupAmount,
+      autoTopupThreshold: threshold.value,
+      autoTopupTarget:    target.value,
+      autoTopupMaxOnce:   maxOnce.value,
+      autoTopupMaxDay:    maxDay.value,
       enabled: true,
       lastUpdatedAt: now,
     });
-    return c.json({ success: true, data: { accountKey, coinKey, autoTopupEnabled: autoTopupOverride, topupAmount } });
+    return c.json({ success: true, data: {
+      accountKey, coinKey, autoTopupEnabled: autoTopupOverride, topupAmount,
+      autoTopupThreshold: threshold.value, autoTopupTarget: target.value,
+      autoTopupMaxOnce: maxOnce.value, autoTopupMaxDay: maxDay.value,
+    } });
   } catch (err: any) {
     console.error('[gas/monitor/auto-topup/save] error:', err);
     return c.json({ error: err.message }, 500);
@@ -6129,8 +6396,24 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
     const database = c.env.D1_SAFEHERON_DATABASE;
     if (!database) return c.json({ success: false, code: 503, msg: 'D1_SAFEHERON_DATABASE not configured' }, 503);
     const db = drizzle(database);
-    const days = Math.min(90, Math.max(1, Number.parseInt(c.req.query('days') ?? '30', 10) || 30));
-    const since = Date.now() - days * 24 * 60 * 60 * 1000;
+    // 范围二选一：`from`/`to`（YYYY-MM-DD，自定义区间，含两端，最长 366 天）优先；
+    // 否则 `days`（默认 30，最大 90）。对应原型「全部 / 近7天 / 近30天 / 自定义区间」。
+    const fromQ = c.req.query('from') || '';
+    const toQ   = c.req.query('to')   || '';
+    let since: number; let until: number = Date.now();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(fromQ) && /^\d{4}-\d{2}-\d{2}$/.test(toQ)) {
+      since = Date.parse(`${fromQ}T00:00:00.000Z`);
+      until = Date.parse(`${toQ}T23:59:59.999Z`);
+      if (!Number.isFinite(since) || !Number.isFinite(until) || since > until) {
+        return c.json({ success: false, code: 400, msg: 'invalid from/to range' }, 400);
+      }
+      if (until - since > 366 * 24 * 60 * 60 * 1000) {
+        return c.json({ success: false, code: 400, msg: 'range too large (max 366 days)' }, 400);
+      }
+    } else {
+      const days = Math.min(90, Math.max(1, Number.parseInt(c.req.query('days') ?? '30', 10) || 30));
+      since = Date.now() - days * 24 * 60 * 60 * 1000;
+    }
     const rows = await db.select({
       chainId: gasTransactions.chainId,
       gasCurrency: gasTransactions.gasCurrency,
@@ -6138,7 +6421,7 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
       tradedAt: gasTransactions.tradedAt,
       status: gasTransactions.status,
     }).from(gasTransactions)
-      .where(and(eq(gasTransactions.status, 'confirmed'), gte(gasTransactions.tradedAt, since)))
+      .where(and(eq(gasTransactions.status, 'confirmed'), gte(gasTransactions.tradedAt, since), lte(gasTransactions.tradedAt, until)))
       .orderBy(desc(gasTransactions.tradedAt))
       .all();
 
@@ -6170,6 +6453,24 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
     ]);
     const serviceToday = privyToday + catfeeToday + tronsaveToday;
     const spendDate = new Date().toISOString().slice(0, 10);
+
+    // 服务方按日历史（原型消耗趋势/按日展开的服务方行）：gas_provider_daily_spend 逐日累计表，
+    // 每次本接口/告警 cron 运行时按 (provider, 日期) 幂等覆盖当天值，历史行沉淀后即可回溯。
+    const sinceDate = new Date(since).toISOString().slice(0, 10);
+    const untilDate = new Date(until).toISOString().slice(0, 10);
+    const providerRows = await db.select().from(gasProviderDailySpend)
+      .where(and(gte(gasProviderDailySpend.spendDate, sinceDate), lte(gasProviderDailySpend.spendDate, untilDate)))
+      .orderBy(asc(gasProviderDailySpend.spendDate))
+      .all();
+    const providerByDay = new Map<string, { date: string; privyGasSponsorshipUsd: number; catfeeUsd: number; tronsaveUsd: number }>();
+    for (const row of providerRows) {
+      const d = providerByDay.get(row.spendDate) ?? { date: row.spendDate, privyGasSponsorshipUsd: 0, catfeeUsd: 0, tronsaveUsd: 0 };
+      const usd = Number.parseFloat(row.amountUsd ?? '0') || 0;
+      if (row.provider === 'Privy Gas Sponsorship') d.privyGasSponsorshipUsd += usd;
+      else if (row.provider === 'CatFee') d.catfeeUsd += usd;
+      else if (row.provider === 'TronSave') d.tronsaveUsd += usd;
+      providerByDay.set(row.spendDate, d);
+    }
     for (const [provider, amountUsd, source] of [
       ['Privy Gas Sponsorship', privyToday, 'privy_apps_getGasSpend'],
       ['CatFee', catfeeToday, 'usage_tracker'],
@@ -6190,7 +6491,7 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
     return c.json({
       success: true,
       data: {
-        range: { days, since, until: Date.now() },
+        range: { since, until, from: sinceDate, to: untilDate, days: Math.ceil((until - since) / (24 * 60 * 60 * 1000)) },
         ownWallet: {
           total: [...byChain.values()].reduce((sum, row) => sum + row.amount, 0).toFixed(8),
           transactionCount: rows.length,
@@ -6201,6 +6502,14 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
         serviceProvider: {
           todayUsd: serviceToday.toFixed(4),
           today: { privyGasSponsorshipUsd: privyToday.toFixed(4), catfeeUsd: catfeeToday.toFixed(4), tronsaveUsd: tronsaveToday.toFixed(4) },
+          // 按日历史来自 gas_provider_daily_spend 逐日沉淀；表上线（2026-08）前的日期无行可查
+          byDay: [...providerByDay.values()].map((d) => ({
+            date: d.date,
+            privyGasSponsorshipUsd: d.privyGasSponsorshipUsd.toFixed(4),
+            catfeeUsd: d.catfeeUsd.toFixed(4),
+            tronsaveUsd: d.tronsaveUsd.toFixed(4),
+            totalUsd: (d.privyGasSponsorshipUsd + d.catfeeUsd + d.tronsaveUsd).toFixed(4),
+          })),
           detailAvailable: false,
           note: '服务方仅提供每日累计或自建计账，无法提供逐笔链上明细',
         },
@@ -6410,6 +6719,47 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
         // pendingAmount=null 是查询失败（不是"确认为 0"），本轮不展示；下一轮（60s 后或手动
         // ?refresh=1）重新全量扫。
         .filter((r) => r.pendingAmount != null && parseFloat(r.pendingAmount) > 0);
+
+      // ── 快照内附加：预估 Gas（每条链一次报价）+ TRON 地址激活状态（V4.4 原型
+      // 「预估 Gas」「地址状态」列）。都走链上/服务方查询，随快照缓存 60s 复用。──
+      const chainsPresent = [...new Set(enriched.map((r: any) => r.chainId as string))];
+      const gasByChain = new Map<string, { amount: number; currency: string; usd: number | null }>();
+      await Promise.all(chainsPresent.map(async (chain) => {
+        const { estimateCollectionGasFee } = await import('../cron/collection-executor');
+        const est = await estimateCollectionGasFee(c.env, chain);
+        if (!est) return;
+        let price = 0;
+        try {
+          if (est.currency === 'SOL')      price = await (await import('../utils/sol-price')).getSolPriceUsd(c.env);
+          else if (est.currency === 'TRX') price = await (await import('../utils/trx-price')).getTrxPriceUsd(c.env);
+          else                             price = await (await import('../utils/evm-price')).getEvmNativePriceUsd(c.env, est.currency as 'ETH' | 'BNB');
+        } catch { /* 无价格时 gasEstUsd=null，前端展示原生数量 */ }
+        gasByChain.set(chain, { ...est, usd: price > 0 ? est.amount * price : null });
+      }));
+
+      const tronAddrs = [...new Set(enriched.filter((r: any) => r.chainId === 'TRON').map((r: any) => r.address as string))];
+      const activatedMap = new Map<string, boolean>();
+      if (tronAddrs.length) {
+        const { isTronAccountActivated } = await import('../services/tron-energy.service');
+        const ACT_CONCURRENCY = 20;
+        for (let off = 0; off < tronAddrs.length; off += ACT_CONCURRENCY) {
+          await Promise.all(tronAddrs.slice(off, off + ACT_CONCURRENCY).map(async (a) => {
+            // 查询失败按已激活放行（与 manualCollect 前置检查同口径），不因单点故障标红整列
+            activatedMap.set(a, await isTronAccountActivated(a, c.env).catch(() => true));
+          }));
+        }
+      }
+
+      enriched = enriched.map((r: any) => {
+        const gas = gasByChain.get(r.chainId);
+        return {
+          ...r,
+          gasEst:         gas ? gas.amount.toFixed(8) : null,
+          gasEstCurrency: gas?.currency ?? null,
+          gasEstUsd:      gas?.usd != null ? gas.usd.toFixed(4) : null,
+          activated:      r.chainId === 'TRON' ? (activatedMap.get(r.address) ?? true) : true,
+        };
+      });
       scannedAt = Date.now();
       await c.env.stateStore?.put(snapKey, JSON.stringify({ scannedAt, rows: enriched }), { expirationTtl: 60 })
         .catch((e: any) => console.warn('[pendingList] snapshot cache put failed:', e?.message));
@@ -6426,18 +6776,23 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
     if (enriched.length) {
       const addrList = [...new Set(enriched.map((r: any) => r.address as string))];
       const acctList = [...new Set(enriched.map((r: any) => r.tradeAccountId as string))];
-      const lastDepositMap = new Map<string, number>();
+      const lastDepositMap  = new Map<string, number>();
+      const firstDepositMap = new Map<string, number>();
       if (addrList.length) {
         try {
           const depRows = await db.select({
             toAddress: chainDeposits.toAddress,
             tokenId:   chainDeposits.tokenId,
             lastAt:    sql<number>`MAX(${chainDeposits.createdAt})`,
+            firstAt:   sql<number>`MIN(${chainDeposits.createdAt})`,
           }).from(chainDeposits)
             .where(inArray(chainDeposits.toAddress, addrList))
             .groupBy(chainDeposits.toAddress, chainDeposits.tokenId)
             .all();
-          for (const r of depRows) lastDepositMap.set(`addr:${r.toAddress}|${r.tokenId}`, Number(r.lastAt));
+          for (const r of depRows) {
+            lastDepositMap.set(`addr:${r.toAddress}|${r.tokenId}`, Number(r.lastAt));
+            firstDepositMap.set(`addr:${r.toAddress}|${r.tokenId}`, Number(r.firstAt));
+          }
         } catch (e: any) {
           console.warn('[pendingList] chain_deposits 最近入账时间查询失败（不影响列表本身）:', e?.message);
         }
@@ -6448,24 +6803,171 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
             tradeAccountId: musdDeposits.tradeAccountId,
             coinKey:        musdDeposits.coinKey,
             lastAt:         sql<number>`MAX(${musdDeposits.createdAt})`,
+            firstAt:        sql<number>`MIN(${musdDeposits.createdAt})`,
           }).from(musdDeposits)
             .where(inArray(musdDeposits.tradeAccountId, acctList))
             .groupBy(musdDeposits.tradeAccountId, musdDeposits.coinKey)
             .all();
-          for (const r of musdRows) lastDepositMap.set(`acct:${r.tradeAccountId}|${r.coinKey}`, Number(r.lastAt));
+          for (const r of musdRows) {
+            lastDepositMap.set(`acct:${r.tradeAccountId}|${r.coinKey}`, Number(r.lastAt));
+            firstDepositMap.set(`acct:${r.tradeAccountId}|${r.coinKey}`, Number(r.firstAt));
+          }
         } catch (e: any) {
           console.warn('[pendingList] musd_deposit 最近入账时间查询失败（不影响列表本身）:', e?.message);
         }
       }
+
+      // 上次归集：collection_transactions（join tasks 拿链+币种）里该地址最近一次归集尝试。
+      // 失败回流 = 最近一次尝试是失败终态（confirmation_failed/packing_failed）——该地址余额
+      // 仍在待归集列表里，等下一轮策略重扫（与原型「批次内失败不重试、回到待归集」语义一致）。
+      const sweepMap = new Map<string, { at: number | null; status: string }>();
+      const normChainKey = (x: string | null | undefined) => {
+        const u = (x ?? '').toUpperCase();
+        return (u === 'BSC_BNB' || u === 'BNB') ? 'BSC' : (u === 'SOLANA' ? 'SOL' : (u === 'ETHEREUM' ? 'ETH' : u));
+      };
+      try {
+        for (let off = 0; off < addrList.length; off += 80) { // D1 绑定参数上限保护，分块 IN 查询
+          const chunk = addrList.slice(off, off + 80);
+          const swRows = await db.select({
+            fromAddress: collectionTransactions.fromAddress,
+            status:      collectionTransactions.status,
+            collectedAt: collectionTransactions.collectedAt,
+            taskChain:   collectionTasks.chainId,
+            taskToken:   collectionTasks.token,
+          }).from(collectionTransactions)
+            .leftJoin(collectionTasks, eq(collectionTransactions.taskId, collectionTasks.taskId))
+            .where(inArray(collectionTransactions.fromAddress, chunk))
+            .orderBy(desc(collectionTransactions.collectedAt))
+            .limit(2000)
+            .all();
+          for (const r of swRows) {
+            const key = `${r.fromAddress}|${normChainKey(r.taskChain)}|${(r.taskToken ?? '').toUpperCase()}`;
+            if (!sweepMap.has(key)) sweepMap.set(key, { at: r.collectedAt == null ? null : Number(r.collectedAt), status: r.status });
+          }
+        }
+      } catch (e: any) {
+        console.warn('[pendingList] 上次归集查询失败（不影响列表本身）:', e?.message);
+      }
+
       enriched = enriched
         .map((r: any) => {
           const byAddr = lastDepositMap.get(`addr:${r.address}|${r.token}`);
           const byAcct = lastDepositMap.get(`acct:${r.tradeAccountId}|${r.token}`);
-          const lastDepositAt = Math.max(byAddr ?? 0, byAcct ?? 0) || null;
-          return { ...r, lastDepositAt };
+          const lastDepositAt  = Math.max(byAddr ?? 0, byAcct ?? 0) || null;
+          const fByAddr = firstDepositMap.get(`addr:${r.address}|${r.token}`);
+          const fByAcct = firstDepositMap.get(`acct:${r.tradeAccountId}|${r.token}`);
+          const firsts = [fByAddr, fByAcct].filter((x): x is number => x != null && x > 0);
+          const firstDepositAt = firsts.length ? Math.min(...firsts) : null;
+          const symbol = String(r.token).split('_').pop()!.toUpperCase();
+          const sweep = sweepMap.get(`${r.address}|${normChainKey(r.chainId)}|${symbol}`) ?? null;
+          return {
+            ...r, lastDepositAt, firstDepositAt,
+            lastSweepAt:     sweep?.at ?? null,
+            lastSweepStatus: sweep?.status ?? null,
+            failedBack:      sweep != null && (sweep.status === 'confirmation_failed' || sweep.status === 'packing_failed'),
+          };
         })
         .sort((a: any, b: any) => (b.lastDepositAt ?? 0) - (a.lastDepositAt ?? 0));
     }
+
+    // ── 策略命中 + 归集判定（V4.4 原型「命中策略」「归集判定」列）──
+    const strategyRows = await db.select().from(collectionStrategies).all();
+    const normChain = (x: string) => {
+      const u = (x || '').toUpperCase();
+      return (u === 'BSC_BNB' || u === 'BNB') ? 'BSC' : (u === 'SOLANA' ? 'SOL' : (u === 'ETHEREUM' ? 'ETH' : u));
+    };
+    const activeStrategyBy = new Map<string, (typeof strategyRows)[number]>();
+    for (const s of strategyRows) {
+      if (s.status === 'active') activeStrategyBy.set(`${normChain(s.chainId)}|${s.token.toUpperCase()}`, s);
+    }
+    const strategyView = (s: (typeof strategyRows)[number]) => ({
+      strategyId:       s.strategyId,
+      name:             s.name,
+      triggerAmount:    (parseFloat(s.triggerAmount ?? '0') / 1e6).toFixed(4),
+      maxStorageAmount: s.maxStorageAmount == null ? null : (parseFloat(s.maxStorageAmount) / 1e6).toFixed(4),
+      intervalMinutes:  s.intervalMinutes,
+    });
+    enriched = enriched.map((r: any) => {
+      const symbol = String(r.token).split('_').pop()!.toUpperCase();
+      const st = activeStrategyBy.get(`${normChain(r.chainId)}|${symbol}`);
+      let judgment: 'over' | 'reach' | 'wait' | 'none' = 'none';
+      if (st) {
+        const amt = parseFloat(r.pendingAmount ?? '0');
+        const maxStore = st.maxStorageAmount ? parseFloat(st.maxStorageAmount) / 1e6 : null;
+        const trigger  = parseFloat(st.triggerAmount ?? '0') / 1e6;
+        judgment = (maxStore != null && maxStore > 0 && amt > maxStore) ? 'over' : (amt >= trigger ? 'reach' : 'wait');
+      }
+      return { ...r, judgment, strategy: st ? strategyView(st) : null };
+    });
+
+    // ── 内存筛选（原型：归集判定 / 地址状态 / 失败回流 / 余额区间 / 首次到账起始日）——
+    // 不进快照键，同一份链上快照可复用 ──
+    const judgmentQ  = q.judgment  || '';                       // over | reach | wait | none
+    const activatedQ = q.activated === undefined ? '' : q.activated;   // '1' | '0'
+    const failedBackQ = q.failedBack === undefined ? '' : q.failedBack; // '1' | '0'
+    const minAmountQ = q.minAmount ? parseFloat(q.minAmount) : null;
+    const maxAmountQ = q.maxAmount ? parseFloat(q.maxAmount) : null;
+    const firstDepositFromQ = q.firstDepositFrom ? Date.parse(`${q.firstDepositFrom}T00:00:00Z`) : null;
+    const firstDepositToQ   = q.firstDepositTo   ? Date.parse(`${q.firstDepositTo}T23:59:59.999Z`) : null;
+    enriched = enriched.filter((r: any) => {
+      if (judgmentQ && r.judgment !== judgmentQ) return false;
+      if (activatedQ !== '' && String(r.activated ? 1 : 0) !== activatedQ) return false;
+      if (failedBackQ !== '' && String(r.failedBack ? 1 : 0) !== failedBackQ) return false;
+      const amt = parseFloat(r.pendingAmount ?? '0');
+      if (minAmountQ != null && !(amt >= minAmountQ)) return false;
+      if (maxAmountQ != null && !(amt <= maxAmountQ)) return false;
+      if (firstDepositFromQ != null && !(r.firstDepositAt != null && r.firstDepositAt >= firstDepositFromQ)) return false;
+      if (firstDepositToQ != null && !(r.firstDepositAt != null && r.firstDepositAt <= firstDepositToQ)) return false;
+      return true;
+    });
+
+    // ── 全量汇总（原型页顶 KPI + 「按链+币种汇总」表；对当前筛选后的全集统计，非当前页）──
+    type PendingGroup = {
+      chainId: string; token: string; rowCount: number; totalAmount: number;
+      reachedCount: number; reachedAmount: number; overCount: number;
+      notActivatedCount: number; failedBackCount: number; gasEstUsd: number; gasEstUsdKnown: boolean;
+      strategy: ReturnType<typeof strategyView> | null;
+    };
+    const groupsMap = new Map<string, PendingGroup>();
+    let totalPending = 0, overCount = 0, reachCount = 0, waitCount = 0, noneCount = 0;
+    let notActivatedCount = 0, failedBackCount = 0, gasUsdTotal = 0, gasUsdKnownAll = true;
+    for (const r of enriched as any[]) {
+      const symbol = String(r.token).split('_').pop()!.toUpperCase();
+      const gKey = `${r.chainId}|${symbol}`;
+      const st = activeStrategyBy.get(`${normChain(r.chainId)}|${symbol}`);
+      const g = groupsMap.get(gKey) ?? {
+        chainId: r.chainId, token: symbol, rowCount: 0, totalAmount: 0,
+        reachedCount: 0, reachedAmount: 0, overCount: 0,
+        notActivatedCount: 0, failedBackCount: 0, gasEstUsd: 0, gasEstUsdKnown: true,
+        strategy: st ? strategyView(st) : null,
+      };
+      const amt = parseFloat(r.pendingAmount ?? '0');
+      g.rowCount += 1; g.totalAmount += amt; totalPending += amt;
+      if (r.judgment === 'over')  { g.overCount += 1; g.reachedCount += 1; g.reachedAmount += amt; overCount += 1; }
+      if (r.judgment === 'reach') { g.reachedCount += 1; g.reachedAmount += amt; reachCount += 1; }
+      if (r.judgment === 'wait')  waitCount += 1;
+      if (r.judgment === 'none')  noneCount += 1;
+      if (r.activated === false)  { g.notActivatedCount += 1; notActivatedCount += 1; }
+      if (r.failedBack)           { g.failedBackCount += 1; failedBackCount += 1; }
+      if (r.gasEstUsd != null) { g.gasEstUsd += parseFloat(r.gasEstUsd); gasUsdTotal += parseFloat(r.gasEstUsd); }
+      else { g.gasEstUsdKnown = false; gasUsdKnownAll = false; }
+      groupsMap.set(gKey, g);
+    }
+    const summary = {
+      addressCount: new Set((enriched as any[]).map((r) => r.address)).size,
+      rowCount:     enriched.length,
+      totalPending: totalPending.toFixed(4),
+      overCount, reachCount, waitCount, noStrategyCount: noneCount,
+      notActivatedCount, failedBackCount,
+      gasEstUsdTotal: gasUsdKnownAll && enriched.length ? gasUsdTotal.toFixed(4) : (gasUsdTotal > 0 ? gasUsdTotal.toFixed(4) : null),
+      groups: [...groupsMap.values()].map((g) => ({
+        ...g,
+        totalAmount:   g.totalAmount.toFixed(4),
+        reachedAmount: g.reachedAmount.toFixed(4),
+        gasEstUsd:     g.gasEstUsdKnown && g.rowCount ? g.gasEstUsd.toFixed(4) : (g.gasEstUsd > 0 ? g.gasEstUsd.toFixed(4) : null),
+      })),
+    };
+
     stepMs.total = Date.now() - tStart;
     console.log(`[pendingList] candidates=${baseRecords.length} enriched=${enriched.length} cacheHit=${!!scannedAt && stepMs.onchainScan == null} timing(ms): ${JSON.stringify(stepMs)}`);
 
@@ -6474,7 +6976,7 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
 
     return c.json({
       success: true,
-      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize), scannedAt },
+      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize), scannedAt, summary },
     });
   } catch (err: any) {
     console.error('[collection/pendingList] error:', err);
@@ -6729,9 +7231,14 @@ tradePaymentRoutes.get('/collection/taskList', async (c) => {
     const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const q  = c.req.query();
 
-    const taskIdQ  = q.taskId   || '';
-    const chainIdQ = q.chainId  || '';
-    const tokenQ   = q.token    || '';
+    const taskIdQ   = q.taskId     || '';
+    const chainIdQ  = q.chainId    || '';
+    const tokenQ    = q.token      || '';
+    const statusQ   = q.status     || '';   // pending | running | completed | failed
+    const sourceQ   = q.source     || '';   // manual | fallback | vaultrecon | strategy（前缀）| strategy:CS_xxx（精确）
+    const strategyIdQ = q.strategyId || ''; // 等价于 source=strategy:{id}（含手动触发的 strategy:{id}:manual）
+    const startTime = q.startTime ? parseInt(q.startTime, 10) : null; // createdAt >=（ms）
+    const endTime   = q.endTime   ? parseInt(q.endTime,   10) : null; // createdAt <=（ms）
     const current  = Math.max(1, parseInt(q.current  || '1',  10));
     const pageSize = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
     const offset   = (current - 1) * pageSize;
@@ -6740,6 +7247,12 @@ tradePaymentRoutes.get('/collection/taskList', async (c) => {
     if (taskIdQ)  conditions.push(like(collectionTasks.taskId, `%${taskIdQ}%`));
     if (chainIdQ) conditions.push(eq(collectionTasks.chainId, chainIdQ));
     if (tokenQ)   conditions.push(eq(collectionTasks.token, tokenQ));
+    if (statusQ)  conditions.push(eq(collectionTasks.status, statusQ));
+    if (strategyIdQ)         conditions.push(like(collectionTasks.source, `strategy:${strategyIdQ}%`));
+    else if (sourceQ === 'strategy') conditions.push(like(collectionTasks.source, 'strategy:%'));
+    else if (sourceQ)        conditions.push(eq(collectionTasks.source, sourceQ));
+    if (startTime != null && Number.isFinite(startTime)) conditions.push(gte(collectionTasks.createdAt, startTime));
+    if (endTime   != null && Number.isFinite(endTime))   conditions.push(lte(collectionTasks.createdAt, endTime));
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
     const [rows, countRow] = await Promise.all([
@@ -6948,6 +7461,12 @@ tradePaymentRoutes.get('/collection/strategy/list', async (c) => {
       status:            r.status,
       uiStatus:          r.status === 'active' ? '启用' : '禁用',
       enabled:           r.status === 'active',
+      // 原型「上次 / 下次执行」列：lastRunAt 为执行器占位式写入的上次触发时间；
+      // nextRunAt 为推算值（lastRunAt + intervalMinutes），禁用策略恒为 null
+      lastRunAt:         r.lastRunAt ?? null,
+      nextRunAt:         r.status === 'active'
+        ? (r.lastRunAt ? r.lastRunAt + (r.intervalMinutes || 3) * 60_000 : Date.now())
+        : null,
       createdAt:         r.createdAt,
       updatedAt:         r.updatedAt,
     }));
@@ -7082,6 +7601,75 @@ tradePaymentRoutes.post('/collection/strategy/toggle', async (c) => {
     });
   } catch (err: any) {
     console.error('[collection/strategy/toggle] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /collection/strategy/run
+ * 策略级「立即执行」（V4.4 原型归集策略行操作）：跳过间隔闸门，按该策略的
+ * 阈值/最高存储值/单次钱包数立即扫描并建批次执行。
+ * Body: { strategyId }
+ *
+ * 与 cron 的并发安全：先原子推进 last_run_at 占位（与 runStrategyDrivenCollection 同一把
+ * 条件更新锁），cron 在下一个 intervalMinutes 内不会再触发同策略，不会建出成对任务。
+ * 执行走 manualCollect 同款「任务行同步预建 + sweep 丢 waitUntil」模式，断连不丢账。
+ */
+tradePaymentRoutes.post('/collection/strategy/run', async (c) => {
+  try {
+    const db   = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const body = await c.req.json() as any;
+    const strategyId = String(body.strategyId ?? '').trim();
+    if (!strategyId) return c.json({ success: false, code: 400, msg: 'strategyId required' }, 400);
+
+    const rows = await db.select().from(collectionStrategies)
+      .where(eq(collectionStrategies.strategyId, strategyId)).limit(1).all();
+    const s = rows[0];
+    if (!s) return c.json({ success: false, code: 404, msg: `strategy not found: ${strategyId}` }, 404);
+
+    // 占位 last_run_at：避免 cron 在同一间隔内重复触发同策略（disabled 策略 cron 本就不会跑，
+    // 但仍然占位，保持"立即执行后 nextRunAt 顺延"的展示一致性）
+    const now = Date.now();
+    await db.update(collectionStrategies)
+      .set({ lastRunAt: now, updatedAt: now })
+      .where(eq(collectionStrategies.strategyId, strategyId));
+
+    const { genTaskId, executeCollection } = await import('../cron/collection-executor');
+    const taskId = genTaskId();
+    const source = `strategy:${strategyId}:manual`;
+    await db.insert(collectionTasks).values({
+      taskId, chainId: s.chainId, token: s.token, source,
+      totalWallets: 0, totalAmount: '0', successCount: 0, failCount: 0,
+      status: 'running', createdAt: now, updatedAt: now,
+    }).onConflictDoNothing();
+
+    const execCtx = c.executionCtx as unknown as ExecutionContext;
+    execCtx.waitUntil((async () => {
+      try {
+        const res = await executeCollection(c.env, {
+          chainId: s.chainId,
+          token:   s.token,
+          minAmountMicro: s.triggerAmount ? BigInt(s.triggerAmount) : undefined,
+          immediateStorageAmountMicro: s.maxStorageAmount && BigInt(s.maxStorageAmount) > 0n ? BigInt(s.maxStorageAmount) : undefined,
+          maxWallets: s.maxWalletsPerTask ?? undefined,
+          source,
+          taskId,
+        });
+        console.log(`[strategy/run] task=${taskId} strategy=${strategyId} done: ${JSON.stringify(res)}`);
+      } catch (e: any) {
+        console.error(`[strategy/run] task=${taskId} strategy=${strategyId} failed: ${e.message}`, e);
+      }
+    })());
+
+    return c.json({
+      success: true,
+      data: {
+        taskId, strategyId, chainId: s.chainId, token: s.token,
+        message: '已按该策略生成归集任务，正在后台执行——请稍后在归集明细中查看结果',
+      },
+    });
+  } catch (err: any) {
+    console.error('[collection/strategy/run] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });

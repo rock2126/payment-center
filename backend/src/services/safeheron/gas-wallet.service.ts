@@ -27,7 +27,7 @@ import { getEvmBalance, getSolBalance, getTrxBalance, resolveTestMonitoringWebho
 import type { Env } from '../../index';
 import { drizzle } from 'drizzle-orm/d1';
 import { gasMonitorAlerts, gasMonitorRules, gasTopupRecords } from '../../database/privy-schema';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, gte, inArray } from 'drizzle-orm';
 
 /**
  * 中央 Gas Wallet 凭证选择（2026-08-14 方案二 MULLET-DEC-GAS-001）：
@@ -367,6 +367,12 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
     ? await dbForRules.select({
         accountKey: gasMonitorRules.accountKey,
         autoTopupOverride: gasMonitorRules.autoTopupOverride,
+        topupAmount: gasMonitorRules.topupAmount,
+        // V4.4 管理端自动补水四参数（0014）：NULL = 沿用 env/内置默认
+        autoTopupThreshold: gasMonitorRules.autoTopupThreshold,
+        autoTopupTarget: gasMonitorRules.autoTopupTarget,
+        autoTopupMaxOnce: gasMonitorRules.autoTopupMaxOnce,
+        autoTopupMaxDay: gasMonitorRules.autoTopupMaxDay,
       }).from(gasMonitorRules).where(eq(gasMonitorRules.enabled, true)).all().catch(() => [])
     : [];
 
@@ -408,7 +414,12 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
     const coin = balances.find((c) => c.coinKey === spec.coinKey);
     const min = envDecimal(env, spec.envMinKey, spec.defaultMin);
     const topup = envDecimal(env, spec.envTopupKey, spec.defaultTopup);
-    const targetMin = envDecimal(env, spec.envTargetMinKey, spec.defaultTargetMin);
+    // 管理端自动补水「触发阈值」（gas_monitor_rules.auto_topup_threshold）优先于 env 阈值
+    const acctRule = autoTopupRules.find((r) => r.accountKey === spec.ruleAccountKey);
+    let targetMin = envDecimal(env, spec.envTargetMinKey, spec.defaultTargetMin);
+    if (acctRule?.autoTopupThreshold) {
+      try { const t = new Decimal(acctRule.autoTopupThreshold); if (t.isPositive()) targetMin = t; } catch { /* 非法值忽略，沿用 env */ }
+    }
     const targetAddress = String((env as any)[spec.envTargetAddressKey] ?? '').trim();
     const whitelistKey = String((env as any)[spec.envTargetWhitelistKey] ?? '').trim();
 
@@ -448,14 +459,54 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
     if (!error && targetBelow) {
       // per-account 显式覆盖优先（按 ruleAccountKey 匹配，不是中央 Gas Wallet 的 accountKey）；
       // 未设置过（NULL）时回退全局 env 开关。
-      const ruleRow = autoTopupRules.find((r) => r.accountKey === spec.ruleAccountKey);
+      const ruleRow = acctRule;
       const accountAutoTopup = ruleRow && ruleRow.autoTopupOverride != null ? ruleRow.autoTopupOverride : globalAutoTopup;
-      if (!accountAutoTopup) {
+
+      // 单次补水量（V4.4 管理端参数覆盖 env 固定量）：
+      //   1. 「补至目标值」模式：sendAmount = target - 目标当前余额；
+      //   2. 管理端 topupAmount（固定量）；
+      //   3. env 固定量（CATFEE_TOPUP_TRX）。
+      // 再按「单次上限」封顶；「单日上限」按 gas_topup_records method=auto 当日（UTC）累计判断。
+      let sendAmount = topup;
+      if (ruleRow?.autoTopupTarget && targetBalance != null) {
+        try {
+          const gap = new Decimal(ruleRow.autoTopupTarget).minus(targetBalance);
+          if (gap.isPositive()) sendAmount = gap;
+        } catch { /* 非法值忽略 */ }
+      } else if (ruleRow?.topupAmount) {
+        try { const t = new Decimal(ruleRow.topupAmount); if (t.isPositive()) sendAmount = t; } catch { /* 非法值忽略 */ }
+      }
+      if (ruleRow?.autoTopupMaxOnce) {
+        try { const cap = new Decimal(ruleRow.autoTopupMaxOnce); if (cap.isPositive() && sendAmount.gt(cap)) sendAmount = cap; } catch { /* 非法值忽略 */ }
+      }
+      let dailyCapHit = false;
+      if (ruleRow?.autoTopupMaxDay && db) {
+        try {
+          const dayStart = new Date(); dayStart.setUTCHours(0, 0, 0, 0);
+          const todayRows = await db.select({ amount: gasTopupRecords.amount }).from(gasTopupRecords)
+            .where(and(
+              eq(gasTopupRecords.method, 'auto'),
+              eq(gasTopupRecords.coinKey, spec.coinKey),
+              gte(gasTopupRecords.createdAt, dayStart.getTime()),
+            )).all();
+          const spentToday = todayRows.reduce((s, r) => { try { return s.plus(new Decimal(r.amount || '0')); } catch { return s; } }, new Decimal(0));
+          if (spentToday.plus(sendAmount).gt(new Decimal(ruleRow.autoTopupMaxDay))) {
+            dailyCapHit = true;
+            error = `已达单日自动补水上限 ${ruleRow.autoTopupMaxDay} ${spec.label}（今日已补 ${spentToday.toString()}），本轮跳过`;
+          }
+        } catch (e) {
+          console.warn(`[GasWallet] 单日补水上限检查失败（放行）: ${e instanceof Error ? e.message : e}`);
+        }
+      }
+
+      if (dailyCapHit) {
+        // error 已置，仅告警不补水
+      } else if (!accountAutoTopup) {
         error = '自动资助未开启（管理端已关闭该账户自动补水，或 GAS_WALLET_AUTO_TOPUP_ENABLED != true），仅告警';
       } else if (!whitelistKey) {
         error = `未配置 ${String(spec.envTargetWhitelistKey)}`;
-      } else if (availableForSponsorship.lt(topup)) {
-        error = `Gas Wallet 余额不足以完成单笔资助 ${topup.toString()} ${spec.label}`;
+      } else if (availableForSponsorship.lt(sendAmount)) {
+        error = `Gas Wallet 余额不足以完成单笔资助 ${sendAmount.toString()} ${spec.label}`;
       } else {
         const hour = new Date().toISOString().slice(0, 13).replace(/[-T:]/g, '');
         try {
@@ -467,17 +518,17 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
             destinationAddress: targetAddress,
             coin: coin.coinKey,
             chainType: spec.chainType,
-            amount: topup.toString(),
+            amount: sendAmount.toString(),
             note: `Gas Wallet sponsor backend ${spec.label}`,
             idempotencyKey: `${SPONSOR_IDEMPOTENCY_PREFIX}:${accountKey}:${whitelistKey}:${coin.coinKey}:${hour}`,
           });
           toppedUp = true;
-          committedTopups.set(spec.coinKey, (committedTopups.get(spec.coinKey) ?? new Decimal(0)).plus(topup));
+          committedTopups.set(spec.coinKey, (committedTopups.get(spec.coinKey) ?? new Decimal(0)).plus(sendAmount));
           await db?.insert(gasTopupRecords).values({
             accountKey,
             accountName: 'Safeheron Gas Wallet',
             coinKey: coin.coinKey,
-            amount: topup.toString(),
+            amount: sendAmount.toString(),
             operator: 'system',
             method: 'auto',
             note: `backend 目标 ${spec.label} 低于阈值，自动资助`,

@@ -207,6 +207,32 @@ async function tronGasFeeTrx(env: Env): Promise<number> {
 }
 
 /**
+ * 单笔归集 Gas 预估（best-effort，供待归集列表「预估 Gas」列与分组汇总使用）。
+ * 与 gasGateOk 同一套口径：SOL=base+优先费中位数、TRON=能量租赁实价、EVM=gasPrice×80k。
+ * 查询失败返回 null（前端展示 --），绝不抛错阻塞列表。
+ */
+export async function estimateCollectionGasFee(
+  env: Env, chainId: string,
+): Promise<{ amount: number; currency: string } | null> {
+  const c = chainId.toUpperCase();
+  try {
+    if (c === 'SOL' || c === 'SOLANA') return { amount: await solGasFeeSol(env), currency: 'SOL' };
+    if (c === 'TRON')                  return { amount: await tronGasFeeTrx(env), currency: 'TRX' };
+    if (c === 'ETH' || c === 'ETHEREUM' || c === 'BSC' || c === 'BNB' || c === 'BSC_BNB') {
+      const isBsc = c !== 'ETH' && c !== 'ETHEREUM';
+      const rpc = isBsc
+        ? `https://rpc.ankr.com/bsc/${env.ANKR_API_KEY}`
+        : `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}`;
+      const gasPriceWei = BigInt(await rpcCall(rpc, 'eth_gasPrice', []));
+      return { amount: Number(gasPriceWei * ERC20_GAS_LIMIT) / 1e18, currency: isBsc ? 'BNB' : 'ETH' };
+    }
+  } catch (e: any) {
+    console.warn(`[CollectionExec] gas 预估失败 ${chainId}: ${e.message}`);
+  }
+  return null;
+}
+
+/**
  * Gas 闸门（best-effort）：当前打包成本是否在策略可接受范围内，四条链均生效。
  * - EVM：估算一笔 ERC-20 转账的 native 费用。
  * - SOL：base fee + 最近优先费中位数估算。
