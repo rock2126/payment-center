@@ -6537,6 +6537,10 @@ tradePaymentRoutes.get('/gas/transactionList', async (c) => {
     const chainQ    = q.chainId        || '';
     const typeQ     = q.txType         || '';
     const statusQ   = q.status         || '';
+    // 时间范围（ms，闭区间）：Gas 消耗页「当天交易请求消费明细」按日钻取用——
+    // 传该日 00:00:00.000Z ~ 23:59:59.999Z 即得当天逐笔
+    const startTime = q.startTime ? parseInt(q.startTime, 10) : null;
+    const endTime   = q.endTime   ? parseInt(q.endTime,   10) : null;
     const current   = Math.max(1, parseInt(q.current  || '1',  10));
     const pageSize  = Math.min(100, Math.max(1, parseInt(q.pageSize || '20', 10)));
     const offset    = (current - 1) * pageSize;
@@ -6550,6 +6554,8 @@ tradePaymentRoutes.get('/gas/transactionList', async (c) => {
     if (chainQ)   conditions.push(eq(gasTransactions.chainId,  chainQ));
     if (typeQ)    conditions.push(eq(gasTransactions.txType,   typeQ));
     if (statusQ)  conditions.push(eq(gasTransactions.status,   statusQ));
+    if (startTime != null && Number.isFinite(startTime)) conditions.push(gte(gasTransactions.tradedAt, startTime));
+    if (endTime   != null && Number.isFinite(endTime))   conditions.push(lte(gasTransactions.tradedAt, endTime));
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
     const [rows, countRow] = await Promise.all([
@@ -7255,14 +7261,46 @@ tradePaymentRoutes.get('/collection/taskList', async (c) => {
     if (endTime   != null && Number.isFinite(endTime))   conditions.push(lte(collectionTasks.createdAt, endTime));
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-    const [rows, countRow] = await Promise.all([
+    const [rows, countRow, aggRow] = await Promise.all([
       db.select().from(collectionTasks).where(whereClause)
         .orderBy(desc(collectionTasks.createdAt))
         .limit(pageSize).offset(offset).all(),
       db.select({ total: sql<number>`COUNT(*)` }).from(collectionTasks).where(whereClause).get(),
+      // 页顶 KPI（对筛选后全集聚合，非当前页）：批次总数按状态分布、金额合计、成功/失败地址数
+      db.select({
+        completedCount: sql<number>`SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END)`,
+        failedCount:    sql<number>`SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END)`,
+        runningCount:   sql<number>`SUM(CASE WHEN status IN ('pending','running') THEN 1 ELSE 0 END)`,
+        partialCount:   sql<number>`SUM(CASE WHEN status = 'completed' AND fail_count > 0 THEN 1 ELSE 0 END)`,
+        // 0008 迁移前的历史行 planned_amount 是默认 '0'（非 NULL），COALESCE 兜不住——
+        // 计划额为 0 时回退 total_amount（当轮尝试总额），与行级展示口径一致
+        plannedMicro:   sql<number>`COALESCE(SUM(CASE WHEN CAST(planned_amount AS REAL) > 0 THEN CAST(planned_amount AS REAL) ELSE CAST(total_amount AS REAL) END), 0)`,
+        actualMicro:    sql<number>`COALESCE(SUM(CAST(actual_amount AS REAL)), 0)`,
+        successWallets: sql<number>`COALESCE(SUM(success_count), 0)`,
+        failWallets:    sql<number>`COALESCE(SUM(fail_count), 0)`,
+      }).from(collectionTasks).where(whereClause).get(),
     ]);
+    // Gas 合计按币种分组（gas_amount 为链原生单位，跨链不能直接相加；USD 换算由前端按价格源折算）
+    const gasRows = await db.select({
+      gasCurrency: collectionTasks.gasCurrency,
+      amount: sql<number>`COALESCE(SUM(CAST(gas_amount AS REAL)), 0)`,
+    }).from(collectionTasks).where(whereClause).groupBy(collectionTasks.gasCurrency).all();
 
     const total = Number(countRow?.total ?? 0);
+    const summary = {
+      gasByCurrency: gasRows
+        .filter((g) => g.gasCurrency != null && Number(g.amount) > 0)
+        .map((g) => ({ currency: g.gasCurrency, amount: Number(g.amount).toFixed(8) })),
+      taskCount:      total,
+      completedCount: Number(aggRow?.completedCount ?? 0),
+      partialCount:   Number(aggRow?.partialCount ?? 0),   // 完成但含失败笔数的批次（原型「部分成功」）
+      failedCount:    Number(aggRow?.failedCount ?? 0),
+      runningCount:   Number(aggRow?.runningCount ?? 0),
+      plannedAmount:  ((aggRow?.plannedMicro ?? 0) / 1e6).toFixed(4),
+      actualAmount:   ((aggRow?.actualMicro ?? 0) / 1e6).toFixed(4),
+      successWallets: Number(aggRow?.successWallets ?? 0),
+      failWallets:    Number(aggRow?.failWallets ?? 0),
+    };
 
     const records = rows.map(r => ({
       taskId:       r.taskId,
@@ -7272,7 +7310,8 @@ tradePaymentRoutes.get('/collection/taskList', async (c) => {
       // totalAmount 是本任务尝试归集的总金额（成功+失败都计入，复用同一字段）——
       // 具体多少成功多少失败看 successCount/failCount，失败明细去 collection_transactions 查。
       totalAmount:  (parseFloat(r.totalAmount ?? '0') / 1e6).toFixed(4),
-      plannedAmount: (parseFloat(r.plannedAmount ?? r.totalAmount ?? '0') / 1e6).toFixed(4),
+      // 历史行（0008 迁移前）planned_amount 是默认 '0' 而非 NULL，?? 兜不住 → 为 0 时回退 total_amount
+      plannedAmount: ((parseFloat(r.plannedAmount ?? '0') > 0 ? parseFloat(r.plannedAmount!) : parseFloat(r.totalAmount ?? '0')) / 1e6).toFixed(4),
       actualAmount:  (parseFloat(r.actualAmount ?? '0') / 1e6).toFixed(4),
       gasAmount: r.gasAmount ?? '0.00000000',
       gasCurrency: r.gasCurrency ?? null,
@@ -7290,7 +7329,7 @@ tradePaymentRoutes.get('/collection/taskList', async (c) => {
 
     return c.json({
       success: true,
-      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) },
+      data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize), summary },
     });
   } catch (err: any) {
     console.error('[collection/taskList] error:', err);

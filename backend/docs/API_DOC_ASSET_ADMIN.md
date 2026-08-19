@@ -264,11 +264,20 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 ### 3.6 GET /gas/transactionList
 
-**Gas 费交易明细分页列表**。
+**Gas 费交易明细分页列表**（自有钱包逐笔明细；「当天交易请求消费明细」按日钻取用 `startTime`/`endTime` 传该日 UTC 起止毫秒即可）。
 
-**查询参数**（均可选）：`txHash`（模糊）、`walletAddress`（模糊）、`chainId`、`txType`、`status`、`current`/`pageSize`。
+**查询参数**（均可选）：
 
-**返回字段（每条 records）**：`txId`、`txHash`、`fromAddress`、`toWallet`、`chainId`、`gasCurrency`、`amount`、`status`、`tradedAt`。
+| 参数 | 说明 |
+|------|------|
+| `txHash` / `walletAddress` | 模糊搜索（地址同时匹配来源/目标） |
+| `chainId` / `txType` / `status` | 精确筛选；`txType`：`open_position`/`close_position`/`transfer`/`deposit`/`withdrawal`/`collection` |
+| `startTime` / `endTime` | 交易时间范围（ms，闭区间） |
+| `current` / `pageSize` | 分页 |
+
+**返回字段（每条 records）**：`txId`、`txHash`、`fromAddress`、`toWallet`、`chainId`/`uiChain`、`txType`/`uiType`、`gasCurrency`、`amount`（链原生单位）、`status`/`uiStatus`、`tradedAt`。
+
+> Gas 金额均为**链原生单位**（SOL/ETH/BNB/TRX）；折 USD 由前端按价格源换算展示。
 
 ---
 
@@ -376,6 +385,18 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `note` | 失败原因（可空） |
 | `createdAt` / `updatedAt` | 时间（ms） |
 
+**`data.summary`**（对筛选后全集聚合，非当前页；供页顶 KPI）：
+
+| 字段 | 说明 |
+|------|------|
+| `taskCount` | 批次总数 |
+| `completedCount` / `partialCount` / `failedCount` / `runningCount` | 全部成功 / 部分成功（完成但含失败笔）/ 失败 / 进行中 批次数 |
+| `plannedAmount` / `actualAmount` | 计划归集金额 / 实际归集金额合计 |
+| `successWallets` / `failWallets` | 成功 / 失败地址数合计 |
+| `gasByCurrency[]` | Gas 合计按币种分组 `{ currency, amount }`（链原生单位，跨链不相加；折 USD 由前端换算） |
+
+> 早期历史任务（2026-07 审计字段上线前）没有实际到账金额记录，其 `actualAmount` 为 0，`plannedAmount` 已自动回退为当轮尝试总额。
+
 ### 4.4 GET /collection/taskDetail
 
 **归集任务明细（KPI + 明细列表）**。
@@ -425,7 +446,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 ### 4.5 GET /collection/strategy/list
 
-**归集策略列表**（无参数）。
+**归集策略列表**（无参数，一次性全量返回；策略数量少，名称/链/币种/状态筛选由前端本地过滤）。归集目标固定为 Safeheron 归集钱包，不可配置。待归集列表「归集判定」为 `reach` 的行，其"下次归集时间"= 本接口对应策略的 `nextRunAt`。
 
 **返回字段（每条 records）**：
 
