@@ -6791,6 +6791,7 @@ tradePaymentRoutes.get('/collection/strategy/list', async (c) => {
       chainName:         chainDisplay[r.chainId] ?? r.chainId,
       token:             r.token,
       triggerAmount:     (parseFloat(r.triggerAmount ?? '0') / 1e6).toFixed(4),
+      maxStorageAmount:  r.maxStorageAmount == null ? null : (parseFloat(r.maxStorageAmount) / 1e6).toFixed(4),
       collectionMode:    r.collectionMode,
       maxWalletsPerTask: r.maxWalletsPerTask,
       intervalMinutes:   r.intervalMinutes,
