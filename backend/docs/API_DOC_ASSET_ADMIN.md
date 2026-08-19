@@ -8,7 +8,7 @@
 > **接口前缀**：`/api/trade-payment/paymentApi`
 > **鉴权**：Worker 侧要求 `X-API-Key: <ADMIN_API_KEY>`；经 `manager.mullet.top` 或 `manager-test.mullet.top` 网关调用时**网关自动注入该头，调用方无需携带**（直连 Worker 源地址时仍需自带）。人工 Gas 补水在此基础上还要求 `X-Operator-Token: <operatorId>:<operatorKey>` 和 `X-Idempotency-Key`；网关不会自动注入操作员 token。
 > **Admin API Key**：`<ADMIN_API_KEY>`（由 `ADMIN_API_KEY` 环境变量控制，可通过 `wrangler secret put ADMIN_API_KEY` 更换；来源：`mpx-trade` Java 服务 `application-dev.yml` → `mullet.backend.api-key`）
-> **文档版本**：v1.3（V4.4 资产工作台后端接口）
+> **文档版本**：v1.4（V4.4 资产工作台后端接口）
 > **参考**：本文档样式与字段口径对齐 `API_DOC_FRONTEND.md`
 
 **curl 示例（推荐：经管理后台网关，nginx 自动注入 X-API-Key）**：
@@ -74,6 +74,19 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" \
 
 > **本次实现范围**：资产统计、待上账、归集管理、MUSD 管理、Gas 监控/消耗。
 > V4.4 原型中的代理商补偿和四类对账页面按需求排除，不在本接口文档和本次实现中。
+
+### 原型对照与已知边界（严格核对结论）
+
+逐页对照 V4.4 原型（`mullet.vercel.app/manager-v4.4.0/...`）后，所有页面要求的接口均已实现并可在测试环境跑通。以下为**刻意保留的边界**（非遗漏，均有明确原因）：
+
+| 原型元素 | 现状 | 原因 |
+|----------|------|------|
+| 资产统计「渠道后台存储 U」（Trading365/QuickPay/YunPay） | `assets/stat` 返回 `dataSources.channelBackend.available=false`，不填充渠道 Mock 数字 | 当前没有渠道后台余额的 D1 表或渠道适配器；接入渠道 API/爬虫后补 `platform_wallets` 对应行即可自动出现 |
+| MUSD 统计「MUSD 发行总量 / 金库 / 发放回收钱包」 | `assets/musd` 的 `wallets` 只含 `musd_manager/musd_ld/musd_agent/musd_activity`（+生产 `musd_treasury`）；**没有独立的「MUSD 金库 MUSD_VAULT」和「发放回收钱包 MUSD_ISSUE_RECYCLE」两个钱包** | 实际架构里 `musd_manager` 同时承担「发放回收」职责，`musd_treasury` 承担「总储存库/金库」职责；原型把金库与发放回收拆成两个钱包，本系统合并为 `musd_manager`（发放回收）+ `musd_treasury`（金库）。测试环境未配置 `MUSD_TREASURY_WALLET_ADDRESS`，故测试返回 4 个钱包；生产配置后返回 5 个 |
+| 待上账明细「用户ID」「交易账户ID」两个搜索框 | `pendingCredit/list` 的 `userId` 与 `tradeAccountId` 参数按**同一列**（`musd_deposit.trade_account_id`）过滤 | `musd_deposit` 只落 `trade_account_id` 一个字段，本系统没有独立的 Privy userId 概念（`user_deposit_addresses.user_id` 实际存的也是 tradeAccountId）。两个框在数据上等价 |
+| 待上账明细「待上账额（USD）」总卡 | `pendingCredit/summary` 新增 `data.total` 聚合块 | 已实现 |
+| MUSD 钱包明细「占 Safeheron 存储」列 | `assets/musd` 的 `wallets[].sharePercent` | 已实现 |
+| 待上账明细「用户ID」列 | 列表行只返回 `tradeAccountId`，未单独返回 `userId` | 同上：本系统无独立 userId，`tradeAccountId` 即用户标识 |
 
 ---
 
@@ -993,6 +1006,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 {
   "success": true,
   "data": {
+    "total": { "pendingAmount": "0.5660", "addressCount": 1, "pendingCount": 2 },
     "records": [
       { "chainNetwork": "Ethereum", "chainId": "ETH", "token": "USDC", "label": "Ethereum-USDC",
         "pendingAmount": "0.0000", "pendingCount": 0, "addressCount": 0 },
@@ -1008,6 +1022,16 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
   }
 }
 ```
+
+**`data.total`（原型顶部第一张「待上账额（USD）」总卡）**：
+
+| 字段 | 说明 |
+|------|------|
+| `pendingAmount` | 全部链+币种待上账总额（records 求和，4 位小数） |
+| `addressCount` | 全部收款地址数（records 求和；与原型「111 个收款地址」口径一致，不去重跨链重复地址） |
+| `pendingCount` | 全部关联链上订单数（records 求和） |
+
+**`data.records[]` 字段**：
 
 | 字段 | 说明 |
 |------|------|
@@ -1030,6 +1054,8 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | `address` | string | 否 | 按收款钱包地址模糊搜索 |
+| `tradeAccountId` | string | 否 | 按交易账户 ID 模糊搜索（原型「交易账户ID」搜索框） |
+| `userId` | string | 否 | 原型「用户ID」搜索框；本系统 `musd_deposit` 只落 `trade_account_id` 一个字段（无独立 Privy userId），故与 `tradeAccountId` 按同一列过滤，二者等价 |
 | `chainNetwork` | string | 否 | 按链网络精确筛选（`Solana`/`Ethereum`/`Tron`） |
 | `token` | string | 否 | 按币种筛选（`USDC`/`USDT`，大小写不敏感） |
 | `current` / `pageSize` | number | 否 | 分页 |
@@ -1223,6 +1249,7 @@ tradeAccountId,address,chainNetwork,token,pendingAmount,minThreshold,progressPer
 | `walletName` / `address` | 钱包名称 / 地址；未配置为 `null` |
 | `balance` | 当前链上 MUSD 余额；查询失败为 `null`，见 `error` |
 | `outflow7d` | 近 7 日出账（该地址作为 `from_address` 的 confirmed 流水合计，4 位小数字符串），无出账为 `"0.0000"` |
+| `sharePercent` | 占 Safeheron 存储比例（`balance / safeheronStorage * 100`，1 位小数字符串，对应原型「占 Safeheron 存储」列）；余额查询失败（`balance=null`）或存储合计为 0 时为 `null` |
 
 ```json
 { "success": true, "data": { "walletAddress": "MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd",
@@ -1230,7 +1257,7 @@ tradeAccountId,address,chainNetwork,token,pendingAmount,minThreshold,progressPer
   "pendingBurn": "0.0000", "holderCount": 17, "agentRebate": "0.4700",
   "activityIssued": "184.6800", "userWalletBalance": "1478.2730",
   "wallets": [ { "type": "musd_manager", "walletName": "MUSD 管理钱包", "address": "MUeK...",
-    "balance": 1200.5, "error": null, "outflow7d": "45.2000" } ],
+    "balance": 1200.5, "error": null, "outflow7d": "45.2000", "sharePercent": "60.2" } ],
   "typeBreakdown": [ { "type": "issue", "label": "入金", "amount": 320.5, "count": 12 } ],
   "successRate": "98.5",
   "onchainStats": { "confirmedCount": 132, "failedCount": 2, "pendingCount": 3 },

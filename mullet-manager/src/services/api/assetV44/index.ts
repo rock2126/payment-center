@@ -31,6 +31,11 @@ export type AssetStatData = {
 }
 
 export type PendingCreditSummary = {
+  total: {
+    pendingAmount: string
+    addressCount: number
+    pendingCount: number
+  }
   records: Array<{
     chainNetwork: string
     chainId: string
@@ -128,7 +133,7 @@ export type MusdStat = {
   agentRebate: string
   activityIssued: string
   settlement: { total: string; last7d: string; count: number; last7dCount: number; source: string }
-  wallets: Array<{ type: string; walletName: string | null; address: string | null; balance: number | null; error: string | null }>
+  wallets: Array<{ type: string; walletName: string | null; address: string | null; balance: number | null; error: string | null; outflow7d: string; sharePercent: string | null }>
   safeheronStorage: string
   userWalletBalance: string
   unattributedBalance: string

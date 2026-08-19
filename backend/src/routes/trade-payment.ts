@@ -5171,13 +5171,18 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
       if (!row.fromAddress) continue;
       outflowByAddr.set(row.fromAddress, (outflowByAddr.get(row.fromAddress) ?? 0) + toNum(row.total));
     }
+    const safeheronStorage = musdWallets.reduce((sum, wallet) => sum + (wallet.balance ?? 0), 0);
+    // 原型钱包明细「占 Safeheron 存储」列：单钱包余额 / Safeheron 存储合计（%）。
+    // 余额查询失败（balance=null）时该行占比无意义，返回 null 由前端展示 '--'。
     const musdWalletsWithOutflow = musdWallets.map((w) => ({
       ...w,
       outflow7d: w.address && outflowByAddr.has(w.address)
         ? ((outflowByAddr.get(w.address) ?? 0) / 1e6).toFixed(4)
         : '0.0000',
+      sharePercent: w.balance != null && safeheronStorage > 0
+        ? ((w.balance / safeheronStorage) * 100).toFixed(1)
+        : null,
     }));
-    const safeheronStorage = musdWallets.reduce((sum, wallet) => sum + (wallet.balance ?? 0), 0);
 
     return c.json({
       success: true,
@@ -7157,7 +7162,16 @@ tradePaymentRoutes.get('/pendingCredit/summary', async (c) => {
       };
     });
 
-    return c.json({ success: true, data: { records } });
+    // 原型顶部第一张卡片「待上账额（USD）」是跨链+币种的总卡，不是按分组的卡片之一——
+    // 单独聚合返回，前端不用再对 records 手动 reduce（且这里的地址数按分组地址数求和，
+    // 与 pendingCredit/list 全量分组数一致，不去重跨链重复地址）。
+    const total = {
+      pendingAmount: records.reduce((sum, r) => sum + parseFloat(r.pendingAmount), 0).toFixed(4),
+      addressCount:  records.reduce((sum, r) => sum + r.addressCount, 0),
+      pendingCount:  records.reduce((sum, r) => sum + r.pendingCount, 0),
+    };
+
+    return c.json({ success: true, data: { total, records } });
   } catch (err: any) {
     console.error('[pendingCredit/summary] error:', err);
     return c.json({ error: err.message }, 500);
@@ -7202,7 +7216,10 @@ async function resolveDepositAddresses(
 /**
  * GET /pendingCredit/list
  * 待上账明细 — 按收款地址+链网络+币种分组的分页列表
- * Query: address（收款地址模糊，兼容充值地址/MUSD 地址）、chainNetwork（Solana/Ethereum/Tron 精确）、token（币种）、current、pageSize
+ * Query: address（收款地址模糊，兼容充值地址/MUSD 地址）、tradeAccountId（交易账户ID，模糊；
+ *        原型「用户ID」「交易账户ID」两个搜索框在本系统里是同一个字段——musd_deposit.trade_account_id
+ *        本身就是交易账户 ID，本表没有独立的 Privy userId 概念，两个框按同一参数处理）、
+ *        chainNetwork（Solana/Ethereum/Tron 精确）、token（币种）、current、pageSize
  */
 tradePaymentRoutes.get('/pendingCredit/list', async (c) => {
   try {
@@ -7210,6 +7227,9 @@ tradePaymentRoutes.get('/pendingCredit/list', async (c) => {
     const q  = c.req.query();
 
     const addressQ = q.address       || '';
+    // 原型有「用户ID」「交易账户ID」两个搜索框，但 musd_deposit 只落了 trade_account_id 一个字段
+    // （无独立 Privy userId），两个参数名都接受，按同一列过滤。
+    const tradeAccountQ = (q.tradeAccountId || q.userId || '').trim();
     // musdDeposits.chainNetwork 存的值（Solana/Ethereum/Tron），
     // 传 chainId 短代码（SOL/ETH/TRON）时必须先转换，否则 eq() 永远匹配不上、静默返回 0 条。
     const chainQ   = q.chainNetwork || (q.chainId ? chainIdToNetwork(q.chainId) : '');
@@ -7222,6 +7242,7 @@ tradePaymentRoutes.get('/pendingCredit/list', async (c) => {
     const conditions: any[] = [PENDING_CREDIT_NOT_YET_NOTIFIED];
     if (chainQ)   conditions.push(eq(musdDeposits.chainNetwork, chainQ));
     if (tokenQ)   conditions.push(like(musdDeposits.coinKey, `%_${tokenQ}`));
+    if (tradeAccountQ) conditions.push(like(musdDeposits.tradeAccountId, `%${tradeAccountQ}%`));
     const whereClause = and(...conditions);
 
     // 分组明细：管理后台待上账队列规模有限，按分组行取全量后在内存分页（同 /pendingBridge/userList 惯例）
@@ -7305,7 +7326,7 @@ tradePaymentRoutes.get('/pendingCredit/list', async (c) => {
 /**
  * GET /pendingCredit/export
  * 待上账明细 — CSV 导出（原型「待上账明细」列表页「导出」按钮）。
- * 支持与 /pendingCredit/list 相同的筛选参数（address/chainNetwork/token），导出全部匹配行，不分页。
+ * 支持与 /pendingCredit/list 相同的筛选参数（address/tradeAccountId(或userId)/chainNetwork/token），导出全部匹配行，不分页。
  */
 tradePaymentRoutes.get('/pendingCredit/export', async (c) => {
   try {
@@ -7313,12 +7334,14 @@ tradePaymentRoutes.get('/pendingCredit/export', async (c) => {
     const q  = c.req.query();
 
     const addressQ = q.address       || '';
+    const tradeAccountQ = (q.tradeAccountId || q.userId || '').trim();
     const chainQ   = q.chainNetwork || (q.chainId ? chainIdToNetwork(q.chainId) : '');
     const tokenQ   = (q.token || '').trim().toUpperCase();
 
     const conditions: any[] = [PENDING_CREDIT_NOT_YET_NOTIFIED];
     if (chainQ)   conditions.push(eq(musdDeposits.chainNetwork, chainQ));
     if (tokenQ)   conditions.push(like(musdDeposits.coinKey, `%_${tokenQ}`));
+    if (tradeAccountQ) conditions.push(like(musdDeposits.tradeAccountId, `%${tradeAccountQ}%`));
     const whereClause = and(...conditions);
 
     const grouped = await db.select({

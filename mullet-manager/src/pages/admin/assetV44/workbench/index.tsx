@@ -255,8 +255,14 @@ function PendingCreditView() {
       setCrediting(null)
     }
   }
+  const total = data?.data?.total
   return <ProCard title="待上账明细" extra={<Space><Button onClick={() => { run(); groupRequest.run() }}>刷新</Button><Button onClick={() => exportPendingCredit()}>导出</Button></Space>} loading={loading || groupRequest.loading}>
     <Alert type="info" showIcon message="低于链 + 币种最低上账额的入金暂不计入用户余额，累计达标后自动上账。" style={{ marginBottom: 16 }} />
+    {total && <ProCard gutter={16} wrap style={{ marginBottom: 16 }}>
+      <StatisticCard statistic={{ title: '待上账额（USD）', value: money(total.pendingAmount) }} colSpan={{ xs: 24, sm: 8 }} />
+      <StatisticCard statistic={{ title: '收款地址数', value: total.addressCount }} colSpan={{ xs: 24, sm: 8 }} />
+      <StatisticCard statistic={{ title: '关联链上订单', value: total.pendingCount }} colSpan={{ xs: 24, sm: 8 }} />
+    </ProCard>}
     <Table rowKey="label" pagination={false} dataSource={records} columns={[
       { title: '链网络', dataIndex: 'chainNetwork' },
       { title: '币种', dataIndex: 'token' },
@@ -297,7 +303,7 @@ function MusdView() {
       <StatisticCard statistic={{ title: '交易结算累计', value: money(stat?.settlement.total) }} colSpan={{ xs: 24, sm: 12, md: 6 }} />
     </ProCard>
     <ProCard title="MUSD 钱包明细" loading={statRequest.loading}>
-      <Table rowKey="type" pagination={false} dataSource={stat?.wallets || []} columns={[{ title: '钱包', dataIndex: 'walletName' }, { title: '用途', dataIndex: 'type' }, { title: '余额', dataIndex: 'balance', render: money }, { title: '状态', dataIndex: 'error', render: (value) => value || '已同步' }]} />
+      <Table rowKey="type" pagination={false} dataSource={stat?.wallets || []} columns={[{ title: '钱包', dataIndex: 'walletName' }, { title: '用途', dataIndex: 'type' }, { title: '余额', dataIndex: 'balance', render: money }, { title: '占 Safeheron 存储', dataIndex: 'sharePercent', render: (value) => value != null ? `${value}%` : '--' }, { title: '近 7 日出账', dataIndex: 'outflow7d', render: money }, { title: '状态', dataIndex: 'error', render: (value) => value || '已同步' }]} />
     </ProCard>
     <Tabs items={[
       { key: 'transactions', label: '交易明细', children: <ProCard loading={txRequest.loading}><Table rowKey={(row) => String(row.signature)} pagination={false} dataSource={txData?.records || []} columns={[{ title: 'TxHash', dataIndex: 'signature' }, { title: '类型', dataIndex: 'uiType' }, { title: '数量', dataIndex: 'amount', render: money }, { title: 'Memo', dataIndex: 'memo', ellipsis: true }, { title: '状态', dataIndex: 'uiStatus' }, { title: '时间', dataIndex: 'tradedAt', render: time }]} /></ProCard> },
