@@ -182,17 +182,26 @@ async function checkPrivyGasSpend(env: Env): Promise<number | null> {
   const db = env.D1_SAFEHERON_DATABASE;
   if (!db) return null;
 
+  const isWalletNotFoundError = (error: unknown): boolean => {
+    const candidate = error as { status?: number; message?: string } | null;
+    const message = candidate?.message ?? String(error);
+    return candidate?.status === 404 || (/\b404\b/.test(message) && /wallet not found/i.test(message));
+  };
+
   // 从 D1 动态查询 SOL/ETH 用户钱包的 Privy walletId（去重）
   let walletIds: string[] = [];
   try {
     const { drizzle } = await import('drizzle-orm/d1');
-    const { inArray } = await import('drizzle-orm');
+    const { and, eq, inArray } = await import('drizzle-orm');
     const { userDepositAddresses } = await import('../database/privy-schema');
     const dbq = drizzle(db);
     const rows = await dbq
       .select({ walletId: userDepositAddresses.walletId })
       .from(userDepositAddresses)
-      .where(inArray(userDepositAddresses.chainId, ['SOL', 'ETH']))
+      .where(and(
+        inArray(userDepositAddresses.chainId, ['SOL', 'ETH']),
+        eq(userDepositAddresses.status, 'active'),
+      ))
       .all();
     walletIds = [...new Set(rows.map((r) => r.walletId).filter(Boolean))];
   } catch (e: any) {
@@ -215,14 +224,37 @@ async function checkPrivyGasSpend(env: Env): Promise<number | null> {
 
     // 分批查询（每批 ≤100），汇总今日消耗
     let totalUsd = 0;
+    let skippedWalletCount = 0;
     for (let i = 0; i < walletIds.length; i += 100) {
       const batch = walletIds.slice(i, i + 100);
-      const res = await apps.getGasSpend({
-        start_timestamp: dayStart.getTime(),
-        end_timestamp: now,
-        wallet_ids: batch,
-      });
-      totalUsd += parseFloat(res.value) || 0;
+      try {
+        const res = await apps.getGasSpend({
+          start_timestamp: dayStart.getTime(),
+          end_timestamp: now,
+          wallet_ids: batch,
+        });
+        totalUsd += parseFloat(res.value) || 0;
+      } catch (e: any) {
+        // Privy rejects the whole batch when one historical wallet no longer exists.
+        // Retry individually so valid wallets still contribute to the report.
+        if (!isWalletNotFoundError(e)) throw e;
+        for (const walletId of batch) {
+          try {
+            const res = await apps.getGasSpend({
+              start_timestamp: dayStart.getTime(),
+              end_timestamp: now,
+              wallet_ids: [walletId],
+            });
+            totalUsd += parseFloat(res.value) || 0;
+          } catch (walletError: any) {
+            if (!isWalletNotFoundError(walletError)) throw walletError;
+            skippedWalletCount += 1;
+          }
+        }
+      }
+    }
+    if (skippedWalletCount > 0) {
+      console.warn(`[PrivyGasSpend] skipped ${skippedWalletCount} wallet(s) not found in Privy`);
     }
 
     // 同时累计到今日记账（供每日 Gas 对账使用）
@@ -294,7 +326,7 @@ export async function checkThirdPartyApiUsage(env: Env): Promise<void> {
     },
     {
       name: 'Privy Gas Sponsorship 今日消耗',
-      value: privyGasSpend == null ? '未配置 PRIVY_GAS_SPEND_WALLET_IDS，跳过' : `$${privyGasSpend.toFixed(2)}`,
+      value: privyGasSpend == null ? '无可用钱包或查询失败，跳过' : `$${privyGasSpend.toFixed(2)}`,
       ok: privyGasSpend == null || privyGasSpend < PRIVY_GAS_SPEND_ALERT_USD,
     },
     {
