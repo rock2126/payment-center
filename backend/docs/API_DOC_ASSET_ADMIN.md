@@ -4,7 +4,7 @@
 > **生产 Base URL**：`https://manager.mullet.top`
 > **测试 Base URL**：`https://manager-test.mullet.top`
 > **接口前缀**：`/api/trade-payment/paymentApi`
-> **文档版本**：v2.0（2026-08-20）
+> **文档版本**：v4.4（2026-08-20）
 
 ---
 
