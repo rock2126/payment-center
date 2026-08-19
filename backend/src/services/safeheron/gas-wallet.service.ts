@@ -25,6 +25,9 @@ import { getAccountBalance as getCatFeeAccountBalance } from '../catfee-energy-r
 import Decimal from 'decimal.js';
 import { getEvmBalance, getSolBalance, getTrxBalance, resolveTestMonitoringWebhook, sendLarkTable, type LarkTableRow } from '../../cron/wallet-monitor';
 import type { Env } from '../../index';
+import { drizzle } from 'drizzle-orm/d1';
+import { gasMonitorAlerts, gasMonitorRules, gasTopupRecords } from '../../database/privy-schema';
+import { and, eq, inArray } from 'drizzle-orm';
 
 /**
  * 中央 Gas Wallet 凭证选择（2026-08-14 方案二 MULLET-DEC-GAS-001）：
@@ -148,6 +151,26 @@ export interface GasWalletTargetWhitelist {
   whitelistStatus?: string;
 }
 
+export interface ManualGasTopUpParams {
+  target: 'activation' | 'catfee';
+  coinKey: string;
+  amount: string;
+  operator: string;
+  idempotencyKey: string;
+  note?: string;
+}
+
+export interface ManualGasTopUpResult {
+  txKey: string;
+  txHash?: string;
+  accountKey: string;
+  accountName: string;
+  coinKey: string;
+  amount: string;
+  destinationAddress: string;
+  method: 'manual-vault' | 'manual-whitelist';
+}
+
 /** 仅匹配本环境固定配置的 Gas 资助目标，不返回其他 Safeheron 白名单。 */
 export async function getGasWalletTargetWhitelists(env: Env): Promise<GasWalletTargetWhitelist[]> {
   // 凭证检查：prod 用主凭证（SAFEHERON_API_KEY），test/dev 用 Gas 凭证（SAFEHERON_GAS_*）。
@@ -227,6 +250,96 @@ async function validateSponsorshipTarget(
   }
 }
 
+/** 人工补水只允许走当前已启用的固定目标，不接受调用方自定义收款地址或白名单。 */
+export async function manuallyTopUpGasWallet(
+  env: Env,
+  params: ManualGasTopUpParams,
+): Promise<ManualGasTopUpResult> {
+  if (params.coinKey !== 'TRX') throw new Error(`不支持人工补水币种: ${params.coinKey}`);
+
+  let amount: Decimal;
+  try {
+    amount = new Decimal(params.amount);
+  } catch {
+    throw new Error('amount 必须是十进制正数');
+  }
+  if (!amount.isFinite() || !amount.isPositive()) throw new Error('amount 必须是十进制正数');
+  const normalizedAmount = amount.toFixed();
+  const db = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
+  if (!db) throw new Error('D1_SAFEHERON_DATABASE not configured');
+  const accountKey = await discoverGasWalletAccountKey(env);
+  const activationWalletId = String(env.SAFEHERON_TRON_ACTIVATE_WALLET_ID ?? '').trim();
+  const activationWalletAddress = String(env.SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS ?? '').trim();
+  const catfeeAddress = String(env.CATFEE_RECHARGE_ADDRESS ?? '').trim();
+  const catfeeWhitelistKey = String(env.CATFEE_RECHARGE_WHITELIST_KEY ?? '').trim();
+  const destinationAddress = params.target === 'activation' ? activationWalletAddress : catfeeAddress;
+  if (!destinationAddress) throw new Error('补水目标未配置');
+  if (params.target === 'activation' && !activationWalletId) throw new Error('SAFEHERON_TRON_ACTIVATE_WALLET_ID 未配置');
+  if (params.target === 'catfee' && !catfeeWhitelistKey) throw new Error('CATFEE_RECHARGE_WHITELIST_KEY 未配置');
+
+  const balances = await getGasWalletBalances(env, accountKey);
+  const coin = balances.find((candidate) => candidate.coinKey === 'TRX');
+  const available = new Decimal(coin?.availableBalance ?? coin?.coinBalance ?? coin?.balance ?? '0');
+  if (available.lt(amount)) {
+    throw new Error(`Gas Wallet 余额不足: available=${available.toFixed()} TRX`);
+  }
+
+  const txService = createGasWalletTxService(env);
+  const tx = params.target === 'activation'
+    ? await txService.sweepToHotWallet({
+        userAccountKey: accountKey,
+        hotWalletAccountKey: activationWalletId,
+        coin: 'TRX',
+        amount: normalizedAmount,
+        note: (params.note ?? `Manual Activation Gas Wallet top-up by ${params.operator}`).slice(0, 180),
+        idempotencyKey: params.idempotencyKey,
+      })
+    : await (async () => {
+        const catfeeSpec = NATIVE_COINS.find((candidate) => candidate.targetBalanceSource === 'catfee')!;
+        await validateSponsorshipTarget(env, catfeeSpec, destinationAddress, catfeeWhitelistKey);
+        return txService.transferToWhitelist({
+          sourceAccountKey: accountKey,
+          destinationWhitelistKey: catfeeWhitelistKey,
+          destinationAddress,
+          coin: 'TRX',
+          chainType: 'TRON',
+          amount: normalizedAmount,
+          note: (params.note ?? `Manual CatFee top-up by ${params.operator}`).slice(0, 180),
+          idempotencyKey: params.idempotencyKey,
+        });
+      })();
+
+  try {
+    await db.insert(gasTopupRecords).values({
+      accountKey,
+      accountName: params.target === 'activation' ? 'Safeheron Activation Gas Wallet' : 'CatFee',
+      coinKey: 'TRX',
+      amount: normalizedAmount,
+      operator: params.operator,
+      method: params.target === 'activation' ? 'manual-vault' : 'manual-whitelist',
+      note: params.note ?? `target=${params.target}`,
+      txHash: tx.txHash ?? null,
+      idempotencyKey: params.idempotencyKey,
+      createdAt: Date.now(),
+    });
+  } catch (error: any) {
+    // A concurrent retry may have completed the same audit insert. The Safeheron
+    // transaction is already idempotent; do not turn that retry into a second audit row.
+    if (!String(error?.message ?? error).toLowerCase().includes('unique')) throw error;
+  }
+
+  return {
+    txKey: tx.txKey,
+    txHash: tx.txHash,
+    accountKey,
+    accountName: params.target === 'activation' ? 'Safeheron Activation Gas Wallet' : 'CatFee',
+    coinKey: 'TRX',
+    amount: normalizedAmount,
+    destinationAddress,
+    method: params.target === 'activation' ? 'manual-vault' : 'manual-whitelist',
+  };
+}
+
 /** 检查中央储备和 backend 目标钱包；只从 Gas Wallet 向已审批白名单目标资助。 */
 export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckResult[]> {
   // 凭证检查：prod 用主凭证（SAFEHERON_API_KEY），test/dev 用 Gas 凭证（SAFEHERON_GAS_*）。
@@ -270,6 +383,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
 
   const results: GasWalletCheckResult[] = [];
   const committedTopups = new Map<string, Decimal>();
+  const db = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
 
   for (const spec of NATIVE_COINS) {
     if (spec.targetBalanceSource === 'catfee' && (!env.CATFEE_API_KEY || !env.CATFEE_API_SECRET)) continue;
@@ -338,6 +452,16 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
           });
           toppedUp = true;
           committedTopups.set(spec.coinKey, (committedTopups.get(spec.coinKey) ?? new Decimal(0)).plus(topup));
+          await db?.insert(gasTopupRecords).values({
+            accountKey,
+            accountName: 'Safeheron Gas Wallet',
+            coinKey: coin.coinKey,
+            amount: topup.toString(),
+            operator: 'system',
+            method: 'auto',
+            note: `backend 目标 ${spec.label} 低于阈值，自动资助`,
+            createdAt: Date.now(),
+          }).catch((auditError: any) => console.error(`[GasWallet] topup audit write failed: ${auditError.message}`));
         } catch (err) {
           error = err instanceof Error ? err.message : String(err);
           console.error(`[GasWallet] ${spec.label} backend 自动资助失败 (customerRefId hour=${hour}):`, err);
@@ -363,6 +487,40 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
   }
 
   const hasAlert = results.some((r) => r.below || r.targetBelow || r.error || !r.sourceAddress);
+  if (db) {
+    const rules = await db.select().from(gasMonitorRules).where(and(
+      eq(gasMonitorRules.accountKey, accountKey),
+      eq(gasMonitorRules.enabled, true),
+      inArray(gasMonitorRules.coinKey, results.map((r) => r.coinKey)),
+    )).all().catch(() => []);
+    for (const result of results) {
+      const rule = rules.find((candidate) => candidate.coinKey === result.coinKey);
+      const p1 = rule?.p1Threshold && rule.p1Operator === 'lte' && result.balance <= Number(rule.p1Threshold);
+      const p2 = rule?.p2Threshold && rule.p2Operator === 'lte' && result.balance <= Number(rule.p2Threshold);
+      const level = p1 ? 'P1' : p2 ? 'P2' : null;
+      if (!level) continue;
+      const existing = await db.select({ id: gasMonitorAlerts.id }).from(gasMonitorAlerts).where(and(
+        eq(gasMonitorAlerts.accountKey, accountKey),
+        eq(gasMonitorAlerts.coinKey, result.coinKey),
+        eq(gasMonitorAlerts.status, 'active'),
+      )).limit(1).all();
+      if (!existing.length) {
+        await db.insert(gasMonitorAlerts).values({
+          accountKey,
+          accountName: result.label,
+          coinKey: result.coinKey,
+          level,
+          triggeredAt: Date.now(),
+          condition: `balance=${result.balance} ${level} threshold`,
+          reminderCount: 1,
+          larkNotified: hasAlert,
+          status: 'active',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        }).catch((auditError: any) => console.error(`[GasWallet] alert audit write failed: ${auditError.message}`));
+      }
+    }
+  }
   if (hasAlert) {
     const timestamp = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
     const sourceRows: LarkTableRow[] = results

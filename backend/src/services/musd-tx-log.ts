@@ -38,6 +38,8 @@ export interface RecordMusdTxEntry {
   toAddress?: string | null;
   /** 交易数量，MUSD 微单位（6 位精度整数） */
   amountMicro: bigint | string;
+  /** 可选业务审计 Memo；通常由 LD 结算 MPC payout 写入 */
+  memo?: string | null;
   status?: 'on_chain_confirming' | 'confirmed' | 'confirmation_failed';
   /** 业务类型 issue/recycle/agent_rebate/activity/other；缺省 null，由 cron 按平台钱包地址分类 */
   type?: string | null;
@@ -59,6 +61,7 @@ export async function recordMusdTx(env: Env, entry: RecordMusdTxEntry): Promise<
       fromAddress: entry.fromAddress ?? null,
       toAddress: entry.toAddress ?? null,
       amount: entry.amountMicro.toString(),
+      memo: entry.memo ?? null,
       status: entry.status ?? 'on_chain_confirming',
       type: entry.type ?? null,
       tradedAt: entry.tradedAt ?? Date.now(),
@@ -255,8 +258,9 @@ export async function backfillMissingGasFees(env: Env): Promise<{ scanned: numbe
  * 按平台钱包地址给 type IS NULL 的交易分类（一次 UPDATE）：
  *   from=musd_agent → agent_rebate（代理商返佣提现）
  *   from=musd_activity → activity（活动支出）
- *   to IS NULL（burn）/ to=musd_manager|musd_ld（出金回收/结算扣费）→ recycle（回收）
- *   from IS NULL（mint）/ from=musd_manager|musd_ld（入金发放/盈利发放）→ issue（发放）
+ *   用户 ↔ musd_ld（交易盈亏/库存费/手续费合并结算）→ trade_settlement（交易结算）
+ *   to IS NULL（burn）/ to=musd_manager（出金回收）→ recycle（回收）
+ *   from IS NULL（mint）/ from=musd_manager（入金发放）→ issue（发放）
  *   其余（用户间划转、温钱包调拨）→ other
  */
 export async function classifyMusdTxTypes(env: Env): Promise<{ classified: number }> {
@@ -275,8 +279,11 @@ export async function classifyMusdTxTypes(env: Env): Promise<{ classified: numbe
     UPDATE musd_transactions SET type = CASE
         WHEN from_address = ?1 THEN 'agent_rebate'
         WHEN from_address = ?2 THEN 'activity'
-        WHEN to_address IS NULL OR to_address IN (?3, ?4) THEN 'recycle'
-        WHEN from_address IS NULL OR from_address IN (?3, ?4) THEN 'issue'
+        WHEN (from_address = ?4 AND to_address IS NOT NULL AND to_address NOT IN (?1, ?2, ?3, ?4))
+          OR (to_address = ?4 AND from_address IS NOT NULL AND from_address NOT IN (?1, ?2, ?3, ?4))
+          THEN 'trade_settlement'
+        WHEN to_address IS NULL OR to_address = ?3 THEN 'recycle'
+        WHEN from_address IS NULL OR from_address = ?3 THEN 'issue'
         ELSE 'other' END,
       updated_at = ?5
     WHERE type IS NULL

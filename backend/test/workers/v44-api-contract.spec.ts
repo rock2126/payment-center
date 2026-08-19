@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+
+import worker from '../../src/index';
+
+const adminEnv = () => ({ NODE_ENV: 'test', ADMIN_API_KEY: 'admin-key' }) as any;
+const ctx = () => ({ waitUntil: () => {}, passThroughOnException: () => {} }) as any;
+
+const v44Routes: Array<[string, string]> = [
+  ['GET', '/api/trade-payment/paymentApi/assets/stat'],
+  ['GET', '/api/trade-payment/paymentApi/assets/stat/export'],
+  ['GET', '/api/trade-payment/paymentApi/gas/monitor'],
+  ['POST', '/api/trade-payment/paymentApi/gas/monitor/rule/save'],
+  ['POST', '/api/trade-payment/paymentApi/gas/monitor/topup'],
+  ['GET', '/api/trade-payment/paymentApi/gas/spend'],
+  ['GET', '/api/trade-payment/paymentApi/gas/transactionList'],
+  ['GET', '/api/trade-payment/paymentApi/collection/pendingList'],
+  ['POST', '/api/trade-payment/paymentApi/collection/manualCollect'],
+  ['GET', '/api/trade-payment/paymentApi/collection/taskList'],
+  ['GET', '/api/trade-payment/paymentApi/collection/taskDetail'],
+  ['GET', '/api/trade-payment/paymentApi/collection/strategy/list'],
+  ['POST', '/api/trade-payment/paymentApi/collection/strategy/save'],
+  ['POST', '/api/trade-payment/paymentApi/collection/strategy/update'],
+  ['POST', '/api/trade-payment/paymentApi/collection/strategy/toggle'],
+  ['GET', '/api/trade-payment/paymentApi/pendingCredit/summary'],
+  ['GET', '/api/trade-payment/paymentApi/pendingCredit/list'],
+  ['GET', '/api/trade-payment/paymentApi/pendingCredit/detail'],
+  ['POST', '/api/trade-payment/paymentApi/musd/manual-credit'],
+  ['GET', '/api/trade-payment/paymentApi/assets/musd'],
+  ['GET', '/api/trade-payment/paymentApi/assets/musd/transactions'],
+  ['GET', '/api/trade-payment/paymentApi/assets/musd/holders'],
+  ['GET', '/api/trade-payment/paymentApi/musd/taskList'],
+];
+
+describe('V4.4 paymentApi route contract', () => {
+  it.each(v44Routes)('%s %s rejects a missing admin credential at the Worker gate', async (method, path) => {
+    const response = await worker.fetch(new Request(`https://api.example.test${path}`, { method }), { NODE_ENV: 'test' } as any, ctx());
+    expect(response.status).toBe(401);
+    expect(await response.text()).toContain('Authentication required');
+  });
+
+  it.each(v44Routes)('%s %s reaches its route-level admin gate with a supplied credential', async (method, path) => {
+    const response = await worker.fetch(
+      new Request(`https://api.example.test${path}`, { method, headers: { 'X-API-Key': 'wrong-key' } }),
+      adminEnv(),
+      ctx(),
+    );
+    expect(response.status).toBe(401);
+    expect(await response.text()).toContain('invalid API key');
+  });
+
+  it('requires an operator token and idempotency key for manual top-up', async () => {
+    const response = await worker.fetch(
+      new Request('https://api.example.test/api/trade-payment/paymentApi/gas/monitor/topup', {
+        method: 'POST',
+        headers: { 'X-API-Key': 'admin-key', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target: 'activation', coinKey: 'TRX', amount: '1' }),
+      }),
+      { ...adminEnv(), ADMIN_OPERATOR_KEYS: 'alice:alice-secret' } as any,
+      ctx(),
+    );
+    expect(response.status).toBe(401);
+    expect(await response.text()).toContain('操作员 token');
+  });
+});

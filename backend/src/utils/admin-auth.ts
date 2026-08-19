@@ -83,7 +83,16 @@ export function timingSafeEqualStr(provided: string | undefined | null, expected
   const b = new TextEncoder().encode(expected);
   if (a.length !== b.length) return false;
   try {
-    return crypto.subtle.timingSafeEqual(a, b);
+    const timingSafeEqual = (crypto.subtle as SubtleCrypto & {
+      timingSafeEqual?: (left: Uint8Array, right: Uint8Array) => boolean;
+    }).timingSafeEqual;
+    if (timingSafeEqual) return timingSafeEqual.call(crypto.subtle, a, b);
+
+    // Node's Web Crypto API has no timingSafeEqual method. Keep the same
+    // fixed-length comparison semantics when this helper runs outside Workers.
+    let difference = 0;
+    for (let index = 0; index < a.length; index += 1) difference |= a[index]! ^ b[index]!;
+    return difference === 0;
   } catch {
     return false;
   }

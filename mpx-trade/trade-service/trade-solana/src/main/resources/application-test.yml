@@ -3,8 +3,8 @@ spring:
   autoconfigure:
     exclude: org.springframework.boot.autoconfigure.amqp.RabbitAutoConfiguration
   datasource:
-    url: jdbc:mysql://172.31.40.199:3306/test_mullet?useSSL=false&useUnicode=true&characterEncoding=utf-8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&tinyInt1isBit=false&allowMultiQueries=true&serverTimezone=GMT%2B8&allowPublicKeyRetrieval=true
-    username: test001
+    url: jdbc:mysql://172.31.34.192:3306/test_mullet?useSSL=false&useUnicode=true&characterEncoding=utf-8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&tinyInt1isBit=false&allowMultiQueries=true&serverTimezone=GMT%2B8&allowPublicKeyRetrieval=true
+    username: solana001
     password: ${MULLET_DB_PASSWORD}
 
 # Solana RPC 配置 (Ankr，与 backend Cloudflare Worker 保持一致的 RPC 提供商)

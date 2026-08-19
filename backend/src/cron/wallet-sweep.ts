@@ -52,6 +52,8 @@ export interface SweepOpts {
   // 上链但两边任务都不会建账）。sweepForChain 现在总是显式传入，关掉这个串链风险。
   chainId?:          string;
   minAmountMicro?:   bigint;
+  // 单地址超过此余额时立即归集，绕过 minAmountMicro；仅自动策略传入。
+  immediateStorageAmountMicro?: bigint;
   maxWallets?:       number;
   addresses?:        string[];        // 仅归集这些地址（手动归集勾选行）；不传=全量
   excludeAddresses?: Set<string>;     // 失败熔断名单：跳过这些地址（自动路径专用，手动归集不传）
@@ -102,13 +104,15 @@ async function fetchAllActiveWallets(
   let offset = 0;
 
   while (true) {
+    // BSC/BNB shares the EVM wallet address registered under ETH in D1.
+    const registrationChain = ['BSC', 'BSC_BNB', 'BNB'].includes(chainId.toUpperCase()) ? 'ETH' : chainId;
     const page = await db.select({
       walletId: userDepositAddresses.walletId,
       address: userDepositAddresses.address,
       userId: userDepositAddresses.userId,
     })
       .from(userDepositAddresses)
-      .where(and(eq(userDepositAddresses.chainId, chainId), eq(userDepositAddresses.status, 'active')))
+      .where(and(eq(userDepositAddresses.chainId, registrationChain), eq(userDepositAddresses.status, 'active')))
       .groupBy(userDepositAddresses.address)
       .orderBy(userDepositAddresses.address)
       .limit(WALLET_PAGE_SIZE)
@@ -514,10 +518,12 @@ export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ s
           console.log(`[WalletSweep:SOL] 存量已被清零，无需转账 ${e.address.slice(0,12)}…`);
           return;
         }
-        // 入账已经做完（MUSD 该发的都发了）；是否值得真的广播一笔归集交易，才看 minToken
-        // （策略 trigger_amount）——币留在用户自己的托管地址不会丢，攒够阈值下轮自然收走。
+        // 入账已经做完（MUSD 该发的都发了）；超出单地址最高存储值时立即归集，
+        // 否则才看 minToken（策略 trigger_amount）。
         const minTokenMicro = BigInt(Math.round(minToken * 1_000_000));
-        if (remainMicro < minTokenMicro) {
+        const immediate = opts?.immediateStorageAmountMicro != null
+          && remainMicro > opts.immediateStorageAmountMicro;
+        if (!immediate && remainMicro < minTokenMicro) {
           console.log(`[WalletSweep:SOL] 💰 ${e.address.slice(0,12)}… ${Number(remainMicro) / 1e6} ${e.symbol} 已入账但低于归集阈值 ${minToken}，本轮不广播`);
           return;
         }
@@ -649,13 +655,19 @@ export async function sweepEvmNative(env: Env, opts?: SweepOpts): Promise<{ swep
     }));
 
     // balance>0n 硬条件：手动归集 minAmountMicro=0n 时 0n>=0n 恒真，防止把已清零钱包也当待归集
-    let funded = withBalance.filter((w) => w.balance > 0n && w.balance >= minWei && w.address.toLowerCase() !== lbAddress.toLowerCase());
+    let funded = withBalance.filter((w) => w.balance > 0n && w.address.toLowerCase() !== lbAddress.toLowerCase());
     if (opts?.maxWallets != null && funded.length > opts.maxWallets) {
       funded = funded.sort((a, b) => (b.balance > a.balance ? 1 : b.balance < a.balance ? -1 : 0)).slice(0, opts.maxWallets);
     }
     skipped += withBalance.length - funded.length;
 
     for (const w of funded) {
+      const immediate = opts?.immediateStorageAmountMicro != null
+        && w.balance > opts.immediateStorageAmountMicro;
+      if (!immediate && w.balance < minWei) {
+        skipped++;
+        continue;
+      }
       const lockOk = await acquireSweepBroadcastLock(env, `${chain.chainId}:${symbol}:${w.address}`);
       if (!lockOk) {
         console.log(`[WalletSweep:EVM-NATIVE] ⏭️ ${chain.chainId} ${w.address.slice(0,10)}… 并发归集进行中，跳过`);
@@ -784,7 +796,7 @@ export async function sweepTronNative(env: Env, opts?: SweepOpts): Promise<{ swe
   }));
 
   // balanceSun>0 硬条件：手动归集 minAmountMicro=0n 时 0>=0 恒真，防止把已清零钱包也当待归集
-  let funded = withBalance.filter((w) => w.balanceSun > 0 && w.balanceSun >= minSun && w.address !== lbAddress);
+  let funded = withBalance.filter((w) => w.balanceSun > 0 && w.address !== lbAddress);
   if (opts?.maxWallets != null && funded.length > opts.maxWallets) {
     funded = funded.sort((a, b) => b.balanceSun - a.balanceSun).slice(0, opts.maxWallets);
   }
@@ -792,6 +804,12 @@ export async function sweepTronNative(env: Env, opts?: SweepOpts): Promise<{ swe
   let skipped = withBalance.length - funded.length;
 
   for (const w of funded) {
+    const immediate = opts?.immediateStorageAmountMicro != null
+      && BigInt(w.balanceSun) > opts.immediateStorageAmountMicro;
+    if (!immediate && w.balanceSun < minSun) {
+      skipped++;
+      continue;
+    }
     const sendSun = w.balanceSun - TRX_FEE_SUN;
     if (sendSun <= 0) { skipped++; continue; }
 
@@ -1131,8 +1149,18 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
           // 入账已经做完（MUSD 该发的都发了）；是否值得真的广播一笔归集交易（要不要花 gas 自动
           // 充值、要不要签名广播），才看 minUnits（策略 trigger_amount）——币留在用户自己的托管
           // 地址不会丢，攒够阈值下轮自然收走。
-          const minUnits = opts?.minAmountMicro != null && token.decimals === 6 ? opts.minAmountMicro : token.minUnits;
-          if (balance < minUnits) {
+          // Strategy amounts are stored in 6-decimal micro units. BSC stablecoins use
+          // 18 raw decimals, so convert both the normal and immediate thresholds before
+          // comparing them with the token balance returned by balanceOf().
+          const scale = 10n ** BigInt(Math.max(0, token.decimals - 6));
+          const minUnits = opts?.minAmountMicro != null
+            ? opts.minAmountMicro * scale
+            : token.minUnits;
+          const immediateStorageUnits = opts?.immediateStorageAmountMicro != null
+            ? opts.immediateStorageAmountMicro * scale
+            : undefined;
+          const immediate = immediateStorageUnits != null && balance > immediateStorageUnits;
+          if (!immediate && balance < minUnits) {
             console.log(`[WalletSweep:EVM-TOKEN] 💰 ${chain.chainId} ${w.address.slice(0,10)}… ${Number(balance) / 10 ** token.decimals} ${token.symbol} 已入账但低于归集阈值，本轮不广播`);
             return;
           }
@@ -1435,9 +1463,11 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         skipped++;
         continue;
       }
-      // 入账已经做完（MUSD 该发的都发了）；是否值得真的花钱租能量+广播归集交易，才看
-      // minTrc20（策略 trigger_amount）——币留在用户自己的托管地址不会丢，攒够阈值下轮自然收走。
-      if (balance < minTrc20) {
+      // 入账已经做完（MUSD 该发的都发了）；超出单地址最高存储值时立即归集，
+      // 否则才看 minTrc20（策略 trigger_amount）。
+      const immediate = opts?.immediateStorageAmountMicro != null
+        && balance > opts.immediateStorageAmountMicro;
+      if (!immediate && balance < minTrc20) {
         console.log(`[WalletSweep:TRON-USDT] 💰 ${w.address.slice(0,12)}… ${Number(balance) / 1e6} USDT 已入账但低于归集阈值，本轮不广播`);
         continue;
       }

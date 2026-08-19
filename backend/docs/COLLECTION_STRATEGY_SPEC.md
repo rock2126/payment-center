@@ -79,13 +79,14 @@
 | `name` | text | 策略名称（人话展示用） |
 | `chain_id` | text | `SOL` / `ETH` / `BSC` / `TRON` |
 | `token` | text | `USDC` / `USDT` / 原生币 `ETH`/`BNB`/`TRX` |
-| `trigger_amount` | text | 归集触发阈值（微单位存储） |
+| `trigger_amount` | text | 归集触发阈值（微单位存储）；未超过最高存储值时按此门槛判断 |
+| `max_storage_amount` | text\|null | 单地址最高存储值（微单位）；余额超过此值时立即归集，null=不启用立即归集 |
 | `collection_mode` | text | `single`（单笔）/ `multi`（多笔），目前都按 `max_wallets_per_task` 批量处理，行为一致 |
 | `max_wallets_per_task` | integer | 单次任务最多处理的钱包数 |
 | `interval_minutes` | integer | 执行间隔（分钟） |
 | `max_gas_fee` | text\|null | 单笔 Gas 费上限（原生单位，如 ETH/SOL/TRX），null=不设闸门 |
 | `last_run_at` | integer\|null | 上次执行时间 ms（间隔判断游标，原子占位防并发） |
-| `status` | text | `active` / `disabled` |
+| `status` | text | `active` / `disabled`；禁用后停止该策略，全部策略禁用时才走全局兜底 |
 
 ### 4.2 `collection_tasks`（归集任务）
 

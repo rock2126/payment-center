@@ -209,6 +209,17 @@ export async function getPrivyGasSponsorSpendToday(db: D1Database): Promise<numb
   return readCounter(db, `usage:privy:gas-sponsor-usd:${todayKey()}`);
 }
 
+/** Store the cumulative Privy Apps gas-spend value returned for the current day. */
+export async function setPrivyGasSponsorSpendToday(db: D1Database | undefined, usd: number): Promise<void> {
+  if (!db || !Number.isFinite(usd) || usd < 0) return;
+  const key = `usage:privy:gas-sponsor-usd:${todayKey()}`;
+  const expiresAt = Math.floor(Date.now() / 1000) + COUNTER_TTL;
+  await db.prepare(
+    `INSERT INTO kv_store (key, value, expires_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at`,
+  ).bind(key, String(usd), expiresAt).run();
+}
+
 // ── TronGrid（仅覆盖仍留在 TronGrid 上的两个端点：checkEnergy / getTronNativeBalance）──
 
 export async function recordTronGridError(db: D1Database): Promise<void> {

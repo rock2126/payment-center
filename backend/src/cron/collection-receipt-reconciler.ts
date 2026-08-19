@@ -85,13 +85,31 @@ export async function checkTron(env: Env, txid: string): Promise<Verdict> {
 
 /** 重算父任务成功/失败计数（从明细表按状态聚合，天然幂等）。 */
 async function recomputeTaskCounts(db: ReturnType<typeof drizzle>, taskId: string): Promise<void> {
-  const rows = await db.select({ status: collectionTransactions.status })
+  const rows = await db.select({ status: collectionTransactions.status, amount: collectionTransactions.amount, gasFee: collectionTransactions.gasFee })
     .from(collectionTransactions)
     .where(eq(collectionTransactions.taskId, taskId)).all();
   const success = rows.filter((r) => r.status === 'confirmed').length;
   const fail = rows.filter((r) => r.status === 'confirmation_failed' || r.status === 'packing_failed').length;
+  const actualAmount = rows.filter((r) => r.status === 'confirmed').reduce((sum, r) => sum + (BigInt(r.amount || '0')), 0n).toString();
+  const totalAmount = rows.reduce((sum, r) => sum + (BigInt(r.amount || '0')), 0n).toString();
+  const task = await db.select({ chainId: collectionTasks.chainId }).from(collectionTasks).where(eq(collectionTasks.taskId, taskId)).get();
+  const gas = rows.reduce((sum, r) => {
+    if (!r.gasFee || !task) return sum;
+    return sum + (Number.parseFloat(toGasDisplay(task.chainId, r.gasFee).amount ?? '0') || 0);
+  }, 0);
+  const pending = rows.some((r) => r.status === 'on_chain_confirming');
   await db.update(collectionTasks)
-    .set({ successCount: success, failCount: fail, updatedAt: Date.now() })
+    .set({
+      totalAmount,
+      plannedAmount: totalAmount,
+      actualAmount,
+      gasAmount: gas.toFixed(8),
+      gasCurrency: task ? toGasDisplay(task.chainId, rows.find((r) => r.gasFee)?.gasFee ?? null).currency : null,
+      successCount: success,
+      failCount: fail,
+      status: pending ? 'running' : (fail > 0 && success === 0 ? 'failed' : 'completed'),
+      updatedAt: Date.now(),
+    })
     .where(eq(collectionTasks.taskId, taskId));
 }
 

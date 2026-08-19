@@ -791,9 +791,11 @@ export const musdTransactions = sqliteTable("musd_transactions", {
   toAddress:   text("to_address"),                       // 接收地址
   amount:      text("amount").notNull().default("0"),    // 交易数量（MUSD，6位精度整数字符串）
   gasFee:      text("gas_fee"),                          // Gas费（SOL）
+  memo:        text("memo"),                             // 业务审计 Memo（如 pnl/carry/fee/net）
   // status: pending_packing | packing_failed | packing_success | on_chain_confirming | confirmed | confirmation_failed
   status:      text("status").notNull().default("pending_packing"),
-  // type: issue(发放) | recycle(回收) | agent_rebate(代理商返佣提现) | activity(活动支出) | other(其他)
+  // type: issue(发放) | recycle(回收) | trade_settlement(交易结算) |
+  //       agent_rebate(代理商返佣提现) | activity(活动支出) | other(其他)
   // 广播时可为 null，由 cron classifyMusdTxTypes 按平台钱包地址分类
   type:        text("type"),
   tradedAt:    integer("traded_at"),                     // 交易时间 ms
@@ -915,6 +917,91 @@ export const gasTransactions = sqliteTable("gas_transactions", {
 export type GasTransaction    = typeof gasTransactions.$inferSelect;
 export type NewGasTransaction = typeof gasTransactions.$inferInsert;
 
+// V4.4 Gas 监控规则、告警和补水审计表
+export const gasMonitorRules = sqliteTable("gas_monitor_rules", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  accountKey: text("account_key").notNull(),
+  accountName: text("account_name").notNull(),
+  provider: text("provider").notNull(),
+  coinKey: text("coin_key").notNull(),
+  p1Threshold: text("p1_threshold"),
+  p1Operator: text("p1_operator").notNull().default("lte"),
+  p1IntervalMinutes: integer("p1_interval_minutes").notNull().default(30),
+  p2Threshold: text("p2_threshold"),
+  p2Operator: text("p2_operator").notNull().default("lte"),
+  p2IntervalMinutes: integer("p2_interval_minutes").notNull().default(120),
+  responsible: text("responsible"),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  lastUpdatedAt: integer("last_updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => [
+  uniqueIndex("idx_gmr_account_coin").on(t.accountKey, t.coinKey),
+  index("idx_gmr_provider").on(t.provider),
+]);
+
+export const gasMonitorAlerts = sqliteTable("gas_monitor_alerts", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  accountKey: text("account_key").notNull(),
+  accountName: text("account_name").notNull(),
+  coinKey: text("coin_key").notNull(),
+  level: text("level").notNull(),
+  triggeredAt: integer("triggered_at").notNull(),
+  recoveredAt: integer("recovered_at"),
+  durationSeconds: integer("duration_seconds"),
+  condition: text("condition").notNull(),
+  reminderCount: integer("reminder_count").notNull().default(0),
+  larkNotified: integer("lark_notified", { mode: "boolean" }).notNull().default(false),
+  status: text("status").notNull().default("active"),
+  createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt: integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => [
+  index("idx_gma_account_coin_status").on(t.accountKey, t.coinKey, t.status),
+  index("idx_gma_triggered_at").on(t.triggeredAt),
+]);
+
+export const gasTopupRecords = sqliteTable("gas_topup_records", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  accountKey: text("account_key").notNull(),
+  accountName: text("account_name").notNull(),
+  coinKey: text("coin_key").notNull(),
+  amount: text("amount").notNull(),
+  operator: text("operator").notNull(),
+  method: text("method").notNull(),
+  note: text("note"),
+  txHash: text("tx_hash"),
+  idempotencyKey: text("idempotency_key").unique(),
+  createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => [
+  index("idx_gtr_created_at").on(t.createdAt),
+  index("idx_gtr_account_coin").on(t.accountKey, t.coinKey),
+]);
+
+export const gasProviderDailySpend = sqliteTable("gas_provider_daily_spend", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  provider: text("provider").notNull(),
+  spendDate: text("spend_date").notNull(),
+  amountUsd: text("amount_usd").notNull().default("0"),
+  source: text("source").notNull(),
+  updatedAt: integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => [
+  uniqueIndex("idx_gpds_provider_date").on(t.provider, t.spendDate),
+  index("idx_gpds_date").on(t.spendDate),
+]);
+
+export type GasMonitorRule = typeof gasMonitorRules.$inferSelect;
+export type GasMonitorAlert = typeof gasMonitorAlerts.$inferSelect;
+export type GasTopupRecord = typeof gasTopupRecords.$inferSelect;
+
+export const assetDailySnapshots = sqliteTable("asset_daily_snapshots", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  snapshotDate: text("snapshot_date").notNull().unique(),
+  realUReserve: text("real_u_reserve").notNull().default("0"),
+  pendingCollection: text("pending_collection").notNull().default("0"),
+  userMusdLiability: text("user_musd_liability").notNull().default("0"),
+  reserveCoverageRate: text("reserve_coverage_rate"),
+  createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt: integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => [index("idx_ads_snapshot_date").on(t.snapshotDate)]);
+
 // 归集任务表（每次批量归集产生一个任务）
 export const collectionTasks = sqliteTable("collection_tasks", {
   id:             integer("id").primaryKey({ autoIncrement: true }),
@@ -923,6 +1010,10 @@ export const collectionTasks = sqliteTable("collection_tasks", {
   token:          text("token").notNull(),                 // USDC | USDT
   totalWallets:   integer("total_wallets").notNull().default(0),    // 归集账户数
   totalAmount:    text("total_amount").notNull().default("0"),       // 归集数量（微单位存储，成功+失败都计入——失败也算"尝试归集了这么多"）
+  plannedAmount:  text("planned_amount").notNull().default("0"),   // 计划/尝试归集金额（微单位）
+  actualAmount:   text("actual_amount").notNull().default("0"),    // 已确认实际归集金额（微单位）
+  gasAmount:      text("gas_amount").notNull().default("0"),       // 本批已确认 Gas 合计（展示单位）
+  gasCurrency:    text("gas_currency"),                             // 本批 Gas 币种
   successCount:   integer("success_count").notNull().default(0),    // 归集成功笔数
   failCount:      integer("fail_count").notNull().default(0),       // 失败笔数
   // status: pending | running | completed | failed
@@ -970,6 +1061,8 @@ export const collectionStrategies = sqliteTable("collection_strategies", {
   token:            text("token").notNull(),                   // USDC | USDT | ETH ...
   // triggerAmount: 用户子钱包余额超过此值即触发归集（微单位存储）
   triggerAmount:    text("trigger_amount").notNull(),
+  // maxStorageAmount: 单地址超过此余额时立即归集（微单位存储）；为空表示不启用立即归集
+  maxStorageAmount: text("max_storage_amount"),
   // collectionMode: single（单笔）| multi（多笔）
   collectionMode:   text("collection_mode").notNull().default("single"),
   maxWalletsPerTask: integer("max_wallets_per_task").notNull().default(20),  // 单次最大钱包数

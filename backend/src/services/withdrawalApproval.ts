@@ -149,6 +149,28 @@ export function resolveOperator(params: {
 }
 
 /**
+ * 解析人工资金操作使用的单一操作员 token。
+ *
+ * Token 格式为 `operatorId:operatorKey`，operatorId 只用于定位 registry 条目，
+ * 最终身份仍由 registry 中的 key 校验结果决定。不要把 token 原文写入日志或审计表。
+ */
+export function resolveOperatorToken(params: {
+  token?: string | null;
+  registry?: string | null;
+}): OperatorResolution {
+  const token = String(params.token ?? '').trim();
+  const separator = token.indexOf(':');
+  if (separator <= 0 || separator === token.length - 1) {
+    return { ok: false, status: 401, error: '缺少或无效的操作员 token' };
+  }
+  return resolveOperator({
+    operatorId: token.slice(0, separator).trim(),
+    operatorKey: token.slice(separator + 1).trim(),
+    registry: params.registry,
+  });
+}
+
+/**
  * 创建审批单（在出金路由中调用）
  */
 export async function createApprovalRequest(

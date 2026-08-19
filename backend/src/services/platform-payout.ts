@@ -30,9 +30,10 @@ import {
 } from '../utils/amount';
 
 /** MUSD 监控页「交易记录」type 分类，跟 classifyMusdTxTypes 里按平台钱包地址分类的规则对齐 */
-function payoutTypeForWallet(walletType: PlatformWalletType): 'issue' | 'agent_rebate' | 'activity' {
+function payoutTypeForWallet(walletType: PlatformWalletType): 'issue' | 'trade_settlement' | 'agent_rebate' | 'activity' {
   if (walletType === PlatformWalletType.MUSD_AGENT) return 'agent_rebate';
   if (walletType === PlatformWalletType.MUSD_ACTIVITY) return 'activity';
+  if (walletType === PlatformWalletType.MUSD_LD) return 'trade_settlement';
   return 'issue'; // musd_manager / musd_ld
 }
 
@@ -662,6 +663,7 @@ export async function payoutMusdFromPlatform(
         toAddress: user.address,
         amountMicro: baseUnits,
         type: payoutTypeForWallet(walletType),
+        memo: note ?? null,
       }).catch((e: any) => console.error(`[Payout] recordMusdTx failed tx=${txHash}: ${e.message}`, e));
       return { txHash, walletType, toAddress: user.address };
     } catch (err) {

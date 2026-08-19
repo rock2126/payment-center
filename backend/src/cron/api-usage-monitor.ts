@@ -259,8 +259,10 @@ async function checkPrivyGasSpend(env: Env): Promise<number | null> {
 
     // 同时累计到今日记账（供每日 Gas 对账使用）
     if (totalUsd > 0) {
-      const { recordPrivyGasSponsorSpend } = await import('../utils/api-usage-tracker');
-      await recordPrivyGasSponsorSpend(db, totalUsd).catch(() => {});
+      const { setPrivyGasSponsorSpendToday } = await import('../utils/api-usage-tracker');
+      // getGasSpend() already returns the cumulative amount for the requested day.
+      // Store a snapshot; adding it on every two-hour cron would double-count the day.
+      await setPrivyGasSponsorSpendToday(db, totalUsd).catch(() => {});
     }
     return totalUsd;
   } catch (e: any) {

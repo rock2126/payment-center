@@ -361,7 +361,7 @@ app.use('*', cors({
 		const allowed = allowedRaw.split(',').map((o: string) => o.trim());
 		return allowed.includes(origin) ? origin : null;
 	},
-	allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
+	allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'X-Operator-Token', 'X-Idempotency-Key'],
 	allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
 }));
 // 安全响应头

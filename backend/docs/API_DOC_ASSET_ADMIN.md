@@ -1,14 +1,14 @@
 # Mullet 资产管理后台 API 接口文档
 
-> **模块**：归集管理 · 热钱包监控 · 入金补单 · 待上账明细 · MUSD 管理
+> **模块**：V4.4 资产统计 · 归集管理 · Gas 监控/消耗 · 热钱包监控 · 入金补单 · 待上账明细 · MUSD 管理
 > **运行时**：Cloudflare Workers · Hono · Drizzle ORM · TypeScript
 > **数据库**：Cloudflare D1 `d1-safeheron-database`（绑定 `D1_SAFEHERON_DATABASE`）
 > **生产 Base URL**：`https://manager.mullet.top`
 > **测试 Base URL**：`https://manager-test.mullet.top`
 > **接口前缀**：`/api/trade-payment/paymentApi`
-> **鉴权**：Worker 侧要求 `X-API-Key: <ADMIN_API_KEY>`；经 `manager.mullet.top` 或 `manager-test.mullet.top` 网关调用时**网关自动注入该头，调用方无需携带**（直连 Worker 源地址时仍需自带）
+> **鉴权**：Worker 侧要求 `X-API-Key: <ADMIN_API_KEY>`；经 `manager.mullet.top` 或 `manager-test.mullet.top` 网关调用时**网关自动注入该头，调用方无需携带**（直连 Worker 源地址时仍需自带）。人工 Gas 补水在此基础上还要求 `X-Operator-Token: <operatorId>:<operatorKey>` 和 `X-Idempotency-Key`；网关不会自动注入操作员 token。
 > **Admin API Key**：`<ADMIN_API_KEY>`（由 `ADMIN_API_KEY` 环境变量控制，可通过 `wrangler secret put ADMIN_API_KEY` 更换；来源：`mpx-trade` Java 服务 `application-dev.yml` → `mullet.backend.api-key`）
-> **文档版本**：v1.0（首版，配合归集执行器 / 补单发币上账 / 出金服务费字段落地）
+> **文档版本**：v1.2（V4.4 资产工作台后端契约）
 > **参考**：本文档样式与字段口径对齐 `API_DOC_FRONTEND.md`
 
 **curl 示例（推荐：经管理后台网关，nginx 自动注入 X-API-Key）**：
@@ -35,6 +35,8 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" \
 
 ## 目录
 
+0. [V4.4 资产工作台 API](#零v44-资产工作台-api)
+
 1. [归集管理 API](#一归集管理-api)
    - [待归集列表](#11-get-collectionpendinglist)
    - [手动归集（批量）](#12-post-collectionmanualcollect)
@@ -60,6 +62,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" \
    - [汇总卡片](#41-get-pendingcreditsummary)
    - [分组列表](#42-get-pendingcreditlist)
    - [关联链上订单明细](#43-get-pendingcreditdetail)
+   - [手动上账](#44-post-musdmanual-credit)
 5. [MUSD 管理 API](#五musd-管理-api)
    - [监控概览](#51-get-assetsmusd)
    - [交易记录](#52-get-assetsmusdtransactions)
@@ -68,6 +71,188 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" \
    - [数据链路说明](#55-数据链路cron-同步)
 6. [业务说明与状态机](#六业务说明与状态机)
 7. [错误码](#七错误码)
+
+> **本次实现范围**：资产统计、待上账、归集管理、MUSD 管理、Gas 监控/消耗。
+> V4.4 原型中的代理商补偿和四类对账页面按需求排除，不在本接口文档和本次实现中。
+
+---
+
+## 零、V4.4 资产工作台 API
+
+> 管理端新增页面路由：`/:lng/asset-v44/workbench`。
+> 页面通过以下只读接口读取真实数据，不把 Vercel 静态原型中的 Mock 金额当作线上数据。
+
+### 0.1 GET /assets/stat
+
+**资产统计总账**：返回 Safeheron 真实 U 储备、用户充值地址的链上待归集余额、MUSD 用户负债和储备覆盖率。
+
+**真实数据源**：
+
+- `platform_wallets` 中 `sol_collect` / `withdraw_hot` 对应的 Safeheron Vault Account，通过 `/v1/account/coin/list` 实时查询 USDC/USDT；
+- `user_deposit_addresses` 活跃地址，通过 Solana/EVM/TRON 链上余额批量查询；
+- MUSD Solana mint 的链上持有人枚举，排除创世未发行地址和平台内部地址。
+
+**重要边界**：当前没有渠道后台余额的 D1 表或渠道适配器，`data.dataSources.channelBackend.available=false`，不会填充原型中的渠道 Mock 数字。14 日趋势来自 `asset_daily_snapshots`；首次部署后按日快照逐步积累，历史不足 14 日时只返回已有天数。
+
+**返回结构（节选）**：
+
+```json
+{
+  "success": true,
+  "data": {
+    "summary": {
+      "realUReserve": "2526000.0000",
+      "userMusdLiability": "3180000.0000",
+      "pendingCollection": "106040.0000",
+      "reserveCoverageRate": "79.43%",
+      "assetTotal": "6360040.0000"
+    },
+    "wallets": [
+      {
+        "group": "collection",
+        "walletId": "...",
+        "walletName": "Safeheron 归集钱包",
+        "custody": "Safeheron MPC",
+        "address": "...",
+        "balances": [{ "chainId": "TRON", "token": "USDT", "balance": 1842000, "source": "safeheron" }],
+        "totalUsd": 2526000,
+        "error": null
+      }
+    ],
+    "pendingCollection": {
+      "total": "106040.0000",
+      "addressCount": 182,
+      "assets": [{ "chainId": "TRON", "token": "USDT", "amount": "51540.0000", "addressCount": 120 }]
+    },
+    "musd": { "userLiability": "3180000.0000", "holderCount": 48, "unattributedHolderCount": 0 },
+    "dataSources": {
+      "safeheron": { "available": true, "walletCount": 2 },
+      "userDepositOnchain": { "available": true, "addressCount": 182 },
+      "musdOnchain": { "available": true },
+      "channelBackend": { "available": false, "reason": "No channel balance adapter is configured" }
+    }
+  }
+}
+```
+
+### 0.1.1 GET /assets/stat/export
+
+导出 `asset_daily_snapshots` 中的资产趋势 CSV。响应为 `text/csv` 附件，字段为
+`date,realUReserve,pendingCollection,userMusdLiability,reserveCoverageRate`。该接口只读，不触发链上操作。
+
+### 0.2 GET /gas/monitor
+
+**Gas 实时监控**：读取 Safeheron Gas Wallet、Safeheron Activation Gas Wallet、Safeheron Gas Service、CatFee、Privy Gas Sponsorship 和 TronSave 的账户状态。Activation Gas Wallet 通过 `SAFEHERON_TRON_ACTIVATE_WALLET_ID` 查询余额；TronSave 当前只有定时告警适配器，没有余额读取适配器，因此保留账户行并返回原因。
+
+`rules.records`、`alerts.records`、`topups.records` 分别来自 `gas_monitor_rules`、`gas_monitor_alerts`、`gas_topup_records`。此 GET 接口不会触发补水或任何链上写操作。
+
+### 0.2.1 POST /gas/monitor/rule/save
+
+保存 P1/P2 监控规则，不触发资金操作。
+
+```json
+{
+  "accountKey": "safeheron-gas-wallet",
+  "accountName": "Safeheron Gas Wallet",
+  "provider": "Safeheron",
+  "coinKey": "TRX",
+  "p1Threshold": "800",
+  "p1Operator": "lte",
+  "p1IntervalMinutes": 15,
+  "p2Threshold": "1500",
+  "p2Operator": "lte",
+  "p2IntervalMinutes": 60,
+  "responsible": "dev.liu@mullet",
+  "enabled": true
+}
+```
+
+`p1Operator`/`p2Operator` 当前保存 `lte` 和 `gte_percent`；监控执行器目前只对 `lte` 余额规则执行告警，`gte_percent` 规则需要对应服务方的额度百分比指标适配器后才会生效。
+
+### 0.2.2 POST /gas/monitor/topup
+
+人工 Gas 补水。除共享管理鉴权外，必须提供按人分发的操作员 token；body 中不得传 `operator` 作为身份来源。
+
+**请求头**：
+
+| Header | 必填 | 说明 |
+|--------|------|------|
+| `X-API-Key` | 网关直连时是 | 共享后台管理 key；管理网关通常自动注入 |
+| `X-Operator-Token` | 是 | `operatorId:operatorKey`，由 `ADMIN_OPERATOR_KEYS` 注册表校验 |
+| `X-Idempotency-Key` | 是 | 本次人工动作唯一号，最大 120 字符；重试不会重复创建 Safeheron 交易或审计记录 |
+
+`ADMIN_OPERATOR_KEYS` 的配置格式为 `alice:key1,bob:key2`。接口只把 token 中经过注册表校验的 `operatorId` 写入 `gas_topup_records.operator`，不记录 token 原文。
+
+**请求体**：
+
+```json
+{
+  "target": "activation",
+  "coinKey": "TRX",
+  "amount": "50",
+  "note": "activation wallet replenishment"
+}
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `target` | string | 是 | `activation`：Safeheron Vault → Activation Gas Wallet；`catfee`：Safeheron Gas Wallet → CatFee 固定充值地址 |
+| `coinKey` | string | 是 | 当前仅支持 `TRX` |
+| `amount` | string | 是 | 正十进制 TRX 数量；服务端读取源钱包余额并拒绝余额不足 |
+| `note` | string | 否 | 审计备注，不用于身份识别 |
+
+Activation 目标使用服务端配置的 `SAFEHERON_TRON_ACTIVATE_WALLET_ID/ADDRESS`，CatFee 目标使用服务端配置的 `CATFEE_RECHARGE_ADDRESS` 和 `CATFEE_RECHARGE_WHITELIST_KEY`；调用方不能自定义收款地址或 whitelist。成功响应包含 `operator`、`txKey`、目标和审计方式 `manual-vault`/`manual-whitelist`。
+
+### 0.3 GET /gas/spend
+
+**Gas 消耗汇总**：
+
+- `ownWallet`：来自 `gas_transactions` 的 confirmed 自有钱包链上交易，支持按链和按日统计；
+- `serviceProvider`：Privy Gas Sponsorship、CatFee、TronSave 的自建/服务方每日累计，`detailAvailable=false`，不伪造逐笔明细；结果同步写入 `gas_provider_daily_spend`，按 provider + 日期幂等覆盖。
+
+查询参数：`days`，默认 30，最大 90。
+
+**返回结构**：
+
+```json
+{
+  "success": true,
+  "data": {
+    "range": { "days": 30, "since": 1767065900000, "until": 1767065966000 },
+    "ownWallet": {
+      "total": "0.00123450",
+      "transactionCount": 12,
+      "byChain": [{ "chainId": "SOL", "gasCurrency": "SOL", "amount": "0.00080000", "txCount": 8 }],
+      "byDay": [{ "date": "2026-07-26", "amount": "0.00050000", "txCount": 3 }],
+      "detailAvailable": true
+    },
+    "serviceProvider": {
+      "todayUsd": "12.3400",
+      "today": { "privyGasSponsorshipUsd": "5.0000", "catfeeUsd": "4.0000", "tronsaveUsd": "3.3400" },
+      "detailAvailable": false,
+      "note": "服务方仅提供每日累计或自建计账，无法提供逐笔链上明细"
+    },
+    "updatedAt": 1767065966000
+  }
+}
+```
+
+### 0.4 GET /gas/transactionList
+
+**Gas 费交易明细分页列表**。
+
+**查询参数**（均可选）：
+
+| 参数 | 类型 | 说明 |
+|------|------|------|
+| `txHash` | string | 按 TxHash 模糊搜索 |
+| `walletAddress` | string | 按来源/目标地址模糊搜索 |
+| `chainId` | string | 按链网络精确筛选 |
+| `txType` | string | 按交易类型筛选 |
+| `status` | string | 按状态筛选 |
+| `current` / `pageSize` | number | 分页（默认 1/20，最大 100） |
+
+**返回字段（每条 records）**：`txId`、`txHash`、`fromAddress`、`toWallet`、`chainId`、`gasCurrency`、`amount`、`status`、`tradedAt` 等（具体以响应为准）。
 
 ---
 
@@ -205,6 +390,9 @@ SOL/ETH/TRON）× 该链支持的币种组合（ETH 地址额外叠加 BSC，同
 | `chainId` | 链网络 |
 | `token` | 币种 |
 | `totalAmount` | 尝试归集的总数量（4 位小数）——成功 + 失败都计入同一字段，避免 `failCount>0` 时显示 0 被误读成"啥也没干"；具体成功/失败各多少看 `successCount`/`failCount`，失败明细去归集明细接口按 `status=confirmation_failed` 查 |
+| `plannedAmount` | 本批计划/尝试归集金额（4 位小数） |
+| `actualAmount` | 已确认实际归集金额（4 位小数） |
+| `gasAmount` / `gasCurrency` | 已确认 Gas 合计及币种 |
 | `successCount` | 归集成功笔数 |
 | `failCount` | 失败笔数 |
 | `status` | `pending` / `running` / `completed` / `failed` |
@@ -298,6 +486,7 @@ SOL/ETH/TRON）× 该链支持的币种组合（ETH 地址额外叠加 BSC，同
 | `chainName` | 链中文名（Solana/Ethereum/Tron/BNB Chain） |
 | `token` | 币种 |
 | `triggerAmount` | 触发归集余额（4 位小数） |
+| `maxStorageAmount` | 单地址最高存储值；超过此值立即归集（4 位小数，可空） |
 | `collectionMode` | `single`（单笔）/ `multi`（多笔） |
 | `maxWalletsPerTask` | 单次归集最大钱包数 |
 | `intervalMinutes` | 归集任务间隔（分钟） |
@@ -324,6 +513,7 @@ SOL/ETH/TRON）× 该链支持的币种组合（ETH 地址额外叠加 BSC，同
 | `maxWalletsPerTask` | number | 否 | 单次最大钱包数，默认 20 |
 | `intervalMinutes` | number | 否 | 归集间隔（分钟），默认 3 |
 | `maxGasFee` | number | 否 | Gas 闸门：打包成本高于此值时本轮暂停（EVM 生效，单位为 native，如 ETH） |
+| `maxStorageAmount` | number | 否 | 单地址最高存储值；超过后立即归集 |
 | `enabled` | boolean | 否 | 是否启用，默认 `true` |
 
 **返回**：`{ "success": true, "data": { "strategyId": "CS_xxx" } }`
@@ -724,8 +914,8 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 >
 > | 行状态 | 自愈性 | 点击动作 |
 > |--------|--------|---------|
-> | 累计中（`musdIssued=0`） | ❌ 不自愈 | 强制立即发币（跳过累计；上账仍待累计合并——trade-core 吞单笔 < 最低额的回调） |
-> | 待通知上账（滞留） | ❌ 被累计闸扣住不自愈 | 强制放行通知（规划中） |
+> | 累计中（`musdIssued=0`） | ❌ 不自愈 | **按钮禁用**；不得调用 manual-credit，等待同账户同链币种累计达标后自动合并发放 |
+> | 已发放且待通知上账（`musdIssued=1`） | ✅/需观察 | 调用本页 4.4 的 manual-credit 别名，仍以 `depositTxHash` 幂等，发放中/已确认的行由服务端返回 409/`alreadyDone` |
 > | 待确认上链 / 待通知上账（正常） | ✅ 分钟/秒级自愈 | 无需操作 |
 > **分组维度**：收款地址（`musdAddress`，即用户 MUSD 交易钱包地址）+ 链网络（`chainNetwork`，已是
 > `Solana`/`Ethereum`/`Tron` 人话值，无需再做 chainId 映射）+ 币种（`coinKey` 去掉链前缀，如
@@ -892,6 +1082,43 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 }
 ```
 
+### 4.4 POST /musd/manual-credit
+
+**待上账明细「手动上账」按钮** — `POST /api/musd/manual-credit` 的 `paymentApi` 别名，底层复用统一发币上账闭环（`services/manual-credit.ts`），与「入金补单」共享同一幂等口径。
+
+**请求体**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `tradeAccountId` | string | **是** | 用户交易账户 ID |
+| `amount` | string | **是** | 6 位微单位整数（如 `"21400000"` = 21.4 USDC） |
+| `refTxHash` | string | **是** | 关联入金 TxHash（唯一幂等键，防双发） |
+| `tokenId` | string | 否 | 默认 `SOL_USDC` |
+| `chainId` | string | 否 | 默认 `SOL` |
+| `note` | string | 否 | 审计备注，默认 `manual-credit remediation` |
+
+**成功返回**：
+
+```json
+{
+  "success": true,
+  "alreadyDone": false,
+  "data": {
+    "tradeAccountId": "10086", "amount": "21400000", "tokenId": "SOL_USDC", "chainId": "SOL",
+    "musdTxHash": "5xZ...def", "signer": "safeheron", "depositId": "DEP-MANUAL-abc123", "refTxHash": "abc123..."
+  }
+}
+```
+
+**幂等语义**（以 `musd_deposit.deposit_tx_hash` 为唯一键）：
+
+| 场景 | HTTP | 返回 |
+|------|------|------|
+| 已 confirmed | 200 | `alreadyDone=true`，返回已有 `musdTxHash`，不重复发 |
+| 已发币未确认 | 409 | `msg` 提示转人工，**绝不自动重发（防双铸）** |
+| 累计中（`musd_issued=0`） | 409 | 禁止单独补发（防双计），累计达标后自动合并发放 |
+| 进行中 | 429 | 120s 并发锁，稍后重试 |
+
 ---
 
 ## 五、MUSD 管理 API
@@ -951,16 +1178,17 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 | `toAddress` | 接收地址（销毁 burn 为 `null`） |
 | `amount` | 交易数量（MUSD，已折算小数） |
 | `gasFee` | Gas 费（SOL，链上确认后回填；Safeheron 代付的流水为 `null`） |
-| `type` / `uiType` | 类型（英文 / 中文：发放、回收、代理商返佣提现、活动支出、其他） |
+| `type` / `uiType` | 类型（英文 / 中文：发放、回收、交易结算、代理商返佣提现、活动支出、其他） |
 | `status` / `uiStatus` | 状态（英文 / 中文：待打包…确认完成/确认失败） |
+| `memo` | 业务审计 Memo；交易结算流水可包含 `pnl/carry/fee/net` |
 | `tradedAt` | 交易时间（ms，链上 blockTime 优先） |
 
 ### 5.3 GET /assets/musd/holders
 
 **MUSD 持有列表（Tab2）**。Solana `getProgramAccounts` 直接枚举 MUSD mint 的全部链上持有者
 （不再按 `musd_tasks` 账本推算，原因见 5.1 顶部说明），排除平台四个备付金钱包
-（musd_manager/musd_ld/musd_agent/musd_activity，它们的余额展示在 5.1 概览里，不算"用户
-持有"）和创世未发行储备地址，仅返回 `balance > 0` 的地址，按持有量倒序。
+（musd_manager/musd_ld/musd_agent/musd_activity/musd_treasury，它们的余额展示在 5.1 概览里，不算"用户
+持有"）和创世未发行储备地址，仅返回 `balance > 0` 的地址，按持有量倒序。无法反查到用户的真实链上持有者保留为 `userId=null`，不从列表中删除。
 
 **查询参数**：`userId`（子串匹配）、`walletAddress`（子串匹配）、`current`、`pageSize`。
 
@@ -1067,3 +1295,18 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 | 429 | 同一 `refTxHash` 补单进行中（120s 并发锁），稍后重试 |
 | 500 | 服务端错误 |
 | 503 | D1 未配置 |
+
+## 八、V4.4 数据库迁移
+
+资产工作台使用 Safeheron D1 的以下增量迁移；生产、测试、开发环境都必须按顺序执行：
+
+| 迁移 | 内容 |
+|------|------|
+| `0006_collection_strategy_max_storage.sql` | 归集策略单地址最高存储值 |
+| `0007_musd_transaction_memo.sql` | MUSD 流水业务 Memo |
+| `0008_collection_task_audit_amounts.sql` | 归集任务计划/实际/Gas 审计金额 |
+| `0009_v44_gas_monitor.sql` | Gas 规则、告警、补水审计、服务方每日消耗和默认规则 |
+| `0010_asset_daily_snapshots.sql` | 资产 14 日趋势快照 |
+| `0011_gas_topup_idempotency.sql` | 人工补水审计幂等键唯一索引 |
+
+迁移只增加 V4.4 所需的表/字段/索引和默认规则，不执行人工补水、MUSD 发放、归集或其他资金操作。
