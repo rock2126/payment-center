@@ -56,8 +56,13 @@ export type PendingCollectionItem = {
 export type PendingCreditGroup = {
   address: string
   chainNetwork: string
+  chainId: string
   token: string
+  tradeAccountId: string | null
   pendingAmount: string
+  minThreshold: number
+  progressPercent: number
+  differenceToMin: string
   orderCount: number
   lastUpdated: number
 }
@@ -161,6 +166,10 @@ export type MusdTask = {
 export type GasMonitor = {
   accounts: Array<{ account: string; provider: string; balances: Array<{ coinKey: string; balance: string; metric?: string }>; error: string | null }>
   catfee: { balanceTrx: number | null; rechargeAddress: string | null; error: string | null }
+  autoTopup: {
+    global: boolean
+    accounts: Array<{ accountKey: string; coinKey: string; override: boolean | null; topupAmount: string | null }>
+  }
   rules: { available: boolean; reason?: string; records: Array<Record<string, unknown>> }
   alerts: { available: boolean; reason?: string; records: Array<Record<string, unknown>> }
   topups: { available: boolean; reason?: string; records: Array<Record<string, unknown>> }
@@ -204,6 +213,10 @@ export async function getPendingCreditGroups(params?: Record<string, unknown>) {
 
 export async function getPendingCreditDetail(params: { address: string; chainNetwork: string; token: string; current?: number; pageSize?: number }) {
   return request<API.Response<{ records?: Array<Record<string, unknown>> }>>('/api/trade-payment/paymentApi/pendingCredit/detail', { method: 'GET', params })
+}
+
+export function exportPendingCredit(params?: Record<string, unknown>) {
+  return request('/api/trade-payment/paymentApi/pendingCredit/export', { method: 'GET', params, isExport: true })
 }
 
 export async function manualCredit(body: {
@@ -271,6 +284,15 @@ export async function getGasMonitor() {
 
 export async function saveGasMonitorRule(body: Record<string, unknown>) {
   return request<API.Response>('/api/trade-payment/paymentApi/gas/monitor/rule/save', { method: 'POST', data: body })
+}
+
+export async function saveAutoTopupSetting(body: {
+  accountKey: 'activation' | 'catfee'
+  coinKey: 'TRX'
+  autoTopupEnabled: boolean
+  topupAmount?: string
+}) {
+  return request<API.Response>('/api/trade-payment/paymentApi/gas/monitor/auto-topup/save', { method: 'POST', data: body })
 }
 
 export async function manualGasTopUp(body: {

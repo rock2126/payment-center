@@ -231,6 +231,19 @@ function chainIdToNetwork(chainId: string | null | undefined): string {
   }
 }
 
+/** chainNetwork（Solana/Ethereum/Tron/BSC）→ token_configs.chain_id 短代码。 */
+function chainNetworkToChainId(chainNetwork: string | null | undefined): string {
+  switch ((chainNetwork ?? '').toUpperCase()) {
+    case 'SOLANA':   return 'SOL';
+    case 'ETHEREUM': return 'ETH';
+    case 'TRON':     return 'TRON';
+    case 'BSC':      return 'BSC';
+    case 'ARBITRUM': return 'ARB';
+    case 'BASE':     return 'BASE';
+    default:         return chainNetwork ?? '';
+  }
+}
+
 // ================================================================
 // 入金管理
 // ================================================================
@@ -4985,7 +4998,7 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
   try {
     const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
 
-    const [mintedRows, burnedRows, pendingBurnRows, agentRebateRows, activityRows, settlementRows, settlement7dRows] = await Promise.all([
+    const [mintedRows, burnedRows, pendingBurnRows, agentRebateRows, activityRows, settlementRows, settlement7dRows, typeRows, statusRows] = await Promise.all([
       // 累计发放（confirmed mint）
       db.select({ total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)` })
         .from(musdTasks).where(and(eq(musdTasks.type, 'mint'), eq(musdTasks.status, 'confirmed'))).all(),
@@ -5028,6 +5041,21 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
         eq(musdTransactions.status, 'confirmed'),
         gte(musdTransactions.tradedAt, Date.now() - 7 * 24 * 60 * 60 * 1000),
       )).all(),
+
+      // 按类型交易量（原型「按类型的交易量」：入金/出金/交易结算/代理返佣/活动）
+      db.select({
+        type: musdTransactions.type,
+        total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
+        count: sql<number>`COUNT(*)`,
+      }).from(musdTransactions)
+        .where(eq(musdTransactions.status, 'confirmed'))
+        .groupBy(musdTransactions.type).all(),
+
+      // 状态分布（原型「链上交易成功率」：异常笔数/在途笔数）
+      db.select({
+        status: musdTransactions.status,
+        count: sql<number>`COUNT(*)`,
+      }).from(musdTransactions).groupBy(musdTransactions.status).all(),
     ]);
 
     const toNum = (v: string | null | undefined) => parseFloat(v ?? '0') || 0;
@@ -5040,6 +5068,34 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
     const activityIssued = toNum(activityRows[0]?.total);
     const settlementTotal = toNum(settlementRows[0]?.total);
     const settlement7d = toNum(settlement7dRows[0]?.total);
+
+    // 按类型交易量（金额单位：微单位 → 折算为可读小数）
+    const typeTotalMap = new Map<string, number>();
+    const typeCountMap = new Map<string, number>();
+    for (const row of typeRows) {
+      if (!row.type) continue;
+      typeTotalMap.set(row.type, (typeTotalMap.get(row.type) ?? 0) + toNum(row.total));
+      typeCountMap.set(row.type, (typeCountMap.get(row.type) ?? 0) + Number(row.count ?? 0));
+    }
+    const typeBreakdown = [
+      { type: 'issue', label: '入金', amount: (typeTotalMap.get('issue') ?? 0) / 1e6, count: typeCountMap.get('issue') ?? 0 },
+      { type: 'recycle', label: '出金', amount: (typeTotalMap.get('recycle') ?? 0) / 1e6, count: typeCountMap.get('recycle') ?? 0 },
+      { type: 'trade_settlement', label: '交易结算', amount: (typeTotalMap.get('trade_settlement') ?? 0) / 1e6, count: typeCountMap.get('trade_settlement') ?? 0 },
+      { type: 'agent_rebate', label: '代理商返佣提现', amount: (typeTotalMap.get('agent_rebate') ?? 0) / 1e6, count: typeCountMap.get('agent_rebate') ?? 0 },
+      { type: 'activity', label: '活动', amount: (typeTotalMap.get('activity') ?? 0) / 1e6, count: typeCountMap.get('activity') ?? 0 },
+      { type: 'other', label: '其他', amount: (typeTotalMap.get('other') ?? 0) / 1e6, count: typeCountMap.get('other') ?? 0 },
+    ].filter((row) => row.count > 0 || row.amount > 0);
+
+    // 链上交易成功率：终态 confirmed / 全部非在途
+    const statusCountMap = new Map<string, number>();
+    for (const row of statusRows) statusCountMap.set(row.status ?? '', Number(row.count ?? 0));
+    const confirmedCount = statusCountMap.get('confirmed') ?? 0;
+    const failedCount = statusCountMap.get('confirmation_failed') ?? 0;
+    const pendingCount = (statusCountMap.get('pending_packing') ?? 0)
+      + (statusCountMap.get('packing_success') ?? 0)
+      + (statusCountMap.get('on_chain_confirming') ?? 0);
+    const settledCount = confirmedCount + failedCount;
+    const successRate = settledCount > 0 ? (confirmedCount / settledCount) * 100 : null;
 
     // 流通总量/用户钱包余额/持有人数：全部改用链上真实持有者枚举（getProgramAccounts
     // 按 mint 过滤），不再依赖 musd_tasks 账本推算——账本会漏记 activity/issue
@@ -5101,6 +5157,26 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
       }
       musdWallets.push({ type: 'musd_treasury', walletName: 'MUSD 总储存库', address: treasuryAddress, balance: treasuryBalance, error: treasuryError });
     }
+
+    // 近 7 日出账：按钱包 as from 地址汇总 confirmed 流水（原型钱包明细「近 7 日出账」列）
+    const outflow7dCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const outflowRows = await db.select({
+      fromAddress: musdTransactions.fromAddress,
+      total: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
+    }).from(musdTransactions)
+      .where(and(eq(musdTransactions.status, 'confirmed'), gte(musdTransactions.tradedAt, outflow7dCutoff)))
+      .groupBy(musdTransactions.fromAddress).all();
+    const outflowByAddr = new Map<string, number>();
+    for (const row of outflowRows) {
+      if (!row.fromAddress) continue;
+      outflowByAddr.set(row.fromAddress, (outflowByAddr.get(row.fromAddress) ?? 0) + toNum(row.total));
+    }
+    const musdWalletsWithOutflow = musdWallets.map((w) => ({
+      ...w,
+      outflow7d: w.address && outflowByAddr.has(w.address)
+        ? ((outflowByAddr.get(w.address) ?? 0) / 1e6).toFixed(4)
+        : '0.0000',
+    }));
     const safeheronStorage = musdWallets.reduce((sum, wallet) => sum + (wallet.balance ?? 0), 0);
 
     return c.json({
@@ -5121,10 +5197,13 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
           last7dCount: Number(settlement7dRows[0]?.count ?? 0),
           source: 'musd_transactions',
         },
-        wallets: musdWallets,
+        wallets: musdWalletsWithOutflow,
         safeheronStorage: safeheronStorage.toFixed(4),
         userWalletBalance:   userWalletBalance.toFixed(4), // 仅平台内用户（userId 可映射）的链上持有
         unattributedBalance: unattributedBalance.toFixed(4), // 映射不到用户的链上持有（测试期/外部地址）
+        typeBreakdown,   // 按类型交易量：入金/出金/交易结算/代理返佣/活动/其他
+        successRate:     successRate == null ? null : successRate.toFixed(1), // 链上交易成功率（%）
+        onchainStats: { confirmedCount, failedCount, pendingCount },
         updatedAt:           Date.now(),
       },
     });
@@ -5887,6 +5966,13 @@ tradePaymentRoutes.get('/gas/monitor', async (c) => {
           tronSaveAccount,
         ],
         catfee,
+        autoTopup: {
+          global: (c.env.GAS_WALLET_AUTO_TOPUP_ENABLED ?? 'true') === 'true',
+          // per-account 覆盖：null=未设置过（跟随 global），true/false=管理端显式设置
+          accounts: rules
+            .filter((r) => r.autoTopupOverride != null || r.topupAmount != null)
+            .map((r) => ({ accountKey: r.accountKey, coinKey: r.coinKey, override: r.autoTopupOverride, topupAmount: r.topupAmount })),
+        },
         rules: { available: true, records: rules },
         alerts: { available: true, records: alerts },
         topups: { available: true, records: topups },
@@ -5917,13 +6003,70 @@ tradePaymentRoutes.post('/gas/monitor/rule/save', async (c) => {
       accountKey, accountName: String(body.accountName), provider: String(body.provider), coinKey,
       p1Threshold: body.p1Threshold == null ? null : String(body.p1Threshold), p1Operator: body.p1Operator ?? 'lte', p1IntervalMinutes: Number(body.p1IntervalMinutes ?? 30),
       p2Threshold: body.p2Threshold == null ? null : String(body.p2Threshold), p2Operator: body.p2Operator ?? 'lte', p2IntervalMinutes: Number(body.p2IntervalMinutes ?? 120),
-      responsible: body.responsible ?? null, enabled: body.enabled !== false, lastUpdatedAt: now,
+      responsible: body.responsible ?? null, enabled: body.enabled !== false,
+      ...(body.autoTopupEnabled !== undefined ? { autoTopupOverride: body.autoTopupEnabled === true } : {}),
+      ...(body.topupAmount !== undefined ? { topupAmount: body.topupAmount == null || body.topupAmount === '' ? null : String(body.topupAmount) } : {}),
+      lastUpdatedAt: now,
     };
     if (existing[0]) await db.update(gasMonitorRules).set(values).where(eq(gasMonitorRules.id, existing[0].id));
     else await db.insert(gasMonitorRules).values(values);
     return c.json({ success: true });
   } catch (err: any) {
     console.error('[gas/monitor/rule/save] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * POST /gas/monitor/auto-topup/save
+ * V4.4 自动补水设置（per-account 开关）。仅保存偏好，不触发资金操作。
+ * Body: { accountKey, coinKey, autoTopupEnabled: boolean, topupAmount?: string }
+ *   accountKey 必须是服务方级别键（如 'catfee'），与 GasView 里"补水"按钮使用的 target 对应，
+ *   不是 Safeheron 中央 Gas Wallet 的 Vault accountKey。
+ * 说明：cron 巡检（checkAndTopUpGasWallet）读取 gas_monitor_rules.auto_topup_override 作为该
+ *       账户的显式偏好；未设置过（NULL）时回退 env GAS_WALLET_AUTO_TOPUP_ENABLED 全局开关，
+ *       避免这张表的默认值意外关闭现有生产自动补水。
+ * ⚠️ 仅 accountKey='catfee' 会被 cron 实际消费——Activation Gas Wallet 目前只有人工补水路径
+ *    （POST /gas/monitor/topup），没有自动巡检逻辑，此接口拒绝其他 accountKey，避免管理员
+ *    误以为设置了就会自动生效。
+ */
+tradePaymentRoutes.post('/gas/monitor/auto-topup/save', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const body = await c.req.json() as any;
+    const accountKey = String(body.accountKey ?? '').trim();
+    const coinKey = String(body.coinKey ?? '').trim();
+    if (!accountKey || !coinKey) {
+      return c.json({ success: false, code: 400, msg: 'accountKey and coinKey are required' }, 400);
+    }
+    if (accountKey !== 'catfee') {
+      return c.json({ success: false, code: 400, msg: `accountKey='${accountKey}' 没有自动补水巡检逻辑（当前仅 'catfee' 支持自动补水），不能设置` }, 400);
+    }
+    const now = Date.now();
+    const autoTopupOverride = body.autoTopupEnabled === true;
+    const topupAmount = body.topupAmount == null || body.topupAmount === '' ? null : String(body.topupAmount);
+    const existing = await db.select({ id: gasMonitorRules.id, accountName: gasMonitorRules.accountName, provider: gasMonitorRules.provider })
+      .from(gasMonitorRules)
+      .where(and(eq(gasMonitorRules.accountKey, accountKey), eq(gasMonitorRules.coinKey, coinKey))).limit(1).all();
+    if (existing[0]) {
+      await db.update(gasMonitorRules).set({ autoTopupOverride, ...(body.topupAmount !== undefined ? { topupAmount } : {}), lastUpdatedAt: now })
+        .where(eq(gasMonitorRules.id, existing[0].id));
+      return c.json({ success: true, data: { accountKey, coinKey, autoTopupEnabled: autoTopupOverride, topupAmount } });
+    }
+    // 规则行不存在（如从没保存过 P1/P2 规则）时，用账户信息建一行（只落开关，不落阈值）
+    await db.insert(gasMonitorRules).values({
+      accountKey,
+      accountName: String(body.accountName ?? accountKey),
+      provider: String(body.provider ?? 'Safeheron'),
+      coinKey,
+      autoTopupOverride,
+      topupAmount,
+      enabled: true,
+      lastUpdatedAt: now,
+    });
+    return c.json({ success: true, data: { accountKey, coinKey, autoTopupEnabled: autoTopupOverride, topupAmount } });
+  } catch (err: any) {
+    console.error('[gas/monitor/auto-topup/save] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
@@ -7114,16 +7257,40 @@ tradePaymentRoutes.get('/pendingCredit/list', async (c) => {
     const offset = (current - 1) * pageSize;
     const page   = enriched.slice(offset, offset + pageSize);
 
-    const records = page.map(r => ({
-      address:       r.displayAddress,   // 真实充值地址（详情接口两种地址都接受）
-      musdAddress:   r.address,          // 内部 MUSD 交易钱包（保留供排查）
-      chainNetwork:  r.chainNetwork ?? '',
-      coinKey:       r.coinKey,
-      token:         pendingCreditTokenSymbol(r.coinKey),
-      pendingAmount: parseFloat(r.pendingAmount ?? '0').toFixed(4),
-      orderCount:    Number(r.orderCount),
-      lastUpdated:   Number(r.lastUpdated),
-    }));
+    // 链+币种 → 最小上账额（原型「待上账明细」行内展示 85% · 差 7.50）
+    const minDepositMap = new Map<string, number>();
+    const minConfigs = await db.select({
+      chainId: tokenConfigs.chainId,
+      tokenSymbol: tokenConfigs.tokenSymbol,
+      minDepositAmount: tokenConfigs.minDepositAmount,
+    }).from(tokenConfigs).where(eq(tokenConfigs.depositEnabled, true)).all();
+    for (const cfg of minConfigs) {
+      minDepositMap.set(`${cfg.chainId}::${cfg.tokenSymbol}`, parseFloat(cfg.minDepositAmount ?? '0') || 0);
+    }
+
+    const records = page.map(r => {
+      const token = pendingCreditTokenSymbol(r.coinKey);
+      const chainId = chainNetworkToChainId(r.chainNetwork ?? '');
+      const minThreshold = minDepositMap.get(`${chainId}::${token}`) ?? 0;
+      const pending = parseFloat(r.pendingAmount ?? '0') || 0;
+      const differenceToMin = minThreshold > 0 ? Math.max(0, minThreshold - pending) : 0;
+      const progressPercent = minThreshold > 0 ? Math.min(100, (pending / minThreshold) * 100) : 0;
+      return {
+        address:       r.displayAddress,   // 真实充值地址（详情接口两种地址都接受）
+        musdAddress:   r.address,          // 内部 MUSD 交易钱包（保留供排查）
+        chainNetwork:  r.chainNetwork ?? '',
+        chainId,
+        coinKey:       r.coinKey,
+        token,
+        tradeAccountId: r.tradeAccountId ?? null,
+        pendingAmount: pending.toFixed(4),
+        minThreshold,                       // 该链+币种最小上账额
+        progressPercent: Math.round(progressPercent), // 距最小上账额进度（0-100）
+        differenceToMin: differenceToMin.toFixed(4),   // 距最小上账额差额
+        orderCount:    Number(r.orderCount),
+        lastUpdated:   Number(r.lastUpdated),
+      };
+    });
 
     return c.json({
       success: true,
@@ -7131,6 +7298,98 @@ tradePaymentRoutes.get('/pendingCredit/list', async (c) => {
     });
   } catch (err: any) {
     console.error('[pendingCredit/list] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /pendingCredit/export
+ * 待上账明细 — CSV 导出（原型「待上账明细」列表页「导出」按钮）。
+ * 支持与 /pendingCredit/list 相同的筛选参数（address/chainNetwork/token），导出全部匹配行，不分页。
+ */
+tradePaymentRoutes.get('/pendingCredit/export', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q  = c.req.query();
+
+    const addressQ = q.address       || '';
+    const chainQ   = q.chainNetwork || (q.chainId ? chainIdToNetwork(q.chainId) : '');
+    const tokenQ   = (q.token || '').trim().toUpperCase();
+
+    const conditions: any[] = [PENDING_CREDIT_NOT_YET_NOTIFIED];
+    if (chainQ)   conditions.push(eq(musdDeposits.chainNetwork, chainQ));
+    if (tokenQ)   conditions.push(like(musdDeposits.coinKey, `%_${tokenQ}`));
+    const whereClause = and(...conditions);
+
+    const grouped = await db.select({
+      address:      musdDeposits.musdAddress,
+      chainNetwork: musdDeposits.chainNetwork,
+      coinKey:      musdDeposits.coinKey,
+      tradeAccountId: sql<string>`MAX(trade_account_id)`,
+      pendingAmount: sql<string>`CAST(COALESCE(SUM(CAST(amount AS REAL)), 0) AS TEXT)`,
+      orderCount:    sql<number>`COUNT(*)`,
+      lastUpdated:   sql<number>`MAX(COALESCE(confirmed_at, created_at))`,
+    }).from(musdDeposits)
+      .where(whereClause)
+      .groupBy(musdDeposits.musdAddress, musdDeposits.chainNetwork, musdDeposits.coinKey)
+      .all();
+
+    const depositAddrMap = await resolveDepositAddresses(
+      db, grouped.map(r => ({ userId: r.tradeAccountId, chainNetwork: r.chainNetwork ?? '' })));
+
+    let enriched = grouped.map(r => {
+      const chargeAddr = depositAddrMap.get(`${r.tradeAccountId}|${r.chainNetwork ?? ''}`);
+      return { ...r, displayAddress: chargeAddr ?? r.address };
+    });
+    if (addressQ) {
+      enriched = enriched.filter(r => r.displayAddress.includes(addressQ) || r.address.includes(addressQ));
+    }
+    enriched.sort((a, b) => Number(b.lastUpdated) - Number(a.lastUpdated));
+
+    const minDepositMap = new Map<string, number>();
+    const minConfigs = await db.select({
+      chainId: tokenConfigs.chainId,
+      tokenSymbol: tokenConfigs.tokenSymbol,
+      minDepositAmount: tokenConfigs.minDepositAmount,
+    }).from(tokenConfigs).where(eq(tokenConfigs.depositEnabled, true)).all();
+    for (const cfg of minConfigs) {
+      minDepositMap.set(`${cfg.chainId}::${cfg.tokenSymbol}`, parseFloat(cfg.minDepositAmount ?? '0') || 0);
+    }
+
+    const csvEscape = (v: string | number) => {
+      const s = String(v);
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const header = 'tradeAccountId,address,chainNetwork,token,pendingAmount,minThreshold,progressPercent,differenceToMin,orderCount,lastUpdated';
+    const rows = enriched.map((r) => {
+      const token = pendingCreditTokenSymbol(r.coinKey);
+      const chainId = chainNetworkToChainId(r.chainNetwork ?? '');
+      const minThreshold = minDepositMap.get(`${chainId}::${token}`) ?? 0;
+      const pending = parseFloat(r.pendingAmount ?? '0') || 0;
+      const differenceToMin = minThreshold > 0 ? Math.max(0, minThreshold - pending) : 0;
+      const progressPercent = minThreshold > 0 ? Math.round(Math.min(100, (pending / minThreshold) * 100)) : 0;
+      return [
+        csvEscape(r.tradeAccountId ?? ''),
+        csvEscape(r.displayAddress),
+        csvEscape(r.chainNetwork ?? ''),
+        csvEscape(token),
+        pending.toFixed(4),
+        minThreshold,
+        progressPercent,
+        differenceToMin.toFixed(4),
+        r.orderCount,
+        r.lastUpdated,
+      ].join(',');
+    }).join('\n');
+
+    return new Response(`${header}\n${rows}\n`, {
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="pending-credit-${new Date().toISOString().slice(0, 10)}.csv"`,
+      },
+    });
+  } catch (err: any) {
+    console.error('[pendingCredit/export] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });

@@ -932,6 +932,13 @@ export const gasMonitorRules = sqliteTable("gas_monitor_rules", {
   p2IntervalMinutes: integer("p2_interval_minutes").notNull().default(120),
   responsible: text("responsible"),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  // 已废弃：0012 迁移的 NOT NULL DEFAULT false 会把所有既有规则行（含 5 条种子数据）
+  // 意外覆盖成"关闭自动补水"。保留列避免破坏历史数据，但读写一律改用下面的可空覆盖位。
+  autoTopupEnabled: integer("auto_topup_enabled", { mode: "boolean" }).notNull().default(false),
+  // NULL = 管理端从未设置过，遵循 env GAS_WALLET_AUTO_TOPUP_ENABLED 全局开关；
+  // true/false = 管理端通过 POST /gas/monitor/auto-topup/save 显式设置的 per-account 偏好。
+  autoTopupOverride: integer("auto_topup_override", { mode: "boolean" }),
+  topupAmount: text("topup_amount"),
   lastUpdatedAt: integer("last_updated_at").notNull().$defaultFn(() => Date.now()),
 }, (t) => [
   uniqueIndex("idx_gmr_account_coin").on(t.accountKey, t.coinKey),

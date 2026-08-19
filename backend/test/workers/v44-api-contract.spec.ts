@@ -23,7 +23,9 @@ const v44Routes: Array<[string, string]> = [
   ['POST', '/api/trade-payment/paymentApi/collection/strategy/toggle'],
   ['GET', '/api/trade-payment/paymentApi/pendingCredit/summary'],
   ['GET', '/api/trade-payment/paymentApi/pendingCredit/list'],
+  ['GET', '/api/trade-payment/paymentApi/pendingCredit/export'],
   ['GET', '/api/trade-payment/paymentApi/pendingCredit/detail'],
+  ['POST', '/api/trade-payment/paymentApi/gas/monitor/auto-topup/save'],
   ['POST', '/api/trade-payment/paymentApi/musd/manual-credit'],
   ['GET', '/api/trade-payment/paymentApi/assets/musd'],
   ['GET', '/api/trade-payment/paymentApi/assets/musd/transactions'],
@@ -60,5 +62,20 @@ describe('V4.4 paymentApi route contract', () => {
     );
     expect(response.status).toBe(401);
     expect(await response.text()).toContain('操作员 token');
+  });
+
+  it('rejects auto-topup settings for accountKey other than catfee (no cron consumer exists)', async () => {
+    const response = await worker.fetch(
+      new Request('https://api.example.test/api/trade-payment/paymentApi/gas/monitor/auto-topup/save', {
+        method: 'POST',
+        headers: { 'X-API-Key': 'admin-key', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accountKey: 'activation', coinKey: 'TRX', autoTopupEnabled: true }),
+      }),
+      adminEnv(),
+      ctx(),
+    );
+    const body = await response.json() as { success: boolean; msg: string };
+    expect(body.success).toBe(false);
+    expect(body.msg).toContain('没有自动补水巡检逻辑');
   });
 });

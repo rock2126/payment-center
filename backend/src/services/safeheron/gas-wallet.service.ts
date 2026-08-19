@@ -74,6 +74,13 @@ interface NativeCoinSpec {
   envTargetAddressKey: keyof Env;
   envTargetWhitelistKey: keyof Env;
   targetBalanceSource?: 'chain' | 'catfee';
+  /**
+   * gas_monitor_rules.account_key 对应的服务方级别键（如 'catfee'）。
+   * 与 checkAndTopUpGasWallet 内部的中央 Gas Wallet accountKey（Safeheron Vault accountKey）
+   * 是两个不同的东西——种子数据/管理端 auto-topup/save 都按服务方键存储 per-account 开关，
+   * 必须用这个字段去匹配，不能用中央钱包的 accountKey（那样永远匹配不上，开关形同虚设）。
+   */
+  ruleAccountKey: string;
 }
 
 const NATIVE_COINS: NativeCoinSpec[] = [
@@ -90,7 +97,7 @@ const NATIVE_COINS: NativeCoinSpec[] = [
   //    注释保留便于日后恢复。
   // { label: 'Privy-Tron Gas TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '100', defaultTopup: '10', defaultTargetMin: '10', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'GAS_WALLET_TRX_TOPUP', envTargetMinKey: 'GAS_WALLET_TRX_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_TRX_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_TRX_TARGET_WHITELIST_KEY' },
   // ✅ CatFee 能量租赁补水：向 CatFee 充值地址补水购买能量
-  { label: 'CatFee TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '100', defaultTopup: '10', defaultTargetMin: '10', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'CATFEE_TOPUP_TRX', envTargetMinKey: 'CATFEE_MIN_TRX', envTargetAddressKey: 'CATFEE_RECHARGE_ADDRESS', envTargetWhitelistKey: 'CATFEE_RECHARGE_WHITELIST_KEY', targetBalanceSource: 'catfee' },
+  { label: 'CatFee TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '100', defaultTopup: '10', defaultTargetMin: '10', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'CATFEE_TOPUP_TRX', envTargetMinKey: 'CATFEE_MIN_TRX', envTargetAddressKey: 'CATFEE_RECHARGE_ADDRESS', envTargetWhitelistKey: 'CATFEE_RECHARGE_WHITELIST_KEY', targetBalanceSource: 'catfee', ruleAccountKey: 'catfee' },
 ];
 
 const SPONSOR_IDEMPOTENCY_PREFIX = 'gas2';
@@ -351,7 +358,17 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
     return [];
   }
 
-  const autoTopupEnabled = env.GAS_WALLET_AUTO_TOPUP_ENABLED === 'true';
+  // 自动补水：per-account 显式覆盖（gas_monitor_rules.auto_topup_override，按服务方级别
+  // ruleAccountKey 匹配，如 'catfee'）优先；未设置过（NULL）时回退 env
+  // GAS_WALLET_AUTO_TOPUP_ENABLED 全局开关（默认 true）。
+  const globalAutoTopup = (env.GAS_WALLET_AUTO_TOPUP_ENABLED ?? 'true') === 'true';
+  const dbForRules = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
+  const autoTopupRules = dbForRules
+    ? await dbForRules.select({
+        accountKey: gasMonitorRules.accountKey,
+        autoTopupOverride: gasMonitorRules.autoTopupOverride,
+      }).from(gasMonitorRules).where(eq(gasMonitorRules.enabled, true)).all().catch(() => [])
+    : [];
 
   let accountKey: string;
   let balances: CoinInfoResponse[];
@@ -429,8 +446,12 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
     }
 
     if (!error && targetBelow) {
-      if (!autoTopupEnabled) {
-        error = '自动资助未开启（GAS_WALLET_AUTO_TOPUP_ENABLED != true），仅告警';
+      // per-account 显式覆盖优先（按 ruleAccountKey 匹配，不是中央 Gas Wallet 的 accountKey）；
+      // 未设置过（NULL）时回退全局 env 开关。
+      const ruleRow = autoTopupRules.find((r) => r.accountKey === spec.ruleAccountKey);
+      const accountAutoTopup = ruleRow && ruleRow.autoTopupOverride != null ? ruleRow.autoTopupOverride : globalAutoTopup;
+      if (!accountAutoTopup) {
+        error = '自动资助未开启（管理端已关闭该账户自动补水，或 GAS_WALLET_AUTO_TOPUP_ENABLED != true），仅告警';
       } else if (!whitelistKey) {
         error = `未配置 ${String(spec.envTargetWhitelistKey)}`;
       } else if (availableForSponsorship.lt(topup)) {
@@ -544,7 +565,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
       results.some((r) => (r.below || r.targetBelow) && !r.toppedUp) ? '🚨 Gas Wallet 资助告警' : '💰 Gas Wallet 资助巡检',
       timestamp,
       rows,
-      autoTopupEnabled
+      autoTopupRules.some((r) => r.autoTopupOverride === true) || globalAutoTopup
         ? '⛽ Gas Wallet 是中央资金源；只向已审批的 backend 白名单钱包资助。TRON Energy 仍由 CatFee/TronSave 租赁。'
         : '⛽ 当前仅监控。请先给 Gas Wallet 注资并确认目标白名单，再开启自动资助。',
       resolveTestMonitoringWebhook(env, env.GAS_WALLET_LARK_WEBHOOK_URL, env.LARK_WEBHOOK_URL),

@@ -16,6 +16,7 @@ import {
   getMusdHolders,
   getMusdTasks,
   getMusdTransactions,
+  exportPendingCredit,
   getPendingCollections,
   getPendingCreditDetail,
   getPendingCreditGroups,
@@ -23,6 +24,7 @@ import {
   manualGasTopUp,
   manualCredit,
   manualCollect,
+  saveAutoTopupSetting,
   saveGasMonitorRule,
   saveCollectionStrategy,
   toggleCollectionStrategy,
@@ -253,7 +255,7 @@ function PendingCreditView() {
       setCrediting(null)
     }
   }
-  return <ProCard title="待上账明细" extra={<Button onClick={() => { run(); groupRequest.run() }}>刷新</Button>} loading={loading || groupRequest.loading}>
+  return <ProCard title="待上账明细" extra={<Space><Button onClick={() => { run(); groupRequest.run() }}>刷新</Button><Button onClick={() => exportPendingCredit()}>导出</Button></Space>} loading={loading || groupRequest.loading}>
     <Alert type="info" showIcon message="低于链 + 币种最低上账额的入金暂不计入用户余额，累计达标后自动上账。" style={{ marginBottom: 16 }} />
     <Table rowKey="label" pagination={false} dataSource={records} columns={[
       { title: '链网络', dataIndex: 'chainNetwork' },
@@ -264,10 +266,12 @@ function PendingCreditView() {
     ]} />
     <Typography.Title level={5} style={{ marginTop: 24 }}>收款地址分组</Typography.Title>
     <Table rowKey={(row) => `${row.address}-${row.chainNetwork}-${row.token}`} pagination={false} dataSource={groups} columns={[
+      { title: '交易账户ID', dataIndex: 'tradeAccountId' },
       { title: '收款地址', dataIndex: 'address', ellipsis: true },
       { title: '链网络', dataIndex: 'chainNetwork' },
       { title: '币种', dataIndex: 'token' },
       { title: '待上账金额', dataIndex: 'pendingAmount', render: money },
+      { title: '进度', render: (_, row) => row.minThreshold > 0 ? `${row.progressPercent}% · 差 ${row.differenceToMin}` : '--' },
       { title: '订单数', dataIndex: 'orderCount' },
       { title: '最后更新时间', dataIndex: 'lastUpdated', render: time },
       { title: '详情', render: (_, row) => <Button size="small" onClick={() => { detailRequest.run({ address: row.address, chainNetwork: row.chainNetwork, token: row.token, current: 1, pageSize: 50 }); setDetailOpen(true) }}>查看</Button> }
@@ -311,8 +315,10 @@ function GasView() {
   const [ruleOpen, setRuleOpen] = useState(false)
   const [topupOpen, setTopupOpen] = useState(false)
   const [topupTarget, setTopupTarget] = useState<'activation' | 'catfee'>('activation')
+  const [autoTopupOpen, setAutoTopupOpen] = useState(false)
   const [ruleForm] = Form.useForm()
   const [topupForm] = Form.useForm()
+  const [autoTopupForm] = Form.useForm()
   const saveRule = async () => {
     const values = await ruleForm.validateFields()
     const result = await saveGasMonitorRule(values)
@@ -344,10 +350,33 @@ function GasView() {
     topupForm.resetFields()
     setTopupOpen(true)
   }
+  const openAutoTopup = () => {
+    const existing = monitor?.autoTopup.accounts.find((a) => a.accountKey === 'catfee')
+    autoTopupForm.setFieldsValue({ autoTopupEnabled: existing?.override ?? false, topupAmount: existing?.topupAmount ? Number(existing.topupAmount) : undefined })
+    setAutoTopupOpen(true)
+  }
+  const submitAutoTopup = async () => {
+    const values = await autoTopupForm.validateFields()
+    const result = await saveAutoTopupSetting({
+      accountKey: 'catfee',
+      coinKey: 'TRX',
+      autoTopupEnabled: Boolean(values.autoTopupEnabled),
+      topupAmount: values.topupAmount != null ? String(values.topupAmount) : undefined,
+    })
+    if (result.success !== false) {
+      message.success('自动补水设置已保存')
+      setAutoTopupOpen(false)
+      monitorRequest.run()
+    }
+  }
   return <Space direction="vertical" size={16} style={{ width: '100%' }}>
     <ProCard title="Gas 监控" loading={monitorRequest.loading}>
-      <Alert type="info" showIcon message="实时余额、P1/P2 规则、告警历史和自动补水审计均来自后端持久化数据。页面不会直接触发补水操作。" style={{ marginBottom: 16 }} />
-      <Table rowKey="account" pagination={false} dataSource={monitor?.accounts || []} columns={[{ title: '账户', dataIndex: 'account' }, { title: '服务方', dataIndex: 'provider' }, { title: '余额', dataIndex: 'balances', render: (balances) => balances?.map((item: { coinKey: string; balance: string }) => <Tag key={item.coinKey}>{item.coinKey}: {item.balance}</Tag>) || '--' }, { title: '状态', dataIndex: 'error', render: (value) => value ? <Tag color="warning">{value}</Tag> : <Tag color="success">正常</Tag> }, { title: '操作', render: (_, row) => row.account === 'safeheron_activation_gas_wallet' || row.account === 'catfee' ? <Button size="small" onClick={() => openTopUp(row.account === 'catfee' ? 'catfee' : 'activation')}>补水</Button> : null }]} />
+      <Alert type="info" showIcon message={`实时余额、P1/P2 规则、告警历史和补水审计均来自后端持久化数据。全局自动补水开关：${monitor?.autoTopup.global ? '开启' : '关闭'}（仅 CatFee 支持自动补水；Activation Gas Wallet 仅人工补水）。`} style={{ marginBottom: 16 }} />
+      <Table rowKey="account" pagination={false} dataSource={monitor?.accounts || []} columns={[{ title: '账户', dataIndex: 'account' }, { title: '服务方', dataIndex: 'provider' }, { title: '余额', dataIndex: 'balances', render: (balances) => balances?.map((item: { coinKey: string; balance: string }) => <Tag key={item.coinKey}>{item.coinKey}: {item.balance}</Tag>) || '--' }, { title: '状态', dataIndex: 'error', render: (value) => value ? <Tag color="warning">{value}</Tag> : <Tag color="success">正常</Tag> }, { title: '操作', render: (_, row) => {
+        if (row.account === 'catfee') return <Space><Button size="small" onClick={() => openTopUp('catfee')}>补水</Button><Button size="small" onClick={openAutoTopup}>自动补水设置</Button></Space>
+        if (row.account === 'safeheron_activation_gas_wallet') return <Button size="small" onClick={() => openTopUp('activation')}>补水</Button>
+        return null
+      } }]} />
       <Typography.Title level={5} style={{ marginTop: 24 }}>P1 / P2 规则</Typography.Title>
       <Table rowKey="id" pagination={false} dataSource={monitor?.rules.records || []} columns={[{ title: '账户', dataIndex: 'accountName' }, { title: '币种', dataIndex: 'coinKey' }, { title: 'P1', render: (_, row) => `${row.p1Operator} ${row.p1Threshold}` }, { title: 'P2', render: (_, row) => `${row.p2Operator} ${row.p2Threshold}` }, { title: '负责人', dataIndex: 'responsible' }, { title: '操作', render: (_, row) => <Button size="small" onClick={() => { ruleForm.setFieldsValue(row); setRuleOpen(true) }}>编辑</Button> }]} />
       <Typography.Title level={5} style={{ marginTop: 24 }}>告警记录</Typography.Title>
@@ -372,6 +401,12 @@ function GasView() {
           <Form.Item name="amount" label="补水金额（TRX）" rules={[{ required: true }, { pattern: /^(?:0|[1-9]\d*)(?:\.\d+)?$/, message: '请输入十进制正数' }]}><Input /></Form.Item>
           <Form.Item name="operatorToken" label="操作员 Token" rules={[{ required: true }]}><Input.Password autoComplete="off" /></Form.Item>
           <Form.Item name="note" label="备注"><Input /></Form.Item>
+        </Form>
+      </Modal>
+      <Modal title="CatFee 自动补水设置" open={autoTopupOpen} onCancel={() => setAutoTopupOpen(false)} onOk={submitAutoTopup} destroyOnClose>
+        <Form form={autoTopupForm} layout="vertical">
+          <Form.Item name="autoTopupEnabled" label="开启自动补水" valuePropName="checked"><Input type="checkbox" /></Form.Item>
+          <Form.Item name="topupAmount" label="单次补水目标值（TRX，可选）"><InputNumber min={0} style={{ width: '100%' }} /></Form.Item>
         </Form>
       </Modal>
     </ProCard>

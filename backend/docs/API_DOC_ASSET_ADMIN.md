@@ -8,7 +8,7 @@
 > **接口前缀**：`/api/trade-payment/paymentApi`
 > **鉴权**：Worker 侧要求 `X-API-Key: <ADMIN_API_KEY>`；经 `manager.mullet.top` 或 `manager-test.mullet.top` 网关调用时**网关自动注入该头，调用方无需携带**（直连 Worker 源地址时仍需自带）。人工 Gas 补水在此基础上还要求 `X-Operator-Token: <operatorId>:<operatorKey>` 和 `X-Idempotency-Key`；网关不会自动注入操作员 token。
 > **Admin API Key**：`<ADMIN_API_KEY>`（由 `ADMIN_API_KEY` 环境变量控制，可通过 `wrangler secret put ADMIN_API_KEY` 更换；来源：`mpx-trade` Java 服务 `application-dev.yml` → `mullet.backend.api-key`）
-> **文档版本**：v1.2（V4.4 资产工作台后端契约）
+> **文档版本**：v1.3（V4.4 资产工作台后端接口）
 > **参考**：本文档样式与字段口径对齐 `API_DOC_FRONTEND.md`
 
 **curl 示例（推荐：经管理后台网关，nginx 自动注入 X-API-Key）**：
@@ -146,6 +146,28 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" \
 
 `rules.records`、`alerts.records`、`topups.records` 分别来自 `gas_monitor_rules`、`gas_monitor_alerts`、`gas_topup_records`。此 GET 接口不会触发补水或任何链上写操作。
 
+`data.autoTopup` 字段（原型「自动补水设置」按钮对应的当前状态）：
+
+```json
+{
+  "autoTopup": {
+    "global": true,
+    "accounts": [
+      { "accountKey": "catfee", "coinKey": "TRX", "override": true, "topupAmount": "10" }
+    ]
+  }
+}
+```
+
+| 字段 | 说明 |
+|------|------|
+| `global` | env `GAS_WALLET_AUTO_TOPUP_ENABLED` 的当前值（默认 `true`） |
+| `accounts[].accountKey` | 服务方级别键，当前仅 `catfee` 会被 cron 巡检实际消费 |
+| `accounts[].override` | 管理端显式设置的开关；`null`/缺失 = 未设置过，跟随 `global` |
+| `accounts[].topupAmount` | 管理端设置的单次补水目标值（仅作展示，暂未接入执行器的资助额度） |
+
+⚠️ **Activation Gas Wallet 没有自动补水巡检逻辑**——`checkAndTopUpGasWallet` 的资助目标列表当前只有 CatFee 一项；Activation 只能通过 [0.2.3 人工补水](#023-post-gasmonitortopup) 操作，`accounts` 里不会出现 `accountKey=activation` 的行。
+
 ### 0.2.1 POST /gas/monitor/rule/save
 
 保存 P1/P2 监控规则，不触发资金操作。
@@ -169,7 +191,32 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" \
 
 `p1Operator`/`p2Operator` 当前保存 `lte` 和 `gte_percent`；监控执行器目前只对 `lte` 余额规则执行告警，`gte_percent` 规则需要对应服务方的额度百分比指标适配器后才会生效。
 
-### 0.2.2 POST /gas/monitor/topup
+### 0.2.2 POST /gas/monitor/auto-topup/save
+
+**自动补水设置**（原型 Gas 监控表格「自动补水设置」按钮）。仅保存偏好，不触发资金操作，也不会立即执行补水——生效时机是下一轮 cron 巡检（`checkAndTopUpGasWallet`）。
+
+**请求体**：
+
+```json
+{ "accountKey": "catfee", "coinKey": "TRX", "autoTopupEnabled": true, "topupAmount": "10" }
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `accountKey` | string | 是 | **只接受 `'catfee'`**；其他值一律 400（无自动巡检逻辑可消费，防止误配置） |
+| `coinKey` | string | 是 | 当前仅 `TRX` |
+| `autoTopupEnabled` | boolean | 是 | 该账户是否开启自动补水；`false` 时该账户永远不自动补水，无论全局开关状态 |
+| `topupAmount` | string | 否 | 单次补水目标值（TRX），暂仅作展示 |
+
+**返回**：`{ "success": true, "data": { "accountKey", "coinKey", "autoTopupEnabled", "topupAmount" } }`
+
+**生效逻辑**（`gas_monitor_rules.auto_topup_override`）：
+
+- 从未调用过本接口 → `override=NULL` → 跟随 env `GAS_WALLET_AUTO_TOPUP_ENABLED` 全局开关（默认 `true`）
+- 调用过 → `override=true/false` → 覆盖全局开关，仅对该账户生效
+- 这个可空覆盖位是刻意设计：早期迁移曾给该字段设 `NOT NULL DEFAULT false`，会让所有既有账户在迁移执行的瞬间被静默改成"关闭自动补水"，即使生产 env 是 `true`。现在只有管理员真正点过这个按钮，才会覆盖全局默认行为。
+
+### 0.2.3 POST /gas/monitor/topup
 
 人工 Gas 补水。除共享管理鉴权外，必须提供按人分发的操作员 token；body 中不得传 `operator` 作为身份来源。
 
@@ -991,10 +1038,14 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 
 | 字段 | 说明 |
 |------|------|
+| `tradeAccountId` | 该收款地址关联的交易账户 ID；未能匹配到账户时为 `null` |
 | `address` | 收款地址 |
 | `chainNetwork` | 链网络 |
 | `token` | 币种 |
 | `pendingAmount` | 该分组待上账数额（人类可读，4 位小数） |
+| `minThreshold` | 该链+币种的最低上账额（`token_configs.min_deposit_amount`），未配置为 `0` |
+| `progressPercent` | `min(100, round(pendingAmount / minThreshold * 100))`；`minThreshold=0` 时无意义，前端应展示 `--` |
+| `differenceToMin` | `max(0, minThreshold - pendingAmount)`，4 位小数字符串，对应原型「差 7.50」展示 |
 | `orderCount` | 关联链上订单数 |
 | `lastUpdated` | 最后更新时间（ms，取 `confirmedAt ?? createdAt` 最大值） |
 
@@ -1005,13 +1056,28 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
   "success": true,
   "data": {
     "records": [
-      { "address": "0x4f21...3dgew1", "chainNetwork": "Ethereum", "token": "USDT",
-        "pendingAmount": "0.7100", "orderCount": 4, "lastUpdated": 1767065966000 }
+      { "tradeAccountId": "TA-10086", "address": "0x4f21...3dgew1", "chainNetwork": "Ethereum", "token": "USDT",
+        "pendingAmount": "0.7100", "minThreshold": 5, "progressPercent": 14, "differenceToMin": "4.2900",
+        "orderCount": 4, "lastUpdated": 1767065966000 }
     ],
     "total": 43, "current": 1, "pageSize": 20, "pages": 3
   }
 }
 ```
+
+---
+
+### 4.2a GET /pendingCredit/export
+
+**导出 CSV**（原型主表格「导出」按钮）。查询参数与 [4.2](#42-get-pendingcreditlist) 相同（`address`/`chainNetwork`/`token`），但不分页，一次性导出全部匹配分组。
+
+**返回**：`text/csv` 附件，`Content-Disposition: attachment; filename="pending-credit-{date}.csv"`，列为：
+
+```
+tradeAccountId,address,chainNetwork,token,pendingAmount,minThreshold,progressPercent,differenceToMin,orderCount,lastUpdated
+```
+
+该接口只读，不触发链上或数据库写操作。
 
 ---
 
@@ -1143,13 +1209,31 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 | `agentRebate` | 代理商返佣支出累计（`musd_transactions` confirmed 且 `type=agent_rebate` 合计，历史流水） |
 | `activityIssued` | 活动发放累计（`musd_transactions` confirmed 且 `type=activity` 合计，历史流水） |
 | `userWalletBalance` | 用户钱包余额 = `circulation` − 平台四个备付金钱包（musd_manager/musd_ld/musd_agent/musd_activity）当前链上余额之和 |
+| `wallets` | 平台备付金钱包明细数组（musd_manager/musd_ld/musd_agent/musd_activity + musd_treasury），见下表 |
+| `typeBreakdown` | 按交易类型汇总（入金/出金/交易结算/代理商返佣提现/活动/其他），过滤掉金额和笔数都为 0 的类型 |
+| `successRate` | 链上交易成功率（%），字符串，1 位小数；`confirmed / (confirmed + confirmation_failed)`；分母为 0（尚无终态交易）时为 `null` |
+| `onchainStats` | `{ confirmedCount, failedCount, pendingCount }`，按 `musd_transactions.status` 汇总的链上确认统计 |
 | `updatedAt` | 更新时间（ms） |
+
+`wallets[]` 每项字段：
+
+| 字段 | 说明 |
+|------|------|
+| `type` | `musd_manager` / `musd_ld` / `musd_agent` / `musd_activity` / `musd_treasury` |
+| `walletName` / `address` | 钱包名称 / 地址；未配置为 `null` |
+| `balance` | 当前链上 MUSD 余额；查询失败为 `null`，见 `error` |
+| `outflow7d` | 近 7 日出账（该地址作为 `from_address` 的 confirmed 流水合计，4 位小数字符串），无出账为 `"0.0000"` |
 
 ```json
 { "success": true, "data": { "walletAddress": "MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd",
   "circulation": "9989.8000", "totalMinted": "3239.3010", "totalBurned": "463.8704",
   "pendingBurn": "0.0000", "holderCount": 17, "agentRebate": "0.4700",
   "activityIssued": "184.6800", "userWalletBalance": "1478.2730",
+  "wallets": [ { "type": "musd_manager", "walletName": "MUSD 管理钱包", "address": "MUeK...",
+    "balance": 1200.5, "error": null, "outflow7d": "45.2000" } ],
+  "typeBreakdown": [ { "type": "issue", "label": "入金", "amount": 320.5, "count": 12 } ],
+  "successRate": "98.5",
+  "onchainStats": { "confirmedCount": 132, "failedCount": 2, "pendingCount": 3 },
   "updatedAt": 1783440302207 } }
 ```
 
@@ -1308,5 +1392,7 @@ LB/LD 归集金库（各链稳定币+gas+MUSD 温钱包）、出金热钱包(L1)
 | `0009_v44_gas_monitor.sql` | Gas 规则、告警、补水审计、服务方每日消耗和默认规则 |
 | `0010_asset_daily_snapshots.sql` | 资产 14 日趋势快照 |
 | `0011_gas_topup_idempotency.sql` | 人工补水审计幂等键唯一索引 |
+| `0012_gas_rule_auto_topup.sql` | ⚠️ **已废弃，不要依赖**：新增 `auto_topup_enabled INTEGER NOT NULL DEFAULT 0`。该默认值会让迁移执行瞬间把所有既有规则行的自动补水静默改为「关闭」，与当时生产 env 的 `true` 行为不符。代码已不读写此列，仅为兼容历史 schema 保留，见 0013。 |
+| `0013_gas_rule_auto_topup_override.sql` | **当前生效**：新增可空覆盖列 `auto_topup_override INTEGER`（无默认值）。`NULL` = 跟随全局 env `GAS_WALLET_AUTO_TOPUP_ENABLED`；`true`/`false` = 管理员通过 [`POST /gas/monitor/auto-topup/save`](#022-post-gasmonitorauto-topupsave) 显式覆盖。**部署本文档描述的代码前必须先在生产/测试/开发三套 D1 都执行本迁移**，否则读写 `autoTopupOverride` 会因列不存在而报错。 |
 
 迁移只增加 V4.4 所需的表/字段/索引和默认规则，不执行人工补水、MUSD 发放、归集或其他资金操作。
