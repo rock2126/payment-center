@@ -27,6 +27,7 @@ import { completeDeposit } from './ledger';
 import { issueMusdToUser } from './deposit-issuance';
 import { getUserMusdWallet } from './musd';
 import { resolveSourceChainInfo } from '../routes/deposit-monitor';
+import { formatBaseUnitsFixed, USDC_DECIMALS } from '../utils/amount';
 
 export interface ManualCreditParams {
   tradeAccountId: string;
@@ -35,6 +36,7 @@ export interface ManualCreditParams {
   tokenId?: string;  // 默认 SOL_USDC
   chainId?: string;  // 默认 SOL
   note?: string;
+  dryRun?: boolean;  // 仅校验与预览，不占锁、不发币、不写账
 }
 
 export interface ManualCreditResult {
@@ -46,6 +48,8 @@ export interface ManualCreditResult {
   depositId?: string;
   error?: string;
   hint?: string;
+  dryRun?: boolean;
+  preview?: Record<string, unknown>;
 }
 
 /**
@@ -87,6 +91,39 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
     return { ok: false, status: 409, error: '该TxHash为未达最低入金额的累计中入金，累计达标后将自动发放，不可单独补发（防双计）' };
   }
 
+  const musdWallet = await getUserMusdWallet(env, tradeAccountId);
+  if (!musdWallet) {
+    return { ok: false, status: 400, error: `No MUSD wallet for tradeAccountId=${tradeAccountId}` };
+  }
+
+  // trade-core 的回调校验要求 contractAddress 非空（留空会被拒绝、Java 端无限重试）
+  const chainLower = ({ SOL: 'solana', ETH: 'ethereum', TRON: 'tron', BSC: 'bsc' } as Record<string, string>)[chainId] ?? chainId.toLowerCase();
+  const tokenSymbol = tokenId.split('_').pop() ?? 'USDC';
+  const { chainNetwork, contractAddress } = resolveSourceChainInfo(chainLower, tokenSymbol);
+  const musdIssueTxKey = `musdissue_${refTxHash.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
+
+  if (params.dryRun) {
+    return {
+      ok: true,
+      status: 200,
+      dryRun: true,
+      preview: {
+        tradeAccountId,
+        amountMicro: amountBn.toString(),
+        amount: formatBaseUnitsFixed(amountBn, USDC_DECIMALS),
+        tokenId,
+        chainId,
+        chainNetwork,
+        contractAddress,
+        musdAddress: musdWallet.address,
+        safeheronCustomerRefId: musdIssueTxKey,
+        refTxHash,
+        sourceTransactionVerified: false,
+        mutations: ['issue_musd', 'insert_chain_deposit', 'credit_user_ledger', 'insert_musd_deposit'],
+      },
+    };
+  }
+
   // 短并发锁（120s）：仅防同一 ref 并发双发
   const lockKey = `musd:mc:lock:${refTxHash}`;
   if (await env.stateStore?.get(lockKey)) {
@@ -99,24 +136,11 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
   // 补单 ↔ 自动上账的双发竞态（扫描器先跑则本函数会被 musd_deposit 幂等/IN_PIPELINE 拦住）。
   await env.stateStore?.put(`musd:mint:dedup:${refTxHash}`, '1', { expirationTtl: 86400 * 7 });
 
-  const musdWallet = await getUserMusdWallet(env, tradeAccountId);
-  if (!musdWallet) {
-    await env.stateStore?.delete(lockKey);
-    return { ok: false, status: 400, error: `No MUSD wallet for tradeAccountId=${tradeAccountId}` };
-  }
-
-  // trade-core 的回调校验要求 contractAddress 非空（留空会被拒绝、Java 端无限重试）
-  const chainLower = ({ SOL: 'solana', ETH: 'ethereum', TRON: 'tron', BSC: 'bsc' } as Record<string, string>)[chainId] ?? chainId.toLowerCase();
-  const tokenSymbol = tokenId.split('_').pop() ?? 'USDC';
-  const { chainNetwork, contractAddress } = resolveSourceChainInfo(chainLower, tokenSymbol);
-  // musdissue_ 前缀：webhook（safeheron/webhook.handler.ts 4.5 节）按此匹配、回填真实链上 tx 并翻 confirmed
-  const musdIssueTxKey = `musdissue_${refTxHash.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
-
   // 落 pending（唯一键 depositTxHash，重试不会重复插）
   await mdDb.insert(mdSchema.musdDeposits).values({
     tradeAccountId,
     musdAddress: musdWallet.address,
-    amount: (Number(amountBn) / 1_000_000).toFixed(6),
+    amount: formatBaseUnitsFixed(amountBn, USDC_DECIMALS),
     coinKey: tokenId,
     depositTxHash: refTxHash,
     safeheronTxKey: musdIssueTxKey,

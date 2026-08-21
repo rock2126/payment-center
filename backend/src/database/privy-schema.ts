@@ -792,6 +792,8 @@ export const musdTransactions = sqliteTable("musd_transactions", {
   amount:      text("amount").notNull().default("0"),    // 交易数量（MUSD，6位精度整数字符串）
   gasFee:      text("gas_fee"),                          // Gas费（SOL）
   memo:        text("memo"),                             // 业务审计 Memo（如 pnl/carry/fee/net）
+  tradeAccountId: text("trade_account_id"),              // 关联交易账户（可空，历史链上回填可能无法解析）
+  relatedOrderId: text("related_order_id"),              // 关联业务订单/流水号
   // status: pending_packing | packing_failed | packing_success | on_chain_confirming | confirmed | confirmation_failed
   status:      text("status").notNull().default("pending_packing"),
   // type: issue(发放) | recycle(回收) | trade_settlement(交易结算) |
@@ -869,6 +871,8 @@ export const collectionTransactions = sqliteTable("collection_transactions", {
   toWallet:        text("to_wallet"),                      // 归集到账钱包地址
   amount:          text("amount").notNull().default("0"),  // 归集数量（USDC，6位精度字符串）
   gasFee:          text("gas_fee"),                        // Gas费（SOL）
+  errCode:         text("err_code"),                       // 结构化失败码（如 SWEEP_FAILED / CHAIN_REVERT）
+  errMsg:          text("err_msg"),                        // 原始失败原因（截断后落库，供运维排查）
   // status: pending_packing | packing_failed | packing_success | on_chain_confirming | confirmed | confirmation_failed
   status:          text("status").notNull().default("pending_packing"),
   collectedAt:     integer("collected_at"),                // 归集时间 ms
@@ -895,7 +899,9 @@ export const gasTransactions = sqliteTable("gas_transactions", {
   txHash:         text("tx_hash"),                         // TxHash
   chainId:        text("chain_id").notNull(),              // SOL | ETH | TRON | BNB
   provider:       text("provider").notNull().default("unknown"), // privy-gas-sponsorship | catfee | tronsave | safeheron-gas-service | gas-wallet
-  // txType: open_position | close_position | transfer | deposit | withdrawal | collection（归集）
+  accountKey:     text("account_key"),                     // Gas 账户稳定标识，用于账户级汇总/钻取
+  accountName:    text("account_name"),                    // Gas 账户展示名（写入时快照）
+  // txType: open_position | close_position | transfer | deposit | withdrawal | collection | activation（TRON 地址激活）
   txType:         text("tx_type").notNull(),
   token:          text("token"),                           // 交易币种（MUSD / USDC / USDT）
   gasCurrency:    text("gas_currency"),                    // Gas费币种（SOL / ETH / TRX / BNB）
@@ -1125,6 +1131,8 @@ export const collectionStrategies = sqliteTable("collection_strategies", {
   maxWalletsPerTask: integer("max_wallets_per_task").notNull().default(20),  // 单次最大钱包数
   intervalMinutes:  integer("interval_minutes").notNull().default(1440),     // 归集任务间隔（min），默认一天一次
   maxGasFee:        text("max_gas_fee"),                       // Gas费最大可接受值
+  note:             text("note"),                              // 运营用途/审计说明
+  updatedBy:        text("updated_by"),                        // 最近修改人
   lastRunAt:        integer("last_run_at"),                    // 上次执行该策略的时间 ms（间隔触发游标）
   lastImmediateScanAt: integer("last_immediate_scan_at"),       // 上次最高存储值超限巡检时间 ms（与常规间隔独立）
   // status: active（启用）| disabled（禁用）
@@ -1133,6 +1141,7 @@ export const collectionStrategies = sqliteTable("collection_strategies", {
   updatedAt:        integer("updated_at").notNull().$defaultFn(() => Date.now()),
 }, (t) => ({
   idxStrategyId: index("idx_cs_strategy_id").on(t.strategyId),
+  uniqChainToken: uniqueIndex("idx_cs_chain_token_unique").on(t.chainId, t.token),
   idxChain:      index("idx_cs_chain").on(t.chainId),
   idxStatus:     index("idx_cs_status").on(t.status),
 }));

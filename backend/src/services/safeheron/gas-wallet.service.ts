@@ -190,6 +190,31 @@ export interface ManualGasTopUpResult {
   method: 'manual-vault' | 'manual-whitelist';
 }
 
+export type GasTopUpErrorCode =
+  | 'UNSUPPORTED_COIN'
+  | 'INVALID_AMOUNT'
+  | 'DATABASE_UNAVAILABLE'
+  | 'SOURCE_ACCOUNT_UNAVAILABLE'
+  | 'TARGET_NOT_CONFIGURED'
+  | 'WHITELIST_NOT_CONFIGURED'
+  | 'WHITELIST_NOT_APPROVED'
+  | 'TARGET_ADDRESS_REJECTED'
+  | 'INSUFFICIENT_BALANCE'
+  | 'PROVIDER_REQUEST_FAILED'
+  | 'AUDIT_WRITE_FAILED';
+
+export class GasTopUpError extends Error {
+  constructor(
+    readonly errCode: GasTopUpErrorCode,
+    readonly httpStatus: 400 | 409 | 422 | 500 | 502 | 503,
+    message: string,
+    readonly retryable = false,
+  ) {
+    super(message);
+    this.name = 'GasTopUpError';
+  }
+}
+
 /** 仅匹配本环境固定配置的 Gas 资助目标，不返回其他 Safeheron 白名单。 */
 export async function getGasWalletTargetWhitelists(env: Env): Promise<GasWalletTargetWhitelist[]> {
   // 凭证检查：prod 用主凭证（SAFEHERON_API_KEY），test/dev 用 Gas 凭证（SAFEHERON_GAS_*）。
@@ -261,7 +286,7 @@ async function validateSponsorshipTarget(
     address: '',
   });
   if (whitelist.whitelistStatus !== 'APPROVED' || whitelist.address?.toLowerCase() !== address.toLowerCase()) {
-    throw new Error('目标 Safeheron 白名单未审批或地址不匹配');
+    throw new GasTopUpError('WHITELIST_NOT_APPROVED', 422, '目标 Safeheron 白名单未审批或地址不匹配');
   }
   const checked = await client.post<{ addressValid?: boolean; amlValid?: boolean; contract?: boolean }>('/v1/coin/address/check', {
     coinKey: spec.coinKey,
@@ -271,7 +296,9 @@ async function validateSponsorshipTarget(
     checkContract: true,
   });
   if (!checked.addressValid || checked.amlValid === false || checked.contract) {
-    throw new Error(
+    throw new GasTopUpError(
+      'TARGET_ADDRESS_REJECTED',
+      422,
       `目标地址检查未通过（addressValid=${String(checked.addressValid)}, amlValid=${String(checked.amlValid)}, contract=${String(checked.contract)}）`,
     );
   }
@@ -282,19 +309,24 @@ export async function manuallyTopUpGasWallet(
   env: Env,
   params: ManualGasTopUpParams,
 ): Promise<ManualGasTopUpResult> {
-  if (params.coinKey !== 'TRX') throw new Error(`不支持人工补水币种: ${params.coinKey}`);
+  if (params.coinKey !== 'TRX') throw new GasTopUpError('UNSUPPORTED_COIN', 400, `不支持人工补水币种: ${params.coinKey}`);
 
   let amount: Decimal;
   try {
     amount = new Decimal(params.amount);
   } catch {
-    throw new Error('amount 必须是十进制正数');
+    throw new GasTopUpError('INVALID_AMOUNT', 400, 'amount 必须是十进制正数');
   }
-  if (!amount.isFinite() || !amount.isPositive()) throw new Error('amount 必须是十进制正数');
+  if (!amount.isFinite() || !amount.isPositive()) throw new GasTopUpError('INVALID_AMOUNT', 400, 'amount 必须是十进制正数');
   const normalizedAmount = amount.toFixed();
   const db = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
-  if (!db) throw new Error('D1_SAFEHERON_DATABASE not configured');
-  const accountKey = await discoverGasWalletAccountKey(env);
+  if (!db) throw new GasTopUpError('DATABASE_UNAVAILABLE', 503, 'D1_SAFEHERON_DATABASE not configured', true);
+  let accountKey: string;
+  try {
+    accountKey = await discoverGasWalletAccountKey(env);
+  } catch (error) {
+    throw new GasTopUpError('SOURCE_ACCOUNT_UNAVAILABLE', 503, error instanceof Error ? error.message : 'Gas Wallet account unavailable', true);
+  }
   const activationWalletId = String(env.SAFEHERON_TRON_ACTIVATE_WALLET_ID ?? '').trim();
   const activationWalletAddress = String(env.SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS ?? '').trim();
   const catfeeAddress = String(env.CATFEE_RECHARGE_ADDRESS ?? '').trim();
@@ -304,29 +336,36 @@ export async function manuallyTopUpGasWallet(
   const destinationAddress = params.target === 'activation'
     ? activationWalletAddress
     : params.target === 'catfee' ? catfeeAddress : tronsaveAddress;
-  if (!destinationAddress) throw new Error('补水目标未配置');
-  if (params.target === 'activation' && !activationWalletId) throw new Error('SAFEHERON_TRON_ACTIVATE_WALLET_ID 未配置');
-  if (params.target === 'catfee' && !catfeeWhitelistKey) throw new Error('CATFEE_RECHARGE_WHITELIST_KEY 未配置');
-  if (params.target === 'tronsave' && !tronsaveWhitelistKey) throw new Error('TRONSAVE_RECHARGE_WHITELIST_KEY 未配置');
+  if (!destinationAddress) throw new GasTopUpError('TARGET_NOT_CONFIGURED', 503, '补水目标未配置');
+  if (params.target === 'activation' && !activationWalletId) throw new GasTopUpError('TARGET_NOT_CONFIGURED', 503, 'SAFEHERON_TRON_ACTIVATE_WALLET_ID 未配置');
+  if (params.target === 'catfee' && !catfeeWhitelistKey) throw new GasTopUpError('WHITELIST_NOT_CONFIGURED', 503, 'CATFEE_RECHARGE_WHITELIST_KEY 未配置');
+  if (params.target === 'tronsave' && !tronsaveWhitelistKey) throw new GasTopUpError('WHITELIST_NOT_CONFIGURED', 503, 'TRONSAVE_RECHARGE_WHITELIST_KEY 未配置');
 
-  const balances = await getGasWalletBalances(env, accountKey);
+  let balances: Awaited<ReturnType<typeof getGasWalletBalances>>;
+  try {
+    balances = await getGasWalletBalances(env, accountKey);
+  } catch (error) {
+    throw new GasTopUpError('SOURCE_ACCOUNT_UNAVAILABLE', 502, error instanceof Error ? error.message : 'Gas Wallet balance query failed', true);
+  }
   const coin = balances.find((candidate) => candidate.coinKey === 'TRX');
   const available = new Decimal(coin?.availableBalance ?? coin?.coinBalance ?? coin?.balance ?? '0');
   if (available.lt(amount)) {
-    throw new Error(`Gas Wallet 余额不足: available=${available.toFixed()} TRX`);
+    throw new GasTopUpError('INSUFFICIENT_BALANCE', 409, `Gas Wallet 余额不足: available=${available.toFixed()} TRX`);
   }
 
   const txService = createGasWalletTxService(env);
-  const tx = params.target === 'activation'
-    ? await txService.sweepToHotWallet({
+  let tx: Awaited<ReturnType<typeof txService.sweepToHotWallet>>;
+  try {
+    tx = params.target === 'activation'
+      ? await txService.sweepToHotWallet({
         userAccountKey: accountKey,
         hotWalletAccountKey: activationWalletId,
         coin: 'TRX',
         amount: normalizedAmount,
         note: (params.note ?? `Manual Activation Gas Wallet top-up by ${params.operator}`).slice(0, 180),
         idempotencyKey: params.idempotencyKey,
-      })
-    : await (async () => {
+        })
+      : await (async () => {
         const source = params.target === 'catfee' ? 'catfee' : 'tronsave';
         const providerSpec = NATIVE_COINS.find((candidate) => candidate.targetBalanceSource === source)!;
         const whitelistKey = params.target === 'catfee' ? catfeeWhitelistKey : tronsaveWhitelistKey;
@@ -341,7 +380,11 @@ export async function manuallyTopUpGasWallet(
           note: (params.note ?? `Manual ${params.target === 'catfee' ? 'CatFee' : 'TronSave'} top-up by ${params.operator}`).slice(0, 180),
           idempotencyKey: params.idempotencyKey,
         });
-      })();
+        })();
+  } catch (error) {
+    if (error instanceof GasTopUpError) throw error;
+    throw new GasTopUpError('PROVIDER_REQUEST_FAILED', 502, error instanceof Error ? error.message : 'Safeheron top-up request failed', true);
+  }
 
   try {
     await db.insert(gasTopupRecords).values({
@@ -359,7 +402,9 @@ export async function manuallyTopUpGasWallet(
   } catch (error: any) {
     // A concurrent retry may have completed the same audit insert. The Safeheron
     // transaction is already idempotent; do not turn that retry into a second audit row.
-    if (!String(error?.message ?? error).toLowerCase().includes('unique')) throw error;
+    if (!String(error?.message ?? error).toLowerCase().includes('unique')) {
+      throw new GasTopUpError('AUDIT_WRITE_FAILED', 500, '补水交易已提交，但审计记录写入失败；请使用同一幂等键重试', true);
+    }
   }
 
   return {
@@ -390,6 +435,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
   // GAS_WALLET_AUTO_TOPUP_ENABLED 全局开关（缺省 false）。
   const globalAutoTopup = env.GAS_WALLET_AUTO_TOPUP_ENABLED === 'true';
   const dbForRules = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
+  let ruleQueryFailed = false;
   const autoTopupRules = dbForRules
     ? await dbForRules.select({
         accountKey: gasMonitorRules.accountKey,
@@ -401,8 +447,13 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
         autoTopupTarget: gasMonitorRules.autoTopupTarget,
         autoTopupMaxOnce: gasMonitorRules.autoTopupMaxOnce,
         autoTopupMaxDay: gasMonitorRules.autoTopupMaxDay,
-      }).from(gasMonitorRules).all().catch(() => [])
+      }).from(gasMonitorRules).all().catch((error) => {
+        ruleQueryFailed = true;
+        console.error(`[GasWallet] 自动补水规则读取失败，按关闭处理: ${error instanceof Error ? error.message : error}`);
+        return [];
+      })
     : [];
+  if (!dbForRules) ruleQueryFailed = true;
 
   let accountKey: string;
   let balances: CoinInfoResponse[];
@@ -489,7 +540,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
       // per-account 显式覆盖优先（按 ruleAccountKey 匹配，不是中央 Gas Wallet 的 accountKey）；
       // 未设置过（NULL）时回退全局 env 开关。
       const ruleRow = acctRule;
-      const accountAutoTopup = resolveAccountAutoTopup(ruleRow, globalAutoTopup);
+      const accountAutoTopup = !ruleQueryFailed && resolveAccountAutoTopup(ruleRow, globalAutoTopup);
 
       // 单次补水量（V4.4 管理端参数覆盖 env 固定量）：
       //   1. 「补至目标值」模式：sendAmount = target - 目标当前余额；
@@ -525,7 +576,9 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
             error = `已达单日自动补水上限 ${ruleRow.autoTopupMaxDay} ${spec.label}（今日已补 ${spentToday.toString()}），本轮跳过`;
           }
         } catch (e) {
-          console.warn(`[GasWallet] 单日补水上限检查失败（放行）: ${e instanceof Error ? e.message : e}`);
+          dailyCapHit = true;
+          error = `单日补水上限检查失败，已按安全策略拒绝自动补水：${e instanceof Error ? e.message : e}`;
+          console.error(`[GasWallet] ${error}`);
         }
       }
 

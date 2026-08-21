@@ -9,8 +9,9 @@
  *   - 单次最大钱包数（max_wallets_per_task）
  * 触发归集，并把每笔结果写入 collection_tasks / collection_transactions，供后台「归集任务/归集明细」展示。
  *
- * 安全兜底：若一条 active 策略都没有，按默认 (chainId,token) 组合逐个走 executeCollection
- * 全量归集（FALLBACK_STRATEGY_PAIRS），同样走完整审计，
+ * 安全兜底：仅当策略表尚未初始化（一条策略都没有）时，才按默认
+ * (chainId,token) 组合逐个走 executeCollection 全量归集。只要策略表已有数据，
+ * 「全部 disabled」就表示运营明确要求停止自动归集，不能再触发兜底资金动作。
  *
  * 复用：executeCollection() 同时被「手动归集」（管理后台批量勾选）调用，立即建任务执行。
  */
@@ -23,8 +24,18 @@ import { sendLarkAlert } from '../services/hot-wallet-monitor';
 import { toGasDisplay } from '../utils/chain-gas-display';
 import {
   sweepSolanaTokens, sweepEvmTokens, sweepTronUsdt, sweepEvmNative, sweepTronNative,
-  type SweepRecord, type SweepOpts,
+  type SweepRecord, type SweepGasRecord, type SweepOpts,
 } from './wallet-sweep';
+
+const GAS_ACCOUNT_NAMES: Record<string, string> = {
+  'privy-gas-sponsorship': 'Privy Gas Sponsorship',
+  catfee: 'CatFee',
+  tronsave: 'TronSave',
+  'safeheron-gas-service': 'Safeheron Gas Service',
+  'safeheron-activation-gas-wallet': 'Safeheron Activation Gas Wallet',
+  'gas-wallet': 'Safeheron Gas Wallet',
+  unknown: 'Unknown',
+};
 
 // 兜底路径覆盖的 (chainId, token) 组合——与生产已配置的 7 条策略保持一致，
 // 策略表清空/查询异常时至少能按这个默认组合继续归集，同时走完整审计。
@@ -237,12 +248,16 @@ export async function estimateCollectionGasFee(
  * - EVM：估算一笔 ERC-20 转账的 native 费用。
  * - SOL：base fee + 最近优先费中位数估算。
  * - TRON：按链参数 getEnergyFee 估算无委托能量时的最坏成本。
- * 任何查询失败一律 fail-open（放行，仅记录警告）——闸门是节流优化，不应阻塞归集主流程。
+ * 策略配置了 maxGasFee 后，查询失败一律 fail-closed（暂停并告警）。否则 RPC 故障时
+ * 恰好绕过运营设置的成本上限，可能在费用异常时继续执行资金动作。
  */
 async function gasGateOk(env: Env, chainId: string, maxGasFee: string | null): Promise<boolean> {
   if (!maxGasFee) return true;
   const max = parseFloat(maxGasFee);
-  if (!isFinite(max) || max <= 0) return true;
+  if (!isFinite(max) || max <= 0) {
+    console.error(`[CollectionExec] gas 闸门配置非法：chain=${chainId} maxGasFee=${maxGasFee}，暂停归集`);
+    return false;
+  }
 
   const c = chainId.toUpperCase();
 
@@ -259,8 +274,8 @@ async function gasGateOk(env: Env, chainId: string, maxGasFee: string | null): P
       }
       return true;
     } catch (e: any) {
-      console.warn(`[CollectionExec] gas 闸门查询失败（放行）: ${e.message}`, e);
-      return true;
+      console.error(`[CollectionExec] gas 闸门查询失败（暂停）: ${e.message}`, e);
+      return false;
     }
   }
 
@@ -273,8 +288,8 @@ async function gasGateOk(env: Env, chainId: string, maxGasFee: string | null): P
       }
       return true;
     } catch (e: any) {
-      console.warn(`[CollectionExec] SOL gas 闸门查询失败（放行）: ${e.message}`, e);
-      return true;
+      console.error(`[CollectionExec] SOL gas 闸门查询失败（暂停）: ${e.message}`, e);
+      return false;
     }
   }
 
@@ -287,12 +302,13 @@ async function gasGateOk(env: Env, chainId: string, maxGasFee: string | null): P
       }
       return true;
     } catch (e: any) {
-      console.warn(`[CollectionExec] TRON gas 闸门查询失败（放行）: ${e.message}`, e);
-      return true;
+      console.error(`[CollectionExec] TRON gas 闸门查询失败（暂停）: ${e.message}`, e);
+      return false;
     }
   }
 
-  return true;
+  console.error(`[CollectionExec] gas 闸门不支持链 ${chainId}，已配置 maxGasFee 时暂停归集`);
+  return false;
 }
 
 export interface ExecuteCollectionParams {
@@ -312,9 +328,10 @@ export interface ExecuteCollectionParams {
 /**
  * 执行一次归集：建任务 → 调 sweep → 回填任务计数。
  *
- * ⚠️ 记录是"写穿式"（write-through）：sink 在 sweep 广播后**立刻**把该笔明细写进
- * collection_transactions（状态多为 on_chain_confirming），任务行也在第一笔明细出现时
- * 才建（策略空轮不刷任务列表）。这样即使执行中途被截断（实测：trade-solana 触发的
+ * ⚠️ 记录是"写穿式"（write-through）：资金动作前先建 running 任务占位，sink 在 sweep
+ * 广播后**立刻**把该笔明细写进 collection_transactions（状态多为 on_chain_confirming）。
+ * 正常空轮结束后再删掉占位，避免刷任务列表；异常中断则保留 running 行供排查。这样即使
+ * 执行中途被截断（实测：trade-solana 触发的
  * HTTP tick 在客户端超时断开后被 Workers 取消，2026-07-06 两笔 ETH USDT 归集广播成功
  * 但账全丢），已广播的记录也已持久化，回执由 collection-receipt-reconciler 异步推进。
  * 同时被策略执行器与手动归集调用。
@@ -343,10 +360,12 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
     });
     taskRowCreated = true;
   };
-  if (recordEmpty) await upsertTask();
+  // 所有路径都先落任务占位再触发外部资金动作；不能为了“不展示空轮”把审计写入推迟到广播后。
+  await upsertTask();
 
   const allowChains = chainAliases(params.chainId);
   const records: SweepRecord[] = [];
+  let persistenceFailureCount = 0;
   const sink = async (r: SweepRecord) => {
     // 任务内只收本策略链 + 本币种的记录（sweepEvmTokens 会同时扫 ETH/BSC，需过滤保证任务一致）
     if (!(allowChains.has(r.chainId) && (!params.token || r.token === params.token))) return;
@@ -363,20 +382,29 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
         toWallet:       r.toWallet,
         amount:         r.amountMicro,
         gasFee:         r.gasFee,
+        errCode:        r.errCode ?? null,
+        errMsg:         r.errMsg ?? null,
         status:         r.status,
         collectedAt:    Date.now(),
       });
     } catch (e: any) {
+      persistenceFailureCount += 1;
       console.error(`[CollectionExec] write tx failed (task=${taskId}): ${e.message}`, e);
+      await db.update(collectionTasks).set({
+        status: 'failed',
+        note: `归集已产生链上结果但明细持久化失败（tx=${r.txHash ?? 'unknown'}）：${String(e.message ?? e).slice(0, 300)}`,
+        updatedAt: Date.now(),
+      }).where(eq(collectionTasks.taskId, taskId)).catch(() => {});
       return; // collection_transactions 都没写成功，gas_transactions 用同一个 txId 关联也没有意义
     }
     // 同步写「Gas费钱包管理」页依赖的 gas_transactions；
     // 复用同一个 txId，供 reconciler 拿到最终回执后按 txId 回写 status/gasAmount。
     try {
       const disp = toGasDisplay(r.chainId, r.gasFee);
+      const provider = r.gasProvider ?? 'privy-gas-sponsorship';
       await db.insert(gasTransactions).values({
         txId, txHash: r.txHash, chainId: r.chainId, txType: 'collection', token: r.token,
-        provider: r.gasProvider ?? 'privy-gas-sponsorship',
+        provider, accountKey: provider, accountName: GAS_ACCOUNT_NAMES[provider] ?? provider,
         gasCurrency: disp.currency, gasAmount: disp.amount,
         fromAddress: r.fromAddress, toWallet: r.toWallet, status: r.status, tradedAt: Date.now(),
       });
@@ -384,15 +412,60 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
       console.error(`[CollectionExec] write gas_transactions failed (task=${taskId}): ${e.message}`, e);
     }
   };
+  const gasSink = async (r: SweepGasRecord) => {
+    // TRON 地址只会激活一次，以目标地址构造稳定主键；上游幂等恢复/任务重试不会重复记一笔。
+    const txId = `GACT_${r.toWallet}`;
+    try {
+      await db.insert(gasTransactions).values({
+        txId,
+        txHash: r.txHash,
+        chainId: r.chainId,
+        txType: r.txType,
+        token: r.token,
+        provider: r.provider,
+        accountKey: r.accountKey,
+        accountName: r.accountName ?? GAS_ACCOUNT_NAMES[r.accountKey] ?? r.provider,
+        gasCurrency: r.gasCurrency,
+        gasAmount: r.gasAmount,
+        fromAddress: r.fromAddress,
+        toWallet: r.toWallet,
+        status: r.status,
+        tradedAt: Date.now(),
+      }).onConflictDoUpdate({
+        target: gasTransactions.txId,
+        set: {
+          txHash: r.txHash,
+          provider: r.provider,
+          accountKey: r.accountKey,
+          accountName: r.accountName,
+          status: r.status,
+          updatedAt: Date.now(),
+        },
+      });
+    } catch (e: any) {
+      // 激活交易已经提交，审计落库失败不能假装无事发生；标记任务失败供运维排查。
+      persistenceFailureCount += 1;
+      const note = `TRON 地址激活已提交但 Gas 明细持久化失败（address=${r.toWallet}）：${String(e.message ?? e).slice(0, 300)}`;
+      console.error(`[CollectionExec] ${note}`, e);
+      await db.update(collectionTasks).set({ status: 'failed', note, updatedAt: Date.now() })
+        .where(eq(collectionTasks.taskId, taskId)).catch(() => {});
+    }
+  };
 
   // 熔断名单只约束自动路径；手动归集（管理员点名地址）视为明确的重试意图，不受限制。
   const isManual = params.source === 'manual';
-  const excludeAddresses = isManual ? undefined : await loadExcludedAddresses(env, params.chainId, params.token).catch((e) => {
-    console.warn(`[CollectionExec] 熔断名单查询失败（放行）: ${e.message}`);
-    return undefined;
-  });
+  let excludeAddresses: Set<string> | undefined;
+  try {
+    excludeAddresses = isManual ? undefined : await loadExcludedAddresses(env, params.chainId, params.token);
+  } catch (e: any) {
+    const note = `熔断名单查询失败，自动归集已按安全策略暂停：${String(e.message ?? e).slice(0, 300)}`;
+    await db.update(collectionTasks).set({ status: 'failed', note, updatedAt: Date.now() })
+      .where(eq(collectionTasks.taskId, taskId)).catch(() => {});
+    throw new Error(note);
+  }
 
   let sweepResult: SweepResult | void = undefined;
+  let sweepError: string | null = null;
   try {
     sweepResult = await sweepForChain(env, params.chainId, {
       token: params.token,
@@ -402,13 +475,17 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
       addresses: params.addresses,
       excludeAddresses,
       sink,
+      gasSink,
     });
   } catch (e: any) {
+    sweepError = String(e.message ?? e);
     console.error(`[CollectionExec] task=${taskId} sweep error: ${e.message}`, e);
   }
 
-  if (!records.length && !recordEmpty) {
-    console.log(`[CollectionExec] task=${taskId} ${params.chainId}/${params.token} src=${params.source} 空轮（0 笔归集），不落任务记录`);
+  if (!records.length && sweepError) {
+    await db.update(collectionTasks).set({
+      status: 'failed', note: `归集执行异常：${sweepError.slice(0, 400)}`, updatedAt: Date.now(),
+    }).where(eq(collectionTasks.taskId, taskId));
     return { taskId, totalWallets: 0, successCount: 0, failCount: 0, totalAmount: '0' };
   }
 
@@ -441,6 +518,12 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
     return { taskId, totalWallets: 0, successCount: 0, failCount: 0, totalAmount: '0' };
   }
 
+  if (!records.length && !recordEmpty) {
+    await db.delete(collectionTasks).where(eq(collectionTasks.taskId, taskId));
+    console.log(`[CollectionExec] task=${taskId} ${params.chainId}/${params.token} src=${params.source} 空轮（0 笔归集），已清理执行前占位`);
+    return { taskId, totalWallets: 0, successCount: 0, failCount: 0, totalAmount: '0' };
+  }
+
   // totalAmount / plannedAmount 记录本轮实际尝试金额；actualAmount 只统计已确认到账金额。
   // confirming 记录存在时任务保持 running，等回执对账器推进终态。
   let success = 0, fail = 0;
@@ -466,7 +549,8 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
     gasCurrency,
     successCount: success,
     failCount:    fail,
-    status:       hasPending ? 'running' : (fail > 0 && success === 0 ? 'failed' : 'completed'),
+    status:       persistenceFailureCount > 0 ? 'failed' : hasPending ? 'running' : (fail > 0 && success === 0 ? 'failed' : 'completed'),
+    ...(persistenceFailureCount > 0 ? { note: `${persistenceFailureCount} 笔链上结果未能写入归集明细，请按 Worker 日志和链上交易人工核对` } : {}),
     updatedAt:    Date.now(),
   }).where(eq(collectionTasks.taskId, taskId));
 
@@ -517,12 +601,11 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
   if (!env.D1_SAFEHERON_DATABASE) { console.warn('[CollectionExec] D1 未配置，skip'); return; }
   const db = drizzle(env.D1_SAFEHERON_DATABASE);
 
-  // V4.4 的禁用开关必须停止该策略；若所有策略都禁用，则走既有全局兜底，避免
-  // 误操作导致资金永远停止归集。
-  const strategies = await db.select().from(collectionStrategies)
-    .where(eq(collectionStrategies.status, 'active')).all();
+  // 策略表从未初始化时才走兼容兜底；已有策略但全部 disabled，必须尊重运营停机意图。
+  const allStrategies = await db.select().from(collectionStrategies).all();
+  const strategies = allStrategies.filter((strategy) => strategy.status === 'active');
 
-  if (!strategies.length) {
+  if (!allStrategies.length) {
     // 旧兜底直接裸调 sweepEvmTokens(env) 不传 opts，
     // opts?.sink?.() 恒为 no-op——广播/成交是真的，collection_tasks/collection_transactions
     // 却完全空白，账本零记录。改为逐 (chainId,token) 走
@@ -534,6 +617,11 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
         minAmountMicro: FALLBACK_MIN_AMOUNT_MICRO,
       }).catch(e => console.error(`[CollectionExec] fallback ${p.chainId}/${p.token} failed: ${e.message}`, e));
     }
+    return;
+  }
+
+  if (!strategies.length) {
+    console.warn('[CollectionExec] 归集策略已全部禁用，本轮不执行自动归集');
     return;
   }
 

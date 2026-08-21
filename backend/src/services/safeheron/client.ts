@@ -480,8 +480,9 @@ export class SafeheronClient {
     });
 
     if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`[Safeheron] HTTP ${res.status} ${res.statusText} for ${path}: ${text}`);
+      // 对端错误正文可能回显请求标识或策略细节；异常只保留状态与端点，避免进入集中日志。
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`[Safeheron] HTTP ${res.status} ${res.statusText} for ${path}`);
     }
 
     const responseBody = await res.json() as SafeheronEncryptedResponse;
@@ -498,10 +499,9 @@ export class SafeheronClient {
     }
 
     if (responseBody.code !== 200) {
-      // 带上 API key 指纹与请求路径，便于区分是哪个 key/哪类调用被策略拒绝（如 9028）
       // 注：错误响应若不带 sig 不会被上面拦下（无密文载荷、无资金影响），
       // 保证 9028/9001 这类业务码仍能按原样抛给调用方做回落/幂等判断。
-      throw new Error(`[Safeheron] API error ${responseBody.code}: ${responseBody.message} (path=${path}, apiKey=${this.apiKey.slice(0, 8)}…)`);
+      throw new Error(`[Safeheron] API error ${responseBody.code}: ${responseBody.message} (path=${path})`);
     }
 
     // 5. 解密响应：用我方私钥解密 key 字段 → AES key+IV → 解密 bizContent

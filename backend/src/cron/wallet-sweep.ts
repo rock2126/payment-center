@@ -39,11 +39,27 @@ export interface SweepRecord {
   txHash:      string | null;
   gasFee:      string | null;
   gasProvider?: 'privy-gas-sponsorship' | 'catfee' | 'tronsave' | 'unknown';
+  errCode?: string;
+  errMsg?: string;
   // on_chain_confirming = 已广播、回执未落。⚠️ sweep 内不做回执轮询——广播后必须立刻 sink
   // 落库（两段式），回执由 collection-receipt-reconciler 异步推进。实测：ETH 归集在
   // trade-solana 触发的 HTTP tick 上跑，回执轮询 6~36s 期间 Java 客户端超时断开 → Workers
   // 取消执行 → 广播成功但账全丢。
   status:      'confirmed' | 'confirmation_failed' | 'on_chain_confirming';
+}
+export interface SweepGasRecord {
+  chainId: string;
+  txHash: string | null;
+  txType: 'activation';
+  token: string;
+  gasCurrency: string;
+  gasAmount: string | null;
+  provider: string;
+  accountKey: string;
+  accountName: string;
+  fromAddress: string | null;
+  toWallet: string;
+  status: 'packing_success' | 'on_chain_confirming';
 }
 export interface SweepOpts {
   token?:            string;
@@ -61,6 +77,8 @@ export interface SweepOpts {
   // sink 可返回 Promise（executeCollection 的写库 sink），调用处必须 await——保证记录
   // 先于任何后续 await 持久化，截断最多丢"最后一笔的回执"，不丢记录本身。
   sink?:             (r: SweepRecord) => void | Promise<void>;
+  // 归集前置资金动作（目前为 TRON 地址激活）单独写 Gas 明细；不能混进稳定币归集明细。
+  gasSink?:          (r: SweepGasRecord) => void | Promise<void>;
 }
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
@@ -558,6 +576,7 @@ export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ s
             chainId: 'SOL', token: e.symbol, userId: e.userId,
             fromAddress: e.address, toWallet: destAddress,
             amountMicro: remainMicro.toString(), txHash: null, gasFee: null,
+            errCode: 'DESTINATION_UNAVAILABLE', errMsg: '无可用目标金库',
             status: 'confirmation_failed',
           });
           failed++;
@@ -568,6 +587,7 @@ export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ s
           chainId: 'SOL', token: e.symbol, userId: e.userId,
           fromAddress: e.address, toWallet: destAddress,
           amountMicro: amountMicroStr, txHash: null, gasFee: null,
+          errCode: 'SWEEP_FAILED', errMsg: String(err?.message ?? err).slice(0, 1000),
           status: 'confirmation_failed',
         });
         failed++;
@@ -751,6 +771,7 @@ export async function sweepEvmNative(env: Env, opts?: SweepOpts): Promise<{ swep
           chainId: chain.chainId, token: symbol, userId: w.userId ?? undefined,
           fromAddress: w.address, toWallet: lbAddress,
           amountMicro: '0', txHash: null, gasFee: null,
+          errCode: 'SWEEP_FAILED', errMsg: String(e?.message ?? e).slice(0, 1000),
           status: 'confirmation_failed',
         });
         failed++;
@@ -857,6 +878,7 @@ export async function sweepTronNative(env: Env, opts?: SweepOpts): Promise<{ swe
         chainId: 'TRON', token: 'TRX', userId: w.userId ?? undefined,
         fromAddress: w.address, toWallet: lbAddress,
         amountMicro: '0', txHash: null, gasFee: null,
+        errCode: 'SWEEP_FAILED', errMsg: String(e?.message ?? e).slice(0, 1000),
         status: 'confirmation_failed',
       });
       failed++;
@@ -1258,6 +1280,7 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
             chainId: chain.chainId, token: token.symbol, userId: w.userId ?? undefined,
             fromAddress: w.address, toWallet: lbAddress,
             amountMicro: '0', txHash: null, gasFee: null,
+            errCode: 'SWEEP_FAILED', errMsg: String(e?.message ?? e).slice(0, 1000),
             status: 'confirmation_failed',
           });
           failed++;
@@ -1497,6 +1520,22 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         //    必须在租能量「之前」给未激活账户发小额 TRX 激活（已激活则零开销返回）。
         const bw = await ensureBandwidthTrx(w.address, env);
         if (bw.sent) {
+          await opts?.gasSink?.({
+            chainId: 'TRON',
+            txHash: bw.txHash ?? null,
+            txType: 'activation',
+            token: 'TRX',
+            // 激活转账被 Safeheron/节点接受时尚拿不到最终链上手续费；以 null 明确表示未知，
+            // 不能把发给用户的 0.1 TRX 本金冒充 Gas。
+            gasCurrency: 'TRX',
+            gasAmount: null,
+            provider: bw.provider ?? 'unknown',
+            accountKey: bw.accountKey ?? 'tron-sponsor-wallet',
+            accountName: bw.accountName ?? 'TRON Sponsor Wallet',
+            fromAddress: bw.fromAddress ?? null,
+            toWallet: w.address,
+            status: bw.status ?? 'on_chain_confirming',
+          });
           await new Promise(r => setTimeout(r, 15_000)); // 等激活上链（Tron ~3s/块，留余量）
         }
 
@@ -1576,6 +1615,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         chainId: 'TRON', token: 'USDT', userId: w.userId ?? undefined,
         fromAddress: w.address, toWallet: lbTronAddress ?? '',
         amountMicro: balance.toString(), txHash: null, gasFee: energyCostSun !== '0' ? energyCostSun : null, gasProvider: energyProvider,
+        errCode: 'SWEEP_FAILED', errMsg: String(e?.message ?? e).slice(0, 1000),
         status: 'confirmation_failed',
       });
       failed++;

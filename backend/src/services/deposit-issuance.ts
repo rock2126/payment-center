@@ -52,7 +52,7 @@ export async function issueMusdToUser(
   env: Env,
   amount: bigint,
   tradeAccountId: string,
-  txKey?: string,   // 可选：指定 Safeheron txKey/customerRefId（供 webhook 按此确认 musd_deposit）
+  txKey: string,   // 必填：稳定的 Safeheron customerRefId（供重试幂等与 webhook 确认）
 ): Promise<IssueResult> {
   if (amount <= 0n) throw new Error('issue amount must be > 0');
 
@@ -73,7 +73,7 @@ export async function issueMusdToUser(
   const txService = createTransactionService(env);
   const submitStart = Date.now();
   const tx = await txService.createTransaction({
-    ...(txKey ? { txKey } : {}),
+    txKey,
     walletId: managerWalletId,
     fromAddress: managerAddress,
     toAddress: userWallet.address,

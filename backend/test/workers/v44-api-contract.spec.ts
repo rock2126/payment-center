@@ -7,9 +7,12 @@ const ctx = () => ({ waitUntil: () => {}, passThroughOnException: () => {} }) as
 
 const v44Routes: Array<[string, string]> = [
   ['GET', '/api/trade-payment/paymentApi/assets/stat'],
+  ['GET', '/api/trade-payment/paymentApi/assets/stat/walletDetail'],
   ['GET', '/api/trade-payment/paymentApi/assets/stat/export'],
   ['GET', '/api/trade-payment/paymentApi/channel/assets'],
   ['GET', '/api/trade-payment/paymentApi/gas/monitor'],
+  ['GET', '/api/trade-payment/paymentApi/gas/monitor/alerts'],
+  ['GET', '/api/trade-payment/paymentApi/gas/monitor/topups'],
   ['POST', '/api/trade-payment/paymentApi/gas/monitor/rule/save'],
   ['POST', '/api/trade-payment/paymentApi/gas/monitor/topup'],
   ['GET', '/api/trade-payment/paymentApi/gas/spend'],
@@ -27,6 +30,7 @@ const v44Routes: Array<[string, string]> = [
   ['POST', '/api/trade-payment/paymentApi/collection/strategy/save'],
   ['POST', '/api/trade-payment/paymentApi/collection/strategy/update'],
   ['POST', '/api/trade-payment/paymentApi/collection/strategy/toggle'],
+  ['POST', '/api/trade-payment/paymentApi/collection/strategy/run'],
   ['GET', '/api/trade-payment/paymentApi/pendingCredit/summary'],
   ['GET', '/api/trade-payment/paymentApi/pendingCredit/list'],
   ['GET', '/api/trade-payment/paymentApi/pendingCredit/export'],

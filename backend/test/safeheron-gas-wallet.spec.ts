@@ -8,6 +8,23 @@ const mocks = vi.hoisted(() => ({
   getTrxBalance: vi.fn(),
   getCatFeeAccountBalance: vi.fn(),
   sendLarkTable: vi.fn(),
+  dbSelectAll: vi.fn(),
+  dbInsertValues: vi.fn(),
+}));
+
+vi.mock('drizzle-orm/d1', () => ({
+  drizzle: () => ({
+    select: () => {
+      const query: any = {
+        from: () => query,
+        where: () => query,
+        limit: () => query,
+        all: mocks.dbSelectAll,
+      };
+      return query;
+    },
+    insert: () => ({ values: mocks.dbInsertValues }),
+  }),
 }));
 
 vi.mock('../src/services/safeheron/client', () => ({
@@ -54,6 +71,7 @@ const baseEnv = {
   CATFEE_RECHARGE_WHITELIST_KEY: 'catfee-whitelist',
   CATFEE_API_KEY: 'catfee-test-key',
   CATFEE_API_SECRET: 'catfee-test-secret',
+  D1_SAFEHERON_DATABASE: {} as any,
 } as any;
 
 const balances = [
@@ -86,6 +104,8 @@ describe('Safeheron Gas Wallet monitoring', () => {
     mocks.getTrxBalance.mockResolvedValue('0');
     mocks.getCatFeeAccountBalance.mockResolvedValue({ balanceTrx: 0, rechargeAddress: baseEnv.CATFEE_RECHARGE_ADDRESS });
     mocks.sendLarkTable.mockResolvedValue(undefined);
+    mocks.dbSelectAll.mockResolvedValue([]);
+    mocks.dbInsertValues.mockResolvedValue(undefined);
   });
 
   it('fails closed when the Gas Wallet account is not explicitly bound', async () => {

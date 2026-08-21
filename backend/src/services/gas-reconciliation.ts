@@ -1,6 +1,6 @@
 import Decimal from 'decimal.js';
 import { drizzle } from 'drizzle-orm/d1';
-import { and, eq, gte, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, lt, sql } from 'drizzle-orm';
 import type { Env } from '../index';
 import {
   gasProviderDailySpend,
@@ -135,32 +135,45 @@ async function upsertRecord(env: Env, input: {
 async function reconcileSafeheron(env: Env, date: string): Promise<void> {
   const db = drizzle(env.D1_SAFEHERON_DATABASE!);
   const { start, end } = dateRange(date);
-  const rows = await db.select().from(safeheronTransactions).where(and(
-    eq(safeheronTransactions.status, 'success'),
-    gte(safeheronTransactions.updatedAt, new Date(start)),
-    lt(safeheronTransactions.updatedAt, new Date(end)),
-  )).limit(500).all();
   const api = createAmlService(env);
-  for (let offset = 0; offset < rows.length; offset += 5) {
-    await Promise.all(rows.slice(offset, offset + 5).map(async (tx) => {
-      const providerTxKey = tx.safeheronTxId ?? tx.txKey;
-      try {
-        const bill = await api.getGasTransactionsByTxKey(providerTxKey);
-        const onchain = await resolveOnchainGas(env, tx.txHash, tx.chainType);
-        await upsertRecord(env, {
-          reconDate: date, provider: 'Safeheron Gas Service', providerTxKey,
-          txHash: tx.txHash, chainId: tx.chainType, gasCurrency: bill.symbol,
-          billAmount: new Decimal(bill.totalAmount || '0'), onchain,
-          details: { detailList: bill.detailList },
-        });
-      } catch (error) {
-        await upsertRecord(env, {
-          reconDate: date, provider: 'Safeheron Gas Service', providerTxKey,
-          txHash: tx.txHash, chainId: tx.chainType, billAmount: new Decimal(0),
-          statusOverride: 'provider_error', details: { error: error instanceof Error ? error.message : String(error) },
-        });
-      }
-    }));
+  const pageSize = 100;
+  let lastId = 0;
+
+  // 使用主键游标分页，避免原来的 limit(500) 静默漏掉大交易日的后续记录；游标也比
+  // OFFSET 更适合执行期间仍可能有状态更新的账务表。
+  while (true) {
+    const rows = await db.select().from(safeheronTransactions).where(and(
+      eq(safeheronTransactions.status, 'success'),
+      gte(safeheronTransactions.updatedAt, new Date(start)),
+      lt(safeheronTransactions.updatedAt, new Date(end)),
+      gt(safeheronTransactions.id, lastId),
+    )).orderBy(asc(safeheronTransactions.id)).limit(pageSize).all();
+    if (!rows.length) break;
+
+    for (let offset = 0; offset < rows.length; offset += 5) {
+      await Promise.all(rows.slice(offset, offset + 5).map(async (tx) => {
+        const providerTxKey = tx.safeheronTxId ?? tx.txKey;
+        try {
+          const bill = await api.getGasTransactionsByTxKey(providerTxKey);
+          const onchain = await resolveOnchainGas(env, tx.txHash, tx.chainType);
+          await upsertRecord(env, {
+            reconDate: date, provider: 'Safeheron Gas Service', providerTxKey,
+            txHash: tx.txHash, chainId: tx.chainType, gasCurrency: bill.symbol,
+            billAmount: new Decimal(bill.totalAmount || '0'), onchain,
+            details: { detailList: bill.detailList },
+          });
+        } catch (error) {
+          await upsertRecord(env, {
+            reconDate: date, provider: 'Safeheron Gas Service', providerTxKey,
+            txHash: tx.txHash, chainId: tx.chainType, billAmount: new Decimal(0),
+            statusOverride: 'provider_error', details: { error: error instanceof Error ? error.message : String(error) },
+          });
+        }
+      }));
+    }
+
+    lastId = rows[rows.length - 1]!.id;
+    if (rows.length < pageSize) break;
   }
 }
 

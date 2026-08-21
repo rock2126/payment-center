@@ -29,7 +29,7 @@ vi.mock('../src/cron/wallet-monitor', () => ({
   sendLarkTable: vi.fn(),
 }));
 
-import { manuallyTopUpGasWallet } from '../src/services/safeheron/gas-wallet.service';
+import { GasTopUpError, manuallyTopUpGasWallet } from '../src/services/safeheron/gas-wallet.service';
 
 const env = {
   NODE_ENV: 'test',
@@ -92,5 +92,21 @@ describe('manual Gas top-up audit', () => {
 
     expect(mocks.insertValues).toHaveBeenCalledWith(expect.objectContaining({ operator: 'alice' }));
     expect(mocks.insertValues.mock.calls[0][0].operator).not.toBe(body.operator);
+  });
+
+  it('returns a stable error code for an invalid amount', async () => {
+    await expect(manuallyTopUpGasWallet(env, {
+      target: 'activation', coinKey: 'TRX', amount: 'NaN', operator: 'alice', idempotencyKey: 'gas-manual:bad',
+    })).rejects.toMatchObject<Partial<GasTopUpError>>({ errCode: 'INVALID_AMOUNT', httpStatus: 400, retryable: false });
+    expect(mocks.sweepToHotWallet).not.toHaveBeenCalled();
+  });
+
+  it('returns a stable non-retryable error when the source balance is insufficient', async () => {
+    mocks.gasPost.mockImplementation((path: string) => path === '/v1/account/coin/list'
+      ? Promise.resolve([{ coinKey: 'TRX', availableBalance: '1' }])
+      : Promise.resolve({ addressValid: true, amlValid: true, contract: false }));
+    await expect(manuallyTopUpGasWallet(env, {
+      target: 'activation', coinKey: 'TRX', amount: '2', operator: 'alice', idempotencyKey: 'gas-manual:low',
+    })).rejects.toMatchObject<Partial<GasTopUpError>>({ errCode: 'INSUFFICIENT_BALANCE', httpStatus: 409, retryable: false });
   });
 });

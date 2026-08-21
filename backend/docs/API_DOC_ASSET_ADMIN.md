@@ -32,9 +32,9 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 ### 1.2 通用约定
 
-- **金额**：接口返回均为人类可读小数字符串（多数 4 位小数）；仅 [7.5 manual-credit](#75-post-musdmanual-credit) 的入参 `amount` 为 6 位微单位整数字符串（`"21400000"` = 21.4）。
+- **金额**：资金统计、流水和导出接口返回人类可读小数字符串（多数 4 位小数），避免大额 `number` 精度损失；仅存量 [5.1 热钱包实时监控](#51-get-hotwalletmonitorlist) 的 `totalBalance/tokens[].balance` 保留 `number` 兼容旧前端。仅 [7.5 manual-credit](#75-post-musdmanual-credit) 的入参 `amount` 为 6 位微单位整数字符串（`"21400000"` = 21.4）。
 - **时间戳**：毫秒 `number`。
-- **分页**：`current`（默认 1）、`pageSize`（默认 20，最大 100）；返回 `{ records, total, current, pageSize, pages }`。
+- **分页**：`current`（默认 1）、`pageSize`（默认 20，最大 100）；列表接口也接受 `size` 作为 `pageSize` 兼容别名；返回 `{ records, total, current, pageSize, pages }`。
 - **链网络 `chainId`**：`SOL` / `ETH` / `BSC` / `TRON`（部分接口兼容 `BSC_BNB`、`Solana`/`Ethereum`/`Tron` 别名，见各接口说明）。
 - **统一返回**：成功 `{ "success": true, "data": ... }`；失败 `{ "success": false, "code": <int>, "msg": <string> }`。
 
@@ -160,20 +160,23 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
   "data": {
     "summary": {
       "realUReserve": "2526000.0000",
+      "realUReserveBreakdown": { "collection": "1842000.0000", "withdrawalHot": "684000.0000", "channelBackend": "0.0000" },
       "userMusdLiability": "3180000.0000",
       "pendingCollection": "106040.0000",
       "reserveCoverageRate": "79.43%",
-      "assetTotal": "6360040.0000"
+      "assetTotal": "6360040.0000",
+      "runningTaskCount": 2
     },
     "wallets": [
       {
-        "group": "collection",
+        "group": "collection", "groupName": "归集钱包",
         "walletId": "...",
         "walletName": "Safeheron 归集钱包",
+        "note": "用户充值资产归集",
         "custody": "Safeheron MPC",
         "address": "...",
-        "balances": [{ "chainId": "TRON", "token": "USDT", "balance": 1842000, "source": "safeheron" }],
-        "totalUsd": 2526000,
+        "balances": [{ "chainId": "TRON", "token": "USDT", "balance": "1842000.00000000", "source": "safeheron" }],
+        "totalUsd": "2526000.0000",
         "error": null
       }
     ],
@@ -196,6 +199,8 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 }
 ```
 
+`wallets[].group` 仅有 `collection`（归集钱包）与 `withdrawal`（出金钱包）；展示统一使用后端返回的 `groupName`，不要在前端重复维护英文映射。
+
 ### 2.2 GET /assets/stat/export
 
 资产统计 CSV 导出（`text/csv` 附件，只读）。`type` 参数二选一：
@@ -203,7 +208,11 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | type | 内容 | CSV 列 |
 |------|------|--------|
 | `trend`（默认） | 逐日资产趋势 | `date,realUReserve,pendingCollection,userMusdLiability,reserveCoverageRate` |
-| `wallets` | 钱包资产明细（Safeheron 实时余额，逐币种一行，与 2.1 `wallets[]` 同口径） | `group,walletName,custody,address,chainId,token,balance,walletTotalUsd,error` |
+| `wallets` | 钱包资产明细（Safeheron 实时余额，逐币种一行，与 2.1 `wallets[]` 同口径） | `group,groupName,walletName,note,custody,address,chainId,token,balance,walletTotalUsd,error` |
+
+### 2.3 GET /assets/stat/walletDetail
+
+钱包实时余额钻取。`walletId` 或 `address` 至少传一个；返回字段与 2.1 `wallets[]` 一致并附 `updatedAt`。不存在返回 404。
 
 ---
 
@@ -222,6 +231,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `alerts.records` | 告警记录（Lark 推送历史） |
 | `topups.records` | 补水记录（自动 + 人工） |
 | `autoTopup.global` | 全局自动补水开关当前值 |
+| `autoTopup.globalMutable` / `globalManagedBy` | 恒为 `false` / `environment`；全局开关是运维环境配置，管理端只读 |
 | `autoTopup.accounts[]` | per-account 自动补水配置，字段见下表 |
 
 `autoTopup.accounts[]` 字段：
@@ -237,6 +247,13 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `autoTopupMaxDay` | 单日自动补水累计上限（UTC 日），超限当轮跳过并告警；`null` = 不限 |
 
 > Activation Gas Wallet 无自动补水巡检，只能通过 [3.4 人工补水](#34-post-gasmonitortopup) 操作；`autoTopup.accounts` 不会出现 `activation` 行。
+
+`accounts[]` 同时返回 `accountKey/accountName/refillable/autoTopupSupported/autoTopupEnabled/targetBalance/refillThreshold/fundFromAccountKey/fundFromAccountName/fundFromBalance/avgDailySpend7d/avgDailySpend7dCurrency/avgDailySpend7dUsd`，前端不得再硬编码可补水账户或资金来源。近 7 日涉及多种原生币时 `avgDailySpend7d=null`，统一用 USD；任一原生币取价失败时 `avgDailySpend7dUsd=null`。
+
+实时接口只内嵌最近 20 条告警/补水记录（含 `limit/hasMore`）。完整历史使用：
+
+- `GET /gas/monitor/alerts`：支持 `accountKey/coinKey/level/status/startTime/endTime/current/pageSize|size`；
+- `GET /gas/monitor/topups`：支持 `accountKey/coinKey/method/operator/startTime/endTime/current/pageSize|size`。
 
 ### 3.2 POST /gas/monitor/rule/save
 
@@ -322,7 +339,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `amount` | 是 | 正十进制 TRX 数量；余额不足拒绝 |
 | `note` | 否 | 审计备注 |
 
-收款地址/白名单由服务端配置，调用方不能自定义。成功响应含 `operator`、`txKey`、目标与审计方式。
+收款地址/白名单由服务端配置，调用方不能自定义。成功响应含 `operator`、`txKey`、目标与审计方式。失败响应含稳定的 `errCode`、可展示 `msg` 与 `retryable`；错误码包括 `UNSUPPORTED_COIN`、`INVALID_AMOUNT`、`SOURCE_ACCOUNT_UNAVAILABLE`、`TARGET_NOT_CONFIGURED`、`WHITELIST_NOT_CONFIGURED`、`WHITELIST_NOT_APPROVED`、`TARGET_ADDRESS_REJECTED`、`INSUFFICIENT_BALANCE`、`PROVIDER_REQUEST_FAILED`、`AUDIT_WRITE_FAILED`。
 
 ### 3.5 GET /gas/spend
 
@@ -332,6 +349,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 |------|------|
 | `from` / `to` | 自定义日期区间（`YYYY-MM-DD`，含两端，最长 366 天） |
 | `days` | 近 N 天（默认 30，最大 90） |
+| `accountKey` | 精确钻取账户；`gas-wallet` 作为旧别名映射到 `safeheron-gas-wallet` |
 
 **返回结构**：
 
@@ -341,12 +359,14 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
   "data": {
     "range": { "since": 1786320000000, "until": 1787270399999, "from": "2026-08-10", "to": "2026-08-20", "days": 11 },
     "ownWallet": {
-      "total": "0.00123450",
+      "total": null,
+      "totalUsd": "12.34567890",
       "transactionCount": 12,
-      "byChain": [{ "chainId": "SOL", "gasCurrency": "SOL", "amount": "0.00080000", "txCount": 8 }],
-      "byDay": [{ "date": "2026-08-19", "amount": "0.00050000", "txCount": 3 }],
+      "byChain": [{ "chainId": "SOL", "accountKey": "privy-gas-sponsorship", "gasCurrency": "SOL", "amount": "0.00080000", "amountUsd": "0.12000000", "txCount": 8 }],
+      "byDay": [{ "date": "2026-08-19", "amountUsd": "0.12000000", "source": "privy-gas-sponsorship", "sources": ["privy-gas-sponsorship"], "nativeAmounts": [{ "currency": "SOL", "amount": "0.00080000" }], "txCount": 3 }],
       "detailAvailable": true
     },
+    "byAccount": [{ "accountKey": "catfee", "accountName": "CatFee", "provider": "CatFee", "granularity": "daily_bill", "amount": null, "gasCurrency": "USD", "amountUsd": "30.0000", "txCount": null }],
     "serviceProvider": {
       "todayUsd": "12.3400",
       "today": { "privyGasSponsorshipUsd": "5.0000", "catfeeUsd": "4.0000", "tronsaveUsd": "3.3400" },
@@ -361,8 +381,12 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 }
 ```
 
-- `ownWallet`：自有钱包链上 confirmed 交易，逐笔可查（明细见 3.6）。
+- `ownWallet`：自有钱包链上 confirmed 交易，逐笔可查（明细见 3.6）。`total` 已废弃并固定为 `null`，禁止把 SOL/ETH/BNB/TRX 原生数量直接相加；统一总计使用 `totalUsd`。
 - `serviceProvider`：服务方每日累计，`byDay` 为逐日历史（自 2026-08 起有数据），无逐笔明细。
+- `byAccount[]`：账户维度汇总，含 `accountKey/accountName/provider/granularity/amount/gasCurrency/amountUsd/txCount`；`granularity` 为 `transaction` 或 `daily_bill`。
+- `ownWallet.byChain[]` 增 `accountKey/accountName/amountUsd`；`ownWallet.byDay[]` 为 `amountUsd + source/sources + nativeAmounts[]`，不再返回无单位的跨链 `amount`。混合账户日的 `source="multiple"`。
+- `pricing={pricesUsd,updatedAt,method:"query_time_spot"}` 是本次响应统一现货快照，不是历史成交时价；服务商已给 USD 的账单不重复换算。所有日期边界统一 UTC（`timeZone="UTC"`）。
+- 若任一非零原生币无法取价，对应 `amountUsd` 及 `ownWallet.totalUsd` 返回 `null`，并在 `ownWallet.unpricedCurrencies` 列出币种；不会把取价失败伪装成 0。
 
 `serviceProvider` 的完整返回结构还包括：
 
@@ -381,7 +405,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
   },
   "sources": [
     { "key": "safeheron-gas-service", "name": "Safeheron Gas Service", "todayUsd": "2.0000", "rangeUsd": "10.0000", "detailAvailable": true },
-    { "key": "gas-wallet", "name": "Gas Wallet", "todayUsd": "1.2000", "rangeUsd": "12.0000", "quantity": "10.0000", "rangeQuantity": "100.0000", "currency": "TRX", "detailAvailable": true }
+    { "key": "safeheron-gas-wallet", "name": "Safeheron Gas Wallet", "todayUsd": "1.2000", "rangeUsd": "12.0000", "quantity": "10.0000", "rangeQuantity": "100.0000", "currency": "TRX", "detailAvailable": true }
   ],
   "byDay": [
     { "date": "2026-08-21", "privyGasSponsorshipUsd": "5.0000", "safeheronGasServiceUsd": "2.0000", "catfeeUsd": "4.0000", "tronsaveUsd": "0.0000", "gasWalletTopupTrx": "10.0000", "gasWalletUsd": "1.2000", "totalUsd": "12.2000" }
@@ -391,7 +415,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 }
 ```
 
-`ownWallet.byChain[]` 字段为 `{ chainId, provider, gasCurrency, amount, txCount }`；`amount` 为链原生单位。
+`ownWallet.byChain[]` 字段为 `{ chainId, provider, accountKey, accountName, gasCurrency, amount, amountUsd, txCount }`；`amount` 为链原生单位。
 
 ### 3.6 GET /gas/transactionList
 
@@ -402,13 +426,12 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | 参数 | 说明 |
 |------|------|
 | `txHash` / `walletAddress` | 模糊搜索（地址同时匹配来源/目标） |
-| `chainId` / `txType` / `status` | 精确筛选；`txType`：`open_position`/`close_position`/`transfer`/`deposit`/`withdrawal`/`collection` |
+| `chainId` / `txType` / `status` | 精确筛选；`txType`：`open_position`/`close_position`/`transfer`/`deposit`/`withdrawal`/`collection`/`activation` |
+| `accountKey` / `provider` | Gas 账户 / 服务商精确筛选 |
 | `startTime` / `endTime` | 交易时间范围（ms，闭区间） |
-| `current` / `pageSize` | 分页 |
+| `current` / `pageSize` / `size` | 标准分页；`size` 是 `pageSize` 兼容别名 |
 
-**返回字段（每条 records）**：`txId`、`txHash`、`fromAddress`、`toWallet`、`chainId`/`uiChain`、`txType`/`uiType`、`gasCurrency`、`amount`（链原生单位）、`status`/`uiStatus`、`tradedAt`。
-
-> Gas 金额均为**链原生单位**（SOL/ETH/BNB/TRX）；折 USD 由前端按价格源换算展示。
+**返回字段（每条 records）**：`txId`、`txHash`、`fromAddress`、`toWallet`、`chainId`/`uiChain`、`provider`、`accountKey`/`accountName`、`txType`/`uiTxType`、`token`、`gasCurrency`、`gasAmount`（链原生单位）、`amountUsd`、`priceUsd`、`status`/`uiStatus`、`tradedAt`。`pricing` 给出本页统一查询时点价格快照；价格不可用时 USD 字段为 `null`。
 
 ### 3.7 GET /gas/sponsorship/quota
 
@@ -514,7 +537,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `pendingAmount` | 待归集数量 = 链上实查余额（4 位小数） |
 | `source` | 恒为 `onchain` |
 | `lastDepositAt` / `firstDepositAt` | 最近/首次入账时间（ms，可空）；**列表按 `lastDepositAt` 降序** |
-| `strategy` | 命中的启用策略 `{ strategyId, name, triggerAmount, maxStorageAmount, intervalMinutes }`；无启用策略为 `null` |
+| `strategy` | 命中的启用策略 `{ strategyId, name, triggerAmount, maxStorageAmount, intervalMinutes, nextRunAt, maxGasFee, maxGasFeeCurrency }`；无启用策略为 `null` |
 | `judgment` | 归集判定（枚举同筛选参数） |
 | `gasEst` / `gasEstCurrency` / `gasEstUsd` | 单笔归集预估 Gas（原生量 8 位小数 / 币种 / 折 USD）；报价失败为 `null`，前端显示 `--` |
 | `activated` | 地址激活状态（TRON 实查；SOL/EVM 恒 `true`）；未激活地址归集会先激活，Gas 略高 |
@@ -544,13 +567,15 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 **请求体（兼容单个）**：`{ "userId": "...", "chainId": "SOL", "token": "USDC" }`（自动解析该用户在该链的存款地址）。
 
+**请求体（分组全选）**：`{ "groups": [{ "chainId": "TRON", "token": "USDT" }], "filters": { "userId": "...", "tradeAccountId": "...", "address": "...", "minAmount": 1, "maxAmount": 1000 }, "note": "运营说明" }`。服务端从有效存款地址表展开筛选后的全量地址，优先复用 4.1 的 60 秒余额快照，未命中时执行同源批量链上实查，只选择余额大于 0 且符合金额区间的地址，不受列表分页限制；`BSC_BNB`/`BNB` 会归一为 `BSC`。`note` 最长保留 500 字符并落任务审计。
+
 `token` 传裸符号（`USDT`）或带链前缀（`ETH_USDT`）均可。
 
 **行为与返回**：
 
 - 前置校验失败的地址（未登记 / TRON 未激活且赞助钱包余额不足）进入 `data.precheckFailed`（含原因），不建任务；
 - 正被并发归集占用的地址进入 `data.skipped`（含 `retryAfterSeconds: 90`）；全部被占用时返回 409；
-- 其余地址按组建任务并异步执行，返回 `data.tasks: [{ taskId, chainId, token }]` 与 `message`。
+- 其余地址按组建任务并异步执行，返回 `data.tasks: [{ taskId, chainId, token, requestedWallets }]` 与 `message`。
 
 ### 4.3 GET /collection/taskList
 
@@ -577,7 +602,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `chainId` / `token` | 链 / 币种 |
 | `totalAmount` / `plannedAmount` | 本批尝试归集总额（成功+失败都计入） |
 | `actualAmount` | 已确认实际归集金额 |
-| `gasAmount` / `gasCurrency` | 已确认 Gas 合计及币种 |
+| `gasAmount` / `gasCurrency` / `gasUsd` | 已确认 Gas 合计、币种及查询时点折 USD；价格不可用时 `gasUsd=null` |
 | `successCount` / `failCount` | 成功 / 失败笔数 |
 | `status` | `pending` / `running` / `completed` / `failed` |
 | `source` | 触发来源：`strategy:{id}`（自动）/ `strategy:{id}:manual`（策略立即执行）/ `manual`（手动归集）/ `fallback` / `vaultrecon` |
@@ -592,7 +617,8 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `completedCount` / `partialCount` / `failedCount` / `runningCount` | 全部成功 / 部分成功（完成但含失败笔）/ 失败 / 进行中 批次数 |
 | `plannedAmount` / `actualAmount` | 计划归集金额 / 实际归集金额合计 |
 | `successWallets` / `failWallets` | 成功 / 失败地址数合计 |
-| `gasByCurrency[]` | Gas 合计按币种分组 `{ currency, amount }`（链原生单位，跨链不相加；折 USD 由前端换算） |
+| `gasByCurrency[]` | Gas 合计按币种分组 `{ currency, amount, priceUsd, amountUsd }`（链原生单位，跨链不相加） |
+| `gasUsdTotal` | 本次筛选任务的 Gas USD 合计（使用响应内 `pricing` 现货快照）；任一非零币种无法取价时为 `null`，不以 0 冒充 |
 
 > 早期历史任务（2026-07 审计字段上线前）没有实际到账金额记录，其 `actualAmount` 为 0，`plannedAmount` 已自动回退为当轮尝试总额。
 
@@ -620,8 +646,8 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
     },
     "transactions": {
       "records": [
-        { "txId": "ct_xxx", "txHash": "3DFG...SFG", "fromAddress": "0x1234...5678", "toWallet": "0x1234...5678",
-          "amount": "41.0000", "gasFee": "0.00041", "status": "confirmed", "uiStatus": "确认完成", "collectedAt": 1767065966000 }
+        { "txId": "ct_xxx", "txHash": "3DFG...SFG", "userId": "113135599", "tradeAccountId": "113135599", "fromAddress": "0x1234...5678", "toWallet": "0x1234...5678",
+          "amount": "41.0000", "gasFee": "0.00041", "gasCurrency": "TRX", "gasUsd": "0.00012710", "errCode": null, "errMsg": null, "status": "confirmed", "uiStatus": "确认完成", "collectedAt": 1767065966000 }
       ],
       "total": 131, "current": 1, "pageSize": 20, "pages": 7
     }
@@ -629,8 +655,9 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 }
 ```
 
-- `task.status='failed'` 时顶层返回 `success:false, code:200, msg=task.note`，`data` 仍带全量明细（前端通用错误提示分支即可覆盖）。
+- 无论任务业务状态如何，只要查询成功顶层均返回 `success:true`；`taskSucceeded=false` 与 `msg=task.note` 表示任务失败，`data` 始终可消费。
 - `gasFee`：按链折人类可读单位（8 位小数）；查询失败或未广播成功为 `null`，前端显示 `--`。
+- `errCode/errMsg` 为逐笔机器码/原始原因（如 `DESTINATION_UNAVAILABLE`、`SWEEP_FAILED`、`CHAIN_REVERT`、`MISSING_TX_HASH`、`RECEIPT_TIMEOUT`）。
 
 **明细状态枚举（`status` → `uiStatus`）**：
 
@@ -663,7 +690,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 ### 4.6 GET /collection/strategy/list
 
-**归集策略列表**（无参数，一次性全量返回；策略数量少，名称/链/币种/状态筛选由前端本地过滤）。归集目标固定为 Safeheron 归集钱包，不可配置。待归集列表「归集判定」为 `reach` 的行，其"下次归集时间"= 本接口对应策略的 `nextRunAt`。
+**归集策略分页列表**。支持 `search|keyword`（策略 ID、名称、备注）、`chainId`、`token`、`status`（`active`/`disabled`，兼容 `enabled`/`inactive`）、`current`、`pageSize|size`。归集目标固定为 Safeheron 归集钱包，不可配置。待归集列表「归集判定」为 `reach` 的行，其"下次归集时间"= 本接口对应策略的 `nextRunAt`。
 
 **返回字段（每条 records）**：
 
@@ -676,7 +703,8 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `collectionMode` | `single` / `multi`（当前行为一致） |
 | `maxWalletsPerTask` | 单次归集最大钱包数 |
 | `intervalMinutes` / `strategy` | 归集间隔（分钟）/ 展示文本 |
-| `maxGasFee` | Gas 闸门：打包成本高于此值时本轮暂停 |
+| `maxGasFee` / `maxGasFeeCurrency` | Gas 闸门及对应链原生币种：打包成本高于此值时本轮暂停；报价/RPC 异常时安全暂停，不绕过闸门 |
+| `note` / `updatedBy` | 运营备注 / 最近操作人（从可信鉴权身份写入，不接受请求体伪造） |
 | `status` / `uiStatus` / `enabled` | `active`/`disabled` · 启用/禁用 · boolean |
 | `lastRunAt` | 上次执行时间（ms，可空；含自动与手动触发） |
 | `nextRunAt` | 下次执行时间（ms，推算值；从未跑过的启用策略为当前时间；禁用策略为 `null`） |
@@ -689,7 +717,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | 字段 | 必填 | 说明 |
 |------|------|------|
 | `name` | **是** | 策略名称 |
-| `chainId` | **是** | `SOL`/`ETH`/`BSC_BNB`/`TRON` |
+| `chainId` | **是** | 规范值 `SOL`/`ETH`/`BSC`/`TRON`；兼容传入 `BSC_BNB`/`BNB`，落库与返回统一为 `BSC` |
 | `token` | **是** | `USDC`/`USDT`... |
 | `triggerAmount` | 否 | 余额触发阈值 |
 | `collectionMode` | 否 | `single`（默认）/ `multi` |
@@ -698,6 +726,9 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `maxGasFee` | 否 | Gas 闸门（native 单位） |
 | `maxStorageAmount` | 否 | 单地址最高存储值 |
 | `enabled` | 否 | 默认 `true` |
+| `note` | 否 | 运营备注，最长 500 字符 |
+
+每个 `(chainId, token)` 只能有一条策略；重复保存返回 409。`triggerAmount ≥ 0`、`maxStorageAmount > triggerAmount`、`intervalMinutes ∈ [1,10080]`、`maxWalletsPerTask ∈ [1,200]`，链币组合、模式和 Gas 闸门均由服务端校验。
 
 **返回**：`{ "success": true, "data": { "strategyId": "CS_xxx" } }`
 
@@ -887,14 +918,14 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
     "total": { "pendingAmount": "0.5660", "addressCount": 1, "pendingCount": 2 },
     "records": [
       { "chainNetwork": "Solana", "chainId": "SOL", "token": "USDC", "label": "Solana-USDC",
-        "pendingAmount": "0.5660", "pendingCount": 2, "addressCount": 1 }
+        "pendingAmount": "0.5660", "minThreshold": "10", "pendingCount": 2, "addressCount": 1 }
     ]
   }
 }
 ```
 
 - `data.total`：全部链+币种的 待上账总额 / 收款地址数 / 关联链上订单数（records 求和）。
-- `data.records[]`：`chainNetwork`（`Solana`/`Ethereum`/`Tron`）、`chainId`、`token`、`label`、`pendingAmount`、`pendingCount`、`addressCount`。
+- `data.records[]`：`chainNetwork`（`Solana`/`Ethereum`/`Tron`）、`chainId`、`token`、`label`、`pendingAmount`、`minThreshold`、`pendingCount`、`addressCount`。
 
 ### 7.2 GET /pendingCredit/list
 
@@ -908,14 +939,15 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `userId` / `tradeAccountId` | 按用户/交易账户 ID 模糊搜索（两参数等价，按同一字段过滤） |
 | `chainNetwork` | `Solana`/`Ethereum`/`Tron`（也接受 `chainId` 短代码） |
 | `token` | `USDC`/`USDT`（大小写不敏感） |
-| `current` / `pageSize` | 分页 |
+| `current` / `pageSize` / `size` | 分页；`size` 为兼容别名 |
 
 **返回字段（每条 records）**：
 
 | 字段 | 说明 |
 |------|------|
-| `tradeAccountId` | 关联交易账户 ID（未匹配到为 `null`） |
-| `address` / `chainNetwork` / `token` | 收款地址 / 链网络 / 币种 |
+| `userId` / `tradeAccountId` | 关联用户 / 交易账户 ID（当前系统为同一业务标识；未匹配到为 `null`） |
+| `address` / `musdAddress` | 用户真实充值地址 / 内部 MUSD 交易钱包地址 |
+| `chainNetwork` / `chainId` / `token` / `coinKey` | 链网络 / 规范链代码 / 币种 / 完整币种键 |
 | `pendingAmount` | 该分组待上账数额 |
 | `minThreshold` | 该链+币种最低上账额（未配置为 0） |
 | `progressPercent` | 进度 = `min(100, pendingAmount/minThreshold*100)`；`minThreshold=0` 时前端显示 `--` |
@@ -926,13 +958,13 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 ### 7.3 GET /pendingCredit/export
 
 **导出 CSV**：参数同 7.2（不分页，导出全部匹配分组）。`text/csv` 附件，列：
-`tradeAccountId,address,chainNetwork,token,pendingAmount,minThreshold,progressPercent,differenceToMin,orderCount,lastUpdated`
+`userId,tradeAccountId,address,chainNetwork,chainId,token,tokenId,pendingAmount,minThreshold,progressPercent,differenceToMin,orderCount,lastUpdated`
 
 ### 7.4 GET /pendingCredit/detail
 
 **关联链上订单明细**：展开某分组的逐笔记录。
 
-**查询参数**：`address`、`chainNetwork`、`token`（均必填）、`current`/`pageSize`。
+**查询参数**：`address`、`chainNetwork|chainId`、`token`（均必填）、`current`/`pageSize|size`。`address` 同时兼容列表返回的真实充值地址和旧版 MUSD 地址。
 
 **返回字段（每条 records）**：
 
@@ -941,9 +973,10 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `id` | 记录主键 |
 | `depositTxHash` | 关联入金 tx（唯一防重键） |
 | `musdTxHash` | MUSD 发放交易签名（`pending` 阶段可能为 `null`） |
-| `tradeAccountId` | 交易账户 ID |
+| `userId` / `tradeAccountId` | 用户 / 交易账户 ID（当前系统为同一业务标识） |
 | `fromAddress` / `toAddress` | 链上付款方 / 用户充值地址 |
-| `amount` / `coinKey` | 数量 / 原始入金 coinKey |
+| `amount` / `coinKey` / `tokenId` / `token` | 数量 / 原始入金币种键 / 完整币种键 / 币种 |
+| `chainNetwork` / `chainId` | 链网络 / 规范链代码 |
 | `status` | `pending` \| `confirmed` |
 | `musdIssued` | `1`=已发放；`0`=累计中（未达最低额，前端应禁用「手动上账」） |
 | `uiStatus` | 累计中（未达最低入金额）\| 待确认上链 \| 待通知上账 |
@@ -969,8 +1002,9 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `refTxHash` | **是** | 关联入金 TxHash（唯一幂等键） |
 | `tokenId` / `chainId` | 否 | 默认 `SOL_USDC` / `SOL` |
 | `note` | 否 | 审计备注 |
+| `dryRun` | 否 | `true` 时只校验已有状态、目标钱包和链币映射，返回执行预览；不加锁、不发币、不写账 |
 
-**成功返回**：`data: { tradeAccountId, amount, tokenId, chainId, musdTxHash, signer, depositId, refTxHash }` + 顶层 `alreadyDone`。
+**成功返回**：实际执行时 `data: { tradeAccountId, amount, tokenId, chainId, musdTxHash, signer, depositId, refTxHash }` + 顶层 `alreadyDone`；dry-run 时顶层 `dryRun=true`，`data` 返回 `amountMicro/amount/chainNetwork/contractAddress/musdAddress/safeheronCustomerRefId/refTxHash/sourceTransactionVerified/mutations` 预览。
 
 **幂等语义**（以 `refTxHash` 为唯一键）：
 
@@ -993,14 +1027,19 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 |------|------|
 | `walletAddress` | MUSD mint 地址 |
 | `circulation` | 链上真实流通总量（不含创世储备与 mint 授权账户） |
+| `totalIssued` / `platformBalance` | 链上已发行总量 / 平台钱包持有量 |
+| `circulationPercent` / `platformPercent` | 用户及未归属流通占比 / 平台持有占比（百分数值字符串，不含 `%`） |
 | `totalMinted` / `totalBurned` | 累计发放 / 累计回收（历史流水口径） |
+| `netIssued` | 净发放 = 累计发放 − 累计回收 |
+| `realUReserve` / `reserveCoverageRate` | U 本位真实备付金 / 对已归属用户 MUSD 负债的覆盖率（后者带 `%`，报价失败可空） |
 | `pendingBurn` | 待回收（burn 进行中合计） |
 | `holderCount` | 链上真实持有人数（不含平台备付金钱包） |
 | `agentRebate` / `activityIssued` | 代理商返佣支出 / 活动发放累计 |
-| `userWalletBalance` | 用户钱包余额 = 流通量 − 平台备付金钱包余额之和 |
+| `userWalletBalance` / `unattributedBalance` | 可关联到平台用户的钱包余额 / 无法关联用户的外部或测试地址余额；两者分开，避免未知归属混入用户负债 |
 | `wallets[]` | 平台备付金钱包明细，见下表 |
 | `safeheronStorage` | Safeheron 存储合计 = `wallets[].balance` 之和（`sharePercent` 的分母） |
-| `typeBreakdown[]` | 按交易类型汇总（金额与笔数均为 0 的类型不返回） |
+| `typeBreakdown[]` | 按交易类型汇总 `{ type,label,amount,count,amount7d,count7d }`（总量与近 7 日均为 0 的类型不返回） |
+| `settlement` | LD 成交结算汇总：总额/近 7 日/笔数/均额，并区分 `toUser` 与 `toLd` 方向 |
 | `successRate` | 链上交易成功率（%，1 位小数字符串；无终态交易时为 `null`） |
 | `onchainStats` | `{ confirmedCount, failedCount, pendingCount }` |
 | `updatedAt` | 更新时间（ms） |
@@ -1010,7 +1049,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | 字段 | 说明 |
 |------|------|
 | `type` | `musd_manager`（发放回收）/ `musd_ld`（成交结算）/ `musd_agent` / `musd_activity` / `musd_treasury`（金库） |
-| `walletName` / `address` | 名称 / 地址（未配置为 `null`） |
+| `walletName` / `note` / `address` | 名称 / 用途备注 / 地址（未配置为 `null`） |
 | `balance` | 当前链上余额（查询失败为 `null`，见 `error`） |
 | `outflow7d` | 近 7 日出账合计 |
 | `sharePercent` | 占 Safeheron 存储比例（%，1 位小数；余额查询失败或存储为 0 时为 `null`） |
@@ -1042,8 +1081,13 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `gasFee` | Gas 费（SOL；Safeheron 代付为 `null`） |
 | `type` / `uiType` | 类型（英文 / 中文） |
 | `status` / `uiStatus` | 状态（英文 / 中文） |
-| `memo` | 业务审计 Memo；交易结算流水含 `pnl/carry/fee/net` 结算构成 |
+| `fromWalletName` / `toWalletName` | 平台钱包名称；用户地址显示为“用户 MUSD 钱包”，未知为 `null` |
+| `userId` / `tradeAccountId` | 关联用户 / 交易账户 ID（无法关联为 `null`） |
+| `relatedOrderId` | 关联业务订单号（无法关联为 `null`） |
+| `memo` / `memoDetail` | 原始业务审计 Memo / 解析后的结构化对象；交易结算含 `pnl/carry/fee/net` 构成 |
 | `tradedAt` | 交易时间（ms） |
+
+`memo` 保留原文，不承诺单一格式；`memoDetail` 是稳定消费入口：JSON memo 返回 `{ format:"json", ...原字段 }`，`tradeNo=LD123;pnl=12.5;carry=-0.1;fee=0.2;net=12.2` 返回 `{ format:"key_value", tradeNo:"LD123", pnl:"12.5", carry:"-0.1", fee:"0.2", net:"12.2" }`，无法解析时返回 `{ format:"unstructured", raw:"..." }`。
 
 ### 8.3 POST /assets/musd/transactions/retry
 

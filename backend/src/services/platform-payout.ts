@@ -594,8 +594,8 @@ export async function payoutMusdFromPlatform(
   walletType: PlatformWalletType,
   tradeAccountId: string,
   amount: bigint | string,
-  note?: string,
-  txKey?: string,   // 幂等键：同 txKey 重复调用直接返回已有交易（防 Java 重试双发）
+  note: string | undefined,
+  txKey: string,   // 必填幂等键：由业务任务号派生；同 txKey 重复调用只恢复原交易
 ): Promise<PayoutResult> {
   const baseUnits = normalizeToBaseUnits(amount);
   if (baseUnits <= 0n) throw new Error('payout amount must be > 0');
@@ -623,7 +623,8 @@ export async function payoutMusdFromPlatform(
   // 期间 policy 恰好开通/flag 翻转），必须继续走托管路径的 D1 幂等续单，
   // 不能让 MPC 路径对同一笔业务再发第二笔。
   let custodialRowExists = false;
-  if (txKey && env.D1_SAFEHERON_DATABASE) {
+  if (!txKey.trim()) throw new Error('payout txKey is required for idempotency');
+  if (env.D1_SAFEHERON_DATABASE) {
     const { drizzle } = await import('drizzle-orm/d1');
     const { eq } = await import('drizzle-orm');
     const schema = await import('../database/safeheron-schema');
@@ -640,7 +641,7 @@ export async function payoutMusdFromPlatform(
   }
   if (env.MPC_SIGN_PAYOUT_ENABLED === 'true' && !custodialRowExists) {
     const memoText = note ?? `Payout from ${walletType} to ${tradeAccountId}`;
-    const mpcTxKey = txKey ?? crypto.randomUUID().replace(/-/g, '');
+    const mpcTxKey = txKey;
     try {
       const txHash = await payoutMusdWithMemoMpcSign(env, {
         txKey: mpcTxKey,
@@ -664,6 +665,8 @@ export async function payoutMusdFromPlatform(
         amountMicro: baseUnits,
         type: payoutTypeForWallet(walletType),
         memo: note ?? null,
+        tradeAccountId,
+        relatedOrderId: txKey ?? null,
       }).catch((e: any) => console.error(`[Payout] recordMusdTx failed tx=${txHash}: ${e.message}`, e));
       return { txHash, walletType, toAddress: user.address };
     } catch (err) {
@@ -677,7 +680,7 @@ export async function payoutMusdFromPlatform(
 
   const txService = createTransactionService(env);
   const tx = await txService.createTransaction({
-    ...(txKey ? { txKey } : {}),
+    txKey,
     walletId,
     fromAddress,
     toAddress: user.address,

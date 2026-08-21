@@ -241,7 +241,7 @@ GAS_WALLET_SOL_TARGET_MIN = "0.01"
 GAS_WALLET_TRX_MIN = "100"
 GAS_WALLET_TRX_TOPUP = "10"
 GAS_WALLET_TRX_TARGET_MIN = "10"
-GAS_WALLET_AUTO_TOPUP_ENABLED = "true"  # 自动从 Gas Wallet 资助目标；缺少账户或白名单配置时仍会拒绝转账
+GAS_WALLET_AUTO_TOPUP_ENABLED = "false" # 默认仅监控；完成账户/白名单/限额验收后再显式开启
 # ⚠️ Lark Webhook (for alerts):
 # wrangler secret put LARK_WEBHOOK_URL
 # ⚠️ Tron Energy APIs:
@@ -583,7 +583,7 @@ CATFEE_RECHARGE_ADDRESS = "TGJwxxTFPeveuAdzduWY7M8LGJjNocuNMr"
 # Safeheron Gas Service（USDT 预付，能量租赁备用通道）单日余额告警阈值（USD），低于触发 Lark 告警
 SAFEHERON_GAS_SERVICE_MIN_USD = "50"
 # Privy Gas Sponsorship 消耗监控：钱包列表从 D1 user_deposit_addresses 动态查询（SOL/ETH），无需静态配置
-GAS_WALLET_AUTO_TOPUP_ENABLED = "true" # 自动从 Gas Wallet 资助目标；缺少账户或白名单配置时仍会拒绝转账
+GAS_WALLET_AUTO_TOPUP_ENABLED = "false" # 默认仅监控；完成账户/白名单/限额验收后再显式开启
 AWS_KMS_REGION = "ap-east-1"
 MULTI_SIGNER_MODE = "single"
 MULTI_SIGNER_ENABLED = "privy,kms"

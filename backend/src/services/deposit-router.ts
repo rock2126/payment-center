@@ -13,7 +13,7 @@
 
 import type { Env } from '../index';
 import { createJupiterSwapService, SOL_TOKEN_MINTS } from './jupiterSwapService';
-import { createTransactionService } from './safeheron/transaction.service';
+import { buildSafeheronCustomerRef, createTransactionService } from './safeheron/transaction.service';
 import { parseDecimalAmount, parseMicroAmount, formatBaseUnitsFixed, USDC_DECIMALS } from '../utils/amount';
 
 export type DepositRouteType = 'direct' | 'swap' | 'debridge';
@@ -204,6 +204,7 @@ export async function handleDeposit(env: Env, event: DepositEvent): Promise<Depo
           amount: event.amount,
           hotWalletId: userAccountKey,   // 用户自己的 Vault Account 签名出金
           hotWalletAddress,
+          idempotencyKey: await buildSafeheronCustomerRef('depcon', event.txHash),
           note: `Deposit consolidation for user ${event.userId}`,
         });
         consolidationTxHash = tx.txHash;

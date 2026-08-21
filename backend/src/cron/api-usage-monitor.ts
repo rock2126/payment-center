@@ -24,7 +24,9 @@ import {
   getJupiterUsageSnapshot,
   getJupiter429CountToday,
   getTronSaveSpendToday,
+  getTronSaveSpendForDate,
   getCatFeeSpendToday,
+  getCatFeeSpendForDate,
   getTronGridErrorCountToday,
 } from '../utils/api-usage-tracker';
 
@@ -179,7 +181,7 @@ async function checkCmcKeyInfo(env: Env): Promise<{ remaining: number; total: nu
  *
  * @returns 今日消耗 USD；无钱包或查询失败返回 null（跳过该行）
  */
-async function checkPrivyGasSpend(env: Env): Promise<number | null> {
+async function checkPrivyGasSpend(env: Env, date?: string): Promise<number | null> {
   const db = env.D1_SAFEHERON_DATABASE;
   if (!db) return null;
 
@@ -193,16 +195,14 @@ async function checkPrivyGasSpend(env: Env): Promise<number | null> {
   let walletIds: string[] = [];
   try {
     const { drizzle } = await import('drizzle-orm/d1');
-    const { and, eq, inArray } = await import('drizzle-orm');
+    const { inArray } = await import('drizzle-orm');
     const { userDepositAddresses } = await import('../database/privy-schema');
     const dbq = drizzle(db);
     const rows = await dbq
       .select({ walletId: userDepositAddresses.walletId })
       .from(userDepositAddresses)
-      .where(and(
-        inArray(userDepositAddresses.chainId, ['SOL', 'ETH']),
-        eq(userDepositAddresses.status, 'active'),
-      ))
+      // 日终账单必须覆盖当天可能已转为 inactive 的历史钱包，不能只查当前 active 行。
+      .where(inArray(userDepositAddresses.chainId, ['SOL', 'ETH']))
       .all();
     walletIds = [...new Set(rows.map((r) => r.walletId).filter(Boolean))];
   } catch (e: any) {
@@ -218,8 +218,10 @@ async function checkPrivyGasSpend(env: Env): Promise<number | null> {
       appSecret: env.PRIVY_APP_SECRET || '',
     });
     const now = Date.now();
-    const dayStart = new Date();
-    dayStart.setUTCHours(0, 0, 0, 0);
+    const dayStart = date ? new Date(`${date}T00:00:00.000Z`) : new Date();
+    if (!date) dayStart.setUTCHours(0, 0, 0, 0);
+    const rangeEnd = date ? dayStart.getTime() + 24 * 60 * 60 * 1000 : now;
+    if (!Number.isFinite(dayStart.getTime()) || rangeEnd > now + 60_000) throw new Error('invalid Privy gas-spend date');
     // Privy Node SDK exposes the Apps service through the apps() method.
     const apps = privy.apps();
 
@@ -231,7 +233,7 @@ async function checkPrivyGasSpend(env: Env): Promise<number | null> {
       try {
         const res = await apps.getGasSpend({
           start_timestamp: dayStart.getTime(),
-          end_timestamp: now,
+          end_timestamp: rangeEnd,
           wallet_ids: batch,
         });
         totalUsd += parseFloat(res.value) || 0;
@@ -243,7 +245,7 @@ async function checkPrivyGasSpend(env: Env): Promise<number | null> {
           try {
             const res = await apps.getGasSpend({
               start_timestamp: dayStart.getTime(),
-              end_timestamp: now,
+              end_timestamp: rangeEnd,
               wallet_ids: [walletId],
             });
             totalUsd += parseFloat(res.value) || 0;
@@ -258,17 +260,48 @@ async function checkPrivyGasSpend(env: Env): Promise<number | null> {
       console.warn(`[PrivyGasSpend] skipped ${skippedWalletCount} wallet(s) not found in Privy`);
     }
 
-    // 同时累计到今日记账（供每日 Gas 对账使用）
-    if (totalUsd > 0) {
-      const { setPrivyGasSponsorSpendToday } = await import('../utils/api-usage-tracker');
+    // 同时累计到指定 UTC 日记账（供每日 Gas 对账使用）；0 也必须落库，避免沿用旧快照。
+    {
+      const { setPrivyGasSponsorSpendForDate } = await import('../utils/api-usage-tracker');
       // getGasSpend() already returns the cumulative amount for the requested day.
       // Store a snapshot; adding it on every two-hour cron would double-count the day.
-      await setPrivyGasSponsorSpendToday(db, totalUsd).catch(() => {});
+      await setPrivyGasSponsorSpendForDate(db, date ?? new Date().toISOString().slice(0, 10), totalUsd).catch(() => {});
     }
     return totalUsd;
   } catch (e: any) {
     console.error('[PrivyGasSpend] query failed:', e?.message ?? e);
     return null;
+  }
+}
+
+/**
+ * 日终固化上一 UTC 日三方账单。Privy 重新按完整 [00:00,24:00) 区间查询真实账单；
+ * CatFee/TronSave 从仍在 48h TTL 内的按日原子计数器取最终值。随后对账只读这张持久表，
+ * 不再依赖“当天最后一次两小时巡检”或管理员打开页面。
+ */
+export async function finalizeProviderDailySpend(env: Env, date = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10)): Promise<void> {
+  const database = env.D1_SAFEHERON_DATABASE;
+  if (!database) return;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('date must be YYYY-MM-DD');
+  const [privy, catfee, tronsave] = await Promise.all([
+    checkPrivyGasSpend(env, date),
+    getCatFeeSpendForDate(database, date),
+    getTronSaveSpendForDate(database, date),
+  ]);
+  const { drizzle } = await import('drizzle-orm/d1');
+  const { gasProviderDailySpend } = await import('../database/privy-schema');
+  const db = drizzle(database);
+  const snapshots: Array<[string, number, string]> = [
+    ...(privy == null ? [] : [['Privy Gas Sponsorship', privy, 'privy_apps_getGasSpend_final'] as [string, number, string]]),
+    ['CatFee', catfee, 'usage_tracker_final'],
+    ['TronSave', tronsave, 'usage_tracker_final'],
+  ];
+  for (const [provider, amountUsd, source] of snapshots) {
+    await db.insert(gasProviderDailySpend).values({ provider, spendDate: date, amountUsd: amountUsd.toFixed(4), source, updatedAt: Date.now() })
+      .onConflictDoUpdate({
+        target: [gasProviderDailySpend.provider, gasProviderDailySpend.spendDate],
+        set: { amountUsd: amountUsd.toFixed(4), source, updatedAt: Date.now() },
+      });
   }
 }
 
@@ -428,9 +461,11 @@ export async function checkDailyGasReconciliation(env: Env): Promise<void> {
   const db = env.D1_SAFEHERON_DATABASE;
   if (!db) return;
 
-  // 先落逐笔/聚合对账账本；Lark 只是该账本的摘要通知，不再是唯一审计载体。
+  // 先固化上一日完整账单，再落逐笔/聚合对账账本；Lark 只是摘要通知。
+  const reconciliationDate = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  await finalizeProviderDailySpend(env, reconciliationDate);
   const { runDailyGasReconciliation } = await import('../services/gas-reconciliation');
-  const persisted = await runDailyGasReconciliation(env);
+  const persisted = await runDailyGasReconciliation(env, reconciliationDate);
   const { drizzle } = await import('drizzle-orm/d1');
   const { eq } = await import('drizzle-orm');
   const { gasReconciliationRuns } = await import('../database/privy-schema');

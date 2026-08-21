@@ -28,7 +28,13 @@ const STALE_MS_DEFAULT = 30 * 60_000;
 
 // blockTimeMs：链上真实成交时间（ms）——供 collection-vault-reconciler 补账时使用，
 // 常规回执对账流程（reconcileCollectionReceipts）本身不需要这个字段，忽略即可。
-export type Verdict = { final: 'confirmed' | 'confirmation_failed'; gasFee: string | null; blockTimeMs: number | null } | null; // null = 回执未到
+export type Verdict = {
+  final: 'confirmed' | 'confirmation_failed';
+  gasFee: string | null;
+  blockTimeMs: number | null;
+  errCode?: string | null;
+  errMsg?: string | null;
+} | null; // null = 回执未到
 
 async function rpcPost(url: string, method: string, params: any[]): Promise<any> {
   const resp = await fetch(url, {
@@ -57,7 +63,11 @@ export async function checkEvm(env: Env, chainId: string, txHash: string): Promi
     const blk = await rpcPost(rpc, 'eth_getBlockByNumber', [rec.blockNumber, false]);
     if (blk?.timestamp) blockTimeMs = parseInt(blk.timestamp, 16) * 1000;
   } catch { /* 取不到区块时间不阻塞回执判定，留空由调用方兜底 */ }
-  return { final: ok ? 'confirmed' : 'confirmation_failed', gasFee, blockTimeMs };
+  return {
+    final: ok ? 'confirmed' : 'confirmation_failed', gasFee, blockTimeMs,
+    errCode: ok ? null : 'CHAIN_REVERT',
+    errMsg: ok ? null : String(rec.revertReason ?? rec.status ?? 'EVM transaction reverted').slice(0, 1000),
+  };
 }
 
 export async function checkSol(env: Env, signature: string): Promise<Verdict> {
@@ -66,7 +76,12 @@ export async function checkSol(env: Env, signature: string): Promise<Verdict> {
   if (!res) return null;
   const gasFee = res.meta?.fee != null ? String(res.meta.fee) : null;
   const blockTimeMs = res.blockTime != null ? res.blockTime * 1000 : null;
-  return { final: res.meta?.err == null ? 'confirmed' : 'confirmation_failed', gasFee, blockTimeMs };
+  const ok = res.meta?.err == null;
+  return {
+    final: ok ? 'confirmed' : 'confirmation_failed', gasFee, blockTimeMs,
+    errCode: ok ? null : 'CHAIN_REVERT',
+    errMsg: ok ? null : JSON.stringify(res.meta?.err).slice(0, 1000),
+  };
 }
 
 export async function checkTron(env: Env, txid: string): Promise<Verdict> {
@@ -80,7 +95,12 @@ export async function checkTron(env: Env, txid: string): Promise<Verdict> {
   if (!data?.id || data.blockNumber == null) return null; // 空对象/未打包
   const result = data.receipt?.result;
   const ok = result == null || result === 'SUCCESS';
-  return { final: ok ? 'confirmed' : 'confirmation_failed', gasFee: data.fee != null ? String(data.fee) : '0', blockTimeMs: data.blockTimeStamp ?? null };
+  return {
+    final: ok ? 'confirmed' : 'confirmation_failed',
+    gasFee: data.fee != null ? String(data.fee) : '0', blockTimeMs: data.blockTimeStamp ?? null,
+    errCode: ok ? null : 'CHAIN_REVERT',
+    errMsg: ok ? null : String(data.resMessage ?? result ?? 'TRON transaction failed').slice(0, 1000),
+  };
 }
 
 /** 重算父任务成功/失败计数（从明细表按状态聚合，天然幂等）。 */
@@ -142,7 +162,10 @@ export async function reconcileCollectionReceipts(env: Env): Promise<{ scanned: 
     const chain = (r.chainId || '').toUpperCase();
     let verdict: Verdict = null;
     try {
-      if (!r.txHash) verdict = { final: 'confirmation_failed', gasFee: null, blockTimeMs: null }; // confirming 却无 hash，异常数据直接判失败
+      if (!r.txHash) verdict = {
+        final: 'confirmation_failed', gasFee: null, blockTimeMs: null,
+        errCode: 'MISSING_TX_HASH', errMsg: '确认中记录缺少交易哈希',
+      }; // confirming 却无 hash，异常数据直接判失败
       else if (chain === 'SOL') verdict = await checkSol(env, r.txHash);
       else if (chain === 'TRON') verdict = await checkTron(env, r.txHash);
       else verdict = await checkEvm(env, chain, r.txHash); // ETH / BSC / BSC_BNB
@@ -155,7 +178,10 @@ export async function reconcileCollectionReceipts(env: Env): Promise<{ scanned: 
     if (!verdict) {
       const staleMs = chain === 'SOL' ? STALE_MS_SOL : STALE_MS_DEFAULT;
       if (r.collectedAt && Date.now() - r.collectedAt > staleMs) {
-        verdict = { final: 'confirmation_failed', gasFee: null, blockTimeMs: null };
+        verdict = {
+          final: 'confirmation_failed', gasFee: null, blockTimeMs: null,
+          errCode: 'RECEIPT_TIMEOUT', errMsg: `超过 ${Math.round(staleMs / 60000)} 分钟仍无链上回执`,
+        };
         console.warn(`[ReceiptReconcile] ${chain} ${r.txHash?.slice(0, 12)}… 超 ${Math.round(staleMs / 60000)}min 无回执，保守判失败`);
       } else {
         out.pending++;
@@ -172,7 +198,13 @@ export async function reconcileCollectionReceipts(env: Env): Promise<{ scanned: 
 
     try {
       await db.update(collectionTransactions)
-        .set({ status: verdict.final, ...(gasFeeUpdate != null ? { gasFee: gasFeeUpdate } : {}), updatedAt: Date.now() })
+        .set({
+          status: verdict.final,
+          ...(gasFeeUpdate != null ? { gasFee: gasFeeUpdate } : {}),
+          errCode: verdict.final === 'confirmation_failed' ? (verdict.errCode ?? 'CHAIN_CONFIRMATION_FAILED') : null,
+          errMsg: verdict.final === 'confirmation_failed' ? (verdict.errMsg ?? '链上确认失败') : null,
+          updatedAt: Date.now(),
+        })
         .where(eq(collectionTransactions.txId, r.txId));
     } catch (e: any) {
       console.error(`[ReceiptReconcile] 状态回写失败 txId=${r.txId}: ${e.message}`, e);

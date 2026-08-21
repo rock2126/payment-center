@@ -248,11 +248,21 @@ export async function ensureEnergyForCollection(
  * 返回 hasEnoughBandwidth=true，导致未激活账户被误判为「无需补」而漏发）。
  * 已激活账户零开销返回。
  */
+export interface SponsorTransferResult {
+  sent: boolean;
+  txHash?: string;
+  provider?: string;
+  accountKey?: string;
+  accountName?: string;
+  fromAddress?: string;
+  status?: 'packing_success' | 'on_chain_confirming';
+}
+
 export async function ensureBandwidthTrx(
   userAddress: string,
   env: Env,
   trxSun: number = 100_000, // 0.1 TRX：账户激活（有 TRX 余额即激活，不消耗；激活费 1.1 TRX 由发送方 sponsor 支付）
-): Promise<{ sent: boolean; txHash?: string }> {
+): Promise<SponsorTransferResult> {
   // 直接查账户是否已激活：未激活账户 getaccount 返回空对象 {}。
   const base = env.ANKR_API_KEY ? `https://rpc.ankr.com/premium-http/tron/${env.ANKR_API_KEY}` : TRONGRID_BASE;
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -305,7 +315,7 @@ async function sendSponsorTrx(
   trxSun: number,
   env: Env,
   purpose: string,
-): Promise<{ sent: boolean; txHash?: string }> {
+): Promise<SponsorTransferResult> {
   const sfActivateWalletId = (env as any).SAFEHERON_TRON_ACTIVATE_WALLET_ID as string | undefined;
   const sfActivateWalletAddr = (env as any).SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS as string | undefined;
 
@@ -328,10 +338,20 @@ async function sendSponsorTrx(
         coin: 'TRX',
         chainType: 'TRON',
         note: `Gas sponsor activate ${userAddress}`,
-        txKey: `tron_activate_${userAddress}_${Date.now()}`,
+        // 地址激活是一次性动作；固定 customerRefId 可在“Safeheron 已受理但响应丢失”时
+        // 安全恢复原交易，不能用 Date.now() 让重试变成第二笔转账。
+        txKey: `tron_activate_${userAddress}`.slice(0, 60),
       });
       console.log(`[TronEnergy] ${purpose}（Safeheron 钱包 B ${sfActivateWalletAddr.slice(0, 8)}…）：sent ${trxSun / 1e6} TRX to ${userAddress}, txKey=${sfResult.txKey}`);
-      return { sent: true, txHash: sfResult.txKey };
+      return {
+        sent: true,
+        txHash: sfResult.txKey,
+        provider: 'safeheron-gas-service',
+        accountKey: 'safeheron-activation-gas-wallet',
+        accountName: 'Safeheron Activation Gas Wallet',
+        fromAddress: sfActivateWalletAddr,
+        status: 'packing_success',
+      };
     } catch (e: any) {
       console.error(`[TronEnergy] ${purpose}（Safeheron 钱包 B）TRX transfer failed:`, e?.message ?? e);
       // 失败不阻断，回退到 web3 私钥
@@ -412,7 +432,15 @@ async function sendSponsorTrx(
       return { sent: false };
     }
     console.log(`[TronEnergy] ${purpose}：sent ${trxSun / 1e6} TRX to ${userAddress}, tx=${txHash}`);
-    return { sent: true, txHash };
+    return {
+      sent: true,
+      txHash,
+      provider: 'self-hosted',
+      accountKey: 'tron-sponsor-wallet',
+      accountName: 'TRON Sponsor Wallet',
+      fromAddress: tronWeb.defaultAddress.base58 as string,
+      status: 'on_chain_confirming',
+    };
   } catch (e: any) {
     console.error(`[TronEnergy] ${purpose} TRX transfer failed:`, e?.message ?? e);
     return { sent: false };

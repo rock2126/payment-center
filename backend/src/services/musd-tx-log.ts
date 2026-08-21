@@ -40,6 +40,8 @@ export interface RecordMusdTxEntry {
   amountMicro: bigint | string;
   /** 可选业务审计 Memo；通常由 LD 结算 MPC payout 写入 */
   memo?: string | null;
+  tradeAccountId?: string | null;
+  relatedOrderId?: string | null;
   status?: 'on_chain_confirming' | 'confirmed' | 'confirmation_failed';
   /** 业务类型 issue/recycle/agent_rebate/activity/other；缺省 null，由 cron 按平台钱包地址分类 */
   type?: string | null;
@@ -62,6 +64,8 @@ export async function recordMusdTx(env: Env, entry: RecordMusdTxEntry): Promise<
       toAddress: entry.toAddress ?? null,
       amount: entry.amountMicro.toString(),
       memo: entry.memo ?? null,
+      tradeAccountId: entry.tradeAccountId ?? null,
+      relatedOrderId: entry.relatedOrderId ?? null,
       status: entry.status ?? 'on_chain_confirming',
       type: entry.type ?? null,
       tradedAt: entry.tradedAt ?? Date.now(),
@@ -144,6 +148,8 @@ export async function backfillMusdIssuanceTxs(env: Env): Promise<{ scanned: numb
     musdTxHash: musdDeposits.musdTxHash,
     musdAddress: musdDeposits.musdAddress,
     amount: musdDeposits.amount,
+    tradeAccountId: musdDeposits.tradeAccountId,
+    relatedOrderId: musdDeposits.depositTxHash,
     confirmedAt: musdDeposits.confirmedAt,
     createdAt: musdDeposits.createdAt,
   }).from(musdDeposits)
@@ -173,6 +179,8 @@ export async function backfillMusdIssuanceTxs(env: Env): Promise<{ scanned: numb
       fromAddress: managerAddress,
       toAddress: d.musdAddress,
       amountMicro,
+      tradeAccountId: d.tradeAccountId,
+      relatedOrderId: d.relatedOrderId,
       status: 'confirmed',
       tradedAt,
     });
