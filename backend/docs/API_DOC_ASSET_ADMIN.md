@@ -1,10 +1,10 @@
 # Mullet 资产管理后台 API 对接文档
 
-> **模块**：资产统计 · 归集管理 · Gas 监控/消耗 · 热钱包监控 · 入金补单 · 待上账明细 · MUSD 管理
+> **模块**：资产统计 · 渠道配置/订单 · 归集管理 · Gas 监控/消耗/对账 · 热钱包监控 · 入金补单 · 待上账明细 · MUSD 管理
 > **生产 Base URL**：`https://manager.mullet.top`
 > **测试 Base URL**：`https://manager-test.mullet.top`
 > **接口前缀**：`/api/trade-payment/paymentApi`
-> **文档版本**：v4.4（2026-08-20）
+> **文档版本**：v4.4.1（2026-08-21）
 
 ---
 
@@ -52,13 +52,105 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 ---
 
+## 渠道配置与订单 API
+
+> 以下接口是管理端渠道配置、渠道币种配置、渠道资产和渠道订单页面使用的接口。
+> 渠道余额/订单数据来自 D1；不会触发链上转账、兑换或补水。
+
+### GET /channelConfig/list
+
+**请求参数**（均可选）：`channelId`、`channelName`（模糊）、`channelType`、`isActive`（`1`/`0` 或 `true`/`false）。
+
+**返回**：`data` 为渠道配置数组。每项包含 `id`、`channelId`、`channelName`、`channelType`、`sortOrder`、
+`integrationMode`、`officialUrl`、`feeType`、`feeRate`、`markupEnabled`、`markupType`、`markupValue`、
+`slippageMode`、`slippageValue`、`supportsAtomic`、`supportsAutoRefund`、`supportsManualRecovery`、
+`orderValiditySeconds`、`timeoutCancelSeconds`、`minAmount`、`maxAmount`、`isActive`、`configJson`、`createdAt`、`updatedAt`。
+敏感的 `apiKey` 由后端按当前数据库字段返回时应由前端脱敏展示，不得写入日志。
+
+```json
+{ "success": true, "data": [
+  { "id": 1, "channelId": "jupiter", "channelName": "Jupiter",
+    "channelType": "swap", "sortOrder": 1, "integrationMode": "api",
+    "feeType": "rate", "feeRate": "0.003", "markupEnabled": false,
+    "markupType": null, "markupValue": "0", "isActive": true,
+    "minAmount": "0", "maxAmount": "0", "createdAt": 1767065966000,
+    "updatedAt": 1767065966000 }
+] }
+```
+
+### GET /channelConfig/detail
+
+**请求参数**：`channelId`（必填）。
+
+**返回**：`data` 为单个渠道配置对象，字段同 `/channelConfig/list`；缺少参数返回 400，渠道不存在返回 404。
+
+### GET /channelTokenConfig/list
+
+**请求参数**：`channelId`（必填）、`chainId`（可选，精确筛选）。
+
+**返回**：`data` 为币种配置数组：
+
+```json
+{ "success": true, "data": [
+  { "id": 11, "channelId": "jupiter", "chainId": "SOL", "tokenSymbol": "USDC",
+    "contractAddress": "", "contractDecimals": 6, "minDepositAmount": "5",
+    "buyEnabled": true, "sellEnabled": true, "createdAt": 1767065966000,
+    "updatedAt": 1767065966000 }
+] }
+```
+
+### GET /channel/assets
+
+**请求参数**：`channelId`、`channelName`、`channelType`、`isActive`（筛选）；`current`、`pageSize`（分页）。
+
+**返回**：`data.records[]` 为渠道配置对象，并附加 `tokens[]`；`tokens[]` 字段为
+`id`、`channelId`、`chainId`、`tokenSymbol`、`contractAddress`、`contractDecimals`、`minDepositAmount`、
+`buyEnabled`、`sellEnabled`、`createdAt`、`updatedAt`。
+
+```json
+{ "success": true, "data": { "records": [
+  { "channelId": "jupiter", "channelName": "Jupiter", "channelType": "swap",
+    "isActive": true, "minAmount": "0", "maxAmount": "0",
+    "tokens": [ { "chainId": "SOL", "tokenSymbol": "USDC", "minDepositAmount": "5",
+      "buyEnabled": true, "sellEnabled": true } ] }
+], "total": 1, "current": 1, "pageSize": 20, "pages": 1 } }
+```
+
+### GET /channel/orderPageList
+
+**请求参数**（均可选）：`ioOrderId`、`channelOrderId`、`channel`、`type`（`deposit`/`withdrawal`）、
+`fromAddress`、`toAddress`、`fromChain`、`fromToken`、`toChain`、`toToken`、`status`（`completed`/`failed`/`exception`）、
+`timeField`（`createdAt`/`updatedAt`）、`startTime`、`endTime`（ms）、`current`、`pageSize`。
+
+**返回**：`data.records[]` 为 Swap/Bridge 统一订单结构，包含 `kind`（`swap`/`bridge`）、订单 ID、渠道、
+入出金方向、源/目标链币种、金额、状态、txHash、创建/更新时间等原始字段；分页字段为
+`total`、`current`、`pageSize`、`pages`、`hasMore`。由于 Swap 与 Bridge 字段不同，前端应以实际返回字段和 `kind` 判断展示列。
+
+### 渠道配置写接口
+
+| 接口 | 请求体必填 | 成功返回 | 资金副作用 |
+|------|------------|----------|------------|
+| `POST /channelConfig/save` | `channelId`、`channelName`、`channelType` | `{ "data": { "channelId" } }` | 无 |
+| `POST /channelConfig/update` | `channelId`，其他字段可选 | `{ "data": { "channelId" } }` | 无 |
+| `POST /channelConfig/updateStatus` | `channelId`、`isActive` | `{ "data": { "channelId", "isActive" } }` | 无 |
+| `POST /channelTokenConfig/save` | `channelId`、`chainId`、`tokenSymbol` | `{ "data": { "channelId", "chainId", "tokenSymbol" } }` | 无 |
+| `POST /channelTokenConfig/update` | `id`，其他字段可选 | `{ "data": { "id" } }` | 无 |
+| `POST /channelTokenConfig/delete` | `id` | `{ "data": { "id" } }` | 无 |
+
+`channelConfig/save/update` 的可选字段包括 `sortOrder`、`integrationMode`、`officialUrl`、`apiKey`、
+`feeType`、`feeRate`、`markupEnabled`、`markupType`、`markupValue`、`slippageMode`、`slippageValue`、
+`supportsAtomic`、`supportsAutoRefund`、`supportsManualRecovery`、`orderValiditySeconds`、
+`timeoutCancelSeconds`、`minAmount`、`maxAmount`、`configJson`。
+
+---
+
 ## 二、资产统计 API
 
 ### 2.1 GET /assets/stat
 
 **资产统计总账**：Safeheron 真实 U 储备、用户充值地址链上待归集余额、MUSD 用户负债与储备覆盖率。无参数。
 
-数据源均为实时真实数据：Safeheron Vault 余额、链上批量余额查询、MUSD mint 链上持有人枚举。`data.dataSources.channelBackend.available` 恒为 `false`（系统当前没有法币渠道后台余额的对接，接入渠道 API 后自动出现）。14 日趋势来自每日快照，历史不足 14 日时只返回已有天数。
+数据源均为实时真实数据：Safeheron Vault 余额、链上批量余额查询、MUSD mint 链上持有人枚举。`data.dataSources.channelBackend.available` 恒为 `false`（系统当前没有法币渠道后台余额的对接，渠道配置 API 只提供渠道配置/订单数据，不代表渠道余额已经接入）。14 日趋势来自每日快照，历史不足 14 日时只返回已有天数。
 
 **返回结构（节选）**：
 
@@ -119,7 +211,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 ### 3.1 GET /gas/monitor
 
-**Gas 实时监控**：Safeheron Gas Wallet、Activation Gas Wallet、Safeheron Gas Service、CatFee、Privy Gas Sponsorship、TronSave 的账户余额与状态。无参数，只读（不触发补水）。
+**Gas 实时监控**：Safeheron Gas Wallet、Activation Gas Wallet、Safeheron Gas Service、CatFee、Privy Gas Sponsorship、TronSave 的账户余额与状态。无参数，只读（不触发补水）。TronSave 当前 D1 规则为 disabled，未配置生产充值地址/白名单，不参与自动补水。
 
 **返回结构（节选）**：
 
@@ -136,7 +228,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 | 字段 | 说明 |
 |------|------|
-| `accountKey` / `coinKey` | 账户键（当前仅 `catfee`）/ 币种（当前仅 `TRX`） |
+| `accountKey` / `coinKey` | 账户键（支持 `catfee`/`tronsave`，当前 `tronsave` 已禁用）/ 币种（当前 `TRX`） |
 | `override` | 管理端显式开关；`null` = 未设置过，跟随 `global` |
 | `topupAmount` | 单次固定补水量；无「补至目标值」时按此量补 |
 | `autoTopupThreshold` | 触发阈值：目标账户余额低于该值才自动补水；`null` = 系统默认 |
@@ -182,7 +274,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 | 字段 | 类型 | 必填 | 说明 |
 |------|------|------|------|
-| `accountKey` | string | 是 | 只接受 `catfee`（其他账户无自动巡检逻辑，一律 400） |
+| `accountKey` | string | 是 | 只接受 `catfee` 或 `tronsave`；当前 `tronsave` 规则为 disabled，不应在管理端开启 |
 | `coinKey` | string | 是 | 当前仅 `TRX` |
 | `autoTopupEnabled` | boolean | 是 | `false` 时该账户永不自动补水，无论全局开关 |
 | `topupAmount` | string\|null | 否 | 单次固定补水量 |
@@ -193,7 +285,17 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 可选参数语义：**不传 = 保留原值；传 `null`/空串 = 清除（回退系统默认）**；数值必须为正。
 
-**返回**：`data` 为保存后的完整当前值（字段同请求体）。
+**返回**：`data` 为保存后的完整当前值：
+
+```json
+{ "success": true, "data": {
+  "accountKey": "catfee", "coinKey": "TRX", "autoTopupEnabled": true,
+  "topupAmount": "10", "autoTopupThreshold": "50", "autoTopupTarget": "100",
+  "autoTopupMaxOnce": "30", "autoTopupMaxDay": "200"
+} }
+```
+
+`enabled=false` 的 `gas_monitor_rules` 行会强制关闭自动补水，不会回退到全局 `GAS_WALLET_AUTO_TOPUP_ENABLED`。
 
 ### 3.4 POST /gas/monitor/topup
 
@@ -215,7 +317,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 | 字段 | 必填 | 说明 |
 |------|------|------|
-| `target` | 是 | `activation`：Safeheron Vault → Activation Gas Wallet；`catfee`：Gas Wallet → CatFee 充值地址 |
+| `target` | 是 | `activation`：Safeheron Vault → Activation Gas Wallet；`catfee`：Gas Wallet → CatFee 充值地址；`tronsave`：Gas Wallet → TronSave 充值地址（当前禁用） |
 | `coinKey` | 是 | 当前仅 `TRX` |
 | `amount` | 是 | 正十进制 TRX 数量；余额不足拒绝 |
 | `note` | 否 | 审计备注 |
@@ -262,6 +364,35 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 - `ownWallet`：自有钱包链上 confirmed 交易，逐笔可查（明细见 3.6）。
 - `serviceProvider`：服务方每日累计，`byDay` 为逐日历史（自 2026-08 起有数据），无逐笔明细。
 
+`serviceProvider` 的完整返回结构还包括：
+
+```json
+{
+  "todayUsd": "12.3400", "rangeUsd": "80.1200",
+  "rangeTotals": {
+    "privyGasSponsorshipUsd": "20.0000", "safeheronGasServiceUsd": "10.0000",
+    "catfeeUsd": "30.0000", "tronsaveUsd": "0.0000",
+    "gasWalletTopupTrx": "100.0000", "gasWalletUsd": "12.0000"
+  },
+  "today": {
+    "privyGasSponsorshipUsd": "5.0000", "safeheronGasServiceUsd": "2.0000",
+    "catfeeUsd": "4.0000", "tronsaveUsd": "0.0000",
+    "gasWalletTopupTrx": "10.0000", "gasWalletTopupUsd": "1.2000"
+  },
+  "sources": [
+    { "key": "safeheron-gas-service", "name": "Safeheron Gas Service", "todayUsd": "2.0000", "rangeUsd": "10.0000", "detailAvailable": true },
+    { "key": "gas-wallet", "name": "Gas Wallet", "todayUsd": "1.2000", "rangeUsd": "12.0000", "quantity": "10.0000", "rangeQuantity": "100.0000", "currency": "TRX", "detailAvailable": true }
+  ],
+  "byDay": [
+    { "date": "2026-08-21", "privyGasSponsorshipUsd": "5.0000", "safeheronGasServiceUsd": "2.0000", "catfeeUsd": "4.0000", "tronsaveUsd": "0.0000", "gasWalletTopupTrx": "10.0000", "gasWalletUsd": "1.2000", "totalUsd": "12.2000" }
+  ],
+  "detailAvailable": true,
+  "note": "Safeheron Gas Service 支持 txKey 逐笔明细；Privy/CatFee/TronSave 按供应商能力提供日聚合；Gas Wallet 历史 USD 使用查询时 TRX 汇率估值。"
+}
+```
+
+`ownWallet.byChain[]` 字段为 `{ chainId, provider, gasCurrency, amount, txCount }`；`amount` 为链原生单位。
+
 ### 3.6 GET /gas/transactionList
 
 **Gas 费交易明细分页列表**（自有钱包逐笔明细；「当天交易请求消费明细」按日钻取用 `startTime`/`endTime` 传该日 UTC 起止毫秒即可）。
@@ -278,6 +409,74 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 **返回字段（每条 records）**：`txId`、`txHash`、`fromAddress`、`toWallet`、`chainId`/`uiChain`、`txType`/`uiType`、`gasCurrency`、`amount`（链原生单位）、`status`/`uiStatus`、`tradedAt`。
 
 > Gas 金额均为**链原生单位**（SOL/ETH/BNB/TRX）；折 USD 由前端按价格源换算展示。
+
+### 3.7 GET /gas/sponsorship/quota
+
+读取 Privy Gas Sponsorship 当日额度与使用率，无参数，不触发资金操作。
+
+```json
+{ "success": true, "data": {
+  "quotaAmount": "200", "spendToday": "12.3400", "remaining": "187.6600",
+  "usedPercent": "6.17", "p1Threshold": "90", "p2Threshold": "75",
+  "enabled": true, "updatedAt": 1767065966000
+} }
+```
+
+额度未配置时 `quotaAmount`、`remaining`、`usedPercent` 为 `null`。
+
+### 3.8 POST /gas/sponsorship/quota
+
+保存监控用的 Privy 当日额度，不调用 Privy 资金接口。
+
+**请求体**：
+
+```json
+{ "quotaAmount": "200", "p1Threshold": "90", "p2Threshold": "75", "enabled": true }
+```
+
+| 字段 | 必填 | 说明 |
+|------|------|------|
+| `quotaAmount` | 是 | 正数十进制字符串 |
+| `p1Threshold` | 否 | 使用率 P1 阈值，`0 < P2 < P1 <= 100` |
+| `p2Threshold` | 否 | 使用率 P2 阈值，默认 75 |
+| `enabled` | 否 | 默认 `true` |
+
+**成功返回**：`{ "success": true, "data": { "quotaAmount", "p1Threshold", "p2Threshold" } }`。
+
+### 3.9 GET /gas/service/transaction
+
+查询 Safeheron Gas Service 逐笔扣费明细。
+
+**请求参数**：`txKey`（必填，Safeheron Gas Service 交易的 customerRefId/txKey）。
+
+**返回**：`data` 为 Safeheron Gas Service 原始交易明细。若 txKey 不是 Gas Service 交易或不存在，Safeheron 返回业务错误，Worker 返回 500；没有 Gas Service 样本时前端应展示可重试错误。
+
+### 3.10 GET /gas/reconciliation
+
+读取每日 Gas 对账逐笔记录和运行汇总，只读。
+
+**请求参数**：`date`（`YYYY-MM-DD`）、`provider`、`status`、`current`、`pageSize`（均可选）。
+
+**返回结构**：
+
+```json
+{ "success": true, "data": {
+  "records": [
+    { "id": 1, "reconDate": "2026-08-21", "provider": "Safeheron Gas Service",
+      "providerTxKey": "...", "txHash": "...", "chainId": "SOL", "gasCurrency": "SOL",
+      "billAmount": "0.01", "onchainAmount": "0.0101", "fxRateUsd": "150",
+      "billValueUsd": "1.5000", "onchainValueUsd": "1.5150", "differenceUsd": "0.0150",
+      "status": "matched", "details": null, "reconciledAt": 1767065966000 }
+  ],
+  "runs": [
+    { "id": 1, "reconDate": "2026-08-21", "provider": "Safeheron Gas Service",
+      "recordCount": 10, "matchedCount": 9, "mismatchCount": 1,
+      "billValueUsd": "20.0000", "onchainValueUsd": "20.0100", "differenceUsd": "0.0100",
+      "status": "completed", "startedAt": 1767065966000, "completedAt": 1767065967000 }
+  ],
+  "total": 1, "current": 1, "pageSize": 20, "pages": 1
+} }
+```
 
 ---
 
@@ -444,7 +643,25 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `confirmed` | 确认完成 |
 | `confirmation_failed` | 确认失败 |
 
-### 4.5 GET /collection/strategy/list
+### 4.5 GET /collection/confirmedSummary
+
+已确认归集统计，只统计 `collection_transactions.status=confirmed`。可按链、币种和时间区间筛选，时间为毫秒时间戳。
+
+**请求参数**（均可选）：`chainId`、`token`、`startTime`、`endTime`。
+
+```json
+{ "success": true, "data": {
+  "selected": { "amountMicro": "12000000", "amount": "12.0000", "transactionCount": 3, "walletCount": 2 },
+  "today": { "amountMicro": "5000000", "amount": "5.0000", "transactionCount": 1, "walletCount": 1 },
+  "byAsset": [ { "chainId": "SOL", "token": "USDC", "amountMicro": "12000000", "amount": "12.0000", "transactionCount": 3, "walletCount": 2 } ],
+  "filters": { "chainId": null, "token": null, "startTime": null, "endTime": null },
+  "updatedAt": 1767065966000
+} }
+```
+
+`amountMicro` 为 6 位微单位整数；`amount` 为前端展示用 4 位小数字符串。`selected` 是当前筛选区间，`today` 是 UTC 当日，`byAsset` 按链+币种分组。
+
+### 4.6 GET /collection/strategy/list
 
 **归集策略列表**（无参数，一次性全量返回；策略数量少，名称/链/币种/状态筛选由前端本地过滤）。归集目标固定为 Safeheron 归集钱包，不可配置。待归集列表「归集判定」为 `reach` 的行，其"下次归集时间"= 本接口对应策略的 `nextRunAt`。
 
@@ -465,7 +682,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `nextRunAt` | 下次执行时间（ms，推算值；从未跑过的启用策略为当前时间；禁用策略为 `null`） |
 | `createdAt` / `updatedAt` | 时间（ms） |
 
-### 4.6 POST /collection/strategy/save
+### 4.7 POST /collection/strategy/save
 
 **新增归集策略**。
 
@@ -477,22 +694,22 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `triggerAmount` | 否 | 余额触发阈值 |
 | `collectionMode` | 否 | `single`（默认）/ `multi` |
 | `maxWalletsPerTask` | 否 | 默认 20 |
-| `intervalMinutes` | 否 | 默认 3 |
+| `intervalMinutes` | 否 | 默认 1440（一天一次；需要更高频时显式传入 1~10080 的整数） |
 | `maxGasFee` | 否 | Gas 闸门（native 单位） |
 | `maxStorageAmount` | 否 | 单地址最高存储值 |
 | `enabled` | 否 | 默认 `true` |
 
 **返回**：`{ "success": true, "data": { "strategyId": "CS_xxx" } }`
 
-### 4.7 POST /collection/strategy/update
+### 4.8 POST /collection/strategy/update
 
 **编辑归集策略**：`strategyId`（必填）+ 任意可更新字段（同 save）。返回更新后的 `{ strategyId, status, uiStatus }`；不存在返回 404。
 
-### 4.8 POST /collection/strategy/toggle
+### 4.9 POST /collection/strategy/toggle
 
 **启用/禁用归集策略**：`{ "strategyId": "...", "action": "enable" | "disable" }`。返回更新后的状态；不存在返回 404。禁用后该 (链,币种) 不再自动归集。
 
-### 4.9 POST /collection/strategy/run
+### 4.10 POST /collection/strategy/run
 
 **策略立即执行**：跳过间隔闸门，按该策略的阈值规则立即扫描并建批次执行（等价于"把下一轮自动执行提前到现在"；与 4.2 的区别：4.2 按勾选地址、不受阈值限制）。
 
@@ -504,7 +721,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 { "success": true, "data": { "taskId": "DCRJ...", "strategyId": "CS_xxx", "chainId": "SOL", "token": "USDC", "message": "..." } }
 ```
 
-### 4.10 POST /wallet/reportActive
+### 4.11 POST /wallet/reportActive
 
 **用户活跃上报（标热收款地址）**：前端在用户登录/回到前台时调用一次，将该用户名下所有链的收款地址标记为"热"，4 小时内被入金检测优先扫描。幂等，重复调用相当于续期。
 
