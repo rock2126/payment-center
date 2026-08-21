@@ -223,9 +223,11 @@ describe('Safeheron Gas Wallet monitoring', () => {
       sourceAccountKey: 'gas-account',
       destinationWhitelistKey: 'catfee-whitelist',
       coin: 'TRX',
-      idempotencyKey: 'gas2:gas-account:catfee-whitelist:TRX:2026040107',
+      idempotencyKey: 'gas_topup:catfee:TRX:2026040107',
     }));
-    // 白名单验证已注释（2026-08-14），但地址检查（/v1/coin/address/check）仍保留
+    expect(mocks.gasPost).toHaveBeenCalledWith('/v1/whitelist/one', expect.objectContaining({
+      whitelistKey: 'catfee-whitelist',
+    }));
     expect(mocks.gasPost).toHaveBeenCalledWith('/v1/coin/address/check', expect.objectContaining({
       checkAddressValid: true,
       checkAml: true,
@@ -233,7 +235,7 @@ describe('Safeheron Gas Wallet monitoring', () => {
     }));
   });
 
-  it('sponsors even when the whitelist does not match the configured target (whitelist validation disabled)', async () => {
+  it('fails closed when the approved whitelist address does not match the configured target', async () => {
     mocks.gasPost.mockImplementation((path: string) => {
       if (path === '/v1/account/coin/list') return Promise.resolve([
         { coinKey: 'ETH', availableBalance: '10' },
@@ -246,13 +248,11 @@ describe('Safeheron Gas Wallet monitoring', () => {
 
     const results = await checkAndTopUpGasWallet({ ...baseEnv, GAS_WALLET_AUTO_TOPUP_ENABLED: 'true' });
 
-    // ⛔ 白名单验证已注释（2026-08-14），不再拦截地址不匹配，直接补水
-    // NATIVE_COINS 只剩 CatFee TRX 一条（Privy-Tron Gas TRX 已注释）
-    expect(mocks.transferToWhitelist).toHaveBeenCalledTimes(1);
-    expect(results.every(({ error }) => error == null)).toBe(true);
+    expect(mocks.transferToWhitelist).not.toHaveBeenCalled();
+    expect(results.find(({ label }) => label === 'CatFee TRX')?.error).toContain('白名单未审批或地址不匹配');
   });
 
-  it('sponsors CatFee even when it reports a different recharge address (whitelist validation disabled)', async () => {
+  it('rejects CatFee when its API recharge address differs from the configured approved target', async () => {
     mocks.gasPost.mockImplementation((path: string, params: any) => {
       if (path === '/v1/account/coin/list') return Promise.resolve([
         { coinKey: 'ETH', availableBalance: '10' },
@@ -271,7 +271,7 @@ describe('Safeheron Gas Wallet monitoring', () => {
     const results = await checkAndTopUpGasWallet({ ...baseEnv, GAS_WALLET_AUTO_TOPUP_ENABLED: 'true' });
     const catFee = results.find(({ label }) => label === 'CatFee TRX');
 
-    // ⛔ 白名单验证已注释（2026-08-14），但 CatFee 目标余额查询（getTargetBalance）仍会校验
+    // Safeheron 白名单与 CatFee API 充值地址均须和显式配置的目标一致。
     //    rechargeAddress 与配置是否匹配，不匹配则 CatFee 目标余额查询失败 → 该条不补水。
     //    NATIVE_COINS 只剩 CatFee TRX 一条（Privy-Tron Gas TRX 已注释），因此无补水。
     expect(catFee?.error).toContain('充值地址与配置不匹配');

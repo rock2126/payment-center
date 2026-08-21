@@ -49,6 +49,7 @@ describe('manual Gas top-up audit', () => {
     vi.clearAllMocks();
     mocks.gasPost.mockImplementation((path: string) => {
       if (path === '/v1/account/coin/list') return Promise.resolve([{ coinKey: 'TRX', availableBalance: '100' }]);
+      if (path === '/v1/whitelist/one') return Promise.resolve({ whitelistStatus: 'APPROVED', address: env.CATFEE_RECHARGE_ADDRESS });
       return Promise.resolve({ addressValid: true, amlValid: true, contract: false });
     });
     mocks.transferToWhitelist.mockResolvedValue({ txKey: 'catfee-tx', txHash: 'catfee-hash' });

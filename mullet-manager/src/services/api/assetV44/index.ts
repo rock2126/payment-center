@@ -103,6 +103,31 @@ export type CollectionTaskPage = {
   pages: number
 }
 
+export type CollectionConfirmedSummary = {
+  selected: { amountMicro: string; amount: string; transactionCount: number; walletCount: number }
+  today: { amountMicro: string; amount: string; transactionCount: number; walletCount: number }
+  byAsset: Array<{ chainId: string; token: string; amountMicro: string; amount: string; transactionCount: number; walletCount: number }>
+  filters: { chainId: string | null; token: string | null; startTime: number | null; endTime: number | null }
+  updatedAt: number
+}
+
+export type ChannelConfigAsset = {
+  id: number
+  channelId: string
+  channelName: string
+  channelType: string
+  integrationMode: string
+  feeType: string
+  feeRate: string
+  markupEnabled: boolean
+  markupType: string | null
+  markupValue: string
+  isActive: boolean
+  minAmount: string
+  maxAmount: string
+  tokens: Array<{ id: number; chainId: string; tokenSymbol: string; minDepositAmount: string; buyEnabled: boolean; sellEnabled: boolean }>
+}
+
 export type CollectionStrategy = {
   strategyId: string
   name: string
@@ -173,7 +198,16 @@ export type GasMonitor = {
   catfee: { balanceTrx: number | null; rechargeAddress: string | null; error: string | null }
   autoTopup: {
     global: boolean
-    accounts: Array<{ accountKey: string; coinKey: string; override: boolean | null; topupAmount: string | null }>
+    accounts: Array<{
+      accountKey: string
+      coinKey: string
+      override: boolean | null
+      topupAmount: string | null
+      autoTopupThreshold: string | null
+      autoTopupTarget: string | null
+      autoTopupMaxOnce: string | null
+      autoTopupMaxDay: string | null
+    }>
   }
   rules: { available: boolean; reason?: string; records: Array<Record<string, unknown>> }
   alerts: { available: boolean; reason?: string; records: Array<Record<string, unknown>> }
@@ -183,17 +217,20 @@ export type GasMonitor = {
 }
 
 export type GasSpend = {
-  range: { days: number; since: number; until: number }
+  range: { days: number; since: number; until: number; from: string; to: string }
   ownWallet: {
     total: string
     transactionCount: number
-    byChain: Array<{ chainId: string; gasCurrency: string; amount: string; txCount: number }>
+    byChain: Array<{ chainId: string; provider: string; gasCurrency: string; amount: string; txCount: number }>
     byDay: Array<{ date: string; amount: string; txCount: number }>
     detailAvailable: boolean
   }
   serviceProvider: {
     todayUsd: string
-    today: { privyGasSponsorshipUsd: string; catfeeUsd: string; tronsaveUsd: string }
+    rangeUsd: string
+    today: { privyGasSponsorshipUsd: string; safeheronGasServiceUsd: string; catfeeUsd: string; tronsaveUsd: string; gasWalletTopupTrx: string; gasWalletTopupUsd: string }
+    sources: Array<{ key: string; name: string; todayUsd: string; rangeUsd: string; quantity?: string; rangeQuantity?: string; currency?: string; detailAvailable: boolean }>
+    byDay: Array<{ date: string; privyGasSponsorshipUsd: string; safeheronGasServiceUsd: string; catfeeUsd: string; tronsaveUsd: string; gasWalletTopupTrx: string; gasWalletUsd: string; totalUsd: string }>
     detailAvailable: boolean
     note: string
   }
@@ -202,6 +239,22 @@ export type GasSpend = {
 
 export async function getAssetStat() {
   return request<API.Response<AssetStatData>>('/api/trade-payment/paymentApi/assets/stat', { method: 'GET' })
+}
+
+export async function getChannelConfigs(params?: Record<string, unknown>) {
+  return request<API.Response<Array<Omit<ChannelConfigAsset, 'tokens'>>>>('/api/trade-payment/paymentApi/channelConfig/list', { method: 'GET', params })
+}
+
+export async function getChannelTokenConfigs(params: { channelId: string; chainId?: string }) {
+  return request<API.Response<ChannelConfigAsset['tokens']>>('/api/trade-payment/paymentApi/channelTokenConfig/list', { method: 'GET', params })
+}
+
+export async function getChannelOrders(params?: Record<string, unknown>) {
+  return request<API.Response<{ records: Array<Record<string, unknown>>; total: number; current: number; pageSize: number; pages: number }>>('/api/trade-payment/paymentApi/channel/orderPageList', { method: 'GET', params })
+}
+
+export async function getChannelAssets(params?: Record<string, unknown>) {
+  return request<API.Response<{ records: ChannelConfigAsset[]; total: number; current: number; pageSize: number; pages: number }>>('/api/trade-payment/paymentApi/channel/assets', { method: 'GET', params })
 }
 
 export function exportAssetStat() {
@@ -245,6 +298,10 @@ export async function manualCollect(body: { rows: Array<{ address: string; chain
 
 export async function getCollectionTasks(params?: Record<string, unknown>) {
   return request<API.Response<CollectionTaskPage>>('/api/trade-payment/paymentApi/collection/taskList', { method: 'GET', params })
+}
+
+export async function getCollectionConfirmedSummary(params?: Record<string, unknown>) {
+  return request<API.Response<CollectionConfirmedSummary>>('/api/trade-payment/paymentApi/collection/confirmedSummary', { method: 'GET', params })
 }
 
 export async function getCollectionTaskDetail(params: { taskId: string; current?: number; pageSize?: number }) {
@@ -292,16 +349,20 @@ export async function saveGasMonitorRule(body: Record<string, unknown>) {
 }
 
 export async function saveAutoTopupSetting(body: {
-  accountKey: 'activation' | 'catfee'
+  accountKey: 'catfee' | 'tronsave'
   coinKey: 'TRX'
   autoTopupEnabled: boolean
   topupAmount?: string
+  autoTopupThreshold?: string
+  autoTopupTarget?: string
+  autoTopupMaxOnce?: string
+  autoTopupMaxDay?: string
 }) {
   return request<API.Response>('/api/trade-payment/paymentApi/gas/monitor/auto-topup/save', { method: 'POST', data: body })
 }
 
 export async function manualGasTopUp(body: {
-  target: 'activation' | 'catfee'
+  target: 'activation' | 'catfee' | 'tronsave'
   coinKey: 'TRX'
   amount: string
   note?: string
@@ -316,6 +377,33 @@ export async function manualGasTopUp(body: {
   })
 }
 
-export async function getGasSpend(params?: { days?: number }) {
+export async function getGasSpend(params?: { days?: number; from?: string; to?: string; all?: boolean }) {
   return request<API.Response<GasSpend>>('/api/trade-payment/paymentApi/gas/spend', { method: 'GET', params })
+}
+
+export async function getGasTransactions(params?: Record<string, unknown>) {
+  return request<API.Response<{ records: Array<Record<string, unknown>>; total: number; current: number; pageSize: number; pages: number }>>('/api/trade-payment/paymentApi/gas/transactionList', { method: 'GET', params })
+}
+
+export type GasSponsorshipQuota = {
+  quotaAmount: string | null
+  spendToday: string
+  remaining: string | null
+  usedPercent: string | null
+  p1Threshold: string
+  p2Threshold: string
+  enabled: boolean
+  updatedAt: number
+}
+
+export async function getGasSponsorshipQuota() {
+  return request<API.Response<GasSponsorshipQuota>>('/api/trade-payment/paymentApi/gas/sponsorship/quota', { method: 'GET' })
+}
+
+export async function saveGasSponsorshipQuota(body: { quotaAmount: string; p1Threshold?: string; p2Threshold?: string; enabled?: boolean }) {
+  return request<API.Response>('/api/trade-payment/paymentApi/gas/sponsorship/quota', { method: 'POST', data: body })
+}
+
+export async function getGasReconciliation(params?: Record<string, unknown>) {
+  return request<API.Response<{ records: Array<Record<string, unknown>>; runs: Array<Record<string, unknown>>; total: number; current: number; pageSize: number; pages: number }>>('/api/trade-payment/paymentApi/gas/reconciliation', { method: 'GET', params })
 }

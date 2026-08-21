@@ -38,6 +38,7 @@ export interface SweepRecord {
   amountMicro: string;             // 6 位微单位字符串
   txHash:      string | null;
   gasFee:      string | null;
+  gasProvider?: 'privy-gas-sponsorship' | 'catfee' | 'tronsave' | 'unknown';
   // on_chain_confirming = 已广播、回执未落。⚠️ sweep 内不做回执轮询——广播后必须立刻 sink
   // 落库（两段式），回执由 collection-receipt-reconciler 异步推进。实测：ETH 归集在
   // trade-solana 触发的 HTTP tick 上跑，回执轮询 6~36s 期间 Java 客户端超时断开 → Workers
@@ -1431,6 +1432,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
     // 提到 try 外层：TronSave 能量租赁实付（sun）——一旦租成功钱就已经付了，即使后面
     // 广播失败也要能在 catch 里把这笔真实成本记下来，不能让 let 作用域困在 try 块内。
     let energyCostSun = '0';
+    let energyProvider: SweepRecord['gasProvider'] = 'unknown';
     try {
       // 先入账再归集，防止 sweep 抢先扫走导致 deposit-monitor 检测不到。
       // ① userId 未知 → 不扫（检测/发币都做不了，扫走=必吞单，与 SOL 路径对齐）
@@ -1506,7 +1508,10 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         const er = await ensureEnergyForCollection(w.address, env, requiredEnergy);
         const st = await checkEnergy(w.address, env).catch(() => null);
         energyReady = er.energyReady || (st?.energy ?? 0) >= requiredEnergy;
-        if (er.action === 'rented' && er.costTrxSun) energyCostSun = er.costTrxSun;
+        if (er.action === 'rented' && er.costTrxSun) {
+          energyCostSun = er.costTrxSun;
+          energyProvider = er.provider ?? 'unknown';
+        }
 
         // 3) 带宽两个来源任一即可：地址自持 ≥1 TRX 烧带宽，或已激活账户的每日免费带宽。
         //    两个都没有时不再给已激活子地址补 2 TRX，避免归集后留下碎片资金；本轮跳过，
@@ -1556,7 +1561,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       await opts?.sink?.({
         chainId: 'TRON', token: 'USDT', userId: w.userId ?? undefined,
         fromAddress: w.address, toWallet: lbTronAddress,
-        amountMicro: balance.toString(), txHash: txid, gasFee: energyCostSun !== '0' ? energyCostSun : null,
+        amountMicro: balance.toString(), txHash: txid, gasFee: energyCostSun !== '0' ? energyCostSun : null, gasProvider: energyProvider,
         status: 'on_chain_confirming',
       });
       swept++;
@@ -1570,7 +1575,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       await opts?.sink?.({
         chainId: 'TRON', token: 'USDT', userId: w.userId ?? undefined,
         fromAddress: w.address, toWallet: lbTronAddress ?? '',
-        amountMicro: balance.toString(), txHash: null, gasFee: energyCostSun !== '0' ? energyCostSun : null,
+        amountMicro: balance.toString(), txHash: null, gasFee: energyCostSun !== '0' ? energyCostSun : null, gasProvider: energyProvider,
         status: 'confirmation_failed',
       });
       failed++;
@@ -1587,4 +1592,3 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
 }
 
 // ── 主入口 ────────────────────────────────────────────────────────────────────
-

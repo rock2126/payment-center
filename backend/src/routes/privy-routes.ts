@@ -2807,9 +2807,9 @@ export function createCoboRoutes() {
 
     try {
       const { createSafeheronClient, createSafeheronGasClient } = await import('../services/safeheron/client');
-      const isGasTx = txKey.startsWith('gas_sponsor:') || txKey.startsWith('gas2:');
+      const isGasTx = txKey.startsWith('gas_sponsor:') || txKey.startsWith('gas2:') || txKey.startsWith('gas_topup:');
       // Gas 交易凭证选择（2026-08-14 方案二）：prod 的 Gas Wallet 补水走主凭证（createTransactionService），
-      // 因此 prod 的 gas2: 交易也用主凭证查询；test/dev 用隔离的 Gas 专用凭证。
+      // 因此 prod 的 gas_topup: 交易也用主凭证查询；test/dev 用隔离的 Gas 专用凭证。
       const isProd = (c.env as any).NODE_ENV === 'production';
       const client = isGasTx && !isProd
         ? createSafeheronGasClient(c.env as any)

@@ -321,6 +321,7 @@ export async function backfillMissingCollection(
   const disp = toGasDisplay(c.chainId, gasFee);
   const insertGasTransaction = db.insert(gasTransactions).values({
     txId, txHash: c.txHash, chainId: c.chainId, txType: 'collection', token: c.token,
+    provider: 'unknown',
     gasCurrency: disp.currency, gasAmount: disp.amount,
     fromAddress, toWallet: c.toWallet, status: 'confirmed',
     tradedAt: eventTimeMs, createdAt: eventTimeMs, updatedAt: eventTimeMs,

@@ -8,12 +8,18 @@ const ctx = () => ({ waitUntil: () => {}, passThroughOnException: () => {} }) as
 const v44Routes: Array<[string, string]> = [
   ['GET', '/api/trade-payment/paymentApi/assets/stat'],
   ['GET', '/api/trade-payment/paymentApi/assets/stat/export'],
+  ['GET', '/api/trade-payment/paymentApi/channel/assets'],
   ['GET', '/api/trade-payment/paymentApi/gas/monitor'],
   ['POST', '/api/trade-payment/paymentApi/gas/monitor/rule/save'],
   ['POST', '/api/trade-payment/paymentApi/gas/monitor/topup'],
   ['GET', '/api/trade-payment/paymentApi/gas/spend'],
+  ['GET', '/api/trade-payment/paymentApi/gas/sponsorship/quota'],
+  ['POST', '/api/trade-payment/paymentApi/gas/sponsorship/quota'],
+  ['GET', '/api/trade-payment/paymentApi/gas/service/transaction'],
+  ['GET', '/api/trade-payment/paymentApi/gas/reconciliation'],
   ['GET', '/api/trade-payment/paymentApi/gas/transactionList'],
   ['GET', '/api/trade-payment/paymentApi/collection/pendingList'],
+  ['GET', '/api/trade-payment/paymentApi/collection/confirmedSummary'],
   ['POST', '/api/trade-payment/paymentApi/collection/manualCollect'],
   ['GET', '/api/trade-payment/paymentApi/collection/taskList'],
   ['GET', '/api/trade-payment/paymentApi/collection/taskDetail'],
@@ -64,7 +70,7 @@ describe('V4.4 paymentApi route contract', () => {
     expect(await response.text()).toContain('操作员 token');
   });
 
-  it('rejects auto-topup settings for accountKey other than catfee (no cron consumer exists)', async () => {
+  it('rejects auto-topup settings for accountKey other than catfee or tronsave', async () => {
     const response = await worker.fetch(
       new Request('https://api.example.test/api/trade-payment/paymentApi/gas/monitor/auto-topup/save', {
         method: 'POST',
@@ -76,6 +82,6 @@ describe('V4.4 paymentApi route contract', () => {
     );
     const body = await response.json() as { success: boolean; msg: string };
     expect(body.success).toBe(false);
-    expect(body.msg).toContain('没有自动补水巡检逻辑');
+    expect(body.msg).toContain("accountKey must be 'catfee' or 'tronsave'");
   });
 });

@@ -129,6 +129,9 @@ export interface Env {
 	CF_WORKERS_MONTHLY_QUOTA?: string;
 	TRONSAVE_API_URL?: string; // Optional override, default https://api.tronsave.io (testnet: https://api-dev.tronsave.io)
 	TRONSAVE_MIN_TRX?: string; // TronSave 内部余额告警阈值(TRX), 默认 50
+	TRONSAVE_TOPUP_TRX?: string; // TronSave 预付余额不足时默认单次补充量(TRX)
+	TRONSAVE_RECHARGE_ADDRESS?: string; // TronSave API 返回的专属充值地址（必须显式固定并双向校验）
+	TRONSAVE_RECHARGE_WHITELIST_KEY?: string; // 上述地址对应的已审批 Safeheron 白名单 key
 	// TRON Energy Rental (CatFee —— 主用供应商，能量租赁优先走这里，失败自动降级 TronSave)
 	CATFEE_API_KEY?: string; // Set via: wrangler secret put CATFEE_API_KEY
 	CATFEE_API_SECRET?: string; // Set via: wrangler secret put CATFEE_API_SECRET
@@ -224,7 +227,7 @@ export interface Env {
 	SAFEHERON_GAS_RSA_PRIVATE_KEY?: string;             // 己方为该 Key 生成的 RSA 私钥（PEM）
 	SAFEHERON_GAS_PLATFORM_PUBLIC_KEY?: string;         // Safeheron 为该 Key 下发的平台公钥（PEM）
 	SAFEHERON_GAS_ACCOUNT_KEY?: string;                 // 中央 Gas Wallet 的 Vault accountKey（必须显式设置）
-	GAS_WALLET_AUTO_TOPUP_ENABLED?: string;             // production/test 默认配置为 'true'；显式 'false' 可停用
+	GAS_WALLET_AUTO_TOPUP_ENABLED?: string;             // 缺省 false；仅显式 'true' 才允许自动补水
 	GAS_WALLET_ETH_MIN?: string;
 	GAS_WALLET_ETH_TOPUP?: string;
 	GAS_WALLET_ETH_TARGET_MIN?: string;
@@ -1026,7 +1029,7 @@ export default {
 		try {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
-			case "* * * * *": // Every minute - only advance already-detected deposits; no wallet-wide log scan
+			case "* * * * *": // Every minute - advance deposits + scan max-storage collection rules
 				console.log("⏱️ Running pending deposit confirmation worker...");
 				try {
 					const { processPendingDepositConfirmations } = await import('./cron/deposit-confirmation-worker');
@@ -1034,6 +1037,17 @@ export default {
 					console.log("✅ Pending deposit confirmation worker completed:", JSON.stringify(result));
 				} catch (error) {
 					console.error("❌ Pending deposit confirmation worker failed:", error);
+				}
+				// 最高存储值要求不等 5 分钟常规任务。执行器内部使用 lastImmediateScanAt 与
+				// lastRunAt 两套独立游标：这里只会立即处理 balance > maxStorageAmount；
+				// triggerAmount~maxStorageAmount 的常规归集仍遵循 intervalMinutes（默认 1440）。
+				console.log("⚡ Scanning max-storage collection rules...");
+				try {
+					const { runStrategyDrivenCollection } = await import('./cron/collection-executor');
+					await runStrategyDrivenCollection(env, ctx);
+					console.log("✅ Max-storage collection scan completed");
+				} catch (error) {
+					console.error("❌ Max-storage collection scan failed:", error);
 				}
 				break;
 
@@ -1147,6 +1161,15 @@ export default {
 					console.error("❌ Safeheron gas service balance check failed:", error);
 				}
 
+				// 五类 Gas 来源统一 P1/P2、额度和恢复审计（每 10 分钟）
+				try {
+					const { evaluateGasMonitorRules } = await import('./services/gas-monitor');
+					const result = await evaluateGasMonitorRules(env);
+					console.log(`✅ Gas monitor rules: evaluated=${result.evaluated} alerts=${result.triggered} recovered=${result.recovered}`);
+				} catch (error) {
+					console.error("❌ Gas monitor rule evaluation failed:", error);
+				}
+
 				// 🔔 热钱包监控（管理后台自助配置的监听币种，见 API_DOC_ASSET_ADMIN.md）
 				console.log("🔔 Checking hot wallet watch alerts...");
 				try {
@@ -1235,4 +1258,3 @@ export default {
 		}
 	},
 } satisfies ExportedHandler<Env>;
-

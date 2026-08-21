@@ -894,6 +894,7 @@ export const gasTransactions = sqliteTable("gas_transactions", {
   txId:           text("tx_id").notNull().unique(),        // 内部交易ID
   txHash:         text("tx_hash"),                         // TxHash
   chainId:        text("chain_id").notNull(),              // SOL | ETH | TRON | BNB
+  provider:       text("provider").notNull().default("unknown"), // privy-gas-sponsorship | catfee | tronsave | safeheron-gas-service | gas-wallet
   // txType: open_position | close_position | transfer | deposit | withdrawal | collection（归集）
   txType:         text("tx_type").notNull(),
   token:          text("token"),                           // 交易币种（MUSD / USDC / USDT）
@@ -909,6 +910,7 @@ export const gasTransactions = sqliteTable("gas_transactions", {
 }, (t) => ({
   idxTxId:    index("idx_gt_tx_id").on(t.txId),
   idxChain:   index("idx_gt_chain").on(t.chainId),
+  idxProvider: index("idx_gt_provider").on(t.provider),
   idxType:    index("idx_gt_type").on(t.txType),
   idxStatus:  index("idx_gt_status").on(t.status),
   idxTradedAt: index("idx_gt_traded_at").on(t.tradedAt),
@@ -916,6 +918,48 @@ export const gasTransactions = sqliteTable("gas_transactions", {
 
 export type GasTransaction    = typeof gasTransactions.$inferSelect;
 export type NewGasTransaction = typeof gasTransactions.$inferInsert;
+
+// 每日 Gas 账单与链上实付逐笔/聚合对账明细
+export const gasReconciliationRecords = sqliteTable("gas_reconciliation_records", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  reconDate: text("recon_date").notNull(),
+  provider: text("provider").notNull(),
+  providerTxKey: text("provider_tx_key").notNull(),
+  txHash: text("tx_hash"),
+  chainId: text("chain_id"),
+  gasCurrency: text("gas_currency"),
+  billAmount: text("bill_amount").notNull().default("0"),
+  onchainAmount: text("onchain_amount"),
+  fxRateUsd: text("fx_rate_usd"),
+  billValueUsd: text("bill_value_usd"),
+  onchainValueUsd: text("onchain_value_usd"),
+  differenceUsd: text("difference_usd"),
+  status: text("status").notNull(), // matched | mismatch | missing_onchain | aggregate_only | provider_error
+  details: text("details"),
+  reconciledAt: integer("reconciled_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => [
+  uniqueIndex("idx_grr_provider_tx").on(t.provider, t.providerTxKey),
+  index("idx_grr_date_provider").on(t.reconDate, t.provider),
+  index("idx_grr_status").on(t.status),
+]);
+
+export const gasReconciliationRuns = sqliteTable("gas_reconciliation_runs", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  reconDate: text("recon_date").notNull(),
+  provider: text("provider").notNull(),
+  recordCount: integer("record_count").notNull().default(0),
+  matchedCount: integer("matched_count").notNull().default(0),
+  mismatchCount: integer("mismatch_count").notNull().default(0),
+  billValueUsd: text("bill_value_usd").notNull().default("0"),
+  onchainValueUsd: text("onchain_value_usd").notNull().default("0"),
+  differenceUsd: text("difference_usd").notNull().default("0"),
+  status: text("status").notNull(),
+  startedAt: integer("started_at").notNull(),
+  completedAt: integer("completed_at").notNull(),
+}, (t) => [
+  uniqueIndex("idx_grrun_date_provider").on(t.reconDate, t.provider),
+  index("idx_grrun_status").on(t.status),
+]);
 
 // V4.4 Gas 监控规则、告警和补水审计表
 export const gasMonitorRules = sqliteTable("gas_monitor_rules", {
@@ -930,6 +974,7 @@ export const gasMonitorRules = sqliteTable("gas_monitor_rules", {
   p2Threshold: text("p2_threshold"),
   p2Operator: text("p2_operator").notNull().default("lte"),
   p2IntervalMinutes: integer("p2_interval_minutes").notNull().default(120),
+  quotaAmount: text("quota_amount"), // gte_percent 规则的额度分母（如 Privy 当日 Sponsorship USD 额度）
   responsible: text("responsible"),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   // 已废弃：0012 迁移的 NOT NULL DEFAULT false 会把所有既有规则行（含 5 条种子数据）
@@ -1078,9 +1123,10 @@ export const collectionStrategies = sqliteTable("collection_strategies", {
   // collectionMode: single（单笔）| multi（多笔）
   collectionMode:   text("collection_mode").notNull().default("single"),
   maxWalletsPerTask: integer("max_wallets_per_task").notNull().default(20),  // 单次最大钱包数
-  intervalMinutes:  integer("interval_minutes").notNull().default(3),        // 归集任务间隔（min）
+  intervalMinutes:  integer("interval_minutes").notNull().default(1440),     // 归集任务间隔（min），默认一天一次
   maxGasFee:        text("max_gas_fee"),                       // Gas费最大可接受值
   lastRunAt:        integer("last_run_at"),                    // 上次执行该策略的时间 ms（间隔触发游标）
+  lastImmediateScanAt: integer("last_immediate_scan_at"),       // 上次最高存储值超限巡检时间 ms（与常规间隔独立）
   // status: active（启用）| disabled（禁用）
   status:           text("status").notNull().default("active"),
   createdAt:        integer("created_at").notNull().$defaultFn(() => Date.now()),

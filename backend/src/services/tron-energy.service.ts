@@ -189,7 +189,7 @@ export async function ensureEnergyForCollection(
   userAddress: string,
   env: Env,
   energyAmount: number = TRC20_TRANSFER_ENERGY,
-): Promise<{ action: 'none' | 'rented' | 'trx_sent'; energyReady: boolean; txHash?: string; costTrxSun?: string }> {
+): Promise<{ action: 'none' | 'rented' | 'trx_sent'; energyReady: boolean; txHash?: string; costTrxSun?: string; provider?: 'catfee' | 'tronsave' }> {
   const status = await checkEnergy(userAddress, env);
 
   // 已有足够能量（覆盖目标额度）→ 不处理
@@ -221,12 +221,12 @@ export async function ensureEnergyForCollection(
       if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 3_000));
       const delivered = await checkEnergy(userAddress, env).catch(() => null);
       if ((delivered?.energy ?? 0) >= energyAmount) {
-        return { action: 'rented', energyReady: true, txHash: result.orderId, costTrxSun };
+        return { action: 'rented', energyReady: true, txHash: result.orderId, costTrxSun, provider: result.provider };
       }
     }
 
     console.warn(`[TronEnergy] Rental order accepted but energy not delivered yet for ${userAddress}: target=${energyAmount}`);
-    return { action: 'rented', energyReady: false, txHash: result.orderId, costTrxSun };
+    return { action: 'rented', energyReady: false, txHash: result.orderId, costTrxSun, provider: result.provider };
   } catch (e) {
     // 两家供应商均租赁失败不降级发 TRX 自烧：自烧 ~15 TRX/笔，比租赁贵 3 倍，
     // 且余额不足时兜底会连带掏空 Gas 水龙头。本轮跳过该地址即可——币留在

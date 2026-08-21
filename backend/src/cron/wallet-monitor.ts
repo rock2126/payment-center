@@ -12,6 +12,7 @@
 
 import type { Env } from '../index';
 import { getPlatformWallet, PlatformWalletType } from '../services/platform-wallet';
+import { getTronSaveAccountBalance } from '../services/tron-energy-rental';
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
 
@@ -610,25 +611,21 @@ export async function checkPlatformWalletHealth(env: Env): Promise<void> {
 // TronSave 是预付费：租能量从内部余额扣（约 4.4 TRX/笔）。余额耗尽则 TRC-20 归集/桥接
 // 因无能量而失败。低于阈值时 Lark 告警，提示往 depositAddress 充 TRX。
 
-const TRONSAVE_API_URL_DEFAULT = 'https://api.tronsave.io';
 const TRONSAVE_MIN_TRX_DEFAULT = 50; // 约 11 笔租约缓冲
 
 export async function checkTronSaveBalance(env: Env): Promise<void> {
   const apiKey = (env as any).TRONSAVE_API_KEY;
   if (!apiKey) return; // 未接入则跳过
 
-  const baseUrl = (env as any).TRONSAVE_API_URL || TRONSAVE_API_URL_DEFAULT;
   const minTrx = parseFloat((env as any).TRONSAVE_MIN_TRX ?? '') || TRONSAVE_MIN_TRX_DEFAULT;
 
   let balanceTrx: number;
   let depositAddress = '';
   try {
-    const res = await fetch(`${baseUrl}/v2/user-info`, { headers: { apikey: apiKey } });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const body = await res.json() as { error?: boolean; data?: { balance?: string; depositAddress?: string } };
-    if (body.error || !body.data) throw new Error('no data');
-    balanceTrx = Number(body.data.balance ?? '0') / 1_000_000; // SUN → TRX
-    depositAddress = body.data.depositAddress ?? '';
+    const account = await getTronSaveAccountBalance(env);
+    if (!account) return;
+    balanceTrx = account.balanceTrx;
+    depositAddress = account.depositAddress;
   } catch (err) {
     console.error('[TronSaveMonitor] balance query failed:', err);
     return; // 查询失败不告警，仅日志（避免误报）
@@ -874,4 +871,3 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
   // 独立 webhook、独立频道：不做 4h/6h 节流，跟 cron 频率（每 10 分钟）保持一致，每次都发。
   await sendLarkTable(header, timestamp, rows, footer, env.MUSD_WALLET_LARK_WEBHOOK_URL);
 }
-

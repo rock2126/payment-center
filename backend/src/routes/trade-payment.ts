@@ -16,6 +16,7 @@
  *
  * 渠道配置：
  *   GET  /channelConfig/list         — 渠道列表
+ *   GET  /channel/assets             — 资产统计用渠道配置 + 链币 SQL 分页直查
  *   GET  /channelConfig/detail       — 渠道详情
  *   POST /channelConfig/save         — 新增渠道（常规+费率+其它属性）
  *   POST /channelConfig/update       — 更新渠道
@@ -102,6 +103,8 @@ import {
   gasMonitorAlerts,
   gasTopupRecords,
   gasProviderDailySpend,
+  gasReconciliationRecords,
+  gasReconciliationRuns,
   assetDailySnapshots,
   collectionTasks,
   collectionStrategies,
@@ -131,7 +134,9 @@ import { CHAIN_DISPLAY_NAME, CHAIN_GAS_CURRENCY, CHAIN_GAS_DIVISOR } from '../ut
 import { getGasWalletBalances, manuallyTopUpGasWallet } from '../services/safeheron/gas-wallet.service';
 import { createAmlService } from '../services/safeheron/aml.service';
 import { getAccountBalance as getCatFeeAccountBalance } from '../services/catfee-energy-rental';
+import { getTronSaveAccountBalance } from '../services/tron-energy-rental';
 import { getCatFeeSpendToday, getPrivyGasSponsorSpendToday, getTronSaveSpendToday } from '../utils/api-usage-tracker';
+import { getTrxPriceUsd } from '../utils/trx-price';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
@@ -1352,6 +1357,48 @@ tradePaymentRoutes.get('/channelConfig/list', async (c) => {
     return c.json({ success: true, data: rows });
   } catch (err: any) {
     console.error('[channelConfig/list] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/**
+ * GET /channel/assets
+ * 资产统计专用的渠道配置直查。筛选和分页均由 SQL 承担，不缓存、不做聚合预计算；
+ * 仅把当前页 channel_configs 对应的 channel_token_configs 一次性拼回响应。
+ */
+tradePaymentRoutes.get('/channel/assets', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const q = c.req.query();
+    const current = Math.max(1, Number.parseInt(q.current ?? '1', 10) || 1);
+    const pageSize = Math.min(100, Math.max(1, Number.parseInt(q.pageSize ?? '20', 10) || 20));
+    const conditions: any[] = [];
+    if (q.channelId) conditions.push(like(channelConfigs.channelId, `%${q.channelId.trim()}%`));
+    if (q.channelName) conditions.push(like(channelConfigs.channelName, `%${q.channelName.trim()}%`));
+    if (q.channelType) conditions.push(eq(channelConfigs.channelType, q.channelType));
+    if (q.isActive !== undefined && q.isActive !== '') {
+      conditions.push(eq(channelConfigs.isActive, q.isActive === '1' || q.isActive === 'true'));
+    }
+    const where = conditions.length ? and(...conditions) : undefined;
+    const [configs, count] = await Promise.all([
+      db.select().from(channelConfigs).where(where)
+        .orderBy(asc(channelConfigs.sortOrder), asc(channelConfigs.id))
+        .limit(pageSize).offset((current - 1) * pageSize).all(),
+      db.select({ total: sql<number>`COUNT(*)` }).from(channelConfigs).where(where).get(),
+    ]);
+    const channelIds = configs.map((config) => config.channelId);
+    const tokens = channelIds.length
+      ? await db.select().from(channelTokenConfigs).where(inArray(channelTokenConfigs.channelId, channelIds))
+        .orderBy(asc(channelTokenConfigs.channelId), asc(channelTokenConfigs.chainId), asc(channelTokenConfigs.tokenSymbol)).all()
+      : [];
+    const records = configs.map((config) => ({
+      ...config,
+      tokens: tokens.filter((token) => token.channelId === config.channelId),
+    }));
+    const total = Number(count?.total ?? 0);
+    return c.json({ success: true, data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) } });
+  } catch (err: any) {
+    console.error('[channel/assets] error:', err);
     return c.json({ error: err.message }, 500);
   }
 });
@@ -6082,8 +6129,7 @@ tradePaymentRoutes.get('/gas/overview', async (c) => {
 
 /**
  * GET /gas/monitor
- * V4.4 Gas 监控：服务方余额、Safeheron Gas Wallet、CatFee 实时状态。
- * 告警历史、P1/P2 规则和补水登记目前没有持久化表，响应明确标记为 unavailable。
+ * V4.4 Gas 监控：五类来源余额/消费、P1/P2 规则、告警历史与补水审计。
  */
 tradePaymentRoutes.get('/gas/monitor', async (c) => {
   try {
@@ -6092,6 +6138,8 @@ tradePaymentRoutes.get('/gas/monitor', async (c) => {
       safeheronGasWallet: { available: false, error: null as string | null },
       safeheronGasService: { available: false, error: null as string | null },
       catfee: { available: false, error: null as string | null },
+      tronsave: { available: false, error: null as string | null },
+      privyGasSponsorship: { available: false, error: null as string | null },
     };
 
     let gasWallet: { accountKey: string | null; balances: Array<Record<string, unknown>>; error: string | null } = {
@@ -6119,11 +6167,11 @@ tradePaymentRoutes.get('/gas/monitor', async (c) => {
       dataSources.safeheronGasWallet.error = gasWallet.error;
     }
 
-    let gasService: { balances: Array<Record<string, unknown>>; error: string | null } = { balances: [], error: null };
+    let gasService: { balances: Array<Record<string, unknown>>; configuration: Array<{ network: string; enabled: boolean }>; error: string | null } = { balances: [], configuration: [], error: null };
     try {
-      const balances = await createAmlService(c.env).getGasBalance();
-      dataSources.safeheronGasService.available = balances.length > 0;
-      gasService = { balances: balances.map((balance) => ({ symbol: balance.symbol, amount: balance.amount })), error: null };
+      const status = await createAmlService(c.env).getGasStatus();
+      dataSources.safeheronGasService.available = status.gasBalance.length > 0;
+      gasService = { balances: status.gasBalance.map((balance) => ({ symbol: balance.symbol, amount: balance.amount })), configuration: status.configuration, error: null };
     } catch (error: any) {
       gasService.error = error?.message ?? 'Safeheron Gas Service query failed';
       dataSources.safeheronGasService.error = gasService.error;
@@ -6145,10 +6193,21 @@ tradePaymentRoutes.get('/gas/monitor', async (c) => {
     }
 
     const privyGasSpendToday = await getPrivyGasSponsorSpendToday(c.env.D1_SAFEHERON_DATABASE!);
-    const tronSaveConfigured = Boolean((c.env as any).TRONSAVE_API_KEY);
-    // TronSave balance checker is alert-oriented and does not expose a typed read result;
-    // retain an explicit account row with availability instead of hiding the provider.
-    const tronSaveAccount = { account: 'tronsave', provider: 'TronSave', balances: [], error: tronSaveConfigured ? 'balance is monitored by scheduled alert; read adapter pending' : 'TRONSAVE_API_KEY not configured' };
+    dataSources.privyGasSponsorship.available = true;
+    let tronSaveAccount: { account: string; provider: string; balances: Array<Record<string, unknown>>; rechargeAddress?: string | null; error: string | null } = {
+      account: 'tronsave', provider: 'TronSave', balances: [], rechargeAddress: null, error: null,
+    };
+    try {
+      const account = await getTronSaveAccountBalance(c.env);
+      dataSources.tronsave.available = account != null;
+      tronSaveAccount = account
+        ? { ...tronSaveAccount, balances: [{ coinKey: 'TRX', balance: account.balanceTrx.toFixed(4) }], rechargeAddress: account.depositAddress || null }
+        : { ...tronSaveAccount, error: 'TRONSAVE_API_KEY not configured' };
+      dataSources.tronsave.error = tronSaveAccount.error;
+    } catch (error: any) {
+      tronSaveAccount.error = error?.message ?? 'TronSave balance query failed';
+      dataSources.tronsave.error = tronSaveAccount.error;
+    }
     let activationAccount: { account: string; provider: string; balances: Array<Record<string, unknown>>; error: string | null } = {
       account: 'safeheron_activation_gas_wallet', provider: 'Safeheron', balances: [], error: null,
     };
@@ -6179,14 +6238,14 @@ tradePaymentRoutes.get('/gas/monitor', async (c) => {
         accounts: [
           { account: 'safeheron_gas_wallet', provider: 'Safeheron', balances: gasWallet.balances, error: gasWallet.error },
           activationAccount,
-          { account: 'safeheron_gas_service', provider: 'Safeheron', balances: gasService.balances, error: gasService.error },
+          { account: 'safeheron_gas_service', provider: 'Safeheron', balances: gasService.balances, configuration: gasService.configuration, error: gasService.error },
           { account: 'catfee', provider: 'CatFee', balances: catfee.balanceTrx == null ? [] : [{ coinKey: 'TRX', balance: catfee.balanceTrx.toFixed(4) }], error: catfee.error },
           { account: 'privy_gas_sponsorship', provider: 'Privy', balances: [{ coinKey: 'USD', balance: privyGasSpendToday.toFixed(4), metric: 'today_spend' }], error: 'Privy does not expose prepaid balance via API' },
           tronSaveAccount,
         ],
         catfee,
         autoTopup: {
-          global: (c.env.GAS_WALLET_AUTO_TOPUP_ENABLED ?? 'true') === 'true',
+          global: c.env.GAS_WALLET_AUTO_TOPUP_ENABLED === 'true',
           // per-account 覆盖：null=未设置过（跟随 global），true/false=管理端显式设置
           accounts: rules
             .filter((r) => r.autoTopupOverride != null || r.topupAmount != null
@@ -6228,6 +6287,7 @@ tradePaymentRoutes.post('/gas/monitor/rule/save', async (c) => {
       accountKey, accountName: String(body.accountName), provider: String(body.provider), coinKey,
       p1Threshold: body.p1Threshold == null ? null : String(body.p1Threshold), p1Operator: body.p1Operator ?? 'lte', p1IntervalMinutes: Number(body.p1IntervalMinutes ?? 30),
       p2Threshold: body.p2Threshold == null ? null : String(body.p2Threshold), p2Operator: body.p2Operator ?? 'lte', p2IntervalMinutes: Number(body.p2IntervalMinutes ?? 120),
+      quotaAmount: body.quotaAmount == null || body.quotaAmount === '' ? null : String(body.quotaAmount),
       responsible: body.responsible ?? null, enabled: body.enabled !== false,
       ...(body.autoTopupEnabled !== undefined ? { autoTopupOverride: body.autoTopupEnabled === true } : {}),
       ...(body.topupAmount !== undefined ? { topupAmount: body.topupAmount == null || body.topupAmount === '' ? null : String(body.topupAmount) } : {}),
@@ -6242,18 +6302,82 @@ tradePaymentRoutes.post('/gas/monitor/rule/save', async (c) => {
   }
 });
 
+/** GET /gas/sponsorship/quota - Privy Gas Sponsorship 当日额度与使用率。 */
+tradePaymentRoutes.get('/gas/sponsorship/quota', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const rule = await db.select().from(gasMonitorRules).where(and(
+      eq(gasMonitorRules.accountKey, 'privy-gas-sponsorship'),
+      eq(gasMonitorRules.coinKey, 'USD'),
+    )).limit(1).get();
+    const spendToday = await getPrivyGasSponsorSpendToday(c.env.D1_SAFEHERON_DATABASE!);
+    const quota = Number(rule?.quotaAmount ?? '0');
+    const usedPercent = quota > 0 ? spendToday / quota * 100 : null;
+    return c.json({
+      success: true,
+      data: {
+        quotaAmount: rule?.quotaAmount ?? null,
+        spendToday: spendToday.toFixed(4),
+        remaining: quota > 0 ? Math.max(0, quota - spendToday).toFixed(4) : null,
+        usedPercent: usedPercent == null ? null : usedPercent.toFixed(2),
+        p1Threshold: rule?.p1Threshold ?? '90',
+        p2Threshold: rule?.p2Threshold ?? '75',
+        enabled: rule?.enabled ?? true,
+        updatedAt: Date.now(),
+      },
+    });
+  } catch (err: any) {
+    console.error('[gas/sponsorship/quota] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/** POST /gas/sponsorship/quota - 调整本系统用于监控的 Privy 当日额度，不触发供应商资金动作。 */
+tradePaymentRoutes.post('/gas/sponsorship/quota', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const body = await c.req.json() as any;
+    const quotaAmount = String(body.quotaAmount ?? '').trim();
+    const quota = Number(quotaAmount);
+    const p1 = Number(body.p1Threshold ?? 90);
+    const p2 = Number(body.p2Threshold ?? 75);
+    if (!quotaAmount || !Number.isFinite(quota) || quota <= 0) {
+      return c.json({ success: false, code: 400, msg: 'quotaAmount must be a positive decimal string' }, 400);
+    }
+    if (!Number.isFinite(p1) || !Number.isFinite(p2) || p1 <= 0 || p1 > 100 || p2 <= 0 || p2 > 100 || p1 <= p2) {
+      return c.json({ success: false, code: 400, msg: 'thresholds must satisfy 0 < P2 < P1 <= 100' }, 400);
+    }
+    const now = Date.now();
+    const existing = await db.select({ id: gasMonitorRules.id }).from(gasMonitorRules).where(and(
+      eq(gasMonitorRules.accountKey, 'privy-gas-sponsorship'),
+      eq(gasMonitorRules.coinKey, 'USD'),
+    )).limit(1).get();
+    const values = {
+      accountKey: 'privy-gas-sponsorship', accountName: 'Privy Gas Sponsorship', provider: 'Privy', coinKey: 'USD',
+      quotaAmount, p1Threshold: String(p1), p1Operator: 'gte_percent',
+      p2Threshold: String(p2), p2Operator: 'gte_percent', enabled: body.enabled !== false, lastUpdatedAt: now,
+    };
+    if (existing) await db.update(gasMonitorRules).set(values).where(eq(gasMonitorRules.id, existing.id));
+    else await db.insert(gasMonitorRules).values(values);
+    return c.json({ success: true, data: { quotaAmount, p1Threshold: String(p1), p2Threshold: String(p2) } });
+  } catch (err: any) {
+    console.error('[gas/sponsorship/quota save] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
 /**
  * POST /gas/monitor/auto-topup/save
  * V4.4 自动补水设置（per-account 开关 + 阈值/目标/上限四参数）。仅保存偏好，不触发资金操作，
  * 生效时机为下一轮 checkAndTopUpGasWallet cron 巡检。
  * Body: { accountKey, coinKey, autoTopupEnabled: boolean, topupAmount?: string,
  *         autoTopupThreshold?, autoTopupTarget?, autoTopupMaxOnce?, autoTopupMaxDay? }
- *   accountKey 必须是服务方级别键（如 'catfee'），与 GasView 里"补水"按钮使用的 target 对应，
+ *   accountKey 必须是服务方级别键（'catfee' 或 'tronsave'），与 GasView 里"补水"按钮使用的 target 对应，
  *   不是 Safeheron 中央 Gas Wallet 的 Vault accountKey。
  * 说明：cron 巡检（checkAndTopUpGasWallet）读取 gas_monitor_rules.auto_topup_override 作为该
  *       账户的显式偏好；未设置过（NULL）时回退 env GAS_WALLET_AUTO_TOPUP_ENABLED 全局开关，
  *       避免这张表的默认值意外关闭现有生产自动补水。
- * ⚠️ 仅 accountKey='catfee' 会被 cron 实际消费——Activation Gas Wallet 目前只有人工补水路径
+ * ⚠️ 仅 CatFee/TronSave 会被 cron 实际消费——Activation Gas Wallet 目前只有人工补水路径
  *    （POST /gas/monitor/topup），没有自动巡检逻辑，此接口拒绝其他 accountKey，避免管理员
  *    误以为设置了就会自动生效。
  */
@@ -6266,8 +6390,8 @@ tradePaymentRoutes.post('/gas/monitor/auto-topup/save', async (c) => {
     if (!accountKey || !coinKey) {
       return c.json({ success: false, code: 400, msg: 'accountKey and coinKey are required' }, 400);
     }
-    if (accountKey !== 'catfee') {
-      return c.json({ success: false, code: 400, msg: `accountKey='${accountKey}' 没有自动补水巡检逻辑（当前仅 'catfee' 支持自动补水），不能设置` }, 400);
+    if (accountKey !== 'catfee' && accountKey !== 'tronsave') {
+      return c.json({ success: false, code: 400, msg: `accountKey must be 'catfee' or 'tronsave'` }, 400);
     }
     const now = Date.now();
     const autoTopupOverride = body.autoTopupEnabled === true;
@@ -6321,7 +6445,7 @@ tradePaymentRoutes.post('/gas/monitor/auto-topup/save', async (c) => {
     await db.insert(gasMonitorRules).values({
       accountKey,
       accountName: String(body.accountName ?? accountKey),
-      provider: String(body.provider ?? 'Safeheron'),
+      provider: String(body.provider ?? (accountKey === 'tronsave' ? 'TronSave' : 'CatFee')),
       coinKey,
       autoTopupOverride,
       topupAmount,
@@ -6370,8 +6494,8 @@ tradePaymentRoutes.post('/gas/monitor/topup', async (c) => {
     const coinKey = String(body.coinKey ?? '').trim().toUpperCase();
     const amount = String(body.amount ?? '').trim();
     if (!coinKey || !amount) return c.json({ success: false, code: 400, msg: 'coinKey and amount are required' }, 400);
-    const target = body.target === 'activation' || body.target === 'catfee' ? body.target : '';
-    if (!target) return c.json({ success: false, code: 400, msg: 'target must be activation or catfee' }, 400);
+    const target = body.target === 'activation' || body.target === 'catfee' || body.target === 'tronsave' ? body.target : '';
+    if (!target) return c.json({ success: false, code: 400, msg: 'target must be activation, catfee or tronsave' }, 400);
     const result = await manuallyTopUpGasWallet(c.env, {
       target,
       coinKey,
@@ -6387,6 +6511,49 @@ tradePaymentRoutes.post('/gas/monitor/topup', async (c) => {
   }
 });
 
+/** GET /gas/service/transaction - Safeheron Gas Service 逐交易扣费明细。 */
+tradePaymentRoutes.get('/gas/service/transaction', async (c) => {
+  try {
+    const txKey = c.req.query('txKey')?.trim();
+    if (!txKey) return c.json({ success: false, code: 400, msg: 'txKey is required' }, 400);
+    const data = await createAmlService(c.env).getGasTransactionsByTxKey(txKey);
+    return c.json({ success: true, data });
+  } catch (err: any) {
+    console.error('[gas/service/transaction] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
+/** GET /gas/reconciliation - 每日 Gas 对账运行汇总与逐笔差异。 */
+tradePaymentRoutes.get('/gas/reconciliation', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const date = c.req.query('date')?.trim();
+    const provider = c.req.query('provider')?.trim();
+    const status = c.req.query('status')?.trim();
+    const current = Math.max(1, Number.parseInt(c.req.query('current') ?? '1', 10) || 1);
+    const pageSize = Math.min(100, Math.max(1, Number.parseInt(c.req.query('pageSize') ?? '20', 10) || 20));
+    const conditions: any[] = [];
+    if (date) conditions.push(eq(gasReconciliationRecords.reconDate, date));
+    if (provider) conditions.push(eq(gasReconciliationRecords.provider, provider));
+    if (status) conditions.push(eq(gasReconciliationRecords.status, status));
+    const where = conditions.length ? and(...conditions) : undefined;
+    const [records, count, runs] = await Promise.all([
+      db.select().from(gasReconciliationRecords).where(where)
+        .orderBy(desc(gasReconciliationRecords.reconciledAt)).limit(pageSize).offset((current - 1) * pageSize).all(),
+      db.select({ total: sql<number>`COUNT(*)` }).from(gasReconciliationRecords).where(where).get(),
+      db.select().from(gasReconciliationRuns)
+        .where(date ? eq(gasReconciliationRuns.reconDate, date) : undefined)
+        .orderBy(desc(gasReconciliationRuns.reconDate), asc(gasReconciliationRuns.provider)).limit(100).all(),
+    ]);
+    const total = Number(count?.total ?? 0);
+    return c.json({ success: true, data: { records, runs, total, current, pageSize, pages: Math.ceil(total / pageSize) } });
+  } catch (err: any) {
+    console.error('[gas/reconciliation] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
 /**
  * GET /gas/spend
  * V4.4 Gas 消耗汇总：自有钱包逐笔 Gas 交易 + 服务方每日总额。
@@ -6396,8 +6563,8 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
     const database = c.env.D1_SAFEHERON_DATABASE;
     if (!database) return c.json({ success: false, code: 503, msg: 'D1_SAFEHERON_DATABASE not configured' }, 503);
     const db = drizzle(database);
-    // 范围二选一：`from`/`to`（YYYY-MM-DD，自定义区间，含两端，最长 366 天）优先；
-    // 否则 `days`（默认 30，最大 90）。对应原型「全部 / 近7天 / 近30天 / 自定义区间」。
+    // 范围三选一：`from`/`to`（YYYY-MM-DD，自定义区间，含两端，最长 366 天）优先；
+    // `all=true` 查询全部历史；否则 `days`（默认 30，最大 90）。
     const fromQ = c.req.query('from') || '';
     const toQ   = c.req.query('to')   || '';
     let since: number; let until: number = Date.now();
@@ -6410,12 +6577,15 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
       if (until - since > 366 * 24 * 60 * 60 * 1000) {
         return c.json({ success: false, code: 400, msg: 'range too large (max 366 days)' }, 400);
       }
+    } else if (c.req.query('all') === 'true') {
+      since = 0;
     } else {
       const days = Math.min(90, Math.max(1, Number.parseInt(c.req.query('days') ?? '30', 10) || 30));
       since = Date.now() - days * 24 * 60 * 60 * 1000;
     }
     const rows = await db.select({
       chainId: gasTransactions.chainId,
+      provider: gasTransactions.provider,
       gasCurrency: gasTransactions.gasCurrency,
       gasAmount: gasTransactions.gasAmount,
       tradedAt: gasTransactions.tradedAt,
@@ -6425,13 +6595,14 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
       .orderBy(desc(gasTransactions.tradedAt))
       .all();
 
-    const byChain = new Map<string, { chainId: string; gasCurrency: string; amount: number; txCount: number }>();
+    const byChain = new Map<string, { chainId: string; provider: string; gasCurrency: string; amount: number; txCount: number }>();
     const byDay = new Map<string, { date: string; amount: number; txCount: number }>();
     for (const row of rows) {
       const amount = Number.parseFloat(row.gasAmount ?? '0') || 0;
-      const chainKey = `${row.chainId}:${row.gasCurrency ?? ''}`;
+      const chainKey = `${row.chainId}:${row.provider}:${row.gasCurrency ?? ''}`;
       const chain = byChain.get(chainKey) ?? {
         chainId: row.chainId,
+        provider: row.provider,
         gasCurrency: row.gasCurrency ?? CHAIN_GAS_CURRENCY[row.chainId] ?? row.chainId,
         amount: 0,
         txCount: 0,
@@ -6453,24 +6624,21 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
     ]);
     const serviceToday = privyToday + catfeeToday + tronsaveToday;
     const spendDate = new Date().toISOString().slice(0, 10);
+    const [safeheronTodayRow, gasWalletTodayRows, trxPrice] = await Promise.all([
+      db.select({ amount: gasProviderDailySpend.amountUsd }).from(gasProviderDailySpend).where(and(
+        eq(gasProviderDailySpend.provider, 'Safeheron Gas Service'), eq(gasProviderDailySpend.spendDate, spendDate),
+      )).limit(1).get(),
+      db.select({ amount: gasTopupRecords.amount }).from(gasTopupRecords).where(gte(gasTopupRecords.createdAt, Date.parse(`${spendDate}T00:00:00.000Z`))).all(),
+      getTrxPriceUsd(c.env).catch(() => 0),
+    ]);
+    const safeheronToday = Number.parseFloat(safeheronTodayRow?.amount ?? '0') || 0;
+    const gasWalletTodayTrx = gasWalletTodayRows.reduce((sum, row) => sum + (Number.parseFloat(row.amount) || 0), 0);
+    const gasWalletTodayUsd = gasWalletTodayTrx * trxPrice;
 
     // 服务方按日历史（原型消耗趋势/按日展开的服务方行）：gas_provider_daily_spend 逐日累计表，
     // 每次本接口/告警 cron 运行时按 (provider, 日期) 幂等覆盖当天值，历史行沉淀后即可回溯。
     const sinceDate = new Date(since).toISOString().slice(0, 10);
     const untilDate = new Date(until).toISOString().slice(0, 10);
-    const providerRows = await db.select().from(gasProviderDailySpend)
-      .where(and(gte(gasProviderDailySpend.spendDate, sinceDate), lte(gasProviderDailySpend.spendDate, untilDate)))
-      .orderBy(asc(gasProviderDailySpend.spendDate))
-      .all();
-    const providerByDay = new Map<string, { date: string; privyGasSponsorshipUsd: number; catfeeUsd: number; tronsaveUsd: number }>();
-    for (const row of providerRows) {
-      const d = providerByDay.get(row.spendDate) ?? { date: row.spendDate, privyGasSponsorshipUsd: 0, catfeeUsd: 0, tronsaveUsd: 0 };
-      const usd = Number.parseFloat(row.amountUsd ?? '0') || 0;
-      if (row.provider === 'Privy Gas Sponsorship') d.privyGasSponsorshipUsd += usd;
-      else if (row.provider === 'CatFee') d.catfeeUsd += usd;
-      else if (row.provider === 'TronSave') d.tronsaveUsd += usd;
-      providerByDay.set(row.spendDate, d);
-    }
     for (const [provider, amountUsd, source] of [
       ['Privy Gas Sponsorship', privyToday, 'privy_apps_getGasSpend'],
       ['CatFee', catfeeToday, 'usage_tracker'],
@@ -6488,6 +6656,62 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
       }).catch((error: any) => console.error(`[gas/spend] provider daily spend write failed: ${provider}`, error));
     }
 
+    // 当天快照先写后读，保证首次打开页面也能出现在当前区间。Gas Wallet 是中央钱包
+    // 向各 Gas 目标的实际补水出账，按补水记录归日；历史 USD 暂按本次查询时 TRX 汇率折算。
+    const [providerRows, rangeTopups] = await Promise.all([
+      db.select().from(gasProviderDailySpend)
+        .where(and(gte(gasProviderDailySpend.spendDate, sinceDate), lte(gasProviderDailySpend.spendDate, untilDate)))
+        .orderBy(asc(gasProviderDailySpend.spendDate))
+        .all(),
+      db.select({ amount: gasTopupRecords.amount, createdAt: gasTopupRecords.createdAt }).from(gasTopupRecords)
+        .where(and(gte(gasTopupRecords.createdAt, since), lte(gasTopupRecords.createdAt, until))).all(),
+    ]);
+    type ProviderDay = {
+      date: string;
+      privyGasSponsorshipUsd: number;
+      safeheronGasServiceUsd: number;
+      catfeeUsd: number;
+      tronsaveUsd: number;
+      gasWalletTopupTrx: number;
+      gasWalletUsd: number;
+    };
+    const emptyProviderDay = (date: string): ProviderDay => ({
+      date, privyGasSponsorshipUsd: 0, safeheronGasServiceUsd: 0, catfeeUsd: 0,
+      tronsaveUsd: 0, gasWalletTopupTrx: 0, gasWalletUsd: 0,
+    });
+    const providerByDay = new Map<string, ProviderDay>();
+    for (const row of providerRows) {
+      const d = providerByDay.get(row.spendDate) ?? emptyProviderDay(row.spendDate);
+      const usd = Number.parseFloat(row.amountUsd ?? '0') || 0;
+      if (row.provider === 'Privy Gas Sponsorship') d.privyGasSponsorshipUsd += usd;
+      else if (row.provider === 'Safeheron Gas Service') d.safeheronGasServiceUsd += usd;
+      else if (row.provider === 'CatFee') d.catfeeUsd += usd;
+      else if (row.provider === 'TronSave') d.tronsaveUsd += usd;
+      providerByDay.set(row.spendDate, d);
+    }
+    for (const row of rangeTopups) {
+      const date = new Date(row.createdAt).toISOString().slice(0, 10);
+      const d = providerByDay.get(date) ?? emptyProviderDay(date);
+      const trx = Number.parseFloat(row.amount) || 0;
+      d.gasWalletTopupTrx += trx;
+      d.gasWalletUsd += trx * trxPrice;
+      providerByDay.set(date, d);
+    }
+    const providerDays = [...providerByDay.values()].sort((a, b) => a.date.localeCompare(b.date));
+    const rangeTotals = providerDays.reduce((total, day) => ({
+      privyGasSponsorshipUsd: total.privyGasSponsorshipUsd + day.privyGasSponsorshipUsd,
+      safeheronGasServiceUsd: total.safeheronGasServiceUsd + day.safeheronGasServiceUsd,
+      catfeeUsd: total.catfeeUsd + day.catfeeUsd,
+      tronsaveUsd: total.tronsaveUsd + day.tronsaveUsd,
+      gasWalletTopupTrx: total.gasWalletTopupTrx + day.gasWalletTopupTrx,
+      gasWalletUsd: total.gasWalletUsd + day.gasWalletUsd,
+    }), {
+      privyGasSponsorshipUsd: 0, safeheronGasServiceUsd: 0, catfeeUsd: 0,
+      tronsaveUsd: 0, gasWalletTopupTrx: 0, gasWalletUsd: 0,
+    });
+    const rangeUsd = rangeTotals.privyGasSponsorshipUsd + rangeTotals.safeheronGasServiceUsd
+      + rangeTotals.catfeeUsd + rangeTotals.tronsaveUsd + rangeTotals.gasWalletUsd;
+
     return c.json({
       success: true,
       data: {
@@ -6500,18 +6724,34 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
           detailAvailable: true,
         },
         serviceProvider: {
-          todayUsd: serviceToday.toFixed(4),
-          today: { privyGasSponsorshipUsd: privyToday.toFixed(4), catfeeUsd: catfeeToday.toFixed(4), tronsaveUsd: tronsaveToday.toFixed(4) },
+          todayUsd: (serviceToday + safeheronToday + gasWalletTodayUsd).toFixed(4),
+          rangeUsd: rangeUsd.toFixed(4),
+          rangeTotals: Object.fromEntries(Object.entries(rangeTotals).map(([key, value]) => [key, value.toFixed(4)])),
+          today: {
+            privyGasSponsorshipUsd: privyToday.toFixed(4), safeheronGasServiceUsd: safeheronToday.toFixed(4),
+            catfeeUsd: catfeeToday.toFixed(4), tronsaveUsd: tronsaveToday.toFixed(4),
+            gasWalletTopupTrx: gasWalletTodayTrx.toFixed(4), gasWalletTopupUsd: gasWalletTodayUsd.toFixed(4),
+          },
+          sources: [
+            { key: 'privy-gas-sponsorship', name: 'Privy Gas Sponsorship', todayUsd: privyToday.toFixed(4), rangeUsd: rangeTotals.privyGasSponsorshipUsd.toFixed(4), detailAvailable: false },
+            { key: 'safeheron-gas-service', name: 'Safeheron Gas Service', todayUsd: safeheronToday.toFixed(4), rangeUsd: rangeTotals.safeheronGasServiceUsd.toFixed(4), detailAvailable: true },
+            { key: 'catfee', name: 'CatFee', todayUsd: catfeeToday.toFixed(4), rangeUsd: rangeTotals.catfeeUsd.toFixed(4), detailAvailable: false },
+            { key: 'tronsave', name: 'TronSave', todayUsd: tronsaveToday.toFixed(4), rangeUsd: rangeTotals.tronsaveUsd.toFixed(4), detailAvailable: false },
+            { key: 'gas-wallet', name: 'Gas Wallet', todayUsd: gasWalletTodayUsd.toFixed(4), rangeUsd: rangeTotals.gasWalletUsd.toFixed(4), quantity: gasWalletTodayTrx.toFixed(4), rangeQuantity: rangeTotals.gasWalletTopupTrx.toFixed(4), currency: 'TRX', detailAvailable: true },
+          ],
           // 按日历史来自 gas_provider_daily_spend 逐日沉淀；表上线（2026-08）前的日期无行可查
-          byDay: [...providerByDay.values()].map((d) => ({
+          byDay: providerDays.map((d) => ({
             date: d.date,
             privyGasSponsorshipUsd: d.privyGasSponsorshipUsd.toFixed(4),
+            safeheronGasServiceUsd: d.safeheronGasServiceUsd.toFixed(4),
             catfeeUsd: d.catfeeUsd.toFixed(4),
             tronsaveUsd: d.tronsaveUsd.toFixed(4),
-            totalUsd: (d.privyGasSponsorshipUsd + d.catfeeUsd + d.tronsaveUsd).toFixed(4),
+            gasWalletTopupTrx: d.gasWalletTopupTrx.toFixed(4),
+            gasWalletUsd: d.gasWalletUsd.toFixed(4),
+            totalUsd: (d.privyGasSponsorshipUsd + d.safeheronGasServiceUsd + d.catfeeUsd + d.tronsaveUsd + d.gasWalletUsd).toFixed(4),
           })),
-          detailAvailable: false,
-          note: '服务方仅提供每日累计或自建计账，无法提供逐笔链上明细',
+          detailAvailable: true,
+          note: 'Safeheron Gas Service 支持 txKey 逐笔明细；Privy/CatFee/TronSave 按供应商可用能力提供日聚合；Gas Wallet 历史 USD 使用查询时 TRX 汇率估值。',
         },
         updatedAt: Date.now(),
       },
@@ -6537,6 +6777,7 @@ tradePaymentRoutes.get('/gas/transactionList', async (c) => {
     const chainQ    = q.chainId        || '';
     const typeQ     = q.txType         || '';
     const statusQ   = q.status         || '';
+    const providerQ = q.provider       || '';
     // 时间范围（ms，闭区间）：Gas 消耗页「当天交易请求消费明细」按日钻取用——
     // 传该日 00:00:00.000Z ~ 23:59:59.999Z 即得当天逐笔
     const startTime = q.startTime ? parseInt(q.startTime, 10) : null;
@@ -6554,6 +6795,7 @@ tradePaymentRoutes.get('/gas/transactionList', async (c) => {
     if (chainQ)   conditions.push(eq(gasTransactions.chainId,  chainQ));
     if (typeQ)    conditions.push(eq(gasTransactions.txType,   typeQ));
     if (statusQ)  conditions.push(eq(gasTransactions.status,   statusQ));
+    if (providerQ) conditions.push(eq(gasTransactions.provider, providerQ));
     if (startTime != null && Number.isFinite(startTime)) conditions.push(gte(gasTransactions.tradedAt, startTime));
     if (endTime   != null && Number.isFinite(endTime))   conditions.push(lte(gasTransactions.tradedAt, endTime));
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
@@ -6590,6 +6832,7 @@ tradePaymentRoutes.get('/gas/transactionList', async (c) => {
     const records = rows.map((r) => ({
       txId:        r.txId,
       chainId:     r.chainId,
+      provider:    r.provider,
       uiChain:     chainName[r.chainId]    ?? r.chainId,
       txHash:      r.txHash,
       txType:      r.txType,
@@ -7466,6 +7709,81 @@ tradePaymentRoutes.get('/collection/taskDetail', async (c) => {
   }
 });
 
+/**
+ * GET /collection/confirmedSummary
+ * 已确认归集统计。累计/自定义区间与今日口径均只统计 status=confirmed，
+ * 并通过 taskId 关联取得真实链和币种，避免从地址或 txHash 猜测。
+ * Query: chainId, token, startTime(ms), endTime(ms)
+ */
+tradePaymentRoutes.get('/collection/confirmedSummary', async (c) => {
+  try {
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const chainId = c.req.query('chainId')?.trim().toUpperCase();
+    const token = c.req.query('token')?.trim().toUpperCase();
+    const startTime = c.req.query('startTime') ? Number.parseInt(c.req.query('startTime')!, 10) : null;
+    const endTime = c.req.query('endTime') ? Number.parseInt(c.req.query('endTime')!, 10) : null;
+    if (startTime != null && !Number.isFinite(startTime) || endTime != null && !Number.isFinite(endTime)) {
+      return c.json({ success: false, code: 400, msg: 'invalid startTime or endTime' }, 400);
+    }
+    if (startTime != null && endTime != null && startTime > endTime) {
+      return c.json({ success: false, code: 400, msg: 'startTime must not be after endTime' }, 400);
+    }
+
+    const base = [eq(collectionTransactions.status, 'confirmed')];
+    if (chainId) base.push(eq(collectionTasks.chainId, chainId));
+    if (token) base.push(eq(collectionTasks.token, token));
+    const rangeConditions = [...base];
+    if (startTime != null) rangeConditions.push(gte(collectionTransactions.collectedAt, startTime));
+    if (endTime != null) rangeConditions.push(lte(collectionTransactions.collectedAt, endTime));
+
+    const aggregate = async (conditions: any[]) => db.select({
+      amount: sql<string>`CAST(COALESCE(SUM(CAST(${collectionTransactions.amount} AS INTEGER)), 0) AS TEXT)`,
+      count: sql<number>`COUNT(*)`,
+      walletCount: sql<number>`COUNT(DISTINCT ${collectionTransactions.fromAddress})`,
+    }).from(collectionTransactions)
+      .innerJoin(collectionTasks, eq(collectionTransactions.taskId, collectionTasks.taskId))
+      .where(and(...conditions)).get();
+
+    const todayStart = Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+    const [selected, today, grouped] = await Promise.all([
+      aggregate(rangeConditions),
+      aggregate([...base, gte(collectionTransactions.collectedAt, todayStart)]),
+      db.select({
+        chainId: collectionTasks.chainId,
+        token: collectionTasks.token,
+        amount: sql<string>`CAST(COALESCE(SUM(CAST(${collectionTransactions.amount} AS INTEGER)), 0) AS TEXT)`,
+        count: sql<number>`COUNT(*)`,
+        walletCount: sql<number>`COUNT(DISTINCT ${collectionTransactions.fromAddress})`,
+      }).from(collectionTransactions)
+        .innerJoin(collectionTasks, eq(collectionTransactions.taskId, collectionTasks.taskId))
+        .where(and(...rangeConditions))
+        .groupBy(collectionTasks.chainId, collectionTasks.token)
+        .orderBy(asc(collectionTasks.chainId), asc(collectionTasks.token))
+        .all(),
+    ]);
+
+    const format = (row: { amount?: string | null; count?: number | null; walletCount?: number | null } | undefined) => ({
+      amountMicro: row?.amount ?? '0',
+      amount: (Number.parseFloat(row?.amount ?? '0') / 1e6).toFixed(4),
+      transactionCount: Number(row?.count ?? 0),
+      walletCount: Number(row?.walletCount ?? 0),
+    });
+    return c.json({
+      success: true,
+      data: {
+        selected: format(selected),
+        today: format(today),
+        byAsset: grouped.map((row) => ({ chainId: row.chainId, token: row.token, ...format(row) })),
+        filters: { chainId: chainId ?? null, token: token ?? null, startTime, endTime },
+        updatedAt: Date.now(),
+      },
+    });
+  } catch (err: any) {
+    console.error('[collection/confirmedSummary] error:', err);
+    return c.json({ error: err.message }, 500);
+  }
+});
+
 // ================================================================
 // 归集策略管理
 // ================================================================
@@ -7504,7 +7822,7 @@ tradePaymentRoutes.get('/collection/strategy/list', async (c) => {
       // nextRunAt 为推算值（lastRunAt + intervalMinutes），禁用策略恒为 null
       lastRunAt:         r.lastRunAt ?? null,
       nextRunAt:         r.status === 'active'
-        ? (r.lastRunAt ? r.lastRunAt + (r.intervalMinutes || 3) * 60_000 : Date.now())
+        ? (r.lastRunAt ? r.lastRunAt + (r.intervalMinutes || 1440) * 60_000 : Date.now())
         : null,
       createdAt:         r.createdAt,
       updatedAt:         r.updatedAt,
@@ -7534,6 +7852,16 @@ tradePaymentRoutes.post('/collection/strategy/save', async (c) => {
     if (!name)    return c.json({ success: false, code: 400, msg: 'name is required' }, 400);
     if (!chainId) return c.json({ success: false, code: 400, msg: 'chainId is required' }, 400);
     if (!token)   return c.json({ success: false, code: 400, msg: 'token is required' }, 400);
+    const triggerNumber = Number(triggerAmount ?? 0);
+    const maxStorageNumber = maxStorageAmount == null || maxStorageAmount === '' ? null : Number(maxStorageAmount);
+    const intervalNumber = Number(intervalMinutes ?? 1440);
+    if (!Number.isFinite(triggerNumber) || triggerNumber < 0) return c.json({ success: false, code: 400, msg: 'triggerAmount must be a non-negative number' }, 400);
+    if (maxStorageNumber != null && (!Number.isFinite(maxStorageNumber) || maxStorageNumber <= triggerNumber)) {
+      return c.json({ success: false, code: 400, msg: 'maxStorageAmount must be greater than triggerAmount' }, 400);
+    }
+    if (!Number.isInteger(intervalNumber) || intervalNumber < 1 || intervalNumber > 10080) {
+      return c.json({ success: false, code: 400, msg: 'intervalMinutes must be an integer between 1 and 10080' }, 400);
+    }
 
     const strategyId = genId('CS');
     const now        = Date.now();
@@ -7549,7 +7877,7 @@ tradePaymentRoutes.post('/collection/strategy/save', async (c) => {
         : null,
       collectionMode:    collectionMode ?? 'single',
       maxWalletsPerTask: maxWalletsPerTask ?? 20,
-      intervalMinutes:   intervalMinutes ?? 3,
+      intervalMinutes:   intervalNumber,
       maxGasFee:         maxGasFee ? String(maxGasFee) : null,
       status:            enabled === false ? 'disabled' : 'active',
       createdAt:         now,
@@ -7578,6 +7906,22 @@ tradePaymentRoutes.post('/collection/strategy/update', async (c) => {
 
     if (!strategyId) return c.json({ success: false, code: 400, msg: 'strategyId required' }, 400);
 
+    const existingStrategy = await db.select().from(collectionStrategies)
+      .where(eq(collectionStrategies.strategyId, strategyId)).limit(1).get();
+    if (!existingStrategy) return c.json({ success: false, code: 404, msg: `strategy not found: ${strategyId}` }, 404);
+    const mergedTrigger = triggerAmount === undefined ? Number(existingStrategy.triggerAmount) / 1e6 : Number(triggerAmount);
+    const mergedMax = maxStorageAmount === undefined
+      ? (existingStrategy.maxStorageAmount == null ? null : Number(existingStrategy.maxStorageAmount) / 1e6)
+      : (maxStorageAmount === null || maxStorageAmount === '' ? null : Number(maxStorageAmount));
+    const mergedInterval = intervalMinutes === undefined ? existingStrategy.intervalMinutes : Number(intervalMinutes);
+    if (!Number.isFinite(mergedTrigger) || mergedTrigger < 0) return c.json({ success: false, code: 400, msg: 'triggerAmount must be a non-negative number' }, 400);
+    if (mergedMax != null && (!Number.isFinite(mergedMax) || mergedMax <= mergedTrigger)) {
+      return c.json({ success: false, code: 400, msg: 'maxStorageAmount must be greater than triggerAmount' }, 400);
+    }
+    if (!Number.isInteger(mergedInterval) || mergedInterval < 1 || mergedInterval > 10080) {
+      return c.json({ success: false, code: 400, msg: 'intervalMinutes must be an integer between 1 and 10080' }, 400);
+    }
+
     const patch: any = { updatedAt: Date.now() };
     if (name              !== undefined) patch.name              = name;
     if (chainId           !== undefined) patch.chainId           = chainId;
@@ -7590,7 +7934,7 @@ tradePaymentRoutes.post('/collection/strategy/update', async (c) => {
     }
     if (collectionMode    !== undefined) patch.collectionMode    = collectionMode;
     if (maxWalletsPerTask !== undefined) patch.maxWalletsPerTask = maxWalletsPerTask;
-    if (intervalMinutes   !== undefined) patch.intervalMinutes   = intervalMinutes;
+    if (intervalMinutes   !== undefined) patch.intervalMinutes   = mergedInterval;
     if (maxGasFee         !== undefined) patch.maxGasFee         = String(maxGasFee);
     if (enabled           !== undefined) patch.status            = enabled ? 'active' : 'disabled';
 
@@ -8218,5 +8562,3 @@ tradePaymentRoutes.post('/musd/manual-credit', async (c) => {
 });
 
 export default tradePaymentRoutes;
-
-

@@ -5,14 +5,14 @@
  *   Mullet Gas Wallet 是 ETH / SOL / TRX 的中央资金源。Cron 同时检查中央储备和 backend
  *   faucet/sponsor 钱包；目标余额不足时，由 Gas Wallet 通过已审批白名单向目标钱包资助。
  *
- * TRON 能量租赁走 CatFee/TronSave；本模块同时维护 CatFee 预付 TRX 余额，
- * 但不直接参与能量下单。TronSave 暂无自动充值目标配置，仍仅告警。
+ * TRON 能量租赁走 CatFee/TronSave；本模块维护两者的预付 TRX 余额和自动补水，
+ * 但不直接参与能量下单。
  *
  * 依赖环境变量：
  *   SAFEHERON_GAS_API_KEY / SAFEHERON_GAS_RSA_PRIVATE_KEY / SAFEHERON_GAS_PLATFORM_PUBLIC_KEY
  *     — Gas Wallet 专用 API Key 三件套（见 client.ts createSafeheronGasClient）
  *   SAFEHERON_GAS_ACCOUNT_KEY               — Gas Wallet 的 accountKey（必须显式配置）
- *   GAS_WALLET_AUTO_TOPUP_ENABLED            — production/test 默认配置为 'true'；显式设为 'false' 可停用
+ *   GAS_WALLET_AUTO_TOPUP_ENABLED            — 缺省 false；仅显式设为 'true' 才允许自动补水
  *   GAS_WALLET_{ETH,SOL,TRX}_MIN / _TOPUP    — 中央储备下限 / 单次目标资助量
  *   GAS_WALLET_{ETH,SOL,TRX}_TARGET_MIN      — backend 目标钱包触发阈值
  *   GAS_WALLET_{ETH,SOL,TRX}_TARGET_ADDRESS / _TARGET_WHITELIST_KEY
@@ -22,6 +22,7 @@
 import { createSafeheronClient, createSafeheronGasClient } from './client';
 import { createTransactionService, createGasTransactionService } from './transaction.service';
 import { getAccountBalance as getCatFeeAccountBalance } from '../catfee-energy-rental';
+import { getTronSaveAccountBalance } from '../tron-energy-rental';
 import Decimal from 'decimal.js';
 import { getEvmBalance, getSolBalance, getTrxBalance, resolveTestMonitoringWebhook, sendLarkTable, type LarkTableRow } from '../../cron/wallet-monitor';
 import type { Env } from '../../index';
@@ -73,7 +74,7 @@ interface NativeCoinSpec {
   envTargetMinKey: keyof Env;
   envTargetAddressKey: keyof Env;
   envTargetWhitelistKey: keyof Env;
-  targetBalanceSource?: 'chain' | 'catfee';
+  targetBalanceSource?: 'chain' | 'catfee' | 'tronsave';
   /**
    * gas_monitor_rules.account_key 对应的服务方级别键（如 'catfee'）。
    * 与 checkAndTopUpGasWallet 内部的中央 Gas Wallet accountKey（Safeheron Vault accountKey）
@@ -84,7 +85,7 @@ interface NativeCoinSpec {
 }
 
 const NATIVE_COINS: NativeCoinSpec[] = [
-  // ⛔ ETH/SOL/TronSave 补水已禁用（2026-08-13，业务要求只保留 CatFee 能量租赁补水）。
+  // ⛔ ETH/SOL backend 目标补水已禁用；用户侧由 Sponsorship，业务侧由 Gas Service 承担。
   // 注释保留便于日后恢复；保留条目只参与展示/日志，不再触发自动资助。
   // { label: 'ETH', coinKey: 'ETH', chainType: 'ETH', defaultMin: '0.01', defaultTopup: '0.001', defaultTargetMin: '0.001', envMinKey: 'GAS_WALLET_ETH_MIN', envTopupKey: 'GAS_WALLET_ETH_TOPUP', envTargetMinKey: 'GAS_WALLET_ETH_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_ETH_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_ETH_TARGET_WHITELIST_KEY' },
   // { label: 'SOL', coinKey: 'SOL_SOLANA_MAINNET', chainType: 'SOL', defaultMin: '0.1', defaultTopup: '0.01', defaultTargetMin: '0.01', envMinKey: 'GAS_WALLET_SOL_MIN', envTopupKey: 'GAS_WALLET_SOL_TOPUP', envTargetMinKey: 'GAS_WALLET_SOL_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_SOL_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_SOL_TARGET_WHITELIST_KEY' },
@@ -98,9 +99,11 @@ const NATIVE_COINS: NativeCoinSpec[] = [
   // { label: 'Privy-Tron Gas TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '100', defaultTopup: '10', defaultTargetMin: '10', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'GAS_WALLET_TRX_TOPUP', envTargetMinKey: 'GAS_WALLET_TRX_TARGET_MIN', envTargetAddressKey: 'GAS_WALLET_TRX_TARGET_ADDRESS', envTargetWhitelistKey: 'GAS_WALLET_TRX_TARGET_WHITELIST_KEY' },
   // ✅ CatFee 能量租赁补水：向 CatFee 充值地址补水购买能量
   { label: 'CatFee TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '100', defaultTopup: '10', defaultTargetMin: '10', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'CATFEE_TOPUP_TRX', envTargetMinKey: 'CATFEE_MIN_TRX', envTargetAddressKey: 'CATFEE_RECHARGE_ADDRESS', envTargetWhitelistKey: 'CATFEE_RECHARGE_WHITELIST_KEY', targetBalanceSource: 'catfee', ruleAccountKey: 'catfee' },
+  // ✅ TronSave 备用供应商同样是预付费账户，余额不足时从中央 Gas Wallet 充值。
+  { label: 'TronSave TRX', coinKey: 'TRX', chainType: 'TRON', defaultMin: '100', defaultTopup: '50', defaultTargetMin: '50', envMinKey: 'GAS_WALLET_TRX_MIN', envTopupKey: 'TRONSAVE_TOPUP_TRX', envTargetMinKey: 'TRONSAVE_MIN_TRX', envTargetAddressKey: 'TRONSAVE_RECHARGE_ADDRESS', envTargetWhitelistKey: 'TRONSAVE_RECHARGE_WHITELIST_KEY', targetBalanceSource: 'tronsave', ruleAccountKey: 'tronsave' },
 ];
 
-const SPONSOR_IDEMPOTENCY_PREFIX = 'gas2';
+const SPONSOR_IDEMPOTENCY_PREFIX = 'gas_topup';
 
 function envDecimal(env: Env, key: keyof Env, fallback: string): Decimal {
   const raw = (env as any)[key];
@@ -159,7 +162,7 @@ export interface GasWalletTargetWhitelist {
 }
 
 export interface ManualGasTopUpParams {
-  target: 'activation' | 'catfee';
+  target: 'activation' | 'catfee' | 'tronsave';
   coinKey: string;
   amount: string;
   operator: string;
@@ -197,7 +200,11 @@ export async function getGasWalletTargetWhitelists(env: Env): Promise<GasWalletT
   }>>('/v1/whitelist/list', { limit: 100 });
 
   return NATIVE_COINS
-    .filter((spec) => spec.targetBalanceSource !== 'catfee' || (env.CATFEE_API_KEY && env.CATFEE_API_SECRET))
+    .filter((spec) => {
+      if (spec.targetBalanceSource === 'catfee') return Boolean(env.CATFEE_API_KEY && env.CATFEE_API_SECRET);
+      if (spec.targetBalanceSource === 'tronsave') return Boolean(env.TRONSAVE_API_KEY);
+      return true;
+    })
     .map((spec) => {
       const address = String((env as any)[spec.envTargetAddressKey] ?? '').trim();
       const match = (list ?? []).find((entry) =>
@@ -219,6 +226,12 @@ async function getTargetBalance(spec: NativeCoinSpec, address: string, env: Env)
     if (account.rechargeAddress !== address) throw new Error('CatFee API 返回的充值地址与配置不匹配');
     return new Decimal(account.balanceTrx);
   }
+  if (spec.targetBalanceSource === 'tronsave') {
+    const account = await getTronSaveAccountBalance(env);
+    if (!account) throw new Error('TronSave 账户余额查询失败');
+    if (account.depositAddress !== address) throw new Error('TronSave API 返回的充值地址与配置不匹配');
+    return new Decimal(account.balanceTrx);
+  }
   if (spec.chainType === 'ETH') {
     const rpc = env.ETHEREUM_RPC_URL ?? (env.ANKR_API_KEY ? `https://rpc.ankr.com/eth/${env.ANKR_API_KEY}` : 'https://rpc.ankr.com/eth');
     return new Decimal(await getEvmBalance(address, rpc));
@@ -234,15 +247,13 @@ async function validateSponsorshipTarget(
   whitelistKey: string,
 ): Promise<void> {
   const client = createGasWalletClient(env);
-  // ⛔ 白名单验证已注释（2026-08-14，业务要求跳过白名单校验直接补水）
-  // const whitelist = await client.post<{ address?: string; whitelistStatus?: string }>('/v1/whitelist/one', {
-  //   whitelistKey,
-  //   address: '',
-  // });
-  // if (whitelist.whitelistStatus !== 'APPROVED' || whitelist.address?.toLowerCase() !== address.toLowerCase()) {
-  //   throw new Error('目标 Safeheron 白名单未审批或地址不匹配');
-  // }
-
+  const whitelist = await client.post<{ address?: string; whitelistStatus?: string }>('/v1/whitelist/one', {
+    whitelistKey,
+    address: '',
+  });
+  if (whitelist.whitelistStatus !== 'APPROVED' || whitelist.address?.toLowerCase() !== address.toLowerCase()) {
+    throw new Error('目标 Safeheron 白名单未审批或地址不匹配');
+  }
   const checked = await client.post<{ addressValid?: boolean; amlValid?: boolean; contract?: boolean }>('/v1/coin/address/check', {
     coinKey: spec.coinKey,
     address,
@@ -279,10 +290,15 @@ export async function manuallyTopUpGasWallet(
   const activationWalletAddress = String(env.SAFEHERON_TRON_ACTIVATE_WALLET_ADDRESS ?? '').trim();
   const catfeeAddress = String(env.CATFEE_RECHARGE_ADDRESS ?? '').trim();
   const catfeeWhitelistKey = String(env.CATFEE_RECHARGE_WHITELIST_KEY ?? '').trim();
-  const destinationAddress = params.target === 'activation' ? activationWalletAddress : catfeeAddress;
+  const tronsaveAddress = String(env.TRONSAVE_RECHARGE_ADDRESS ?? '').trim();
+  const tronsaveWhitelistKey = String(env.TRONSAVE_RECHARGE_WHITELIST_KEY ?? '').trim();
+  const destinationAddress = params.target === 'activation'
+    ? activationWalletAddress
+    : params.target === 'catfee' ? catfeeAddress : tronsaveAddress;
   if (!destinationAddress) throw new Error('补水目标未配置');
   if (params.target === 'activation' && !activationWalletId) throw new Error('SAFEHERON_TRON_ACTIVATE_WALLET_ID 未配置');
   if (params.target === 'catfee' && !catfeeWhitelistKey) throw new Error('CATFEE_RECHARGE_WHITELIST_KEY 未配置');
+  if (params.target === 'tronsave' && !tronsaveWhitelistKey) throw new Error('TRONSAVE_RECHARGE_WHITELIST_KEY 未配置');
 
   const balances = await getGasWalletBalances(env, accountKey);
   const coin = balances.find((candidate) => candidate.coinKey === 'TRX');
@@ -302,16 +318,18 @@ export async function manuallyTopUpGasWallet(
         idempotencyKey: params.idempotencyKey,
       })
     : await (async () => {
-        const catfeeSpec = NATIVE_COINS.find((candidate) => candidate.targetBalanceSource === 'catfee')!;
-        await validateSponsorshipTarget(env, catfeeSpec, destinationAddress, catfeeWhitelistKey);
+        const source = params.target === 'catfee' ? 'catfee' : 'tronsave';
+        const providerSpec = NATIVE_COINS.find((candidate) => candidate.targetBalanceSource === source)!;
+        const whitelistKey = params.target === 'catfee' ? catfeeWhitelistKey : tronsaveWhitelistKey;
+        await validateSponsorshipTarget(env, providerSpec, destinationAddress, whitelistKey);
         return txService.transferToWhitelist({
           sourceAccountKey: accountKey,
-          destinationWhitelistKey: catfeeWhitelistKey,
+          destinationWhitelistKey: whitelistKey,
           destinationAddress,
           coin: 'TRX',
           chainType: 'TRON',
           amount: normalizedAmount,
-          note: (params.note ?? `Manual CatFee top-up by ${params.operator}`).slice(0, 180),
+          note: (params.note ?? `Manual ${params.target === 'catfee' ? 'CatFee' : 'TronSave'} top-up by ${params.operator}`).slice(0, 180),
           idempotencyKey: params.idempotencyKey,
         });
       })();
@@ -319,7 +337,7 @@ export async function manuallyTopUpGasWallet(
   try {
     await db.insert(gasTopupRecords).values({
       accountKey,
-      accountName: params.target === 'activation' ? 'Safeheron Activation Gas Wallet' : 'CatFee',
+      accountName: params.target === 'activation' ? 'Safeheron Activation Gas Wallet' : params.target === 'catfee' ? 'CatFee' : 'TronSave',
       coinKey: 'TRX',
       amount: normalizedAmount,
       operator: params.operator,
@@ -339,7 +357,7 @@ export async function manuallyTopUpGasWallet(
     txKey: tx.txKey,
     txHash: tx.txHash,
     accountKey,
-    accountName: params.target === 'activation' ? 'Safeheron Activation Gas Wallet' : 'CatFee',
+    accountName: params.target === 'activation' ? 'Safeheron Activation Gas Wallet' : params.target === 'catfee' ? 'CatFee' : 'TronSave',
     coinKey: 'TRX',
     amount: normalizedAmount,
     destinationAddress,
@@ -360,8 +378,8 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
 
   // 自动补水：per-account 显式覆盖（gas_monitor_rules.auto_topup_override，按服务方级别
   // ruleAccountKey 匹配，如 'catfee'）优先；未设置过（NULL）时回退 env
-  // GAS_WALLET_AUTO_TOPUP_ENABLED 全局开关（默认 true）。
-  const globalAutoTopup = (env.GAS_WALLET_AUTO_TOPUP_ENABLED ?? 'true') === 'true';
+  // GAS_WALLET_AUTO_TOPUP_ENABLED 全局开关（缺省 false）。
+  const globalAutoTopup = env.GAS_WALLET_AUTO_TOPUP_ENABLED === 'true';
   const dbForRules = env.D1_SAFEHERON_DATABASE ? drizzle(env.D1_SAFEHERON_DATABASE) : null;
   const autoTopupRules = dbForRules
     ? await dbForRules.select({
@@ -410,6 +428,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
 
   for (const spec of NATIVE_COINS) {
     if (spec.targetBalanceSource === 'catfee' && (!env.CATFEE_API_KEY || !env.CATFEE_API_SECRET)) continue;
+    if (spec.targetBalanceSource === 'tronsave' && !env.TRONSAVE_API_KEY) continue;
 
     const coin = balances.find((c) => c.coinKey === spec.coinKey);
     const min = envDecimal(env, spec.envMinKey, spec.defaultMin);
@@ -486,6 +505,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
           const todayRows = await db.select({ amount: gasTopupRecords.amount }).from(gasTopupRecords)
             .where(and(
               eq(gasTopupRecords.method, 'auto'),
+              eq(gasTopupRecords.accountKey, spec.ruleAccountKey),
               eq(gasTopupRecords.coinKey, spec.coinKey),
               gte(gasTopupRecords.createdAt, dayStart.getTime()),
             )).all();
@@ -510,9 +530,9 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
       } else {
         const hour = new Date().toISOString().slice(0, 13).replace(/[-T:]/g, '');
         try {
-          // 白名单验证已在 validateSponsorshipTarget 内部注释（2026-08-14），地址检查仍保留
           await validateSponsorshipTarget(env, spec, targetAddress, whitelistKey);
-          await createGasWalletTxService(env).transferToWhitelist({
+          const idempotencyKey = `${SPONSOR_IDEMPOTENCY_PREFIX}:${spec.ruleAccountKey}:${coin.coinKey}:${hour}`;
+          const tx = await createGasWalletTxService(env).transferToWhitelist({
             sourceAccountKey: accountKey,
             destinationWhitelistKey: whitelistKey,
             destinationAddress: targetAddress,
@@ -520,18 +540,20 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
             chainType: spec.chainType,
             amount: sendAmount.toString(),
             note: `Gas Wallet sponsor backend ${spec.label}`,
-            idempotencyKey: `${SPONSOR_IDEMPOTENCY_PREFIX}:${accountKey}:${whitelistKey}:${coin.coinKey}:${hour}`,
+            idempotencyKey,
           });
           toppedUp = true;
           committedTopups.set(spec.coinKey, (committedTopups.get(spec.coinKey) ?? new Decimal(0)).plus(sendAmount));
           await db?.insert(gasTopupRecords).values({
-            accountKey,
-            accountName: 'Safeheron Gas Wallet',
+            accountKey: spec.ruleAccountKey,
+            accountName: spec.label.replace(/ TRX$/, ''),
             coinKey: coin.coinKey,
             amount: sendAmount.toString(),
             operator: 'system',
             method: 'auto',
             note: `backend 目标 ${spec.label} 低于阈值，自动资助`,
+            txHash: tx.txHash ?? null,
+            idempotencyKey,
             createdAt: Date.now(),
           }).catch((auditError: any) => console.error(`[GasWallet] topup audit write failed: ${auditError.message}`));
         } catch (err) {

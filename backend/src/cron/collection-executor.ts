@@ -376,6 +376,7 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
       const disp = toGasDisplay(r.chainId, r.gasFee);
       await db.insert(gasTransactions).values({
         txId, txHash: r.txHash, chainId: r.chainId, txType: 'collection', token: r.token,
+        provider: r.gasProvider ?? 'privy-gas-sponsorship',
         gasCurrency: disp.currency, gasAmount: disp.amount,
         fromAddress: r.fromAddress, toWallet: r.toWallet, status: r.status, tradedAt: Date.now(),
       });
@@ -486,6 +487,32 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
 // 且 fast-tasks 外部触发 ~5s 一次，到期后最多晚 5s 命中。历史上曾留 90s 容差
 // 抵消「执行后回写 + 1 分钟 tick」的间隔蚕食，副作用是 5min 策略实跑 ~3.5min，已随占位式闸门移除。
 
+export type CollectionRunMode = 'normal' | 'immediate' | null;
+
+/**
+ * 纯函数化的策略调度判定，便于验证资金动作的时间语义：
+ * - normal：按 intervalMinutes 扫描 balance >= triggerAmount；
+ * - immediate：常规间隔未到，但每分钟扫描 balance > maxStorageAmount；
+ * - null：本轮不执行。
+ */
+export function resolveCollectionRunMode(input: {
+  now: number;
+  intervalMinutes: number | null | undefined;
+  lastRunAt: number | null | undefined;
+  maxStorageAmount: string | null | undefined;
+  lastImmediateScanAt: number | null | undefined;
+}): CollectionRunMode {
+  const intervalMs = Math.max(1, input.intervalMinutes || 1440) * 60_000;
+  if (!input.lastRunAt || input.now - input.lastRunAt >= intervalMs) return 'normal';
+
+  let hasImmediateRule = false;
+  try { hasImmediateRule = input.maxStorageAmount != null && BigInt(input.maxStorageAmount) > 0n; } catch {}
+  if (!hasImmediateRule) return null;
+  return !input.lastImmediateScanAt || input.now - input.lastImmediateScanAt >= 60_000
+    ? 'immediate'
+    : null;
+}
+
 export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContext): Promise<void> {
   if (!env.D1_SAFEHERON_DATABASE) { console.warn('[CollectionExec] D1 未配置，skip'); return; }
   const db = drizzle(env.D1_SAFEHERON_DATABASE);
@@ -511,17 +538,23 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
   }
 
   for (const s of strategies) {
-    const gateMs = (s.intervalMinutes || 3) * 60_000;
-    // 便宜预筛（读到的 lastRunAt 可能已被并发调用推进，最终以下面的原子占位为准）：
-    // 未到期的策略直接跳过，避免每个 tick 都为它打 gas 闸门 RPC
-    const immediateStorageAmountMicro = s.maxStorageAmount && BigInt(s.maxStorageAmount) > 0n
-      ? BigInt(s.maxStorageAmount)
-      : undefined;
-    const hasImmediateRule = immediateStorageAmountMicro != null;
-    // 有最高存储值的策略每分钟巡检一次，超限地址可以及时归集；未超限时 sweep
-    // 仍会按 triggerAmount 判断并自然形成空轮，不会广播交易。
-    const effectiveGateMs = hasImmediateRule ? 60_000 : gateMs;
-    if (s.lastRunAt && Date.now() - s.lastRunAt < effectiveGateMs) {
+    const now = Date.now();
+    const mode = resolveCollectionRunMode({
+      now,
+      intervalMinutes: s.intervalMinutes,
+      lastRunAt: s.lastRunAt,
+      maxStorageAmount: s.maxStorageAmount,
+      lastImmediateScanAt: s.lastImmediateScanAt,
+    });
+    if (!mode) continue;
+
+    let immediateStorageAmountMicro: bigint | undefined;
+    try {
+      immediateStorageAmountMicro = s.maxStorageAmount && BigInt(s.maxStorageAmount) > 0n
+        ? BigInt(s.maxStorageAmount)
+        : undefined;
+    } catch {
+      console.error(`[CollectionExec] strategy=${s.strategyId} invalid maxStorageAmount=${s.maxStorageAmount}`);
       continue;
     }
     // Gas 闸门（只读、无副作用）放在占位前：占位后才发现 gas 高会白白吃掉一轮间隔
@@ -531,21 +564,36 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
     // 原子占位：条件 UPDATE 推进 last_run_at，只有一个并发调用能改到行。
     // 消除旧「读 lastRunAt → sweep → 写回」的 check-then-act 竞态——原生每 5 分钟 cron 与
     // trade-solana 每 ~10s 打 /api/admin/fast-tasks/run 撞车时，曾在同一秒建出成对重复任务。
-    const now = Date.now();
-    const claimed = await db.update(collectionStrategies)
-      .set({ lastRunAt: now, updatedAt: now })
-      .where(and(
-        eq(collectionStrategies.strategyId, s.strategyId),
-        or(isNull(collectionStrategies.lastRunAt), lt(collectionStrategies.lastRunAt, now - effectiveGateMs)),
-      ))
-      .returning({ strategyId: collectionStrategies.strategyId });
+    const intervalMs = Math.max(1, s.intervalMinutes || 1440) * 60_000;
+    const claimed = mode === 'normal'
+      ? await db.update(collectionStrategies)
+        .set({ lastRunAt: now, lastImmediateScanAt: now, updatedAt: now })
+        .where(and(
+          eq(collectionStrategies.strategyId, s.strategyId),
+          or(isNull(collectionStrategies.lastRunAt), lt(collectionStrategies.lastRunAt, now - intervalMs)),
+        ))
+        .returning({ strategyId: collectionStrategies.strategyId })
+      : await db.update(collectionStrategies)
+        .set({ lastImmediateScanAt: now, updatedAt: now })
+        .where(and(
+          eq(collectionStrategies.strategyId, s.strategyId),
+          or(
+            isNull(collectionStrategies.lastImmediateScanAt),
+            lt(collectionStrategies.lastImmediateScanAt, now - 60_000),
+          ),
+        ))
+        .returning({ strategyId: collectionStrategies.strategyId });
     if (!claimed.length) continue; // 已被并发调用占位，本轮让出
 
     // collectionMode（single/multi）目前都按 maxWalletsPerTask 批量处理，行为一致，
     // 暂不需要真正区分钱包数量。
     const maxWallets = s.maxWalletsPerTask ?? undefined;
 
-    const minAmountMicro = s.triggerAmount ? BigInt(s.triggerAmount) : undefined;
+    // 立即巡检只允许 balance > maxStorageAmount 的地址进入广播路径；常规轮次才使用
+    // triggerAmount。微单位是整数，因此 max+1 精确表达严格大于，不引入浮点误差。
+    const minAmountMicro = mode === 'immediate'
+      ? immediateStorageAmountMicro! + 1n
+      : (s.triggerAmount ? BigInt(s.triggerAmount) : undefined);
 
     await executeCollection(env, {
       chainId:        s.chainId,
@@ -553,7 +601,7 @@ export async function runStrategyDrivenCollection(env: Env, ctx: ExecutionContex
       minAmountMicro,
       immediateStorageAmountMicro,
       maxWallets,
-      source:         `strategy:${s.strategyId}`,
+      source:         `strategy:${s.strategyId}${mode === 'immediate' ? ':max-storage' : ''}`,
       recordEmptyTask: false, // 空轮巡检不落任务，任务列表只留真实归集
     }).catch(e => console.error(`[CollectionExec] strategy=${s.strategyId} failed: ${e.message}`));
   }
