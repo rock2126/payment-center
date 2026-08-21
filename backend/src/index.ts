@@ -1,7 +1,7 @@
 // ⚠️ 必须保持为第一个 import：在 @solana/web3.js 等库加载前装好 Ankr 域名白名单的 fetch 注入
 import { setAnkrWhitelistDomain, setAnkrUsageDb } from './ankr-fetch-patch';
 import { installErrorAlertHook, flushPendingErrorAlerts, configureErrorAlert } from './utils/lark-error-alert';
-import { timingSafeEqualStr, logAdminAudit } from './utils/admin-auth';
+import { timingSafeEqualStr, logAdminAudit, trackDenyAndMaybeEscalate } from './utils/admin-auth';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
@@ -513,16 +513,21 @@ app.use('*', async (c, next) => {
 
 	// 'monitor' = 只告警不拦（用于灰度观察真实公开路径集合；此期间漏洞仍然敞开，必须限时）
 	const mode = (c.env.WORKER_DEFAULT_DENY ?? 'enforce').trim().toLowerCase();
+	const ip = c.req.header('CF-Connecting-IP') ?? '-';
 	const line =
 		`[default-deny] ${mode === 'monitor' ? 'WOULD BLOCK' : 'BLOCKED'} ` +
-		`${c.req.method} ${c.req.path} ip=${c.req.header('CF-Connecting-IP') ?? '-'}`;
+		`${c.req.method} ${c.req.path} ip=${ip}`;
+
+	// 单条 default-deny 拦截（爬虫/扫描器探测 favicon、主题等静态路径）是背景噪音，
+	// 走 console.error 会让全局 Lark 告警 hook 每条都发一条，且行内含路径+IP 导致 dedup 失效 → 刷屏。
+	// 这里降级为 console.warn（只落 tail 日志，不触发 Lark），系统性扫描交由 trackDenyAndMaybeEscalate
+	// （同 IP 窗口内命中 ≥5 个不同路径才升级告警一次）兜底，与 admin-auth 的 deny 处理口径一致。
+	console.warn(line);
+	c.executionCtx?.waitUntil?.(trackDenyAndMaybeEscalate(ip, c.req.path, c.env.D1_SAFEHERON_DATABASE));
 
 	if (mode === 'monitor') {
-		// 走 console.error 是为了触发既有的 Lark 告警 hook —— 灰度期需要看见这些
-		console.error(line);
 		return next();
 	}
-	console.error(line);
 	return c.json(
 		{ success: false, code: 401, msg: 'Authentication required' },
 		401,

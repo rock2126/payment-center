@@ -30,7 +30,7 @@ const SCAN_DISTINCT_PATH_THRESHOLD = 5;      // 窗口内命中 ≥5 个不同�
 const SCAN_ESCALATION_SUPPRESS_SECONDS = 30 * 60; // 同一 IP 30 分钟内只升级告警一次，避免刷屏
 
 /** 记录本次 deny 的 (IP, 路径)，窗口内命中路径数达标则发一条独立的升级告警。 */
-async function trackDenyAndMaybeEscalate(ip: string | null | undefined, path: string, db: D1Database | undefined): Promise<void> {
+export async function trackDenyAndMaybeEscalate(ip: string | null | undefined, path: string, db: D1Database | undefined): Promise<void> {
   if (!ip || !db) return; // 调用点没传 IP/D1 时直接跳过，不影响原有的单条 deny 日志
   try {
     const kv = new D1StateStore(db);
