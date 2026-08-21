@@ -35,6 +35,7 @@ import {
   checkAndTopUpGasWallet,
   discoverGasWalletAccountKey,
   getGasWalletTargetWhitelists,
+  resolveAccountAutoTopup,
 } from '../src/services/safeheron/gas-wallet.service';
 
 const baseEnv = {
@@ -91,6 +92,12 @@ describe('Safeheron Gas Wallet monitoring', () => {
     await expect(discoverGasWalletAccountKey({} as any)).rejects.toThrow(
       'SAFEHERON_GAS_ACCOUNT_KEY',
     );
+  });
+
+  it('keeps a disabled database rule from falling back to the global auto-topup switch', () => {
+    expect(resolveAccountAutoTopup({ enabled: false, autoTopupOverride: null }, true)).toBe(false);
+    expect(resolveAccountAutoTopup({ enabled: true, autoTopupOverride: false }, true)).toBe(false);
+    expect(resolveAccountAutoTopup(undefined, true)).toBe(true);
   });
 
   it('only returns whitelist matches for configured funding targets', async () => {

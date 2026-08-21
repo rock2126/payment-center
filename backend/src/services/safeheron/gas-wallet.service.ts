@@ -161,6 +161,15 @@ export interface GasWalletTargetWhitelist {
   whitelistStatus?: string;
 }
 
+export function resolveAccountAutoTopup(
+  rule: { enabled: boolean; autoTopupOverride: boolean | null } | undefined,
+  globalAutoTopup: boolean,
+): boolean {
+  if (!rule) return globalAutoTopup;
+  if (!rule.enabled) return false;
+  return rule.autoTopupOverride ?? globalAutoTopup;
+}
+
 export interface ManualGasTopUpParams {
   target: 'activation' | 'catfee' | 'tronsave';
   coinKey: string;
@@ -384,6 +393,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
   const autoTopupRules = dbForRules
     ? await dbForRules.select({
         accountKey: gasMonitorRules.accountKey,
+        enabled: gasMonitorRules.enabled,
         autoTopupOverride: gasMonitorRules.autoTopupOverride,
         topupAmount: gasMonitorRules.topupAmount,
         // V4.4 管理端自动补水四参数（0014）：NULL = 沿用 env/内置默认
@@ -391,7 +401,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
         autoTopupTarget: gasMonitorRules.autoTopupTarget,
         autoTopupMaxOnce: gasMonitorRules.autoTopupMaxOnce,
         autoTopupMaxDay: gasMonitorRules.autoTopupMaxDay,
-      }).from(gasMonitorRules).where(eq(gasMonitorRules.enabled, true)).all().catch(() => [])
+      }).from(gasMonitorRules).all().catch(() => [])
     : [];
 
   let accountKey: string;
@@ -479,7 +489,7 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
       // per-account 显式覆盖优先（按 ruleAccountKey 匹配，不是中央 Gas Wallet 的 accountKey）；
       // 未设置过（NULL）时回退全局 env 开关。
       const ruleRow = acctRule;
-      const accountAutoTopup = ruleRow && ruleRow.autoTopupOverride != null ? ruleRow.autoTopupOverride : globalAutoTopup;
+      const accountAutoTopup = resolveAccountAutoTopup(ruleRow, globalAutoTopup);
 
       // 单次补水量（V4.4 管理端参数覆盖 env 固定量）：
       //   1. 「补至目标值」模式：sendAmount = target - 目标当前余额；
