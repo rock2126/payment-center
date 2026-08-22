@@ -20,7 +20,11 @@
  */
 
 import { createSafeheronClient, createSafeheronGasClient } from './client';
-import { createTransactionService, createGasTransactionService } from './transaction.service';
+import {
+  createTransactionService,
+  createGasTransactionService,
+  SafeheronIdempotencyConflictError,
+} from './transaction.service';
 import { getAccountBalance as getCatFeeAccountBalance } from '../catfee-energy-rental';
 import { getTronSaveAccountBalance } from '../tron-energy-rental';
 import Decimal from 'decimal.js';
@@ -200,6 +204,7 @@ export type GasTopUpErrorCode =
   | 'WHITELIST_NOT_APPROVED'
   | 'TARGET_ADDRESS_REJECTED'
   | 'INSUFFICIENT_BALANCE'
+  | 'IDEMPOTENCY_CONFLICT'
   | 'PROVIDER_REQUEST_FAILED'
   | 'AUDIT_WRITE_FAILED';
 
@@ -209,6 +214,7 @@ export class GasTopUpError extends Error {
     readonly httpStatus: 400 | 409 | 422 | 500 | 502 | 503,
     message: string,
     readonly retryable = false,
+    readonly data?: Record<string, string>,
   ) {
     super(message);
     this.name = 'GasTopUpError';
@@ -350,7 +356,13 @@ export async function manuallyTopUpGasWallet(
   const coin = balances.find((candidate) => candidate.coinKey === 'TRX');
   const available = new Decimal(coin?.availableBalance ?? coin?.coinBalance ?? coin?.balance ?? '0');
   if (available.lt(amount)) {
-    throw new GasTopUpError('INSUFFICIENT_BALANCE', 409, `Gas Wallet 余额不足: available=${available.toFixed()} TRX`);
+    throw new GasTopUpError(
+      'INSUFFICIENT_BALANCE',
+      409,
+      `Gas Wallet 余额不足: available=${available.toFixed()} TRX`,
+      false,
+      { availableBalance: available.toFixed(), requestedAmount: normalizedAmount, currency: 'TRX' },
+    );
   }
 
   const txService = createGasWalletTxService(env);
@@ -364,7 +376,7 @@ export async function manuallyTopUpGasWallet(
         amount: normalizedAmount,
         note: (params.note ?? `Manual Activation Gas Wallet top-up by ${params.operator}`).slice(0, 180),
         idempotencyKey: params.idempotencyKey,
-        })
+      })
       : await (async () => {
         const source = params.target === 'catfee' ? 'catfee' : 'tronsave';
         const providerSpec = NATIVE_COINS.find((candidate) => candidate.targetBalanceSource === source)!;
@@ -383,6 +395,9 @@ export async function manuallyTopUpGasWallet(
         })();
   } catch (error) {
     if (error instanceof GasTopUpError) throw error;
+    if (error instanceof SafeheronIdempotencyConflictError) {
+      throw new GasTopUpError('IDEMPOTENCY_CONFLICT', 409, '幂等键已绑定其他补水参数，请为新操作生成新的 X-Idempotency-Key');
+    }
     throw new GasTopUpError('PROVIDER_REQUEST_FAILED', 502, error instanceof Error ? error.message : 'Safeheron top-up request failed', true);
   }
 

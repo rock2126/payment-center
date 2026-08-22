@@ -51,6 +51,41 @@ export interface CreateTransactionParams {
   note?: string;
 }
 
+export class SafeheronIdempotencyConflictError extends Error {
+  constructor(readonly idempotencyKey: string) {
+    super(`idempotency key ${idempotencyKey} is already bound to different transaction parameters`);
+    this.name = 'SafeheronIdempotencyConflictError';
+  }
+}
+
+export interface SafeheronTransactionIdentity {
+  walletId: string;
+  toAddress: string;
+  amount: string;
+  coin: string;
+  chainType: string;
+}
+
+/** 同一 customerRefId 只能重试完全相同的资金指令，禁止换金额/币种/来源/目标复用。 */
+export function assertSafeheronIdempotencyMatch(
+  idempotencyKey: string,
+  existing: SafeheronTransactionIdentity,
+  expected: SafeheronTransactionIdentity,
+  options: { allowLegacyEmptyDestination?: boolean } = {},
+): void {
+  let amountMatches = existing.amount === expected.amount;
+  try { amountMatches = new Decimal(existing.amount).eq(new Decimal(expected.amount)); } catch { /* 保留严格比较 */ }
+  const destinationMatches = existing.toAddress === expected.toAddress
+    || (options.allowLegacyEmptyDestination === true && existing.toAddress === '');
+  if (existing.walletId !== expected.walletId
+    || !destinationMatches
+    || !amountMatches
+    || existing.coin.toUpperCase() !== expected.coin.toUpperCase()
+    || existing.chainType.toUpperCase() !== expected.chainType.toUpperCase()) {
+    throw new SafeheronIdempotencyConflictError(idempotencyKey);
+  }
+}
+
 /** 将业务主键稳定映射为短 customerRefId，重试时必然得到同一值。 */
 export async function buildSafeheronCustomerRef(prefix: string, businessKey: string): Promise<string> {
   const bytes = new TextEncoder().encode(`${prefix}:${businessKey}`);
@@ -325,6 +360,9 @@ export class SafeheronTransactionService {
     note?: string;
     idempotencyKey?: string;
   }): Promise<SafeheronTx> {
+    if (!this.db) {
+      throw new Error('[Safeheron] D1_SAFEHERON_DATABASE 未绑定，无法先持久化 customerRefId，已拒绝发起资金交易');
+    }
     const txKey = params.idempotencyKey ?? crypto.randomUUID().replace(/-/g, '');
 
     let placeholderExists = false;
@@ -336,6 +374,14 @@ export class SafeheronTransactionService {
         .limit(1);
       if (existing.length > 0) {
         const row = existing[0]!;
+        const chainType = params.coin.split('_')[0] ?? '';
+        assertSafeheronIdempotencyMatch(txKey, row, {
+          walletId: params.userAccountKey,
+          toAddress: params.hotWalletAccountKey,
+          amount: params.amount,
+          coin: params.coin,
+          chainType,
+        }, { allowLegacyEmptyDestination: true });
         if (row.safeheronTxId) {
           return {
             txKey: row.safeheronTxId,
@@ -361,7 +407,8 @@ export class SafeheronTransactionService {
         walletId: params.userAccountKey,
         walletType: 'user',
         fromAddress: '',
-        toAddress: '',
+        // 内部 Vault 归集没有链上地址；保存目标 accountKey 作为幂等不可变字段。
+        toAddress: params.hotWalletAccountKey,
         amount: params.amount,
         coin: params.coin,
         chainType: params.coin.split('_')[0] ?? '',
@@ -396,7 +443,7 @@ export class SafeheronTransactionService {
       txKey: data.txKey,
       status: 'pending',
       fromAddress: '',
-      toAddress: '',
+      toAddress: params.hotWalletAccountKey,
       amount: params.amount,
       coin: params.coin,
       chainType: params.coin.split('_')[0] ?? '',
@@ -415,11 +462,23 @@ export class SafeheronTransactionService {
     note: string;
     idempotencyKey: string;
   }): Promise<SafeheronTx> {
+    if (!this.db) {
+      throw new Error('[Safeheron] D1_SAFEHERON_DATABASE 未绑定，无法先持久化 customerRefId，已拒绝发起资金交易');
+    }
     const existing = this.db
       ? await this.db.select().from(schema.safeheronTransactions)
           .where(eq(schema.safeheronTransactions.txKey, params.idempotencyKey)).limit(1)
       : [];
     const row = existing[0];
+    if (row) {
+      assertSafeheronIdempotencyMatch(params.idempotencyKey, row, {
+        walletId: params.sourceAccountKey,
+        toAddress: params.destinationAddress,
+        amount: params.amount,
+        coin: params.coin,
+        chainType: params.chainType,
+      });
+    }
     if (row?.safeheronTxId) {
       return {
         txKey: row.safeheronTxId,

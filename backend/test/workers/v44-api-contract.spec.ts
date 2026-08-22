@@ -74,6 +74,37 @@ describe('V4.4 paymentApi route contract', () => {
     expect(await response.text()).toContain('操作员 token');
   });
 
+  it('reserves the Privy USD rule for the dedicated quota endpoint', async () => {
+    const response = await worker.fetch(
+      new Request('https://api.example.test/api/trade-payment/paymentApi/gas/monitor/rule/save', {
+        method: 'POST',
+        headers: { 'X-API-Key': 'admin-key', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accountKey: 'privy-gas-sponsorship', accountName: 'Privy Gas Sponsorship',
+          provider: 'Privy', coinKey: 'USD', p1Threshold: '90', p2Threshold: '75',
+        }),
+      }),
+      adminEnv(),
+      ctx(),
+    );
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ errCode: 'PRIVY_RULE_MANAGED_BY_QUOTA' });
+  });
+
+  it('returns a stable error contract when Gas Service txKey is missing', async () => {
+    const response = await worker.fetch(
+      new Request('https://api.example.test/api/trade-payment/paymentApi/gas/service/transaction', {
+        headers: { 'X-API-Key': 'admin-key' },
+      }),
+      adminEnv(),
+      ctx(),
+    );
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({
+      success: false, errCode: 'INVALID_TX_KEY', retryable: false,
+    });
+  });
+
   it('rejects auto-topup settings for accountKey other than catfee or tronsave', async () => {
     const response = await worker.fetch(
       new Request('https://api.example.test/api/trade-payment/paymentApi/gas/monitor/auto-topup/save', {

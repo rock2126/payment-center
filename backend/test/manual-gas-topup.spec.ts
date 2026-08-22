@@ -12,10 +12,14 @@ vi.mock('../src/services/safeheron/client', () => ({
   createSafeheronGasClient: () => ({ post: mocks.gasPost }),
 }));
 
-vi.mock('../src/services/safeheron/transaction.service', () => ({
-  createTransactionService: () => ({ transferToWhitelist: mocks.transferToWhitelist, sweepToHotWallet: mocks.sweepToHotWallet }),
-  createGasTransactionService: () => ({ transferToWhitelist: mocks.transferToWhitelist, sweepToHotWallet: mocks.sweepToHotWallet }),
-}));
+vi.mock('../src/services/safeheron/transaction.service', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/services/safeheron/transaction.service')>();
+  return {
+    ...actual,
+    createTransactionService: () => ({ transferToWhitelist: mocks.transferToWhitelist, sweepToHotWallet: mocks.sweepToHotWallet }),
+    createGasTransactionService: () => ({ transferToWhitelist: mocks.transferToWhitelist, sweepToHotWallet: mocks.sweepToHotWallet }),
+  };
+});
 
 vi.mock('drizzle-orm/d1', () => ({
   drizzle: () => ({ insert: () => ({ values: mocks.insertValues }) }),
@@ -30,6 +34,7 @@ vi.mock('../src/cron/wallet-monitor', () => ({
 }));
 
 import { GasTopUpError, manuallyTopUpGasWallet } from '../src/services/safeheron/gas-wallet.service';
+import { SafeheronIdempotencyConflictError } from '../src/services/safeheron/transaction.service';
 
 const env = {
   NODE_ENV: 'test',
@@ -107,6 +112,16 @@ describe('manual Gas top-up audit', () => {
       : Promise.resolve({ addressValid: true, amlValid: true, contract: false }));
     await expect(manuallyTopUpGasWallet(env, {
       target: 'activation', coinKey: 'TRX', amount: '2', operator: 'alice', idempotencyKey: 'gas-manual:low',
-    })).rejects.toMatchObject<Partial<GasTopUpError>>({ errCode: 'INSUFFICIENT_BALANCE', httpStatus: 409, retryable: false });
+    })).rejects.toMatchObject<Partial<GasTopUpError>>({
+      errCode: 'INSUFFICIENT_BALANCE', httpStatus: 409, retryable: false,
+      data: { availableBalance: '1', requestedAmount: '2', currency: 'TRX' },
+    });
+  });
+
+  it('returns 409 when an idempotency key is reused with different transfer parameters', async () => {
+    mocks.sweepToHotWallet.mockRejectedValueOnce(new SafeheronIdempotencyConflictError('gas-manual:reused'));
+    await expect(manuallyTopUpGasWallet(env, {
+      target: 'activation', coinKey: 'TRX', amount: '2', operator: 'alice', idempotencyKey: 'gas-manual:reused',
+    })).rejects.toMatchObject<Partial<GasTopUpError>>({ errCode: 'IDEMPOTENCY_CONFLICT', httpStatus: 409, retryable: false });
   });
 });

@@ -272,7 +272,9 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 }
 ```
 
-`p1Operator`/`p2Operator` 支持 `lte`（余额 ≤ 阈值触发）与 `gte_percent`（额度使用率 ≥ 阈值触发；仅对提供额度百分比指标的服务方生效）。告警通道为 Lark，未恢复时按各自间隔重复提醒。
+`p1Operator`/`p2Operator` 支持 `lte`（余额 ≤ 阈值触发）与 `gte_percent`（额度使用率 ≥ 阈值触发；仅对提供额度百分比指标的服务方生效）。同一规则的 P1/P2 必须使用相同 operator；`lte` 要求 `P1 < P2`，`gte_percent` 要求有效正额度且 `0 < P2 < P1 <= 100`；提醒间隔必须为正整数。告警通道为 Lark，未恢复时按各自间隔重复提醒。
+
+可选配置字段采用 PATCH 语义：不传保留原值，显式传 `null`/空串清除可空字段。`accountKey=privy-gas-sponsorship + coinKey=USD` 不接受本接口写入，返回 400 `PRIVY_RULE_MANAGED_BY_QUOTA`；Privy 额度和阈值统一使用 [3.8 `/gas/sponsorship/quota`](#38-post-gassponsorshipquota)。
 
 ### 3.3 POST /gas/monitor/auto-topup/save
 
@@ -339,7 +341,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `amount` | 是 | 正十进制 TRX 数量；余额不足拒绝 |
 | `note` | 否 | 审计备注 |
 
-收款地址/白名单由服务端配置，调用方不能自定义。成功响应含 `operator`、`txKey`、目标与审计方式。失败响应含稳定的 `errCode`、可展示 `msg` 与 `retryable`；错误码包括 `UNSUPPORTED_COIN`、`INVALID_AMOUNT`、`SOURCE_ACCOUNT_UNAVAILABLE`、`TARGET_NOT_CONFIGURED`、`WHITELIST_NOT_CONFIGURED`、`WHITELIST_NOT_APPROVED`、`TARGET_ADDRESS_REJECTED`、`INSUFFICIENT_BALANCE`、`PROVIDER_REQUEST_FAILED`、`AUDIT_WRITE_FAILED`。
+收款地址/白名单由服务端配置，调用方不能自定义。成功响应含 `operator`、`txKey`、目标与审计方式。同一 `X-Idempotency-Key` 只允许重试完全相同的来源、目标、币种和金额；参数发生变化返回 409 `IDEMPOTENCY_CONFLICT`，不会复用旧交易。失败响应含稳定的 `errCode`、可展示 `msg` 与 `retryable`；错误码包括 `UNSUPPORTED_COIN`、`INVALID_AMOUNT`、`SOURCE_ACCOUNT_UNAVAILABLE`、`TARGET_NOT_CONFIGURED`、`WHITELIST_NOT_CONFIGURED`、`WHITELIST_NOT_APPROVED`、`TARGET_ADDRESS_REJECTED`、`INSUFFICIENT_BALANCE`、`IDEMPOTENCY_CONFLICT`、`PROVIDER_REQUEST_FAILED`、`AUDIT_WRITE_FAILED`。`INSUFFICIENT_BALANCE` 额外返回 `data={availableBalance,requestedAmount,currency}`。
 
 ### 3.5 GET /gas/spend
 
@@ -366,15 +368,17 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
       "byDay": [{ "date": "2026-08-19", "amountUsd": "0.12000000", "source": "privy-gas-sponsorship", "sources": ["privy-gas-sponsorship"], "nativeAmounts": [{ "currency": "SOL", "amount": "0.00080000" }], "txCount": 3 }],
       "detailAvailable": true
     },
-    "byAccount": [{ "accountKey": "catfee", "accountName": "CatFee", "provider": "CatFee", "granularity": "daily_bill", "amount": null, "gasCurrency": "USD", "amountUsd": "30.0000", "txCount": null }],
+    "byAccount": [{ "accountKey": "catfee", "accountName": "CatFee", "provider": "CatFee", "category": "consumption", "granularity": "daily_bill", "amount": null, "gasCurrency": "USD", "amountUsd": "30.0000", "txCount": null }],
     "serviceProvider": {
-      "todayUsd": "12.3400",
-      "today": { "privyGasSponsorshipUsd": "5.0000", "catfeeUsd": "4.0000", "tronsaveUsd": "3.3400" },
+      "todayUsd": "11.0000",
+      "rangeUsd": "60.0000",
+      "fundingFlow": { "todayTrx": "10.0000", "todayUsd": "1.2000", "rangeTrx": "100.0000", "rangeUsd": "12.0000" },
+      "today": { "privyGasSponsorshipUsd": "5.0000", "safeheronGasServiceUsd": "2.0000", "catfeeUsd": "4.0000", "tronsaveUsd": "0.0000", "gasWalletTopupTrx": "10.0000", "gasWalletTopupUsd": "1.2000" },
       "byDay": [
-        { "date": "2026-08-19", "privyGasSponsorshipUsd": "4.8000", "catfeeUsd": "3.5000", "tronsaveUsd": "2.9000", "totalUsd": "11.2000" }
+        { "date": "2026-08-19", "privyGasSponsorshipUsd": "4.8000", "safeheronGasServiceUsd": "2.0000", "catfeeUsd": "3.5000", "tronsaveUsd": "2.9000", "gasWalletTopupTrx": "10.0000", "gasWalletUsd": "1.2000", "fundingFlowUsd": "1.2000", "totalUsd": "13.2000" }
       ],
-      "detailAvailable": false,
-      "note": "服务方仅提供每日累计或自建计账，无法提供逐笔链上明细"
+      "detailAvailable": true,
+      "note": "Safeheron Gas Service 支持 txKey 逐笔明细；其他服务方按可用能力提供日聚合"
     },
     "updatedAt": 1767065966000
   }
@@ -382,8 +386,8 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 ```
 
 - `ownWallet`：自有钱包链上 confirmed 交易，逐笔可查（明细见 3.6）。`total` 已废弃并固定为 `null`，禁止把 SOL/ETH/BNB/TRX 原生数量直接相加；统一总计使用 `totalUsd`。
-- `serviceProvider`：服务方每日累计，`byDay` 为逐日历史（自 2026-08 起有数据），无逐笔明细。
-- `byAccount[]`：账户维度汇总，含 `accountKey/accountName/provider/granularity/amount/gasCurrency/amountUsd/txCount`；`granularity` 为 `transaction` 或 `daily_bill`。
+- `serviceProvider`：服务方按日汇总，`byDay` 为逐日历史（自 2026-08 起有数据）；Safeheron Gas Service 另可按 txKey 查 3.9 逐笔明细。
+- `byAccount[]`：账户维度汇总，含 `accountKey/accountName/provider/granularity/amount/gasCurrency/amountUsd/txCount`；服务方记录另含 `category=consumption|funding`，`granularity` 为 `transaction` 或 `daily_bill`。
 - `ownWallet.byChain[]` 增 `accountKey/accountName/amountUsd`；`ownWallet.byDay[]` 为 `amountUsd + source/sources + nativeAmounts[]`，不再返回无单位的跨链 `amount`。混合账户日的 `source="multiple"`。
 - `pricing={pricesUsd,updatedAt,method:"query_time_spot"}` 是本次响应统一现货快照，不是历史成交时价；服务商已给 USD 的账单不重复换算。所有日期边界统一 UTC（`timeZone="UTC"`）。
 - 若任一非零原生币无法取价，对应 `amountUsd` 及 `ownWallet.totalUsd` 返回 `null`，并在 `ownWallet.unpricedCurrencies` 列出币种；不会把取价失败伪装成 0。
@@ -392,11 +396,15 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 ```json
 {
-  "todayUsd": "12.3400", "rangeUsd": "80.1200",
+  "todayUsd": "11.0000", "rangeUsd": "60.0000",
   "rangeTotals": {
     "privyGasSponsorshipUsd": "20.0000", "safeheronGasServiceUsd": "10.0000",
     "catfeeUsd": "30.0000", "tronsaveUsd": "0.0000",
     "gasWalletTopupTrx": "100.0000", "gasWalletUsd": "12.0000"
+  },
+  "fundingFlow": {
+    "todayTrx": "10.0000", "todayUsd": "1.2000",
+    "rangeTrx": "100.0000", "rangeUsd": "12.0000"
   },
   "today": {
     "privyGasSponsorshipUsd": "5.0000", "safeheronGasServiceUsd": "2.0000",
@@ -404,16 +412,18 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
     "gasWalletTopupTrx": "10.0000", "gasWalletTopupUsd": "1.2000"
   },
   "sources": [
-    { "key": "safeheron-gas-service", "name": "Safeheron Gas Service", "todayUsd": "2.0000", "rangeUsd": "10.0000", "detailAvailable": true },
-    { "key": "safeheron-gas-wallet", "name": "Safeheron Gas Wallet", "todayUsd": "1.2000", "rangeUsd": "12.0000", "quantity": "10.0000", "rangeQuantity": "100.0000", "currency": "TRX", "detailAvailable": true }
+    { "key": "safeheron-gas-service", "name": "Safeheron Gas Service", "category": "consumption", "todayUsd": "2.0000", "rangeUsd": "10.0000", "detailAvailable": true },
+    { "key": "safeheron-gas-wallet", "name": "Safeheron Gas Wallet", "category": "funding", "todayUsd": "1.2000", "rangeUsd": "12.0000", "quantity": "10.0000", "rangeQuantity": "100.0000", "currency": "TRX", "detailAvailable": true }
   ],
   "byDay": [
-    { "date": "2026-08-21", "privyGasSponsorshipUsd": "5.0000", "safeheronGasServiceUsd": "2.0000", "catfeeUsd": "4.0000", "tronsaveUsd": "0.0000", "gasWalletTopupTrx": "10.0000", "gasWalletUsd": "1.2000", "totalUsd": "12.2000" }
+    { "date": "2026-08-21", "privyGasSponsorshipUsd": "5.0000", "safeheronGasServiceUsd": "2.0000", "catfeeUsd": "4.0000", "tronsaveUsd": "0.0000", "gasWalletTopupTrx": "10.0000", "gasWalletUsd": "1.2000", "fundingFlowUsd": "1.2000", "totalUsd": "11.0000" }
   ],
   "detailAvailable": true,
   "note": "Safeheron Gas Service 支持 txKey 逐笔明细；Privy/CatFee/TronSave 按供应商能力提供日聚合；Gas Wallet 历史 USD 使用查询时 TRX 汇率估值。"
 }
 ```
+
+`todayUsd`、`rangeUsd` 与 `byDay[].totalUsd` 只累计实际 Gas 服务消耗。Gas Wallet 向 CatFee/TronSave 等服务账户的补水是资金调拨本金，通过 `fundingFlow`、`gasWalletTopupTrx/gasWalletUsd` 和 `category="funding"` 单列，不再重复计入 Gas 消耗总额。TRX 现货价不可用且补水数量非零时，对应 USD 字段返回 `null`，不会伪装成 0。
 
 `ownWallet.byChain[]` 字段为 `{ chainId, provider, accountKey, accountName, gasCurrency, amount, amountUsd, txCount }`；`amount` 为链原生单位。
 
@@ -464,7 +474,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `p2Threshold` | 否 | 使用率 P2 阈值，默认 75 |
 | `enabled` | 否 | 默认 `true` |
 
-**成功返回**：`{ "success": true, "data": { "quotaAmount", "p1Threshold", "p2Threshold" } }`。
+**成功返回**：`{ "success": true, "data": { "quotaAmount", "p1Threshold", "p2Threshold", "enabled" } }`。未传 `p1Threshold`、`p2Threshold` 或 `enabled` 时保留已有值；首次创建分别使用 `90`、`75`、`true`。
 
 ### 3.9 GET /gas/service/transaction
 
@@ -472,7 +482,9 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 **请求参数**：`txKey`（必填，Safeheron Gas Service 交易的 customerRefId/txKey）。
 
-**返回**：`data` 为 Safeheron Gas Service 原始交易明细。若 txKey 不是 Gas Service 交易或不存在，Safeheron 返回业务错误，Worker 返回 500；没有 Gas Service 样本时前端应展示可重试错误。
+**成功返回**：`data` 为 Safeheron Gas Service 原始交易明细。
+
+**失败返回**统一为 `{ success:false, code, errCode, msg, retryable }`：缺少 txKey 返回 400 `INVALID_TX_KEY`；明确不存在返回 404 `NOT_FOUND`；Safeheron 拒绝或服务异常返回 502/503 `PROVIDER_REQUEST_FAILED`，是否可重试以 `retryable` 为准；未知内部错误返回 500 `INTERNAL_ERROR`。
 
 ### 3.10 GET /gas/reconciliation
 

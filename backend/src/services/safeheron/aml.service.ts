@@ -14,6 +14,7 @@
 
 import { createSafeheronClient } from './client';
 import type { Env } from '../../index';
+import { GasServiceLookupError, mapGasServiceLookupError } from './errors';
 
 export type AmlRiskLevel = 'Low' | 'Moderate' | 'High' | 'Severe' | 'UNKNOWN';
 
@@ -171,16 +172,20 @@ export class SafeheronAmlService {
   /** 查询 V3 交易关联的 Safeheron Gas Service 逐笔扣费记录。 */
   async getGasTransactionsByTxKey(txKey: string): Promise<GasTransactionsByTxKey> {
     const normalized = txKey.trim();
-    if (!normalized) throw new Error('txKey is required');
-    const data = await this.client.post<GasTransactionsByTxKey>('/v1/gas/transactions/getByTxKey', {
-      txKey: normalized,
-    });
-    return {
-      txKey: data.txKey ?? normalized,
-      symbol: data.symbol ?? '',
-      totalAmount: data.totalAmount ?? '0',
-      detailList: data.detailList ?? [],
-    };
+    if (!normalized) throw new GasServiceLookupError('INVALID_TX_KEY', 400, 'txKey is required', false);
+    try {
+      const data = await this.client.post<GasTransactionsByTxKey>('/v1/gas/transactions/getByTxKey', {
+        txKey: normalized,
+      });
+      return {
+        txKey: data.txKey ?? normalized,
+        symbol: data.symbol ?? '',
+        totalAmount: data.totalAmount ?? '0',
+        detailList: data.detailList ?? [],
+      };
+    } catch (error) {
+      throw mapGasServiceLookupError(error);
+    }
   }
 }
 

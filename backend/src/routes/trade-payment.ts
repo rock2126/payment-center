@@ -134,11 +134,13 @@ import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 import { CHAIN_DISPLAY_NAME, CHAIN_GAS_CURRENCY, CHAIN_GAS_DIVISOR } from '../utils/chain-gas-display';
 import { GasTopUpError, getGasWalletBalances, manuallyTopUpGasWallet } from '../services/safeheron/gas-wallet.service';
 import { createAmlService } from '../services/safeheron/aml.service';
+import { GasServiceLookupError } from '../services/safeheron/errors';
 import { getAccountBalance as getCatFeeAccountBalance } from '../services/catfee-energy-rental';
 import { getTronSaveAccountBalance } from '../services/tron-energy-rental';
 import { getCatFeeSpendToday, getPrivyGasSponsorSpendToday, getTronSaveSpendToday } from '../utils/api-usage-tracker';
 import { getTrxPriceUsd } from '../utils/trx-price';
 import { gasAmountToUsd, getNativeGasPriceSnapshot } from '../utils/native-gas-price';
+import { isPrivySponsorshipRule, validateGasMonitorRuleConfig } from '../utils/gas-monitor-rule';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
@@ -6604,27 +6606,62 @@ tradePaymentRoutes.get('/gas/monitor/topups', async (c) => {
 /** POST /gas/monitor/rule/save - V4.4 P1/P2 规则保存，不触发资金操作。 */
 tradePaymentRoutes.post('/gas/monitor/rule/save', async (c) => {
   try {
-    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const body = await c.req.json() as any;
     const now = Date.now();
     const accountKey = String(body.accountKey ?? '').trim();
-    const coinKey = String(body.coinKey ?? '').trim();
-    if (!accountKey || !coinKey || !body.accountName || !body.provider) {
+    const coinKey = String(body.coinKey ?? '').trim().toUpperCase();
+    const accountName = String(body.accountName ?? '').trim();
+    const provider = String(body.provider ?? '').trim();
+    if (!accountKey || !coinKey || !accountName || !provider) {
       return c.json({ success: false, code: 400, msg: 'accountKey, accountName, provider and coinKey are required' }, 400);
     }
-    const existing = await db.select({ id: gasMonitorRules.id }).from(gasMonitorRules)
-      .where(and(eq(gasMonitorRules.accountKey, accountKey), eq(gasMonitorRules.coinKey, coinKey))).limit(1).all();
+    if (isPrivySponsorshipRule(accountKey, coinKey)) {
+      return c.json({
+        success: false,
+        code: 400,
+        errCode: 'PRIVY_RULE_MANAGED_BY_QUOTA',
+        msg: 'Privy sponsorship quota and thresholds must be updated via /gas/sponsorship/quota',
+      }, 400);
+    }
+    if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
+      return c.json({ success: false, code: 400, errCode: 'INVALID_GAS_RULE', msg: 'enabled must be boolean' }, 400);
+    }
+
+    const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const existing = await db.select().from(gasMonitorRules)
+      .where(and(eq(gasMonitorRules.accountKey, accountKey), eq(gasMonitorRules.coinKey, coinKey))).limit(1).get();
+    const nullableString = (field: string, fallback: string | null): string | null => {
+      if (!(field in body)) return fallback;
+      if (body[field] == null || String(body[field]).trim() === '') return null;
+      return String(body[field]).trim();
+    };
+    const p1Threshold = nullableString('p1Threshold', existing?.p1Threshold ?? null);
+    const p2Threshold = nullableString('p2Threshold', existing?.p2Threshold ?? null);
+    const quotaAmount = nullableString('quotaAmount', existing?.quotaAmount ?? null);
+    const p1Operator = String(body.p1Operator ?? existing?.p1Operator ?? 'lte').trim();
+    const p2Operator = String(body.p2Operator ?? existing?.p2Operator ?? 'lte').trim();
+    const p1IntervalMinutes = Number(body.p1IntervalMinutes ?? existing?.p1IntervalMinutes ?? 30);
+    const p2IntervalMinutes = Number(body.p2IntervalMinutes ?? existing?.p2IntervalMinutes ?? 120);
+    const validationError = validateGasMonitorRuleConfig({
+      p1Threshold, p1Operator, p1IntervalMinutes,
+      p2Threshold, p2Operator, p2IntervalMinutes,
+      quotaAmount,
+    });
+    if (validationError) {
+      return c.json({ success: false, code: 400, errCode: 'INVALID_GAS_RULE', msg: validationError }, 400);
+    }
     const values = {
-      accountKey, accountName: String(body.accountName), provider: String(body.provider), coinKey,
-      p1Threshold: body.p1Threshold == null ? null : String(body.p1Threshold), p1Operator: body.p1Operator ?? 'lte', p1IntervalMinutes: Number(body.p1IntervalMinutes ?? 30),
-      p2Threshold: body.p2Threshold == null ? null : String(body.p2Threshold), p2Operator: body.p2Operator ?? 'lte', p2IntervalMinutes: Number(body.p2IntervalMinutes ?? 120),
-      quotaAmount: body.quotaAmount == null || body.quotaAmount === '' ? null : String(body.quotaAmount),
-      responsible: body.responsible ?? null, enabled: body.enabled !== false,
+      accountKey, accountName, provider, coinKey,
+      p1Threshold, p1Operator, p1IntervalMinutes,
+      p2Threshold, p2Operator, p2IntervalMinutes,
+      quotaAmount,
+      responsible: body.responsible === undefined ? existing?.responsible ?? null : body.responsible ?? null,
+      enabled: body.enabled === undefined ? existing?.enabled ?? true : body.enabled,
       ...(body.autoTopupEnabled !== undefined ? { autoTopupOverride: body.autoTopupEnabled === true } : {}),
       ...(body.topupAmount !== undefined ? { topupAmount: body.topupAmount == null || body.topupAmount === '' ? null : String(body.topupAmount) } : {}),
       lastUpdatedAt: now,
     };
-    if (existing[0]) await db.update(gasMonitorRules).set(values).where(eq(gasMonitorRules.id, existing[0].id));
+    if (existing) await db.update(gasMonitorRules).set(values).where(eq(gasMonitorRules.id, existing.id));
     else await db.insert(gasMonitorRules).values(values);
     return c.json({ success: true });
   } catch (err: any) {
@@ -6669,28 +6706,42 @@ tradePaymentRoutes.post('/gas/sponsorship/quota', async (c) => {
     const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
     const body = await c.req.json() as any;
     const quotaAmount = String(body.quotaAmount ?? '').trim();
-    const quota = Number(quotaAmount);
-    const p1 = Number(body.p1Threshold ?? 90);
-    const p2 = Number(body.p2Threshold ?? 75);
-    if (!quotaAmount || !Number.isFinite(quota) || quota <= 0) {
+    let quota: Decimal | null = null;
+    try { quota = new Decimal(quotaAmount); } catch { /* 由下方统一返回参数错误 */ }
+    if (!quotaAmount || !quota?.isFinite() || !quota.isPositive()) {
       return c.json({ success: false, code: 400, msg: 'quotaAmount must be a positive decimal string' }, 400);
     }
-    if (!Number.isFinite(p1) || !Number.isFinite(p2) || p1 <= 0 || p1 > 100 || p2 <= 0 || p2 > 100 || p1 <= p2) {
-      return c.json({ success: false, code: 400, msg: 'thresholds must satisfy 0 < P2 < P1 <= 100' }, 400);
-    }
     const now = Date.now();
-    const existing = await db.select({ id: gasMonitorRules.id }).from(gasMonitorRules).where(and(
+    const existing = await db.select().from(gasMonitorRules).where(and(
       eq(gasMonitorRules.accountKey, 'privy-gas-sponsorship'),
       eq(gasMonitorRules.coinKey, 'USD'),
     )).limit(1).get();
+    if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
+      return c.json({ success: false, code: 400, errCode: 'INVALID_GAS_RULE', msg: 'enabled must be boolean' }, 400);
+    }
+    const p1 = String(body.p1Threshold ?? existing?.p1Threshold ?? '90').trim();
+    const p2 = String(body.p2Threshold ?? existing?.p2Threshold ?? '75').trim();
+    const validationError = validateGasMonitorRuleConfig({
+      p1Threshold: p1,
+      p1Operator: 'gte_percent',
+      p1IntervalMinutes: existing?.p1IntervalMinutes ?? 30,
+      p2Threshold: p2,
+      p2Operator: 'gte_percent',
+      p2IntervalMinutes: existing?.p2IntervalMinutes ?? 120,
+      quotaAmount,
+    });
+    if (validationError) {
+      return c.json({ success: false, code: 400, errCode: 'INVALID_GAS_RULE', msg: validationError }, 400);
+    }
+    const enabled = body.enabled === undefined ? existing?.enabled ?? true : body.enabled;
     const values = {
       accountKey: 'privy-gas-sponsorship', accountName: 'Privy Gas Sponsorship', provider: 'Privy', coinKey: 'USD',
-      quotaAmount, p1Threshold: String(p1), p1Operator: 'gte_percent',
-      p2Threshold: String(p2), p2Operator: 'gte_percent', enabled: body.enabled !== false, lastUpdatedAt: now,
+      quotaAmount, p1Threshold: p1, p1Operator: 'gte_percent',
+      p2Threshold: p2, p2Operator: 'gte_percent', enabled, lastUpdatedAt: now,
     };
     if (existing) await db.update(gasMonitorRules).set(values).where(eq(gasMonitorRules.id, existing.id));
     else await db.insert(gasMonitorRules).values(values);
-    return c.json({ success: true, data: { quotaAmount, p1Threshold: String(p1), p2Threshold: String(p2) } });
+    return c.json({ success: true, data: { quotaAmount, p1Threshold: p1, p2Threshold: p2, enabled } });
   } catch (err: any) {
     console.error('[gas/sponsorship/quota save] error:', err);
     return c.json({ error: err.message }, 500);
@@ -6845,6 +6896,7 @@ tradePaymentRoutes.post('/gas/monitor/topup', async (c) => {
         errCode: err.errCode,
         msg: err.message,
         retryable: err.retryable,
+        ...(err.data ? { data: err.data } : {}),
       }, err.httpStatus);
     }
     return c.json({ success: false, code: 500, errCode: 'INTERNAL_ERROR', msg: err?.message ?? 'manual gas top-up failed', retryable: false }, 500);
@@ -6855,12 +6907,29 @@ tradePaymentRoutes.post('/gas/monitor/topup', async (c) => {
 tradePaymentRoutes.get('/gas/service/transaction', async (c) => {
   try {
     const txKey = c.req.query('txKey')?.trim();
-    if (!txKey) return c.json({ success: false, code: 400, msg: 'txKey is required' }, 400);
+    if (!txKey) return c.json({
+      success: false, code: 400, errCode: 'INVALID_TX_KEY', msg: 'txKey is required', retryable: false,
+    }, 400);
     const data = await createAmlService(c.env).getGasTransactionsByTxKey(txKey);
     return c.json({ success: true, data });
   } catch (err: any) {
     console.error('[gas/service/transaction] error:', err);
-    return c.json({ error: err.message }, 500);
+    if (err instanceof GasServiceLookupError) {
+      return c.json({
+        success: false,
+        code: err.httpStatus,
+        errCode: err.errCode,
+        msg: err.message,
+        retryable: err.retryable,
+      }, err.httpStatus);
+    }
+    return c.json({
+      success: false,
+      code: 500,
+      errCode: 'INTERNAL_ERROR',
+      msg: 'Gas Service transaction query failed',
+      retryable: false,
+    }, 500);
   }
 });
 
@@ -7013,25 +7082,38 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
       getTronSaveSpendToday(database),
     ]);
     const spendDate = new Date().toISOString().slice(0, 10);
-    const [safeheronTodayRow, gasWalletTodayRows, trxPrice] = await Promise.all([
+    const [safeheronTodayRow, gasWalletTodayRows, trxPriceRaw] = await Promise.all([
       db.select({ amount: gasProviderDailySpend.amountUsd }).from(gasProviderDailySpend).where(and(
         eq(gasProviderDailySpend.provider, 'Safeheron Gas Service'), eq(gasProviderDailySpend.spendDate, spendDate),
       )).limit(1).get(),
       db.select({ amount: gasTopupRecords.amount }).from(gasTopupRecords).where(gte(gasTopupRecords.createdAt, Date.parse(`${spendDate}T00:00:00.000Z`))).all(),
-      getTrxPriceUsd(c.env).catch(() => 0),
+      getTrxPriceUsd(c.env).catch(() => null),
     ]);
-    const safeheronToday = Number.parseFloat(safeheronTodayRow?.amount ?? '0') || 0;
-    const gasWalletTodayTrx = gasWalletTodayRows.reduce((sum, row) => sum + (Number.parseFloat(row.amount) || 0), 0);
-    const gasWalletTodayUsd = gasWalletTodayTrx * trxPrice;
+    const asDecimal = (value: unknown): Decimal => {
+      try {
+        const parsed = new Decimal(String(value ?? '0'));
+        return parsed.isFinite() ? parsed : new Decimal(0);
+      } catch {
+        return new Decimal(0);
+      }
+    };
+    const safeheronToday = asDecimal(safeheronTodayRow?.amount);
+    const gasWalletTodayTrx = gasWalletTodayRows.reduce((sum, row) => sum.plus(asDecimal(row.amount)), new Decimal(0));
+    const trxPrice = trxPriceRaw != null && Number.isFinite(trxPriceRaw) && trxPriceRaw > 0
+      ? new Decimal(trxPriceRaw)
+      : null;
+    const gasWalletTodayUsd = gasWalletTodayTrx.isZero()
+      ? new Decimal(0)
+      : trxPrice?.mul(gasWalletTodayTrx) ?? null;
 
     // 服务方按日历史（原型消耗趋势/按日展开的服务方行）：gas_provider_daily_spend 逐日累计表，
     // 每次本接口/告警 cron 运行时按 (provider, 日期) 幂等覆盖当天值，历史行沉淀后即可回溯。
     const sinceDate = new Date(since).toISOString().slice(0, 10);
     const untilDate = new Date(until).toISOString().slice(0, 10);
     for (const [provider, amountUsd, source] of [
-      ['Privy Gas Sponsorship', privyToday, 'privy_apps_getGasSpend'],
-      ['CatFee', catfeeToday, 'usage_tracker'],
-      ['TronSave', tronsaveToday, 'usage_tracker'],
+      ['Privy Gas Sponsorship', new Decimal(privyToday), 'privy_apps_getGasSpend'],
+      ['CatFee', new Decimal(catfeeToday), 'usage_tracker'],
+      ['TronSave', new Decimal(tronsaveToday), 'usage_tracker'],
     ] as const) {
       await db.insert(gasProviderDailySpend).values({
         provider,
@@ -7057,62 +7139,74 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
     ]);
     type ProviderDay = {
       date: string;
-      privyGasSponsorshipUsd: number;
-      safeheronGasServiceUsd: number;
-      catfeeUsd: number;
-      tronsaveUsd: number;
-      gasWalletTopupTrx: number;
-      gasWalletUsd: number;
+      privyGasSponsorshipUsd: Decimal;
+      safeheronGasServiceUsd: Decimal;
+      catfeeUsd: Decimal;
+      tronsaveUsd: Decimal;
+      gasWalletTopupTrx: Decimal;
+      gasWalletUsd: Decimal | null;
     };
     const emptyProviderDay = (date: string): ProviderDay => ({
-      date, privyGasSponsorshipUsd: 0, safeheronGasServiceUsd: 0, catfeeUsd: 0,
-      tronsaveUsd: 0, gasWalletTopupTrx: 0, gasWalletUsd: 0,
+      date,
+      privyGasSponsorshipUsd: new Decimal(0),
+      safeheronGasServiceUsd: new Decimal(0),
+      catfeeUsd: new Decimal(0),
+      tronsaveUsd: new Decimal(0),
+      gasWalletTopupTrx: new Decimal(0),
+      gasWalletUsd: new Decimal(0),
     });
     const providerByDay = new Map<string, ProviderDay>();
     for (const row of providerRows) {
       if (accountKeyQ && gasProviderLabelToAccountKey(row.provider) !== accountKeyQ) continue;
       const d = providerByDay.get(row.spendDate) ?? emptyProviderDay(row.spendDate);
-      const usd = Number.parseFloat(row.amountUsd ?? '0') || 0;
-      if (row.provider === 'Privy Gas Sponsorship') d.privyGasSponsorshipUsd += usd;
-      else if (row.provider === 'Safeheron Gas Service') d.safeheronGasServiceUsd += usd;
-      else if (row.provider === 'CatFee') d.catfeeUsd += usd;
-      else if (row.provider === 'TronSave') d.tronsaveUsd += usd;
+      const usd = asDecimal(row.amountUsd);
+      if (row.provider === 'Privy Gas Sponsorship') d.privyGasSponsorshipUsd = d.privyGasSponsorshipUsd.plus(usd);
+      else if (row.provider === 'Safeheron Gas Service') d.safeheronGasServiceUsd = d.safeheronGasServiceUsd.plus(usd);
+      else if (row.provider === 'CatFee') d.catfeeUsd = d.catfeeUsd.plus(usd);
+      else if (row.provider === 'TronSave') d.tronsaveUsd = d.tronsaveUsd.plus(usd);
       providerByDay.set(row.spendDate, d);
     }
     for (const row of rangeTopups) {
       if (accountKeyQ && accountKeyQ !== 'safeheron-gas-wallet') continue;
       const date = new Date(row.createdAt).toISOString().slice(0, 10);
       const d = providerByDay.get(date) ?? emptyProviderDay(date);
-      const trx = Number.parseFloat(row.amount) || 0;
-      d.gasWalletTopupTrx += trx;
-      d.gasWalletUsd += trx * trxPrice;
+      const trx = asDecimal(row.amount);
+      d.gasWalletTopupTrx = d.gasWalletTopupTrx.plus(trx);
+      if (!trx.isZero()) {
+        d.gasWalletUsd = trxPrice && d.gasWalletUsd != null
+          ? d.gasWalletUsd.plus(trx.mul(trxPrice))
+          : null;
+      }
       providerByDay.set(date, d);
     }
     const providerDays = [...providerByDay.values()].sort((a, b) => a.date.localeCompare(b.date));
     const rangeTotals = providerDays.reduce((total, day) => ({
-      privyGasSponsorshipUsd: total.privyGasSponsorshipUsd + day.privyGasSponsorshipUsd,
-      safeheronGasServiceUsd: total.safeheronGasServiceUsd + day.safeheronGasServiceUsd,
-      catfeeUsd: total.catfeeUsd + day.catfeeUsd,
-      tronsaveUsd: total.tronsaveUsd + day.tronsaveUsd,
-      gasWalletTopupTrx: total.gasWalletTopupTrx + day.gasWalletTopupTrx,
-      gasWalletUsd: total.gasWalletUsd + day.gasWalletUsd,
+      privyGasSponsorshipUsd: total.privyGasSponsorshipUsd.plus(day.privyGasSponsorshipUsd),
+      safeheronGasServiceUsd: total.safeheronGasServiceUsd.plus(day.safeheronGasServiceUsd),
+      catfeeUsd: total.catfeeUsd.plus(day.catfeeUsd),
+      tronsaveUsd: total.tronsaveUsd.plus(day.tronsaveUsd),
+      gasWalletTopupTrx: total.gasWalletTopupTrx.plus(day.gasWalletTopupTrx),
+      gasWalletUsd: total.gasWalletUsd == null || day.gasWalletUsd == null
+        ? null
+        : total.gasWalletUsd.plus(day.gasWalletUsd),
     }), {
-      privyGasSponsorshipUsd: 0, safeheronGasServiceUsd: 0, catfeeUsd: 0,
-      tronsaveUsd: 0, gasWalletTopupTrx: 0, gasWalletUsd: 0,
+      privyGasSponsorshipUsd: new Decimal(0), safeheronGasServiceUsd: new Decimal(0), catfeeUsd: new Decimal(0),
+      tronsaveUsd: new Decimal(0), gasWalletTopupTrx: new Decimal(0), gasWalletUsd: new Decimal(0) as Decimal | null,
     });
-    const rangeUsd = rangeTotals.privyGasSponsorshipUsd + rangeTotals.safeheronGasServiceUsd
-      + rangeTotals.catfeeUsd + rangeTotals.tronsaveUsd + rangeTotals.gasWalletUsd;
+    // 消耗与补水本金是两种资金口径。rangeUsd/totalUsd 只统计实际 Gas 服务消耗；
+    // Gas Wallet → 服务商的充值本金单列 fundingFlow，避免同一资金重复计为成本。
+    const rangeUsd = rangeTotals.privyGasSponsorshipUsd.plus(rangeTotals.safeheronGasServiceUsd)
+      .plus(rangeTotals.catfeeUsd).plus(rangeTotals.tronsaveUsd);
     const ownWalletTotalUsd = [...byChain.values()].reduce((sum, row) => sum.plus(row.amountUsd), new Decimal(0));
     const sourceToday = {
-      'privy-gas-sponsorship': privyToday,
+      'privy-gas-sponsorship': new Decimal(privyToday),
       'safeheron-gas-service': safeheronToday,
-      catfee: catfeeToday,
-      tronsave: tronsaveToday,
-      'safeheron-gas-wallet': gasWalletTodayUsd,
+      catfee: new Decimal(catfeeToday),
+      tronsave: new Decimal(tronsaveToday),
     } as const;
     const selectedTodayUsd = Object.entries(sourceToday)
       .filter(([accountKey]) => !accountKeyQ || accountKey === accountKeyQ)
-      .reduce((sum, [, value]) => sum + value, 0);
+      .reduce((sum, [, value]) => sum.plus(value), new Decimal(0));
     const ownAccountRecords = [...byAccount.values()].map((row) => ({
       accountKey: row.accountKey,
       accountName: row.accountName,
@@ -7125,18 +7219,17 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
       txCount: row.txCount,
     }));
     const providerAccountRecords = [
-      { accountKey: 'privy-gas-sponsorship', accountName: GAS_ACCOUNT_NAMES['privy-gas-sponsorship'], provider: 'Privy', amountUsd: rangeTotals.privyGasSponsorshipUsd },
-      { accountKey: 'safeheron-gas-service', accountName: GAS_ACCOUNT_NAMES['safeheron-gas-service'], provider: 'Safeheron', amountUsd: rangeTotals.safeheronGasServiceUsd },
-      { accountKey: 'catfee', accountName: GAS_ACCOUNT_NAMES.catfee, provider: 'CatFee', amountUsd: rangeTotals.catfeeUsd },
-      { accountKey: 'tronsave', accountName: GAS_ACCOUNT_NAMES.tronsave, provider: 'TronSave', amountUsd: rangeTotals.tronsaveUsd },
-      { accountKey: 'safeheron-gas-wallet', accountName: GAS_ACCOUNT_NAMES['safeheron-gas-wallet'], provider: 'Safeheron', amountUsd: rangeTotals.gasWalletUsd },
-    ].filter((row) => (!accountKeyQ || row.accountKey === accountKeyQ) && row.amountUsd > 0)
+      { accountKey: 'privy-gas-sponsorship', accountName: GAS_ACCOUNT_NAMES['privy-gas-sponsorship'], provider: 'Privy', category: 'consumption', amount: null, gasCurrency: 'USD', amountUsd: rangeTotals.privyGasSponsorshipUsd },
+      { accountKey: 'safeheron-gas-service', accountName: GAS_ACCOUNT_NAMES['safeheron-gas-service'], provider: 'Safeheron', category: 'consumption', amount: null, gasCurrency: 'USD', amountUsd: rangeTotals.safeheronGasServiceUsd },
+      { accountKey: 'catfee', accountName: GAS_ACCOUNT_NAMES.catfee, provider: 'CatFee', category: 'consumption', amount: null, gasCurrency: 'USD', amountUsd: rangeTotals.catfeeUsd },
+      { accountKey: 'tronsave', accountName: GAS_ACCOUNT_NAMES.tronsave, provider: 'TronSave', category: 'consumption', amount: null, gasCurrency: 'USD', amountUsd: rangeTotals.tronsaveUsd },
+      { accountKey: 'safeheron-gas-wallet', accountName: GAS_ACCOUNT_NAMES['safeheron-gas-wallet'], provider: 'Safeheron', category: 'funding', amount: rangeTotals.gasWalletTopupTrx.toFixed(4), gasCurrency: 'TRX', amountUsd: rangeTotals.gasWalletUsd },
+    ].filter((row) => (!accountKeyQ || row.accountKey === accountKeyQ)
+      && (row.category === 'funding' ? !rangeTotals.gasWalletTopupTrx.isZero() : row.amountUsd?.isPositive()))
       .map((row) => ({
         ...row,
         granularity: 'daily_bill' as const,
-        amount: row.accountKey === 'safeheron-gas-wallet' ? rangeTotals.gasWalletTopupTrx.toFixed(4) : null,
-        gasCurrency: row.accountKey === 'safeheron-gas-wallet' ? 'TRX' : 'USD',
-        amountUsd: row.amountUsd.toFixed(4),
+        amountUsd: row.amountUsd?.toFixed(4) ?? null,
         txCount: null,
       }));
 
@@ -7171,18 +7264,31 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
         serviceProvider: {
           todayUsd: selectedTodayUsd.toFixed(4),
           rangeUsd: rangeUsd.toFixed(4),
-          rangeTotals: Object.fromEntries(Object.entries(rangeTotals).map(([key, value]) => [key, value.toFixed(4)])),
+          rangeTotals: {
+            privyGasSponsorshipUsd: rangeTotals.privyGasSponsorshipUsd.toFixed(4),
+            safeheronGasServiceUsd: rangeTotals.safeheronGasServiceUsd.toFixed(4),
+            catfeeUsd: rangeTotals.catfeeUsd.toFixed(4),
+            tronsaveUsd: rangeTotals.tronsaveUsd.toFixed(4),
+            gasWalletTopupTrx: rangeTotals.gasWalletTopupTrx.toFixed(4),
+            gasWalletUsd: rangeTotals.gasWalletUsd?.toFixed(4) ?? null,
+          },
+          fundingFlow: {
+            todayTrx: gasWalletTodayTrx.toFixed(4),
+            todayUsd: gasWalletTodayUsd?.toFixed(4) ?? null,
+            rangeTrx: rangeTotals.gasWalletTopupTrx.toFixed(4),
+            rangeUsd: rangeTotals.gasWalletUsd?.toFixed(4) ?? null,
+          },
           today: {
             privyGasSponsorshipUsd: privyToday.toFixed(4), safeheronGasServiceUsd: safeheronToday.toFixed(4),
             catfeeUsd: catfeeToday.toFixed(4), tronsaveUsd: tronsaveToday.toFixed(4),
-            gasWalletTopupTrx: gasWalletTodayTrx.toFixed(4), gasWalletTopupUsd: gasWalletTodayUsd.toFixed(4),
+            gasWalletTopupTrx: gasWalletTodayTrx.toFixed(4), gasWalletTopupUsd: gasWalletTodayUsd?.toFixed(4) ?? null,
           },
           sources: [
-            { key: 'privy-gas-sponsorship', name: 'Privy Gas Sponsorship', todayUsd: privyToday.toFixed(4), rangeUsd: rangeTotals.privyGasSponsorshipUsd.toFixed(4), detailAvailable: false },
-            { key: 'safeheron-gas-service', name: 'Safeheron Gas Service', todayUsd: safeheronToday.toFixed(4), rangeUsd: rangeTotals.safeheronGasServiceUsd.toFixed(4), detailAvailable: true },
-            { key: 'catfee', name: 'CatFee', todayUsd: catfeeToday.toFixed(4), rangeUsd: rangeTotals.catfeeUsd.toFixed(4), detailAvailable: false },
-            { key: 'tronsave', name: 'TronSave', todayUsd: tronsaveToday.toFixed(4), rangeUsd: rangeTotals.tronsaveUsd.toFixed(4), detailAvailable: false },
-            { key: 'safeheron-gas-wallet', name: 'Safeheron Gas Wallet', todayUsd: gasWalletTodayUsd.toFixed(4), rangeUsd: rangeTotals.gasWalletUsd.toFixed(4), quantity: gasWalletTodayTrx.toFixed(4), rangeQuantity: rangeTotals.gasWalletTopupTrx.toFixed(4), currency: 'TRX', detailAvailable: true },
+            { key: 'privy-gas-sponsorship', name: 'Privy Gas Sponsorship', category: 'consumption', todayUsd: privyToday.toFixed(4), rangeUsd: rangeTotals.privyGasSponsorshipUsd.toFixed(4), detailAvailable: false },
+            { key: 'safeheron-gas-service', name: 'Safeheron Gas Service', category: 'consumption', todayUsd: safeheronToday.toFixed(4), rangeUsd: rangeTotals.safeheronGasServiceUsd.toFixed(4), detailAvailable: true },
+            { key: 'catfee', name: 'CatFee', category: 'consumption', todayUsd: catfeeToday.toFixed(4), rangeUsd: rangeTotals.catfeeUsd.toFixed(4), detailAvailable: false },
+            { key: 'tronsave', name: 'TronSave', category: 'consumption', todayUsd: tronsaveToday.toFixed(4), rangeUsd: rangeTotals.tronsaveUsd.toFixed(4), detailAvailable: false },
+            { key: 'safeheron-gas-wallet', name: 'Safeheron Gas Wallet', category: 'funding', todayUsd: gasWalletTodayUsd?.toFixed(4) ?? null, rangeUsd: rangeTotals.gasWalletUsd?.toFixed(4) ?? null, quantity: gasWalletTodayTrx.toFixed(4), rangeQuantity: rangeTotals.gasWalletTopupTrx.toFixed(4), currency: 'TRX', detailAvailable: true },
           ],
           // 按日历史来自 gas_provider_daily_spend 逐日沉淀；表上线（2026-08）前的日期无行可查
           byDay: providerDays.map((d) => ({
@@ -7192,8 +7298,9 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
             catfeeUsd: d.catfeeUsd.toFixed(4),
             tronsaveUsd: d.tronsaveUsd.toFixed(4),
             gasWalletTopupTrx: d.gasWalletTopupTrx.toFixed(4),
-            gasWalletUsd: d.gasWalletUsd.toFixed(4),
-            totalUsd: (d.privyGasSponsorshipUsd + d.safeheronGasServiceUsd + d.catfeeUsd + d.tronsaveUsd + d.gasWalletUsd).toFixed(4),
+            gasWalletUsd: d.gasWalletUsd?.toFixed(4) ?? null,
+            fundingFlowUsd: d.gasWalletUsd?.toFixed(4) ?? null,
+            totalUsd: d.privyGasSponsorshipUsd.plus(d.safeheronGasServiceUsd).plus(d.catfeeUsd).plus(d.tronsaveUsd).toFixed(4),
           })),
           detailAvailable: true,
           note: 'Safeheron Gas Service 支持 txKey 逐笔明细；Privy/CatFee/TronSave 按供应商可用能力提供日聚合；Gas Wallet 历史 USD 使用查询时 TRX 汇率估值。',
