@@ -105,6 +105,22 @@ describe('V4.4 paymentApi route contract', () => {
     });
   });
 
+  it('documents and enforces the Gas alert status enum', async () => {
+    const response = await worker.fetch(
+      new Request('https://api.example.test/api/trade-payment/paymentApi/gas/monitor/alerts?status=ongoing', {
+        headers: { 'X-API-Key': 'admin-key' },
+      }),
+      adminEnv(),
+      ctx(),
+    );
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({
+      success: false,
+      errCode: 'INVALID_ALERT_STATUS',
+      data: { allowedValues: ['active', 'recovered'] },
+    });
+  });
+
   it('rejects auto-topup settings for accountKey other than catfee or tronsave', async () => {
     const response = await worker.fetch(
       new Request('https://api.example.test/api/trade-payment/paymentApi/gas/monitor/auto-topup/save', {

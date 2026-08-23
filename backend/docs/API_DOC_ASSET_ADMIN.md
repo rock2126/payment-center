@@ -4,7 +4,7 @@
 > **生产 Base URL**：`https://manager.mullet.top`
 > **测试 Base URL**：`https://manager-test.mullet.top`
 > **接口前缀**：`/api/trade-payment/paymentApi`
-> **文档版本**：v4.4.1（2026-08-21）
+> **文档版本**：v4.4.1（2026-08-24 回归补充）
 
 ---
 
@@ -36,6 +36,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 - **时间戳**：毫秒 `number`。
 - **分页**：`current`（默认 1）、`pageSize`（默认 20，最大 100）；列表接口也接受 `size` 作为 `pageSize` 兼容别名；返回 `{ records, total, current, pageSize, pages }`。
 - **链网络 `chainId`**：`SOL` / `ETH` / `BSC` / `TRON`（部分接口兼容 `BSC_BNB`、`Solana`/`Ethereum`/`Tron` 别名，见各接口说明）。
+- **统计日切**：v4.4 接口中的 `today`、`byDay`、按日额度/上限和日期聚合统一使用 UTC 自然日，覆盖 `/gas/spend`、`/gas/sponsorship/quota`、`/gas/monitor` 自动补水上限、`/collection/confirmedSummary` 以及 `/assets/stat` 每日快照/趋势；Gas 响应显式返回 `timeZone="UTC"`。如需北京时间自然日，调用支持区间参数的接口时传入明确的 `startTime/endTime`；修改顶层 `today` 语义属于新契约变更。
 - **统一返回**：成功 `{ "success": true, "data": ... }`；失败 `{ "success": false, "code": <int>, "msg": <string> }`。
 
 ### 1.3 错误码
@@ -194,6 +195,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
       "musdOnchain": { "available": true },
       "channelBackend": { "available": false, "reason": "No channel balance adapter is configured" }
     },
+    "timeZone": "UTC",
     "updatedAt": 1767065966000
   }
 }
@@ -233,6 +235,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `autoTopup.global` | 全局自动补水开关当前值 |
 | `autoTopup.globalMutable` / `globalManagedBy` | 恒为 `false` / `environment`；全局开关是运维环境配置，管理端只读 |
 | `autoTopup.accounts[]` | per-account 自动补水配置，字段见下表 |
+| `balanceSnapshot` | 外部余额快照元数据：`updatedAt/ageMs/cacheStatus/freshForSeconds` |
 
 `autoTopup.accounts[]` 字段：
 
@@ -248,11 +251,13 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 > Activation Gas Wallet 无自动补水巡检，只能通过 [3.4 人工补水](#34-post-gasmonitortopup) 操作；`autoTopup.accounts` 不会出现 `activation` 行。
 
-`accounts[]` 同时返回 `accountKey/accountName/refillable/autoTopupSupported/autoTopupEnabled/targetBalance/refillThreshold/fundFromAccountKey/fundFromAccountName/fundFromBalance/avgDailySpend7d/avgDailySpend7dCurrency/avgDailySpend7dUsd`，前端不得再硬编码可补水账户或资金来源。近 7 日涉及多种原生币时 `avgDailySpend7d=null`，统一用 USD；任一原生币取价失败时 `avgDailySpend7dUsd=null`。
+`accounts[]` 同时返回 `accountKey/accountName/ruleMutable/managedBy/refillable/autoTopupSupported/autoTopupEnabled/targetBalance/refillThreshold/fundFromAccountKey/fundFromAccountName/fundFromBalance/avgDailySpend7d/avgDailySpend7dCurrency/avgDailySpend7dUsd`，前端不得再硬编码规则入口、可补水账户或资金来源。`managedBy="rule"` 表示使用通用规则接口，`managedBy="sponsorship-quota"` 表示使用 Privy 额度接口且 `ruleMutable=false`。近 7 日涉及多种原生币时 `avgDailySpend7d=null`，统一用 USD；任一原生币取价失败时 `avgDailySpend7dUsd=null`。
+
+外部余额读取采用并发查询，单个来源最长等待 1.8 秒；结果使用 30 秒新鲜快照。30 秒后、5 分钟内的旧快照会先返回并在后台刷新（`cacheStatus="stale"`），避免单个供应商延迟拖垮整页。首次无缓存为 `miss`，30 秒内复用为 `fresh`。页面应使用 `balanceSnapshot.updatedAt` 标注余额数据截至时间；账户级错误仍通过对应 `accounts[].error` 和 `dataSources` 返回。
 
 实时接口只内嵌最近 20 条告警/补水记录（含 `limit/hasMore`）。完整历史使用：
 
-- `GET /gas/monitor/alerts`：支持 `accountKey/coinKey/level/status/startTime/endTime/current/pageSize|size`；
+- `GET /gas/monitor/alerts`：支持 `accountKey/coinKey/level/status/startTime/endTime/current/pageSize|size`；`status` 仅支持 `active`（告警中、`ongoing=true`）与 `recovered`（已恢复、`ongoing=false`），非法值返回 400 `INVALID_ALERT_STATUS`；响应同时返回 `statusOptions`；
 - `GET /gas/monitor/topups`：支持 `accountKey/coinKey/method/operator/startTime/endTime/current/pageSize|size`。
 
 ### 3.2 POST /gas/monitor/rule/save
@@ -368,14 +373,14 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
       "byDay": [{ "date": "2026-08-19", "amountUsd": "0.12000000", "source": "privy-gas-sponsorship", "sources": ["privy-gas-sponsorship"], "nativeAmounts": [{ "currency": "SOL", "amount": "0.00080000" }], "txCount": 3 }],
       "detailAvailable": true
     },
-    "byAccount": [{ "accountKey": "catfee", "accountName": "CatFee", "provider": "CatFee", "category": "consumption", "granularity": "daily_bill", "amount": null, "gasCurrency": "USD", "amountUsd": "30.0000", "txCount": null }],
+    "byAccount": [{ "accountKey": "catfee", "accountName": "CatFee", "provider": "CatFee", "category": "consumption", "sharePercent": "41.47", "granularity": "daily_bill", "amount": null, "gasCurrency": "USD", "amountUsd": "30.0000", "txCount": null }],
     "serviceProvider": {
       "todayUsd": "11.0000",
       "rangeUsd": "60.0000",
       "fundingFlow": { "todayTrx": "10.0000", "todayUsd": "1.2000", "rangeTrx": "100.0000", "rangeUsd": "12.0000" },
       "today": { "privyGasSponsorshipUsd": "5.0000", "safeheronGasServiceUsd": "2.0000", "catfeeUsd": "4.0000", "tronsaveUsd": "0.0000", "gasWalletTopupTrx": "10.0000", "gasWalletTopupUsd": "1.2000" },
       "byDay": [
-        { "date": "2026-08-19", "privyGasSponsorshipUsd": "4.8000", "safeheronGasServiceUsd": "2.0000", "catfeeUsd": "3.5000", "tronsaveUsd": "2.9000", "gasWalletTopupTrx": "10.0000", "gasWalletUsd": "1.2000", "fundingFlowUsd": "1.2000", "totalUsd": "13.2000" }
+        { "date": "2026-08-19", "sources": { "privy-gas-sponsorship": "4.8000", "safeheron-gas-service": "2.0000", "catfee": "3.5000", "tronsave": "2.9000", "safeheron-gas-wallet": "1.2000" }, "privyGasSponsorshipUsd": "4.8000", "safeheronGasServiceUsd": "2.0000", "catfeeUsd": "3.5000", "tronsaveUsd": "2.9000", "gasWalletTopupTrx": "10.0000", "gasWalletUsd": "1.2000", "fundingFlowUsd": "1.2000", "totalUsd": "13.2000" }
       ],
       "detailAvailable": true,
       "note": "Safeheron Gas Service 支持 txKey 逐笔明细；其他服务方按可用能力提供日聚合"
@@ -387,7 +392,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 - `ownWallet`：自有钱包链上 confirmed 交易，逐笔可查（明细见 3.6）。`total` 已废弃并固定为 `null`，禁止把 SOL/ETH/BNB/TRX 原生数量直接相加；统一总计使用 `totalUsd`。
 - `serviceProvider`：服务方按日汇总，`byDay` 为逐日历史（自 2026-08 起有数据）；Safeheron Gas Service 另可按 txKey 查 3.9 逐笔明细。
-- `byAccount[]`：账户维度汇总，含 `accountKey/accountName/provider/granularity/amount/gasCurrency/amountUsd/txCount`；服务方记录另含 `category=consumption|funding`，`granularity` 为 `transaction` 或 `daily_bill`。
+- `byAccount[]`：账户维度汇总，所有行均含 `category=consumption|funding` 与 `sharePercent`。占比分母由后端统一定义为「已完整定价的自有钱包消耗 + 服务方 consumption 消耗」；funding 行不参与且 `sharePercent=null`。任一非零自有钱包币种无法取价时无法保证完整分母，全部 consumption 行的 `sharePercent=null`。其余字段为 `accountKey/accountName/provider/granularity/amount/gasCurrency/amountUsd/txCount`，`granularity` 为 `transaction` 或 `daily_bill`。
 - `ownWallet.byChain[]` 增 `accountKey/accountName/amountUsd`；`ownWallet.byDay[]` 为 `amountUsd + source/sources + nativeAmounts[]`，不再返回无单位的跨链 `amount`。混合账户日的 `source="multiple"`。
 - `pricing={pricesUsd,updatedAt,method:"query_time_spot"}` 是本次响应统一现货快照，不是历史成交时价；服务商已给 USD 的账单不重复换算。所有日期边界统一 UTC（`timeZone="UTC"`）。
 - 若任一非零原生币无法取价，对应 `amountUsd` 及 `ownWallet.totalUsd` 返回 `null`，并在 `ownWallet.unpricedCurrencies` 列出币种；不会把取价失败伪装成 0。
@@ -416,7 +421,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
     { "key": "safeheron-gas-wallet", "name": "Safeheron Gas Wallet", "category": "funding", "todayUsd": "1.2000", "rangeUsd": "12.0000", "quantity": "10.0000", "rangeQuantity": "100.0000", "currency": "TRX", "detailAvailable": true }
   ],
   "byDay": [
-    { "date": "2026-08-21", "privyGasSponsorshipUsd": "5.0000", "safeheronGasServiceUsd": "2.0000", "catfeeUsd": "4.0000", "tronsaveUsd": "0.0000", "gasWalletTopupTrx": "10.0000", "gasWalletUsd": "1.2000", "fundingFlowUsd": "1.2000", "totalUsd": "11.0000" }
+    { "date": "2026-08-21", "sources": { "privy-gas-sponsorship": "5.0000", "safeheron-gas-service": "2.0000", "catfee": "4.0000", "tronsave": "0.0000", "safeheron-gas-wallet": "1.2000" }, "privyGasSponsorshipUsd": "5.0000", "safeheronGasServiceUsd": "2.0000", "catfeeUsd": "4.0000", "tronsaveUsd": "0.0000", "gasWalletTopupTrx": "10.0000", "gasWalletUsd": "1.2000", "fundingFlowUsd": "1.2000", "totalUsd": "11.0000" }
   ],
   "detailAvailable": true,
   "note": "Safeheron Gas Service 支持 txKey 逐笔明细；Privy/CatFee/TronSave 按供应商能力提供日聚合；Gas Wallet 历史 USD 使用查询时 TRX 汇率估值。"
@@ -424,6 +429,8 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 ```
 
 `todayUsd`、`rangeUsd` 与 `byDay[].totalUsd` 只累计实际 Gas 服务消耗。Gas Wallet 向 CatFee/TronSave 等服务账户的补水是资金调拨本金，通过 `fundingFlow`、`gasWalletTopupTrx/gasWalletUsd` 和 `category="funding"` 单列，不再重复计入 Gas 消耗总额。TRX 现货价不可用且补水数量非零时，对应 USD 字段返回 `null`，不会伪装成 0。
+
+`serviceProvider.byDay[].sources` 是动态来源对象，key 与 `serviceProvider.sources[].key` 完全一致；新增服务商时前端直接按 key 取每天金额。现有固定字段名保留一个兼容期，但新代码应优先读取动态 `sources`。
 
 `ownWallet.byChain[]` 字段为 `{ chainId, provider, accountKey, accountName, gasCurrency, amount, amountUsd, txCount }`；`amount` 为链原生单位。
 
@@ -451,7 +458,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 { "success": true, "data": {
   "quotaAmount": "200", "spendToday": "12.3400", "remaining": "187.6600",
   "usedPercent": "6.17", "p1Threshold": "90", "p2Threshold": "75",
-  "enabled": true, "updatedAt": 1767065966000
+  "enabled": true, "timeZone": "UTC", "updatedAt": 1767065966000
 } }
 ```
 
@@ -694,6 +701,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
   "today": { "amountMicro": "5000000", "amount": "5.0000", "transactionCount": 1, "walletCount": 1 },
   "byAsset": [ { "chainId": "SOL", "token": "USDC", "amountMicro": "12000000", "amount": "12.0000", "transactionCount": 3, "walletCount": 2 } ],
   "filters": { "chainId": null, "token": null, "startTime": null, "endTime": null },
+  "timeZone": "UTC",
   "updatedAt": 1767065966000
 } }
 ```
@@ -710,6 +718,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 |------|------|
 | `strategyId` / `name` | 策略 ID / 名称 |
 | `chainId` / `chainName` / `token` | 链 / 链中文名 / 币种 |
+| `collectTarget` | 实际归集目标 `{name,address,mutable,source}`；`address` 来自当前平台钱包或环境配置，`mutable=false` |
 | `triggerAmount` | 触发归集余额（4 位小数） |
 | `maxStorageAmount` | 单地址最高存储值，超过立即归集（可空） |
 | `collectionMode` | `single` / `multi`（当前行为一致） |
@@ -740,13 +749,13 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `enabled` | 否 | 默认 `true` |
 | `note` | 否 | 运营备注，最长 500 字符 |
 
-每个 `(chainId, token)` 只能有一条策略；重复保存返回 409。`triggerAmount ≥ 0`、`maxStorageAmount > triggerAmount`、`intervalMinutes ∈ [1,10080]`、`maxWalletsPerTask ∈ [1,200]`，链币组合、模式和 Gas 闸门均由服务端校验。
+每个规范化 `(chainId, token)` 在全生命周期只能有一条策略，**已禁用策略同样占用该组合**；`BSC`/`BSC_BNB`/`BNB` 视为同一链，token 大小写不敏感。重复保存返回 409 `COLLECTION_STRATEGY_CONFLICT`，`data={chainId,token,existingStrategyId}`。需要恢复或修改配置时更新/启用原策略，不新建重复策略。`triggerAmount ≥ 0`、`maxStorageAmount > triggerAmount`、`intervalMinutes ∈ [1,10080]`、`maxWalletsPerTask ∈ [1,200]`，链币组合、模式和 Gas 闸门均由服务端校验。
 
 **返回**：`{ "success": true, "data": { "strategyId": "CS_xxx" } }`
 
 ### 4.8 POST /collection/strategy/update
 
-**编辑归集策略**：`strategyId`（必填）+ 任意可更新字段（同 save）。返回更新后的 `{ strategyId, status, uiStatus }`；不存在返回 404。
+**编辑归集策略**：`strategyId`（必填）+ 可更新配置字段（同 save，但不含策略身份）。`chainId/token` 是策略身份，创建后不可修改；提交不同值返回 409 `COLLECTION_STRATEGY_IDENTITY_IMMUTABLE`，`data` 给出原 `chainId/token`。其他唯一性冲突返回 409 `COLLECTION_STRATEGY_CONFLICT`。返回更新后的 `{ strategyId, status, uiStatus }`；不存在返回 404。
 
 ### 4.9 POST /collection/strategy/toggle
 

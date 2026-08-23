@@ -438,7 +438,11 @@ export class SafeheronClient {
    *   - rsaType: ECB_OAEP
    *   - aesType: GCM_NOPADDING
    */
-  async post<T = unknown>(path: string, params: Record<string, unknown>): Promise<T> {
+  async post<T = unknown>(
+    path: string,
+    params: Record<string, unknown>,
+    options: { signal?: AbortSignal } = {},
+  ): Promise<T> {
     const signKey = await importRsaSignKey(this.privateKeyPem);
     const platformPublicKey = await importRsaEncryptKey(this.platformPublicKeyPem);
     const decryptKey = await importRsaDecryptKey(this.privateKeyPem);
@@ -478,6 +482,7 @@ export class SafeheronClient {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      signal: options.signal,
     });
 
     if (!res.ok) {

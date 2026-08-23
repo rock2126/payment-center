@@ -132,15 +132,16 @@ import { createWalletService } from '../services/safeheron/wallet.service';
 import { buildUserChainAddresses } from './deposit-address';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 import { CHAIN_DISPLAY_NAME, CHAIN_GAS_CURRENCY, CHAIN_GAS_DIVISOR } from '../utils/chain-gas-display';
-import { GasTopUpError, getGasWalletBalances, manuallyTopUpGasWallet } from '../services/safeheron/gas-wallet.service';
+import { GasTopUpError, manuallyTopUpGasWallet } from '../services/safeheron/gas-wallet.service';
 import { createAmlService } from '../services/safeheron/aml.service';
 import { GasServiceLookupError } from '../services/safeheron/errors';
-import { getAccountBalance as getCatFeeAccountBalance } from '../services/catfee-energy-rental';
-import { getTronSaveAccountBalance } from '../services/tron-energy-rental';
 import { getCatFeeSpendToday, getPrivyGasSponsorSpendToday, getTronSaveSpendToday } from '../utils/api-usage-tracker';
 import { getTrxPriceUsd } from '../utils/trx-price';
 import { gasAmountToUsd, getNativeGasPriceSnapshot } from '../utils/native-gas-price';
 import { isPrivySponsorshipRule, validateGasMonitorRuleConfig } from '../utils/gas-monitor-rule';
+import { GAS_MONITOR_SNAPSHOT_FRESH_MS, getGasMonitorExternalSnapshot } from '../services/gas-monitor-snapshot';
+import { gasSpendSharePercent } from '../utils/gas-spend-share';
+import { getPlatformWallet, PlatformWalletType } from '../services/platform-wallet';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
@@ -154,6 +155,8 @@ const GAS_ACCOUNT_NAMES: Record<string, string> = {
   'safeheron-activation-gas-wallet': 'Safeheron Activation Gas Wallet',
   unknown: 'Unknown',
 };
+
+const GAS_ALERT_STATUSES = ['active', 'recovered'] as const;
 
 function gasProviderLabelToAccountKey(provider: string): string {
   const normalized = provider.trim().toLowerCase();
@@ -171,6 +174,32 @@ function normalizeCollectionChain(value: unknown): string {
   if (chain === 'SOLANA') return 'SOL';
   if (chain === 'ETHEREUM') return 'ETH';
   return chain;
+}
+
+function isCollectionStrategyConflict(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /idx_cs_chain_token_unique|unique constraint failed.*collection_strategies/i.test(message);
+}
+
+function resolveCollectionTarget(
+  env: Env,
+  chainId: string,
+  solPlatformAddress?: string | null,
+): { name: string; address: string | null; mutable: false; source: 'platform_wallets' | 'environment' } {
+  const chain = normalizeCollectionChain(chainId);
+  if (chain === 'SOL' && solPlatformAddress) {
+    return { name: 'Safeheron 归集钱包（Solana）', address: solPlatformAddress, mutable: false, source: 'platform_wallets' };
+  }
+  const address = chain === 'SOL' ? env.LB_LD_SOL_ADDRESS
+    : chain === 'TRON' ? env.LB_LD_TRON_ADDRESS
+      : chain === 'ETH' || chain === 'BSC' ? env.LB_LD_EVM_ADDRESS
+        : undefined;
+  return {
+    name: `Safeheron 归集钱包（${CHAIN_DISPLAY_NAME[chain] ?? chain}）`,
+    address: address?.trim() || null,
+    mutable: false,
+    source: 'environment',
+  };
 }
 
 const SUPPORTED_COLLECTION_TOKENS: Record<string, ReadonlySet<string>> = {
@@ -3712,6 +3741,7 @@ tradePaymentRoutes.get('/assets/stat', async (c) => {
           musdOnchain: { available: true },
           channelBackend: { available: false, reason: 'No channel balance adapter is configured' },
         },
+        timeZone: 'UTC',
         updatedAt: now,
       },
     });
@@ -6337,120 +6367,41 @@ tradePaymentRoutes.get('/gas/overview', async (c) => {
 tradePaymentRoutes.get('/gas/monitor', async (c) => {
   try {
     const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
-    const dataSources = {
-      safeheronGasWallet: { available: false, error: null as string | null },
-      safeheronGasService: { available: false, error: null as string | null },
-      catfee: { available: false, error: null as string | null },
-      tronsave: { available: false, error: null as string | null },
-      privyGasSponsorship: { available: false, error: null as string | null },
-    };
-
-    let gasWallet: { accountKey: string | null; balances: Array<Record<string, unknown>>; error: string | null } = {
-      accountKey: null, balances: [], error: null,
-    };
-    try {
-      if (c.env.SAFEHERON_GAS_ACCOUNT_KEY) {
-        const balances = await getGasWalletBalances(c.env);
-        dataSources.safeheronGasWallet.available = true;
-        gasWallet = {
-          accountKey: c.env.SAFEHERON_GAS_ACCOUNT_KEY,
-          balances: balances.map((balance: any) => ({
-            coinKey: balance.coinKey,
-            balance: balance.availableBalance ?? balance.coinBalance ?? balance.balance ?? '0',
-            frozenBalance: balance.frozenBalance ?? '0',
-          })),
-          error: null,
-        };
-      } else {
-        gasWallet.error = 'SAFEHERON_GAS_ACCOUNT_KEY not configured';
-        dataSources.safeheronGasWallet.error = gasWallet.error;
-      }
-    } catch (error: any) {
-      gasWallet.error = error?.message ?? 'Safeheron Gas Wallet query failed';
-      dataSources.safeheronGasWallet.error = gasWallet.error;
-    }
-
-    let gasService: { balances: Array<Record<string, unknown>>; configuration: Array<{ network: string; enabled: boolean }>; error: string | null } = { balances: [], configuration: [], error: null };
-    try {
-      const status = await createAmlService(c.env).getGasStatus();
-      dataSources.safeheronGasService.available = status.gasBalance.length > 0;
-      gasService = { balances: status.gasBalance.map((balance) => ({ symbol: balance.symbol, amount: balance.amount })), configuration: status.configuration, error: null };
-    } catch (error: any) {
-      gasService.error = error?.message ?? 'Safeheron Gas Service query failed';
-      dataSources.safeheronGasService.error = gasService.error;
-    }
-
-    let catfee: { balanceTrx: number | null; rechargeAddress: string | null; error: string | null } = {
-      balanceTrx: null, rechargeAddress: null, error: null,
-    };
-    try {
-      const account = await getCatFeeAccountBalance(c.env);
-      dataSources.catfee.available = account != null;
-      catfee = account
-        ? { balanceTrx: account.balanceTrx, rechargeAddress: account.rechargeAddress || null, error: null }
-        : { balanceTrx: null, rechargeAddress: null, error: 'CatFee account unavailable' };
-      dataSources.catfee.error = catfee.error;
-    } catch (error: any) {
-      catfee.error = error?.message ?? 'CatFee balance query failed';
-      dataSources.catfee.error = catfee.error;
-    }
-
-    const privyGasSpendToday = await getPrivyGasSponsorSpendToday(c.env.D1_SAFEHERON_DATABASE!);
-    dataSources.privyGasSponsorship.available = true;
-    let tronSaveAccount: { account: string; provider: string; balances: Array<Record<string, unknown>>; rechargeAddress?: string | null; error: string | null } = {
-      account: 'tronsave', provider: 'TronSave', balances: [], rechargeAddress: null, error: null,
-    };
-    try {
-      const account = await getTronSaveAccountBalance(c.env);
-      dataSources.tronsave.available = account != null;
-      tronSaveAccount = account
-        ? { ...tronSaveAccount, balances: [{ coinKey: 'TRX', balance: account.balanceTrx.toFixed(4) }], rechargeAddress: account.depositAddress || null }
-        : { ...tronSaveAccount, error: 'TRONSAVE_API_KEY not configured' };
-      dataSources.tronsave.error = tronSaveAccount.error;
-    } catch (error: any) {
-      tronSaveAccount.error = error?.message ?? 'TronSave balance query failed';
-      dataSources.tronsave.error = tronSaveAccount.error;
-    }
-    let activationAccount: { account: string; provider: string; balances: Array<Record<string, unknown>>; error: string | null } = {
-      account: 'safeheron_activation_gas_wallet', provider: 'Safeheron', balances: [], error: null,
-    };
-    if (c.env.SAFEHERON_TRON_ACTIVATE_WALLET_ID) {
-      try {
-        const activationBalances = await getGasWalletBalances(c.env, c.env.SAFEHERON_TRON_ACTIVATE_WALLET_ID);
-        activationAccount.balances = activationBalances.map((balance: any) => ({
-          coinKey: balance.coinKey,
-          balance: balance.availableBalance ?? balance.coinBalance ?? balance.balance ?? '0',
-          frozenBalance: balance.frozenBalance ?? '0',
-        }));
-      } catch (error: any) {
-        activationAccount.error = error?.message ?? 'Activation Gas Wallet query failed';
-      }
-    } else {
-      activationAccount.error = 'SAFEHERON_TRON_ACTIVATE_WALLET_ID not configured';
-    }
-
     const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-    const [rules, alerts, topups, accountSpendRows, providerSpendRows] = await Promise.all([
+    const accountSpendRowsPromise = db.select({
+      accountKey: gasTransactions.accountKey,
+      provider: gasTransactions.provider,
+      gasCurrency: gasTransactions.gasCurrency,
+      amount: sql<string>`CAST(COALESCE(SUM(CAST(${gasTransactions.gasAmount} AS REAL)), 0) AS TEXT)`,
+    }).from(gasTransactions).where(and(
+      eq(gasTransactions.status, 'confirmed'),
+      gte(gasTransactions.tradedAt, sevenDaysAgo),
+    )).groupBy(gasTransactions.accountKey, gasTransactions.provider, gasTransactions.gasCurrency).all();
+    // 价格读取只依赖上面的本地 D1 结果，尽早启动，与外部余额快照并行，而不是等余额全部完成后再串行取价。
+    const spendPricingPromise = accountSpendRowsPromise.then((rows) =>
+      getNativeGasPriceSnapshot(c.env, rows.map((row) => row.gasCurrency)));
+    // 外部供应商余额、D1 配置/历史和 Privy 本地计数同时读取。外部余额内部再并发，
+    // 并使用 30s 新鲜快照 + stale-while-revalidate，避免供应商延迟串行叠加到主请求。
+    const [balanceSnapshot, privyGasSpendToday, rules, alerts, topups, accountSpendRows, providerSpendRows, spendPricing] = await Promise.all([
+      getGasMonitorExternalSnapshot(c.env, c.executionCtx),
+      getPrivyGasSponsorSpendToday(c.env.D1_SAFEHERON_DATABASE!),
       db.select().from(gasMonitorRules).orderBy(asc(gasMonitorRules.accountName), asc(gasMonitorRules.coinKey)).all(),
       db.select().from(gasMonitorAlerts).orderBy(desc(gasMonitorAlerts.triggeredAt)).limit(20).all(),
       db.select().from(gasTopupRecords).orderBy(desc(gasTopupRecords.createdAt)).limit(20).all(),
-      db.select({
-        accountKey: gasTransactions.accountKey,
-        provider: gasTransactions.provider,
-        gasCurrency: gasTransactions.gasCurrency,
-        amount: sql<string>`CAST(COALESCE(SUM(CAST(${gasTransactions.gasAmount} AS REAL)), 0) AS TEXT)`,
-      }).from(gasTransactions).where(and(
-        eq(gasTransactions.status, 'confirmed'),
-        gte(gasTransactions.tradedAt, sevenDaysAgo),
-      )).groupBy(gasTransactions.accountKey, gasTransactions.provider, gasTransactions.gasCurrency).all(),
+      accountSpendRowsPromise,
       db.select({
         provider: gasProviderDailySpend.provider,
         amountUsd: sql<string>`CAST(COALESCE(SUM(CAST(${gasProviderDailySpend.amountUsd} AS REAL)), 0) AS TEXT)`,
       }).from(gasProviderDailySpend)
         .where(gte(gasProviderDailySpend.spendDate, new Date(sevenDaysAgo).toISOString().slice(0, 10)))
         .groupBy(gasProviderDailySpend.provider).all(),
+      spendPricingPromise,
     ]);
-    const spendPricing = await getNativeGasPriceSnapshot(c.env, accountSpendRows.map((row) => row.gasCurrency));
+    const { gasWallet, gasService, catfee, tronSaveAccount, activationAccount } = balanceSnapshot;
+    const dataSources = {
+      ...balanceSnapshot.dataSources,
+      privyGasSponsorship: { available: true, error: null as string | null },
+    };
     const spend7dUsdByAccount = new Map<string, Decimal>();
     const spend7dNativeByAccount = new Map<string, Map<string, Decimal>>();
     const spend7dUsdIncomplete = new Set<string>();
@@ -6485,6 +6436,8 @@ tradePaymentRoutes.get('/gas/monitor', async (c) => {
       return {
         accountKey,
         accountName: GAS_ACCOUNT_NAMES[accountKey] ?? rule?.accountName ?? accountKey,
+        ruleMutable: accountKey !== 'privy-gas-sponsorship',
+        managedBy: accountKey === 'privy-gas-sponsorship' ? 'sponsorship-quota' : 'rule',
         refillable: options.refillable,
         autoTopupSupported: options.autoTopupSupported,
         autoTopupEnabled,
@@ -6530,9 +6483,20 @@ tradePaymentRoutes.get('/gas/monitor', async (c) => {
             })),
         },
         rules: { available: true, records: rules },
-        alerts: { available: true, records: alerts, limit: 20, hasMore: alerts.length === 20 },
+        alerts: {
+          available: true,
+          records: alerts.map((row) => ({ ...row, ongoing: row.status === 'active' })),
+          limit: 20,
+          hasMore: alerts.length === 20,
+        },
         topups: { available: true, records: topups, limit: 20, hasMore: topups.length === 20 },
         dataSources,
+        balanceSnapshot: {
+          updatedAt: balanceSnapshot.updatedAt,
+          ageMs: Math.max(0, Date.now() - balanceSnapshot.updatedAt),
+          cacheStatus: balanceSnapshot.cacheStatus,
+          freshForSeconds: GAS_MONITOR_SNAPSHOT_FRESH_MS / 1000,
+        },
         updatedAt: Date.now(),
       },
     });
@@ -6549,11 +6513,21 @@ tradePaymentRoutes.get('/gas/monitor/alerts', async (c) => {
     const q = c.req.query();
     const current = Math.max(1, Number.parseInt(q.current ?? '1', 10) || 1);
     const pageSize = Math.min(100, Math.max(1, Number.parseInt(q.pageSize ?? q.size ?? '20', 10) || 20));
+    const status = String(q.status ?? '').trim().toLowerCase();
+    if (status && !GAS_ALERT_STATUSES.includes(status as typeof GAS_ALERT_STATUSES[number])) {
+      return c.json({
+        success: false,
+        code: 400,
+        errCode: 'INVALID_ALERT_STATUS',
+        msg: `status must be one of: ${GAS_ALERT_STATUSES.join(', ')}`,
+        data: { allowedValues: GAS_ALERT_STATUSES },
+      }, 400);
+    }
     const conditions: any[] = [];
     if (q.accountKey) conditions.push(eq(gasMonitorAlerts.accountKey, q.accountKey));
     if (q.coinKey) conditions.push(eq(gasMonitorAlerts.coinKey, q.coinKey.toUpperCase()));
     if (q.level) conditions.push(eq(gasMonitorAlerts.level, q.level.toUpperCase()));
-    if (q.status) conditions.push(eq(gasMonitorAlerts.status, q.status));
+    if (status) conditions.push(eq(gasMonitorAlerts.status, status));
     if (q.startTime) conditions.push(gte(gasMonitorAlerts.triggeredAt, Number(q.startTime)));
     if (q.endTime) conditions.push(lte(gasMonitorAlerts.triggeredAt, Number(q.endTime)));
     const where = conditions.length ? and(...conditions) : undefined;
@@ -6565,10 +6539,24 @@ tradePaymentRoutes.get('/gas/monitor/alerts', async (c) => {
     const now = Date.now();
     const records = rows.map((row) => ({
       ...row,
+      ongoing: row.status === 'active',
       durationSeconds: row.durationSeconds ?? Math.max(0, Math.floor(((row.recoveredAt ?? now) - row.triggeredAt) / 1000)),
     }));
     const total = Number(totalRow?.total ?? 0);
-    return c.json({ success: true, data: { records, total, current, pageSize, pages: Math.ceil(total / pageSize) } });
+    return c.json({
+      success: true,
+      data: {
+        records,
+        total,
+        current,
+        pageSize,
+        pages: Math.ceil(total / pageSize),
+        statusOptions: [
+          { value: 'active', label: '告警中', ongoing: true },
+          { value: 'recovered', label: '已恢复', ongoing: false },
+        ],
+      },
+    });
   } catch (err: any) {
     console.error('[gas/monitor/alerts] error:', err);
     return c.json({ error: err.message }, 500);
@@ -6691,6 +6679,7 @@ tradePaymentRoutes.get('/gas/sponsorship/quota', async (c) => {
         p1Threshold: rule?.p1Threshold ?? '90',
         p2Threshold: rule?.p2Threshold ?? '75',
         enabled: rule?.enabled ?? true,
+        timeZone: 'UTC',
         updatedAt: Date.now(),
       },
     });
@@ -7211,6 +7200,7 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
       accountKey: row.accountKey,
       accountName: row.accountName,
       provider: row.provider,
+      category: 'consumption' as const,
       granularity: 'transaction' as const,
       chains: [...row.chains].sort(),
       amount: row.amount.toFixed(8),
@@ -7219,11 +7209,11 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
       txCount: row.txCount,
     }));
     const providerAccountRecords = [
-      { accountKey: 'privy-gas-sponsorship', accountName: GAS_ACCOUNT_NAMES['privy-gas-sponsorship'], provider: 'Privy', category: 'consumption', amount: null, gasCurrency: 'USD', amountUsd: rangeTotals.privyGasSponsorshipUsd },
-      { accountKey: 'safeheron-gas-service', accountName: GAS_ACCOUNT_NAMES['safeheron-gas-service'], provider: 'Safeheron', category: 'consumption', amount: null, gasCurrency: 'USD', amountUsd: rangeTotals.safeheronGasServiceUsd },
-      { accountKey: 'catfee', accountName: GAS_ACCOUNT_NAMES.catfee, provider: 'CatFee', category: 'consumption', amount: null, gasCurrency: 'USD', amountUsd: rangeTotals.catfeeUsd },
-      { accountKey: 'tronsave', accountName: GAS_ACCOUNT_NAMES.tronsave, provider: 'TronSave', category: 'consumption', amount: null, gasCurrency: 'USD', amountUsd: rangeTotals.tronsaveUsd },
-      { accountKey: 'safeheron-gas-wallet', accountName: GAS_ACCOUNT_NAMES['safeheron-gas-wallet'], provider: 'Safeheron', category: 'funding', amount: rangeTotals.gasWalletTopupTrx.toFixed(4), gasCurrency: 'TRX', amountUsd: rangeTotals.gasWalletUsd },
+      { accountKey: 'privy-gas-sponsorship', accountName: GAS_ACCOUNT_NAMES['privy-gas-sponsorship'], provider: 'Privy', category: 'consumption' as const, amount: null, gasCurrency: 'USD', amountUsd: rangeTotals.privyGasSponsorshipUsd },
+      { accountKey: 'safeheron-gas-service', accountName: GAS_ACCOUNT_NAMES['safeheron-gas-service'], provider: 'Safeheron', category: 'consumption' as const, amount: null, gasCurrency: 'USD', amountUsd: rangeTotals.safeheronGasServiceUsd },
+      { accountKey: 'catfee', accountName: GAS_ACCOUNT_NAMES.catfee, provider: 'CatFee', category: 'consumption' as const, amount: null, gasCurrency: 'USD', amountUsd: rangeTotals.catfeeUsd },
+      { accountKey: 'tronsave', accountName: GAS_ACCOUNT_NAMES.tronsave, provider: 'TronSave', category: 'consumption' as const, amount: null, gasCurrency: 'USD', amountUsd: rangeTotals.tronsaveUsd },
+      { accountKey: 'safeheron-gas-wallet', accountName: GAS_ACCOUNT_NAMES['safeheron-gas-wallet'], provider: 'Safeheron', category: 'funding' as const, amount: rangeTotals.gasWalletTopupTrx.toFixed(4), gasCurrency: 'TRX', amountUsd: rangeTotals.gasWalletUsd },
     ].filter((row) => (!accountKeyQ || row.accountKey === accountKeyQ)
       && (row.category === 'funding' ? !rangeTotals.gasWalletTopupTrx.isZero() : row.amountUsd?.isPositive()))
       .map((row) => ({
@@ -7232,6 +7222,16 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
         amountUsd: row.amountUsd?.toFixed(4) ?? null,
         txCount: null,
       }));
+    // 消耗占比分母统一为「自有钱包已定价消耗 + 服务方消耗」。任一非零自有钱包币种
+    // 无法取价时不能保证完整分母，所有 consumption 行返回 sharePercent=null；
+    // funding 本金始终不参与消耗占比。
+    const consumptionTotalUsd = unpricedCurrencies.size === 0
+      ? ownWalletTotalUsd.plus(rangeUsd)
+      : null;
+    const byAccountRecords = [...ownAccountRecords, ...providerAccountRecords].map((row) => ({
+      ...row,
+      sharePercent: gasSpendSharePercent(row.amountUsd, row.category, consumptionTotalUsd),
+    }));
 
     return c.json({
       success: true,
@@ -7260,7 +7260,7 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
           detailAvailable: true,
           unpricedCurrencies: [...unpricedCurrencies].sort(),
         },
-        byAccount: [...ownAccountRecords, ...providerAccountRecords],
+        byAccount: byAccountRecords,
         serviceProvider: {
           todayUsd: selectedTodayUsd.toFixed(4),
           rangeUsd: rangeUsd.toFixed(4),
@@ -7293,6 +7293,14 @@ tradePaymentRoutes.get('/gas/spend', async (c) => {
           // 按日历史来自 gas_provider_daily_spend 逐日沉淀；表上线（2026-08）前的日期无行可查
           byDay: providerDays.map((d) => ({
             date: d.date,
+            // 动态来源结构：key 与 serviceProvider.sources[].key 完全一致；固定字段保留兼容。
+            sources: {
+              'privy-gas-sponsorship': d.privyGasSponsorshipUsd.toFixed(4),
+              'safeheron-gas-service': d.safeheronGasServiceUsd.toFixed(4),
+              catfee: d.catfeeUsd.toFixed(4),
+              tronsave: d.tronsaveUsd.toFixed(4),
+              'safeheron-gas-wallet': d.gasWalletUsd?.toFixed(4) ?? null,
+            },
             privyGasSponsorshipUsd: d.privyGasSponsorshipUsd.toFixed(4),
             safeheronGasServiceUsd: d.safeheronGasServiceUsd.toFixed(4),
             catfeeUsd: d.catfeeUsd.toFixed(4),
@@ -8493,6 +8501,7 @@ tradePaymentRoutes.get('/collection/confirmedSummary', async (c) => {
         today: format(today),
         byAsset: grouped.map((row) => ({ chainId: row.chainId, token: row.token, ...format(row) })),
         filters: { chainId: chainId ?? null, token: token ?? null, startTime, endTime },
+        timeZone: 'UTC',
         updatedAt: Date.now(),
       },
     });
@@ -8532,11 +8541,12 @@ tradePaymentRoutes.get('/collection/strategy/list', async (c) => {
       like(collectionStrategies.note, `%${search}%`),
     ));
     const where = conditions.length ? and(...conditions) : undefined;
-    const [rows, totalRow] = await Promise.all([
+    const [rows, totalRow, solCollectWallet] = await Promise.all([
       db.select().from(collectionStrategies).where(where)
         .orderBy(desc(collectionStrategies.updatedAt), asc(collectionStrategies.createdAt))
         .limit(pageSize).offset((current - 1) * pageSize).all(),
       db.select({ total: sql<number>`COUNT(*)` }).from(collectionStrategies).where(where).get(),
+      getPlatformWallet(c.env, PlatformWalletType.SOL_COLLECT).catch(() => null),
     ]);
 
     const chainDisplay: Record<string, string> = {
@@ -8551,6 +8561,7 @@ tradePaymentRoutes.get('/collection/strategy/list', async (c) => {
       chainId:           normalizedRowChain,
       chainName:         chainDisplay[normalizedRowChain] ?? normalizedRowChain,
       token:             r.token,
+      collectTarget:     resolveCollectionTarget(c.env, normalizedRowChain, solCollectWallet?.address),
       triggerAmount:     (parseFloat(r.triggerAmount ?? '0') / 1e6).toFixed(4),
       maxStorageAmount:  r.maxStorageAmount == null ? null : (parseFloat(r.maxStorageAmount) / 1e6).toFixed(4),
       collectionMode:    r.collectionMode,
@@ -8636,7 +8647,13 @@ tradePaymentRoutes.post('/collection/strategy/save', async (c) => {
           : eq(collectionStrategies.chainId, normalizedChain),
         eq(collectionStrategies.token, normalizedToken),
       )).limit(1).get();
-    if (duplicate) return c.json({ success: false, code: 409, msg: `${normalizedChain}_${normalizedToken} strategy already exists`, data: duplicate }, 409);
+    if (duplicate) return c.json({
+      success: false,
+      code: 409,
+      errCode: 'COLLECTION_STRATEGY_CONFLICT',
+      msg: `${normalizedChain}_${normalizedToken} strategy already exists`,
+      data: { chainId: normalizedChain, token: normalizedToken, existingStrategyId: duplicate.strategyId },
+    }, 409);
 
     const strategyId = genId('CS');
     const now        = Date.now();
@@ -8664,6 +8681,14 @@ tradePaymentRoutes.post('/collection/strategy/save', async (c) => {
     return c.json({ success: true, data: { strategyId } });
   } catch (err: any) {
     console.error('[collection/strategy/save] error:', err);
+    if (isCollectionStrategyConflict(err)) {
+      return c.json({
+        success: false,
+        code: 409,
+        errCode: 'COLLECTION_STRATEGY_CONFLICT',
+        msg: 'A strategy already exists for this chainId and token',
+      }, 409);
+    }
     return c.json({ error: err.message }, 500);
   }
 });
@@ -8686,13 +8711,25 @@ tradePaymentRoutes.post('/collection/strategy/update', async (c) => {
     const existingStrategy = await db.select().from(collectionStrategies)
       .where(eq(collectionStrategies.strategyId, strategyId)).limit(1).get();
     if (!existingStrategy) return c.json({ success: false, code: 404, msg: `strategy not found: ${strategyId}` }, 404);
+    const existingChain = normalizeCollectionChain(existingStrategy.chainId);
+    const existingToken = existingStrategy.token.toUpperCase();
+    if ((chainId !== undefined && normalizeCollectionChain(chainId) !== existingChain)
+      || (token !== undefined && String(token).trim().toUpperCase() !== existingToken)) {
+      return c.json({
+        success: false,
+        code: 409,
+        errCode: 'COLLECTION_STRATEGY_IDENTITY_IMMUTABLE',
+        msg: 'chainId and token cannot be changed; update the existing strategy settings instead',
+        data: { chainId: existingChain, token: existingToken },
+      }, 409);
+    }
     const mergedTrigger = triggerAmount === undefined ? Number(existingStrategy.triggerAmount) / 1e6 : Number(triggerAmount);
     const mergedMax = maxStorageAmount === undefined
       ? (existingStrategy.maxStorageAmount == null ? null : Number(existingStrategy.maxStorageAmount) / 1e6)
       : (maxStorageAmount === null || maxStorageAmount === '' ? null : Number(maxStorageAmount));
     const mergedInterval = intervalMinutes === undefined ? existingStrategy.intervalMinutes : Number(intervalMinutes);
-    const mergedChain = chainId === undefined ? normalizeCollectionChain(existingStrategy.chainId) : normalizeCollectionChain(chainId);
-    const mergedToken = token === undefined ? existingStrategy.token.toUpperCase() : String(token).trim().toUpperCase();
+    const mergedChain = existingChain;
+    const mergedToken = existingToken;
     const mergedMaxWallets = maxWalletsPerTask === undefined ? existingStrategy.maxWalletsPerTask : Number(maxWalletsPerTask);
     const mergedMaxGasFee = maxGasFee === undefined
       ? (existingStrategy.maxGasFee == null ? null : Number(existingStrategy.maxGasFee))
@@ -8725,7 +8762,13 @@ tradePaymentRoutes.post('/collection/strategy/update', async (c) => {
       eq(collectionStrategies.token, mergedToken),
       ne(collectionStrategies.strategyId, strategyId),
     )).limit(1).get();
-    if (conflict) return c.json({ success: false, code: 409, msg: `${mergedChain}_${mergedToken} strategy already exists`, data: conflict }, 409);
+    if (conflict) return c.json({
+      success: false,
+      code: 409,
+      errCode: 'COLLECTION_STRATEGY_CONFLICT',
+      msg: `${mergedChain}_${mergedToken} strategy already exists`,
+      data: { chainId: mergedChain, token: mergedToken, existingStrategyId: conflict.strategyId },
+    }, 409);
 
     const patch: any = { updatedAt: Date.now(), updatedBy: trustedAdminActor(c) };
     if (name              !== undefined) patch.name              = String(name).trim();
@@ -8757,6 +8800,14 @@ tradePaymentRoutes.post('/collection/strategy/update', async (c) => {
     });
   } catch (err: any) {
     console.error('[collection/strategy/update] error:', err);
+    if (isCollectionStrategyConflict(err)) {
+      return c.json({
+        success: false,
+        code: 409,
+        errCode: 'COLLECTION_STRATEGY_CONFLICT',
+        msg: 'A strategy already exists for this chainId and token',
+      }, 409);
+    }
     return c.json({ error: err.message }, 500);
   }
 });

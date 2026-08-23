@@ -70,6 +70,7 @@ async function signedFetch(
   method: 'GET' | 'POST',
   path: string,
   query?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<Response> {
   const apiKey = (env as any).CATFEE_API_KEY as string;
   const apiSecret = (env as any).CATFEE_API_SECRET as string;
@@ -79,6 +80,7 @@ async function signedFetch(
   const sign = await hmacSha256Base64(apiSecret, `${timestamp}${method}${requestPath}`);
   return fetch(`${getBaseUrl(env)}${requestPath}`, {
     method,
+    signal,
     headers: {
       'Content-Type': 'application/json',
       'CF-ACCESS-KEY': apiKey,
@@ -297,10 +299,10 @@ export async function getEnergyOrderStatus(env: Env, orderId: string): Promise<E
 /**
  * 查询 CatFee 预付账户余额（GET /v1/account）——用于余额监控告警（见 cron/wallet-monitor.ts）。
  */
-export async function getAccountBalance(env: Env): Promise<{ balanceTrx: number; rechargeAddress: string } | null> {
+export async function getAccountBalance(env: Env, signal?: AbortSignal): Promise<{ balanceTrx: number; rechargeAddress: string } | null> {
   if (!isConfigured(env)) return null;
   try {
-    const res = await signedFetch(env, 'GET', '/v1/account');
+    const res = await signedFetch(env, 'GET', '/v1/account', undefined, signal);
     if (!res.ok) {
       console.error(`[CatFee] account query failed: ${res.status}`);
       return null;

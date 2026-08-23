@@ -134,10 +134,14 @@ export async function discoverGasWalletAccountKey(env: Env): Promise<string> {
 }
 
 /** 查询 Gas Wallet 名下所有代币余额（原始 Safeheron 响应） */
-export async function getGasWalletBalances(env: Env, accountKey?: string): Promise<CoinInfoResponse[]> {
+export async function getGasWalletBalances(
+  env: Env,
+  accountKey?: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<CoinInfoResponse[]> {
   const gasClient = createGasWalletClient(env);
   const key = accountKey ?? await discoverGasWalletAccountKey(env);
-  const data = await gasClient.post<CoinInfoResponse[]>('/v1/account/coin/list', { accountKey: key });
+  const data = await gasClient.post<CoinInfoResponse[]>('/v1/account/coin/list', { accountKey: key }, options);
   return data ?? [];
 }
 

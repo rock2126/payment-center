@@ -79,11 +79,12 @@ export interface TronSaveAccountBalance {
 }
 
 /** 强类型读取 TronSave 预付账户余额，供监控、管理页与自动补水共用。 */
-export async function getTronSaveAccountBalance(env: Env): Promise<TronSaveAccountBalance | null> {
+export async function getTronSaveAccountBalance(env: Env, signal?: AbortSignal): Promise<TronSaveAccountBalance | null> {
   if (!(env as any).TRONSAVE_API_KEY) return null;
   const res = await fetch(`${getBaseUrl(env)}/v2/user-info`, {
     method: 'GET',
     headers: { apikey: (env as any).TRONSAVE_API_KEY },
+    signal,
   });
   if (!res.ok) throw new Error(`[TronSave] user-info failed: HTTP ${res.status}`);
   const body = await res.json() as {

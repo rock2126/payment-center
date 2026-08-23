@@ -155,10 +155,11 @@ export class SafeheronAmlService {
   /**
    * 查询 Gas Service 余额和各网络自动补 Gas 配置。
    */
-  async getGasStatus(): Promise<GasStatus> {
-    const data = await this.client.post<GasStatus>('/v1/gas/status', {
-      networkMode: 'MAINNET',
-    });
+  async getGasStatus(signal?: AbortSignal): Promise<GasStatus> {
+    const params = { networkMode: 'MAINNET' };
+    const data = signal
+      ? await this.client.post<GasStatus>('/v1/gas/status', params, { signal })
+      : await this.client.post<GasStatus>('/v1/gas/status', params);
     return {
       gasBalance: data.gasBalance ?? [],
       configuration: data.configuration ?? [],
