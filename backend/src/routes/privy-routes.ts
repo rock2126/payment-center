@@ -26,6 +26,7 @@ import { freezeBalance, deductFrozenBalance, unfreezeBalance } from '../services
 import { addMonitoredWallet } from './deposit-monitor';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
 import {
+  buildTransferStatusTxKeyCandidates,
   isMusdManagerPayoutBizType,
   isMusdManagerReclaimBizType,
   normalizeMusdManagerBizType,
@@ -2663,7 +2664,7 @@ export function createCoboRoutes() {
   });
 
   // GET /api/v1/transaction/status?requestId=xxx （或 &safeheronTxId=xxx）
-  // 通用 Safeheron 交易状态查询：按 requestId 跨 txKey 前缀（withdraw:/settle4_/gift_）或直接按 safeheronTxId
+  // 通用 Safeheron 交易状态查询：按 requestId 跨 txKey 前缀（withdraw:/settle4_/gift_/adjust_）或直接按 safeheronTxId
   // 查 safeheron_transactions 拿真实链上 txHash + status。用于成交/返佣/划转结算的终态确认（不止出金）。
   // Auth: TRADE_SERVICE_API_KEY 或 ADMIN_API_KEY
   app.get('/transaction/status', async (c) => {
@@ -2711,12 +2712,7 @@ export function createCoboRoutes() {
     }
     // 2) 退化：按 requestId 重建各业务前缀的 txKey 候选（与 privy-routes 构造方式保持一致）
     if (rows.length === 0 && requestId) {
-      const sanitized = requestId.replace(/[^a-zA-Z0-9]/g, '');
-      const candidates = [
-        `withdraw:${requestId}`,
-        `settle4_${sanitized}`.slice(0, 60),
-        `gift_${sanitized}`.slice(0, 60),
-      ];
+      const candidates = buildTransferStatusTxKeyCandidates(requestId);
       rows = await db
         .select()
         .from(sfSchema.safeheronTransactions)

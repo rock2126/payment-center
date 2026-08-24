@@ -17,3 +17,17 @@ export function isMusdManagerReclaimBizType(value: unknown): boolean {
   const bizType = normalizeMusdManagerBizType(value);
   return bizType === 'fiat_withdrawal' || bizType === 'adjustment';
 }
+
+/**
+ * Java 只持有 requestId 时，用同一套规则重建各平台发放业务的 Safeheron txKey。
+ * 保留既有 withdraw/settle4/gift 候选，并覆盖资金调账 adjust 前缀。
+ */
+export function buildTransferStatusTxKeyCandidates(requestId: string): string[] {
+  const sanitized = requestId.replace(/[^a-zA-Z0-9]/g, '');
+  return [
+    `withdraw:${requestId}`,
+    `settle4_${sanitized}`.slice(0, 60),
+    `gift_${sanitized}`.slice(0, 60),
+    `adjust_${sanitized}`.slice(0, 60),
+  ];
+}

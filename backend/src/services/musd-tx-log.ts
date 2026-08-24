@@ -454,8 +454,8 @@ export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; b
           AND sf.tx_hash IS NOT NULL AND sf.tx_hash != '')
   `).bind(now).run();
 
-  // 4.4) Java 法币入金发放任务（mint:gift_{requestId}）hash/状态回填。
-  //      changeType=6 的法币发放直接写 safeheron_transactions，不经过 musd_deposit。
+  // 4.4) Java 管理钱包发放任务（法币入金 mint:gift_* / 正向调账 mint:adjust_*）hash/状态回填。
+  //      两者均由 changeType=6 直接写 safeheron_transactions，不经过 musd_deposit。
   await d1.prepare(`
     UPDATE musd_tasks SET
       tx_hash = COALESCE((SELECT sf.tx_hash FROM safeheron_transactions sf
@@ -473,7 +473,7 @@ export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; b
                            WHERE 'mint:' || sf.tx_key = musd_tasks.task_id))
                          ELSE executed_at END,
       updated_at = ?1
-    WHERE musd_tasks.task_id LIKE 'mint:gift_%'
+    WHERE (musd_tasks.task_id LIKE 'mint:gift_%' OR musd_tasks.task_id LIKE 'mint:adjust_%')
       AND musd_tasks.status IN ('pending_packing', 'packing_success', 'on_chain_confirming')
       AND EXISTS (SELECT 1 FROM safeheron_transactions sf
         WHERE 'mint:' || sf.tx_key = musd_tasks.task_id
