@@ -25,6 +25,11 @@ import { trySponsorSendSolana } from '../services/privy-sponsor';
 import { freezeBalance, deductFrozenBalance, unfreezeBalance } from '../services/ledger';
 import { addMonitoredWallet } from './deposit-monitor';
 import { timingSafeEqualStr, logAdminAudit } from '../utils/admin-auth';
+import {
+  isMusdManagerPayoutBizType,
+  isMusdManagerReclaimBizType,
+  normalizeMusdManagerBizType,
+} from '../utils/musd-management-flow';
 
 // Initialize Privy Node client (for wallets)
 function getPrivyNodeClient(env: Env) {
@@ -1232,7 +1237,7 @@ export function createCoboRoutes() {
         memo?: string;
         token?: string;
         chainId?: string;
-        bizType?: string;   // changeType=6：commission(返佣)→MUSD_AGENT，gift(赠金)→MUSD_ACTIVITY，fiat_deposit(法币入金)→MUSD_MANAGER；changeType=3：fiat_withdrawal(法币出金)→收款方改 MUSD_MANAGER
+        bizType?: string;   // changeType=6：commission→MUSD_AGENT，gift→MUSD_ACTIVITY，fiat_deposit/adjustment→MUSD_MANAGER；changeType=3：fiat_withdrawal/adjustment→MUSD_MANAGER
       };
 
       const {
@@ -1248,27 +1253,32 @@ export function createCoboRoutes() {
       let fromAddress = body.fromAddress;
       let toAddress = body.toAddress;
 
-      // ── changeType=6（返佣 COMMISSION / 赠金 GIFT / 法币入金 FIAT_DEPOSIT）：平台钱包 Safeheron 发放 MUSD，无需 fromAddress ──
+      // ── changeType=6（返佣/赠金/法币入金/正向调账）：平台钱包 Safeheron 发放 MUSD，无需 fromAddress ──
       // 由 bizType 选源钱包；幂等键由 requestId 派生传给 Safeheron createTransaction，防 Java 重试双发。
       if (changeType === 6) {
         const { payoutMusdFromPlatform } = await import('../services/platform-payout');
         const { PlatformWalletType } = await import('../services/platform-wallet');
-        const bt = String(bizType || '').toLowerCase();
+        const bt = normalizeMusdManagerBizType(bizType);
         const walletType = (bt === 'gift' || bt === 'activity') ? PlatformWalletType.MUSD_ACTIVITY
           : (bt === 'commission' || bt === 'rebate' || bt === 'agent') ? PlatformWalletType.MUSD_AGENT
-          : (bt === 'fiat_deposit') ? PlatformWalletType.MUSD_MANAGER
+          : isMusdManagerPayoutBizType(bt) ? PlatformWalletType.MUSD_MANAGER
           : null;
         if (!walletType) {
-          return c.json({ success: false, error: "changeType=6 requires bizType: 'commission' | 'gift' | 'fiat_deposit'" }, 400);
+          return c.json({ success: false, error: "changeType=6 requires bizType: 'commission' | 'gift' | 'fiat_deposit' | 'adjustment'" }, 400);
         }
         if (!tradeAccountId || !amount) {
           return c.json({ success: false, error: "changeType=6 requires tradeAccountId and amount" }, 400);
         }
-        const reqId = providedRequestId || `GIFT-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-        const txKey = `gift_${reqId.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
+        const payoutAmountMicro = decimalToMicro(String(amount));
+        if (payoutAmountMicro === null || payoutAmountMicro <= 0n) {
+          return c.json({ success: false, error: 'amount must be a positive decimal value' }, 400);
+        }
+        const adjustmentPayout = bt === 'adjustment';
+        const reqId = providedRequestId || `${adjustmentPayout ? 'ADJUST' : 'GIFT'}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+        const txKey = `${adjustmentPayout ? 'adjust_' : 'gift_'}${reqId.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
         // 幂等：以 requestId 去重，防 Java 重试双发。Safeheron 路径另有 txKey 兜底；
         // 温钱包回落路径无 provider 幂等，故此 KV 去重为主要防线（叠加 Java 自身的 SUBMITTED 幂等）。
-        const dedupKey = `gift:payout:${reqId}`;
+        const dedupKey = adjustmentPayout ? `adjustment:payout:${reqId}` : `gift:payout:${reqId}`;
         const prior = await c.env.stateStore?.get(dedupKey);
         if (prior) {
           return c.json({
@@ -1279,21 +1289,18 @@ export function createCoboRoutes() {
         try {
           const r = await payoutMusdFromPlatform(c.env, walletType, String(tradeAccountId), amount, memo || `${bt} payout ${reqId}`, txKey);
           await c.env.stateStore?.put(dedupKey, r.txHash, { expirationTtl: 86400 * 30 });
-          if (bt === 'fiat_deposit') {
-            const amountMicro = decimalToMicro(String(amount));
-            if (amountMicro !== null) {
-              const { recordMusdTask } = await import('../services/musd-tx-log');
-              await recordMusdTask(c.env, {
-                taskId: `mint:${txKey}`,
-                type: 'mint',
-                userId: String(tradeAccountId),
-                userAddress: r.toAddress,
-                txHash: r.txHash,
-                amountMicro,
-                relatedOrderId: reqId,
-                status: 'on_chain_confirming',
-              });
-            }
+          if (isMusdManagerPayoutBizType(bt)) {
+            const { recordMusdTask } = await import('../services/musd-tx-log');
+            await recordMusdTask(c.env, {
+              taskId: `mint:${txKey}`,
+              type: 'mint',
+              userId: String(tradeAccountId),
+              userAddress: r.toAddress,
+              txHash: r.txHash,
+              amountMicro: payoutAmountMicro,
+              relatedOrderId: reqId,
+              status: 'on_chain_confirming',
+            });
           }
           console.log(`[Transfer] changeType=6 ${bt} → ${walletType}: user=${tradeAccountId} amount=${amount} tx=${r.txHash} reqId=${reqId} totalMs=${Date.now() - reqStart}`);
           return c.json({
@@ -1336,6 +1343,33 @@ export function createCoboRoutes() {
         }
       }
 
+      // 法币出金/负向调账的管理钱包目标完全由 backend 解析；未配置时 fail-closed，
+      // 不能回退到 Java 传入的占位地址，否则会把回收款打到错误的钱包。
+      const managerReclaim = changeType === 3 && token === 'MUSD'
+        && isMusdManagerReclaimBizType(bizType);
+      if (managerReclaim) {
+        try {
+          const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
+          const managerWallet = await getPlatformWallet(c.env, PlatformWalletType.MUSD_MANAGER);
+          if (!managerWallet?.address) {
+            return c.json({ success: false, error: 'MUSD_MANAGER platform wallet is not configured' }, 503);
+          }
+          toAddress = managerWallet.address;
+        } catch (e: any) {
+          console.error(`[Transfer] MUSD_MANAGER 解析失败，拒绝管理钱包回收: ${e?.message}`, e);
+          return c.json({ success: false, error: 'MUSD_MANAGER platform wallet is unavailable' }, 503);
+        }
+      }
+
+      // changeType=3 的真实转出方是用户 MUSD 钱包，优先按 tradeAccountId 从 backend KV 解析。
+      if (tradeAccountId && !fromAddress && changeType === 3 && token === 'MUSD') {
+        const musdWalletId = await c.env.stateStore?.get(`solana:wallet:musd:trade-account:${tradeAccountId}`);
+        const musdWalletAddress = musdWalletId
+          ? await c.env.stateStore?.get(`solana:wallet:musd:address:${musdWalletId}`)
+          : null;
+        if (musdWalletAddress) fromAddress = musdWalletAddress;
+      }
+
       // TRADE_RECORD 成交记录：fromAddress(changeType=3,用户→LB) 或 toAddress(changeType=4,LB→用户)
       // 为空时，从 tradeAccountId 解析用户 Solana 钱包地址（entity 不填地址，由 backend 查 KV 补全）
       if (tradeAccountId && (!fromAddress || !toAddress)) {
@@ -1352,6 +1386,10 @@ export function createCoboRoutes() {
           success: false,
           error: "Missing required parameters: fromAddress, toAddress, amount"
         }, 400);
+      }
+      const transferAmountMicro = decimalToMicro(String(amount));
+      if (transferAmountMicro === null || transferAmountMicro <= 0n) {
+        return c.json({ success: false, error: 'amount must be a positive decimal value' }, 400);
       }
 
       console.log('[Transfer] Request:', {
@@ -1467,10 +1505,9 @@ export function createCoboRoutes() {
           // 只能转 4 平台钱包。旧实现（USDC 转账+源侧 burn）已废弃：链上从未触发过且与新语义不符。
           if (changeType === 5) {
             console.log('[Transfer] 划转 - 用户↔用户 MUSD 直转 (TransferChecked, Privy 签, memo 合并)');
-            const transferAmountMicro = String(Math.round(parseFloat(amount!) * 1_000_000));
             const { transferMusdUserToUser } = await import('../services/musd');
             const txHash = await transferMusdUserToUser(
-              c.env, transferAmountMicro, String(tradeAccountId), toAddress, memo,
+              c.env, transferAmountMicro.toString(), String(tradeAccountId), toAddress, memo,
             );
             await c.env.stateStore?.put(userDedupKey, txHash, { expirationTtl: 86400 * 30 });
             return c.json({
@@ -1496,22 +1533,23 @@ export function createCoboRoutes() {
             }
             // 收款方由 backend 解析平台钱包地址，忽略 Java 传入的目标(原协议金库)：
             //   默认（成交扣费/结算）→ MUSD_LD 结算钱包；
-            //   bizType=fiat_withdrawal（法币出金）→ MUSD_MANAGER 管理钱包（入金发放/出金回收同一钱包）。
+            //   bizType=fiat_withdrawal（法币出金）或 adjustment（负向调账）→ MUSD_MANAGER 管理钱包。
             // 盈利(changeType=4)走上方 payoutMusdFromPlatform(MUSD_LD) 专用块，与此闭环；协议金库不再参与结算。
-            const _isFiatWithdrawal = String(bizType || '').toLowerCase() === 'fiat_withdrawal';
+            const _isManagerReclaim = managerReclaim;
             let _settleDest = toAddress;
             try {
               const { getPlatformWallet, PlatformWalletType } = await import('../services/platform-wallet');
-              const _destType = _isFiatWithdrawal ? PlatformWalletType.MUSD_MANAGER : PlatformWalletType.MUSD_LD;
-              const _destWallet = await getPlatformWallet(c.env, _destType);
+              const _destType = _isManagerReclaim ? PlatformWalletType.MUSD_MANAGER : PlatformWalletType.MUSD_LD;
+              // 管理钱包在参数校验前已强制解析并 fail-closed；普通成交结算在此解析 MUSD_LD。
+              const _destWallet = _isManagerReclaim ? { address: toAddress } : await getPlatformWallet(c.env, _destType);
               if (_destWallet?.address) {
                 _settleDest = _destWallet.address;
-                console.log(`[Transfer] MUSD ${_isFiatWithdrawal ? '法币出金回收' : '结算扣费'} → ${_destType}(${_destWallet.address})，忽略入参 toAddress=${toAddress}`);
+                console.log(`[Transfer] MUSD ${_isManagerReclaim ? '管理钱包回收' : '结算扣费'} → ${_destType}(${_destWallet.address})，忽略入参 toAddress=${toAddress}`);
               } else {
                 console.warn(`[Transfer] ${_destType} 平台钱包未配置地址，回退入参 toAddress=${toAddress}`);
               }
             } catch (e: any) {
-              console.warn(`[Transfer] 解析${_isFiatWithdrawal ? ' MUSD_MANAGER' : ' MUSD_LD'} 失败，回退入参 toAddress=${toAddress}: ${e?.message}`);
+              console.warn(`[Transfer] 解析${_isManagerReclaim ? ' MUSD_MANAGER' : ' MUSD_LD'} 失败，回退入参 toAddress=${toAddress}: ${e?.message}`);
             }
             const result = await handleUserPrivyTransfer(c.env, _mw.walletId, {
               fromAddress: _mw.address,
@@ -1529,7 +1567,7 @@ export function createCoboRoutes() {
               await recordMusdTask(c.env, {
                 taskId: `burn:${result.txHash}`, type: 'burn', txHash: result.txHash,
                 userId: String(tradeAccountId), userAddress: _mw.address,
-                amountMicro: String(Math.round(parseFloat(amount!) * 1_000_000)),
+                amountMicro: transferAmountMicro.toString(),
                 relatedOrderId: requestId,
               });
             }
@@ -1549,7 +1587,7 @@ export function createCoboRoutes() {
 
           const d1 = c.env.D1_SAFEHERON_DATABASE;
           const userId = String(tradeAccountId);
-          const amountMicro = String(Math.round(parseFloat(amount!) * 1_000_000));
+          const amountMicro = transferAmountMicro.toString();
           const withdrawalId = requestId;
 
           // 1. 冻结余额 + 写 withdrawal_initiated 账本

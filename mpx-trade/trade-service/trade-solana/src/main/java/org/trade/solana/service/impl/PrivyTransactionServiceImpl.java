@@ -177,7 +177,8 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
     @Override
     public List<PrivyTransactionEntity> getPendingSettlements(int limit) {
         QueryWrapper<PrivyTransactionEntity> queryWrapper = new QueryWrapper<>();
-        // 成交盈利/退款(4)、返佣赠金(6)——经 Safeheron 平台钱包签名的结算（划转 5 由用户 Privy 签名，不在此列）
+        // 成交盈利/退款(4)、返佣赠金/法币入金/正向调账(6)——经 Safeheron 平台钱包签名的结算
+        // （划转 5 和负向调账 3 由用户 Privy 签名，不在此列）
         queryWrapper.in("change_type", Arrays.asList(4, 6));
         // 非终态：排除已成功 / 已失败
         queryWrapper.notIn("status", Arrays.asList(
@@ -282,7 +283,8 @@ public class PrivyTransactionServiceImpl extends ServiceImpl<PrivyTransactionMap
             if (entity.getType() == PrivyTransactionType.WITHDRAW
                     || entity.getType() == PrivyTransactionType.TRANSFER_CONSUME
                     || entity.getType() == PrivyTransactionType.TRANSFER_REFUND
-                    || entity.getType() == PrivyTransactionType.TRANSFER_COMMISSION) {
+                    || entity.getType() == PrivyTransactionType.TRANSFER_COMMISSION
+                    || entity.getType() == PrivyTransactionType.TRANSFER_ADJUSTMENT) {
                 log.warn("[retryTransaction] 跳过 {} 类型重试，由 TradeSolanaSyncCron 统一管理: id={}",
                     entity.getType(), entity.getId());
                 this.updateById(entity);

@@ -59,7 +59,7 @@ policy not configured）。官方渠道与模板：
 | --- | --- |
 | **Team ID** | Safeheron 控制台 → Settings → 点团队名可见 |
 | **业务描述** | Solana SPL Token（MUSD）结算/返佣/赠金发放，需在转账交易中附加 Memo Program 指令把明细写上链；Safeheron 托管转账不支持 Solana memo，故需 MPC Sign（ed25519）对自拼交易签名 |
-| **Policy 配置** | Initiator：我们的 API Key；Source：**三个金库 vault account 都要包含**——musd_ld（changeType=4 结算）+ musd_agent（返佣）+ musd_activity（赠金），policy 按账户生效，漏一个该业务就仍走 9028 回落；Priority：数字优先级；Approval node：API Co-Signer（自动审批，见 §5.1 时效原因） |
+| **Policy 配置** | Initiator：我们的 API Key；Source：**四个 MUSD vault account 都要包含**——musd_manager（法币入金/正向调账）+ musd_ld（changeType=4 结算）+ musd_agent（返佣）+ musd_activity（赠金），policy 按账户生效；Priority：数字优先级；Approval node：API Co-Signer（自动审批，见 §5.1 时效原因） |
 
 参考邮件骨架：
 
@@ -169,7 +169,7 @@ Java 传的 memo 原样上链，与 changeType=3 对齐。
   （create ed25519 / one / 轮询；9001 复用、9028 识别）
 - `services/platform-payout.ts` — `payoutMusdWithMemoMpcSign`
   （拼交易 + MPC 签名 + Ankr 广播 + blockhash 过期重签），并接入
-  `payoutMusdFromPlatform`：**changeType=4 和 6（返佣/赠金）共用此入口**，
+  `payoutMusdFromPlatform`：**changeType=4 和 6（返佣/赠金/法币入金/正向调账）共用此入口**，
   三个金库（musd_ld / musd_agent / musd_activity）自动生效
 - 开关：`MPC_SIGN_PAYOUT_ENABLED=true`（Worker 环境变量）。
   未开 flag 或 Safeheron 返回 9028（policy 未开通）→ 自动回落托管转账（无 memo），

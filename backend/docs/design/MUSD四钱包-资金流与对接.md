@@ -83,6 +83,20 @@
 赠金发放：活动支出钱包(musd_activity, GyZg, Safeheron 签) ──▶ 用户【MUSD 钱包】
 ```
 
+### 6. 资金调账（TradeSyncType=90, bizType=adjustment）→ **MUSD 管理钱包**
+
+调账用于修正出入金差错，金额符号决定资金方向：
+
+```
+amount > 0：MUSD 管理钱包(musd_manager, Safeheron 签) ──▶ 用户【MUSD 钱包】
+amount < 0：用户【MUSD 钱包】(Privy 签) ──▶ MUSD 管理钱包(musd_manager)
+amount = 0：拒绝上链
+```
+
+- Java `TradeSolanaSyncCron` 将正数映射为 `changeType=6`，负数映射为 `changeType=3`，统一传 `bizType=adjustment`。
+- backend 按 `bizType=adjustment` 强制解析 `MUSD_MANAGER`，不采信 Java 传入的管理钱包地址。
+- 正向调账沿用 Safeheron 结算轮询，拿到真实 `txHash` 后才回调 trade-core；负向调账由用户 Privy 钱包签名，提交后回调。
+
 ---
 
 ## 四、changeType ↔ 钱包 ↔ 签名 速查
@@ -94,8 +108,10 @@
 | 5 | 划转 | 用户↔用户(MUSD) + 源侧 转出 MUSD | 收款钱包 + MUSD 钱包 | 用户 Privy |
 | 6 (commission) | 代理返佣 | 平台 → 用户 | `musd_agent` (9SkJ) | 平台 Safeheron |
 | 6 (gift) | 活动赠金 | 平台 → 用户 | `musd_activity` (GyZg) | 平台 Safeheron |
-| —（入金）| 1:1 发放 MUSD | 平台 → 用户 | `musd_manager` (SAaD16) | 平台 Safeheron |
-| —（出金）| 回收 MUSD | 用户 → 平台 | `musd_manager` (SAaD16) | 用户 Privy + 平台 Safeheron|
+| 6 (fiat_deposit) | 法币入金发放 | 平台 → 用户 | `musd_manager` (SAaD16) | 平台 Safeheron |
+| 3 (fiat_withdrawal) | 法币出金回收 | 用户 → 平台 | `musd_manager` (SAaD16) | 用户 Privy |
+| 6 (adjustment, amount>0) | 资金调账补发 | 平台 → 用户 | `musd_manager` (SAaD16) | 平台 Safeheron |
+| 3 (adjustment, amount<0) | 资金调账扣回 | 用户 → 平台 | `musd_manager` (SAaD16) | 用户 Privy |
 
 ---
 
@@ -124,12 +140,12 @@
 - `services/platform-wallet.ts`：`PlatformWalletType` 枚举（`sol_collect` / `withdraw_hot` / `musd_manager` / `musd_ld` / `musd_agent` / `musd_activity`）+ `getPlatformWallet` + 签名断言。
 - `services/deposit-issuance.ts`：`issueMusdToUser`(发放) / `recoverMusdFromUser`(回收) → `musd_manager`（Safeheron，**未配置抛错，无温钱包回落**）。
 - `services/platform-payout.ts`：`payoutMusdFromPlatform`(发放) / `chargeMusdToPlatform`(扣收) → 按 walletType（Safeheron，**未配置抛错**）。
-- `routes/privy-routes.ts` `/transfer`：消费(3) 强制 dest=`musd_ld`；**盈利(4) 专用块走 `payoutMusdFromPlatform(MUSD_LD)`**（独立于 fromAddress）；changeType=6 走 `payoutMusdFromPlatform(MUSD_AGENT/ACTIVITY)`。`/withdraw`：`isSafeheronHotWallet` 分支 Step1 回收 MUSD + Step2 Safeheron 付币。
+- `routes/privy-routes.ts` `/transfer`：消费(3) 强制 dest=`musd_ld`；法币出金/负向调账(3) 强制 dest=`musd_manager`；**盈利(4) 专用块走 `payoutMusdFromPlatform(MUSD_LD)`**；changeType=6 按 bizType 走 `MUSD_AGENT/ACTIVITY/MANAGER`。`/withdraw`：`isSafeheronHotWallet` 分支 Step1 回收 MUSD + Step2 Safeheron 付币。
 - `services/musd.ts`：`transferMusdFromWarmVaultToAddress`（温钱包→任意地址，运维备付金调度，经 `/api/musd/warm-transfer` 暴露）。**已删除** `transferMusdFromWarmVault` / `transferMusdToWarmVault`（流程回落函数）。
 
 **Java（trade-solana）**
 
 - `config/CfWorkersApiConfig`：`musdLdAddress`=52qD（结算，backend 现按 D1 解析、此值仅记录真实）+ `withdrawal.l1-/l2-`(出金热钱包)。
-- `listener/TradeSolanaSyncCron`：TRADE_RECORD 按 amount 正负定 changeType 3/4；出金统一 `withdrawal.resolveFromAddress(chain)`。
+- `listener/TradeSolanaSyncCron`：TRADE_RECORD 按 amount 正负定 changeType 3/4；ADJUSTMENT(90) 按 amount 正负定管理钱包发放(6)/回收(3)；出金统一 `withdrawal.resolveFromAddress(chain)`。
 - `listener/FundsChangeQueueHandler` / `feign/SolanajClientImpl`：消费/退款结算 → `musd_ld`。
 - 配置项：`application-{prod/dev/test}.yml` 的 `cobo.backend.musd-ld-address` + `withdrawal.*`（Nacos 仅下发 DB 数据源）。
