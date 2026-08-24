@@ -553,10 +553,11 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `userId` / `tradeAccountId` | 用户 / 交易账户 ID |
 | `address` | 用户钱包地址 |
 | `chainId` / `token` | 链网络 / 币种（带链前缀，如 `SOL_USDC`） |
+| `collectTarget` | 本行实际归集目标 `{name,address,mutable,source}`；确认弹窗必须使用该字段，不得自行硬编码 |
 | `pendingAmount` | 待归集数量 = 链上实查余额（4 位小数） |
 | `source` | 恒为 `onchain` |
 | `lastDepositAt` / `firstDepositAt` | 最近/首次入账时间（ms，可空）；**列表按 `lastDepositAt` 降序** |
-| `strategy` | 命中的启用策略 `{ strategyId, name, triggerAmount, maxStorageAmount, intervalMinutes, nextRunAt, maxGasFee, maxGasFeeCurrency }`；无启用策略为 `null` |
+| `strategy` | 命中的启用策略 `{ strategyId, name, collectTarget, triggerAmount, maxStorageAmount, intervalMinutes, nextRunAt, maxGasFee, maxGasFeeCurrency }`；无启用策略为 `null` |
 | `judgment` | 归集判定（枚举同筛选参数） |
 | `gasEst` / `gasEstCurrency` / `gasEstUsd` | 单笔归集预估 Gas（原生量 8 位小数 / 币种 / 折 USD）；报价失败为 `null`，前端显示 `--` |
 | `activated` | 地址激活状态（TRON 实查；SOL/EVM 恒 `true`）；未激活地址归集会先激活，Gas 略高 |
@@ -572,7 +573,7 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `overCount` / `reachCount` / `waitCount` / `noStrategyCount` | 判定四态行数 |
 | `notActivatedCount` / `failedBackCount` | 未激活数 / 失败回流数 |
 | `gasEstUsdTotal` | 预估 Gas 合计（USD，可空） |
-| `groups[]` | 按 (链,币种) 分组：`chainId`/`token`/`rowCount`/`totalAmount`/`reachedCount`/`reachedAmount`/`overCount`/`notActivatedCount`/`failedBackCount`/`gasEstUsd`/`strategy` |
+| `groups[]` | 按 (链,币种) 分组：`chainId`/`token`/`collectTarget`/`rowCount`/`totalAmount`/`reachedCount`/`reachedAmount`/`overCount`/`notActivatedCount`/`failedBackCount`/`gasEstUsd`/`strategy`；有策略时 `strategy.collectTarget` 与组级字段相同 |
 
 ### 4.2 POST /collection/manualCollect
 
@@ -590,11 +591,13 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 `token` 传裸符号（`USDT`）或带链前缀（`ETH_USDT`）均可。
 
+归集目标不接受请求体传入：服务端只从平台钱包表和受信环境配置解析执行器真实目标。目标缺失时在创建任务前返回 503 `COLLECTION_TARGET_NOT_CONFIGURED`，不会创建任务或触发资金动作。
+
 **行为与返回**：
 
 - 前置校验失败的地址（未登记 / TRON 未激活且赞助钱包余额不足）进入 `data.precheckFailed`（含原因），不建任务；
 - 正被并发归集占用的地址进入 `data.skipped`（含 `retryAfterSeconds: 90`）；全部被占用时返回 409；
-- 其余地址按组建任务并异步执行，返回 `data.tasks: [{ taskId, chainId, token, requestedWallets }]` 与 `message`。
+- 其余地址按组建任务并异步执行，返回 `data.tasks: [{ taskId, chainId, token, requestedWallets, collectTarget }]` 与 `message`；`collectTarget` 与 4.1/4.6 完全同构，可用于提交后的结果确认。
 
 ### 4.3 GET /collection/taskList
 

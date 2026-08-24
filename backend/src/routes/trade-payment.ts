@@ -142,6 +142,7 @@ import { isPrivySponsorshipRule, validateGasMonitorRuleConfig } from '../utils/g
 import { GAS_MONITOR_SNAPSHOT_FRESH_MS, getGasMonitorExternalSnapshot } from '../services/gas-monitor-snapshot';
 import { gasSpendSharePercent } from '../utils/gas-spend-share';
 import { getPlatformWallet, PlatformWalletType } from '../services/platform-wallet';
+import { resolveCollectionTarget } from '../utils/collection-target';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
@@ -179,27 +180,6 @@ function normalizeCollectionChain(value: unknown): string {
 function isCollectionStrategyConflict(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /idx_cs_chain_token_unique|unique constraint failed.*collection_strategies/i.test(message);
-}
-
-function resolveCollectionTarget(
-  env: Env,
-  chainId: string,
-  solPlatformAddress?: string | null,
-): { name: string; address: string | null; mutable: false; source: 'platform_wallets' | 'environment' } {
-  const chain = normalizeCollectionChain(chainId);
-  if (chain === 'SOL' && solPlatformAddress) {
-    return { name: 'Safeheron 归集钱包（Solana）', address: solPlatformAddress, mutable: false, source: 'platform_wallets' };
-  }
-  const address = chain === 'SOL' ? env.LB_LD_SOL_ADDRESS
-    : chain === 'TRON' ? env.LB_LD_TRON_ADDRESS
-      : chain === 'ETH' || chain === 'BSC' ? env.LB_LD_EVM_ADDRESS
-        : undefined;
-  return {
-    name: `Safeheron 归集钱包（${CHAIN_DISPLAY_NAME[chain] ?? chain}）`,
-    address: address?.trim() || null,
-    mutable: false,
-    source: 'environment',
-  };
 }
 
 const SUPPORTED_COLLECTION_TOKENS: Record<string, ReadonlySet<string>> = {
@@ -7706,7 +7686,10 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
     }
 
     // ── 策略命中 + 归集判定（V4.4 原型「命中策略」「归集判定」列）──
-    const strategyRows = await db.select().from(collectionStrategies).all();
+    const [strategyRows, solCollectWallet] = await Promise.all([
+      db.select().from(collectionStrategies).all(),
+      getPlatformWallet(c.env, PlatformWalletType.SOL_COLLECT).catch(() => null),
+    ]);
     const normChain = (x: string) => {
       const u = (x || '').toUpperCase();
       return (u === 'BSC_BNB' || u === 'BNB') ? 'BSC' : (u === 'SOLANA' ? 'SOL' : (u === 'ETHEREUM' ? 'ETH' : u));
@@ -7718,6 +7701,7 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
     const strategyView = (s: (typeof strategyRows)[number]) => ({
       strategyId:       s.strategyId,
       name:             s.name,
+      collectTarget:    resolveCollectionTarget(c.env, s.chainId, solCollectWallet?.address),
       triggerAmount:    (parseFloat(s.triggerAmount ?? '0') / 1e6).toFixed(4),
       maxStorageAmount: s.maxStorageAmount == null ? null : (parseFloat(s.maxStorageAmount) / 1e6).toFixed(4),
       intervalMinutes:  s.intervalMinutes,
@@ -7738,7 +7722,12 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
         const trigger  = parseFloat(st.triggerAmount ?? '0') / 1e6;
         judgment = (maxStore != null && maxStore > 0 && amt > maxStore) ? 'over' : (amt >= trigger ? 'reach' : 'wait');
       }
-      return { ...r, judgment, strategy: st ? strategyView(st) : null };
+      return {
+        ...r,
+        judgment,
+        collectTarget: resolveCollectionTarget(c.env, r.chainId, solCollectWallet?.address),
+        strategy: st ? strategyView(st) : null,
+      };
     });
 
     // ── 内存筛选（原型：归集判定 / 地址状态 / 失败回流 / 余额区间 / 首次到账起始日）——
@@ -7767,6 +7756,7 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
       chainId: string; token: string; rowCount: number; totalAmount: number;
       reachedCount: number; reachedAmount: number; overCount: number;
       notActivatedCount: number; failedBackCount: number; gasEstUsd: number; gasEstUsdKnown: boolean;
+      collectTarget: ReturnType<typeof resolveCollectionTarget>;
       strategy: ReturnType<typeof strategyView> | null;
     };
     const groupsMap = new Map<string, PendingGroup>();
@@ -7780,6 +7770,7 @@ tradePaymentRoutes.get('/collection/pendingList', async (c) => {
         chainId: r.chainId, token: symbol, rowCount: 0, totalAmount: 0,
         reachedCount: 0, reachedAmount: 0, overCount: 0,
         notActivatedCount: 0, failedBackCount: 0, gasEstUsd: 0, gasEstUsdKnown: true,
+        collectTarget: resolveCollectionTarget(c.env, r.chainId, solCollectWallet?.address),
         strategy: st ? strategyView(st) : null,
       };
       const amt = parseFloat(r.pendingAmount ?? '0');
@@ -8108,6 +8099,24 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
       });
     }
 
+    // 资金任务落库前解析执行器实际使用的可信归集目标。目标只来自平台钱包表/环境配置，
+    // 不接受请求体地址；缺配置时在创建任务前 fail-closed，避免弹窗确认的是空目标。
+    const solCollectWallet = await getPlatformWallet(c.env, PlatformWalletType.SOL_COLLECT).catch(() => null);
+    const collectTargetByGroup = new Map<string, ReturnType<typeof resolveCollectionTarget>>();
+    for (const g of groups.values()) {
+      const target = resolveCollectionTarget(c.env, g.chainId, solCollectWallet?.address);
+      if (!target.address) {
+        return c.json({
+          success: false,
+          code: 503,
+          errCode: 'COLLECTION_TARGET_NOT_CONFIGURED',
+          msg: `${g.chainId}_${g.token} collection target is not configured`,
+          data: { chainId: g.chainId, token: g.token, collectTarget: target },
+        }, 503);
+      }
+      collectTargetByGroup.set(`${g.chainId}__${g.token}`, target);
+    }
+
     // ⚠️ 2026-07-07 实测两次真实事故：ETH 5.258/5.361 USDT/USDC 手动归集广播成功、链上真实
     // 到账金库，但 collection_tasks/collection_transactions 完全空白。两次时间点都不对齐
     // 策略 5 分钟节奏（自动路径产生的记录全部完整），指向手动触发——本接口此前是裸 await
@@ -8120,10 +8129,22 @@ tradePaymentRoutes.post('/collection/manualCollect', async (c) => {
     // 实际 sweep 广播丢进 ctx.waitUntil 后台跑，响应只带 taskId 供前端轮询查明细/结果。
     const now = Date.now();
     const note = body.note == null ? null : String(body.note).trim().slice(0, 500) || null;
-    const tasks: Array<{ taskId: string; chainId: string; token: string; requestedWallets: number }> = [];
+    const tasks: Array<{
+      taskId: string;
+      chainId: string;
+      token: string;
+      requestedWallets: number;
+      collectTarget: ReturnType<typeof resolveCollectionTarget>;
+    }> = [];
     for (const g of groups.values()) {
       const taskId = genTaskId();
-      tasks.push({ taskId, chainId: g.chainId, token: g.token, requestedWallets: g.addresses.length });
+      tasks.push({
+        taskId,
+        chainId: g.chainId,
+        token: g.token,
+        requestedWallets: g.addresses.length,
+        collectTarget: collectTargetByGroup.get(`${g.chainId}__${g.token}`)!,
+      });
       await db.insert(collectionTasks).values({
         taskId, chainId: g.chainId, token: g.token, source: 'manual',
         totalWallets: 0, totalAmount: '0', successCount: 0, failCount: 0,
