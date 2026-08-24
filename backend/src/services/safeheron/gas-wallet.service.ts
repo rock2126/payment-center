@@ -122,13 +122,19 @@ function envDecimal(env: Env, key: keyof Env, fallback: string): Decimal {
 /**
  * 返回显式绑定的 Gas Wallet accountKey。
  * 禁止按账户列表自动选择：API Key 可能看见多个业务钱包，取第一条会误转资金。
- * 所有环境统一用 SAFEHERON_GAS_ACCOUNT_KEY（prod 在 wrangler.toml 顶层配置，
- * test/dev 用 wrangler secret）。
+ * test/dev 使用 SAFEHERON_GAS_ACCOUNT_KEY secret；生产使用 PROD_SAFEHERON_GAS_ACCOUNT_KEY secret。
+ * 保留标准名优先级，便于未来把生产无中断迁回统一命名。
  */
+export function resolveGasWalletAccountKey(env: Env): string | undefined {
+  return env.SAFEHERON_GAS_ACCOUNT_KEY?.trim()
+    || env.PROD_SAFEHERON_GAS_ACCOUNT_KEY?.trim()
+    || undefined;
+}
+
 export async function discoverGasWalletAccountKey(env: Env): Promise<string> {
-  const accountKey = env.SAFEHERON_GAS_ACCOUNT_KEY?.trim();
+  const accountKey = resolveGasWalletAccountKey(env);
   if (!accountKey) {
-    throw new Error('[GasWallet] SAFEHERON_GAS_ACCOUNT_KEY 未配置，拒绝自动选择业务钱包');
+    throw new Error('[GasWallet] SAFEHERON_GAS_ACCOUNT_KEY/PROD_SAFEHERON_GAS_ACCOUNT_KEY 未配置，拒绝自动选择业务钱包');
   }
   return accountKey;
 }

@@ -2,7 +2,7 @@ import type { Env } from '../index';
 import { getAccountBalance as getCatFeeAccountBalance } from './catfee-energy-rental';
 import { getTronSaveAccountBalance } from './tron-energy-rental';
 import { createAmlService } from './safeheron/aml.service';
-import { getGasWalletBalances } from './safeheron/gas-wallet.service';
+import { getGasWalletBalances, resolveGasWalletAccountKey } from './safeheron/gas-wallet.service';
 
 const CACHE_KEY = 'gas:monitor:external-balance-snapshot:v1';
 export const GAS_MONITOR_SNAPSHOT_FRESH_MS = 30_000;
@@ -95,13 +95,14 @@ export async function fetchGasMonitorExternalSnapshot(
   fetchers: GasMonitorSnapshotFetchers = defaultFetchers,
 ): Promise<GasMonitorExternalSnapshot> {
   const gasWalletPromise = (async (): Promise<GasMonitorExternalSnapshot['gasWallet']> => {
-    if (!env.SAFEHERON_GAS_ACCOUNT_KEY) {
+    const gasWalletAccountKey = resolveGasWalletAccountKey(env);
+    if (!gasWalletAccountKey) {
       return { accountKey: null, balances: [], error: 'SAFEHERON_GAS_ACCOUNT_KEY not configured' };
     }
     try {
       const balances = await fetchers.gasWallet(env, undefined, sourceSignal());
       return {
-        accountKey: env.SAFEHERON_GAS_ACCOUNT_KEY,
+        accountKey: gasWalletAccountKey,
         balances: balances.map((balance) => ({
           coinKey: balance.coinKey,
           balance: balance.availableBalance ?? balance.coinBalance ?? balance.balance ?? '0',
@@ -110,7 +111,7 @@ export async function fetchGasMonitorExternalSnapshot(
         error: null,
       };
     } catch (error) {
-      return { accountKey: env.SAFEHERON_GAS_ACCOUNT_KEY, balances: [], error: errorMessage(error, 'Safeheron Gas Wallet query failed') };
+      return { accountKey: gasWalletAccountKey, balances: [], error: errorMessage(error, 'Safeheron Gas Wallet query failed') };
     }
   })();
 

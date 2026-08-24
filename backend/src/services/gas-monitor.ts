@@ -3,7 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import type { Env } from '../index';
 import { gasMonitorAlerts, gasMonitorRules } from '../database/privy-schema';
 import { createAmlService } from './safeheron/aml.service';
-import { getGasWalletBalances } from './safeheron/gas-wallet.service';
+import { getGasWalletBalances, resolveGasWalletAccountKey } from './safeheron/gas-wallet.service';
 import { getAccountBalance as getCatFeeAccountBalance } from './catfee-energy-rental';
 import { getTronSaveAccountBalance } from './tron-energy-rental';
 import { getPrivyGasSponsorSpendToday } from '../utils/api-usage-tracker';
@@ -35,7 +35,7 @@ export async function collectGasMonitorMetrics(env: Env): Promise<GasMetricColle
 
   await Promise.all([
     capture('safeheron-gas-wallet', async () => {
-      if (!env.SAFEHERON_GAS_ACCOUNT_KEY) throw new Error('SAFEHERON_GAS_ACCOUNT_KEY not configured');
+      if (!resolveGasWalletAccountKey(env)) throw new Error('SAFEHERON_GAS_ACCOUNT_KEY not configured');
       const balances = await getGasWalletBalances(env);
       for (const balance of balances) {
         const value = Number(balance.availableBalance ?? balance.coinBalance ?? balance.balance ?? '0');

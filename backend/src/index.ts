@@ -228,6 +228,7 @@ export interface Env {
 	SAFEHERON_GAS_RSA_PRIVATE_KEY?: string;             // 己方为该 Key 生成的 RSA 私钥（PEM）
 	SAFEHERON_GAS_PLATFORM_PUBLIC_KEY?: string;         // Safeheron 为该 Key 下发的平台公钥（PEM）
 	SAFEHERON_GAS_ACCOUNT_KEY?: string;                 // 中央 Gas Wallet 的 Vault accountKey（必须显式设置）
+	PROD_SAFEHERON_GAS_ACCOUNT_KEY?: string;            // 生产无中断迁移后的专用 secret；test/dev 仍用标准名
 	GAS_WALLET_AUTO_TOPUP_ENABLED?: string;             // 缺省 false；仅显式 'true' 才允许自动补水
 	GAS_WALLET_ETH_MIN?: string;
 	GAS_WALLET_ETH_TOPUP?: string;

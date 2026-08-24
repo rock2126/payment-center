@@ -53,6 +53,7 @@ import {
   discoverGasWalletAccountKey,
   getGasWalletTargetWhitelists,
   resolveAccountAutoTopup,
+  resolveGasWalletAccountKey,
 } from '../src/services/safeheron/gas-wallet.service';
 
 const baseEnv = {
@@ -112,6 +113,16 @@ describe('Safeheron Gas Wallet monitoring', () => {
     await expect(discoverGasWalletAccountKey({} as any)).rejects.toThrow(
       'SAFEHERON_GAS_ACCOUNT_KEY',
     );
+  });
+
+  it('uses the production migration secret without overriding the standard test/dev binding', () => {
+    expect(resolveGasWalletAccountKey({
+      SAFEHERON_GAS_ACCOUNT_KEY: 'test-account',
+      PROD_SAFEHERON_GAS_ACCOUNT_KEY: 'prod-account',
+    } as any)).toBe('test-account');
+    expect(resolveGasWalletAccountKey({
+      PROD_SAFEHERON_GAS_ACCOUNT_KEY: 'prod-account',
+    } as any)).toBe('prod-account');
   });
 
   it('keeps a disabled database rule from falling back to the global auto-topup switch', () => {

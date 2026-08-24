@@ -58,6 +58,7 @@
 | `SAFEHERON_GAS_API_KEY` | Gas Wallet 专用 API Key |
 | `SAFEHERON_GAS_RSA_PRIVATE_KEY` | 该 Key 的我方 RSA 私钥（PEM） |
 | `SAFEHERON_GAS_PLATFORM_PUBLIC_KEY` | 该 Key 的平台公钥（PEM） |
+| `PROD_SAFEHERON_GAS_ACCOUNT_KEY` | 生产中央 Gas Wallet 的 Vault accountKey；test/dev 使用各自的 `SAFEHERON_GAS_ACCOUNT_KEY` |
 
 ### 6. Safeheron — 出金热钱包（L1 小额自动 / L2 大额人工审批）
 
@@ -185,7 +186,6 @@ L2 = Mullet withdrawal L2（accountsppkr3e0nylhuzv5h7ec70fb53803002），大额�
 |---|---|
 | `LARK_ERROR_WEBHOOK_URL` | **生产错误告警静默不发**（代码未配置时跳过发送，只打 warning） |
 | `LARK_POLICY_AUDIT_WEBHOOK_URL` | Privy policy 巡检告警不发（回退错误群，但错误群 URL 也缺失） |
-| `SAFEHERON_GAS_ACCOUNT_KEY` | 注释标注"必须显式固定"；缺失时 Gas Wallet 自动资助会拒绝转账 |
 | `CATFEE_RECHARGE_WHITELIST_KEY` | CatFee TRX 自动充值需 Safeheron 白名单 key |
 | `SUBGRAPH_AUTH_TOKEN` | Subgraph 鉴权（如仍在用 BSC subgraph） |
 | `SAFEHERON_WARM_WALLET_ID` / `SAFEHERON_WARM_WALLET_SOLANA_ADDRESS` | 温钱包通道（是否需要取决于功能是否启用） |
