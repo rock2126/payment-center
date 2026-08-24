@@ -593,6 +593,8 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 归集目标不接受请求体传入：服务端只从平台钱包表和受信环境配置解析执行器真实目标。目标缺失时在创建任务前返回 503 `COLLECTION_TARGET_NOT_CONFIGURED`，不会创建任务或触发资金动作。
 
+EVM Gas Sponsorship 的广播响应允许暂时没有链上 `txHash`。后端会持久化 Privy `transaction_id/user_operation_hash`，任务保持确认中；回执巡检先按 `transaction_id` 查询最终 `transaction_hash`，写回归集与 Gas 明细后再查询链上回执。只有既无 txHash 又无 Privy 恢复键的异常记录才返回 `MISSING_TX_HASH`，不会再把正常 sponsored 中间态误判失败。
+
 **行为与返回**：
 
 - 前置校验失败的地址（未登记 / TRON 未激活且赞助钱包余额不足）进入 `data.precheckFailed`（含原因），不建任务；

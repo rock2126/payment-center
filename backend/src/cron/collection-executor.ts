@@ -378,6 +378,8 @@ export async function executeCollection(env: Env, params: ExecuteCollectionParam
         taskId,
         tradeAccountId: r.userId ?? null,
         txHash:         r.txHash,
+        providerTxId:   r.providerTxId ?? null,
+        userOperationHash: r.userOperationHash ?? null,
         fromAddress:    r.fromAddress,
         toWallet:       r.toWallet,
         amount:         r.amountMicro,

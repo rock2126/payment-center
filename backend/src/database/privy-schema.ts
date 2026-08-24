@@ -867,6 +867,8 @@ export const collectionTransactions = sqliteTable("collection_transactions", {
   tradeAccountId:  text("trade_account_id"),               // 交易账户ID
   signature:       text("signature"),                      // Solana 签名
   txHash:          text("tx_hash"),                        // TxHash
+  providerTxId:    text("provider_tx_id"),                 // Privy transaction_id（sponsored EVM 最终 hash 查询键）
+  userOperationHash: text("user_operation_hash"),          // Privy sponsored EVM user_operation_hash
   fromAddress:     text("from_address"),                   // 发起地址
   toWallet:        text("to_wallet"),                      // 归集到账钱包地址
   amount:          text("amount").notNull().default("0"),  // 归集数量（USDC，6位精度字符串）
@@ -883,6 +885,7 @@ export const collectionTransactions = sqliteTable("collection_transactions", {
   idxTaskId:    index("idx_ct_task_id").on(t.taskId),
   idxSignature: index("idx_ct_signature").on(t.signature),
   idxTxHash:    index("idx_ct_tx_hash").on(t.txHash),
+  uniqProviderTxId: uniqueIndex("idx_ct_provider_tx_id").on(t.providerTxId),
   idxStatus:    index("idx_ct_status").on(t.status),
   idxCollectedAt: index("idx_ct_collected_at").on(t.collectedAt),
 }));

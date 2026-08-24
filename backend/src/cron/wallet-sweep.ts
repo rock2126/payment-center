@@ -19,6 +19,7 @@ import { userDepositAddresses } from '../database/privy-schema';
 import { checkWalletDeposits } from '../routes/deposit-monitor';
 import { consolidateUsdt, consolidateUsdc } from '../services/deposit-issuance';
 import { isPrivySponsorEnabled, isSafeToFallback } from '../services/privy-sponsor';
+import { normalizePrivyBroadcastIdentity, type PrivyEvmBroadcastResult } from '../services/privy-transaction-tracking';
 
 // ── 策略驱动归集：每钱包结果回收（sink）+ 选择条件 ───────────────────────────
 //
@@ -37,6 +38,8 @@ export interface SweepRecord {
   toWallet:    string;
   amountMicro: string;             // 6 位微单位字符串
   txHash:      string | null;
+  providerTxId?: string | null;
+  userOperationHash?: string | null;
   gasFee:      string | null;
   gasProvider?: 'privy-gas-sponsorship' | 'catfee' | 'tronsave' | 'unknown';
   errCode?: string;
@@ -698,7 +701,7 @@ export async function sweepEvmNative(env: Env, opts?: SweepOpts): Promise<{ swep
       }
       try {
         let sendWei = 0n;
-        let result: { hash?: string | null } | null = null;
+        let result: PrivyEvmBroadcastResult | null = null;
 
         // 默认走 Privy 原生 sponsor（EIP-7702 paymaster 代付 gas）：原生余额可全额归集，
         // 不再本地扣 gas。被 Privy 明确 4xx 拒绝（未广播）才回落自付 gas 老路径。
@@ -755,13 +758,21 @@ export async function sweepEvmNative(env: Env, opts?: SweepOpts): Promise<{ swep
           );
         }
 
-        // 广播后立刻落库（confirming），回执/实付手续费由 reconciler 异步推进
-        console.log(`[WalletSweep:EVM-NATIVE] 📤 已广播 ${chain.chainId} ${w.address.slice(0,12)}… ${Number(sendWei) / 1e18} ${symbol} → LB tx=${result.hash}`);
+        const identity = normalizePrivyBroadcastIdentity(result);
+        if (!identity.txHash && !identity.providerTxId) {
+          throw new Error(`Privy sendTransaction returned neither hash nor transaction_id (${chain.chainId}:${w.address})`);
+        }
+        // Sponsored EVM 广播时 hash 可为空；transaction_id/user_operation_hash 必须一并落库，
+        // 由 receipt reconciler 查询 Privy 交易并恢复最终链上 hash。
+        console.log(`[WalletSweep:EVM-NATIVE] 📤 已广播 ${chain.chainId} ${w.address.slice(0,12)}… ${Number(sendWei) / 1e18} ${symbol} → LB tx=${identity.txHash ?? 'pending-privy-hash'} providerTxId=${identity.providerTxId ?? '-'}`);
         await opts?.sink?.({
           chainId: chain.chainId, token: symbol, userId: w.userId ?? undefined,
           fromAddress: w.address, toWallet: lbAddress,
           amountMicro: (sendWei / 10n ** 12n).toString(), // 18位折算6位微单位，与稳定币记账口径一致
-          txHash: result.hash ?? null, gasFee: null,
+          txHash: identity.txHash,
+          providerTxId: identity.providerTxId,
+          userOperationHash: identity.userOperationHash,
+          gasFee: null,
           status: 'on_chain_confirming',
         });
         swept++;
@@ -1229,7 +1240,7 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
             authorization_context: auth,
           } as const;
 
-          let result: { hash?: string | null } | null = null;
+          let result: PrivyEvmBroadcastResult | null = null;
           if (sponsorOn) {
             try {
               result = await withTimeout(
@@ -1262,15 +1273,22 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
             );
           }
 
-          // 广播后立刻落库（confirming），回执/实付手续费由 reconciler 异步推进——不在此轮询回执
-          //（回执轮询 6~36s 曾让 HTTP tick 被客户端超时截断，广播成功但账全丢）
-          console.log(`[WalletSweep:EVM-TOKEN] 📤 已广播 ${chain.chainId} ${w.address.slice(0,10)}… ${Number(balance) / 10 ** token.decimals} ${token.symbol} → LB tx=${result.hash}`);
+          const identity = normalizePrivyBroadcastIdentity(result);
+          if (!identity.txHash && !identity.providerTxId) {
+            throw new Error(`Privy sendTransaction returned neither hash nor transaction_id (${chain.chainId}:${token.symbol}:${w.address})`);
+          }
+          // 广播后立刻落库（confirming），回执/实付手续费由 reconciler 异步推进——不在此轮询回执。
+          // Sponsor 返回的 hash 按官方契约为空，必须保存 transaction_id 供后续恢复最终 hash。
+          console.log(`[WalletSweep:EVM-TOKEN] 📤 已广播 ${chain.chainId} ${w.address.slice(0,10)}… ${Number(balance) / 10 ** token.decimals} ${token.symbol} → LB tx=${identity.txHash ?? 'pending-privy-hash'} providerTxId=${identity.providerTxId ?? '-'}`);
           await opts?.sink?.({
             chainId: chain.chainId, token: token.symbol, userId: w.userId ?? undefined,
             fromAddress: w.address, toWallet: lbAddress,
             // 统一折算成 6 位微单位记账（token.decimals 可能为 18，按地板除）
             amountMicro: String(token.decimals >= 6 ? balance / 10n ** BigInt(token.decimals - 6) : balance * 10n ** BigInt(6 - token.decimals)),
-            txHash: result.hash ?? null, gasFee: null,
+            txHash: identity.txHash,
+            providerTxId: identity.providerTxId,
+            userOperationHash: identity.userOperationHash,
+            gasFee: null,
             status: 'on_chain_confirming',
           });
           swept++;

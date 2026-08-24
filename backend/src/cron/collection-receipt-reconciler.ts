@@ -16,11 +16,13 @@
 
 import { drizzle } from 'drizzle-orm/d1';
 import { eq } from 'drizzle-orm';
+import { PrivyClient } from '@privy-io/node';
 import type { Env } from '../index';
 import { collectionTasks, collectionTransactions, gasTransactions } from '../database/privy-schema';
 import { toGasDisplay } from '../utils/chain-gas-display';
 import { applyFailStreakUpdates } from './collection-executor';
 import type { SweepRecord } from './wallet-sweep';
+import { classifyPrivyTrackedTransaction } from '../services/privy-transaction-tracking';
 
 const BATCH = 25;
 const STALE_MS_SOL = 10 * 60_000;
@@ -142,6 +144,7 @@ export async function reconcileCollectionReceipts(env: Env): Promise<{ scanned: 
     txId:        collectionTransactions.txId,
     taskId:      collectionTransactions.taskId,
     txHash:      collectionTransactions.txHash,
+    providerTxId: collectionTransactions.providerTxId,
     fromAddress: collectionTransactions.fromAddress,
     collectedAt: collectionTransactions.collectedAt,
     gasFee:      collectionTransactions.gasFee,
@@ -157,20 +160,52 @@ export async function reconcileCollectionReceipts(env: Env): Promise<{ scanned: 
 
   const touchedTasks = new Set<string>();
   const finalizedByGroup = new Map<string, SweepRecord[]>(); // `${chainId}|${token}` → 终态记录（熔断计数用）
+  let privyClient: PrivyClient | null = null;
+  const getPrivyClient = () => {
+    privyClient ??= new PrivyClient({ appId: env.PRIVY_APP_ID || '', appSecret: env.PRIVY_APP_SECRET || '' });
+    return privyClient;
+  };
 
   for (const r of rows) {
     const chain = (r.chainId || '').toUpperCase();
+    let effectiveTxHash = r.txHash?.trim() || null;
     let verdict: Verdict = null;
     try {
-      if (!r.txHash) verdict = {
+      // Sponsored EVM 广播阶段 hash 按 Privy 契约为空。先用 transaction_id 查询最终 hash，
+      // 不能把这种正常中间态误判为 MISSING_TX_HASH。
+      if (!effectiveTxHash && r.providerTxId) {
+        const tracked = classifyPrivyTrackedTransaction(
+          await getPrivyClient().transactions().get(r.providerTxId),
+        );
+        if (tracked.kind === 'hash') {
+          effectiveTxHash = tracked.txHash;
+          // hash 一旦拿到立即写穿两张明细表；即使后续链上 receipt 暂未可见，下轮也无需再次查 Privy。
+          await db.batch([
+            db.update(collectionTransactions)
+              .set({ txHash: effectiveTxHash, updatedAt: Date.now() })
+              .where(eq(collectionTransactions.txId, r.txId)),
+            db.update(gasTransactions)
+              .set({ txHash: effectiveTxHash, updatedAt: Date.now() })
+              .where(eq(gasTransactions.txId, r.txId)),
+          ]);
+          console.log(`[ReceiptReconcile] recovered Privy chain hash providerTxId=${r.providerTxId} tx=${effectiveTxHash.slice(0, 16)}…`);
+        } else if (tracked.kind === 'failed') {
+          verdict = {
+            final: 'confirmation_failed', gasFee: null, blockTimeMs: null,
+            errCode: tracked.errCode, errMsg: tracked.errMsg,
+          };
+        }
+      }
+
+      if (!verdict && !effectiveTxHash && !r.providerTxId) verdict = {
         final: 'confirmation_failed', gasFee: null, blockTimeMs: null,
-        errCode: 'MISSING_TX_HASH', errMsg: '确认中记录缺少交易哈希',
-      }; // confirming 却无 hash，异常数据直接判失败
-      else if (chain === 'SOL') verdict = await checkSol(env, r.txHash);
-      else if (chain === 'TRON') verdict = await checkTron(env, r.txHash);
-      else verdict = await checkEvm(env, chain, r.txHash); // ETH / BSC / BSC_BNB
+        errCode: 'MISSING_TX_HASH', errMsg: '确认中记录缺少交易哈希和 Privy transaction_id',
+      }; // legacy/异常数据：既无 hash 又无恢复键才是真缺失
+      else if (!verdict && effectiveTxHash && chain === 'SOL') verdict = await checkSol(env, effectiveTxHash);
+      else if (!verdict && effectiveTxHash && chain === 'TRON') verdict = await checkTron(env, effectiveTxHash);
+      else if (!verdict && effectiveTxHash) verdict = await checkEvm(env, chain, effectiveTxHash); // ETH / BSC / BSC_BNB
     } catch (e: any) {
-      console.warn(`[ReceiptReconcile] ${chain} ${r.txHash?.slice(0, 12)}… 回执查询失败（下轮重试）: ${e.message}`);
+      console.warn(`[ReceiptReconcile] ${chain} ${effectiveTxHash?.slice(0, 12) ?? r.providerTxId ?? '-'}… 回执/Privy 查询失败（下轮重试）: ${e.message}`);
       out.pending++;
       continue;
     }
@@ -200,6 +235,7 @@ export async function reconcileCollectionReceipts(env: Env): Promise<{ scanned: 
       await db.update(collectionTransactions)
         .set({
           status: verdict.final,
+          ...(effectiveTxHash ? { txHash: effectiveTxHash } : {}),
           ...(gasFeeUpdate != null ? { gasFee: gasFeeUpdate } : {}),
           errCode: verdict.final === 'confirmation_failed' ? (verdict.errCode ?? 'CHAIN_CONFIRMATION_FAILED') : null,
           errMsg: verdict.final === 'confirmation_failed' ? (verdict.errMsg ?? '链上确认失败') : null,
@@ -219,7 +255,7 @@ export async function reconcileCollectionReceipts(env: Env): Promise<{ scanned: 
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         await db.update(gasTransactions)
-          .set({ status: verdict.final, ...(disp ? { gasAmount: disp.amount } : {}), updatedAt: Date.now() })
+          .set({ status: verdict.final, ...(effectiveTxHash ? { txHash: effectiveTxHash } : {}), ...(disp ? { gasAmount: disp.amount } : {}), updatedAt: Date.now() })
           .where(eq(gasTransactions.txId, r.txId));
         break;
       } catch (e: any) {
@@ -237,9 +273,9 @@ export async function reconcileCollectionReceipts(env: Env): Promise<{ scanned: 
     if (!finalizedByGroup.has(gk)) finalizedByGroup.set(gk, []);
     finalizedByGroup.get(gk)!.push({
       chainId: r.chainId!, token: r.token!, fromAddress: r.fromAddress ?? '',
-      toWallet: '', amountMicro: '0', txHash: r.txHash, gasFee: null, status: verdict.final,
+      toWallet: '', amountMicro: '0', txHash: effectiveTxHash, gasFee: null, status: verdict.final,
     });
-    console.log(`[ReceiptReconcile] ${verdict.final === 'confirmed' ? '✅' : '❌'} ${chain}/${r.token} ${r.txHash?.slice(0, 16)}… → ${verdict.final}`);
+    console.log(`[ReceiptReconcile] ${verdict.final === 'confirmed' ? '✅' : '❌'} ${chain}/${r.token} ${effectiveTxHash?.slice(0, 16) ?? r.providerTxId ?? '-'}… → ${verdict.final}`);
   }
 
   for (const taskId of touchedTasks) {
