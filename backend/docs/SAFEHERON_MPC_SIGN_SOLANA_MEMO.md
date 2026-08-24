@@ -163,27 +163,56 @@ sign-only」一步换成 Safeheron MPC Sign：
 改造后 `payoutMusdFromPlatform` 从「托管转账」变为「自拼交易 + MPC 托管签名」，
 Java 传的 memo 原样上链，与 changeType=3 对齐。
 
-### 4.1 代码已落地（2026-07-06）
+### 4.1 初版代码（2026-07-06，历史）
 
 - `services/safeheron/mpcsign.service.ts` — MPC Sign API 封装
   （create ed25519 / one / 轮询；9001 复用、9028 识别）
 - `services/platform-payout.ts` — `payoutMusdWithMemoMpcSign`
-  （拼交易 + MPC 签名 + Ankr 广播 + blockhash 过期重签一次），并接入
+  （拼交易 + MPC 签名 + Ankr 广播 + blockhash 过期重签），并接入
   `payoutMusdFromPlatform`：**changeType=4 和 6（返佣/赠金）共用此入口**，
   三个金库（musd_ld / musd_agent / musd_activity）自动生效
 - 开关：`MPC_SIGN_PAYOUT_ENABLED=true`（Worker 环境变量）。
   未开 flag 或 Safeheron 返回 9028（policy 未开通）→ 自动回落托管转账（无 memo），
   发放不中断；**签名请求一旦创建成功则不再回落**（防双发），抛错交上游同 txKey 重试
-- 幂等（无 KV/D1，两层确定性）：customerRefId 从 txKey 确定派生，崩溃重试撞 9001
-  → 从 Safeheron 记录取回原 message+签名重建同一笔交易；Ed25519 签名确定性 ⇒
-  重建交易的 txHash 跨重试稳定，广播前 getSignatureStatuses 查重，Solana 亦按签名去重。
-  仅 blockhash 过期换 message 时才启用 `_r2` 新 refId
+- 初版幂等依赖 customerRefId + 9001 复用 + 链上签名查重；后续安全加固见下节。
 - 已验证：tsc 0 报错；web3.js 层 message hex 往返 / addSignature 部分签名 /
   Ed25519 确定性 / 序列化广播格式 5 项 node 实测通过
 
-## 5. 必须处理的两个坑
+### 4.2 API Co-Signer 1/1 迁移（2026-08-24）
 
-### 5.1 Blockhash 时效 vs 审批延迟
+Safeheron MPC Sign 审批节点已确认改为 **API Co-Signer 1/1 自动审批**。原先为人工
+2/4 引入的“每个 txKey 新建一个 durable nonce 账户”不再适合：每单永久锁定约
+0.00145 SOL，历史实现又没有终态关户，最终会持续抽干共享 faucet。
+
+当前实现：
+
+- **新 txKey**：使用普通 recent blockhash，不创建 nonce 账户；
+- **历史在途 txKey**：先探测按旧规则确定性派生的 nonce 账户；账户存在则继续生成
+  nonceAdvance message，且对 Safeheron 9001 取回的旧 message 按其实际首指令识别，
+  不会把仍可落链的旧 nonce 签名误当过期后再签第二笔；
+- **业务 intent 先落库**：迁移 `0018_mpc_payout_intents.sql` 新增
+  `mpc_payout_intents`。每个 customerRefId 的 source、destination、mint、微单位金额、
+  精确 message bytes 在调用 `/mpcsign/create` 前写入；并发请求统一使用首个落库的
+  canonical message；
+- **Co-Signer 精确绑定**：MPC_SIGN 只有在 customerRefId 存在 pending/submitted intent，
+  且 message hash、金库、收款人、mint、金额全部一致时才 APPROVE；未知 intent 默认 REJECT；
+  intent 默认 24 小时过期（可用 `MPC_PAYOUT_INTENT_MAX_AGE_MS` 收紧）；
+- **广播防双发**：发送前通过 D1 短租约串行化。同一签名可安全重投；HTTP 响应丢失时
+  保持 broadcasting 并停止换槽，只有“从未广播且 blockhash 已确定失效”才创建 `_rN`；
+- 这次迁移只停止新 nonce 租金继续增长。历史 nonce 账户必须在对应业务和所有签名槽
+  完全终态后再分批关户回收，不能在仍有待签/已签交易时直接关闭。
+
+发布顺序：
+
+1. 对生产和 test D1 执行 `drizzle/safeheron/0018_mpc_payout_intents.sql`；
+2. 再部署 Worker（代码虽有缺表自建兜底，正式发布仍应先迁移）；
+3. 用小额 MUSD 发放确认日志为 `messageMode=recent (API Co-Signer 1/1)`；
+4. 验证 Co-Signer callback APPROVE、Safeheron COMPLETED、Ankr 广播和 Java 最终回调；
+5. 若日志出现 `messageMode=durable legacyNonce=...`，说明该 txKey 属于旧在途单，保持兼容处理。
+
+## 5. 时效与审批安全
+
+### 5.1 Blockhash 时效 vs 自动审批延迟
 
 Solana blockhash 有效期约 60–90 秒，而每笔 MPC Sign 都过 Safeheron 审批流。
 
@@ -196,18 +225,22 @@ Solana blockhash 有效期约 60–90 秒，而每笔 MPC Sign 都过 Safeheron 
     approval result，单次 ~0.5s）
   - 即 MPC Sign 的审批基础设施已就绪，开通 policy 时 Approval node 直接指定
     这个 Co-Signer；自动审批下签名一般 10–30 秒返回
-- 仍需**过期兜底**：签名返回后广播失败（blockhash expired）→ 重建交易 + 新
-  customerRefId 重新请求签名
-- 不想赌时效可上 durable nonce，但复杂度高；建议先「自动批 + 过期重签」
+- 仍需**过期兜底**：签名返回后先查链上 signature，再用 isBlockhashValid 判断；仅当
+  旧签名从未广播且已确定过期，才用新 customerRefId 重建 message；
+- 广播请求结果未知时禁止自动重签，否则旧交易晚到会造成双发；
+- durable nonce 只保留给迁移前已存在 nonce 账户的历史 txKey，不再为新业务创建。
 
-### 5.2 Co-Signer 现在对 MPC_SIGN 是无脑放行
+### 5.2 Co-Signer MPC_SIGN 审批（已加固）
 
-`backend/src/services/safeheron/cosigner.ts:107-109`：非 TRANSACTION 类型（含
-MPC_SIGN）默认 APPROVE，注释写的是「如 MPC_SIGN 测试」。开通后这就是**生产盲签
-放行**，等于拆掉 Safeheron 审批防线。上线前必须收紧：
+`backend/src/services/safeheron/cosigner.ts` 已改为 fail-closed：反序列化 Solana v0
+message，校验允许的 program、金库、MUSD mint、收款地址和金额，并与
+`mpc_payout_intents` 中 customerRefId 对应的精确业务意图绑定；任一项不一致即 REJECT。
 
-- MPC_SIGN 审批回调里校验 `customerRefId` 对应一笔真实待结算的 payout 单
-- 金额、目标地址与业务单匹配才 APPROVE，否则 REJECT
+- `customerRefId` 必须在 Safeheron create 前落库；
+- 金额使用 bigint 微单位比较，不经过浮点；
+- 目标必须同时是 intent 指定地址和已登记用户/平台地址；
+- 不允许未知 program 或 Approve/SetAuthority/Burn/CloseAccount 等额外 Token 指令；
+- 额度闸门与 callback 决定缓存继续生效。
 - 注意：MPC Sign 在 Safeheron 后台只是「签名记录」不是交易记录，**绕过其
   AML/额度策略/余额展示**——这些风控要自己在回调里补
 

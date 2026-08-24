@@ -36,6 +36,7 @@ import type { Env } from '../../index';
 import { getSolPriceUsd } from '../../utils/sol-price';
 import { getEvmNativePriceUsd } from '../../utils/evm-price';
 import { getTrxPriceUsd } from '../../utils/trx-price';
+import { getMpcPayoutIntent, sha256HexOfMessageData } from './mpc-payout-intent';
 
 export type ApprovalDecision = 'APPROVE' | 'REJECT';
 
@@ -573,6 +574,39 @@ async function evaluateMpcSignApproval(
   if (!parsed.ok) return reject(parsed.reason);
 
   const transfer = parsed.transfer;
+  const customerRefId = String(detail?.customerRefId ?? '').trim();
+  if (!customerRefId) return reject('缺少 customerRefId，无法绑定真实 payout 业务单');
+  const intent = await getMpcPayoutIntent(env, customerRefId);
+  if (!intent) return reject(`customerRefId=${customerRefId} 不存在已持久化的 MPC payout intent`);
+  if (!['pending', 'submitted'].includes(intent.status)) {
+    return reject(`customerRefId=${customerRefId} intent 状态 ${intent.status} 不允许新审批`);
+  }
+  const configuredMaxAge = Number((env as any).MPC_PAYOUT_INTENT_MAX_AGE_MS ?? 86_400_000);
+  const maxIntentAgeMs = Number.isFinite(configuredMaxAge) && configuredMaxAge > 0
+    ? configuredMaxAge
+    : 86_400_000;
+  if (!Number.isFinite(intent.createdAt) || Date.now() - intent.createdAt > maxIntentAgeMs) {
+    return reject(`customerRefId=${customerRefId} intent 已超过自动审批有效期`);
+  }
+  const messageSha256 = await sha256HexOfMessageData(dataList[0]!.data);
+  if (intent.messageSha256 !== messageSha256) {
+    return reject(`customerRefId=${customerRefId} 被签 message 与业务 intent 不一致`);
+  }
+  if (intent.sourceAccountKey !== sourceAccountKey) {
+    return reject(`customerRefId=${customerRefId} sourceAccountKey 与业务 intent 不一致`);
+  }
+  if (intent.vaultAddress !== vaultAddress || intent.vaultAddress !== transfer.authority) {
+    return reject(`customerRefId=${customerRefId} source vault 与业务 intent 不一致`);
+  }
+  if (intent.destinationAddress !== parsed.destOwner) {
+    return reject(`customerRefId=${customerRefId} destination 与业务 intent 不一致`);
+  }
+  if (intent.mintAddress !== transfer.mint) {
+    return reject(`customerRefId=${customerRefId} mint 与业务 intent 不一致`);
+  }
+  if (intent.amountBaseUnits !== transfer.rawAmount.toString()) {
+    return reject(`customerRefId=${customerRefId} amount 与业务 intent 不一致`);
+  }
   if (!(await isTrustedDestination(env, parsed.destOwner))) {
     return reject(`目标地址 ${parsed.destOwner} 不在白名单且不是已知用户/平台地址`);
   }
@@ -599,7 +633,7 @@ type ParseResult =
  * 反序列化并逐条校验平台发放交易的 Solana message。
  *
  * 允许的指令集合严格对齐 platform-payout.ts / mpcSignPayoutAttempt 实际构造的那几条：
- *   SystemProgram.nonceAdvance（durable nonce，必须是首条，指令码 4）
+ *   SystemProgram.nonceAdvance（仅兼容历史 durable nonce；出现时必须是首条，指令码 4）
  *   AssociatedToken 幂等建账（源/目标 ATA）
  *   SPL Token Transfer / TransferChecked（恰好 1 条）
  *   Memo（业务明细上链）
@@ -651,6 +685,7 @@ async function parseSolanaPayoutMessage(
         if (data.length < 4) return { ok: false, reason: `指令 #${i} System 指令数据过短` };
         const code = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(0, true);
         if (code !== 4) return { ok: false, reason: `指令 #${i} 只允许 System nonceAdvance（实际指令码 ${code}）` };
+        if (i !== 0) return { ok: false, reason: `指令 #${i} nonceAdvance 必须位于首条` };
         break;
       }
       case SOLANA_PROGRAMS.ATA: {

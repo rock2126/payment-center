@@ -161,3 +161,29 @@ export const safeheronCallbackSeen = sqliteTable('safeheron_callback_seen', {
 }, (table) => [
   index('idx_sf_callback_seen_at').on(table.seenAt),
 ]);
+
+/** Safeheron MPC Sign 创建前持久化的精确业务意图（Co-Signer 1/1 自动审批依据）。 */
+export const mpcPayoutIntents = sqliteTable('mpc_payout_intents', {
+  customerRefId: text('customer_ref_id').primaryKey(),
+  txKey: text('tx_key').notNull(),
+  sourceAccountKey: text('source_account_key').notNull(),
+  vaultAddress: text('vault_address').notNull(),
+  destinationAddress: text('destination_address').notNull(),
+  mintAddress: text('mint_address').notNull(),
+  amountBaseUnits: text('amount_base_units').notNull(),
+  messageMode: text('message_mode').notNull(),            // recent | durable(legacy)
+  messageDataHex: text('message_data_hex').notNull(),
+  messageSha256: text('message_sha256').notNull(),
+  recentBlockhash: text('recent_blockhash').notNull(),
+  lastValidBlockHeight: integer('last_valid_block_height'),
+  status: text('status').notNull().default('pending'),
+  safeheronTxKey: text('safeheron_tx_key'),
+  txHash: text('tx_hash'),
+  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
+    .$defaultFn(() => new Date()),
+  updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull()
+    .$defaultFn(() => new Date()),
+}, (table) => [
+  index('idx_mpc_payout_intents_tx_key').on(table.txKey),
+  index('idx_mpc_payout_intents_status').on(table.status, table.updatedAt),
+]);
