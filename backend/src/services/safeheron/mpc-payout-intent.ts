@@ -31,6 +31,7 @@ export interface MpcPayoutIntent extends MpcPayoutIntentBusiness {
   status: MpcPayoutIntentStatus;
   safeheronTxKey: string | null;
   txHash: string | null;
+  terminalReason: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -42,44 +43,18 @@ export interface PrepareMpcPayoutIntentInput extends MpcPayoutIntentBusiness {
   lastValidBlockHeight?: number | null;
 }
 
-const TABLE_DDL = `CREATE TABLE IF NOT EXISTS mpc_payout_intents (
-  customer_ref_id TEXT PRIMARY KEY,
-  tx_key TEXT NOT NULL,
-  source_account_key TEXT NOT NULL,
-  vault_address TEXT NOT NULL,
-  destination_address TEXT NOT NULL,
-  mint_address TEXT NOT NULL,
-  amount_base_units TEXT NOT NULL,
-  message_mode TEXT NOT NULL CHECK (message_mode IN ('recent', 'durable')),
-  message_data_hex TEXT NOT NULL,
-  message_sha256 TEXT NOT NULL,
-  recent_blockhash TEXT NOT NULL,
-  last_valid_block_height INTEGER,
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN (
-    'pending', 'submitted', 'signed', 'broadcasting', 'expired',
-    'rejected', 'cancelled', 'failed', 'completed'
-  )),
-  safeheron_tx_key TEXT,
-  tx_hash TEXT,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-)`;
+const KEY_PREFIX = 'mpc:payout:intent:';
+const KEY_PREFIX_END = 'mpc:payout:intent;';
 
-const INDEX_DDLS = [
-  'CREATE INDEX IF NOT EXISTS idx_mpc_payout_intents_tx_key ON mpc_payout_intents(tx_key)',
-  'CREATE INDEX IF NOT EXISTS idx_mpc_payout_intents_status ON mpc_payout_intents(status, updated_at)',
-];
+export function mpcPayoutIntentKey(customerRefId: string): string {
+  return `${KEY_PREFIX}${customerRefId}`;
+}
 
 function requireDb(env: Env): D1Database {
   if (!env.D1_SAFEHERON_DATABASE) {
     throw new Error('[MpcPayoutIntent] D1_SAFEHERON_DATABASE is required before creating a Safeheron MPC Sign request');
   }
   return env.D1_SAFEHERON_DATABASE;
-}
-
-async function ensureTable(db: D1Database): Promise<void> {
-  await db.prepare(TABLE_DDL).run();
-  for (const ddl of INDEX_DDLS) await db.prepare(ddl).run();
 }
 
 function normalizeHex(raw: string): string {
@@ -102,37 +77,43 @@ export async function sha256HexOfMessageData(messageDataHex: string): Promise<st
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function rowToIntent(row: Record<string, unknown>): MpcPayoutIntent {
+function parseIntent(value: string, key: string): MpcPayoutIntent {
+  let parsed: any;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error(`[MpcPayoutIntent] corrupt JSON in kv_store key=${key}`);
+  }
+  if (!parsed || typeof parsed !== 'object' || typeof parsed.customerRefId !== 'string') {
+    throw new Error(`[MpcPayoutIntent] invalid intent payload in kv_store key=${key}`);
+  }
   return {
-    txKey: String(row.tx_key),
-    customerRefId: String(row.customer_ref_id),
-    sourceAccountKey: String(row.source_account_key),
-    vaultAddress: String(row.vault_address),
-    destinationAddress: String(row.destination_address),
-    mintAddress: String(row.mint_address),
-    amountBaseUnits: String(row.amount_base_units),
-    messageMode: String(row.message_mode) as MpcPayoutMessageMode,
-    messageDataHex: String(row.message_data_hex),
-    messageSha256: String(row.message_sha256),
-    recentBlockhash: String(row.recent_blockhash),
-    lastValidBlockHeight: row.last_valid_block_height == null ? null : Number(row.last_valid_block_height),
-    status: String(row.status) as MpcPayoutIntentStatus,
-    safeheronTxKey: row.safeheron_tx_key == null ? null : String(row.safeheron_tx_key),
-    txHash: row.tx_hash == null ? null : String(row.tx_hash),
-    createdAt: Number(row.created_at),
-    updatedAt: Number(row.updated_at),
+    txKey: String(parsed.txKey),
+    customerRefId: parsed.customerRefId,
+    sourceAccountKey: String(parsed.sourceAccountKey),
+    vaultAddress: String(parsed.vaultAddress),
+    destinationAddress: String(parsed.destinationAddress),
+    mintAddress: String(parsed.mintAddress),
+    amountBaseUnits: String(parsed.amountBaseUnits),
+    messageMode: parsed.messageMode as MpcPayoutMessageMode,
+    messageDataHex: String(parsed.messageDataHex),
+    messageSha256: String(parsed.messageSha256),
+    recentBlockhash: String(parsed.recentBlockhash),
+    lastValidBlockHeight: parsed.lastValidBlockHeight == null ? null : Number(parsed.lastValidBlockHeight),
+    status: parsed.status as MpcPayoutIntentStatus,
+    safeheronTxKey: parsed.safeheronTxKey == null ? null : String(parsed.safeheronTxKey),
+    txHash: parsed.txHash == null ? null : String(parsed.txHash),
+    terminalReason: parsed.terminalReason == null ? null : String(parsed.terminalReason),
+    createdAt: Number(parsed.createdAt),
+    updatedAt: Number(parsed.updatedAt),
   };
 }
 
 async function selectIntent(db: D1Database, customerRefId: string): Promise<MpcPayoutIntent | null> {
-  const row = await db.prepare(
-    `SELECT customer_ref_id, tx_key, source_account_key, vault_address, destination_address,
-            mint_address, amount_base_units, message_mode, message_data_hex, message_sha256,
-            recent_blockhash, last_valid_block_height, status, safeheron_tx_key, tx_hash,
-            created_at, updated_at
-       FROM mpc_payout_intents WHERE customer_ref_id = ? LIMIT 1`,
-  ).bind(customerRefId).first<Record<string, unknown>>();
-  return row ? rowToIntent(row) : null;
+  const key = mpcPayoutIntentKey(customerRefId);
+  const row = await db.prepare('SELECT value FROM kv_store WHERE key = ? LIMIT 1')
+    .bind(key).first<{ value: string }>();
+  return row ? parseIntent(row.value, key) : null;
 }
 
 export function assertMpcPayoutIntentBusiness(
@@ -157,11 +138,8 @@ export function assertMpcPayoutIntentBusiness(
 }
 
 /**
- * Persist the exact signable message before calling Safeheron.
- *
- * Concurrent retries can build different recent blockhash messages for the same slot. The first
- * insert wins and every caller receives that canonical message, so Safeheron and the Co-Signer
- * always see the bytes committed to D1 for this customerRefId.
+ * Persist the exact signable message into the existing kv_store before calling Safeheron.
+ * INSERT ... ON CONFLICT DO NOTHING makes the first concurrent message canonical.
  */
 export async function prepareMpcPayoutIntent(
   env: Env,
@@ -174,33 +152,24 @@ export async function prepareMpcPayoutIntent(
     throw new Error('[MpcPayoutIntent] amountBaseUnits must be a positive base-10 integer');
   }
   const messageDataHex = normalizeHex(input.messageDataHex);
-  const messageSha256 = await sha256HexOfMessageData(messageDataHex);
-  const db = requireDb(env);
-  await ensureTable(db);
   const now = Date.now();
-  await db.prepare(
-    `INSERT INTO mpc_payout_intents (
-       customer_ref_id, tx_key, source_account_key, vault_address, destination_address,
-       mint_address, amount_base_units, message_mode, message_data_hex, message_sha256,
-       recent_blockhash, last_valid_block_height, status, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
-     ON CONFLICT(customer_ref_id) DO NOTHING`,
-  ).bind(
-    input.customerRefId,
-    input.txKey,
-    input.sourceAccountKey,
-    input.vaultAddress,
-    input.destinationAddress,
-    input.mintAddress,
-    input.amountBaseUnits,
-    input.messageMode,
+  const candidate: MpcPayoutIntent = {
+    ...input,
+    lastValidBlockHeight: input.lastValidBlockHeight ?? null,
     messageDataHex,
-    messageSha256,
-    input.recentBlockhash,
-    input.lastValidBlockHeight ?? null,
-    now,
-    now,
-  ).run();
+    messageSha256: await sha256HexOfMessageData(messageDataHex),
+    status: 'pending',
+    safeheronTxKey: null,
+    txHash: null,
+    terminalReason: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const db = requireDb(env);
+  await db.prepare(
+    `INSERT INTO kv_store (key, value, expires_at) VALUES (?, ?, NULL)
+     ON CONFLICT(key) DO NOTHING`,
+  ).bind(mpcPayoutIntentKey(input.customerRefId), JSON.stringify(candidate)).run();
 
   const intent = await selectIntent(db, input.customerRefId);
   if (!intent) throw new Error(`[MpcPayoutIntent] failed to persist customerRefId=${input.customerRefId}`);
@@ -209,39 +178,52 @@ export async function prepareMpcPayoutIntent(
 }
 
 export async function getMpcPayoutIntent(env: Env, customerRefId: string): Promise<MpcPayoutIntent | null> {
-  const db = requireDb(env);
-  try {
-    return await selectIntent(db, customerRefId);
-  } catch (error: any) {
-    if (!/no such table/i.test(String(error?.message ?? error))) throw error;
-    await ensureTable(db);
-    return null;
-  }
+  return selectIntent(requireDb(env), customerRefId);
 }
 
 export async function markMpcPayoutIntent(
   env: Env,
   customerRefId: string,
   status: MpcPayoutIntentStatus,
-  detail: { safeheronTxKey?: string | null; txHash?: string | null } = {},
+  detail: { safeheronTxKey?: string | null; txHash?: string | null; terminalReason?: string | null } = {},
 ): Promise<void> {
-  const db = requireDb(env);
-  await ensureTable(db);
-  await db.prepare(
-    `UPDATE mpc_payout_intents
-        SET status = CASE WHEN status = 'completed' THEN status ELSE ? END,
-            safeheron_tx_key = COALESCE(?, safeheron_tx_key),
-            tx_hash = COALESCE(?, tx_hash),
-            updated_at = ?
-      WHERE customer_ref_id = ?`,
-  ).bind(status, detail.safeheronTxKey ?? null, detail.txHash ?? null, Date.now(), customerRefId).run();
+  await requireDb(env).prepare(
+    `UPDATE kv_store SET value = json_set(
+       value,
+       '$.status', CASE WHEN json_extract(value, '$.status') = 'completed' THEN 'completed' ELSE ? END,
+       '$.safeheronTxKey', COALESCE(?, json_extract(value, '$.safeheronTxKey')),
+       '$.txHash', COALESCE(?, json_extract(value, '$.txHash')),
+       '$.terminalReason', COALESCE(?, json_extract(value, '$.terminalReason')),
+       '$.updatedAt', ?
+     ) WHERE key = ?`,
+  ).bind(
+    status,
+    detail.safeheronTxKey ?? null,
+    detail.txHash ?? null,
+    detail.terminalReason ?? null,
+    Date.now(),
+    mpcPayoutIntentKey(customerRefId),
+  ).run();
 }
 
-/**
- * Acquire a short D1 lease before broadcasting. This prevents two Worker isolates from sending
- * different conclusions for the same signed message at the same time. Re-broadcasting the same
- * signature after a stale lease is safe and is needed when the first RPC response was lost.
- */
+/** Mark every active attempt for a business txKey terminal, used by the 9028 custodial fallback. */
+export async function markMpcPayoutIntentsByTxKey(
+  env: Env,
+  txKey: string,
+  status: Extract<MpcPayoutIntentStatus, 'cancelled' | 'failed'>,
+  terminalReason: string,
+): Promise<void> {
+  await requireDb(env).prepare(
+    `UPDATE kv_store SET value = json_set(
+       value, '$.status', ?, '$.terminalReason', ?, '$.updatedAt', ?
+     )
+     WHERE key >= ? AND key < ?
+       AND json_extract(value, '$.txKey') = ?
+       AND json_extract(value, '$.status') IN ('pending', 'submitted', 'signed')`,
+  ).bind(status, terminalReason, Date.now(), KEY_PREFIX, KEY_PREFIX_END, txKey).run();
+}
+
+/** Acquire a short atomic lease before broadcasting the signed transaction. */
 export async function claimMpcPayoutBroadcast(
   env: Env,
   customerRefId: string,
@@ -249,24 +231,22 @@ export async function claimMpcPayoutBroadcast(
   leaseMs = 30_000,
 ): Promise<{ claimed: boolean; firstAttempt: boolean }> {
   const db = requireDb(env);
-  await ensureTable(db);
+  const key = mpcPayoutIntentKey(customerRefId);
   const now = Date.now();
   const first: any = await db.prepare(
-    `UPDATE mpc_payout_intents
-        SET status = 'broadcasting', tx_hash = ?, updated_at = ?
-      WHERE customer_ref_id = ?
-        AND status IN ('pending', 'submitted', 'signed')`,
-  ).bind(txHash, now, customerRefId).run();
+    `UPDATE kv_store SET value = json_set(
+       value, '$.status', 'broadcasting', '$.txHash', ?, '$.updatedAt', ?
+     )
+     WHERE key = ? AND json_extract(value, '$.status') IN ('pending', 'submitted', 'signed')`,
+  ).bind(txHash, now, key).run();
   if (Number(first?.meta?.changes ?? first?.changes ?? 0) > 0) {
     return { claimed: true, firstAttempt: true };
   }
   const retry: any = await db.prepare(
-    `UPDATE mpc_payout_intents
-        SET tx_hash = ?, updated_at = ?
-      WHERE customer_ref_id = ?
-        AND status = 'broadcasting'
-        AND updated_at < ?`,
-  ).bind(txHash, now, customerRefId, now - leaseMs).run();
+    `UPDATE kv_store SET value = json_set(value, '$.txHash', ?, '$.updatedAt', ?)
+     WHERE key = ? AND json_extract(value, '$.status') = 'broadcasting'
+       AND CAST(json_extract(value, '$.updatedAt') AS INTEGER) < ?`,
+  ).bind(txHash, now, key, now - leaseMs).run();
   return {
     claimed: Number(retry?.meta?.changes ?? retry?.changes ?? 0) > 0,
     firstAttempt: false,
@@ -278,15 +258,11 @@ export async function expireMpcPayoutIntentIfNeverBroadcast(
   env: Env,
   customerRefId: string,
 ): Promise<boolean> {
-  const db = requireDb(env);
-  await ensureTable(db);
-  const result: any = await db.prepare(
-    `UPDATE mpc_payout_intents
-        SET status = 'expired', updated_at = ?
-      WHERE customer_ref_id = ?
-        AND status IN ('pending', 'submitted', 'signed')
-        AND tx_hash IS NULL`,
-  ).bind(Date.now(), customerRefId).run();
+  const result: any = await requireDb(env).prepare(
+    `UPDATE kv_store SET value = json_set(value, '$.status', 'expired', '$.updatedAt', ?)
+     WHERE key = ? AND json_extract(value, '$.status') IN ('pending', 'submitted', 'signed')
+       AND json_extract(value, '$.txHash') IS NULL`,
+  ).bind(Date.now(), mpcPayoutIntentKey(customerRefId)).run();
   return Number(result?.meta?.changes ?? result?.changes ?? 0) > 0;
 }
 
@@ -296,11 +272,11 @@ export async function resetMpcPayoutIntentAfterRpcRejection(
   customerRefId: string,
   txHash: string,
 ): Promise<void> {
-  const db = requireDb(env);
-  await ensureTable(db);
-  await db.prepare(
-    `UPDATE mpc_payout_intents
-        SET status = 'signed', tx_hash = NULL, updated_at = ?
-      WHERE customer_ref_id = ? AND status = 'broadcasting' AND tx_hash = ?`,
-  ).bind(Date.now(), customerRefId, txHash).run();
+  await requireDb(env).prepare(
+    `UPDATE kv_store SET value = json_set(
+       value, '$.status', 'signed', '$.txHash', NULL, '$.updatedAt', ?
+     )
+     WHERE key = ? AND json_extract(value, '$.status') = 'broadcasting'
+       AND json_extract(value, '$.txHash') = ?`,
+  ).bind(Date.now(), mpcPayoutIntentKey(customerRefId), txHash).run();
 }

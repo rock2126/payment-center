@@ -25,6 +25,7 @@ import {
   expireMpcPayoutIntentIfNeverBroadcast,
   getMpcPayoutIntent,
   markMpcPayoutIntent,
+  markMpcPayoutIntentsByTxKey,
   prepareMpcPayoutIntent,
   resetMpcPayoutIntentAfterRpcRejection,
   type MpcPayoutMessageMode,
@@ -720,6 +721,12 @@ export async function payoutMusdFromPlatform(
       return { txHash, walletType, toAddress: user.address };
     } catch (err) {
       if (isMpcSignNotEnabled(err)) {
+        await markMpcPayoutIntentsByTxKey(
+          env,
+          mpcTxKey,
+          'cancelled',
+          'MPC_POLICY_9028_CUSTODIAL_FALLBACK',
+        );
         console.warn(`[Payout] MPC Sign policy 未开通(9028)，回落 Safeheron 托管转账（链上无 memo）txKey=${mpcTxKey}`);
       } else {
         throw err;

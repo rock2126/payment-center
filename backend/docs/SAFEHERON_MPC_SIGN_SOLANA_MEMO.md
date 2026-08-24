@@ -190,25 +190,26 @@ Safeheron MPC Sign 审批节点已确认改为 **API Co-Signer 1/1 自动审批*
 - **历史在途 txKey**：先探测按旧规则确定性派生的 nonce 账户；账户存在则继续生成
   nonceAdvance message，且对 Safeheron 9001 取回的旧 message 按其实际首指令识别，
   不会把仍可落链的旧 nonce 签名误当过期后再签第二笔；
-- **业务 intent 先落库**：迁移 `0018_mpc_payout_intents.sql` 新增
-  `mpc_payout_intents`。每个 customerRefId 的 source、destination、mint、微单位金额、
-  精确 message bytes 在调用 `/mpcsign/create` 前写入；并发请求统一使用首个落库的
-  canonical message；
+- **业务 intent 先落库**：复用现有 `kv_store`，key 为
+  `mpc:payout:intent:{customerRefId}`。每个 customerRefId 的 source、destination、mint、
+  微单位金额、精确 message bytes 在调用 `/mpcsign/create` 前原子写入；并发请求统一使用
+  首个落库的 canonical message，不新增专用业务表；
 - **Co-Signer 精确绑定**：MPC_SIGN 只有在 customerRefId 存在 pending/submitted intent，
   且 message hash、金库、收款人、mint、金额全部一致时才 APPROVE；未知 intent 默认 REJECT；
   intent 默认 24 小时过期（可用 `MPC_PAYOUT_INTENT_MAX_AGE_MS` 收紧）；
 - **广播防双发**：发送前通过 D1 短租约串行化。同一签名可安全重投；HTTP 响应丢失时
   保持 broadcasting 并停止换槽，只有“从未广播且 blockhash 已确定失效”才创建 `_rN`；
+- **9028 回落闭环**：MPC policy 未覆盖某个平台钱包时，将其 KV intent 标记为
+  `cancelled / MPC_POLICY_9028_CUSTODIAL_FALLBACK`，再走 Safeheron 托管路径，不留下假 pending；
 - 这次迁移只停止新 nonce 租金继续增长。历史 nonce 账户必须在对应业务和所有签名槽
   完全终态后再分批关户回收，不能在仍有待签/已签交易时直接关闭。
 
 发布顺序：
 
-1. 对生产和 test D1 执行 `drizzle/safeheron/0018_mpc_payout_intents.sql`；
-2. 再部署 Worker（代码虽有缺表自建兜底，正式发布仍应先迁移）；
-3. 用小额 MUSD 发放确认日志为 `messageMode=recent (API Co-Signer 1/1)`；
-4. 验证 Co-Signer callback APPROVE、Safeheron COMPLETED、Ankr 广播和 Java 最终回调；
-5. 若日志出现 `messageMode=durable legacyNonce=...`，说明该 txKey 属于旧在途单，保持兼容处理。
+1. 部署 Worker（所有环境已有 `kv_store`，无需新增 schema）；
+2. 用小额 MUSD 发放确认日志为 `messageMode=recent (API Co-Signer 1/1)`；
+3. 验证 Co-Signer callback APPROVE、Safeheron COMPLETED、Ankr 广播和 Java 最终回调；
+4. 若日志出现 `messageMode=durable legacyNonce=...`，说明该 txKey 属于旧在途单，保持兼容处理。
 
 ## 5. 时效与审批安全
 
@@ -234,7 +235,7 @@ Solana blockhash 有效期约 60–90 秒，而每笔 MPC Sign 都过 Safeheron 
 
 `backend/src/services/safeheron/cosigner.ts` 已改为 fail-closed：反序列化 Solana v0
 message，校验允许的 program、金库、MUSD mint、收款地址和金额，并与
-`mpc_payout_intents` 中 customerRefId 对应的精确业务意图绑定；任一项不一致即 REJECT。
+`kv_store` 中 customerRefId 对应的精确业务意图绑定；任一项不一致即 REJECT。
 
 - `customerRefId` 必须在 Safeheron create 前落库；
 - 金额使用 bigint 微单位比较，不经过浮点；

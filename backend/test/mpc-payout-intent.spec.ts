@@ -20,6 +20,7 @@ import {
   claimMpcPayoutBroadcast,
   expireMpcPayoutIntentIfNeverBroadcast,
   getMpcPayoutIntent,
+  markMpcPayoutIntentsByTxKey,
   prepareMpcPayoutIntent,
   resetMpcPayoutIntentAfterRpcRejection,
 } from '../src/services/safeheron/mpc-payout-intent';
@@ -62,7 +63,7 @@ function createSupportingSchema(sqlite: Database.Database) {
       safeheron_wallet_id TEXT,
       address TEXT NOT NULL
     );
-    CREATE TABLE kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER);
     CREATE TABLE musd_deposit (musd_address TEXT);
   `);
 }
@@ -153,7 +154,8 @@ describe('MPC payout intent', () => {
 
     expect(first.messageDataHex).toBe(second.messageDataHex);
     expect(['01020304', '05060708']).toContain(first.messageDataHex);
-    expect(sqlite.prepare('SELECT COUNT(*) AS count FROM mpc_payout_intents').get()).toEqual({ count: 1 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM kv_store WHERE key LIKE 'mpc:payout:intent:%'").get())
+      .toEqual({ count: 1 });
   });
 
   it('rejects reuse of a customerRefId with changed immutable business fields', async () => {
@@ -213,6 +215,21 @@ describe('MPC payout intent', () => {
     await expect(claimMpcPayoutBroadcast(env, b.customerRefId, 'tx-hash')).resolves.toEqual({
       claimed: true,
       firstAttempt: true,
+    });
+  });
+
+  it('marks an abandoned MPC attempt cancelled when 9028 falls back to custodial transfer', async () => {
+    const b = business();
+    await prepareMpcPayoutIntent(env, {
+      ...b,
+      messageMode: 'recent',
+      messageDataHex: '01020304',
+      recentBlockhash: 'blockhash-a',
+    });
+    await markMpcPayoutIntentsByTxKey(env, b.txKey, 'cancelled', 'MPC_POLICY_9028_CUSTODIAL_FALLBACK');
+    await expect(getMpcPayoutIntent(env, b.customerRefId)).resolves.toMatchObject({
+      status: 'cancelled',
+      terminalReason: 'MPC_POLICY_9028_CUSTODIAL_FALLBACK',
     });
   });
 });
@@ -311,7 +328,9 @@ describe('MPC payout Co-Signer 1/1 binding', () => {
 
   it('rejects a stale intent instead of auto-approving an abandoned business request forever', async () => {
     const dataHex = await prepare();
-    sqlite.prepare('UPDATE mpc_payout_intents SET created_at = ?').run(Date.now() - 86_400_001);
+    sqlite.prepare(
+      "UPDATE kv_store SET value = json_set(value, '$.createdAt', ?) WHERE key = 'mpc:payout:intent:mpc_settle4_request1'",
+    ).run(Date.now() - 86_400_001);
     await expect(evaluateCosignerRequest(request(dataHex), env)).resolves.toMatchObject({
       decision: 'REJECT',
       reason: expect.stringContaining('超过自动审批有效期'),
