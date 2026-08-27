@@ -5682,16 +5682,39 @@ tradePaymentRoutes.get('/assets/musd/transactions', async (c) => {
 
     const addresses = [...new Set(rows.flatMap((row) => [row.fromAddress, row.toAddress]).filter((value): value is string => Boolean(value)))];
     const txHashes = [...new Set(rows.flatMap((row) => [row.txHash, row.signature]).filter((value): value is string => Boolean(value)))];
-    const [namedWallets, depositUsers, taskUsers, relatedTasks] = await Promise.all([
-      addresses.length ? db.select({ address: platformWallets.address, walletName: platformWallets.walletName, type: platformWallets.type })
-        .from(platformWallets).where(inArray(platformWallets.address, addresses)).all() : [],
-      addresses.length ? db.select({ address: musdDeposits.musdAddress, tradeAccountId: musdDeposits.tradeAccountId })
-        .from(musdDeposits).where(inArray(musdDeposits.musdAddress, addresses)).groupBy(musdDeposits.musdAddress, musdDeposits.tradeAccountId).all() : [],
-      addresses.length ? db.select({ address: musdTasks.userAddress, tradeAccountId: musdTasks.userId })
-        .from(musdTasks).where(inArray(musdTasks.userAddress, addresses)).groupBy(musdTasks.userAddress, musdTasks.userId).all() : [],
-      txHashes.length ? db.select({ txHash: musdTasks.txHash, relatedOrderId: musdTasks.relatedOrderId, tradeAccountId: musdTasks.userId })
-        .from(musdTasks).where(inArray(musdTasks.txHash, txHashes)).all() : [],
+    // 导出可达 10k 行，不能生成 `IN (?, ?, ...)`：D1 绑定参数上限会在普通分页之外爆掉。
+    // 用一个 JSON 数组参数 + json_each 展开，页面和导出保持同一套关联补全口径。
+    const addressJson = JSON.stringify(addresses);
+    const txHashJson = JSON.stringify(txHashes);
+    const d1 = c.env.D1_SAFEHERON_DATABASE!;
+    const [namedWalletsResult, depositUsersResult, taskUsersResult, relatedTasksResult] = await Promise.all([
+      addresses.length ? d1.prepare(`
+        SELECT address, wallet_name AS walletName, type
+        FROM platform_wallets
+        WHERE address IN (SELECT value FROM json_each(?1))
+      `).bind(addressJson).all<{ address: string; walletName: string | null; type: string }>() : { results: [] },
+      addresses.length ? d1.prepare(`
+        SELECT musd_address AS address, trade_account_id AS tradeAccountId
+        FROM musd_deposit
+        WHERE musd_address IN (SELECT value FROM json_each(?1))
+        GROUP BY musd_address, trade_account_id
+      `).bind(addressJson).all<{ address: string; tradeAccountId: string | null }>() : { results: [] },
+      addresses.length ? d1.prepare(`
+        SELECT user_address AS address, user_id AS tradeAccountId
+        FROM musd_tasks
+        WHERE user_address IN (SELECT value FROM json_each(?1))
+        GROUP BY user_address, user_id
+      `).bind(addressJson).all<{ address: string | null; tradeAccountId: string | null }>() : { results: [] },
+      txHashes.length ? d1.prepare(`
+        SELECT tx_hash AS txHash, related_order_id AS relatedOrderId, user_id AS tradeAccountId
+        FROM musd_tasks
+        WHERE tx_hash IN (SELECT value FROM json_each(?1))
+      `).bind(txHashJson).all<{ txHash: string | null; relatedOrderId: string | null; tradeAccountId: string | null }>() : { results: [] },
     ]);
+    const namedWallets = namedWalletsResult.results;
+    const depositUsers = depositUsersResult.results;
+    const taskUsers = taskUsersResult.results;
+    const relatedTasks = relatedTasksResult.results;
     const walletNameByAddress = new Map(namedWallets.map((wallet) => [wallet.address, wallet.walletName ?? wallet.type]));
     const userByAddress = new Map<string, string>();
     for (const row of [...depositUsers, ...taskUsers]) {
