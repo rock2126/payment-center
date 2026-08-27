@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildMusdTopupCustomerRef,
   calculateMusdTopupAmount,
   isMusdTreasuryTargetType,
   isValidSolanaAddress,
@@ -17,6 +18,14 @@ describe('MUSD Treasury auto top-up rules', () => {
   it('validates the display address as a canonical Solana public key', () => {
     expect(isValidSolanaAddress('9SkJZ8dDaarerjPEn6WibD6SckSZjV25KzRvvF5DH2uY')).toBe(true);
     expect(isValidSolanaAddress('not-a-solana-address')).toBe(false);
+  });
+
+  it('includes the Treasury source in customerRefId derivation', async () => {
+    const first = await buildMusdTopupCustomerRef('treasury-a', 'musd_manager', 123);
+    const retry = await buildMusdTopupCustomerRef('treasury-a', 'musd_manager', 123);
+    const migratedSource = await buildMusdTopupCustomerRef('treasury-b', 'musd_manager', 123);
+    expect(retry).toBe(first);
+    expect(migratedSource).not.toBe(first);
   });
 
   it('defaults every target to a disabled 10,000 MUSD rule when D1 is unavailable', async () => {

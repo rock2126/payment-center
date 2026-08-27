@@ -100,7 +100,7 @@ amount = 0：拒绝上链
 ### 7. Treasury 自动补备付金
 
 ```
-MUSD Treasury（Safeheron Vault）
+MUSD Directory（Safeheron Vault，Treasury 角色）
   └─ 目标余额 < 独立阈值时，VAULT_ACCOUNT 内部调拨 ──▶
      musd_manager / musd_ld / musd_agent / musd_activity
 ```
@@ -108,7 +108,7 @@ MUSD Treasury（Safeheron Vault）
 - 四个钱包分别配置：开启状态、触发阈值、补至目标值、单次上限；初始值均为 `10000 MUSD`，规则默认关闭。
 - 每 10 分钟巡检。提交前先落 `musd_treasury_topup_records` 与 `safeheron_transactions`，同目标存在在途调拨时不重复发起。
 - 只接受 D1 `platform_wallets` 中四个固定 Safeheron Vault accountKey，不接受调用方传入外部地址。
-- `SAFEHERON_MUSD_TREASURY_WALLET_ID` 必须通过 Worker secret 注入；`MUSD_TREASURY_AUTO_TOPUP_ENABLED=true` 是总闸。
+- `SAFEHERON_MUSD_TREASURY_WALLET_ID` 必须通过 Worker secret 注入，生产指向 MUSD Directory；`MUSD_TREASURY_AUTO_TOPUP_ENABLED=true` 是总闸。
 - Safeheron Policy 必须把 Source 限定为 Treasury、Destination 限定为四个内部 Vault，并保留 catch-all block；上线前先做小额攻击场景演练。
 
 ---
@@ -142,7 +142,7 @@ MUSD Treasury（Safeheron Vault）
 | `5dti98o…UiyS` | 旧 `usdc_hot` | —— | **已删除**（链上空，废弃）|
 
 > **冷热分离需调度**：归集 USDC 进 `FtH8Zw`(归集)，出金从 Safeheron 热钱包(`GfCQnKkC` 等)付出 → 需把归集钱包 USDC 定期划到出金热钱包（backend `/admin/platform-wallets/cold-to-hot`）。
-> **MUSD 备付金调度**：仅允许 Safeheron MUSD Treasury 通过 `services/musd-treasury-topup.ts` 自动调拨至四个固定平台 Vault。
+> **MUSD 备付金调度**：仅允许 Safeheron MUSD Directory（Treasury 角色）通过 `services/musd-treasury-topup.ts` 自动调拨至四个固定平台 Vault。
 
 ---
 

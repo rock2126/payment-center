@@ -1,5 +1,5 @@
 /**
- * MUSD Treasury 自动调拨
+ * MUSD Directory（Treasury 角色）自动调拨
  *
  * 仅允许 musd_treasury → 四个已登记 Safeheron 平台 Vault Account。规则默认关闭；
  * 金额使用 Decimal + 十进制字符串，customerRefId 在 Safeheron API 调用前写入 D1。
@@ -76,6 +76,14 @@ export function isValidSolanaAddress(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+export async function buildMusdTopupCustomerRef(
+  treasuryAccountKey: string,
+  walletType: MusdTreasuryTargetType,
+  hourBucket: number,
+): Promise<string> {
+  return buildSafeheronCustomerRef('musdtopup', `${treasuryAccountKey}:${walletType}:${hourBucket}`);
 }
 
 function positiveDecimal(value: string, name: string): Decimal {
@@ -236,7 +244,7 @@ export async function checkAndTopUpMusdWallets(env: Env): Promise<MusdTopupCheck
     try {
       treasuryAvailable = decimalBalance(
         await walletService.getBalance(treasuryAccountKey, MUSD_TREASURY_COIN_KEY),
-        'MUSD Treasury',
+        'MUSD Directory',
       );
     } catch (error) {
       treasuryError = error instanceof Error ? error.message : String(error);
@@ -329,9 +337,8 @@ export async function checkAndTopUpMusdWallets(env: Env): Promise<MusdTopupCheck
       assertPlatformWalletSigner(rule.walletType as PlatformWalletTypeValue, 'safeheron');
 
       const hourBucket = Math.floor(Date.now() / 3_600_000);
-      const customerRefId = inFlight?.txKey ?? await buildSafeheronCustomerRef(
-        'musdtopup', `${rule.walletType}:${hourBucket}`,
-      );
+      const customerRefId = inFlight?.txKey
+        ?? await buildMusdTopupCustomerRef(treasuryAccountKey, rule.walletType, hourBucket);
       result.customerRefId = customerRefId;
 
       // 业务调拨单先落库；唯一 customerRefId 也是跨 isolate 的并发闸门。
@@ -351,7 +358,7 @@ export async function checkAndTopUpMusdWallets(env: Env): Promise<MusdTopupCheck
         hotWalletAccountKey: destinationAccountKey,
         coin: MUSD_TREASURY_COIN_KEY,
         amount: amount.toString(),
-        note: `MUSD Treasury auto top-up ${rule.walletType}`,
+        note: `MUSD Directory auto top-up ${rule.walletType}`,
         idempotencyKey: customerRefId,
       });
       result.toppedUp = true;

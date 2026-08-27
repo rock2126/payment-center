@@ -138,9 +138,9 @@ L2 = Mullet withdrawal L2（accountsppkr3e0nylhuzv5h7ec70fb53803002），大额�
 | `LB_LD_SOL_ADDRESS` | `2hUzuY8T1hqFQNHTNysEgRocQMYYA9RzndgFZhSou6p3` |
 | `LB_LD_EVM_ADDRESS` | `0x4162940Cf83258C541d1E5f7E736a028B66E0216` |
 | `LB_LD_TRON_ADDRESS` | `TFvw1sQhCMHvEsj5SvRijsTLj52xM1GgQ9` |
-| `MUSD_WALLET_ADDRESS` | `C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX` |
-| `MUSD_TREASURY_WALLET_ADDRESS` | `C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX` |
-| `SAFEHERON_MUSD_TREASURY_WALLET_ID` | **Secret，禁止入库**；MUSD Treasury 的 Safeheron Vault accountKey |
+| `MUSD_WALLET_ADDRESS` | `G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX`（MUSD Directory） |
+| `MUSD_TREASURY_WALLET_ADDRESS` | `G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX`（MUSD Directory） |
+| `SAFEHERON_MUSD_TREASURY_WALLET_ID` | **Secret，禁止入库**；MUSD Directory 的 Safeheron Vault accountKey |
 | `MUSD_TREASURY_AUTO_TOPUP_ENABLED` | `false`（迁移、Policy 与小额演练完成后才改 `true`） |
 
 ### Gas Wallet（中央储备自动资助）

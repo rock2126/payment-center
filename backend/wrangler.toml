@@ -130,11 +130,9 @@ ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 
 # LB/LD 协议金库地址（Solana）— USDC 归集目标 & 余额监控（新工作空间 Safeheron Mullet Collection）
 LB_LD_SOL_ADDRESS = "2hUzuY8T1hqFQNHTNysEgRocQMYYA9RzndgFZhSou6p3"
-# MUSD 托管钱包地址（Solana）— hot-wallet-monitor.ts 动态巡检迁移用（新工作空间 MUSD Treasury 总储存库）
-MUSD_WALLET_ADDRESS = "C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX"
-# MUSD 五钱包巡检专用 Treasury 地址（cron/wallet-monitor.ts checkMusdWalletBalances）；仅生产配置，
-# test/dev 不设置 → 该环境的巡检报表自动只出 4 个钱包（musd_treasury 不属于六大平台钱包，D1 不落库）
-MUSD_TREASURY_WALLET_ADDRESS = "C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX"
+# MUSD Directory 是生产自动调拨资金源（Safeheron 内部 Vault）。
+MUSD_WALLET_ADDRESS = "G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX"
+MUSD_TREASURY_WALLET_ADDRESS = "G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX"
 # MUSD Treasury 自动调拨总闸。上线前先用 `wrangler secret put SAFEHERON_MUSD_TREASURY_WALLET_ID`
 # 注入 Treasury Vault accountKey、配置 Safeheron 内部转账最小权限 policy，再改为 true。
 MUSD_TREASURY_AUTO_TOPUP_ENABLED = "true"

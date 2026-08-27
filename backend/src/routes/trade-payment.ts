@@ -5388,7 +5388,7 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
       } catch (error: any) {
         treasuryError = error?.message ?? 'treasury balance query failed';
       }
-      musdWallets.push({ type: 'musd_treasury', walletName: 'MUSD 总储存库', note: 'MUSD 总储存库', address: treasuryAddress, balance: treasuryBalance, error: treasuryError });
+      musdWallets.push({ type: 'musd_treasury', walletName: 'MUSD Directory', note: '自动调拨资金源', address: treasuryAddress, balance: treasuryBalance, error: treasuryError });
     }
 
     // 近 7 日出账：按钱包 as from 地址汇总 confirmed 流水（原型钱包明细「近 7 日出账」列）

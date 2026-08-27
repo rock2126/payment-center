@@ -746,21 +746,21 @@ export const MUSD_WALLETS: MusdWalletSpec[] = [
   { label: 'musd_ld（成交结算）',               address: 'F4rSH9ovfSTGMyb34QUze7QbR1wMQYM9MWwfeQPADkeM', initialReserve: 1000 },
   { label: 'musd_agent（代理返佣）',             address: 'HjZKa7tPP8J6iTWeuWV1XBPq8gCcLSJU25XbBGGzHnMU', initialReserve: 500 },
   { label: 'musd_activity（活动/赠金）',         address: '2rm8EywtPEV7hp1ceYh5zQRQ2YR94fAT5ZKjbRAryH7q', initialReserve: 500 },
-  { label: 'musd_treasury（总储存库）',           address: 'C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX', initialReserve: 1000 },
+  { label: 'musd_treasury（MUSD Directory）',     address: 'G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX', initialReserve: 1000 },
 ];
 
 /**
  * 平台内部持有地址（非用户）：与 MUSD_WALLETS 一起从"用户钱包余额/持有列表"里排除。
  * 不参与五钱包备付金巡检，仅用于监控口径过滤。
  * - 前四个是 2026-07-17 迁移前老 Safeheron 工作空间的 MUSD 金库（资金尚未迁到新空间）
- * - G3ivnfyv 是 Treasury → 各金库的人工注资分发中转地址
+ * - C51jNvn7 是旧 Treasury 大额存储地址，已不作为自动调拨 source
  */
 export const MUSD_INTERNAL_ADDRESSES: string[] = [
   'SAaD16fti2HyNj4M7rAkzWyw2jJmCLKxyUsgRo6Tkck',  // 老工作空间 MUSD Management
   '52qD88kH84yqGtWeZcn4bSVZKfJVinevwpPXpE3uCM9i', // 老工作空间 MUSD Settlement
   '9SkJZ8dDaarerjPEn6WibD6SckSZjV25KzRvvF5DH2uY', // 老工作空间 MUSD Agent
   'GyZgpqGGvudXnqsctbHz58UgWFT5c7Z8oMCjtvQC9Wzr', // 老工作空间 MUSD Activities
-  'G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX', // Treasury 注资分发中转
+  'C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX', // 旧 Treasury 大额存储地址
 ];
 
 // 4 个核心 MUSD 钱包类型 → D1 platform_wallets.type，地址按环境各自落库（test/prod 是不同的
@@ -833,7 +833,7 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
   // 不再借用任何生产地址兜底（避免测试环境巡检出跟本环境无关的生产金库）。
   const wallets: { label: string; address: string | null; initialReserve: number; musdThreshold: number }[] = [...coreWallets];
   if (env.MUSD_TREASURY_WALLET_ADDRESS) {
-    wallets.push({ label: 'musd_treasury（总储存库）', address: env.MUSD_TREASURY_WALLET_ADDRESS, initialReserve: 1000, musdThreshold: 200 });
+    wallets.push({ label: 'musd_treasury（MUSD Directory）', address: env.MUSD_TREASURY_WALLET_ADDRESS, initialReserve: 1000, musdThreshold: 200 });
   }
 
   const configuredGasThreshold = Number((env as any).MUSD_WALLET_SOL_GAS_MIN ?? '0.01');
