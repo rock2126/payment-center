@@ -1040,6 +1040,7 @@ export const gasMonitorRules = sqliteTable("gas_monitor_rules", {
   autoTopupTarget:    text("auto_topup_target"),    // 补至目标值：单次补水量 = target - 目标当前余额（覆盖固定补水量口径）
   autoTopupMaxOnce:   text("auto_topup_max_once"),  // 单次补水上限
   autoTopupMaxDay:    text("auto_topup_max_day"),   // 单日累计自动补水上限（按 gas_topup_records method=auto 当日合计判断）
+  updatedBy: text("updated_by"),                     // 最近修改人（仅可信操作员身份/admin-api-key）
   lastUpdatedAt: integer("last_updated_at").notNull().$defaultFn(() => Date.now()),
 }, (t) => [
   uniqueIndex("idx_gmr_account_coin").on(t.accountKey, t.coinKey),
@@ -1076,6 +1077,8 @@ export const gasTopupRecords = sqliteTable("gas_topup_records", {
   method: text("method").notNull(),
   note: text("note"),
   txHash: text("tx_hash"),
+  txKey: text("tx_key"),
+  fromAccountName: text("from_account_name"),
   idempotencyKey: text("idempotency_key").unique(),
   createdAt: integer("created_at").notNull().$defaultFn(() => Date.now()),
 }, (t) => [

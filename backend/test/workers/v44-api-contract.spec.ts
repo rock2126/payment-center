@@ -12,19 +12,27 @@ const v44Routes: Array<[string, string]> = [
   ['GET', '/api/trade-payment/paymentApi/channel/assets'],
   ['GET', '/api/trade-payment/paymentApi/gas/monitor'],
   ['GET', '/api/trade-payment/paymentApi/gas/monitor/alerts'],
+  ['GET', '/api/trade-payment/paymentApi/gas/monitor/alerts/export'],
   ['GET', '/api/trade-payment/paymentApi/gas/monitor/topups'],
+  ['GET', '/api/trade-payment/paymentApi/gas/monitor/topups/export'],
   ['POST', '/api/trade-payment/paymentApi/gas/monitor/rule/save'],
   ['POST', '/api/trade-payment/paymentApi/gas/monitor/topup'],
   ['GET', '/api/trade-payment/paymentApi/gas/spend'],
+  ['GET', '/api/trade-payment/paymentApi/gas/spend/byAccount/export'],
+  ['GET', '/api/trade-payment/paymentApi/gas/spend/byDay/export'],
   ['GET', '/api/trade-payment/paymentApi/gas/sponsorship/quota'],
   ['POST', '/api/trade-payment/paymentApi/gas/sponsorship/quota'],
   ['GET', '/api/trade-payment/paymentApi/gas/service/transaction'],
   ['GET', '/api/trade-payment/paymentApi/gas/reconciliation'],
   ['GET', '/api/trade-payment/paymentApi/gas/transactionList'],
+  ['GET', '/api/trade-payment/paymentApi/gas/transactionList/export'],
   ['GET', '/api/trade-payment/paymentApi/collection/pendingList'],
+  ['GET', '/api/trade-payment/paymentApi/collection/pendingList/export'],
   ['GET', '/api/trade-payment/paymentApi/collection/confirmedSummary'],
   ['POST', '/api/trade-payment/paymentApi/collection/manualCollect'],
   ['GET', '/api/trade-payment/paymentApi/collection/taskList'],
+  ['GET', '/api/trade-payment/paymentApi/collection/taskList/export'],
+  ['POST', '/api/trade-payment/paymentApi/collection/task/run'],
   ['GET', '/api/trade-payment/paymentApi/collection/taskDetail'],
   ['GET', '/api/trade-payment/paymentApi/collection/strategy/list'],
   ['POST', '/api/trade-payment/paymentApi/collection/strategy/save'],
@@ -39,6 +47,7 @@ const v44Routes: Array<[string, string]> = [
   ['POST', '/api/trade-payment/paymentApi/musd/manual-credit'],
   ['GET', '/api/trade-payment/paymentApi/assets/musd'],
   ['GET', '/api/trade-payment/paymentApi/assets/musd/transactions'],
+  ['GET', '/api/trade-payment/paymentApi/assets/musd/transactions/export'],
   ['GET', '/api/trade-payment/paymentApi/assets/musd/holders'],
   ['GET', '/api/trade-payment/paymentApi/musd/taskList'],
 ];
@@ -66,6 +75,20 @@ describe('V4.4 paymentApi route contract', () => {
         method: 'POST',
         headers: { 'X-API-Key': 'admin-key', 'Content-Type': 'application/json' },
         body: JSON.stringify({ target: 'activation', coinKey: 'TRX', amount: '1' }),
+      }),
+      { ...adminEnv(), ADMIN_OPERATOR_KEYS: 'alice:alice-secret' } as any,
+      ctx(),
+    );
+    expect(response.status).toBe(401);
+    expect(await response.text()).toContain('操作员 token');
+  });
+
+  it('requires an operator token before a pending collection task can be claimed', async () => {
+    const response = await worker.fetch(
+      new Request('https://api.example.test/api/trade-payment/paymentApi/collection/task/run', {
+        method: 'POST',
+        headers: { 'X-API-Key': 'admin-key', 'Content-Type': 'application/json', 'X-Idempotency-Key': 'task-run-1' },
+        body: JSON.stringify({ taskId: 'DCRJ-test' }),
       }),
       { ...adminEnv(), ADMIN_OPERATOR_KEYS: 'alice:alice-secret' } as any,
       ctx(),
@@ -118,6 +141,25 @@ describe('V4.4 paymentApi route contract', () => {
       success: false,
       errCode: 'INVALID_ALERT_STATUS',
       data: { allowedValues: ['active', 'recovered'] },
+    });
+  });
+
+  it('documents and enforces the six-state Gas transaction enum', async () => {
+    const response = await worker.fetch(
+      new Request('https://api.example.test/api/trade-payment/paymentApi/gas/transactionList?status=success', {
+        headers: { 'X-API-Key': 'admin-key' },
+      }),
+      adminEnv(),
+      ctx(),
+    );
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({
+      success: false,
+      errCode: 'INVALID_GAS_TRANSACTION_STATUS',
+      data: { allowedValues: [
+        'pending_packing', 'packing_failed', 'packing_success',
+        'on_chain_confirming', 'confirmed', 'confirmation_failed',
+      ] },
     });
   });
 

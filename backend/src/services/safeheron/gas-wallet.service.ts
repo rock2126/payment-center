@@ -421,6 +421,8 @@ export async function manuallyTopUpGasWallet(
       method: params.target === 'activation' ? 'manual-vault' : 'manual-whitelist',
       note: params.note ?? `target=${params.target}`,
       txHash: tx.txHash ?? null,
+      txKey: tx.txKey ?? null,
+      fromAccountName: 'Safeheron Gas Wallet',
       idempotencyKey: params.idempotencyKey,
       createdAt: Date.now(),
     });
@@ -641,6 +643,8 @@ export async function checkAndTopUpGasWallet(env: Env): Promise<GasWalletCheckRe
             method: 'auto',
             note: `backend 目标 ${spec.label} 低于阈值，自动资助`,
             txHash: tx.txHash ?? null,
+            txKey: tx.txKey ?? null,
+            fromAccountName: 'Safeheron Gas Wallet',
             idempotencyKey,
             createdAt: Date.now(),
           }).catch((auditError: any) => console.error(`[GasWallet] topup audit write failed: ${auditError.message}`));

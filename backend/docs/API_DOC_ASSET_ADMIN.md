@@ -1170,6 +1170,42 @@ EVM Gas Sponsorship 的广播响应允许暂时没有链上 `txHash`。后端会
 
 ---
 
+## 9. 0827 新版原型对齐补充
+
+### 9.1 聚合与展示字段
+
+- `GET /assets/musd`：`settlement` 为扁平结构；`amount` 兼容原型，`total/grossAmount` 为结算流水总量，`netAmount=toUserAmount-toLdAmount`；`window=rolling_168h`。
+- `GET /assets/musd/transactions`：记录增 `gasFeeUsd/gasPriceUsd`，分页体增 `summary.totalAmount/totalGasFee/totalGasFeeUsd/confirmedCount`。
+- `GET /gas/spend`：增 `grandTotalUsd/dailyAvgUsd/nativeSharePercent/grandTotalPriced`；带 `accountKey` 时增 `account` 节点。
+- `GET /gas/monitor`：`accounts[].balances[]` 增 `balanceUsd/priceUsd`，账户增 `balanceUsd`；Privy 行增 `quotaAmount/spendToday/quotaRemaining`；自动补水账户增 `updatedBy/updatedAt`。
+- `GET /gas/monitor/alerts`、`GET /gas/monitor/topups`、`GET /gas/transactionList`：均增加筛选后全量 `summary`；Gas 逐笔同时返回六态 `statusOptions`。
+- `GET /assets/stat`：增 `summary.pendingCollectionAlertThreshold="40000.0000"` 与 `wallets[].walletCode`。
+- `GET /collection/strategy/list`：增 `summary.enabledCount/total`；`GET /collection/taskList` 增 `strategyName`。
+
+### 9.2 按 taskId 立即执行
+
+`POST /collection/task/run`，请求体 `{ taskId }`，必须同时携带：
+
+- `X-Operator-Token`：可信操作员身份；
+- `X-Idempotency-Key`：最长 120 字符，同键不得绑定不同 taskId。
+
+仅 `status=pending` 可执行。非 pending 返回 409 `COLLECTION_TASK_NOT_PENDING`；服务端无法从已持久化地址或策略重建执行范围时返回 409 `COLLECTION_TASK_SCOPE_UNAVAILABLE`。目标地址始终由服务端解析，不接受请求体传入。
+
+### 9.3 CSV 导出
+
+以下接口均复用列表筛选口径，返回 UTF-8 BOM CSV，时间为 UTC，空值留空；同步导出上限 10,000 行，超过返回 409 `EXPORT_ROW_LIMIT_EXCEEDED`，不会静默截断：
+
+- `GET /gas/monitor/alerts/export`
+- `GET /gas/monitor/topups/export`
+- `GET /gas/spend/byAccount/export`
+- `GET /gas/spend/byDay/export`
+- `GET /gas/transactionList/export`
+- `GET /assets/musd/transactions/export`
+- `GET /collection/pendingList/export`
+- `GET /collection/taskList/export`
+
+---
+
 ## 附录：状态枚举速查
 
 **链上交易状态**（归集明细 / MUSD 交易 / MUSD 任务通用）：
