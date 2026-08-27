@@ -144,6 +144,7 @@ import { gasSpendSharePercent } from '../utils/gas-spend-share';
 import { getPlatformWallet, PlatformWalletType } from '../services/platform-wallet';
 import { resolveCollectionTarget } from '../utils/collection-target';
 import {
+  checkAndTopUpMusdWallets,
   getMusdTreasuryTopupOverview,
   isMusdTreasuryTargetType,
   saveMusdTreasuryTopupRule,
@@ -5521,6 +5522,21 @@ tradePaymentRoutes.post('/assets/musd/auto-topup/save', async (c) => {
     const validation = /must be|unsupported|greater than/.test(String(err?.message ?? ''));
     console.error('[assets/musd/auto-topup/save] error:', err);
     return c.json({ success: false, code: validation ? 400 : 500, msg: err.message }, validation ? 400 : 500);
+  }
+});
+
+/**
+ * POST /assets/musd/auto-topup/run
+ * 管理端手动触发一次与 cron 完全相同的巡检。接口不接收来源、目标或金额参数；
+ * 仅执行 D1 中已开启的四个固定 Vault 规则，并复用在途去重与 customerRefId 幂等。
+ */
+tradePaymentRoutes.post('/assets/musd/auto-topup/run', async (c) => {
+  try {
+    const results = await checkAndTopUpMusdWallets(c.env);
+    return c.json({ success: true, data: { results, executedAt: Date.now() } });
+  } catch (err: any) {
+    console.error('[assets/musd/auto-topup/run] error:', err);
+    return c.json({ success: false, code: 500, msg: err.message }, 500);
   }
 });
 

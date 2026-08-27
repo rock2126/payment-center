@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   calculateMusdTopupAmount,
   isMusdTreasuryTargetType,
+  isValidSolanaAddress,
   loadMusdTreasuryTopupRules,
   validateMusdTopupRule,
 } from '../src/services/musd-treasury-topup';
@@ -11,6 +12,11 @@ describe('MUSD Treasury auto top-up rules', () => {
     expect(['musd_manager', 'musd_ld', 'musd_agent', 'musd_activity'].every(isMusdTreasuryTargetType)).toBe(true);
     expect(isMusdTreasuryTargetType('musd_treasury')).toBe(false);
     expect(isMusdTreasuryTargetType('external_wallet')).toBe(false);
+  });
+
+  it('validates the display address as a canonical Solana public key', () => {
+    expect(isValidSolanaAddress('9SkJZ8dDaarerjPEn6WibD6SckSZjV25KzRvvF5DH2uY')).toBe(true);
+    expect(isValidSolanaAddress('not-a-solana-address')).toBe(false);
   });
 
   it('defaults every target to a disabled 10,000 MUSD rule when D1 is unavailable', async () => {

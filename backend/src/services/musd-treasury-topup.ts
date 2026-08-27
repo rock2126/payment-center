@@ -6,6 +6,7 @@
  */
 
 import Decimal from 'decimal.js';
+import { PublicKey } from '@solana/web3.js';
 import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/d1';
 import {
@@ -67,6 +68,14 @@ function requireDb(env: Env) {
 
 export function isMusdTreasuryTargetType(value: string): value is MusdTreasuryTargetType {
   return (MUSD_TREASURY_TARGET_TYPES as readonly string[]).includes(value);
+}
+
+export function isValidSolanaAddress(value: string): boolean {
+  try {
+    return new PublicKey(value).toBase58() === value;
+  } catch {
+    return false;
+  }
 }
 
 function positiveDecimal(value: string, name: string): Decimal {
@@ -310,9 +319,11 @@ export async function checkAndTopUpMusdWallets(env: Env): Promise<MusdTopupCheck
       if (!amount.isFinite() || amount.lte(0)) throw new Error('自动调拨金额必须大于 0');
       if (treasuryAvailable.lt(amount)) throw new Error(`Treasury 可用余额不足：${treasuryAvailable.toString()} MUSD`);
 
-      // Internal VAULT_ACCOUNT 目标仍先做地址格式检查；AML 由 create 请求的 failOnAml=true
-      // 兜底。目标不是外部/一次性地址，不接受调用方传入任意收款地址。
-      if (!(await walletService.validateAddress({ coinKey: MUSD_TREASURY_COIN_KEY, address: wallet.address }))) {
+      // 实际 Safeheron 请求使用 destinationAccountType=VAULT_ACCOUNT + destinationAccountKey，
+      // 不提交外部 destinationAddress。Safeheron /coin/address/check 对自定义 MUSD coinKey
+      // 无法可靠验证其所属 Solana 地址，因此这里用 PublicKey 做格式校验；accountKey 与地址
+      // 的归属则由 D1 platform_wallets 固定绑定，调用方不能传入任意目标。
+      if (!isValidSolanaAddress(wallet.address)) {
         throw new Error(`${rule.walletType} 地址格式校验失败`);
       }
       assertPlatformWalletSigner(rule.walletType as PlatformWalletTypeValue, 'safeheron');
