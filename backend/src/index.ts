@@ -34,6 +34,7 @@ import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from 
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
 import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkCatFeeBalance, checkWithdrawalHotWalletBalances, checkMusdWalletBalances, checkSafeheronGasServiceBalance } from './cron/wallet-monitor';
 import { checkAndTopUpGasWallet } from './services/safeheron/gas-wallet.service';
+import { checkAndTopUpMusdWallets } from './services/musd-treasury-topup';
 import { checkHotWalletWatchAlerts } from './services/hot-wallet-monitor';
 import { checkThirdPartyApiUsage, checkDailyGasReconciliation } from './cron/api-usage-monitor';
 import { flushAnkrCallVolume } from './utils/api-usage-tracker';
@@ -179,7 +180,9 @@ export interface Env {
 	// LB/LD Privy Wallet Configuration (Protocol Vault)
 	LB_LD_SOL_ADDRESS?: string;    // LB/LD Solana vault address (Safeheron Mullet Collection)
 	MUSD_WALLET_ADDRESS?: string; // MUSD warm-wallet 迁移用地址（hot-wallet-monitor.ts 动态巡检专用，语义因环境而异，勿与下面的 Treasury 变量混用）
-	MUSD_TREASURY_WALLET_ADDRESS?: string; // MUSD 总储存库地址（cron/wallet-monitor.ts 五钱包巡检专用；不属于 §3 六大平台钱包，不落库 D1，仅生产配置；test/dev 未配置则跳过该行监控）
+	MUSD_TREASURY_WALLET_ADDRESS?: string; // MUSD 总储存库地址（巡检 + Treasury 自动调拨源地址）
+	SAFEHERON_MUSD_TREASURY_WALLET_ID?: string; // MUSD Treasury Safeheron Vault accountKey；按 secret 注入，不写入源码/D1
+	MUSD_TREASURY_AUTO_TOPUP_ENABLED?: string; // Treasury 自动调拨总闸；仅显式 'true' 开启，四个目标仍需各自规则 enabled=true
 	LB_LD_EVM_ADDRESS?: string;    // LB/LD EVM (ETH/BSC) sweep destination
 	LB_LD_TRON_ADDRESS?: string;   // LB/LD TRON sweep destination
 	LB_LD_AUTH_ID?: string; // LB/LD authorization ID
@@ -212,8 +215,6 @@ export interface Env {
 	SAFEHERON_HOT_WALLET_ID_BSC?: string;
 	SAFEHERON_HOT_WALLET_ADDRESS_BSC?: string;
 	WITHDRAW_HOT_WALLET_MIN_USDC?: string;  // 出金热钱包 USDC/USDT 余额告警阈值，默认 200
-	SAFEHERON_WARM_WALLET_ID?: string;
-	SAFEHERON_WARM_WALLET_SOLANA_ADDRESS?: string;
 	// 平台钱包 Safeheron walletId（DB platform_wallets 未落库时的兜底；§3）
 	// 注：sol_collect(归集) 沿用 SAFEHERON_USDC_COLD_WALLET_ID；withdraw_hot(多链出金热钱包) 用 SAFEHERON_HOT_WALLET_ID(*_ETH/_TRON)
 	SAFEHERON_USDC_COLD_WALLET_ID?: string;
@@ -308,16 +309,9 @@ export interface Env {
 	INTERNAL_API_KEY?: string;    // LiFi integrator API keys (comma-separated JSON array of {name,apiKey} objects)
     // Set via: wrangler secret put LIFI_API_KEYS
     LIFI_API_KEYS?: string;
-    // ⚠️  MUSD_AUTHORITY_SECRET_KEY — 此 key 对应的地址【不是】链上实际的 mint authority。
-    //     链上 mint authority = 8UbHfAezAciyHJpJDDHK5WV6ipngyf228HBxPzvhv54y（由团队 Ledger/多签持有）。
-    //     当前架构不需要此 key：入金/出金均通过温钱包 SPL Transfer 完成，不铸造也不销毁 MUSD。
-    //     仅在需要链上新铸 MUSD 时（一次性、紧急补仓）才需要实际 mint authority 私钥，
-    //     那种情况应由 Ledger 离线签名，不通过 Worker。
+    // ⚠️  MUSD_AUTHORITY_SECRET_KEY 对应的地址不是现行链上 mint authority；仅为历史
+    //     mint/burn 管理接口保留。生产 mint authority 由 Ledger/多签持有，不应注入 Worker。
     MUSD_AUTHORITY_SECRET_KEY?: string; // 预留字段，当前流程不使用
-    // MUSD 温钱包（持有预铸备付金，用于入金 SPL Transfer / 出金回流）
-    // 地址: C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX
-    MUSD_WARM_VAULT_KEY?: string;              // base58 或 JSON byte数组，温钱包 Keypair；未设时回落到 MUSD_AUTHORITY_SECRET_KEY
-    MUSD_WARM_VAULT_SOLANA_ADDRESS?: string;   // 温钱包 Solana 地址（可选，未设时从 MUSD_WARM_VAULT_KEY 派生）
     // ── 邮件发送 ──────────────────────────────────────────────────────────
     // Cloudflare Email Sending binding（见 wrangler.toml 的 [[send_email]]）。
     // 用 binding 而不是 REST API：Worker 内不需要持有任何 API token。
@@ -640,11 +634,6 @@ app.route('/api/deposit', depositAddressRoutes); // 存款地址 & 支持链/币
 app.route('/api/withdraw', withdrawConfigRoutes); // 出金链 & 币种配置（独立于入金）
 app.route('/api/musd', musdRoutes); // MUSD 铸造/销毁 & 紧急暂停管理
 app.route('/api/admin/fast-tasks', adminFastTasksRoutes); // 每 5 分钟 cron 任务集合的高频触发接口（供 trade-solana 按秒级节奏调用）
-// 温钱包 MUSD 管理（warm-mint / warm-burn）— 额外加一层 requireAdminAuth 中间件
-const adminMusdApp = new Hono<{ Bindings: Env }>();
-adminMusdApp.use('*', requireAdminAuth);
-adminMusdApp.route('/', musdRoutes);
-app.route('/admin/musd', adminMusdApp);
 app.route('/api/v1/gateway', gatewayRoutes); // 第三方合作伙伴出入金 API
 app.route('/api/settlement', settlementRoutes); // 交易平仓结算（§4.4，Java 交易服务调用）
 app.route('/api/rebate', rebateRoutes); // 代理商返佣批量发放（§4.6）
@@ -1142,6 +1131,14 @@ export default {
 				}
 
 				// 🪙 MUSD 四大平台钱包余额监控（musd_manager/musd_ld/musd_agent/musd_activity）
+				console.log("🪙 Checking MUSD Treasury auto top-up...");
+				try {
+					const topupResults = await checkAndTopUpMusdWallets(env);
+					console.log("✅ MUSD Treasury auto top-up completed:", JSON.stringify(topupResults));
+				} catch (error) {
+					console.error("❌ MUSD Treasury auto top-up failed:", error);
+				}
+
 				console.log("🪙 Checking MUSD wallet balances...");
 				try {
 					await checkMusdWalletBalances(env);

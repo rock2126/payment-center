@@ -5,7 +5,7 @@
  *   1) POST /api/musd/manual-credit            （运维直接补发）
  *   2) POST /depositFillOrder/save             （管理后台入金补单表单提交）
  *
- * 闭环：issueMusdToUser（发 MUSD，Safeheron musd_manager，回落温钱包）
+ * 闭环：issueMusdToUser（从 Safeheron musd_manager 发 MUSD）
  *      → 建 deposits 行（Java trade-core 轮询 getPendingDeposits 上账的背书）
  *      → completeDeposit（deposits.status=completed + user_balances 上账 + ledger 事件）
  *      → musd_deposit 审计 pending（供 Java 轮询 /musd-deposits/pending 回调 trade-core）。
@@ -151,7 +151,7 @@ export async function manualCreditMusd(env: Env, params: ManualCreditParams): Pr
 
   let sig: string | null = null;
   try {
-    // 1) 发放 MUSD —— 走规范入金发放路径（Safeheron musd_manager，回落温钱包 SPL 转账）。
+    // 1) 发放 MUSD —— 走规范入金发放路径（Safeheron musd_manager）。
     //    此时返回的 txHash 只是 Safeheron 内部 txKey（尚未上链确认），仅用于日志/API 即时反馈，
     //    不落 musd_deposit.musd_tx_hash —— 真实链上签名交给 webhook 回填（见文件头注释）。
     const issued = await issueMusdToUser(env, amountBn, tradeAccountId, musdIssueTxKey);

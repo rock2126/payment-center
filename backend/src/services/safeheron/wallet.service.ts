@@ -12,7 +12,6 @@
  *
  * 支持钱包类型：
  *   hot        — 热钱包（自动出金，Co-Signer 审批）
- *   warm       — 温钱包（MUSD 预存 + 大额归集）
  *   gas_station — Gas 补充钱包
  *
  * 注意：Safeheron 内部使用 accountKey 作为账户唯一标识符，
@@ -22,7 +21,7 @@
 import { createSafeheronClient } from './client';
 import type { Env } from '../../index';
 
-export type WalletType = 'hot' | 'warm' | 'gas_station' | 'user';
+export type WalletType = 'hot' | 'gas_station' | 'user';
 
 export interface SafeheronWallet {
   walletId: string;   // 映射自 Safeheron accountKey
@@ -44,6 +43,8 @@ export interface WalletBalance {
   balance: string;
   frozenBalance: string;
   availableBalance: string;
+  /** Safeheron 返回的该币种账户地址；只读透传，便于精确核对 Vault 配置。 */
+  addressList: string[];
 }
 
 // Safeheron v1 API 响应类型
@@ -229,6 +230,7 @@ export class SafeheronWalletService {
       balance: c.coinBalance ?? c.balance ?? '0',
       frozenBalance: c.frozenBalance ?? '0',
       availableBalance: c.availableBalance ?? c.coinBalance ?? c.balance ?? '0',
+      addressList: (c.addressList ?? []).map((item) => item.address).filter(Boolean),
     }));
   }
 
@@ -249,16 +251,6 @@ export class SafeheronWalletService {
     const available = parseFloat(balance.availableBalance ?? '0');
     const required = parseFloat(amount);
     return available >= required;
-  }
-
-  /**
-   * 获取温钱包 MUSD 余额（Solana SPL）
-   */
-  async getWarmWalletMusdBalance(): Promise<string> {
-    const warmWalletId = this.env.SAFEHERON_WARM_WALLET_ID;
-    if (!warmWalletId) return '0';
-    const balance = await this.getBalance(warmWalletId, 'MUSD_SPLTOKEN_SOLANA_MAINNET');
-    return balance?.availableBalance ?? '0';
   }
 
   /**

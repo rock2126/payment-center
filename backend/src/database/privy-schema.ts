@@ -166,7 +166,7 @@ export const withdrawals = sqliteTable("withdrawals", {
   // 出金路由（需求二）
   routeType: text("route_type"),                         // direct | swap | debridge
   // MUSD 出金回流（需求一）
-  musdReclaimTxHash: text("musd_reclaim_tx_hash"),       // MUSD 回收交易哈希（转回温钱包）
+  musdReclaimTxHash: text("musd_reclaim_tx_hash"),       // MUSD 回收交易哈希（转入 musd_manager）
   chainOutTxHash: text("chain_out_tx_hash"),             // 热钱包出金交易哈希
   musdReclaimStatus: text("musd_reclaim_status"),        // pending | confirmed | failed
   chainOutStatus: text("chain_out_status"),              // pending | confirmed | failed
@@ -856,6 +856,48 @@ export const platformWallets = sqliteTable("platform_wallets", {
 
 export type PlatformWallet    = typeof platformWallets.$inferSelect;
 export type NewPlatformWallet = typeof platformWallets.$inferInsert;
+
+// ============================================================
+// MUSD Treasury 自动调拨规则与审计
+// ============================================================
+// Treasury 本身的 Safeheron accountKey 只从 Worker secret 注入；本表仅保存四个固定
+// 平台钱包的业务参数，绝不保存 API 凭证或私钥。阈值/目标/上限均使用十进制字符串，
+// 避免资金计算经过 JS number。
+export const musdTreasuryTopupRules = sqliteTable("musd_treasury_topup_rules", {
+  id:            integer("id").primaryKey({ autoIncrement: true }),
+  walletType:    text("wallet_type").notNull().unique(),
+  enabled:       integer("enabled", { mode: "boolean" }).notNull().default(false),
+  threshold:     text("threshold").notNull().default("10000"),
+  targetBalance: text("target_balance").notNull().default("10000"),
+  maxOnce:       text("max_once").notNull().default("10000"),
+  updatedBy:     text("updated_by"),
+  createdAt:     integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt:     integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => [
+  uniqueIndex("idx_musd_topup_rule_wallet").on(t.walletType),
+  index("idx_musd_topup_rule_enabled").on(t.enabled),
+]);
+
+export const musdTreasuryTopupRecords = sqliteTable("musd_treasury_topup_records", {
+  id:                  integer("id").primaryKey({ autoIncrement: true }),
+  walletType:          text("wallet_type").notNull(),
+  customerRefId:       text("customer_ref_id").notNull().unique(),
+  safeheronTxKey:      text("safeheron_tx_key"),
+  amount:              text("amount").notNull(),
+  balanceBefore:       text("balance_before").notNull(),
+  treasuryBalanceBefore: text("treasury_balance_before").notNull(),
+  status:              text("status").notNull().default("pending"),
+  error:               text("error"),
+  createdAt:           integer("created_at").notNull().$defaultFn(() => Date.now()),
+  updatedAt:           integer("updated_at").notNull().$defaultFn(() => Date.now()),
+}, (t) => [
+  uniqueIndex("idx_musd_topup_record_ref").on(t.customerRefId),
+  index("idx_musd_topup_record_wallet_time").on(t.walletType, t.createdAt),
+  index("idx_musd_topup_record_status").on(t.status),
+]);
+
+export type MusdTreasuryTopupRule = typeof musdTreasuryTopupRules.$inferSelect;
+export type MusdTreasuryTopupRecord = typeof musdTreasuryTopupRecords.$inferSelect;
 
 // ============================================================
 // USDC 归集交易记录

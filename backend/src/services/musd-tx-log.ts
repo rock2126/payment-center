@@ -269,7 +269,7 @@ export async function backfillMissingGasFees(env: Env): Promise<{ scanned: numbe
  *   用户 ↔ musd_ld（交易盈亏/库存费/手续费合并结算）→ trade_settlement（交易结算）
  *   to IS NULL（burn）/ to=musd_manager（出金回收）→ recycle（回收）
  *   from IS NULL（mint）/ from=musd_manager（入金发放）→ issue（发放）
- *   其余（用户间划转、温钱包调拨）→ other
+ *   其余（用户间划转、平台内部调拨）→ other
  */
 export async function classifyMusdTxTypes(env: Env): Promise<{ classified: number }> {
   if (!env.D1_SAFEHERON_DATABASE) return { classified: 0 };

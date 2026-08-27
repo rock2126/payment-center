@@ -910,7 +910,7 @@ public class TradeSolanaSyncCron {
             final String finalToAddress = toAddress;
             String fromAddress = entity.getFromAddress();
             // changeType=4（LB→用户，盈利发放/退款）：from 始终是 MUSD LD 结算钱包，忽略 sync 记录里的地址
-            // trade-core 可能将用户地址写入 from_address，但实际资金来自 LD 结算钱包（backend 由温钱包签名发出）
+            // trade-core 可能将用户地址写入 from_address，但实际资金来自 LD 结算钱包（backend 由 Safeheron 签名发出）
             if (changeType == 4) {
                 fromAddress = settlementVault;
             }

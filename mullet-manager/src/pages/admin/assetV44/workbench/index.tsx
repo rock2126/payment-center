@@ -19,6 +19,7 @@ import {
   getGasReconciliation,
   getGasSponsorshipQuota,
   getMusdStat,
+  getMusdAutoTopup,
   getMusdHolders,
   getMusdTasks,
   getMusdTransactions,
@@ -34,6 +35,7 @@ import {
   saveGasMonitorRule,
   saveGasSponsorshipQuota,
   saveCollectionStrategy,
+  saveMusdAutoTopupRule,
   toggleCollectionStrategy,
   updateCollectionStrategy,
   type AssetStatData,
@@ -41,7 +43,9 @@ import {
   type CollectionConfirmedSummary,
   type GasMonitor,
   type GasSpend,
-  type MusdStat
+  type MusdStat,
+  type MusdAutoTopupOverview,
+  type MusdAutoTopupRule
 } from '@/services/api/assetV44'
 
 const money = (value?: string | number | null) => (value == null ? '--' : `${value} USD`)
@@ -368,17 +372,45 @@ function PendingCreditView() {
 
 function MusdView() {
   const statRequest = useRequest(getMusdStat)
+  const autoTopupRequest = useRequest(getMusdAutoTopup)
   const [txParams, setTxParams] = useState<Record<string, unknown>>({ current: 1, pageSize: 20 })
   const [holderParams, setHolderParams] = useState<Record<string, unknown>>({ current: 1, pageSize: 20 })
   const [musdTaskParams, setMusdTaskParams] = useState<Record<string, unknown>>({ current: 1, pageSize: 20 })
   const [txForm] = Form.useForm()
   const [holderForm] = Form.useForm()
   const [musdTaskForm] = Form.useForm()
+  const [topupForm] = Form.useForm()
+  const [topupOpen, setTopupOpen] = useState(false)
+  const [editingTopup, setEditingTopup] = useState<MusdAutoTopupRule | null>(null)
   const txRequest = useRequest(() => getMusdTransactions(txParams), { refreshDeps: [txParams] })
   const holderRequest = useRequest(() => getMusdHolders(holderParams), { refreshDeps: [holderParams] })
   const taskRequest = useRequest(() => getMusdTasks(musdTaskParams), { refreshDeps: [musdTaskParams] })
   const stat = statRequest.data?.data as MusdStat | undefined
+  const autoTopup = autoTopupRequest.data?.data as MusdAutoTopupOverview | undefined
   const txData = txRequest.data?.data
+  const walletLabel: Record<string, string> = {
+    musd_manager: 'MUSD 管理钱包', musd_ld: 'LD 结算钱包', musd_agent: 'Agent 返佣钱包', musd_activity: '活动钱包'
+  }
+  const editTopup = (rule: MusdAutoTopupRule) => {
+    setEditingTopup(rule)
+    topupForm.setFieldsValue({ ...rule, threshold: Number(rule.threshold), targetBalance: Number(rule.targetBalance), maxOnce: Number(rule.maxOnce) })
+    setTopupOpen(true)
+  }
+  const submitTopup = async () => {
+    if (!editingTopup) return
+    const values = await topupForm.validateFields()
+    const response = await saveMusdAutoTopupRule({
+      walletType: editingTopup.walletType,
+      enabled: Boolean(values.enabled),
+      threshold: String(values.threshold),
+      targetBalance: String(values.targetBalance),
+      maxOnce: String(values.maxOnce)
+    })
+    if (response?.success === false) throw new Error(response.msg || '保存失败')
+    message.success('自动调拨配置已保存，将在下一轮巡检生效')
+    setTopupOpen(false)
+    autoTopupRequest.refresh()
+  }
   return <Space direction="vertical" size={16} style={{ width: '100%' }}>
     <ProCard loading={statRequest.loading} gutter={16} wrap>
       <StatisticCard statistic={{ title: '流通量', value: money(stat?.circulation) }} colSpan={{ xs: 24, sm: 12, md: 6 }} />
@@ -393,6 +425,52 @@ function MusdView() {
     <ProCard title="MUSD 钱包明细" loading={statRequest.loading}>
       <Table rowKey="type" pagination={false} dataSource={stat?.wallets || []} columns={[{ title: '钱包', dataIndex: 'walletName' }, { title: '用途', dataIndex: 'type' }, { title: '余额', dataIndex: 'balance', render: money }, { title: '占 Safeheron 存储', dataIndex: 'sharePercent', render: (value) => value != null ? `${value}%` : '--' }, { title: '近 7 日出账', dataIndex: 'outflow7d', render: money }, { title: '状态', dataIndex: 'error', render: (value) => value || '已同步' }]} />
     </ProCard>
+    <ProCard title="MUSD Treasury 自动调拨" loading={autoTopupRequest.loading}>
+      <Alert
+        type={autoTopup?.enabled && autoTopup?.treasuryConfigured ? 'info' : 'warning'}
+        showIcon
+        message={`总闸：${autoTopup?.enabled ? '开启' : '关闭'}；Treasury：${autoTopup?.treasuryConfigured ? '已配置' : '未完整配置'}。余额低于阈值时补至目标值，单次不超过配置上限。`}
+        description={autoTopup?.treasuryAddress || '需配置 Treasury Vault accountKey 与地址；四个目标钱包规则默认关闭。'}
+        style={{ marginBottom: 16 }}
+      />
+      <Table
+        rowKey="walletType"
+        pagination={false}
+        dataSource={autoTopup?.rules || []}
+        columns={[
+          { title: '目标钱包', dataIndex: 'walletType', render: (value) => walletLabel[value] || value },
+          { title: '当前余额', dataIndex: 'walletType', render: (value) => money(stat?.wallets.find((wallet) => wallet.type === value)?.balance) },
+          { title: '自动调拨', dataIndex: 'enabled', render: (value) => <Tag color={value ? 'success' : 'default'}>{value ? '开启' : '关闭'}</Tag> },
+          { title: '触发阈值', dataIndex: 'threshold', render: money },
+          { title: '补至目标', dataIndex: 'targetBalance', render: money },
+          { title: '单次上限', dataIndex: 'maxOnce', render: money },
+          { title: '操作', render: (_, row) => <Button size="small" onClick={() => editTopup(row)}>配置</Button> }
+        ]}
+      />
+      {(autoTopup?.records?.length || 0) > 0 && <Table
+        style={{ marginTop: 16 }}
+        size="small"
+        rowKey="customerRefId"
+        pagination={{ pageSize: 10 }}
+        dataSource={autoTopup?.records || []}
+        columns={[
+          { title: '调拨时间', dataIndex: 'createdAt', render: time },
+          { title: '目标钱包', dataIndex: 'walletType', render: (value) => walletLabel[value] || value },
+          { title: '调拨金额', dataIndex: 'amount', render: money },
+          { title: '调拨前余额', dataIndex: 'balanceBefore', render: money },
+          { title: '状态', dataIndex: 'status' },
+          { title: 'TxHash / 错误', render: (_, row) => row.txHash || row.error || row.safeheronTxKey || '--', ellipsis: true }
+        ]}
+      />}
+    </ProCard>
+    <Modal title={`${editingTopup ? walletLabel[editingTopup.walletType] : ''}自动调拨设置`} open={topupOpen} onCancel={() => setTopupOpen(false)} onOk={submitTopup} destroyOnClose>
+      <Form form={topupForm} layout="vertical">
+        <Form.Item name="enabled" label="开启自动调拨" valuePropName="checked"><Switch /></Form.Item>
+        <Form.Item name="threshold" label="触发阈值（MUSD）" rules={[{ required: true }]}><InputNumber min={0.000001} style={{ width: '100%' }} /></Form.Item>
+        <Form.Item name="targetBalance" label="补至目标值（MUSD）" dependencies={['threshold']} rules={[{ required: true }, ({ getFieldValue }) => ({ validator: (_, value) => value >= getFieldValue('threshold') ? Promise.resolve() : Promise.reject(new Error('目标值不能低于触发阈值')) })]}><InputNumber min={0.000001} style={{ width: '100%' }} /></Form.Item>
+        <Form.Item name="maxOnce" label="单次调拨上限（MUSD）" rules={[{ required: true }]}><InputNumber min={0.000001} style={{ width: '100%' }} /></Form.Item>
+      </Form>
+    </Modal>
     <Tabs items={[
       { key: 'transactions', label: '交易明细', children: <ProCard loading={txRequest.loading}>
         <Form form={txForm} layout="inline" onFinish={(values) => { const range = values.range; setTxParams({ ...values, range: undefined, startTime: range?.[0]?.valueOf(), endTime: range?.[1]?.valueOf(), current: 1, pageSize: 20 }) }} style={{ marginBottom: 16 }}>

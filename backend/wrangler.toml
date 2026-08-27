@@ -135,6 +135,9 @@ MUSD_WALLET_ADDRESS = "C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX"
 # MUSD 五钱包巡检专用 Treasury 地址（cron/wallet-monitor.ts checkMusdWalletBalances）；仅生产配置，
 # test/dev 不设置 → 该环境的巡检报表自动只出 4 个钱包（musd_treasury 不属于六大平台钱包，D1 不落库）
 MUSD_TREASURY_WALLET_ADDRESS = "C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX"
+# MUSD Treasury 自动调拨总闸。上线前先用 `wrangler secret put SAFEHERON_MUSD_TREASURY_WALLET_ID`
+# 注入 Treasury Vault accountKey、配置 Safeheron 内部转账最小权限 policy，再改为 true。
+MUSD_TREASURY_AUTO_TOPUP_ENABLED = "true"
 # MUSD 平台钱包原生 SOL gas 低余额告警阈值
 MUSD_WALLET_SOL_GAS_MIN = "0.01"
 # LB/LD 协议金库地址（EVM: ETH/BSC）— 自动归集 ETH/BNB 原生币 & ERC-20 USDT/USDC（新工作空间 Mullet Collection EVM 地址）
@@ -214,9 +217,6 @@ WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_TRON_L2 # TRON L2: TDZa1t6CTNj1bmGeYrUC2AhNiZr7xn16yC (prod) / TJ9ZM3MPkV1gSwH5dKMtbcx6d3Yo2AK2FG (test)
 # wrangler secret put SAFEHERON_HOT_WALLET_ID_BSC_L2       # BSC L2 accountId
 # wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_BSC_L2  # BSC L2: 0x27680fD2C0BCB2120D824e948323e03a035B063a
-# Warm wallet
-# wrangler secret put SAFEHERON_WARM_WALLET_ID
-# wrangler secret put SAFEHERON_WARM_WALLET_SOLANA_ADDRESS
 # ⚠️ Gas Wallet（中央 ETH/SOL/TRX 储备，向 backend gas 钱包资助，见 services/safeheron/gas-wallet.service.ts）:
 # prod：中央 Gas Wallet = Mullet TRC20 Gas，属主工作空间/主账户，走主凭证
 #   （SAFEHERON_API_KEY / createTransactionService）。账户 key 用生产专用 secret：
@@ -394,6 +394,9 @@ ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 #   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
+# dev 不借用生产 Treasury；需要联调时单独配置该环境的 Vault 与 secret。
+MUSD_TREASURY_WALLET_ADDRESS = ""
+MUSD_TREASURY_AUTO_TOPUP_ENABLED = "false"
 MUSD_WALLET_SOL_GAS_MIN = "0.01"
 LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"
 LB_LD_TRON_ADDRESS = "TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg"
@@ -540,9 +543,10 @@ ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 #   因此不再以 [vars] 形式入库。改用：wrangler secret put TASK_ALERT_WEBHOOK_URL [--env <env>]
 #   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
-MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
-# test 不监控生产 Treasury；空值保留 wallet-monitor 的跳过语义并避免 vars 继承警告。
-MUSD_TREASURY_WALLET_ADDRESS = ""
+MUSD_WALLET_ADDRESS = "6zzmxzym3nFRxPXkNthaRBE63rzfgAkhPVhyhA6SsA2Z"
+# test MUSD Directory（Safeheron Vault accountsssuo…）的 Solana/MUSD 地址。
+MUSD_TREASURY_WALLET_ADDRESS = "6zzmxzym3nFRxPXkNthaRBE63rzfgAkhPVhyhA6SsA2Z"
+MUSD_TREASURY_AUTO_TOPUP_ENABLED = "true"
 MUSD_WALLET_SOL_GAS_MIN = "0.01"
 LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"
 LB_LD_TRON_ADDRESS = "TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg"

@@ -64,7 +64,7 @@ public class CfWorkersApiConfig {
     /**
      * MUSD LD 交易结算钱包地址（backend platform_wallets type=musd_ld）。
      * 成交记录结算（changeType=3 消费/亏损-手续费、changeType=4 退款/盈利）的 MUSD 收/付方。
-     * 取代原协议金库(protocolVaultAddress)在结算链路中的角色；backend 侧会校验该地址为平台钱包并由温钱包签名发出。
+     * 取代原协议金库(protocolVaultAddress)在结算链路中的角色；backend 侧会校验该地址为平台钱包并由 Safeheron 签名发出。
      */
     private String musdLdAddress;
 

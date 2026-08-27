@@ -143,6 +143,11 @@ import { GAS_MONITOR_SNAPSHOT_FRESH_MS, getGasMonitorExternalSnapshot } from '..
 import { gasSpendSharePercent } from '../utils/gas-spend-share';
 import { getPlatformWallet, PlatformWalletType } from '../services/platform-wallet';
 import { resolveCollectionTarget } from '../utils/collection-target';
+import {
+  getMusdTreasuryTopupOverview,
+  isMusdTreasuryTargetType,
+  saveMusdTreasuryTopupRule,
+} from '../services/musd-treasury-topup';
 
 const tradePaymentRoutes = new Hono<{ Bindings: Env }>();
 
@@ -1355,7 +1360,7 @@ tradePaymentRoutes.post('/withdrawl/approval', async (c) => {
           .where(eq(withdrawals.withdrawId, approval.withdrawId))
           .limit(1);
 
-        // ── MUSD 回收：用户 ATA 的 MUSD 回收至 MUSD 管理钱包（§4.5，回落温钱包），再放行 USDC 转出 ──
+        // ── MUSD 回收：用户 ATA 的 MUSD 回收至 MUSD 管理钱包（§4.5），再放行 USDC 转出 ──
         if (withdrawalRow?.chainId === 'SOL') {
           try {
             const { txHash: sig } = await recoverMusdFromUser(c.env, withdrawalRow.amount, withdrawalRow.tradeAccountId ?? '', approval.withdrawId);
@@ -5470,6 +5475,52 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
   } catch (err: any) {
     console.error('[assets/musd] error:', err);
     return c.json({ error: err.message }, 500);
+  }
+});
+
+/** GET /assets/musd/auto-topup — Treasury → 四个 MUSD 平台钱包自动调拨配置与最近审计。 */
+tradePaymentRoutes.get('/assets/musd/auto-topup', async (c) => {
+  try {
+    return c.json({ success: true, data: await getMusdTreasuryTopupOverview(c.env) });
+  } catch (err: any) {
+    console.error('[assets/musd/auto-topup] error:', err);
+    return c.json({ success: false, code: 500, msg: err.message }, 500);
+  }
+});
+
+/**
+ * POST /assets/musd/auto-topup/save
+ * 仅保存规则，资金动作由下一轮 10 分钟 cron 执行。
+ * Body: { walletType, enabled, threshold, targetBalance, maxOnce }
+ */
+tradePaymentRoutes.post('/assets/musd/auto-topup/save', async (c) => {
+  try {
+    const body = await c.req.json() as Record<string, unknown>;
+    const walletType = String(body.walletType ?? '').trim();
+    if (!isMusdTreasuryTargetType(walletType)) {
+      return c.json({ success: false, code: 400, msg: 'walletType must be musd_manager, musd_ld, musd_agent or musd_activity' }, 400);
+    }
+    if (typeof body.enabled !== 'boolean') {
+      return c.json({ success: false, code: 400, msg: 'enabled must be boolean' }, 400);
+    }
+    const required = ['threshold', 'targetBalance', 'maxOnce'] as const;
+    for (const key of required) {
+      if (body[key] == null || String(body[key]).trim() === '') {
+        return c.json({ success: false, code: 400, msg: `${key} is required` }, 400);
+      }
+    }
+    const saved = await saveMusdTreasuryTopupRule(c.env, {
+      walletType,
+      enabled: body.enabled,
+      threshold: String(body.threshold).trim(),
+      targetBalance: String(body.targetBalance).trim(),
+      maxOnce: String(body.maxOnce).trim(),
+    }, c.req.header('X-Operator-Token') || 'admin-api');
+    return c.json({ success: true, data: saved });
+  } catch (err: any) {
+    const validation = /must be|unsupported|greater than/.test(String(err?.message ?? ''));
+    console.error('[assets/musd/auto-topup/save] error:', err);
+    return c.json({ success: false, code: validation ? 400 : 500, msg: err.message }, validation ? 400 : 500);
   }
 });
 

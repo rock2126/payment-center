@@ -43,7 +43,7 @@ app.post('/init', async (c) => {
       // 1) 创建（或幂等返回）Safeheron Vault Account
       const wallet = await walletSvc.createWallet({
         walletName: `platform-${type}`,
-        walletType: 'warm', // 仅用于返回对象标注，不影响 Safeheron 账户本身
+        walletType: 'hot', // 业务平台 Vault；仅用于返回对象标注
         customerRefId: `platform-${type}`,
         coinKeyList: [meta.coinKey],
       });

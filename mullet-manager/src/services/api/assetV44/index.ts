@@ -193,6 +193,35 @@ export type MusdTask = {
   updatedAt: number
 }
 
+export type MusdAutoTopupRule = {
+  walletType: 'musd_manager' | 'musd_ld' | 'musd_agent' | 'musd_activity'
+  enabled: boolean
+  threshold: string
+  targetBalance: string
+  maxOnce: string
+}
+
+export type MusdAutoTopupOverview = {
+  enabled: boolean
+  treasuryConfigured: boolean
+  treasuryAddress: string | null
+  rules: MusdAutoTopupRule[]
+  records: Array<{
+    id: number
+    walletType: MusdAutoTopupRule['walletType']
+    customerRefId: string
+    safeheronTxKey: string | null
+    txHash: string | null
+    amount: string
+    balanceBefore: string
+    treasuryBalanceBefore: string
+    status: string
+    error: string | null
+    createdAt: number
+    updatedAt: number
+  }>
+}
+
 export type GasMonitor = {
   accounts: Array<{ account: string; provider: string; balances: Array<{ coinKey: string; balance: string; metric?: string }>; error: string | null }>
   catfee: { balanceTrx: number | null; rechargeAddress: string | null; error: string | null }
@@ -326,6 +355,14 @@ export async function toggleCollectionStrategy(body: { strategyId: string; actio
 
 export async function getMusdStat() {
   return request<API.Response<MusdStat>>('/api/trade-payment/paymentApi/assets/musd', { method: 'GET' })
+}
+
+export async function getMusdAutoTopup() {
+  return request<API.Response<MusdAutoTopupOverview>>('/api/trade-payment/paymentApi/assets/musd/auto-topup', { method: 'GET' })
+}
+
+export async function saveMusdAutoTopupRule(body: MusdAutoTopupRule) {
+  return request<API.Response<MusdAutoTopupRule>>('/api/trade-payment/paymentApi/assets/musd/auto-topup/save', { method: 'POST', data: body })
 }
 
 export async function getMusdTransactions(params?: Record<string, unknown>) {

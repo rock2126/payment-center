@@ -2,7 +2,7 @@
  * Safeheron Transaction Service
  *
  * 负责：
- *   - 发起链上转账（归集 / 出金 / 热温钱包补充）
+ *   - 发起链上转账（归集 / 出金 / Treasury 内部调拨）
  *   - 查询交易状态
  *   - 批量归集（Tron / ETH / Solana）
  *   - 写入 D1 数据库 safeheron_transactions 表
@@ -419,18 +419,29 @@ export class SafeheronTransactionService {
       });
     }
 
-    const data = await this.client.post<{ txKey: string }>('/v3/transactions/create', {
-      sourceAccountKey: params.userAccountKey,
-      sourceAccountType: 'VAULT_ACCOUNT',
-      destinationAccountType: 'VAULT_ACCOUNT',
-      destinationAccountKey: params.hotWalletAccountKey,
-      coinKey: params.coin,
-      txAmount: params.amount,
-      customerRefId: txKey,
-      txFeeLevel: 'MIDDLE',
-      note: (params.note ?? 'Auto sweep').slice(0, 180),
-      failOnAml: true,
-    });
+    let data: { txKey: string };
+    try {
+      data = await this.client.post<{ txKey: string }>('/v3/transactions/create', {
+        sourceAccountKey: params.userAccountKey,
+        sourceAccountType: 'VAULT_ACCOUNT',
+        destinationAccountType: 'VAULT_ACCOUNT',
+        destinationAccountKey: params.hotWalletAccountKey,
+        coinKey: params.coin,
+        txAmount: params.amount,
+        customerRefId: txKey,
+        txFeeLevel: 'MIDDLE',
+        note: (params.note ?? 'Auto sweep').slice(0, 180),
+        failOnAml: true,
+        failOnContract: true,
+      });
+    } catch (error) {
+      // Safeheron 已受理但响应在网络中丢失时，重试会返回 9001。必须按相同
+      // customerRefId 查回原交易，而不是换一个 ref 再发一笔。
+      if (!/\b9001\b/.test(error instanceof Error ? error.message : String(error))) throw error;
+      const existingTx = await this.getTransactionStatus(txKey);
+      if (!existingTx?.txKey) throw error;
+      data = { txKey: existingTx.txKey };
+    }
 
     if (this.db) {
       await this.db
@@ -624,30 +635,6 @@ export class SafeheronTransactionService {
       chainType: params.chainType,
       txKey: params.idempotencyKey,
       note: 'User withdrawal',
-    });
-  }
-
-  /**
-   * 从温钱包向热钱包补充流动性
-   */
-  async replenishHotWallet(params: {
-    warmWalletId: string;
-    warmWalletAddress: string;
-    hotWalletAddress: string;
-    coin: string;
-    chainType: string;
-    amount: string;
-    idempotencyKey: string;
-  }): Promise<SafeheronTx> {
-    return this.createTransaction({
-      walletId: params.warmWalletId,
-      fromAddress: params.warmWalletAddress,
-      toAddress: params.hotWalletAddress,
-      amount: params.amount,
-      coin: params.coin,
-      chainType: params.chainType,
-      txKey: params.idempotencyKey,
-      note: 'Hot wallet replenishment',
     });
   }
 

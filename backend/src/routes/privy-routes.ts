@@ -1277,8 +1277,7 @@ export function createCoboRoutes() {
         const adjustmentPayout = bt === 'adjustment';
         const reqId = providedRequestId || `${adjustmentPayout ? 'ADJUST' : 'GIFT'}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
         const txKey = `${adjustmentPayout ? 'adjust_' : 'gift_'}${reqId.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
-        // 幂等：以 requestId 去重，防 Java 重试双发。Safeheron 路径另有 txKey 兜底；
-        // 温钱包回落路径无 provider 幂等，故此 KV 去重为主要防线（叠加 Java 自身的 SUBMITTED 幂等）。
+        // 幂等：以 requestId 去重，防 Java 重试双发；Safeheron customerRefId 再做一层兜底。
         const dedupKey = adjustmentPayout ? `adjustment:payout:${reqId}` : `gift:payout:${reqId}`;
         const prior = await c.env.stateStore?.get(dedupKey);
         if (prior) {
@@ -1315,8 +1314,7 @@ export function createCoboRoutes() {
       }
 
       // ── changeType=4（成交盈利 / 退款，LB→用户 MUSD）：从 MUSD_LD 结算钱包发放，独立于 Java 传的 fromAddress ──
-      // 不再依赖 isLbLdWallet(fromAddress) 命中：直接按 walletType=MUSD_LD 解析（Safeheron 已配则分账签名，
-      // 未配则回落温钱包），避免 musd_ld 地址迁移期间因 fromAddress≠平台钱包而 "Unknown source address" 崩单。
+      // 不再依赖 isLbLdWallet(fromAddress) 命中：直接按 walletType=MUSD_LD 解析；未配置直接拒绝。
       if (changeType === 4 && (token === 'MUSD' || token === 'SOL_MUSD') && tradeAccountId && amount) {
         const { payoutMusdFromPlatform } = await import('../services/platform-payout');
         const { PlatformWalletType } = await import('../services/platform-wallet');

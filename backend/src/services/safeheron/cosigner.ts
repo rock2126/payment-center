@@ -24,10 +24,10 @@
  *   出金 L1  单笔 < $100 自动放行（>= $100 本应走 L2，出现即 REJECT）
  *   出金 L2  单笔 >= $100，上游 trade-core 管理后台已人工审批，Co-Signer 校验大额上限后放行
  *   热钱包   单笔 ≤ $5,000，每小时累计 ≤ $100,000（MUSD 发放/结算等平台钱包默认档）
- *   温钱包   单笔 ≤ $50,000，每小时累计 ≤ $200,000
+ *   MUSD Treasury 单笔 ≤ $50,000，每小时累计 ≤ $200,000
  *   Gas站   单笔 ≤ $5，每小时累计 ≤ $1,000
  *
- * 大额延迟（热钱包 > $2,000 延迟 5min，温钱包/L2 > $20,000 延迟 10min）
+ * 大额延迟（热钱包 > $2,000 延迟 5min，Treasury/L2 > $20,000 延迟 10min）
  * 超出策略 → REJECT，转人工审核队列 + 触发告警
  */
 
@@ -37,6 +37,7 @@ import { getSolPriceUsd } from '../../utils/sol-price';
 import { getEvmNativePriceUsd } from '../../utils/evm-price';
 import { getTrxPriceUsd } from '../../utils/trx-price';
 import { getMpcPayoutIntent, sha256HexOfMessageData } from './mpc-payout-intent';
+import Decimal from 'decimal.js';
 
 export type ApprovalDecision = 'APPROVE' | 'REJECT';
 
@@ -69,7 +70,7 @@ const POLICY: Record<string, PolicyRule> = {
     largeAmountThreshold: 2_000,
     largeAmountDelayMs: 5 * 60 * 1000,
   },
-  warm: {
+  treasury: {
     singleTxLimit: 50_000,
     hourlyLimit: 200_000,
     largeAmountThreshold: 20_000,
@@ -142,7 +143,7 @@ function inferWalletTag(sourceAccountKey: string, env: Env): keyof typeof POLICY
     e.SAFEHERON_HOT_WALLET_ID_SOL_L2, e.SAFEHERON_HOT_WALLET_ID_ETH_L2,
     e.SAFEHERON_HOT_WALLET_ID_BSC_L2, e.SAFEHERON_HOT_WALLET_ID_TRON_L2,
   ].includes(sourceAccountKey)) return 'l2';
-  if (sourceAccountKey === e.SAFEHERON_WARM_WALLET_ID) return 'warm';
+  if (sourceAccountKey === e.SAFEHERON_MUSD_TREASURY_WALLET_ID) return 'treasury';
   // 注：中央 Gas Wallet（SAFEHERON_GAS_ACCOUNT_KEY）不映射到 gas_station 档——
   // gas_station 单笔上限 $5，而实际 TRX 补给单笔 10~20 TRX 已接近/超过该值，
   // 映射过去会直接拒掉正常的 gas 补给。保持原有默认（hot）行为。
@@ -152,7 +153,7 @@ function inferWalletTag(sourceAccountKey: string, env: Env): keyof typeof POLICY
 
 /**
  * 小时累计上限（USD）：允许用 env 覆盖，键名 `COSIGNER_HOURLY_LIMIT_USD_<TAG>`
- * （如 COSIGNER_HOURLY_LIMIT_USD_L1 / _HOT / _WARM / _L2 / _GAS_STATION）。
+ * （如 COSIGNER_HOURLY_LIMIT_USD_L1 / _HOT / _TREASURY / _L2 / _GAS_STATION）。
  *
  * 为什么给这个逃生门：小时累计此前存在内存 Map 里、实际从未生效（每个 isolate 都读到 0），
  * 改成 D1 持久化后闸门第一次真的会跳。若线上真实流量本就高于文档里的档位
@@ -410,6 +411,23 @@ async function evaluateTransactionApproval(
     return { approvalId, decision: 'REJECT', reason: 'Missing sourceAccountKey or txAmount' };
   }
 
+  // Treasury 自动调拨必须绑定到 DB-first 的真实业务单，并且只允许转给四个固定平台
+  // VAULT_ACCOUNT。既按来源锁 Treasury，也按前缀锁业务单：这样即使攻击者换一个
+  // customerRefId 前缀，Treasury 也不会退化为普通金额审批。
+  const treasuryAccountKey = String((env as any).SAFEHERON_MUSD_TREASURY_WALLET_ID ?? '').trim();
+  const customerRefId = String(txDetail?.customerRefId ?? '').trim();
+  if (sourceAccountKey === treasuryAccountKey || customerRefId.startsWith('musdtopup_')) {
+    if (!customerRefId.startsWith('musdtopup_')) {
+      await triggerAlert(env, `[Co-Signer] REJECT MUSD Treasury 自动调拨: customerRefId 缺少 musdtopup_ 业务前缀 approvalId=${approvalId}`);
+      return { approvalId, decision: 'REJECT', reason: 'MUSD Treasury transaction is not bound to a musdtopup_ business order' };
+    }
+    const intentError = await validateMusdTreasuryTopupApproval(env, txDetail!);
+    if (intentError) {
+      await triggerAlert(env, `[Co-Signer] REJECT MUSD Treasury 自动调拨: ${intentError} approvalId=${approvalId}`);
+      return { approvalId, decision: 'REJECT', reason: intentError };
+    }
+  }
+
   // txAmount 是币数量，必须换算成 USD 才能和 POLICY 比（POLICY 单位是 USD）
   const amountUsd = await coinAmountToUsd(env, coinKey, coinQuantity);
   if (amountUsd === null) {
@@ -425,6 +443,64 @@ async function evaluateTransactionApproval(
     checkL1Gate: true,
     coinKey,
   });
+}
+
+async function validateMusdTreasuryTopupApproval(
+  env: Env,
+  detail: TransactionApprovalDetail,
+): Promise<string | null> {
+  const customerRefId = String(detail.customerRefId ?? '').trim();
+  const sourceAccountKey = String(detail.sourceAccountKey ?? '').trim();
+  const destinationAccountKey = String(detail.destinationAccountKey ?? '').trim();
+  const treasuryAccountKey = String((env as any).SAFEHERON_MUSD_TREASURY_WALLET_ID ?? '').trim();
+  if ((env as any).MUSD_TREASURY_AUTO_TOPUP_ENABLED !== 'true') return '全局自动调拨开关未开启';
+  if (!treasuryAccountKey || sourceAccountKey !== treasuryAccountKey) return 'sourceAccountKey 不是已配置 MUSD Treasury';
+  if (detail.sourceAccountType !== 'VAULT_ACCOUNT' || detail.destinationAccountType !== 'VAULT_ACCOUNT') {
+    return '只允许 VAULT_ACCOUNT → VAULT_ACCOUNT 内部调拨';
+  }
+  if (!destinationAccountKey) return '缺少 destinationAccountKey';
+  if (detail.coinKey !== 'MUSD_SPLTOKEN_SOLANA_MAINNET') return `不允许的 coinKey=${detail.coinKey}`;
+
+  const db = requireDb(env);
+  const [tx, target, record] = await Promise.all([
+    db.prepare(
+      `SELECT wallet_id, to_address, amount, coin, status
+       FROM safeheron_transactions WHERE tx_key = ? LIMIT 1`,
+    ).bind(customerRefId).first<{ wallet_id: string; to_address: string; amount: string; coin: string; status: string }>(),
+    db.prepare(
+      `SELECT type FROM platform_wallets
+       WHERE status = 'active' AND (safeheron_wallet_id = ? OR wallet_id = ?)
+         AND type IN ('musd_manager','musd_ld','musd_agent','musd_activity') LIMIT 1`,
+    ).bind(destinationAccountKey, destinationAccountKey).first<{ type: string }>(),
+    db.prepare(
+      `SELECT wallet_type, amount FROM musd_treasury_topup_records
+       WHERE customer_ref_id = ? LIMIT 1`,
+    ).bind(customerRefId).first<{ wallet_type: string; amount: string }>(),
+  ]);
+  if (!tx) return 'customerRefId 不存在 safeheron_transactions 业务占位单';
+  if (!target) return '目标不是已登记的四个 MUSD 平台钱包';
+  if (!record || record.wallet_type !== target.type) return '自动调拨审计单与目标钱包不一致';
+  if (tx.wallet_id !== sourceAccountKey || tx.to_address !== destinationAccountKey || tx.coin !== detail.coinKey) {
+    return 'Safeheron 回调的源/目标/币种与 DB 业务单不一致';
+  }
+  try {
+    if (!new Decimal(tx.amount).eq(new Decimal(detail.txAmount))
+      || !new Decimal(record.amount).eq(new Decimal(detail.txAmount))) {
+      return 'Safeheron 回调金额与 DB 业务单不一致';
+    }
+  } catch {
+    return '自动调拨金额格式非法';
+  }
+  const rule = await db.prepare(
+    `SELECT enabled, max_once FROM musd_treasury_topup_rules WHERE wallet_type = ? LIMIT 1`,
+  ).bind(target.type).first<{ enabled: number; max_once: string }>();
+  if (!rule?.enabled) return `${target.type} 自动调拨规则未开启`;
+  try {
+    if (new Decimal(detail.txAmount).gt(new Decimal(rule.max_once))) return '调拨金额超过该钱包单次上限';
+  } catch {
+    return '自动调拨单次上限格式非法';
+  }
+  return null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

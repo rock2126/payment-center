@@ -2,7 +2,7 @@
 
 > 适用范围：Mullet 双托管支付 V2.0。MUSD 为平台稳定币（SPL Token，mint `MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd`，6 位精度）。
 > 本文给出四个 MUSD 平台钱包的职能、签名红线、各业务资金流向，以及与其它金库地址的区分。
-> **2026-07-01 起：四个 MUSD 钱包已 provision 各自独立的 Safeheron 托管账户；温钱包回落逻辑已从代码中移除（未配置直接抛错）。**
+> **2026-07-01 起：四个 MUSD 钱包已 provision 各自独立的 Safeheron 托管账户，未配置直接抛错。**
 
 ---
 
@@ -29,7 +29,7 @@
 | 平台钱包（4 个 MUSD + 归集/出金热钱包）转出 | **Safeheron** | `assertPlatformWalletSigner(type,'safeheron')` |
 | 用户 Solana 子地址转出 | **Privy** | `assertUserAddressSigner('privy', …)` |
 
-> **温钱包回落已移除**：平台钱包若未配 `safeheron_wallet_id`+`address`，发放/回收/结算直接抛错（不再用温钱包私钥兜底）。
+> 平台钱包若未配 `safeheron_wallet_id`+`address`，发放/回收/结算直接抛错。
 
 ---
 
@@ -69,7 +69,7 @@
 
 - 消费(3)：backend 强制目标 = `getPlatformWallet(MUSD_LD).address`(52qD)，忽略 Java 传入地址；Memo 合并上链。
 - 盈利(4)：backend `/transfer` 专用块走 `payoutMusdFromPlatform(MUSD_LD)`（Safeheron 从 52qD 发放），**不依赖 Java 传的 fromAddress**（避免地址迁移期崩单）。
-- 收/付方一律 = `musd_ld`(52qD)；不再经协议金库、不再走温钱包。
+- 收/付方一律 = `musd_ld`(52qD)，不再经协议金库。
 
 ### 4. 代理返佣（changeType=6, bizType=commission）→ **代理商返佣钱包**
 
@@ -96,6 +96,20 @@ amount = 0：拒绝上链
 - Java `TradeSolanaSyncCron` 将正数映射为 `changeType=6`，负数映射为 `changeType=3`，统一传 `bizType=adjustment`。
 - backend 按 `bizType=adjustment` 强制解析 `MUSD_MANAGER`，不采信 Java 传入的管理钱包地址。
 - 正向调账沿用 Safeheron 结算轮询，拿到真实 `txHash` 后才回调 trade-core；负向调账由用户 Privy 钱包签名，提交后回调。
+
+### 7. Treasury 自动补备付金
+
+```
+MUSD Treasury（Safeheron Vault）
+  └─ 目标余额 < 独立阈值时，VAULT_ACCOUNT 内部调拨 ──▶
+     musd_manager / musd_ld / musd_agent / musd_activity
+```
+
+- 四个钱包分别配置：开启状态、触发阈值、补至目标值、单次上限；初始值均为 `10000 MUSD`，规则默认关闭。
+- 每 10 分钟巡检。提交前先落 `musd_treasury_topup_records` 与 `safeheron_transactions`，同目标存在在途调拨时不重复发起。
+- 只接受 D1 `platform_wallets` 中四个固定 Safeheron Vault accountKey，不接受调用方传入外部地址。
+- `SAFEHERON_MUSD_TREASURY_WALLET_ID` 必须通过 Worker secret 注入；`MUSD_TREASURY_AUTO_TOPUP_ENABLED=true` 是总闸。
+- Safeheron Policy 必须把 Source 限定为 Treasury、Destination 限定为四个内部 Vault，并保留 catch-all block；上线前先做小额攻击场景演练。
 
 ---
 
@@ -125,11 +139,10 @@ amount = 0：拒绝上链
 | `GyZg…C9Wzr` | `musd_activity`(Safeheron) | 活动/赠金 MUSD | 现行 |
 | `FtH8Zw…D9NPh` | **Safeheron SOL 归集钱包**（account `accountsvquu…`；`type=sol_collect`，=`LB_LD_SOL_ADDRESS`） | 用户 **USDC + USDT** 归集目的地 | 现行（**不用于出金**）|
 | `GfCQnKkC…iyEF` / `A2tscU…Ss7i5o` | Safeheron SOL 出金热钱包 L1 / L2（`withdraw_hot`）| SOL 出金付款来源 | 现行（L1 需持续充 USDC）|
-| `9GCW…eSz3Y` | backend 温钱包（`SAFEHERON_WARM_WALLET_SOLANA_ADDRESS`，私钥直签，**非 Safeheron 账户**）| 已退出所有 MUSD 流程；仅作备付金蓄水池（经 `/api/musd/warm-transfer` 划给 4 钱包）| 残留 ~4205 MUSD 闲置 |
 | `5dti98o…UiyS` | 旧 `usdc_hot` | —— | **已删除**（链上空，废弃）|
 
 > **冷热分离需调度**：归集 USDC 进 `FtH8Zw`(归集)，出金从 Safeheron 热钱包(`GfCQnKkC` 等)付出 → 需把归集钱包 USDC 定期划到出金热钱包（backend `/admin/platform-wallets/cold-to-hot`）。
-> **MUSD 备付金调度**：各 MUSD 平台钱包备付金不足时，从温钱包 9GCW 经 `POST /api/musd/warm-transfer {toAddress,amount}` 补充（不铸造，总量不变）。
+> **MUSD 备付金调度**：仅允许 Safeheron MUSD Treasury 通过 `services/musd-treasury-topup.ts` 自动调拨至四个固定平台 Vault。
 
 ---
 
@@ -138,10 +151,11 @@ amount = 0：拒绝上链
 **Backend（Cloudflare Worker）**
 
 - `services/platform-wallet.ts`：`PlatformWalletType` 枚举（`sol_collect` / `withdraw_hot` / `musd_manager` / `musd_ld` / `musd_agent` / `musd_activity`）+ `getPlatformWallet` + 签名断言。
-- `services/deposit-issuance.ts`：`issueMusdToUser`(发放) / `recoverMusdFromUser`(回收) → `musd_manager`（Safeheron，**未配置抛错，无温钱包回落**）。
+- `services/deposit-issuance.ts`：`issueMusdToUser`(发放) / `recoverMusdFromUser`(回收) → `musd_manager`（Safeheron，未配置抛错）。
 - `services/platform-payout.ts`：`payoutMusdFromPlatform`(发放) / `chargeMusdToPlatform`(扣收) → 按 walletType（Safeheron，**未配置抛错**）。
 - `routes/privy-routes.ts` `/transfer`：消费(3) 强制 dest=`musd_ld`；法币出金/负向调账(3) 强制 dest=`musd_manager`；**盈利(4) 专用块走 `payoutMusdFromPlatform(MUSD_LD)`**；changeType=6 按 bizType 走 `MUSD_AGENT/ACTIVITY/MANAGER`。`/withdraw`：`isSafeheronHotWallet` 分支 Step1 回收 MUSD + Step2 Safeheron 付币。
-- `services/musd.ts`：`transferMusdFromWarmVaultToAddress`（温钱包→任意地址，运维备付金调度，经 `/api/musd/warm-transfer` 暴露）。**已删除** `transferMusdFromWarmVault` / `transferMusdToWarmVault`（流程回落函数）。
+- `services/musd-treasury-topup.ts`：Treasury → 四钱包的阈值计算、DB-first 幂等、在途去重和 Safeheron 内部调拨。
+- `routes/trade-payment.ts`：`GET/POST /assets/musd/auto-topup` 管理自动调拨规则与审计记录。
 
 **Java（trade-solana）**
 

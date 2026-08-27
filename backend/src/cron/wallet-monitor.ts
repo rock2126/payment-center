@@ -13,6 +13,7 @@
 import type { Env } from '../index';
 import { getPlatformWallet, PlatformWalletType } from '../services/platform-wallet';
 import { getTronSaveAccountBalance } from '../services/tron-energy-rental';
+import { loadMusdTreasuryTopupRules } from '../services/musd-treasury-topup';
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
 
@@ -730,9 +731,8 @@ export async function checkSafeheronGasServiceBalance(env: Env): Promise<void> {
 // ── MUSD 五大平台钱包余额监控（doc/MUSD四钱包-资金流与对接.md）────────────────
 // musd_manager：入金 1:1 发放 MUSD / 出金回收；musd_ld：成交盈亏/手续费/库存费结算；
 // musd_agent：代理返佣专项；musd_activity：活动奖励/赠金专项；musd_treasury：总储存库
-// （仅人工转入 MGT，不走 API）。均为独立 Safeheron 托管账户，余额耗尽会导致对应业务
-// （入金发放/结算/返佣/活动/补仓）直接报错，需及时补备付金
-// （从温钱包 9GCW 经 POST /api/musd/warm-transfer 划入）。
+// Treasury 可经 services/musd-treasury-topup.ts 按可配置阈值自动调拨给前四个账户。
+// 均为独立 Safeheron 托管账户，余额耗尽会导致对应业务直接报错。
 
 interface MusdWalletSpec {
   label: string;
@@ -765,7 +765,7 @@ export const MUSD_INTERNAL_ADDRESSES: string[] = [
 
 // 4 个核心 MUSD 钱包类型 → D1 platform_wallets.type，地址按环境各自落库（test/prod 是不同的
 // Safeheron 工作空间/账户，不能像以前那样写死 prod 地址）。musd_treasury 不是 §3 六大平台钱包
-// 之一，不落库 platform_wallets（仅人工转入 MGT，不走 API），故不在此按类型查询，见下方单独处理。
+// 之一，不落库 platform_wallets；其 accountKey 仅从 Worker secret 注入，见下方单独处理。
 const MUSD_CORE_TYPES: { type: string; label: string; initialReserve: number }[] = [
   { type: PlatformWalletType.MUSD_MANAGER, label: 'musd_manager（入金发放/出金回收）', initialReserve: 1000 },
   { type: PlatformWalletType.MUSD_LD, label: 'musd_ld（成交结算）', initialReserve: 1000 },
@@ -811,19 +811,29 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
   // 按当前环境从 D1 platform_wallets 查真实地址（不同环境是不同 Safeheron 工作空间/账户，
   // 不能再用写死的 prod 地址）。某个类型在该环境未落库（address 为空）时该行标记为 error，
   // 不参与余额查询，但仍在报表里提示出来，避免"某个平台钱包压根没配置"被静默漏掉。
+  const topupRules = await loadMusdTreasuryTopupRules(env);
+  const thresholdByType = new Map(topupRules.map((rule) => [rule.walletType, Number(rule.threshold)]));
   const coreWallets = await Promise.all(
     MUSD_CORE_TYPES.map(async (spec) => {
       const row = await getPlatformWallet(env, spec.type as any).catch(() => null);
-      return { label: spec.label, address: row?.address ?? null, initialReserve: spec.initialReserve };
+      const configuredThreshold = thresholdByType.get(spec.type as any);
+      return {
+        label: spec.label,
+        address: row?.address ?? null,
+        initialReserve: spec.initialReserve,
+        musdThreshold: Number.isFinite(configuredThreshold) && (configuredThreshold ?? 0) > 0
+          ? configuredThreshold!
+          : spec.initialReserve * 0.2,
+      };
     }),
   );
 
   // Treasury 总储存库：不属于 §3 六大平台钱包，D1 不落库，仅生产配置了专属地址
   // （MUSD_TREASURY_WALLET_ADDRESS，见 wrangler.toml 顶层 [vars]）；test/dev 未配置则跳过该行，
   // 不再借用任何生产地址兜底（避免测试环境巡检出跟本环境无关的生产金库）。
-  const wallets: { label: string; address: string | null; initialReserve: number }[] = [...coreWallets];
+  const wallets: { label: string; address: string | null; initialReserve: number; musdThreshold: number }[] = [...coreWallets];
   if (env.MUSD_TREASURY_WALLET_ADDRESS) {
-    wallets.push({ label: 'musd_treasury（总储存库）', address: env.MUSD_TREASURY_WALLET_ADDRESS, initialReserve: 1000 });
+    wallets.push({ label: 'musd_treasury（总储存库）', address: env.MUSD_TREASURY_WALLET_ADDRESS, initialReserve: 1000, musdThreshold: 200 });
   }
 
   const configuredGasThreshold = Number((env as any).MUSD_WALLET_SOL_GAS_MIN ?? '0.01');
@@ -849,7 +859,7 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
       label: wallet.label,
       address: wallet.address ?? '—',
       musdBalance: musd.status === 'fulfilled' ? Number(musd.value) : null,
-      musdThreshold: wallet.initialReserve * 0.2,
+      musdThreshold: wallet.musdThreshold,
       musdError: musd.status === 'rejected' ? String(musd.reason) : undefined,
       solBalance: sol.status === 'fulfilled' ? Number(sol.value) : null,
       solThreshold: solGasThreshold,
@@ -863,7 +873,7 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
 
   const header = hasAlert ? '🚨 MUSD 钱包余额与 Gas 告警' : '💰 MUSD 钱包余额与 Gas 巡检';
   const footer = hasAlert
-    ? `⚠️ MUSD 低于备付金阈值或 SOL gas 低于 ${solGasThreshold}，请及时充值。`
+    ? `⚠️ MUSD 低于可配置备付金阈值或 SOL gas 低于 ${solGasThreshold}；已开启的目标钱包会由 Treasury 自动调拨。`
     : `SOL gas 告警阈值：${solGasThreshold} SOL`;
 
   console.log(`[MusdWalletMonitor] hasAlert=${hasAlert}`);
