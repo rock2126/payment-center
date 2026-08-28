@@ -1183,7 +1183,7 @@ EVM Gas Sponsorship 的广播响应允许暂时没有链上 `txHash`。后端会
 |------|------|
 | `signature` / `txHash` | 按签名模糊搜索（≥40 字符自动转精确匹配） |
 | `fromAddress` / `toAddress` | 按地址模糊搜索 |
-| `type` | `issue`(发放) / `recycle`(回收) / `trade_settlement`(交易结算) / `agent_rebate`(代理商返佣提现) / `activity`(活动支出) / `other`(其他) |
+| `type` | `issue`(发放) / `recycle`(回收) / `trade_settlement`(交易结算) / `agent_rebate`(代理商返佣提现) / `activity`(活动支出) / `adjustment`(调账) / `other`(其他) |
 | `status` | 状态（枚举同 4.4 明细状态） |
 | `userId` / `tradeAccountId` | 按用户筛选（服务端解析该用户的 MUSD 钱包地址后按 from/to 命中；解析不到返回空列表） |
 | `startTime` / `endTime` | 交易时间范围（ms，闭区间） |
