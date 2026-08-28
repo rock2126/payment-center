@@ -5377,6 +5377,7 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
       typeRow('trade_settlement', '交易结算'),
       typeRow('agent_rebate', '代理商返佣提现'),
       typeRow('activity', '活动'),
+      typeRow('adjustment', '调账'),
       typeRow('other', '其他'),
     ].filter((row) => row.count > 0 || Number(row.amount) > 0 || row.count7d > 0);
 
@@ -5741,6 +5742,7 @@ tradePaymentRoutes.get('/assets/musd/transactions', async (c) => {
       trade_settlement: '交易结算',
       agent_rebate: '代理商返佣提现',
       activity:     '活动支出',
+      adjustment:   '调账',
       other:        '其他',
     };
 

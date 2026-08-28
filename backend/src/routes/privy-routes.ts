@@ -1287,7 +1287,7 @@ export function createCoboRoutes() {
           });
         }
         try {
-          const r = await payoutMusdFromPlatform(c.env, walletType, String(tradeAccountId), amount, memo || `${bt} payout ${reqId}`, txKey);
+          const r = await payoutMusdFromPlatform(c.env, walletType, String(tradeAccountId), amount, memo || `${bt} payout ${reqId}`, txKey, bt);
           await c.env.stateStore?.put(dedupKey, r.txHash, { expirationTtl: 86400 * 30 });
           if (isMusdManagerPayoutBizType(bt)) {
             const { recordMusdTask } = await import('../services/musd-tx-log');
@@ -1557,6 +1557,7 @@ export function createCoboRoutes() {
               token: 'MUSD',
               requestId,
               memo,
+              musdTxType: _isManagerReclaim ? 'adjustment' : undefined,
             });
             await c.env.stateStore?.put(userDedupKey, result.txHash, { expirationTtl: 86400 * 30 });
             // 落回收任务（管理后台「MUSD发放回收」页），带结算单号/用户ID；
@@ -3120,6 +3121,9 @@ async function handleUserPrivyTransfer(
     memo?: string;
     burnAmountMicro?: string; // 若提供，则在同一笔 tx 中原子化 burn MUSD
     musdTransferAmountMicro?: string; // 若提供，则在同一笔 tx 中同时转 MUSD（划转场景）
+    /** MUSD 业务子类型提示（如 'adjustment'），传给 recordMusdTx 精确落 musd_transactions.type，
+     *  不传时维持旧行为（由 classifyMusdTxTypes 按地址事后分类）。 */
+    musdTxType?: string;
     /**
      * 授权私钥来源（枚举，不是私钥本身）。原来这里是 `authPrivateKey?: string`，
      * 由 HTTP 请求体直接传入签名私钥 —— 请求体会落进 shell history / CI 日志 / 代理日志。
@@ -3130,7 +3134,7 @@ async function handleUserPrivyTransfer(
     authKeySource?: 'session-signer' | 'lb-ld';
   }
 ): Promise<{ txHash: string; explorerUrl: string }> {
-  const { fromAddress, toAddress, amount, token, requestId, memo, burnAmountMicro, musdTransferAmountMicro, authKeySource } = params;
+  const { fromAddress, toAddress, amount, token, requestId, memo, burnAmountMicro, musdTransferAmountMicro, musdTxType, authKeySource } = params;
 
   console.log('[User Transfer] Starting transfer:', {
     walletId,
@@ -3410,11 +3414,12 @@ async function handleUserPrivyTransfer(
       await recordMusdTx(env, {
         signature: txHash, fromAddress, toAddress,
         amountMicro: String(Math.round(parseFloat(amount) * 1_000_000)),
+        type: musdTxType ?? null,
       });
     } else if (musdTransferAmountMicro) {
-      await recordMusdTx(env, { signature: txHash, fromAddress, toAddress, amountMicro: musdTransferAmountMicro });
+      await recordMusdTx(env, { signature: txHash, fromAddress, toAddress, amountMicro: musdTransferAmountMicro, type: musdTxType ?? null });
     } else if (burnAmountMicro) {
-      await recordMusdTx(env, { signature: txHash, fromAddress, toAddress: null, amountMicro: burnAmountMicro });
+      await recordMusdTx(env, { signature: txHash, fromAddress, toAddress: null, amountMicro: burnAmountMicro, type: musdTxType ?? null });
     }
   } catch (e: any) {
     console.error('[User Transfer] recordMusdTx failed (non-blocking):', e?.message);

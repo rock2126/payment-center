@@ -39,8 +39,17 @@ import {
   parseMicroAmount,
 } from '../utils/amount';
 
-/** MUSD 监控页「交易记录」type 分类，跟 classifyMusdTxTypes 里按平台钱包地址分类的规则对齐 */
-function payoutTypeForWallet(walletType: PlatformWalletType): 'issue' | 'trade_settlement' | 'agent_rebate' | 'activity' {
+/**
+ * MUSD 监控页「交易记录」type 分类，跟 classifyMusdTxTypes 里按平台钱包地址分类的规则对齐。
+ * bizType='adjustment'（资金调账，法币入金/出金之外的人工调账）优先于钱包类型判断——
+ * 调账和法币入金/出金共用同一个 MUSD_MANAGER 钱包，仅凭地址无法区分，必须靠调用方
+ * 传入的 bizType 才能正确落 'adjustment' 而不是被地址规则误判成 'issue'/'recycle'。
+ */
+function payoutTypeForWallet(
+  walletType: PlatformWalletType,
+  bizType?: string | null,
+): 'issue' | 'trade_settlement' | 'agent_rebate' | 'activity' | 'adjustment' {
+  if (bizType === 'adjustment') return 'adjustment';
   if (walletType === PlatformWalletType.MUSD_AGENT) return 'agent_rebate';
   if (walletType === PlatformWalletType.MUSD_ACTIVITY) return 'activity';
   if (walletType === PlatformWalletType.MUSD_LD) return 'trade_settlement';
@@ -646,6 +655,7 @@ export async function payoutMusdFromPlatform(
   amount: bigint | string,
   note: string | undefined,
   txKey: string,   // 必填幂等键：由业务任务号派生；同 txKey 重复调用只恢复原交易
+  bizTypeHint?: string | null,   // 调用方传入的原始 bizType（如 'adjustment'），用于精确落 musd_transactions.type
 ): Promise<PayoutResult> {
   const baseUnits = normalizeToBaseUnits(amount);
   if (baseUnits <= 0n) throw new Error('payout amount must be > 0');
@@ -713,7 +723,7 @@ export async function payoutMusdFromPlatform(
         fromAddress,
         toAddress: user.address,
         amountMicro: baseUnits,
-        type: payoutTypeForWallet(walletType),
+        type: payoutTypeForWallet(walletType, bizTypeHint),
         memo: note ?? null,
         tradeAccountId,
         relatedOrderId: txKey ?? null,

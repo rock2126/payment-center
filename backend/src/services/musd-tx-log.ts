@@ -264,6 +264,11 @@ export async function backfillMissingGasFees(env: Env): Promise<{ scanned: numbe
 
 /**
  * 按平台钱包地址给 type IS NULL 的交易分类（一次 UPDATE）：
+ *   safeheron_transactions.tx_key 以 adjust_ 开头 → adjustment（调账，无论正负方向）
+ *     ——法币入金(fiat_deposit)/出金(fiat_withdrawal) 和资金调账(adjustment) 都走同一个
+ *     musd_manager 钱包，仅凭地址无法区分；调账在 platform-payout.ts createTransaction
+ *     时把 txKey 落成 `adjust_${requestId}`（见 privy-routes.ts changeType=6/3 两处），
+ *     这里通过 txKey 前缀把它从"入金/出金"里挑出来，而不是笼统归为 issue/recycle。
  *   from=musd_agent → agent_rebate（代理商返佣提现）
  *   from=musd_activity → activity（活动支出）
  *   用户 ↔ musd_ld（交易盈亏/库存费/手续费合并结算）→ trade_settlement（交易结算）
@@ -285,6 +290,10 @@ export async function classifyMusdTxTypes(env: Env): Promise<{ classified: numbe
 
   const r = await env.D1_SAFEHERON_DATABASE.prepare(`
     UPDATE musd_transactions SET type = CASE
+        WHEN EXISTS (
+          SELECT 1 FROM safeheron_transactions sf
+          WHERE sf.tx_hash = musd_transactions.signature AND sf.tx_key LIKE 'adjust\\_%' ESCAPE '\\'
+        ) THEN 'adjustment'
         WHEN from_address = ?1 THEN 'agent_rebate'
         WHEN from_address = ?2 THEN 'activity'
         WHEN (from_address = ?4 AND to_address IS NOT NULL AND to_address NOT IN (?1, ?2, ?3, ?4))
