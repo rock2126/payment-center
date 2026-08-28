@@ -166,7 +166,9 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
       "pendingCollection": "106040.0000",
       "reserveCoverageRate": "79.43%",
       "assetTotal": "6360040.0000",
-      "runningTaskCount": 2
+      "runningTaskCount": 2,
+      "pendingCollectionAlertThreshold": "40000.0000",
+      "pendingCollectionAlertThresholdSource": "environment"
     },
     "wallets": [
       {
@@ -202,6 +204,8 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 ```
 
 `wallets[].group` 仅有 `collection`（归集钱包）与 `withdrawal`（出金钱包）；展示统一使用后端返回的 `groupName`，不要在前端重复维护英文映射。
+
+`summary.pendingCollectionAlertThreshold` 为待归集 USD 告警阈值，固定 4 位小数字符串。它由 Worker 运维变量 `PENDING_COLLECTION_ALERT_THRESHOLD_USD` 下发，默认 `40000.0000`；修改变量即可调整，无需修改业务代码。`pendingCollectionAlertThresholdSource` 为 `environment` 或 `default`，非法配置会安全回退默认值。
 
 ### 2.2 GET /assets/stat/export
 
@@ -253,12 +257,21 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 `accounts[]` 同时返回 `accountKey/accountName/ruleMutable/managedBy/refillable/autoTopupSupported/autoTopupEnabled/targetBalance/refillThreshold/fundFromAccountKey/fundFromAccountName/fundFromBalance/avgDailySpend7d/avgDailySpend7dCurrency/avgDailySpend7dUsd`，前端不得再硬编码规则入口、可补水账户或资金来源。`managedBy="rule"` 表示使用通用规则接口，`managedBy="sponsorship-quota"` 表示使用 Privy 额度接口且 `ruleMutable=false`。近 7 日涉及多种原生币时 `avgDailySpend7d=null`，统一用 USD；任一原生币取价失败时 `avgDailySpend7dUsd=null`。
 
+Privy Gas Sponsorship 行额外返回 `{ quotaAmount, spendToday, quotaRemaining, timeZone:"UTC" }`。`spendToday` 与 [3.7 `/gas/sponsorship/quota`](#37-get-gassponsorshipquota) 调用同一个统计函数、读取同一 D1 数据源，均按 UTC 自然日计算，因此同一时点口径一致。
+
 外部余额读取采用并发查询，单个来源最长等待 1.8 秒；结果使用 30 秒新鲜快照。30 秒后、5 分钟内的旧快照会先返回并在后台刷新（`cacheStatus="stale"`），避免单个供应商延迟拖垮整页。首次无缓存为 `miss`，30 秒内复用为 `fresh`。页面应使用 `balanceSnapshot.updatedAt` 标注余额数据截至时间；账户级错误仍通过对应 `accounts[].error` 和 `dataSources` 返回。
 
 实时接口只内嵌最近 20 条告警/补水记录（含 `limit/hasMore`）。完整历史使用：
 
 - `GET /gas/monitor/alerts`：支持 `accountKey/coinKey/level/status/startTime/endTime/current/pageSize|size`；`status` 仅支持 `active`（告警中、`ongoing=true`）与 `recovered`（已恢复、`ongoing=false`），非法值返回 400 `INVALID_ALERT_STATUS`；响应同时返回 `statusOptions`；
 - `GET /gas/monitor/topups`：支持 `accountKey/coinKey/method/operator/startTime/endTime/current/pageSize|size`。
+
+两张历史表均返回筛选后全集汇总，而不是当前页自加：
+
+| 接口 | `data.summary` 字段 | null / 口径规则 |
+|------|----------------------|-----------------|
+| `/gas/monitor/alerts` | `activeCount`、`p1Count`、`p2Count`、`totalDurationMinutes`、`ongoingIncluded` | `ongoingIncluded=true`；未恢复告警按 `当前时刻-triggeredAt` 计入总时长 |
+| `/gas/monitor/topups` | `totalByCoin[]{coinKey,amount,amountUsd}`、`autoCount`、`manualCount` | 金额按币种分别合计；非零币种取价失败时对应 `amountUsd=null`，不返回部分合计或伪装成 0 |
 
 ### 3.2 POST /gas/monitor/rule/save
 
@@ -365,6 +378,11 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
   "success": true,
   "data": {
     "range": { "since": 1786320000000, "until": 1787270399999, "from": "2026-08-10", "to": "2026-08-20", "days": 11 },
+    "grandTotalUsd": "72.3457",
+    "dailyAvgUsd": "6.5769",
+    "nativeSharePercent": "17.1",
+    "grandTotalPriced": true,
+    "account": null,
     "ownWallet": {
       "total": null,
       "totalUsd": "12.34567890",
@@ -434,6 +452,27 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 
 `ownWallet.byChain[]` 字段为 `{ chainId, provider, accountKey, accountName, gasCurrency, amount, amountUsd, txCount }`；`amount` 为链原生单位。
 
+顶层聚合字段契约：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `grandTotalUsd` | string\|null | 当前筛选区间的完整消耗总额；分母与 `byAccount[].sharePercent` 完全相同：自有钱包消耗 + 服务方 `category="consumption"`，排除 `funding` |
+| `dailyAvgUsd` | string\|null | `grandTotalUsd / range.days`，4 位小数 |
+| `nativeSharePercent` | string\|null | 自有钱包消耗占上述总额的百分数值字符串，不含 `%`，1 位小数 |
+| `grandTotalPriced` | boolean | `true` 表示非零原生币全部取得价格；`false` 时 `grandTotalUsd/dailyAvgUsd/nativeSharePercent` 均为 `null`，绝不返回部分币种偏小合计 |
+| `account` | object\|null | 未传 `accountKey` 为 `null`；钻取时见下表 |
+
+`?accountKey=xxx` 时 `account` 的稳定字段：
+
+| 字段 | 说明 |
+|------|------|
+| `accountKey` / `accountName` | 账户键 / 展示名 |
+| `balance` / `coinKey` | 首选余额 / 对应币种；无法读取为 `null` |
+| `balanceUsd` | 查询时点价格折 USD；价格不完整为 `null` |
+| `balances[]` | 该账户全部余额 `{coinKey,balance,balanceUsd}` |
+| `level` | 当前活动告警最高级别；无活动告警为 `null` |
+| `lastCheckedAt` | 外部余额快照时间（ms） |
+
 ### 3.6 GET /gas/transactionList
 
 **Gas 费交易明细分页列表**（自有钱包逐笔明细；「当天交易请求消费明细」按日钻取用 `startTime`/`endTime` 传该日 UTC 起止毫秒即可）。
@@ -449,6 +488,21 @@ curl -H "X-API-Key: <ADMIN_API_KEY>" -H "User-Agent: Mozilla/5.0" \
 | `current` / `pageSize` / `size` | 标准分页；`size` 是 `pageSize` 兼容别名 |
 
 **返回字段（每条 records）**：`txId`、`txHash`、`fromAddress`、`toWallet`、`chainId`/`uiChain`、`provider`、`accountKey`/`accountName`、`txType`/`uiTxType`、`token`、`gasCurrency`、`gasAmount`（链原生单位）、`amountUsd`、`priceUsd`、`status`/`uiStatus`、`tradedAt`。`pricing` 给出本页统一查询时点价格快照；价格不可用时 USD 字段为 `null`。
+
+`data.summary` 对筛选后全集聚合，结构为：
+
+```json
+{
+  "totalNative": [
+    { "gasCurrency": "SOL", "amount": "0.01000000" },
+    { "gasCurrency": "TRX", "amount": "8.00000000" }
+  ],
+  "totalUsd": "3.4200",
+  "failCount": 2
+}
+```
+
+`totalNative` 必须按币种分组，禁止把不同原生币直接相加；任一非零币种取价失败时 `totalUsd=null`，不会返回部分合计或 `"0"`。`failCount` 统计 `packing_failed` 与 `confirmation_failed`。
 
 ### 3.7 GET /gas/sponsorship/quota
 
@@ -1065,7 +1119,7 @@ EVM Gas Sponsorship 的广播响应允许暂时没有链上 `txHash`。后端会
 | `wallets[]` | 平台备付金钱包明细，见下表 |
 | `safeheronStorage` | Safeheron 存储合计 = `wallets[].balance` 之和（`sharePercent` 的分母） |
 | `typeBreakdown[]` | 按交易类型汇总 `{ type,label,amount,count,amount7d,count7d }`（总量与近 7 日均为 0 的类型不返回） |
-| `settlement` | LD 成交结算汇总：总额/近 7 日/笔数/均额，并区分 `toUser` 与 `toLd` 方向 |
+| `settlement` | LD 成交结算扁平汇总，字段与口径见下表 |
 | `successRate` | 链上交易成功率（%，1 位小数字符串；无终态交易时为 `null`） |
 | `onchainStats` | `{ confirmedCount, failedCount, pendingCount }` |
 | `updatedAt` | 更新时间（ms） |
@@ -1079,6 +1133,45 @@ EVM Gas Sponsorship 的广播响应允许暂时没有链上 `txHash`。后端会
 | `balance` | 当前链上余额（查询失败为 `null`，见 `error`） |
 | `outflow7d` | 近 7 日出账合计 |
 | `sharePercent` | 占 Safeheron 存储比例（%，1 位小数；余额查询失败或存储为 0 时为 `null`） |
+
+`settlement` 完整字段（金额均为人类可读小数字符串，笔数为 number）：
+
+| 字段 | 类型 | 口径 |
+|------|------|------|
+| `total` / `amount` / `grossAmount` | string | 全生命周期 `confirmed + trade_settlement` 流水总额；三个字段同值，`amount` 为原型兼容名 |
+| `last7d` / `amount7d` | string | 查询时刻向前滚动 168 小时内的已确认结算总额；两个字段同值 |
+| `count` | number | 全生命周期已确认结算笔数 |
+| `last7dCount` | number | 滚动 168 小时内已确认结算笔数 |
+| `avgAmount` | string | 后端计算的全生命周期单笔均额 `total/count`；无记录为 `"0.0000"` |
+| `toUserAmount` / `toUserCount` | string / number | LD 钱包转给用户的已确认结算金额 / 笔数 |
+| `toLdAmount` / `toLdCount` | string / number | 用户转入 LD 钱包的已确认结算金额 / 笔数 |
+| `netAmount` | string | `toUserAmount - toLdAmount` |
+| `source` | string | 固定 `musd_transactions` |
+| `window` | string | 固定 `rolling_168h`，只描述 `last7d/amount7d/last7dCount`，不约束累计字段 |
+
+真实响应结构示例：
+
+```json
+{
+  "settlement": {
+    "total": "125030.5000",
+    "amount": "125030.5000",
+    "grossAmount": "125030.5000",
+    "netAmount": "1830.2500",
+    "last7d": "21400.0000",
+    "amount7d": "21400.0000",
+    "count": 286,
+    "last7dCount": 47,
+    "avgAmount": "437.1696",
+    "toUserAmount": "63430.3750",
+    "toUserCount": 151,
+    "toLdAmount": "61600.1250",
+    "toLdCount": 135,
+    "source": "musd_transactions",
+    "window": "rolling_168h"
+  }
+}
+```
 
 ### 8.2 GET /assets/musd/transactions
 
@@ -1105,6 +1198,8 @@ EVM Gas Sponsorship 的广播响应允许暂时没有链上 `txHash`。后端会
 | `fromAddress` / `toAddress` | 发起 / 接收地址（mint 的 from、burn 的 to 为 `null`） |
 | `amount` | 交易数量（MUSD） |
 | `gasFee` | Gas 费（SOL；Safeheron 代付为 `null`） |
+| `gasFeeUsd` | `gasFee` 按本次查询时刻 SOL/USD 现货价折算；`gasFee=null` 或价格不可用时为 `null` |
+| `gasPriceUsd` | 本次响应统一使用的 SOL/USD 查询时刻现货价；取价失败为 `null` |
 | `type` / `uiType` | 类型（英文 / 中文） |
 | `status` / `uiStatus` | 状态（英文 / 中文） |
 | `fromWalletName` / `toWalletName` | 平台钱包名称；用户地址显示为“用户 MUSD 钱包”，未知为 `null` |
@@ -1114,6 +1209,19 @@ EVM Gas Sponsorship 的广播响应允许暂时没有链上 `txHash`。后端会
 | `tradedAt` | 交易时间（ms） |
 
 `memo` 保留原文，不承诺单一格式；`memoDetail` 是稳定消费入口：JSON memo 返回 `{ format:"json", ...原字段 }`，`tradeNo=LD123;pnl=12.5;carry=-0.1;fee=0.2;net=12.2` 返回 `{ format:"key_value", tradeNo:"LD123", pnl:"12.5", carry:"-0.1", fee:"0.2", net:"12.2" }`，无法解析时返回 `{ format:"unstructured", raw:"..." }`。
+
+分页体同时返回筛选后全集 `summary`：
+
+```json
+{
+  "totalAmount": "125030.5000",
+  "totalGasFee": "0.04321000",
+  "totalGasFeeUsd": "6.4815",
+  "confirmedCount": 286
+}
+```
+
+`totalGasFeeUsd` 与 records 的 `gasFeeUsd` 一样使用响应内 `pricing.method="query_time_spot"` 的查询时刻价，不是 `tradedAt` 历史价；非零 Gas 取价失败时返回 `null`，不返回部分值。
 
 ### 8.3 POST /assets/musd/transactions/retry
 
@@ -1174,12 +1282,12 @@ EVM Gas Sponsorship 的广播响应允许暂时没有链上 `txHash`。后端会
 
 ### 9.1 聚合与展示字段
 
-- `GET /assets/musd`：`settlement` 为扁平结构；`amount` 兼容原型，`total/grossAmount` 为结算流水总量，`netAmount=toUserAmount-toLdAmount`；`window=rolling_168h`。
-- `GET /assets/musd/transactions`：记录增 `gasFeeUsd/gasPriceUsd`，分页体增 `summary.totalAmount/totalGasFee/totalGasFeeUsd/confirmedCount`。
-- `GET /gas/spend`：增 `grandTotalUsd/dailyAvgUsd/nativeSharePercent/grandTotalPriced`；带 `accountKey` 时增 `account` 节点。
-- `GET /gas/monitor`：`accounts[].balances[]` 增 `balanceUsd/priceUsd`，账户增 `balanceUsd`；Privy 行增 `quotaAmount/spendToday/quotaRemaining`；自动补水账户增 `updatedBy/updatedAt`。
-- `GET /gas/monitor/alerts`、`GET /gas/monitor/topups`、`GET /gas/transactionList`：均增加筛选后全量 `summary`；Gas 逐笔同时返回六态 `statusOptions`。
-- `GET /assets/stat`：增 `summary.pendingCollectionAlertThreshold="40000.0000"` 与 `wallets[].walletCode`。
+- `GET /assets/musd`：`settlement` 的 15 个稳定键名、类型、累计/168h 窗口口径与示例已落入 [8.1](#81-get-assetsmusd)。
+- `GET /assets/musd/transactions`：`gasFeeUsd/gasPriceUsd`、查询时刻取价口径及分页体 `summary` 已落入 [8.2](#82-get-assetsmusdtransactions)。
+- `GET /gas/spend`：`grandTotalUsd/dailyAvgUsd/nativeSharePercent/grandTotalPriced`、统一分母/null 规则及 `account` 完整字段已落入 [3.5](#35-get-gasspend)。
+- `GET /gas/monitor`：`accounts[].balances[]` 增 `balanceUsd/priceUsd`，账户增 `balanceUsd`；Privy 行增 `quotaAmount/spendToday/quotaRemaining/timeZone` 且与额度接口同源；自动补水账户增 `updatedBy/updatedAt`。
+- `GET /gas/monitor/alerts`、`GET /gas/monitor/topups`、`GET /gas/transactionList`：筛选后全量 `summary` 的键名与 null 规则已落入第 3 章；Gas 逐笔同时返回六态 `statusOptions`。
+- `GET /assets/stat`：增可运维配置的 `summary.pendingCollectionAlertThreshold`、配置来源 `pendingCollectionAlertThresholdSource` 与 `wallets[].walletCode`，见 [2.1](#21-get-assetsstat)。
 - `GET /collection/strategy/list`：增 `summary.enabledCount/total`；`GET /collection/taskList` 增 `strategyName`。
 
 ### 9.2 按 taskId 立即执行
@@ -1193,16 +1301,20 @@ EVM Gas Sponsorship 的广播响应允许暂时没有链上 `txHash`。后端会
 
 ### 9.3 CSV 导出
 
-以下接口均复用列表筛选口径，返回 UTF-8 BOM CSV，时间为 UTC，空值留空；同步导出上限 10,000 行，超过返回 409 `EXPORT_ROW_LIMIT_EXCEEDED`，不会静默截断：
+以下接口均复用列表筛选口径，返回 UTF-8 BOM CSV，时间为 UTC，空值留空；同步导出上限 10,000 行，超过返回 409 `EXPORT_ROW_LIMIT_EXCEEDED`，不会静默截断。
 
-- `GET /gas/monitor/alerts/export`
-- `GET /gas/monitor/topups/export`
-- `GET /gas/spend/byAccount/export`
-- `GET /gas/spend/byDay/export`
-- `GET /gas/transactionList/export`
-- `GET /assets/musd/transactions/export`
-- `GET /collection/pendingList/export`
-- `GET /collection/taskList/export`
+| 接口 | CSV 列（从左到右） |
+|------|--------------------|
+| `GET /gas/monitor/alerts/export` | 账户/钱包、账户键、币种、告警级别、触发时间(UTC)、告警时长(分)、是否告警中、恢复时间(UTC)、触发条件、告警通道、提醒次数 |
+| `GET /gas/monitor/topups/export` | 账户/钱包、金额/数量、资产、操作人、时间(UTC)、资金来源、方式、链上交易键、备注 |
+| `GET /gas/spend/byAccount/export` | 账户/钱包、服务商、**来源性质(category)**、消耗数量、Gas币种、折USD、交易笔数、占比、数据粒度 |
+| `GET /gas/spend/byDay/export` | 日期(UTC)、消耗总额(USD)、链上原生消耗(USD)、原生数量、资产、交易笔数、数据来源、**按 `serviceProvider.sources[]` 动态追加的服务方列** |
+| `GET /gas/transactionList/export` | 请求号、时间(UTC)、账户/钱包、业务用途、业务代码、链、链代码、原生消耗、资产、折USD、凭证、状态、状态码 |
+| `GET /assets/musd/transactions/export` | TxHash、交易签名、类型、类型代码、交易数量、发起地址、接收地址、发起方钱包名、接收方钱包名、Gas(SOL)、Gas(USD)、交易时间(UTC)、状态、状态码、用户ID、交易账户ID、业务单号、memo |
+| `GET /collection/pendingList/export` | 用户ID、交易账户ID、收款地址、链、币种、待归集余额、命中策略、归集阈值、最高存储值、归集判定、地址状态、失败回流、预估Gas(USD)、归集目标、首次到账(UTC)、上次归集(UTC)、上次归集状态 |
+| `GET /collection/taskList/export` | 批次号、链、币种、归集策略、触发来源、地址数、成功地址、失败地址、计划金额、实际金额、Gas原生量、Gas币种、Gas成本(USD)、状态、创建时间(UTC)、更新时间(UTC) |
+
+`byDay/export` 的服务方列不写死：列定义来自响应 `serviceProvider.sources[]`，取值来自每天的 `sources[source.key]`；新增服务商会自动增加列。`byAccount/export` 明确保留 `category`，其中 `funding` 为补水本金，不得计入消耗合计。
 
 ---
 

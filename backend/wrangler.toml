@@ -84,6 +84,7 @@ FUND_FLOW_AUTH_OPTIONAL = "true"
 # ⚠️ 生产与 test 均开启：存量用户（无 privy-user 映射）才能通过 HTTP fund-flow 与 WS authenticate。
 #    上线后应尽快回填 privy-user 映射并切回 enforce。
 WALLET_OWNERSHIP_ENFORCE = "monitor"
+PENDING_COLLECTION_ALERT_THRESHOLD_USD = "40000"
 
 # Privy Configuration (for TRON wallet creation)
 PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
@@ -376,6 +377,7 @@ crons = []
 
 [env.development.vars]
 NODE_ENV = "development"
+PENDING_COLLECTION_ALERT_THRESHOLD_USD = "40000"
 # 出金分级闸门阈值（与顶层同值；vars 不继承，缺了会弹部署 warning，代码兜底也是 100）
 WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # 2026-07-18 起 dev 与 test 共用独立 Privy App（cmrpy5qfi，单 quorum），不再借生产 App；
@@ -495,6 +497,7 @@ WEBSOCKET_DEPOSIT_AUTH_OPTIONAL = "true"
 FUND_FLOW_AUTH_OPTIONAL = "true"
 # 钱包归属校验逃生阀（与生产同值）：monitor 放宽「查不到 privy-user 映射」的存量数据缺口
 WALLET_OWNERSHIP_ENFORCE = "monitor"
+PENDING_COLLECTION_ALERT_THRESHOLD_USD = "40000"
 # 出金分级闸门阈值（与顶层同值；vars 不继承，缺了会弹部署 warning，代码兜底也是 100）
 WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # 2026-07-18 起 test 用独立 Privy App（与生产 cmbzwhjss… 隔离）；配套 secret：PRIVY_APP_SECRET

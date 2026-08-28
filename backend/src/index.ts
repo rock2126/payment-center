@@ -231,6 +231,7 @@ export interface Env {
 	SAFEHERON_GAS_ACCOUNT_KEY?: string;                 // 中央 Gas Wallet 的 Vault accountKey（必须显式设置）
 	PROD_SAFEHERON_GAS_ACCOUNT_KEY?: string;            // 生产无中断迁移后的专用 secret；test/dev 仍用标准名
 	GAS_WALLET_AUTO_TOPUP_ENABLED?: string;             // 缺省 false；仅显式 'true' 才允许自动补水
+	PENDING_COLLECTION_ALERT_THRESHOLD_USD?: string;    // 待归集资产告警阈值（USD），默认 40000；可由运维变量调整
 	GAS_WALLET_ETH_MIN?: string;
 	GAS_WALLET_ETH_TOPUP?: string;
 	GAS_WALLET_ETH_TARGET_MIN?: string;

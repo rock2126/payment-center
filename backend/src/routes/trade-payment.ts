@@ -144,6 +144,7 @@ import { gasSpendSharePercent } from '../utils/gas-spend-share';
 import { getPlatformWallet, PlatformWalletType } from '../services/platform-wallet';
 import { resolveCollectionTarget } from '../utils/collection-target';
 import { CSV_EXPORT_MAX_ROWS, csvResponse, csvUtcTime } from '../utils/csv-export';
+import { resolvePendingCollectionAlertThresholdUsd } from '../utils/asset-admin-config';
 import {
   checkAndTopUpMusdWallets,
   getMusdTreasuryTopupOverview,
@@ -3630,6 +3631,9 @@ async function fetchAssetStatWalletRecords(env: Env) {
 tradePaymentRoutes.get('/assets/stat', async (c) => {
   try {
     const db = drizzle(c.env.D1_SAFEHERON_DATABASE!);
+    const pendingCollectionAlertThreshold = resolvePendingCollectionAlertThresholdUsd(
+      c.env.PENDING_COLLECTION_ALERT_THRESHOLD_USD,
+    );
     const now = Date.now();
     const { walletRows, walletRecords } = await fetchAssetStatWalletRecords(c.env);
 
@@ -3758,7 +3762,8 @@ tradePaymentRoutes.get('/assets/stat', async (c) => {
           reserveCoverageRate: coverageRate == null ? null : `${coverageRate.toFixed(2)}%`,
           assetTotal: (reserveUsd + pendingUsd + userMusdLiability).toFixed(4),
           runningTaskCount: Number(runningTaskRow?.total ?? 0),
-          pendingCollectionAlertThreshold: '40000.0000',
+          pendingCollectionAlertThreshold: pendingCollectionAlertThreshold.value,
+          pendingCollectionAlertThresholdSource: pendingCollectionAlertThreshold.source,
         },
         wallets: walletRecords.map((wallet) => ({
           ...wallet,
@@ -6648,6 +6653,7 @@ tradePaymentRoutes.get('/gas/monitor', async (c) => {
               quotaAmount: privyRule?.quotaAmount ?? null,
               spendToday: privyGasSpendToday.toFixed(4),
               quotaRemaining: quota?.isPositive() ? Decimal.max(0, quota.minus(privyGasSpendToday)).toFixed(4) : null,
+              timeZone: 'UTC',
               error: 'Privy does not expose prepaid balance via API',
             },
             { ...tronSaveAccount, ...accountMeta('tronsave', { refillable: true, autoTopupSupported: true }) },
