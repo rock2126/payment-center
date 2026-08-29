@@ -663,37 +663,8 @@ export function createCoboRoutes() {
           }
         }
 
-        // Java 的 Safeheron L1/L2 出金走平台热钱包地址，因此不会进入下方“用户 Privy 钱包”
-        // 分支。所有退款/白名单/审批闸门通过后，首次 requestId 冻结余额并写 pending；
-        // Java 重试复用同一行/同一 initiated event，不重复冻结。
-        let safeheronAccountingPrepared = false;
-        if (withdrawalProvider === 'safeheron') {
-          if (!tradeAccountId || String(tradeAccountId).trim() === '') {
-            return c.json({ success: false, error: 'tradeAccountId is required for Safeheron withdrawal accounting' }, 400);
-          }
-          const tokenPrefix = token.includes('_') ? token.split('_')[0]!.toUpperCase() : '';
-          const accountingChain = (swapChain || tokenPrefix || chainId || 'SOL').toUpperCase();
-          const accountingToken = (swapChainToken || tokenSymbol).toUpperCase();
-          const { prepareSafeheronWithdrawalAccounting } = await import('../services/safeheron-withdrawal-accounting');
-          await prepareSafeheronWithdrawalAccounting(c.env, {
-            withdrawalId: requestId,
-            userId: gateUserId,
-            walletId: `safeheron:${fromAddress}`,
-            sourceChainId: accountingChain,
-            sourceTokenId: `${accountingChain}_${accountingToken}`,
-            fromAddress,
-            toAddress: toAddress!,
-            amountMicro,
-            feeMicro: feeMicroBn.toString(),
-          });
-          safeheronAccountingPrepared = true;
-        }
-
-        const failSafeheronAccounting = async (reason: string) => {
-          if (!safeheronAccountingPrepared) return;
-          const { reconcileSafeheronWithdrawalAccounting } = await import('../services/safeheron-withdrawal-accounting');
-          await reconcileSafeheronWithdrawalAccounting(c.env, `withdraw:${requestId}`, 'failed', null, reason);
-        };
+        // Safeheron 出金不再以 D1 user_balances 为准，也不在提交前冻结账本余额。
+        // 用户是否足额仅以下方链上 MUSD 余额与实际回收成功结果为准。
 
         // MUSD 回收交易的真实链上 hash，区别于 Step 2 的出金 txHash（两笔不同交易）
         let musdReclaimTxHash: string | undefined;
@@ -708,39 +679,14 @@ export function createCoboRoutes() {
         const priorReclaimTx = await c.env.stateStore?.get(reclaimDedupKey);
         if (priorReclaimTx) {
           musdReclaimTxHash = priorReclaimTx;
-          if (safeheronAccountingPrepared) {
-            const { markSafeheronMusdReclaimConfirmed } = await import('../services/safeheron-withdrawal-accounting');
-            await markSafeheronMusdReclaimConfirmed(c.env, requestId, priorReclaimTx);
-          }
           console.log(`[Withdraw:LbLd] MUSD reclaim idempotent hit: requestId=${requestId} tx=${priorReclaimTx}`);
         } else if (tradeAccountId) {
-          if (safeheronAccountingPrepared) {
-            const { claimSafeheronMusdReclaim } = await import('../services/safeheron-withdrawal-accounting');
-            const reclaimClaim = await claimSafeheronMusdReclaim(c.env, requestId);
-            if (reclaimClaim === 'confirmed') {
-              const persisted = await c.env.D1_SAFEHERON_DATABASE?.prepare(
-                `SELECT musd_reclaim_tx_hash FROM withdrawals WHERE withdraw_id = ? LIMIT 1`,
-              ).bind(requestId).first<{ musd_reclaim_tx_hash: string | null }>();
-              if (!persisted?.musd_reclaim_tx_hash) {
-                throw new Error(`Confirmed MUSD reclaim is missing tx hash for withdrawal=${requestId}`);
-              }
-              musdReclaimTxHash = persisted.musd_reclaim_tx_hash;
-            } else if (reclaimClaim === 'in_flight') {
-              return c.json({
-                success: false,
-                error: `MUSD reclaim is already in flight for requestId=${requestId}; retry after reconciliation`,
-                data: { requestId },
-              }, 409);
-            }
-          }
-
           if (!musdReclaimTxHash) {
           const { getUserMusdWallet } = await import('../services/musd');
           const _musdW = await getUserMusdWallet(c.env, String(tradeAccountId));
           const userWalletId = _musdW?.walletId ?? null;
           const userWalletAddress = _musdW?.address ?? null;
           if (!userWalletId || !userWalletAddress) {
-            await failSafeheronAccounting(`MUSD wallet not found for tradeAccountId=${tradeAccountId}`);
             return c.json({ success: false, error: 'MUSD wallet not found; withdrawal refused before payout' }, 404);
           }
           if (userWalletId && userWalletAddress) {
@@ -771,7 +717,6 @@ export function createCoboRoutes() {
             // 放行回收不足的请求会导致平台付出的真实资产超过实际收回的 MUSD（资金净流出）。
             // 交给业务层排查账本与链上不一致的原因，不在这里静默降额或跳过。
             if (reclaimMicro < requestedMicro) {
-              await failSafeheronAccounting(`MUSD reclaim insufficient: onChain=${onChainMicro}, requested=${requestedMicro}`);
               return c.json({
                 success: false,
                 error: `MUSD reclaim insufficient: onChain=${onChainMicro}, requested=${requestedMicro}. Withdrawal refused to avoid paying out more than reclaimed.`,
@@ -783,7 +728,6 @@ export function createCoboRoutes() {
               const manager = await getPlatformWallet(c.env, PlatformWalletType.MUSD_MANAGER);
               const musdDest = manager?.address ?? (c.env as any).LB_LD_SOL_ADDRESS;
               if (!musdDest) {
-                await failSafeheronAccounting('MUSD manager wallet not configured');
                 return c.json({ success: false, error: 'MUSD manager wallet not configured, cannot reclaim before withdrawal' }, 500);
               }
               const reclaimAmount = (Number(reclaimMicro) / 1_000_000).toFixed(6);
@@ -797,13 +741,8 @@ export function createCoboRoutes() {
                 musdTransferAmountMicro: undefined,
               });
               musdReclaimTxHash = reclaimResult.txHash;
-              // 广播成功先写 D1 权威状态；KV/任务日志只是辅助索引，写失败不能把已回收资金解冻。
-              if (safeheronAccountingPrepared) {
-                const { markSafeheronMusdReclaimConfirmed } = await import('../services/safeheron-withdrawal-accounting');
-                await markSafeheronMusdReclaimConfirmed(c.env, requestId, musdReclaimTxHash);
-              }
               await c.env.stateStore?.put(reclaimDedupKey, musdReclaimTxHash, { expirationTtl: 86400 * 30 })
-                .catch((e) => console.error(`[Withdraw:LbLd] reclaim KV persistence failed, D1 remains authoritative: ${e?.message ?? e}`));
+                .catch((e) => console.error(`[Withdraw:LbLd] reclaim KV persistence failed: ${e?.message ?? e}`));
               // 落回收任务（管理后台「MUSD发放回收」页）：此处带单号/用户ID；
               // 漏落时 syncMusdTasks cron 从 musd_transactions(recycle) 兜底（无单号）
               try {
@@ -910,7 +849,6 @@ export function createCoboRoutes() {
           console.log(`[Withdraw:Safeheron] chain=${detectedChain} tier=${useL2 ? 'L2' : 'L1'} fromAddress=${fromAddress} walletIdKey=${walletIdKey}`);
 
           if (!hotWalletId || !hotWalletAddress) {
-            await failSafeheronAccounting(`Safeheron hot wallet not configured for chain=${detectedChain}`);
             return c.json({ success: false, error: `Safeheron hot wallet not configured for chain: ${detectedChain} tier:${useL2 ? 'L2' : 'L1'} (${walletIdKey} / ${walletAddrKey})` }, 500);
           }
 
@@ -978,24 +916,14 @@ export function createCoboRoutes() {
 
             // ⚠️ 热钱包资金不足（Safeheron 9026 Insufficient amount / 9017 Insufficient transaction fee / 余额不足）：**不标记 failed**，
             // 保持 pending 卡着，等运维补仓后由 Java 重试（Java 侧对非终态错误置 RETRY 继续重试）。
-            // 标记 failed 会触发 MUSD 退回 + trade-core 置终态，用户需重新发起——但资金不足是
-            // 平台侧可恢复的临时状态，不应把用户出金单判死。其余错误（真失败）仍走 failSafeheronAccounting。
+            // 平台侧可恢复的临时状态，不应把用户出金单判死。
             const isHotWalletInsufficient =
               /9026|9017|insufficient amount|insufficient balance|insufficient transaction fee|余额不足|资金不足|手续费不足/i.test(sfMsg);
-            if (!isHotWalletInsufficient) {
-              await failSafeheronAccounting(`Safeheron create failed: ${sfMsg}`);
-            } else {
+            if (isHotWalletInsufficient) {
               console.warn(`[Withdraw:Safeheron] ⏸️ 热钱包资金不足，出金保持 pending 等待补仓重试: requestId=${requestId} | ${ctx}`);
             }
             throw new Error(`${sfMsg} | ${ctx}`);
           }
-
-          const { markSafeheronWithdrawalSubmitted } = await import('../services/safeheron-withdrawal-accounting');
-          await markSafeheronWithdrawalSubmitted(c.env, requestId, {
-            safeheronTxKey: `withdraw:${requestId}`,
-            musdReclaimTxHash,
-            chainOutTxHash: sfResult.txHash,
-          });
 
           console.log('[Withdraw:Safeheron] Submitted:', { requestId, txKey: sfResult.txKey, toAddress, amount, netWithdrawAmount, serviceFee, coinKey, chainType, detectedChain, destType: sfWhitelistKey ? 'WHITELIST' : 'ONE_TIME_ADDRESS', totalMs: Date.now() - reqStart });
 
