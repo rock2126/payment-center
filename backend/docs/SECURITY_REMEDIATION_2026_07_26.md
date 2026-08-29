@@ -309,7 +309,7 @@ UPDATE api_keys SET status='revoked' WHERE key_hash LIKE 'sha256-%-hash';
 
 ---
 
-## 九、金额解析统一（⚠️ 含两个接口的含义变更，需运维确认）
+## 九、金额解析统一
 
 同一个 `amount` 字段此前常被两套代码用两种方式读：**校验闸门**用 `parseFloat` / `parseInt`，
 **实付路径**用 `BigInt` 或原始字符串。两者对同一输入给出不同结果：
@@ -325,25 +325,6 @@ UPDATE api_keys SET status='revoked' WHERE key_hash LIKE 'sha256-%-hash';
 （`parseMicroAmount` / `parseDecimalAmount` / `parseSignedDecimalAmount` / `formatBaseUnits`），
 模块内没有任何 `parseFloat` / `parseInt` / `Number()`，非法输入抛带字段名的 `AmountError`（映射 400）。
 **12 个文件已全部接入。**
-
-### 🔴 含义变更：只有 `/admin/musd/warm-transfer`
-
-⚠️ **本文初版这张表是错的**，把 `/api/musd/burn` 也列成了「人类单位 → 微单位」。
-复核时对比 `main` 的实际代码后确认：`burn` 走的是 `burnMusdDirect` 里的 `BigInt(amount)`，
-从来就是微单位。**只有 `/warm-transfer` 一个端点真的变了。**
-
-| 端点 | 改动前 | 改动后 | 变了吗 |
-|---|---|---|---|
-| `/api/musd/mint`、`/mint-by-address` | 微单位（裸 `BigInt`） | 微单位 | 否，仅校验变严 |
-| `/api/musd/burn` | 微单位（`burnMusdDirect` 内 `BigInt`） | 微单位 | **否** |
-| `/admin/musd/warm-mint`、`/warm-burn` | 微单位（裸 `BigInt`） | 微单位 | 否，仅校验变严 |
-| `/admin/musd/warm-transfer` | **人类单位**（`parseAmountToBigInt`，整数 ×1e6） | **微单位** | **是，1e6** |
-
-`{"amount":"10"}` 在 `/warm-transfer` 上：以前 = 10 MUSD，现在 = 10 微单位 = 0.00001 MUSD。
-偏差方向保守（旧调用方会少动 1e6 倍，不会多动），但仍需改。
-全仓库扫过：**没有任何代码调用它**，要改的只有文档与人工操作手册 ——
-`docs/design/MUSD四钱包-资金流与对接.md:112,116,128`、
-`docs/design/交易所钱包系统升级需求文档.md:151`。
 
 
 ### 顺手修掉的真实缺陷

@@ -38,6 +38,10 @@ export interface RecordMusdTxEntry {
   toAddress?: string | null;
   /** 交易数量，MUSD 微单位（6 位精度整数） */
   amountMicro: bigint | string;
+  /** 可选业务审计 Memo；通常由 LD 结算 MPC payout 写入 */
+  memo?: string | null;
+  tradeAccountId?: string | null;
+  relatedOrderId?: string | null;
   status?: 'on_chain_confirming' | 'confirmed' | 'confirmation_failed';
   /** 业务类型 issue/recycle/agent_rebate/activity/other；缺省 null，由 cron 按平台钱包地址分类 */
   type?: string | null;
@@ -59,6 +63,9 @@ export async function recordMusdTx(env: Env, entry: RecordMusdTxEntry): Promise<
       fromAddress: entry.fromAddress ?? null,
       toAddress: entry.toAddress ?? null,
       amount: entry.amountMicro.toString(),
+      memo: entry.memo ?? null,
+      tradeAccountId: entry.tradeAccountId ?? null,
+      relatedOrderId: entry.relatedOrderId ?? null,
       status: entry.status ?? 'on_chain_confirming',
       type: entry.type ?? null,
       tradedAt: entry.tradedAt ?? Date.now(),
@@ -141,6 +148,8 @@ export async function backfillMusdIssuanceTxs(env: Env): Promise<{ scanned: numb
     musdTxHash: musdDeposits.musdTxHash,
     musdAddress: musdDeposits.musdAddress,
     amount: musdDeposits.amount,
+    tradeAccountId: musdDeposits.tradeAccountId,
+    relatedOrderId: musdDeposits.depositTxHash,
     confirmedAt: musdDeposits.confirmedAt,
     createdAt: musdDeposits.createdAt,
   }).from(musdDeposits)
@@ -170,6 +179,8 @@ export async function backfillMusdIssuanceTxs(env: Env): Promise<{ scanned: numb
       fromAddress: managerAddress,
       toAddress: d.musdAddress,
       amountMicro,
+      tradeAccountId: d.tradeAccountId,
+      relatedOrderId: d.relatedOrderId,
       status: 'confirmed',
       tradedAt,
     });
@@ -253,11 +264,17 @@ export async function backfillMissingGasFees(env: Env): Promise<{ scanned: numbe
 
 /**
  * 按平台钱包地址给 type IS NULL 的交易分类（一次 UPDATE）：
+ *   safeheron_transactions.tx_key 以 adjust_ 开头 → adjustment（调账，无论正负方向）
+ *     ——法币入金(fiat_deposit)/出金(fiat_withdrawal) 和资金调账(adjustment) 都走同一个
+ *     musd_manager 钱包，仅凭地址无法区分；调账在 platform-payout.ts createTransaction
+ *     时把 txKey 落成 `adjust_${requestId}`（见 privy-routes.ts changeType=6/3 两处），
+ *     这里通过 txKey 前缀把它从"入金/出金"里挑出来，而不是笼统归为 issue/recycle。
  *   from=musd_agent → agent_rebate（代理商返佣提现）
  *   from=musd_activity → activity（活动支出）
- *   to IS NULL（burn）/ to=musd_manager|musd_ld（出金回收/结算扣费）→ recycle（回收）
- *   from IS NULL（mint）/ from=musd_manager|musd_ld（入金发放/盈利发放）→ issue（发放）
- *   其余（用户间划转、温钱包调拨）→ other
+ *   用户 ↔ musd_ld（交易盈亏/库存费/手续费合并结算）→ trade_settlement（交易结算）
+ *   to IS NULL（burn）/ to=musd_manager（出金回收）→ recycle（回收）
+ *   from IS NULL（mint）/ from=musd_manager（入金发放）→ issue（发放）
+ *   其余（用户间划转、平台内部调拨）→ other
  */
 export async function classifyMusdTxTypes(env: Env): Promise<{ classified: number }> {
   if (!env.D1_SAFEHERON_DATABASE) return { classified: 0 };
@@ -273,10 +290,17 @@ export async function classifyMusdTxTypes(env: Env): Promise<{ classified: numbe
 
   const r = await env.D1_SAFEHERON_DATABASE.prepare(`
     UPDATE musd_transactions SET type = CASE
+        WHEN EXISTS (
+          SELECT 1 FROM safeheron_transactions sf
+          WHERE sf.tx_hash = musd_transactions.signature AND sf.tx_key LIKE 'adjust\\_%' ESCAPE '\\'
+        ) THEN 'adjustment'
         WHEN from_address = ?1 THEN 'agent_rebate'
         WHEN from_address = ?2 THEN 'activity'
-        WHEN to_address IS NULL OR to_address IN (?3, ?4) THEN 'recycle'
-        WHEN from_address IS NULL OR from_address IN (?3, ?4) THEN 'issue'
+        WHEN (from_address = ?4 AND to_address IS NOT NULL AND to_address NOT IN (?1, ?2, ?3, ?4))
+          OR (to_address = ?4 AND from_address IS NOT NULL AND from_address NOT IN (?1, ?2, ?3, ?4))
+          THEN 'trade_settlement'
+        WHEN to_address IS NULL OR to_address = ?3 THEN 'recycle'
+        WHEN from_address IS NULL OR from_address = ?3 THEN 'issue'
         ELSE 'other' END,
       updated_at = ?5
     WHERE type IS NULL
@@ -439,8 +463,8 @@ export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; b
           AND sf.tx_hash IS NOT NULL AND sf.tx_hash != '')
   `).bind(now).run();
 
-  // 4.4) Java 法币入金发放任务（mint:gift_{requestId}）hash/状态回填。
-  //      changeType=6 的法币发放直接写 safeheron_transactions，不经过 musd_deposit。
+  // 4.4) Java 管理钱包发放任务（法币入金 mint:gift_* / 正向调账 mint:adjust_*）hash/状态回填。
+  //      两者均由 changeType=6 直接写 safeheron_transactions，不经过 musd_deposit。
   await d1.prepare(`
     UPDATE musd_tasks SET
       tx_hash = COALESCE((SELECT sf.tx_hash FROM safeheron_transactions sf
@@ -458,7 +482,7 @@ export async function syncMusdTasks(env: Env): Promise<{ mintInserted: number; b
                            WHERE 'mint:' || sf.tx_key = musd_tasks.task_id))
                          ELSE executed_at END,
       updated_at = ?1
-    WHERE musd_tasks.task_id LIKE 'mint:gift_%'
+    WHERE (musd_tasks.task_id LIKE 'mint:gift_%' OR musd_tasks.task_id LIKE 'mint:adjust_%')
       AND musd_tasks.status IN ('pending_packing', 'packing_success', 'on_chain_confirming')
       AND EXISTS (SELECT 1 FROM safeheron_transactions sf
         WHERE 'mint:' || sf.tx_key = musd_tasks.task_id

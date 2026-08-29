@@ -50,8 +50,9 @@ public class PrivyTransferRequest implements Serializable {
     private Integer changeType;
 
     /**
-     * 业务子类型（changeType=6 时必填）：commission(返佣) / gift(赠金)。
-     * 后端据此选平台源钱包（commission→MUSD_AGENT，gift→MUSD_ACTIVITY）。
+     * 业务子类型：commission(返佣) / gift(赠金) / fiat_deposit(法币入金) /
+     * fiat_withdrawal(法币出金) / adjustment(资金调账)。
+     * adjustment 按 changeType 决定方向，但收付平台钱包始终为 MUSD_MANAGER。
      */
     private String bizType;
 

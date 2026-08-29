@@ -12,6 +12,8 @@
 
 import type { Env } from '../index';
 import { getPlatformWallet, PlatformWalletType } from '../services/platform-wallet';
+import { getTronSaveAccountBalance } from '../services/tron-energy-rental';
+import { loadMusdTreasuryTopupRules } from '../services/musd-treasury-topup';
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
 
@@ -610,25 +612,21 @@ export async function checkPlatformWalletHealth(env: Env): Promise<void> {
 // TronSave 是预付费：租能量从内部余额扣（约 4.4 TRX/笔）。余额耗尽则 TRC-20 归集/桥接
 // 因无能量而失败。低于阈值时 Lark 告警，提示往 depositAddress 充 TRX。
 
-const TRONSAVE_API_URL_DEFAULT = 'https://api.tronsave.io';
 const TRONSAVE_MIN_TRX_DEFAULT = 50; // 约 11 笔租约缓冲
 
 export async function checkTronSaveBalance(env: Env): Promise<void> {
   const apiKey = (env as any).TRONSAVE_API_KEY;
   if (!apiKey) return; // 未接入则跳过
 
-  const baseUrl = (env as any).TRONSAVE_API_URL || TRONSAVE_API_URL_DEFAULT;
   const minTrx = parseFloat((env as any).TRONSAVE_MIN_TRX ?? '') || TRONSAVE_MIN_TRX_DEFAULT;
 
   let balanceTrx: number;
   let depositAddress = '';
   try {
-    const res = await fetch(`${baseUrl}/v2/user-info`, { headers: { apikey: apiKey } });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const body = await res.json() as { error?: boolean; data?: { balance?: string; depositAddress?: string } };
-    if (body.error || !body.data) throw new Error('no data');
-    balanceTrx = Number(body.data.balance ?? '0') / 1_000_000; // SUN → TRX
-    depositAddress = body.data.depositAddress ?? '';
+    const account = await getTronSaveAccountBalance(env);
+    if (!account) return;
+    balanceTrx = account.balanceTrx;
+    depositAddress = account.depositAddress;
   } catch (err) {
     console.error('[TronSaveMonitor] balance query failed:', err);
     return; // 查询失败不告警，仅日志（避免误报）
@@ -733,9 +731,8 @@ export async function checkSafeheronGasServiceBalance(env: Env): Promise<void> {
 // ── MUSD 五大平台钱包余额监控（doc/MUSD四钱包-资金流与对接.md）────────────────
 // musd_manager：入金 1:1 发放 MUSD / 出金回收；musd_ld：成交盈亏/手续费/库存费结算；
 // musd_agent：代理返佣专项；musd_activity：活动奖励/赠金专项；musd_treasury：总储存库
-// （仅人工转入 MGT，不走 API）。均为独立 Safeheron 托管账户，余额耗尽会导致对应业务
-// （入金发放/结算/返佣/活动/补仓）直接报错，需及时补备付金
-// （从温钱包 9GCW 经 POST /api/musd/warm-transfer 划入）。
+// Treasury 可经 services/musd-treasury-topup.ts 按可配置阈值自动调拨给前四个账户。
+// 均为独立 Safeheron 托管账户，余额耗尽会导致对应业务直接报错。
 
 interface MusdWalletSpec {
   label: string;
@@ -749,26 +746,26 @@ export const MUSD_WALLETS: MusdWalletSpec[] = [
   { label: 'musd_ld（成交结算）',               address: 'F4rSH9ovfSTGMyb34QUze7QbR1wMQYM9MWwfeQPADkeM', initialReserve: 1000 },
   { label: 'musd_agent（代理返佣）',             address: 'HjZKa7tPP8J6iTWeuWV1XBPq8gCcLSJU25XbBGGzHnMU', initialReserve: 500 },
   { label: 'musd_activity（活动/赠金）',         address: '2rm8EywtPEV7hp1ceYh5zQRQ2YR94fAT5ZKjbRAryH7q', initialReserve: 500 },
-  { label: 'musd_treasury（总储存库）',           address: 'C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX', initialReserve: 1000 },
+  { label: 'musd_treasury（MUSD Directory）',     address: 'G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX', initialReserve: 1000 },
 ];
 
 /**
  * 平台内部持有地址（非用户）：与 MUSD_WALLETS 一起从"用户钱包余额/持有列表"里排除。
  * 不参与五钱包备付金巡检，仅用于监控口径过滤。
  * - 前四个是 2026-07-17 迁移前老 Safeheron 工作空间的 MUSD 金库（资金尚未迁到新空间）
- * - G3ivnfyv 是 Treasury → 各金库的人工注资分发中转地址
+ * - C51jNvn7 是旧 Treasury 大额存储地址，已不作为自动调拨 source
  */
 export const MUSD_INTERNAL_ADDRESSES: string[] = [
   'SAaD16fti2HyNj4M7rAkzWyw2jJmCLKxyUsgRo6Tkck',  // 老工作空间 MUSD Management
   '52qD88kH84yqGtWeZcn4bSVZKfJVinevwpPXpE3uCM9i', // 老工作空间 MUSD Settlement
   '9SkJZ8dDaarerjPEn6WibD6SckSZjV25KzRvvF5DH2uY', // 老工作空间 MUSD Agent
   'GyZgpqGGvudXnqsctbHz58UgWFT5c7Z8oMCjtvQC9Wzr', // 老工作空间 MUSD Activities
-  'G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX', // Treasury 注资分发中转
+  'C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX', // 旧 Treasury 大额存储地址
 ];
 
 // 4 个核心 MUSD 钱包类型 → D1 platform_wallets.type，地址按环境各自落库（test/prod 是不同的
 // Safeheron 工作空间/账户，不能像以前那样写死 prod 地址）。musd_treasury 不是 §3 六大平台钱包
-// 之一，不落库 platform_wallets（仅人工转入 MGT，不走 API），故不在此按类型查询，见下方单独处理。
+// 之一，不落库 platform_wallets；其 accountKey 仅从 Worker secret 注入，见下方单独处理。
 const MUSD_CORE_TYPES: { type: string; label: string; initialReserve: number }[] = [
   { type: PlatformWalletType.MUSD_MANAGER, label: 'musd_manager（入金发放/出金回收）', initialReserve: 1000 },
   { type: PlatformWalletType.MUSD_LD, label: 'musd_ld（成交结算）', initialReserve: 1000 },
@@ -814,19 +811,29 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
   // 按当前环境从 D1 platform_wallets 查真实地址（不同环境是不同 Safeheron 工作空间/账户，
   // 不能再用写死的 prod 地址）。某个类型在该环境未落库（address 为空）时该行标记为 error，
   // 不参与余额查询，但仍在报表里提示出来，避免"某个平台钱包压根没配置"被静默漏掉。
+  const topupRules = await loadMusdTreasuryTopupRules(env);
+  const thresholdByType = new Map(topupRules.map((rule) => [rule.walletType, Number(rule.threshold)]));
   const coreWallets = await Promise.all(
     MUSD_CORE_TYPES.map(async (spec) => {
       const row = await getPlatformWallet(env, spec.type as any).catch(() => null);
-      return { label: spec.label, address: row?.address ?? null, initialReserve: spec.initialReserve };
+      const configuredThreshold = thresholdByType.get(spec.type as any);
+      return {
+        label: spec.label,
+        address: row?.address ?? null,
+        initialReserve: spec.initialReserve,
+        musdThreshold: Number.isFinite(configuredThreshold) && (configuredThreshold ?? 0) > 0
+          ? configuredThreshold!
+          : spec.initialReserve * 0.2,
+      };
     }),
   );
 
   // Treasury 总储存库：不属于 §3 六大平台钱包，D1 不落库，仅生产配置了专属地址
   // （MUSD_TREASURY_WALLET_ADDRESS，见 wrangler.toml 顶层 [vars]）；test/dev 未配置则跳过该行，
   // 不再借用任何生产地址兜底（避免测试环境巡检出跟本环境无关的生产金库）。
-  const wallets: { label: string; address: string | null; initialReserve: number }[] = [...coreWallets];
+  const wallets: { label: string; address: string | null; initialReserve: number; musdThreshold: number }[] = [...coreWallets];
   if (env.MUSD_TREASURY_WALLET_ADDRESS) {
-    wallets.push({ label: 'musd_treasury（总储存库）', address: env.MUSD_TREASURY_WALLET_ADDRESS, initialReserve: 1000 });
+    wallets.push({ label: 'musd_treasury（MUSD Directory）', address: env.MUSD_TREASURY_WALLET_ADDRESS, initialReserve: 1000, musdThreshold: 200 });
   }
 
   const configuredGasThreshold = Number((env as any).MUSD_WALLET_SOL_GAS_MIN ?? '0.01');
@@ -852,7 +859,7 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
       label: wallet.label,
       address: wallet.address ?? '—',
       musdBalance: musd.status === 'fulfilled' ? Number(musd.value) : null,
-      musdThreshold: wallet.initialReserve * 0.2,
+      musdThreshold: wallet.musdThreshold,
       musdError: musd.status === 'rejected' ? String(musd.reason) : undefined,
       solBalance: sol.status === 'fulfilled' ? Number(sol.value) : null,
       solThreshold: solGasThreshold,
@@ -866,7 +873,7 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
 
   const header = hasAlert ? '🚨 MUSD 钱包余额与 Gas 告警' : '💰 MUSD 钱包余额与 Gas 巡检';
   const footer = hasAlert
-    ? `⚠️ MUSD 低于备付金阈值或 SOL gas 低于 ${solGasThreshold}，请及时充值。`
+    ? `⚠️ MUSD 低于可配置备付金阈值或 SOL gas 低于 ${solGasThreshold}；已开启的目标钱包会由 Treasury 自动调拨。`
     : `SOL gas 告警阈值：${solGasThreshold} SOL`;
 
   console.log(`[MusdWalletMonitor] hasAlert=${hasAlert}`);
@@ -874,4 +881,3 @@ export async function checkMusdWalletBalances(env: Env): Promise<void> {
   // 独立 webhook、独立频道：不做 4h/6h 节流，跟 cron 频率（每 10 分钟）保持一致，每次都发。
   await sendLarkTable(header, timestamp, rows, footer, env.MUSD_WALLET_LARK_WEBHOOK_URL);
 }
-

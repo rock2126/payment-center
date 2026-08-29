@@ -56,14 +56,8 @@ const ASSOCIATED_TOKEN_PROGRAM_ID = SPL_ASSOCIATED_TOKEN_PROGRAM_ID; // ATokenGP
 /**
  * 解析本服务所有 amount 入参 → 微单位 bigint（6 位精度，链上 u64 口径）。
  *
- * ⚠️ 2026-07 单位约定统一（行为变更，见下）：
- * 本文件以前有**两套互不兼容**的约定同时在跑：
- *   - `parseAmountToBigInt`：整数按【人类可读】理解 → `"10"` = 10 MUSD = 10000000 微单位
- *     （用在 mintMusdDirect / transferMusdFromWarmVaultToAddress）；
- *   - 其余函数一律 `BigInt(amount)`：整数按【微单位】理解 → `"10"` = 0.00001 MUSD。
- * 于是同一个 body `{"amount":"10"}` 打 /admin/musd/warm-transfer 比打 /warm-mint、
- * /warm-burn 多动 1,000,000 倍的钱。现在**全服务统一为微单位**（与 /api/musd/mint、
- * /manual-credit、scripts/credit-user.sh、user_balances、链上 u64 口径一致）。
+ * 全服务统一为微单位（与 /api/musd/mint、/manual-credit、scripts/credit-user.sh、
+ * user_balances、链上 u64 口径一致）。
  *
  * SECURITY: 同时把 `BigInt(amount)` 换成正则先卡格式：`"0x2540BE400"` 不再被当十六进制
  * 吃下去（原来会真铸/真转 10,000 MUSD），`"10.5"` / `"1e3"` / `""` / `"NaN"` 一律拒绝
@@ -580,74 +574,6 @@ export async function mintMusdDirect(
 }
 
 /**
- * 铸造 MUSD 到任意 Solana 地址（用于温钱包备付金管理）。
- * 使用 mint authority 直接铸造，不需要 Privy 钱包查询。
- *
- * @param env           - Worker 环境变量
- * @param amount        - 铸币数量（microunits，6 位小数）
- * @param targetAddress - 目标 Solana 地址（base58），如温钱包地址
- */
-export async function mintMusdToAddress(
-  env: Env,
-  amount: bigint | string,
-  targetAddress: string,
-): Promise<string> {
-  const amountBn = parseAmountMicro(amount);
-  if (amountBn <= 0n) throw new Error('mint amount must be > 0');
-
-  const connection = getConnection(env);
-  const authority  = getMintAuthority(env);
-  const targetPk   = new PublicKey(targetAddress);
-  const targetAta  = getMusdAta(targetPk);
-
-  const tx = new Transaction();
-
-  // 如果目标 ATA 不存在，先创建（平台付租金，idempotent）
-  const ataInfo = await connection.getAccountInfo(targetAta);
-  if (!ataInfo) {
-    tx.add(buildCreateAtaIdempotentIx(authority.publicKey, targetAta, targetPk));
-  }
-
-  tx.add(buildSplMintToIx(targetAta, authority.publicKey, amountBn));
-  const sig = await sendAndWait(connection, tx, [authority]);
-  console.log(`[MUSD Direct] mintToAddress targetAta=${targetAta.toBase58()} target=${targetAddress} amount=${amountBn} sig=${sig}`);
-  await recordMusdTx(env, { signature: sig, toAddress: targetAddress, amountMicro: amountBn });
-  return sig;
-}
-
-/**
- * 销毁任意 Solana 地址 ATA 中的 MUSD（用于温钱包备付金管理）。
- * 使用 mint authority 签名 burn 指令（burn authority = mint authority, 仅适用于 mintAuthority 控制的 ATA）。
- * 注意：标准 SPL burn 中 authority 必须是 ATA 的 token account owner，因此本函数仅适用于
- * mint authority 同时作为 ATA owner 的场景（如温钱包 ATA 由 mint authority 创建并持有）。
- *
- * @param env           - Worker 环境变量
- * @param amount        - 销毁数量（microunits，6 位小数）
- * @param sourceAddress - 来源 Solana 地址（base58），即 ATA owner，如温钱包地址
- */
-export async function burnMusdFromAddress(
-  env: Env,
-  amount: bigint | string,
-  sourceAddress: string,
-): Promise<string> {
-  const amountBn = parseAmountMicro(amount);
-  if (amountBn <= 0n) throw new Error('burn amount must be > 0');
-
-  const connection = getConnection(env);
-  const authority  = getMintAuthority(env);
-  const sourcePk   = new PublicKey(sourceAddress);
-  const sourceAta  = getMusdAta(sourcePk);
-
-  // Burn: authority must be the ATA owner (温钱包 ATA owner = mint authority for admin-controlled vaults)
-  const tx = new Transaction();
-  tx.add(buildSplBurnIx(sourceAta, authority.publicKey, amountBn));
-  const sig = await sendAndWait(connection, tx, [authority]);
-  console.log(`[MUSD Direct] burnFromAddress sourceAta=${sourceAta.toBase58()} source=${sourceAddress} amount=${amountBn} sig=${sig}`);
-  await recordMusdTx(env, { signature: sig, fromAddress: sourceAddress, amountMicro: amountBn });
-  return sig;
-}
-
-/**
  * 构建 MUSD burn 指令（可合并进其他交易做原子操作）
  * authority = 用户 Privy 钱包，需在同一笔交易中由 Privy 签名
  */
@@ -765,7 +691,7 @@ function buildSplTransferIx(
 
 /**
  * 从用户 Privy 钱包的 MUSD ATA 转账到目标地址的 MUSD ATA。
- * 用于 MUSD 回收：用户地址 → 温钱包。
+ * 用于 MUSD 回收：用户地址 → MUSD 管理钱包。
  * 用户 Privy 钱包签名（sign-only），faucet 作为 fee payer。
  *
  * @param env               - Worker 环境变量
@@ -845,7 +771,7 @@ export async function transferMusd(
   }
   console.log(`[MUSD Transfer] from=${userWallet.address} to=${toSolanaAddress} amount=${amountBn} txHash=${txHash}`);
   await recordMusdTx(env, { signature: txHash, fromAddress: userWallet.address, toAddress: toSolanaAddress, amountMicro: amountBn });
-  // transferMusd 仅用于 MUSD 回收（用户 → 管理钱包/温钱包），落回收任务
+  // transferMusd 仅用于 MUSD 回收（用户 → MUSD 管理钱包），落回收任务
   await recordMusdTask(env, {
     taskId: `burn:${txHash}`, type: 'burn', txHash,
     userId: fromTradeAccountId, userAddress: userWallet.address, amountMicro: amountBn,
@@ -985,76 +911,6 @@ export async function mintMusdAfterDeposit(
 
   const mintSig = await mintMusd(env, tradeAccountId, rawAmount);
   return { initSig, mintSig };
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// 温钱包 SPL Transfer（入金转入 / 出金回流）
-// 温钱包持有预铸 MUSD 备付金，每次入金从温钱包 ATA → 用户 ATA（SPL Transfer），
-// 出金时用户 ATA → 温钱包 ATA（Privy 签名，不销毁）。
-// 温钱包密钥：MUSD_WARM_VAULT_KEY（JSON 字节数组），回落到 MUSD_AUTHORITY_SECRET_KEY。
-// 温钱包地址：MUSD_WARM_VAULT_SOLANA_ADDRESS（可选），未设时从密钥派生。
-// ─────────────────────────────────────────────────────────────────────────────
-
-function getWarmVaultKeypair(env: Env): Keypair {
-  const raw = env.MUSD_WARM_VAULT_KEY || env.MUSD_AUTHORITY_SECRET_KEY;
-  // 注意：MUSD_AUTHORITY_SECRET_KEY 对应的地址不是链上实际 mint authority（8UbHfAez...由 Ledger 持有）。
-  // 正常情况下应使用 MUSD_WARM_VAULT_KEY（温钱包，用于 SPL Transfer 备付金发放/回收）。
-  // MUSD_AUTHORITY_SECRET_KEY 仅作回落配置，生产环境必须单独设置 MUSD_WARM_VAULT_KEY。
-  if (!raw) throw new Error('MUSD_WARM_VAULT_KEY (or MUSD_AUTHORITY_SECRET_KEY) is not configured');
-  // 支持两种格式：base58 字符串 或 JSON 字节数组
-  const trimmed = raw.trim();
-  if (trimmed.startsWith('[')) {
-    const bytes = JSON.parse(trimmed) as number[];
-    return Keypair.fromSecretKey(Uint8Array.from(bytes));
-  }
-  // base58 格式（与 SOLANA_FAUCET_PRIVATE_KEY 一致）
-  // bs58 is a CommonJS module; access the decode function directly
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const bs58mod = require('bs58') as { decode: (s: string) => Uint8Array };
-  return Keypair.fromSecretKey(bs58mod.decode(trimmed));
-}
-
-function getWarmVaultAddress(env: Env): PublicKey {
-  if (env.MUSD_WARM_VAULT_SOLANA_ADDRESS) {
-    return new PublicKey(env.MUSD_WARM_VAULT_SOLANA_ADDRESS);
-  }
-  return getWarmVaultKeypair(env).publicKey;
-}
-
-/**
- * 运维：从温钱包 MUSD ATA 转 MUSD 到【任意 Solana 地址】（用于给平台钱包充值备付金）。
- * 温钱包密钥签名并付 fee；目标 ATA 不存在则幂等创建（温钱包付 rent）。不铸造新 MUSD（总量不变）。
- *
- * @param amount     MUSD 微单位整数（6 位精度，如 10000000 = 10 MUSD）。
- *                   ⚠️ 2026-07 起不再接受人类可读小数（旧行为把 "10" 当 10 MUSD，
- *                   与 /warm-mint、/warm-burn 差 1e6 倍）；小数一律 400。
- */
-export async function transferMusdFromWarmVaultToAddress(
-  env: Env,
-  amount: bigint | string,
-  toAddress: string,
-): Promise<string> {
-  const amountBn = parseAmountMicro(amount);
-  if (amountBn <= 0n) throw new Error('transfer amount must be > 0');
-
-  const connection    = getConnection(env);
-  const warmVault     = getWarmVaultKeypair(env);
-  const warmVaultAddr = getWarmVaultAddress(env);
-  const warmVaultAta  = getMusdAta(warmVaultAddr);
-  const destPk        = new PublicKey(toAddress);
-  const destAta       = getMusdAta(destPk);
-
-  const tx = new Transaction();
-  const ataInfo = await connection.getAccountInfo(destAta);
-  if (!ataInfo) {
-    tx.add(buildCreateAtaIdempotentIx(warmVault.publicKey, destAta, destPk));
-  }
-  tx.add(buildSplTransferIx(warmVaultAta, destAta, warmVault.publicKey, amountBn));
-
-  const sig = await sendAndWait(connection, tx, [warmVault]);
-  console.log(`[MUSD Vault] transferFromWarmVault→address dest=${toAddress} amount=${amountBn} sig=${sig}`);
-  await recordMusdTx(env, { signature: sig, fromAddress: warmVaultAddr.toBase58(), toAddress, amountMicro: amountBn });
-  return sig;
 }
 
 /**

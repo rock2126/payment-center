@@ -2,7 +2,7 @@
  * Safeheron Transaction Service
  *
  * 负责：
- *   - 发起链上转账（归集 / 出金 / 热温钱包补充）
+ *   - 发起链上转账（归集 / 出金 / Treasury 内部调拨）
  *   - 查询交易状态
  *   - 批量归集（Tron / ETH / Solana）
  *   - 写入 D1 数据库 safeheron_transactions 表
@@ -11,6 +11,7 @@
 import { createSafeheronClient, createSafeheronGasClient, type SafeheronClient } from './client';
 import { drizzle } from 'drizzle-orm/d1';
 import { eq, and } from 'drizzle-orm';
+import Decimal from 'decimal.js';
 import * as schema from '../../database/safeheron-schema';
 import type { Env } from '../../index';
 
@@ -46,8 +47,51 @@ export interface CreateTransactionParams {
   amount: string;        // 人类可读，如 "100.5"
   coin: string;          // SOL_USDC, TRON_USDT, ETH_USDT …
   chainType: string;     // SOL, TRON, ETH, BSC
-  txKey?: string;        // 幂等 key，不传自动生成
+  txKey: string;         // 必填幂等 key，由业务主键稳定派生
   note?: string;
+}
+
+export class SafeheronIdempotencyConflictError extends Error {
+  constructor(readonly idempotencyKey: string) {
+    super(`idempotency key ${idempotencyKey} is already bound to different transaction parameters`);
+    this.name = 'SafeheronIdempotencyConflictError';
+  }
+}
+
+export interface SafeheronTransactionIdentity {
+  walletId: string;
+  toAddress: string;
+  amount: string;
+  coin: string;
+  chainType: string;
+}
+
+/** 同一 customerRefId 只能重试完全相同的资金指令，禁止换金额/币种/来源/目标复用。 */
+export function assertSafeheronIdempotencyMatch(
+  idempotencyKey: string,
+  existing: SafeheronTransactionIdentity,
+  expected: SafeheronTransactionIdentity,
+  options: { allowLegacyEmptyDestination?: boolean } = {},
+): void {
+  let amountMatches = existing.amount === expected.amount;
+  try { amountMatches = new Decimal(existing.amount).eq(new Decimal(expected.amount)); } catch { /* 保留严格比较 */ }
+  const destinationMatches = existing.toAddress === expected.toAddress
+    || (options.allowLegacyEmptyDestination === true && existing.toAddress === '');
+  if (existing.walletId !== expected.walletId
+    || !destinationMatches
+    || !amountMatches
+    || existing.coin.toUpperCase() !== expected.coin.toUpperCase()
+    || existing.chainType.toUpperCase() !== expected.chainType.toUpperCase()) {
+    throw new SafeheronIdempotencyConflictError(idempotencyKey);
+  }
+}
+
+/** 将业务主键稳定映射为短 customerRefId，重试时必然得到同一值。 */
+export async function buildSafeheronCustomerRef(prefix: string, businessKey: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`${prefix}:${businessKey}`);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return `${prefix}_${hex.slice(0, 48)}`;
 }
 
 interface SolanaSignatureStatusResponse {
@@ -110,7 +154,11 @@ export class SafeheronTransactionService {
    * 发起转账交易
    */
   async createTransaction(params: CreateTransactionParams): Promise<SafeheronTx> {
-    const txKey = params.txKey ?? crypto.randomUUID().replace(/-/g, '');
+    if (!this.db) {
+      throw new Error('[Safeheron] D1_SAFEHERON_DATABASE 未绑定，无法先持久化 customerRefId，已拒绝发起资金交易');
+    }
+    const txKey = params.txKey.trim();
+    if (!txKey) throw new Error('[Safeheron] txKey/customerRefId 不能为空');
 
     // 幂等检查：
     //  - 已存在且【已成功建单】(safeheronTxId 非空) → 直接返回已有记录（防双发）。
@@ -126,6 +174,17 @@ export class SafeheronTransactionService {
         .limit(1);
       if (existing.length > 0) {
         const row = existing[0]!;
+        let amountMatches = row.amount === params.amount;
+        try { amountMatches = new Decimal(row.amount).eq(new Decimal(params.amount)); } catch { /* 保留严格比较结果 */ }
+        const immutableMatches = row.walletId === params.walletId
+          && row.fromAddress === params.fromAddress
+          && row.toAddress === params.toAddress
+          && amountMatches
+          && row.coin === params.coin
+          && row.chainType === params.chainType;
+        if (!immutableMatches) {
+          throw new Error(`[Safeheron] txKey=${txKey} 已绑定另一笔交易，拒绝复用（钱包/地址/金额/币种/链必须完全一致）`);
+        }
         if (row.safeheronTxId) {
           return {
             txKey: row.txKey,
@@ -301,6 +360,9 @@ export class SafeheronTransactionService {
     note?: string;
     idempotencyKey?: string;
   }): Promise<SafeheronTx> {
+    if (!this.db) {
+      throw new Error('[Safeheron] D1_SAFEHERON_DATABASE 未绑定，无法先持久化 customerRefId，已拒绝发起资金交易');
+    }
     const txKey = params.idempotencyKey ?? crypto.randomUUID().replace(/-/g, '');
 
     let placeholderExists = false;
@@ -312,6 +374,14 @@ export class SafeheronTransactionService {
         .limit(1);
       if (existing.length > 0) {
         const row = existing[0]!;
+        const chainType = params.coin.split('_')[0] ?? '';
+        assertSafeheronIdempotencyMatch(txKey, row, {
+          walletId: params.userAccountKey,
+          toAddress: params.hotWalletAccountKey,
+          amount: params.amount,
+          coin: params.coin,
+          chainType,
+        }, { allowLegacyEmptyDestination: true });
         if (row.safeheronTxId) {
           return {
             txKey: row.safeheronTxId,
@@ -337,7 +407,8 @@ export class SafeheronTransactionService {
         walletId: params.userAccountKey,
         walletType: 'user',
         fromAddress: '',
-        toAddress: '',
+        // 内部 Vault 归集没有链上地址；保存目标 accountKey 作为幂等不可变字段。
+        toAddress: params.hotWalletAccountKey,
         amount: params.amount,
         coin: params.coin,
         chainType: params.coin.split('_')[0] ?? '',
@@ -348,18 +419,29 @@ export class SafeheronTransactionService {
       });
     }
 
-    const data = await this.client.post<{ txKey: string }>('/v3/transactions/create', {
-      sourceAccountKey: params.userAccountKey,
-      sourceAccountType: 'VAULT_ACCOUNT',
-      destinationAccountType: 'VAULT_ACCOUNT',
-      destinationAccountKey: params.hotWalletAccountKey,
-      coinKey: params.coin,
-      txAmount: params.amount,
-      customerRefId: txKey,
-      txFeeLevel: 'MIDDLE',
-      note: (params.note ?? 'Auto sweep').slice(0, 180),
-      failOnAml: true,
-    });
+    let data: { txKey: string };
+    try {
+      data = await this.client.post<{ txKey: string }>('/v3/transactions/create', {
+        sourceAccountKey: params.userAccountKey,
+        sourceAccountType: 'VAULT_ACCOUNT',
+        destinationAccountType: 'VAULT_ACCOUNT',
+        destinationAccountKey: params.hotWalletAccountKey,
+        coinKey: params.coin,
+        txAmount: params.amount,
+        customerRefId: txKey,
+        txFeeLevel: 'MIDDLE',
+        note: (params.note ?? 'Auto sweep').slice(0, 180),
+        failOnAml: true,
+        failOnContract: true,
+      });
+    } catch (error) {
+      // Safeheron 已受理但响应在网络中丢失时，重试会返回 9001。必须按相同
+      // customerRefId 查回原交易，而不是换一个 ref 再发一笔。
+      if (!/\b9001\b/.test(error instanceof Error ? error.message : String(error))) throw error;
+      const existingTx = await this.getTransactionStatus(txKey);
+      if (!existingTx?.txKey) throw error;
+      data = { txKey: existingTx.txKey };
+    }
 
     if (this.db) {
       await this.db
@@ -372,7 +454,7 @@ export class SafeheronTransactionService {
       txKey: data.txKey,
       status: 'pending',
       fromAddress: '',
-      toAddress: '',
+      toAddress: params.hotWalletAccountKey,
       amount: params.amount,
       coin: params.coin,
       chainType: params.coin.split('_')[0] ?? '',
@@ -391,11 +473,23 @@ export class SafeheronTransactionService {
     note: string;
     idempotencyKey: string;
   }): Promise<SafeheronTx> {
+    if (!this.db) {
+      throw new Error('[Safeheron] D1_SAFEHERON_DATABASE 未绑定，无法先持久化 customerRefId，已拒绝发起资金交易');
+    }
     const existing = this.db
       ? await this.db.select().from(schema.safeheronTransactions)
           .where(eq(schema.safeheronTransactions.txKey, params.idempotencyKey)).limit(1)
       : [];
     const row = existing[0];
+    if (row) {
+      assertSafeheronIdempotencyMatch(params.idempotencyKey, row, {
+        walletId: params.sourceAccountKey,
+        toAddress: params.destinationAddress,
+        amount: params.amount,
+        coin: params.coin,
+        chainType: params.chainType,
+      });
+    }
     if (row?.safeheronTxId) {
       return {
         txKey: row.safeheronTxId,
@@ -505,6 +599,7 @@ export class SafeheronTransactionService {
     amount: string;
     hotWalletId: string;
     hotWalletAddress: string;
+    idempotencyKey: string;
     note?: string;
   }): Promise<SafeheronTx> {
     return this.createTransaction({
@@ -514,6 +609,7 @@ export class SafeheronTransactionService {
       amount: params.amount,
       coin: params.coin,
       chainType: params.chainType,
+      txKey: params.idempotencyKey,
       note: params.note ?? 'Consolidation',
     });
   }
@@ -539,28 +635,6 @@ export class SafeheronTransactionService {
       chainType: params.chainType,
       txKey: params.idempotencyKey,
       note: 'User withdrawal',
-    });
-  }
-
-  /**
-   * 从温钱包向热钱包补充流动性
-   */
-  async replenishHotWallet(params: {
-    warmWalletId: string;
-    warmWalletAddress: string;
-    hotWalletAddress: string;
-    coin: string;
-    chainType: string;
-    amount: string;
-  }): Promise<SafeheronTx> {
-    return this.createTransaction({
-      walletId: params.warmWalletId,
-      fromAddress: params.warmWalletAddress,
-      toAddress: params.hotWalletAddress,
-      amount: params.amount,
-      coin: params.coin,
-      chainType: params.chainType,
-      note: 'Hot wallet replenishment',
     });
   }
 

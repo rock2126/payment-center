@@ -1447,7 +1447,7 @@ export async function checkWalletDeposits(
               } else if (privyUserId && privyUserId !== 'unknown') {
                 await env.stateStore?.put(dedupKey, '1', { expirationTtl: 86400 * 7 });
                 const mintAmount = BigInt(splitRecord.rawAmount);
-                console.log(`[DepositMonitor] 🪙 Direct mode: transferring ${mintAmount.toString()} MUSD from warm vault for userId=${privyUserId} (${chain} ${symbol})...`);
+                console.log(`[DepositMonitor] 🪙 Direct mode: issuing ${mintAmount.toString()} MUSD from musd_manager for userId=${privyUserId} (${chain} ${symbol})...`);
                 const issuanceTxKey = splitRecord.txHash || `kv:${dedupKey}`;
                 const musdIssueTxKeyD = `musdissue_${issuanceTxKey.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
                 // 最低入金累计闸门：未达 (账户,链+币种) 累计最低额 → 只落累计行不发放
@@ -1510,7 +1510,7 @@ export async function checkWalletDeposits(
             }
           }
 
-          // 🔥 Solana USDT 直接到账（swap 关闭时）→ 从 warm vault 发等额 MUSD，不做 swap。
+          // 🔥 Solana USDT 直接到账（swap 关闭时）→ 从 musd_manager 发等额 MUSD，不做 swap。
           // 按拆分后的每条记录（各自真实 rawAmount + txHash）独立铸造——同一个坑之前只在
           // TRON/EVM 修过，这里之前仍用循环外的合并 depositRecord（拆分数组最后一条），
           // 窗口内多笔转账只会铸一次合并金额、且只挂最后一笔的 hash。归集不在此处做，
@@ -1636,7 +1636,7 @@ export async function checkWalletDeposits(
                 console.log(`[DepositMonitor] 🪙 Bridge origin: chain=${originInfo.chain} token=${originInfo.token} amount=${originInfo.amount}, arrived: ${diff.toString()}, minting: ${mintAmount.toString()}`);
                 await env.stateStore?.delete(originKey);
               }
-              console.log(`[DepositMonitor] 🪙 Transferring ${mintAmount.toString()} MUSD from warm vault for userId=${privyUserId}...`);
+              console.log(`[DepositMonitor] 🪙 Issuing ${mintAmount.toString()} MUSD from musd_manager for userId=${privyUserId}...`);
               const issuanceTxKey1 = depositRecord.txHash || `kv:${dedupKey}`;
               const musdIssueTxKey1 = `musdissue_${issuanceTxKey1.replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60);
 

@@ -61,9 +61,14 @@
 | Code | 名称 | 说明 | sync_info_json格式 |
 |------|------|------|-------------------|
 | `10` | TRADE_RECORD | **成交记录** | TradeRecordSyncInfo |
-| `20` | ADD_SUB_MARGIN | 追加/减少保证金 | MarginSyncInfo |
-| `30` | RECHARGE | 入金 | RechargeSyncInfo |
+| `20` | MODIFY_MARGIN | 修改保证金 | MarginSyncInfo |
+| `30` | ACCOUNT_TRANSFER | 账户资金划转 | TransferSyncInfo |
 | `40` | WITHDRAW | 出金 | WithdrawSyncInfo |
+| `50` | COMMISSION | 返佣 | FundsChangeSyncInfo |
+| `60` | GIFT | 赠金 | FundsChangeSyncInfo |
+| `70` | FIAT_DEPOSIT | 法币入金；金额必须为正，MUSD 管理钱包 → 用户 | FundsChangeSyncInfo |
+| `80` | FIAT_WITHDRAWAL | 法币出金；金额必须为负，用户 → MUSD 管理钱包 | FundsChangeSyncInfo |
+| `90` | ADJUSTMENT | 资金调账；正数管理钱包 → 用户，负数用户 → 管理钱包，零金额拒绝 | FundsChangeSyncInfo |
 | `100` | FOLLOW_POOL_INIT | 初始化跟单池 | FollowPoolInitSyncInfo |
 | `110` | FOLLOW_PURCHASE_SHARES | 跟单申购份额 | FollowPurchaseSyncInfo |
 | `120` | FOLLOW_REDEEM_SHARES | 跟单赎回份额 | FollowRedeemSyncInfo |

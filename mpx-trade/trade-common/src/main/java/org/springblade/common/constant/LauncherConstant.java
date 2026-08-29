@@ -74,7 +74,7 @@ public interface LauncherConstant {
 	/**
 	 * nacos test 地址
 	 */
-	String NACOS_TEST_ADDR = "172.30.0.48:8848";
+	String NACOS_TEST_ADDR = "172.31.34.192:8848";
 
 	/**
 	 * sentinel dev 地址

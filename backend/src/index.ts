@@ -1,7 +1,7 @@
 // ⚠️ 必须保持为第一个 import：在 @solana/web3.js 等库加载前装好 Ankr 域名白名单的 fetch 注入
 import { setAnkrWhitelistDomain, setAnkrUsageDb } from './ankr-fetch-patch';
 import { installErrorAlertHook, flushPendingErrorAlerts, configureErrorAlert } from './utils/lark-error-alert';
-import { timingSafeEqualStr, logAdminAudit } from './utils/admin-auth';
+import { timingSafeEqualStr, logAdminAudit, trackDenyAndMaybeEscalate } from './utils/admin-auth';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { logger } from 'hono/logger';
@@ -34,6 +34,7 @@ import autoBridgeRoutes, { processPendingBridges, checkBridgeOrderStatus } from 
 import { processTronBridgeTasks } from './cron/tron-bridge-processor';
 import { checkFaucetWalletBalances, checkLbLdPoolBalances, checkPlatformWalletHealth, checkTronSaveBalance, checkCatFeeBalance, checkWithdrawalHotWalletBalances, checkMusdWalletBalances, checkSafeheronGasServiceBalance } from './cron/wallet-monitor';
 import { checkAndTopUpGasWallet } from './services/safeheron/gas-wallet.service';
+import { checkAndTopUpMusdWallets } from './services/musd-treasury-topup';
 import { checkHotWalletWatchAlerts } from './services/hot-wallet-monitor';
 import { checkThirdPartyApiUsage, checkDailyGasReconciliation } from './cron/api-usage-monitor';
 import { flushAnkrCallVolume } from './utils/api-usage-tracker';
@@ -129,6 +130,9 @@ export interface Env {
 	CF_WORKERS_MONTHLY_QUOTA?: string;
 	TRONSAVE_API_URL?: string; // Optional override, default https://api.tronsave.io (testnet: https://api-dev.tronsave.io)
 	TRONSAVE_MIN_TRX?: string; // TronSave 内部余额告警阈值(TRX), 默认 50
+	TRONSAVE_TOPUP_TRX?: string; // TronSave 预付余额不足时默认单次补充量(TRX)
+	TRONSAVE_RECHARGE_ADDRESS?: string; // TronSave API 返回的专属充值地址（必须显式固定并双向校验）
+	TRONSAVE_RECHARGE_WHITELIST_KEY?: string; // 上述地址对应的已审批 Safeheron 白名单 key
 	// TRON Energy Rental (CatFee —— 主用供应商，能量租赁优先走这里，失败自动降级 TronSave)
 	CATFEE_API_KEY?: string; // Set via: wrangler secret put CATFEE_API_KEY
 	CATFEE_API_SECRET?: string; // Set via: wrangler secret put CATFEE_API_SECRET
@@ -176,7 +180,9 @@ export interface Env {
 	// LB/LD Privy Wallet Configuration (Protocol Vault)
 	LB_LD_SOL_ADDRESS?: string;    // LB/LD Solana vault address (Safeheron Mullet Collection)
 	MUSD_WALLET_ADDRESS?: string; // MUSD warm-wallet 迁移用地址（hot-wallet-monitor.ts 动态巡检专用，语义因环境而异，勿与下面的 Treasury 变量混用）
-	MUSD_TREASURY_WALLET_ADDRESS?: string; // MUSD 总储存库地址（cron/wallet-monitor.ts 五钱包巡检专用；不属于 §3 六大平台钱包，不落库 D1，仅生产配置；test/dev 未配置则跳过该行监控）
+	MUSD_TREASURY_WALLET_ADDRESS?: string; // MUSD 总储存库地址（巡检 + Treasury 自动调拨源地址）
+	SAFEHERON_MUSD_TREASURY_WALLET_ID?: string; // MUSD Treasury Safeheron Vault accountKey；按 secret 注入，不写入源码/D1
+	MUSD_TREASURY_AUTO_TOPUP_ENABLED?: string; // Treasury 自动调拨总闸；仅显式 'true' 开启，四个目标仍需各自规则 enabled=true
 	LB_LD_EVM_ADDRESS?: string;    // LB/LD EVM (ETH/BSC) sweep destination
 	LB_LD_TRON_ADDRESS?: string;   // LB/LD TRON sweep destination
 	LB_LD_AUTH_ID?: string; // LB/LD authorization ID
@@ -198,6 +204,7 @@ export interface Env {
 	SAFEHERON_WEBHOOK_PUBLIC_KEY?: string;       // Safeheron webhook signing public key (if different from SAFEHERON_PLATFORM_PUBLIC_KEY)
 	SAFEHERON_API_BASE_URL?: string;
 	MPC_SIGN_PAYOUT_ENABLED?: string;    // 'true' → changeType=4/6 平台发放走自拼交易+MPC Sign(memo 上链)；9028 未开通自动回落托管转账
+	MPC_PAYOUT_INTENT_MAX_AGE_MS?: string; // Co-Signer 1/1 自动审批 intent 最长有效期，默认 24h
 	WITHDRAWAL_PROVIDER?: string;        // 'privy' (default) | 'safeheron' — controls Step 2 chain-out in /api/v1/withdraw
 	SAFEHERON_HOT_WALLET_ID?: string;
 	SAFEHERON_HOT_WALLET_ADDRESS?: string;
@@ -208,8 +215,6 @@ export interface Env {
 	SAFEHERON_HOT_WALLET_ID_BSC?: string;
 	SAFEHERON_HOT_WALLET_ADDRESS_BSC?: string;
 	WITHDRAW_HOT_WALLET_MIN_USDC?: string;  // 出金热钱包 USDC/USDT 余额告警阈值，默认 200
-	SAFEHERON_WARM_WALLET_ID?: string;
-	SAFEHERON_WARM_WALLET_SOLANA_ADDRESS?: string;
 	// 平台钱包 Safeheron walletId（DB platform_wallets 未落库时的兜底；§3）
 	// 注：sol_collect(归集) 沿用 SAFEHERON_USDC_COLD_WALLET_ID；withdraw_hot(多链出金热钱包) 用 SAFEHERON_HOT_WALLET_ID(*_ETH/_TRON)
 	SAFEHERON_USDC_COLD_WALLET_ID?: string;
@@ -224,7 +229,9 @@ export interface Env {
 	SAFEHERON_GAS_RSA_PRIVATE_KEY?: string;             // 己方为该 Key 生成的 RSA 私钥（PEM）
 	SAFEHERON_GAS_PLATFORM_PUBLIC_KEY?: string;         // Safeheron 为该 Key 下发的平台公钥（PEM）
 	SAFEHERON_GAS_ACCOUNT_KEY?: string;                 // 中央 Gas Wallet 的 Vault accountKey（必须显式设置）
-	GAS_WALLET_AUTO_TOPUP_ENABLED?: string;             // production/test 默认配置为 'true'；显式 'false' 可停用
+	PROD_SAFEHERON_GAS_ACCOUNT_KEY?: string;            // 生产无中断迁移后的专用 secret；test/dev 仍用标准名
+	GAS_WALLET_AUTO_TOPUP_ENABLED?: string;             // 缺省 false；仅显式 'true' 才允许自动补水
+	PENDING_COLLECTION_ALERT_THRESHOLD_USD?: string;    // 待归集资产告警阈值（USD），默认 40000；可由运维变量调整
 	GAS_WALLET_ETH_MIN?: string;
 	GAS_WALLET_ETH_TOPUP?: string;
 	GAS_WALLET_ETH_TARGET_MIN?: string;
@@ -303,16 +310,9 @@ export interface Env {
 	INTERNAL_API_KEY?: string;    // LiFi integrator API keys (comma-separated JSON array of {name,apiKey} objects)
     // Set via: wrangler secret put LIFI_API_KEYS
     LIFI_API_KEYS?: string;
-    // ⚠️  MUSD_AUTHORITY_SECRET_KEY — 此 key 对应的地址【不是】链上实际的 mint authority。
-    //     链上 mint authority = 8UbHfAezAciyHJpJDDHK5WV6ipngyf228HBxPzvhv54y（由团队 Ledger/多签持有）。
-    //     当前架构不需要此 key：入金/出金均通过温钱包 SPL Transfer 完成，不铸造也不销毁 MUSD。
-    //     仅在需要链上新铸 MUSD 时（一次性、紧急补仓）才需要实际 mint authority 私钥，
-    //     那种情况应由 Ledger 离线签名，不通过 Worker。
+    // ⚠️  MUSD_AUTHORITY_SECRET_KEY 对应的地址不是现行链上 mint authority；仅为历史
+    //     mint/burn 管理接口保留。生产 mint authority 由 Ledger/多签持有，不应注入 Worker。
     MUSD_AUTHORITY_SECRET_KEY?: string; // 预留字段，当前流程不使用
-    // MUSD 温钱包（持有预铸备付金，用于入金 SPL Transfer / 出金回流）
-    // 地址: C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX
-    MUSD_WARM_VAULT_KEY?: string;              // base58 或 JSON byte数组，温钱包 Keypair；未设时回落到 MUSD_AUTHORITY_SECRET_KEY
-    MUSD_WARM_VAULT_SOLANA_ADDRESS?: string;   // 温钱包 Solana 地址（可选，未设时从 MUSD_WARM_VAULT_KEY 派生）
     // ── 邮件发送 ──────────────────────────────────────────────────────────
     // Cloudflare Email Sending binding（见 wrangler.toml 的 [[send_email]]）。
     // 用 binding 而不是 REST API：Worker 内不需要持有任何 API token。
@@ -361,7 +361,7 @@ app.use('*', cors({
 		const allowed = allowedRaw.split(',').map((o: string) => o.trim());
 		return allowed.includes(origin) ? origin : null;
 	},
-	allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key'],
+	allowHeaders: ['Content-Type', 'Authorization', 'X-API-Key', 'X-Operator-Token', 'X-Idempotency-Key'],
 	allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
 }));
 // 安全响应头
@@ -510,16 +510,21 @@ app.use('*', async (c, next) => {
 
 	// 'monitor' = 只告警不拦（用于灰度观察真实公开路径集合；此期间漏洞仍然敞开，必须限时）
 	const mode = (c.env.WORKER_DEFAULT_DENY ?? 'enforce').trim().toLowerCase();
+	const ip = c.req.header('CF-Connecting-IP') ?? '-';
 	const line =
 		`[default-deny] ${mode === 'monitor' ? 'WOULD BLOCK' : 'BLOCKED'} ` +
-		`${c.req.method} ${c.req.path} ip=${c.req.header('CF-Connecting-IP') ?? '-'}`;
+		`${c.req.method} ${c.req.path} ip=${ip}`;
+
+	// 单条 default-deny 拦截（爬虫/扫描器探测 favicon、主题等静态路径）是背景噪音，
+	// 走 console.error 会让全局 Lark 告警 hook 每条都发一条，且行内含路径+IP 导致 dedup 失效 → 刷屏。
+	// 这里降级为 console.warn（只落 tail 日志，不触发 Lark），系统性扫描交由 trackDenyAndMaybeEscalate
+	// （同 IP 窗口内命中 ≥5 个不同路径才升级告警一次）兜底，与 admin-auth 的 deny 处理口径一致。
+	console.warn(line);
+	c.executionCtx?.waitUntil?.(trackDenyAndMaybeEscalate(ip, c.req.path, c.env.D1_SAFEHERON_DATABASE));
 
 	if (mode === 'monitor') {
-		// 走 console.error 是为了触发既有的 Lark 告警 hook —— 灰度期需要看见这些
-		console.error(line);
 		return next();
 	}
-	console.error(line);
 	return c.json(
 		{ success: false, code: 401, msg: 'Authentication required' },
 		401,
@@ -630,11 +635,6 @@ app.route('/api/deposit', depositAddressRoutes); // 存款地址 & 支持链/币
 app.route('/api/withdraw', withdrawConfigRoutes); // 出金链 & 币种配置（独立于入金）
 app.route('/api/musd', musdRoutes); // MUSD 铸造/销毁 & 紧急暂停管理
 app.route('/api/admin/fast-tasks', adminFastTasksRoutes); // 每 5 分钟 cron 任务集合的高频触发接口（供 trade-solana 按秒级节奏调用）
-// 温钱包 MUSD 管理（warm-mint / warm-burn）— 额外加一层 requireAdminAuth 中间件
-const adminMusdApp = new Hono<{ Bindings: Env }>();
-adminMusdApp.use('*', requireAdminAuth);
-adminMusdApp.route('/', musdRoutes);
-app.route('/admin/musd', adminMusdApp);
 app.route('/api/v1/gateway', gatewayRoutes); // 第三方合作伙伴出入金 API
 app.route('/api/settlement', settlementRoutes); // 交易平仓结算（§4.4，Java 交易服务调用）
 app.route('/api/rebate', rebateRoutes); // 代理商返佣批量发放（§4.6）
@@ -1026,7 +1026,7 @@ export default {
 		try {
 			// Lightweight tasks for pure GraphQL architecture
 			switch (controller.cron) {
-			case "* * * * *": // Every minute - only advance already-detected deposits; no wallet-wide log scan
+			case "* * * * *": // Every minute - advance deposits + scan max-storage collection rules
 				console.log("⏱️ Running pending deposit confirmation worker...");
 				try {
 					const { processPendingDepositConfirmations } = await import('./cron/deposit-confirmation-worker');
@@ -1034,6 +1034,17 @@ export default {
 					console.log("✅ Pending deposit confirmation worker completed:", JSON.stringify(result));
 				} catch (error) {
 					console.error("❌ Pending deposit confirmation worker failed:", error);
+				}
+				// 最高存储值要求不等 5 分钟常规任务。执行器内部使用 lastImmediateScanAt 与
+				// lastRunAt 两套独立游标：这里只会立即处理 balance > maxStorageAmount；
+				// triggerAmount~maxStorageAmount 的常规归集仍遵循 intervalMinutes（默认 1440）。
+				console.log("⚡ Scanning max-storage collection rules...");
+				try {
+					const { runStrategyDrivenCollection } = await import('./cron/collection-executor');
+					await runStrategyDrivenCollection(env, ctx);
+					console.log("✅ Max-storage collection scan completed");
+				} catch (error) {
+					console.error("❌ Max-storage collection scan failed:", error);
 				}
 				break;
 
@@ -1121,6 +1132,14 @@ export default {
 				}
 
 				// 🪙 MUSD 四大平台钱包余额监控（musd_manager/musd_ld/musd_agent/musd_activity）
+				console.log("🪙 Checking MUSD Treasury auto top-up...");
+				try {
+					const topupResults = await checkAndTopUpMusdWallets(env);
+					console.log("✅ MUSD Treasury auto top-up completed:", JSON.stringify(topupResults));
+				} catch (error) {
+					console.error("❌ MUSD Treasury auto top-up failed:", error);
+				}
+
 				console.log("🪙 Checking MUSD wallet balances...");
 				try {
 					await checkMusdWalletBalances(env);
@@ -1145,6 +1164,15 @@ export default {
 					console.log("✅ Safeheron gas service balance check completed");
 				} catch (error) {
 					console.error("❌ Safeheron gas service balance check failed:", error);
+				}
+
+				// 五类 Gas 来源统一 P1/P2、额度和恢复审计（每 10 分钟）
+				try {
+					const { evaluateGasMonitorRules } = await import('./services/gas-monitor');
+					const result = await evaluateGasMonitorRules(env);
+					console.log(`✅ Gas monitor rules: evaluated=${result.evaluated} alerts=${result.triggered} recovered=${result.recovered}`);
+				} catch (error) {
+					console.error("❌ Gas monitor rule evaluation failed:", error);
 				}
 
 				// 🔔 热钱包监控（管理后台自助配置的监听币种，见 API_DOC_ASSET_ADMIN.md）
@@ -1235,4 +1263,3 @@ export default {
 		}
 	},
 } satisfies ExportedHandler<Env>;
-

@@ -58,6 +58,7 @@
 | `SAFEHERON_GAS_API_KEY` | Gas Wallet 专用 API Key |
 | `SAFEHERON_GAS_RSA_PRIVATE_KEY` | 该 Key 的我方 RSA 私钥（PEM） |
 | `SAFEHERON_GAS_PLATFORM_PUBLIC_KEY` | 该 Key 的平台公钥（PEM） |
+| `PROD_SAFEHERON_GAS_ACCOUNT_KEY` | 生产中央 Gas Wallet 的 Vault accountKey；test/dev 使用各自的 `SAFEHERON_GAS_ACCOUNT_KEY` |
 
 ### 6. Safeheron — 出金热钱包（L1 小额自动 / L2 大额人工审批）
 
@@ -78,8 +79,6 @@ L2 = Mullet withdrawal L2（accountsppkr3e0nylhuzv5h7ec70fb53803002），大额�
 | Secret | 用途 |
 |---|---|
 | `MUSD_AUTHORITY_SECRET_KEY` | MUSD mint authority |
-| `MUSD_WARM_VAULT_KEY` | MUSD 温钱包私钥 |
-| `MUSD_WARM_VAULT_SOLANA_ADDRESS` | MUSD 温钱包地址 |
 | `LB_LD_PRIVATE_KEY` | LB/LD 协议金库签名私钥 |
 | `LB_LD_AUTH_ID` | LB/LD 金库授权 ID |
 | `SOLANA_FAUCET_PRIVATE_KEY` | Solana gas 水龙头 |
@@ -139,8 +138,10 @@ L2 = Mullet withdrawal L2（accountsppkr3e0nylhuzv5h7ec70fb53803002），大额�
 | `LB_LD_SOL_ADDRESS` | `2hUzuY8T1hqFQNHTNysEgRocQMYYA9RzndgFZhSou6p3` |
 | `LB_LD_EVM_ADDRESS` | `0x4162940Cf83258C541d1E5f7E736a028B66E0216` |
 | `LB_LD_TRON_ADDRESS` | `TFvw1sQhCMHvEsj5SvRijsTLj52xM1GgQ9` |
-| `MUSD_WALLET_ADDRESS` | `C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX` |
-| `MUSD_TREASURY_WALLET_ADDRESS` | `C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX` |
+| `MUSD_WALLET_ADDRESS` | `G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX`（MUSD Directory） |
+| `MUSD_TREASURY_WALLET_ADDRESS` | `G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX`（MUSD Directory） |
+| `SAFEHERON_MUSD_TREASURY_WALLET_ID` | **Secret，禁止入库**；MUSD Directory 的 Safeheron Vault accountKey |
+| `MUSD_TREASURY_AUTO_TOPUP_ENABLED` | `false`（迁移、Policy 与小额演练完成后才改 `true`） |
 
 ### Gas Wallet（中央储备自动资助）
 
@@ -162,6 +163,7 @@ L2 = Mullet withdrawal L2（accountsppkr3e0nylhuzv5h7ec70fb53803002），大额�
 | `DEPOSIT_SWAP_ENABLED` | `false` | Jupiter swap 入金关闭 |
 | `DEPOSIT_DEBRIDGE_ENABLED` | `false` | DeBridge 跨链关闭（EVM/TRON 直接到账监控） |
 | `MPC_SIGN_PAYOUT_ENABLED` | `true` | 平台发放走自拼交易 + MPC Sign（memo 上链） |
+| `MUSD_TREASURY_AUTO_TOPUP_ENABLED` | `false` → 验收后 `true` | Treasury 自动调拨总闸；四个目标还需在管理后台逐一开启 |
 | `WITHDRAW_L1_SINGLE_LIMIT_USD` | `100` | 出金分级审批阈值（与 Java withdrawal.threshold 联动） |
 | `MULTI_SIGNER_MODE` | `single` | |
 | `MULTI_SIGNER_ENABLED` | `privy,kms` | |
@@ -185,10 +187,8 @@ L2 = Mullet withdrawal L2（accountsppkr3e0nylhuzv5h7ec70fb53803002），大额�
 |---|---|
 | `LARK_ERROR_WEBHOOK_URL` | **生产错误告警静默不发**（代码未配置时跳过发送，只打 warning） |
 | `LARK_POLICY_AUDIT_WEBHOOK_URL` | Privy policy 巡检告警不发（回退错误群，但错误群 URL 也缺失） |
-| `SAFEHERON_GAS_ACCOUNT_KEY` | 注释标注"必须显式固定"；缺失时 Gas Wallet 自动资助会拒绝转账 |
 | `CATFEE_RECHARGE_WHITELIST_KEY` | CatFee TRX 自动充值需 Safeheron 白名单 key |
 | `SUBGRAPH_AUTH_TOKEN` | Subgraph 鉴权（如仍在用 BSC subgraph） |
-| `SAFEHERON_WARM_WALLET_ID` / `SAFEHERON_WARM_WALLET_SOLANA_ADDRESS` | 温钱包通道（是否需要取决于功能是否启用） |
 
 ## 附：常用命令
 

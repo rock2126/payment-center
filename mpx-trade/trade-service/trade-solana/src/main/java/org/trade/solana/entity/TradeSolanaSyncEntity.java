@@ -46,7 +46,8 @@ public class TradeSolanaSyncEntity implements Serializable {
     private Long accountGroupId;
 
     /**
-     * 类型：10-成交记录, 20-修改保证金, 30-账户资金划转, 40-出金
+     * 类型：10-成交记录, 20-修改保证金, 30-账户资金划转, 40-出金,
+     * 50-返佣, 60-赠金, 70-法币入金, 80-法币出金, 90-资金调账
      */
     private TradeSyncType type;
 

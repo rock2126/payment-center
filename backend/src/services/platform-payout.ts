@@ -20,6 +20,16 @@ import {
 import { transferMusd, getUserMusdWallet } from './musd';
 import { createTransactionService } from './safeheron/transaction.service';
 import { createMpcSignEd25519, pollMpcSignSig, isMpcSignNotEnabled } from './safeheron/mpcsign.service';
+import {
+  claimMpcPayoutBroadcast,
+  expireMpcPayoutIntentIfNeverBroadcast,
+  getMpcPayoutIntent,
+  markMpcPayoutIntent,
+  markMpcPayoutIntentsByTxKey,
+  prepareMpcPayoutIntent,
+  resetMpcPayoutIntentAfterRpcRejection,
+  type MpcPayoutMessageMode,
+} from './safeheron/mpc-payout-intent';
 import { recordMusdTx } from './musd-tx-log';
 import {
   AmountError,
@@ -29,10 +39,20 @@ import {
   parseMicroAmount,
 } from '../utils/amount';
 
-/** MUSD 监控页「交易记录」type 分类，跟 classifyMusdTxTypes 里按平台钱包地址分类的规则对齐 */
-function payoutTypeForWallet(walletType: PlatformWalletType): 'issue' | 'agent_rebate' | 'activity' {
+/**
+ * MUSD 监控页「交易记录」type 分类，跟 classifyMusdTxTypes 里按平台钱包地址分类的规则对齐。
+ * bizType='adjustment'（资金调账，法币入金/出金之外的人工调账）优先于钱包类型判断——
+ * 调账和法币入金/出金共用同一个 MUSD_MANAGER 钱包，仅凭地址无法区分，必须靠调用方
+ * 传入的 bizType 才能正确落 'adjustment' 而不是被地址规则误判成 'issue'/'recycle'。
+ */
+function payoutTypeForWallet(
+  walletType: PlatformWalletType,
+  bizType?: string | null,
+): 'issue' | 'trade_settlement' | 'agent_rebate' | 'activity' | 'adjustment' {
+  if (bizType === 'adjustment') return 'adjustment';
   if (walletType === PlatformWalletType.MUSD_AGENT) return 'agent_rebate';
   if (walletType === PlatformWalletType.MUSD_ACTIVITY) return 'activity';
+  if (walletType === PlatformWalletType.MUSD_LD) return 'trade_settlement';
   return 'issue'; // musd_manager / musd_ld
 }
 
@@ -210,14 +230,34 @@ async function clearSlotCursor(env: Env, txKey: string): Promise<void> {
 
 const MUSD_MINT_ADDR = 'MUeKRXpC7Yhosij3UPtyEeYDiYTEvjvSfEqarJcUESd';
 const MEMO_PROGRAM_ID_ADDR = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
+const SYSTEM_PROGRAM_ID_ADDR = '11111111111111111111111111111111';
 
 type NonceCtx = { pubkey: string; value: string };
 type RpcFn = (method: string, params: unknown[]) => Promise<any>;
+type PayoutBlockhashMode =
+  | { kind: 'recent' }
+  | { kind: 'durable'; nonce: NonceCtx };
+
+function createSolanaRpc(env: Env): RpcFn {
+  if (!env.ANKR_API_KEY) throw new Error('ANKR_API_KEY not configured – required for MPC Sign payout');
+  const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
+  return async (method, params) => {
+    const res = await fetch(rpcUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    });
+    return res.json();
+  };
+}
 
 /** 读取 nonce 账户当前的 durable nonce 值（账户不存在/未初始化返回 null） */
 async function fetchNonceValue(rpc: RpcFn, noncePubkey: string): Promise<string | null> {
   const { NonceAccount } = await import('@solana/web3.js');
   const info = await rpc('getAccountInfo', [noncePubkey, { encoding: 'base64', commitment: 'confirmed' }]);
+  if (info?.error || !Object.prototype.hasOwnProperty.call(info ?? {}, 'result')) {
+    throw new Error(`[MpcPayout] durable nonce query failed for ${noncePubkey}: ${JSON.stringify(info)}`);
+  }
   const data = info.result?.value?.data?.[0];
   if (!data) return null;
   try {
@@ -227,102 +267,46 @@ async function fetchNonceValue(rpc: RpcFn, noncePubkey: string): Promise<string 
   }
 }
 
-/**
- * 确保 txKey 对应的 durable nonce 账户存在并返回其当前 nonce 值。
- *
- * MPC Sign + 人工 2/4 审批下，recent blockhash（~60-90s 有效）必然在审批完成前
- * 过期——签好即废。durable nonce 让签名永不过期：审批人任意慢，批完下轮重试照样
- * 能广播。nonce 账户按 txKey 从 sha256 种子确定性派生（同 txKey 恒同账户，崩溃
- * 重试可重建），authority = faucet（faucet 本就是交易签名者之一）。同 txKey 的
- * 所有签名槽位共用同一 nonce ⇒ 链上保证至多一笔落地，防双发升级为链级保证。
- * 租金 ~0.0015 SOL 由 faucet 垫付，成功后不回收——过早关户会使未终态交易的
- * nonceAdvance 失效，且金额可忽略。
- */
-async function ensureDurableNonce(env: Env, txKey: string): Promise<NonceCtx> {
-  const { Keypair, Transaction, SystemProgram, NONCE_ACCOUNT_LENGTH } = await import('@solana/web3.js');
-  const bs58 = (await import('bs58')).default;
-  if (!env.SOLANA_FAUCET_PRIVATE_KEY || !env.ANKR_API_KEY) {
-    throw new Error('SOLANA_FAUCET_PRIVATE_KEY / ANKR_API_KEY not configured – required for durable nonce');
+export async function isRecentBlockhashValid(rpc: RpcFn, blockhash: string): Promise<boolean> {
+  const response = await rpc('isBlockhashValid', [blockhash, { commitment: 'processed' }]);
+  if (response?.error || typeof response?.result?.value !== 'boolean') {
+    throw new Error(`[MpcPayout] isBlockhashValid query failed for ${blockhash}: ${JSON.stringify(response)}`);
   }
-  const faucet = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
-  const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
-  const rpc: RpcFn = async (method, params) => {
-    const res = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-    });
-    return res.json();
-  };
+  return response.result.value;
+}
 
+/**
+ * Compatibility probe for transactions created before the API Co-Signer policy became 1/1.
+ *
+ * New txKeys never create a nonce account. If the deterministic legacy account already exists,
+ * however, every old Safeheron signature for that txKey may still depend on it. Keep that txKey on
+ * the durable path until it reaches a terminal state; switching an in-flight signature to a fresh
+ * recent blockhash could make both messages land and double-pay.
+ */
+export async function findLegacyDurableNonce(rpc: RpcFn, txKey: string): Promise<NonceCtx | null> {
+  const { Keypair } = await import('@solana/web3.js');
   const seed = new Uint8Array(
     await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`musd-mpc-nonce:${txKey}`)),
   );
   const nonceKp = Keypair.fromSeed(seed);
   const noncePubkey = nonceKp.publicKey.toBase58();
-
   const existing = await fetchNonceValue(rpc, noncePubkey);
-  if (existing) return { pubkey: noncePubkey, value: existing };
+  return existing ? { pubkey: noncePubkey, value: existing } : null;
+}
 
-  const [rentResp, blockhashResp, balanceResp] = await Promise.all([
-    rpc('getMinimumBalanceForRentExemption', [NONCE_ACCOUNT_LENGTH]),
-    rpc('getLatestBlockhash', [{ commitment: 'confirmed' }]),
-    rpc('getBalance', [faucet.publicKey.toBase58()]),
-  ]);
-  const recentBlockhash = blockhashResp.result?.value?.blockhash;
-  if (typeof rentResp.result !== 'number' || !recentBlockhash) {
-    throw new Error(`[MpcPayout] durable nonce 预备查询失败: rent=${JSON.stringify(rentResp)} blockhash=${JSON.stringify(blockhashResp)}`);
-  }
-
-  // 提前算清「差多少钱」：租金(rent-exemption) + 手续费预留，直接把缺口写进报错里，
-  // 免得每次都要靠人肉查链上余额才能定位是不是 faucet 又缺 SOL 了。
-  const FEE_BUFFER_LAMPORTS = 10_000; // 双签名(faucet+nonce)交易手续费预留，留有富余
-  const requiredLamports = rentResp.result + FEE_BUFFER_LAMPORTS;
-  const faucetBalanceLamports = balanceResp.result?.value;
-  const toSol = (lamports: number) => (lamports / 1_000_000_000).toFixed(6);
-  if (typeof faucetBalanceLamports === 'number' && faucetBalanceLamports < requiredLamports) {
-    throw new Error(
-      `[MpcPayout] faucet(${faucet.publicKey.toBase58()}) SOL 余额不足，无法创建 durable nonce 账户: ` +
-      `当前余额 ${toSol(faucetBalanceLamports)} SOL，本次需要 ≥ ${toSol(requiredLamports)} SOL` +
-      `（账户租金 ${toSol(rentResp.result)} SOL + 手续费预留 ${toSol(FEE_BUFFER_LAMPORTS)} SOL），` +
-      `缺口 ${toSol(requiredLamports - faucetBalanceLamports)} SOL，请给该地址充值 SOL 后重试`,
-    );
-  }
-
-  const createTx = new Transaction().add(
-    ...SystemProgram.createNonceAccount({
-      fromPubkey: faucet.publicKey,
-      noncePubkey: nonceKp.publicKey,
-      authorizedPubkey: faucet.publicKey,
-      lamports: rentResp.result,
-    }).instructions,
-  );
-  createTx.feePayer = faucet.publicKey;
-  createTx.recentBlockhash = recentBlockhash;
-  createTx.sign(faucet, nonceKp);
-  const sendResp = await rpc('sendTransaction', [
-    createTx.serialize().toString('base64'),
-    { encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed' },
-  ]);
-  // 并发重试撞「账户已存在」不算失败——转入下方轮询读值即可
-  if (sendResp.error && !/already in use|already been processed/i.test(sendResp.error.message ?? '')) {
-    // 上面已经提前拦截了余额不足的情况，这里走到 insufficient/0x1 大概率是「检查后、广播前」
-    // 这段窗口期里 faucet 又被别的并发请求抽走了 SOL——同样把当时查到的余额/需求量带出来，
-    // 免得又要重新人肉查一遍链上余额。
-    const errText = sendResp.error.message ?? JSON.stringify(sendResp.error);
-    const insufficientHint = /insufficient|0x1\b/i.test(errText)
-      ? ` [参考: 检查时 faucet 余额 ${toSol(faucetBalanceLamports ?? 0)} SOL，需要 ≥ ${toSol(requiredLamports)} SOL，请确认充值到账]`
-      : '';
-    throw new Error(`[MpcPayout] durable nonce 账户创建广播失败: ${errText}${insufficientHint}`);
-  }
-  console.log(`[MpcPayout] ${txKey} durable nonce 账户创建中 ${noncePubkey} tx=${sendResp.result ?? '(already exists)'}`);
-
-  for (let i = 0; i < 15; i++) {
-    await new Promise((r) => setTimeout(r, 2000));
-    const value = await fetchNonceValue(rpc, noncePubkey);
-    if (value) return { pubkey: noncePubkey, value };
-  }
-  throw new Error(`[MpcPayout] durable nonce 账户 ${noncePubkey} 创建后 30s 仍不可读，稍后重试（幂等，同 txKey 会复用同一账户）`);
+/** Return the nonce account used by a serialized v0 message, or null for recent-blockhash messages. */
+export function extractDurableNoncePubkey(message: {
+  staticAccountKeys?: Array<{ toBase58(): string }>;
+  compiledInstructions?: Array<{ programIdIndex: number; accountKeyIndexes: number[]; data: Uint8Array }>;
+}): string | null {
+  const keys = message.staticAccountKeys ?? [];
+  const first = message.compiledInstructions?.[0];
+  if (!first) return null;
+  const programId = keys[first.programIdIndex]?.toBase58();
+  if (programId !== SYSTEM_PROGRAM_ID_ADDR || first.data.length < 4) return null;
+  const code = new DataView(first.data.buffer, first.data.byteOffset, first.data.byteLength).getUint32(0, true);
+  if (code !== 4) return null;
+  return keys[first.accountKeyIndexes[0] ?? -1]?.toBase58() ?? null;
 }
 
 /**
@@ -332,16 +316,16 @@ async function ensureDurableNonce(env: Env, txKey: string): Promise<NonceCtx> {
  * Safeheron 只负责对序列化 message 做 Ed25519 托管签名，广播走 Ankr。
  * faucet 本地签作 fee payer + ATA 租金，金库地址只作 token authority。
  *
- * 幂等设计（无 KV/D1，靠三层确定性）：
- *   1. customerRefId 由 txKey 确定派生 → 崩溃重试撞 9001 时从 Safeheron 取回
- *      原 message + 原签名（pollMpcSignSig 返回记录里的 dataHex），不产生第二份签名；
- *   2. durable nonce 按 txKey 确定派生（ensureDurableNonce）→ 签名永不过期（兼容
- *      人工 2/4 审批的分钟/小时级延迟），且同 txKey 所有签名共用同一 nonce ⇒
- *      链上保证至多一笔落地；
- *   3. 重建出的交易广播前先查 getSignatureStatuses，已落地直接返回；
- *      即使重复广播，Solana 也按签名去重。
- * 仅当复用签名已不可落地（nonce 已推进/历史 recent-blockhash 版已过期）才换
- * 下一个 customerRefId 槽位（_rN 后缀）。
+ * 当前 Safeheron 审批节点为 API Co-Signer 1/1，自动审批通常能在 recent blockhash
+ * 有效期内返回。因此新 txKey 不再创建 durable nonce（每单锁约 0.00145 SOL 且历史
+ * 从不回收）；仅检测到确定性旧 nonce 账户的在途 txKey 继续兼容旧模式。
+ *
+ * 幂等设计：
+ *   1. 每个 customerRefId 的业务字段和精确 message bytes 先落 D1 intent，再调 Safeheron；
+ *   2. 9001 复用时永远用 Safeheron 保存的原 message/签名重建交易；
+ *   3. 广播前查 getSignatureStatuses，并用 D1 lease 避免并发 isolate 重复广播；
+ *   4. recent blockhash 只有在「未尝试广播且已确定过期」时才换下一个槽位；广播结果
+ *      未知则停止自动重签，防止旧交易晚到后与新槽位同时落链。
  *
  * 9001 复用取回的旧 message 若 blockhash
  * 已过期，广播必败——若固定数量的 customerRefId 槽位全被过期签名占满，同 txKey 的
@@ -369,9 +353,15 @@ export async function payoutMusdWithMemoMpcSign(
   const MAX_SLOTS = 12;
   const MAX_FRESH_PER_CALL = 2;
   const MAX_WALK_PER_CALL = 200;
-  // durable nonce：新鲜签名全部基于它构建（签名永不过期，人工审批任意慢都能落地）。
-  // 历史遗留的 recent-blockhash 槽位仍按原规则走（已落链→返回；已过期→跳过）。
-  const nonce = await ensureDurableNonce(env, params.txKey);
+  const rpc = createSolanaRpc(env);
+  const legacyNonce = await findLegacyDurableNonce(rpc, params.txKey);
+  const mode: PayoutBlockhashMode = legacyNonce
+    ? { kind: 'durable', nonce: legacyNonce }
+    : { kind: 'recent' };
+  console.log(
+    `[MpcPayout] ${params.txKey} messageMode=${mode.kind}` +
+    (mode.kind === 'durable' ? ` legacyNonce=${mode.nonce.pubkey}` : ' (API Co-Signer 1/1)'),
+  );
   const cursor = await loadSlotCursor(env, params.txKey);
   if (cursor.rejectedStreak >= REJECT_STREAK_CAP) {
     throw new Error(
@@ -388,7 +378,7 @@ export async function payoutMusdWithMemoMpcSign(
       throw new Error(`[MpcPayout] ${params.txKey} 单次调用扫描已超 ${MAX_WALK_PER_CALL} 个槽位（游标持久化异常？），中止防死循环`);
     }
     try {
-      const txHash = await mpcSignPayoutAttempt(env, params, slot, nonce);
+      const txHash = await mpcSignPayoutAttempt(env, params, slot, mode, rpc);
       await clearSlotCursor(env, params.txKey);
       return txHash;
     } catch (err) {
@@ -415,8 +405,8 @@ export async function payoutMusdWithMemoMpcSign(
       }
       freshFailed++;
       if (freshFailed >= MAX_FRESH_PER_CALL) {
-        // nonce 版新鲜签名广播失败 ⇒ nonce 已推进（同 txKey 并发调用已落地一笔，
-        // 下一轮重试会在对应槽位幂等查到）或 RPC 异常。继续烧槽位没有意义。
+        // 连续新鲜签名都在广播前确定过期时，本轮停止继续烧审批槽位；下一轮仍会先
+        // 扫历史签名和链上状态，再决定是否安全续签。
         throw new Error(
           `[MpcPayout] ${params.txKey} 本次调用 ${freshFailed} 份新鲜签名广播均失败（slot=${slot}），` +
           `下一轮重试将幂等续上。原始错误: ${err.message}`,
@@ -436,7 +426,8 @@ async function mpcSignPayoutAttempt(
   env: Env,
   p: { txKey: string; sourceAccountKey: string; vaultAddress: string; toAddress: string; baseUnits: bigint; memo: string },
   slot: number,
-  nonce: NonceCtx,
+  mode: PayoutBlockhashMode,
+  rpc: RpcFn,
 ): Promise<string> {
   const {
     PublicKey, VersionedTransaction, VersionedMessage, TransactionMessage, TransactionInstruction, Keypair, SystemProgram,
@@ -448,17 +439,7 @@ async function mpcSignPayoutAttempt(
   const bs58 = (await import('bs58')).default;
 
   if (!env.SOLANA_FAUCET_PRIVATE_KEY) throw new Error('SOLANA_FAUCET_PRIVATE_KEY not configured – required as fee payer for MPC Sign payout');
-  if (!env.ANKR_API_KEY) throw new Error('ANKR_API_KEY not configured – required for MPC Sign payout broadcast');
   const faucet = Keypair.fromSecretKey(bs58.decode(env.SOLANA_FAUCET_PRIVATE_KEY));
-  const rpcUrl = `https://rpc.ankr.com/solana/${env.ANKR_API_KEY}`;
-  const rpc = async (method: string, rpcParams: unknown[]): Promise<any> => {
-    const res = await fetch(rpcUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: rpcParams }),
-    });
-    return res.json();
-  };
 
   const vaultPubkey = new PublicKey(p.vaultAddress);
   const destPubkey = new PublicKey(p.toAddress);
@@ -466,15 +447,27 @@ async function mpcSignPayoutAttempt(
   const sourceATA = getAssociatedTokenAddressSync(mintPubkey, vaultPubkey);
   const destATA = getAssociatedTokenAddressSync(mintPubkey, destPubkey);
 
-  // 与 handlePrivyTransfer 同款：ATA 无条件幂等预置（消 TOCTOU 竞态），faucet 承担租金。
-  // 首条指令必须是 nonceAdvance（durable nonce 交易的硬性要求），recentBlockhash 位
-  // 填 nonce 值 ⇒ 签名永不过期，人工 2/4 审批批完随时能广播。
+  // 新交易使用 recent blockhash；只有已存在确定性 nonce 账户的历史 txKey 才保留
+  // nonceAdvance。ATA 仍无条件幂等预置，faucet 仅承担真实转账手续费/必要 ATA 租金。
   const instructions: InstanceType<typeof TransactionInstruction>[] = [
-    SystemProgram.nonceAdvance({ noncePubkey: new PublicKey(nonce.pubkey), authorizedPubkey: faucet.publicKey }),
     createAssociatedTokenAccountIdempotentInstruction(faucet.publicKey, sourceATA, vaultPubkey, mintPubkey, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID),
     createAssociatedTokenAccountIdempotentInstruction(faucet.publicKey, destATA, destPubkey, mintPubkey, TOKEN_PROGRAM_ID, ASSOCIATED_TOKEN_PROGRAM_ID),
     createTransferInstruction(sourceATA, destATA, vaultPubkey, p.baseUnits),
   ];
+  let recentBlockhash: string;
+  let lastValidBlockHeight: number | null = null;
+  if (mode.kind === 'durable') {
+    instructions.unshift(SystemProgram.nonceAdvance({
+      noncePubkey: new PublicKey(mode.nonce.pubkey),
+      authorizedPubkey: faucet.publicKey,
+    }));
+    recentBlockhash = mode.nonce.value;
+  } else {
+    const latest = await rpc('getLatestBlockhash', [{ commitment: 'confirmed' }]);
+    recentBlockhash = latest.result?.value?.blockhash;
+    lastValidBlockHeight = latest.result?.value?.lastValidBlockHeight ?? null;
+    if (!recentBlockhash) throw new Error(`[MpcPayout] getLatestBlockhash failed: ${JSON.stringify(latest)}`);
+  }
   const memoBytes = Buffer.from(p.memo, 'utf-8');
   if (memoBytes.length > 0) {
     instructions.push(new TransactionInstruction({
@@ -484,19 +477,35 @@ async function mpcSignPayoutAttempt(
     }));
   }
 
-  const message = new TransactionMessage({ payerKey: faucet.publicKey, instructions, recentBlockhash: nonce.value }).compileToV0Message();
-  const dataHex = Buffer.from(message.serialize()).toString('hex');
+  const message = new TransactionMessage({ payerKey: faucet.publicKey, instructions, recentBlockhash }).compileToV0Message();
+  const builtDataHex = Buffer.from(message.serialize()).toString('hex');
 
   // customerRefId 按槽位确定派生：同 txKey 同槽位重试命中 9001 → 复用 Safeheron 已存的
   // 原 message+签名。槽位序列 mpc_<txKey>, _r2, _r3, … 跨调用稳定，保证任何可能已
   // 落链的历史签名都能被后续调用按序重建出来查重（防双发的关键不变量）。
   const customerRefId = slot === 1 ? `mpc_${p.txKey}` : `mpc_${p.txKey}_r${slot}`;
+  // SECURITY: intent 必须先于 Safeheron create 落库。并发调用若构建出不同 blockhash，
+  // prepareMpcPayoutIntent 会返回首个成功插入的 canonical message，所有调用统一送签它。
+  const intent = await prepareMpcPayoutIntent(env, {
+    txKey: p.txKey,
+    customerRefId,
+    sourceAccountKey: p.sourceAccountKey,
+    vaultAddress: p.vaultAddress,
+    destinationAddress: p.toAddress,
+    mintAddress: MUSD_MINT_ADDR,
+    amountBaseUnits: p.baseUnits.toString(),
+    messageMode: mode.kind as MpcPayoutMessageMode,
+    messageDataHex: builtDataHex,
+    recentBlockhash,
+    lastValidBlockHeight,
+  });
   const { txKey: shTxKey, reused } = await createMpcSignEd25519(env, {
     customerRefId,
     sourceAccountKey: p.sourceAccountKey,
-    dataHex,
+    dataHex: intent.messageDataHex,
     note: p.memo,
   });
+  if (!reused) await markMpcPayoutIntent(env, customerRefId, 'submitted', { safeheronTxKey: shTxKey });
   console.log(`[MpcPayout] ${p.txKey} mpcsign ${reused ? 'reused(9001)' : 'created'} shTxKey=${shTxKey} slot=${slot}`);
 
   let polled: { sigHex: string; dataHex: string };
@@ -504,10 +513,17 @@ async function mpcSignPayoutAttempt(
     polled = await pollMpcSignSig(env, shTxKey);
   } catch (err) {
     if (err instanceof Error && /polling timeout/.test(err.message)) {
-      throw new Error(`${err.message} —— 在等人工 2/4 审批；签名基于 durable nonce 永不过期，审批完成后下一轮重试会自动广播落地`);
+      throw new Error(`${err.message} —— API Co-Signer 1/1 未在本轮完成；保留同一 customerRefId，下一轮继续幂等查询`);
     }
     // 终态失败（REJECTED/CANCELLED/FAILED）：无可用签名、永不可能落链，交外层推进游标
     if (err instanceof Error && /terminal status=/.test(err.message)) {
+      const status = /terminal status=(REJECTED|CANCELLED|FAILED)/.exec(err.message)?.[1]?.toLowerCase();
+      await markMpcPayoutIntent(
+        env,
+        customerRefId,
+        (status === 'rejected' || status === 'cancelled' || status === 'failed') ? status : 'failed',
+        { safeheronTxKey: shTxKey },
+      );
       throw new SlotTerminalError(
         reused ? `复用槽位终态失败，游标越过: ${err.message}` : err.message,
         reused,
@@ -516,6 +532,7 @@ async function mpcSignPayoutAttempt(
     throw err;
   }
   const { sigHex, dataHex: signedDataHex } = polled;
+  if (!reused) await markMpcPayoutIntent(env, customerRefId, 'signed', { safeheronTxKey: shTxKey });
 
   // 一律以 Safeheron 记录里的被签数据重建交易：9001 复用时它是「上次的」message
   // （含上次的 blockhash），与签名严格一致；非复用时与本次 dataHex 相同。
@@ -529,51 +546,94 @@ async function mpcSignPayoutAttempt(
   const statusResp = await rpc('getSignatureStatuses', [[txHash], { searchTransactionHistory: true }]);
   const prior = statusResp.result?.value?.[0];
   if (prior && !prior.err) {
+    await markMpcPayoutIntent(env, customerRefId, 'completed', { safeheronTxKey: shTxKey, txHash });
     console.log(`[MpcPayout] ${p.txKey} tx ${txHash} already landed (${prior.confirmationStatus}), idempotent return`);
     return txHash;
   }
-  
+  if (prior?.err) {
+    await markMpcPayoutIntent(env, customerRefId, 'failed', { safeheronTxKey: shTxKey, txHash });
+    throw new Error(`[MpcPayout] signed transaction already landed with error: ${JSON.stringify(prior.err)}`);
+  }
 
-  // 9001 复用的旧 message 是否还可能落链？三种情况：
-  //   - nonce 版（recentBlockhash == 当前 nonce 值）：永远有效，直接广播；
-  //   - nonce 已推进（!=）：说明同 txKey 某笔已落链——那笔会在它自己的槽位被
-  //     getSignatureStatuses 查到并幂等返回，本槽位签名已永不可落链，跳过；
-  //   - 历史 recent-blockhash 版：isBlockhashValid 裁决，过期跳过。
+  // 判断 Safeheron 实际签回的是旧 durable message 还是 recent-blockhash message；不能
+  // 只看本轮 mode，因为 9001 复用可能返回改造前保存的旧 message。
   const msgBh = signedMessage.recentBlockhash;
-  if (reused && msgBh !== nonce.value) {
-    const bhResp = await rpc('isBlockhashValid', [msgBh, { commitment: 'processed' }]);
-    if (bhResp.result?.value !== true) {
-      throw new BlockhashExpiredError(`reused message blockhash ${msgBh} no longer valid (nonce=${nonce.value})`, true);
+  const signedNoncePubkey = extractDurableNoncePubkey(signedMessage as any);
+  if (signedNoncePubkey) {
+    const nonceNow = await fetchNonceValue(rpc, signedNoncePubkey);
+    if (nonceNow !== msgBh) {
+      throw new Error(
+        `[MpcPayout] durable nonce 已推进但交易状态暂不可见，停止自动重签防双发: ` +
+        `customerRefId=${customerRefId} txHash=${txHash} nonceAccount=${signedNoncePubkey}`,
+      );
+    }
+  } else {
+    if (!(await isRecentBlockhashValid(rpc, msgBh))) {
+      const currentIntent = await getMpcPayoutIntent(env, customerRefId);
+      if (currentIntent?.status === 'expired') {
+        throw new BlockhashExpiredError(`message blockhash ${msgBh} already marked expired`, true);
+      }
+      const expired = await expireMpcPayoutIntentIfNeverBroadcast(env, customerRefId);
+      if (expired) {
+        throw new BlockhashExpiredError(`message blockhash ${msgBh} is no longer valid before broadcast`, reused);
+      }
+      throw new Error(
+        `[MpcPayout] blockhash 已过期且该签名曾尝试广播，结果未知；停止自动换槽防双发: ` +
+        `customerRefId=${customerRefId} txHash=${currentIntent?.txHash ?? txHash}`,
+      );
     }
   }
 
-  // 广播。「Blockhash not found」的裁决按 message 类型分流：
-  //   - nonce 版：重查链上 nonce 值——仍等于 message 的 ⇒ 只是 Ankr LB 后面的模拟
-  //     节点滞后，等 2s 重投（nonce 交易不过期，重投永远安全）；已推进 ⇒ 落过链，跳槽位；
-  //   - 历史 recent-blockhash 版：isBlockhashValid 仍有效 ⇒ 节点滞后重投（≤3 次)，
-  //     无效 ⇒ 真过期，跳槽位。
+  const broadcastClaim = await claimMpcPayoutBroadcast(env, customerRefId, txHash);
+  if (!broadcastClaim.claimed) {
+    throw new Error(`[MpcPayout] ${customerRefId} 已有广播在途，等待链上对账后重试`);
+  }
+
+  // 广播相同签名可安全重试。只有第一次广播收到明确 Blockhash-not-found 且链上确认
+  // 已失效，才能把槽位置 expired；历史广播结果未知时绝不自动创建新签名。
   for (let sendTry = 1; ; sendTry++) {
-    const broadcast = await rpc('sendTransaction', [
-      Buffer.from(tx.serialize()).toString('base64'),
-      { encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed' },
-    ]);
+    let broadcast: any;
+    try {
+      broadcast = await rpc('sendTransaction', [
+        Buffer.from(tx.serialize()).toString('base64'),
+        { encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed' },
+      ]);
+    } catch (error: any) {
+      // 请求可能已到 RPC，只是响应丢失；intent 保持 broadcasting，后续只允许查重或
+      // 重投同一签名，绝不能把它当未发送而创建下一槽位。
+      throw new Error(`[MpcPayout] broadcast response unknown for tx=${txHash}: ${error?.message ?? error}`);
+    }
     if (!broadcast.error) {
-      console.log(`[MpcPayout] ✅ ${p.txKey} broadcast tx=${broadcast.result} memoLen=${memoBytes.length} sendTry=${sendTry} nonce=${msgBh === nonce.value}`);
+      console.log(`[MpcPayout] ✅ ${p.txKey} broadcast tx=${broadcast.result} memoLen=${memoBytes.length} sendTry=${sendTry} mode=${signedNoncePubkey ? 'durable' : 'recent'}`);
       return broadcast.result as string;
     }
     const msg: string = broadcast.error.message || JSON.stringify(broadcast.error);
     if (/already been processed/i.test(msg)) return txHash;
-    if (!/[Bb]lockhash not found/.test(msg)) throw new Error(`[MpcPayout] broadcast failed: ${msg}`);
+    if (!/[Bb]lockhash not found/.test(msg)) {
+      // A JSON-RPC error response is a definitive rejection (unlike a lost HTTP response). Restore
+      // the same signed message so a faucet top-up or transient RPC recovery can retry it safely.
+      await resetMpcPayoutIntentAfterRpcRejection(env, customerRefId, txHash);
+      throw new Error(`[MpcPayout] broadcast failed: ${msg}`);
+    }
     let stillLandable: boolean;
-    if (msgBh === nonce.value) {
-      const nonceNow = await fetchNonceValue(rpc, nonce.pubkey);
+    if (signedNoncePubkey) {
+      const nonceNow = await fetchNonceValue(rpc, signedNoncePubkey);
       stillLandable = nonceNow === msgBh;
     } else {
-      const bhCheck = await rpc('isBlockhashValid', [msgBh, { commitment: 'processed' }]);
-      stillLandable = bhCheck.result?.value === true;
+      stillLandable = await isRecentBlockhashValid(rpc, msgBh);
     }
-    if (!stillLandable || sendTry >= 5) {
-      throw new BlockhashExpiredError(msg, reused);
+    if (!stillLandable) {
+      if (broadcastClaim.firstAttempt && !signedNoncePubkey) {
+        await markMpcPayoutIntent(env, customerRefId, 'expired', { safeheronTxKey: shTxKey, txHash: null });
+        throw new BlockhashExpiredError(msg, reused);
+      }
+      throw new Error(
+        `[MpcPayout] signed transaction became non-landable after a prior broadcast attempt; ` +
+        `manual reconciliation required customerRefId=${customerRefId} txHash=${txHash}`,
+      );
+    }
+    if (sendTry >= 5) {
+      throw new Error(`[MpcPayout] blockhash/nonce remains valid but RPC rejected ${sendTry} broadcasts; retry same signature later: ${msg}`);
     }
     console.warn(`[MpcPayout] ${p.txKey} sendTry=${sendTry} 模拟节点未识别仍可落地的 blockhash/nonce（节点滞后），2s 后重投`);
     await new Promise((r) => setTimeout(r, 2000));
@@ -593,8 +653,9 @@ export async function payoutMusdFromPlatform(
   walletType: PlatformWalletType,
   tradeAccountId: string,
   amount: bigint | string,
-  note?: string,
-  txKey?: string,   // 幂等键：同 txKey 重复调用直接返回已有交易（防 Java 重试双发）
+  note: string | undefined,
+  txKey: string,   // 必填幂等键：由业务任务号派生；同 txKey 重复调用只恢复原交易
+  bizTypeHint?: string | null,   // 调用方传入的原始 bizType（如 'adjustment'），用于精确落 musd_transactions.type
 ): Promise<PayoutResult> {
   const baseUnits = normalizeToBaseUnits(amount);
   if (baseUnits <= 0n) throw new Error('payout amount must be > 0');
@@ -622,7 +683,8 @@ export async function payoutMusdFromPlatform(
   // 期间 policy 恰好开通/flag 翻转），必须继续走托管路径的 D1 幂等续单，
   // 不能让 MPC 路径对同一笔业务再发第二笔。
   let custodialRowExists = false;
-  if (txKey && env.D1_SAFEHERON_DATABASE) {
+  if (!txKey.trim()) throw new Error('payout txKey is required for idempotency');
+  if (env.D1_SAFEHERON_DATABASE) {
     const { drizzle } = await import('drizzle-orm/d1');
     const { eq } = await import('drizzle-orm');
     const schema = await import('../database/safeheron-schema');
@@ -639,7 +701,7 @@ export async function payoutMusdFromPlatform(
   }
   if (env.MPC_SIGN_PAYOUT_ENABLED === 'true' && !custodialRowExists) {
     const memoText = note ?? `Payout from ${walletType} to ${tradeAccountId}`;
-    const mpcTxKey = txKey ?? crypto.randomUUID().replace(/-/g, '');
+    const mpcTxKey = txKey;
     try {
       const txHash = await payoutMusdWithMemoMpcSign(env, {
         txKey: mpcTxKey,
@@ -661,11 +723,20 @@ export async function payoutMusdFromPlatform(
         fromAddress,
         toAddress: user.address,
         amountMicro: baseUnits,
-        type: payoutTypeForWallet(walletType),
+        type: payoutTypeForWallet(walletType, bizTypeHint),
+        memo: note ?? null,
+        tradeAccountId,
+        relatedOrderId: txKey ?? null,
       }).catch((e: any) => console.error(`[Payout] recordMusdTx failed tx=${txHash}: ${e.message}`, e));
       return { txHash, walletType, toAddress: user.address };
     } catch (err) {
       if (isMpcSignNotEnabled(err)) {
+        await markMpcPayoutIntentsByTxKey(
+          env,
+          mpcTxKey,
+          'cancelled',
+          'MPC_POLICY_9028_CUSTODIAL_FALLBACK',
+        );
         console.warn(`[Payout] MPC Sign policy 未开通(9028)，回落 Safeheron 托管转账（链上无 memo）txKey=${mpcTxKey}`);
       } else {
         throw err;
@@ -675,7 +746,7 @@ export async function payoutMusdFromPlatform(
 
   const txService = createTransactionService(env);
   const tx = await txService.createTransaction({
-    ...(txKey ? { txKey } : {}),
+    txKey,
     walletId,
     fromAddress,
     toAddress: user.address,

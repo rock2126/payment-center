@@ -69,6 +69,8 @@ export default {
   'menu.payment.channel-deposit-report': '渠道入金結算報表',
   'menu.payment.channel-withdrawal-report': '渠道出金結算報表',
   'menu.payment.platform-report': '平台出入金核算報表',
+  'menu.asset-v44': '資產管理 V4.4',
+  'menu.asset-v44.workbench': '資產工作台',
   'menu.receive-payment': '收款管理',
   'menu.receive-payment.resource-manage': '收款資源管理',
   'menu.receive-payment.resource-report': '收款資源匯總報表',

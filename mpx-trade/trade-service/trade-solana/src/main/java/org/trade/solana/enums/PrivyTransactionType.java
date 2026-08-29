@@ -15,6 +15,7 @@ public enum PrivyTransactionType {
     TRANSFER_CONSUME("TRANSFER_CONSUME", "转账-消费"),
     TRANSFER_REFUND("TRANSFER_REFUND", "转账-退款"),
     TRANSFER_COMMISSION("TRANSFER_COMMISSION", "转账-返佣/赠金"),
+    TRANSFER_ADJUSTMENT("TRANSFER_ADJUSTMENT", "转账-资金调账"),
     MEMO("MEMO", "Memo上链");
 
     @EnumValue

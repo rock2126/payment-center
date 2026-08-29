@@ -179,6 +179,38 @@ function normalizePrivyChain(raw: string | undefined | null): 'tron' | 'ethereum
   return null;
 }
 
+function webhookAuditSummary(payload: WebhookPayload): Record<string, unknown> {
+  return {
+    type: payload.type,
+    userId: payload.user?.id ?? null,
+    walletId: payload.wallet_id ?? payload.wallet?.id ?? payload.transaction?.wallet_id ?? null,
+    transactionId: payload.transaction_id ?? payload.transaction?.id ?? null,
+    transactionHash: payload.transaction_hash ?? payload.transaction?.hash ?? null,
+    caip2: payload.caip2 ?? payload.transaction?.caip2 ?? null,
+  };
+}
+
+function transactionAuditRecord(tx: NonNullable<WebhookPayload['transaction']>): Record<string, unknown> {
+  // 不持久化 input/calldata 或未知扩展字段；Webhook KV 只承担状态审计，不是原始报文仓库。
+  return {
+    id: tx.id,
+    walletId: tx.wallet_id,
+    chainType: tx.chain_type,
+    caip2: tx.caip2 ?? null,
+    fromAddress: tx.from_address ?? null,
+    toAddress: tx.to_address ?? null,
+    value: tx.value ?? null,
+    hash: tx.hash ?? null,
+    nonce: tx.nonce ?? null,
+    status: tx.status ?? null,
+    blockNumber: tx.block_number ?? null,
+    gasUsed: tx.gas_used ?? null,
+    effectiveGasPrice: tx.effective_gas_price ?? null,
+    errorMessage: tx.error_message ?? null,
+    replacedByHash: tx.replaced_by_hash ?? null,
+  };
+}
+
 /**
  * 验证 webhook 签名
  * 
@@ -708,7 +740,7 @@ async function handleWalletRevokedDelegation(payload: WebhookPayload, env: Env):
  * 与既有 MUSD dedup key 保证 webhook 和 Cron 并发时不会重复入账或重复发放。
  */
 async function handleFundsDeposited(payload: WebhookPayload, env: Env): Promise<void> {
-  console.log('[Privy Webhook] 💰 Funds deposited - full payload:', JSON.stringify(payload, null, 2));
+  console.log('[Privy Webhook] 💰 Funds deposited:', webhookAuditSummary(payload));
 
   // 实测字段（2026-07-23 Solana 测试事件）：recipient = 收到这笔入金的本方 Privy 钱包地址
   const address = payload.recipient || payload.address || payload.wallet?.address || payload.account?.address;
@@ -787,7 +819,7 @@ async function handleFundsDeposited(payload: WebhookPayload, env: Env): Promise<
  * 这里只留痕记录，供事后核对是否存在没有经过平台出金流程的异常转出。
  */
 async function handleFundsWithdrawn(payload: WebhookPayload, env: Env): Promise<void> {
-  console.log('[Privy Webhook] 📤 Funds withdrawn - full payload:', JSON.stringify(payload, null, 2));
+  console.log('[Privy Webhook] 📤 Funds withdrawn:', webhookAuditSummary(payload));
 
   // 实测字段（2026-07-23 Solana 测试事件）：sender = 发起这笔出金的本方 Privy 钱包地址
   const address = payload.sender || payload.address || payload.wallet?.address || payload.account?.address;
@@ -803,7 +835,6 @@ async function handleFundsWithdrawn(payload: WebhookPayload, env: Env): Promise<
       amount: payload.amount,
       asset,
       transactionHash: payload.transaction_hash,
-      raw: payload,
       recordedAt: new Date().toISOString(),
     }),
     { expirationTtl: 86400 * 90 } // 90天保留，供事后核对
@@ -819,14 +850,13 @@ async function handleTransactionBroadcasted(payload: WebhookPayload, env: Env): 
   const tx = payload.transaction;
   if (!tx) return;
 
-  // 打印完整 webhook payload
-  console.log('[Privy Webhook] 📡 Transaction broadcasted - full payload:', JSON.stringify(payload, null, 2));
+  console.log('[Privy Webhook] 📡 Transaction broadcasted:', webhookAuditSummary(payload));
 
   // 记录交易广播
   await env.stateStore!.put(
     `tx:broadcasted:${tx.id}`,
     JSON.stringify({
-      ...tx,
+      ...transactionAuditRecord(tx),
       status: 'broadcasted',
       broadcastedAt: new Date().toISOString(),
     }),
@@ -901,14 +931,13 @@ async function handleTransactionConfirmed(payload: WebhookPayload, env: Env): Pr
   const tx = payload.transaction;
   if (!tx) return;
 
-  // 打印完整 webhook payload
-  console.log('[Privy Webhook] ✅ EVM Transaction confirmed - full payload:', JSON.stringify(payload, null, 2));
+  console.log('[Privy Webhook] ✅ EVM Transaction confirmed:', webhookAuditSummary(payload));
 
   // 记录交易确认
   await env.stateStore!.put(
     `tx:confirmed:${tx.id}`,
     JSON.stringify({
-      ...tx,
+      ...transactionAuditRecord(tx),
       status: 'confirmed',
       confirmedAt: new Date().toISOString(),
     }),
@@ -1120,7 +1149,7 @@ app.post('/privy', async (c) => {
     // 2. 解析 payload
     const payload: WebhookPayload = await c.req.json();
     
-    console.log('[Privy Webhook] 📨 Received event:', JSON.stringify(payload, null, 2));
+    console.log('[Privy Webhook] 📨 Received event:', webhookAuditSummary(payload));
 
     // 3. 根据事件类型处理
     switch (payload.type) {

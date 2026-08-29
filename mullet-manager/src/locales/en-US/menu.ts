@@ -69,6 +69,8 @@ export default {
   'menu.payment.channel-deposit-report': 'Channel Deposit Settlement Report',
   'menu.payment.channel-withdrawal-report': 'Channel Withdrawal Settlement Report',
   'menu.payment.platform-report': 'Platform Deposit/Withdrawal Calculation Report',
+  'menu.asset-v44': 'Asset Management V4.4',
+  'menu.asset-v44.workbench': 'Asset Workbench',
   'menu.receive-payment': 'Receivable Management',
   'menu.receive-payment.resource-manage': 'Source Management',
   'menu.receive-payment.resource-report': 'Summary Report',

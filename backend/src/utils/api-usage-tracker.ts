@@ -19,6 +19,11 @@ function todayKey(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+function dateKey(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new Error('date must be YYYY-MM-DD');
+  return value;
+}
+
 async function incrementUsageCounter(
   db: D1Database,
   key: string,
@@ -184,6 +189,10 @@ export async function getTronSaveSpendToday(db: D1Database): Promise<number> {
   return readCounter(db, `usage:tronsave:spend-usd:${todayKey()}`);
 }
 
+export async function getTronSaveSpendForDate(db: D1Database, date: string): Promise<number> {
+  return readCounter(db, `usage:tronsave:spend-usd:${dateKey(date)}`);
+}
+
 // ── CatFee（主用能量供应商，见 services/catfee-energy-rental.ts / energy-rental.ts）───
 
 export async function recordCatFeeSpend(db: D1Database, usd: number): Promise<void> {
@@ -193,6 +202,10 @@ export async function recordCatFeeSpend(db: D1Database, usd: number): Promise<vo
 
 export async function getCatFeeSpendToday(db: D1Database): Promise<number> {
   return readCounter(db, `usage:catfee:spend-usd:${todayKey()}`);
+}
+
+export async function getCatFeeSpendForDate(db: D1Database, date: string): Promise<number> {
+  return readCounter(db, `usage:catfee:spend-usd:${dateKey(date)}`);
 }
 
 // ── Privy Gas Sponsorship（Solana/Ethereum 代付，美元预付）────────────────────
@@ -207,6 +220,26 @@ export async function recordPrivyGasSponsorSpend(db: D1Database | undefined, usd
 
 export async function getPrivyGasSponsorSpendToday(db: D1Database): Promise<number> {
   return readCounter(db, `usage:privy:gas-sponsor-usd:${todayKey()}`);
+}
+
+export async function getPrivyGasSponsorSpendForDate(db: D1Database, date: string): Promise<number> {
+  return readCounter(db, `usage:privy:gas-sponsor-usd:${dateKey(date)}`);
+}
+
+/** Store the cumulative Privy Apps gas-spend value returned for the current day. */
+export async function setPrivyGasSponsorSpendToday(db: D1Database | undefined, usd: number): Promise<void> {
+  return setPrivyGasSponsorSpendForDate(db, todayKey(), usd);
+}
+
+/** Store a cumulative Privy Apps gas-spend snapshot for an explicit UTC date. */
+export async function setPrivyGasSponsorSpendForDate(db: D1Database | undefined, date: string, usd: number): Promise<void> {
+  if (!db || !Number.isFinite(usd) || usd < 0) return;
+  const key = `usage:privy:gas-sponsor-usd:${dateKey(date)}`;
+  const expiresAt = Math.floor(Date.now() / 1000) + COUNTER_TTL;
+  await db.prepare(
+    `INSERT INTO kv_store (key, value, expires_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at`,
+  ).bind(key, String(usd), expiresAt).run();
 }
 
 // ── TronGrid（仅覆盖仍留在 TronGrid 上的两个端点：checkEnergy / getTronNativeBalance）──

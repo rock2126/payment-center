@@ -826,6 +826,22 @@ export default [
       }
     ]
   },
+  // V4.4 资产管理：资产统计、待上账、归集、MUSD、Gas；代理补偿与对账不在此工作台。
+  {
+    path: '/:lng/asset-v44',
+    name: 'asset-v44',
+    icon: 'icon-zichanguanli',
+    code: 'asset-v44',
+    routes: [
+      {
+        path: '/:lng/asset-v44/workbench',
+        component: './admin/assetV44/workbench',
+        name: 'workbench',
+        access: 'canAdmin',
+        code: 'asset-v44:workbench'
+      }
+    ]
+  },
   // 微盘收款资源管理
   {
     path: '/:lng/receive-payment',

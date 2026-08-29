@@ -29,11 +29,11 @@ SSH_CMD       := ssh -i $(REMOTE_KEY) -o StrictHostKeyChecking=no
 SCP_CMD       := scp -i $(REMOTE_KEY) -o StrictHostKeyChecking=no
 
 # MySQL 配置（测试环境，从测试服务器 SSH 后访问；来源 misc/Server-Access.md）
-MYSQL_HOST    := 172.31.40.199
+MYSQL_HOST    := 172.31.34.192
 MYSQL_PORT    := 3306
 MYSQL_DB      := test_mullet
-MYSQL_USER    := test001
-MYSQL_PASS    := 2nUoTxGI4N3C0crs
+MYSQL_USER    := solana001
+MYSQL_PASS    := 9rjp6naQNucCKmgccL7q
 MYSQL_CMD     := $(SSH_CMD) $(REMOTE_HOST) "mysql -h $(MYSQL_HOST) -P $(MYSQL_PORT) -u $(MYSQL_USER) -p'$(MYSQL_PASS)' $(MYSQL_DB)"
 
 # 远程服务器配置（生产环境 mullet-hk-solana-prod-001, i-0d7f97c11741fd31b, 内网 10.10.40.13）

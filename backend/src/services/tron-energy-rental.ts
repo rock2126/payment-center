@@ -72,6 +72,33 @@ function authHeaders(env: Env): Record<string, string> {
   };
 }
 
+export interface TronSaveAccountBalance {
+  balanceSun: string;
+  balanceTrx: number;
+  depositAddress: string;
+}
+
+/** 强类型读取 TronSave 预付账户余额，供监控、管理页与自动补水共用。 */
+export async function getTronSaveAccountBalance(env: Env, signal?: AbortSignal): Promise<TronSaveAccountBalance | null> {
+  if (!(env as any).TRONSAVE_API_KEY) return null;
+  const res = await fetch(`${getBaseUrl(env)}/v2/user-info`, {
+    method: 'GET',
+    headers: { apikey: (env as any).TRONSAVE_API_KEY },
+    signal,
+  });
+  if (!res.ok) throw new Error(`[TronSave] user-info failed: HTTP ${res.status}`);
+  const body = await res.json() as {
+    error?: boolean;
+    message?: string;
+    data?: { balance?: string; depositAddress?: string };
+  };
+  if (body.error || !body.data) throw new Error(`[TronSave] user-info failed: ${body.message ?? 'no data'}`);
+  const balanceSun = String(body.data.balance ?? '0');
+  const balanceTrx = Number(balanceSun) / SUN_PER_TRX;
+  if (!Number.isFinite(balanceTrx) || balanceTrx < 0) throw new Error('[TronSave] invalid account balance');
+  return { balanceSun, balanceTrx, depositAddress: body.data.depositAddress ?? '' };
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 公开 API
 // ─────────────────────────────────────────────────────────────────────────────

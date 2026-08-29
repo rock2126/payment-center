@@ -14,6 +14,7 @@
 
 import { createSafeheronClient } from './client';
 import type { Env } from '../../index';
+import { GasServiceLookupError, mapGasServiceLookupError } from './errors';
 
 export type AmlRiskLevel = 'Low' | 'Moderate' | 'High' | 'Severe' | 'UNKNOWN';
 
@@ -31,6 +32,33 @@ export interface AmlCheckResult {
 export interface GasBalance {
   symbol: string;
   amount: string;
+}
+
+export interface GasConfiguration {
+  network: string;
+  enabled: boolean;
+}
+
+export interface GasStatus {
+  gasBalance: GasBalance[];
+  configuration: GasConfiguration[];
+}
+
+export interface GasTransactionDetail {
+  gasServiceTxKey: string;
+  symbol: string;
+  amount: string;
+  balance: string;
+  status: 'SUCCESS' | 'FAILURE_GAS_REFUNDED' | 'FAILURE_GAS_CONSUMED' | string;
+  resourceType?: string;
+  timestamp: string;
+}
+
+export interface GasTransactionsByTxKey {
+  txKey: string;
+  symbol: string;
+  totalAmount: string;
+  detailList: GasTransactionDetail[];
 }
 
 const NETWORK_MAP: Record<string, string> = {
@@ -124,14 +152,41 @@ export class SafeheronAmlService {
     return result.riskLevel !== 'High' && result.riskLevel !== 'Severe';
   }
 
-  /**
-   * 查询 Gas Service 余额
-   */
+    /**
+    * 查询 Gas Service 余额和各网络自动补 Gas 配置。
+    */
+  async getGasStatus(signal?: AbortSignal): Promise<GasStatus> {
+    const params = { networkMode: 'MAINNET' };
+    const data = signal
+      ? await this.client.post<GasStatus>('/v1/gas/status', params, { signal })
+      : await this.client.post<GasStatus>('/v1/gas/status', params);
+    return {
+      gasBalance: data.gasBalance ?? [],
+      configuration: data.configuration ?? [],
+    };
+  }
+
   async getGasBalance(): Promise<GasBalance[]> {
-    const data = await this.client.post<{ gasBalance: GasBalance[] }>('/v1/gas/status', {
-      networkMode: 'MAINNET',
-    });
-    return data.gasBalance ?? [];
+    return (await this.getGasStatus()).gasBalance;
+  }
+
+  /** 查询 V3 交易关联的 Safeheron Gas Service 逐笔扣费记录。 */
+  async getGasTransactionsByTxKey(txKey: string): Promise<GasTransactionsByTxKey> {
+    const normalized = txKey.trim();
+    if (!normalized) throw new GasServiceLookupError('INVALID_TX_KEY', 400, 'txKey is required', false);
+    try {
+      const data = await this.client.post<GasTransactionsByTxKey>('/v1/gas/transactions/getByTxKey', {
+        txKey: normalized,
+      });
+      return {
+        txKey: data.txKey ?? normalized,
+        symbol: data.symbol ?? '',
+        totalAmount: data.totalAmount ?? '0',
+        detailList: data.detailList ?? [],
+      };
+    } catch (error) {
+      throw mapGasServiceLookupError(error);
+    }
   }
 }
 

@@ -6,7 +6,7 @@
  *   2) consolidateUsdc     — 用户子地址(Privy) 归集 USDC 至 USDC 冷钱包（§2.3 用户 USDC 归集 = Privy）
  *
  * 发放/回收均要求 MUSD 管理钱包已 provision 独立 Safeheron 托管（safeheronWalletId+address），
- * 未配置直接抛错（温钱包回落已移除）。归集目标优先 sol_collect(Safeheron SOL 归集钱包)，
+ * 未配置直接抛错。归集目标优先 sol_collect(Safeheron SOL 归集钱包)，
  * 未配置则回落 LB_LD_SOL_ADDRESS。
  */
 
@@ -52,7 +52,7 @@ export async function issueMusdToUser(
   env: Env,
   amount: bigint,
   tradeAccountId: string,
-  txKey?: string,   // 可选：指定 Safeheron txKey/customerRefId（供 webhook 按此确认 musd_deposit）
+  txKey: string,   // 必填：稳定的 Safeheron customerRefId（供重试幂等与 webhook 确认）
 ): Promise<IssueResult> {
   if (amount <= 0n) throw new Error('issue amount must be > 0');
 
@@ -73,7 +73,7 @@ export async function issueMusdToUser(
   const txService = createTransactionService(env);
   const submitStart = Date.now();
   const tx = await txService.createTransaction({
-    ...(txKey ? { txKey } : {}),
+    txKey,
     walletId: managerWalletId,
     fromAddress: managerAddress,
     toAddress: userWallet.address,

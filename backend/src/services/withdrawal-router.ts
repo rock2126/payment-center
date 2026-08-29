@@ -8,7 +8,7 @@
  *
  * 出金流程（MUSD 出金）：
  *   1. 风控通过
- *   2. MUSD 回收：用户 Solana 地址 → 温钱包 Vault（SPL Transfer，Privy 签名）
+ *   2. MUSD 回收：用户 Solana 地址 → MUSD 管理钱包（SPL Transfer，Privy 签名）
  *   3. 链上出金：热钱包 → 用户外部地址（Safeheron 签名，等步骤2确认后）
  */
 
@@ -157,7 +157,7 @@ export async function quoteWithdrawal(
  * 执行出金
  *
  * 步骤（MUSD 出金场景）：
- *   1. MUSD 回收（Privy SPL Transfer：用户 → 温钱包）
+ *   1. MUSD 回收（Privy SPL Transfer：用户 → MUSD 管理钱包）
  *   2. 等待回收确认
  *   3. Safeheron 链上出金（热钱包 → 用户外部地址）
  */
@@ -249,7 +249,7 @@ export async function executeWithdrawal(env: Env, params: WithdrawalParams): Pro
 
 /**
  * MUSD 回收：用户 Solana 地址(Privy 签名) → MUSD 管理钱包（§4.5 / §2.3）
- * 目标优先 musd_manager 平台钱包地址，未配置则回落 SAFEHERON_WARM_WALLET_SOLANA_ADDRESS。
+ * 目标固定为 musd_manager 平台钱包地址，未配置直接拒绝。
  * 用户钱包由 Privy 托管，转出由 Privy 签名（§2.3 出金 MUSD 回收 = Privy）。
  */
 async function reclaimMusd(
@@ -262,12 +262,10 @@ async function reclaimMusd(
   // 红线：用户子地址转出必须 Privy 签名
   assertUserAddressSigner('privy', '出金 MUSD 回收');
 
-  // 目标：MUSD 管理钱包（回落温钱包）
+  // 目标固定为 MUSD 管理钱包；不允许回落到其它地址。
   const manager = await getPlatformWallet(env, PlatformWalletType.MUSD_MANAGER);
-  const destAddress = manager?.address ?? (env as any).SAFEHERON_WARM_WALLET_SOLANA_ADDRESS;
-  if (!destAddress) {
-    throw new Error('MUSD 回收目标未配置：musd_manager 钱包与 SAFEHERON_WARM_WALLET_SOLANA_ADDRESS 均缺失');
-  }
+  if (!manager?.address) throw new Error('MUSD 回收目标未配置：musd_manager 钱包缺失');
+  const destAddress = manager.address;
 
   // SECURITY/正确性：params.amount 是**人类可读十进制**（"10" = 10 MUSD），不是 microunits ——
   // 原注释写反了，而代码一直在 ×1e6，是注释错、代码对。

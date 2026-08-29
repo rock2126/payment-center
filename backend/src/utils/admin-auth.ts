@@ -30,7 +30,7 @@ const SCAN_DISTINCT_PATH_THRESHOLD = 5;      // 窗口内命中 ≥5 个不同�
 const SCAN_ESCALATION_SUPPRESS_SECONDS = 30 * 60; // 同一 IP 30 分钟内只升级告警一次，避免刷屏
 
 /** 记录本次 deny 的 (IP, 路径)，窗口内命中路径数达标则发一条独立的升级告警。 */
-async function trackDenyAndMaybeEscalate(ip: string | null | undefined, path: string, db: D1Database | undefined): Promise<void> {
+export async function trackDenyAndMaybeEscalate(ip: string | null | undefined, path: string, db: D1Database | undefined): Promise<void> {
   if (!ip || !db) return; // 调用点没传 IP/D1 时直接跳过，不影响原有的单条 deny 日志
   try {
     const kv = new D1StateStore(db);
@@ -83,7 +83,16 @@ export function timingSafeEqualStr(provided: string | undefined | null, expected
   const b = new TextEncoder().encode(expected);
   if (a.length !== b.length) return false;
   try {
-    return crypto.subtle.timingSafeEqual(a, b);
+    const timingSafeEqual = (crypto.subtle as SubtleCrypto & {
+      timingSafeEqual?: (left: Uint8Array, right: Uint8Array) => boolean;
+    }).timingSafeEqual;
+    if (timingSafeEqual) return timingSafeEqual.call(crypto.subtle, a, b);
+
+    // Node's Web Crypto API has no timingSafeEqual method. Keep the same
+    // fixed-length comparison semantics when this helper runs outside Workers.
+    let difference = 0;
+    for (let index = 0; index < a.length; index += 1) difference |= a[index]! ^ b[index]!;
+    return difference === 0;
   } catch {
     return false;
   }

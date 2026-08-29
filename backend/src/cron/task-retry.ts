@@ -16,6 +16,7 @@ import { PlatformWalletType } from '../services/platform-wallet';
 import { chargeMusdToPlatform, payoutMusdFromPlatform } from '../services/platform-payout';
 import { issueMusdToUser, recoverMusdFromUser } from '../services/deposit-issuance';
 import { resolveSourceChainInfo, logMusdDepositInsertFailure } from '../routes/deposit-monitor';
+import { buildSafeheronCustomerRef } from '../services/safeheron/transaction.service';
 import type { Env } from '../index';
 
 type DB = ReturnType<typeof drizzle>;
@@ -76,17 +77,18 @@ async function dispatchByType(env: Env, task: ChainTask): Promise<string> {
         const r = await chargeMusdToPlatform(env, PlatformWalletType.MUSD_LD, tradeAccountId, amount, task.refId);
         return r.txHash;
       }
-      const r = await payoutMusdFromPlatform(env, PlatformWalletType.MUSD_LD, tradeAccountId, amount, 'retry settle payout');
+      const settlementTxKey = String(m.txKey ?? `settle4_${String(task.refId ?? task.taskNo).replace(/[^a-zA-Z0-9]/g, '')}`.slice(0, 60));
+      const r = await payoutMusdFromPlatform(env, PlatformWalletType.MUSD_LD, tradeAccountId, amount, 'retry settle payout', settlementTxKey);
       return r.txHash;
     }
     case 'rebate': {
       if (!tradeAccountId) throw new Error('rebate retry: missing tradeAccountId');
-      const r = await payoutMusdFromPlatform(env, PlatformWalletType.MUSD_AGENT, tradeAccountId, amount, 'retry rebate');
+      const r = await payoutMusdFromPlatform(env, PlatformWalletType.MUSD_AGENT, tradeAccountId, amount, 'retry rebate', await buildSafeheronCustomerRef('rebate', task.taskNo));
       return r.txHash;
     }
     case 'activity': {
       if (!tradeAccountId) throw new Error('activity retry: missing tradeAccountId');
-      const r = await payoutMusdFromPlatform(env, PlatformWalletType.MUSD_ACTIVITY, tradeAccountId, amount, 'retry activity');
+      const r = await payoutMusdFromPlatform(env, PlatformWalletType.MUSD_ACTIVITY, tradeAccountId, amount, 'retry activity', await buildSafeheronCustomerRef('activity', task.taskNo));
       return r.txHash;
     }
     case 'issue': {

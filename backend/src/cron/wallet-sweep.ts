@@ -19,6 +19,7 @@ import { userDepositAddresses } from '../database/privy-schema';
 import { checkWalletDeposits } from '../routes/deposit-monitor';
 import { consolidateUsdt, consolidateUsdc } from '../services/deposit-issuance';
 import { isPrivySponsorEnabled, isSafeToFallback } from '../services/privy-sponsor';
+import { normalizePrivyBroadcastIdentity, type PrivyEvmBroadcastResult } from '../services/privy-transaction-tracking';
 
 // ── 策略驱动归集：每钱包结果回收（sink）+ 选择条件 ───────────────────────────
 //
@@ -37,12 +38,31 @@ export interface SweepRecord {
   toWallet:    string;
   amountMicro: string;             // 6 位微单位字符串
   txHash:      string | null;
+  providerTxId?: string | null;
+  userOperationHash?: string | null;
   gasFee:      string | null;
+  gasProvider?: 'privy-gas-sponsorship' | 'catfee' | 'tronsave' | 'unknown';
+  errCode?: string;
+  errMsg?: string;
   // on_chain_confirming = 已广播、回执未落。⚠️ sweep 内不做回执轮询——广播后必须立刻 sink
   // 落库（两段式），回执由 collection-receipt-reconciler 异步推进。实测：ETH 归集在
   // trade-solana 触发的 HTTP tick 上跑，回执轮询 6~36s 期间 Java 客户端超时断开 → Workers
   // 取消执行 → 广播成功但账全丢。
   status:      'confirmed' | 'confirmation_failed' | 'on_chain_confirming';
+}
+export interface SweepGasRecord {
+  chainId: string;
+  txHash: string | null;
+  txType: 'activation';
+  token: string;
+  gasCurrency: string;
+  gasAmount: string | null;
+  provider: string;
+  accountKey: string;
+  accountName: string;
+  fromAddress: string | null;
+  toWallet: string;
+  status: 'packing_success' | 'on_chain_confirming';
 }
 export interface SweepOpts {
   token?:            string;
@@ -52,12 +72,16 @@ export interface SweepOpts {
   // 上链但两边任务都不会建账）。sweepForChain 现在总是显式传入，关掉这个串链风险。
   chainId?:          string;
   minAmountMicro?:   bigint;
+  // 单地址超过此余额时立即归集，绕过 minAmountMicro；仅自动策略传入。
+  immediateStorageAmountMicro?: bigint;
   maxWallets?:       number;
   addresses?:        string[];        // 仅归集这些地址（手动归集勾选行）；不传=全量
   excludeAddresses?: Set<string>;     // 失败熔断名单：跳过这些地址（自动路径专用，手动归集不传）
   // sink 可返回 Promise（executeCollection 的写库 sink），调用处必须 await——保证记录
   // 先于任何后续 await 持久化，截断最多丢"最后一笔的回执"，不丢记录本身。
   sink?:             (r: SweepRecord) => void | Promise<void>;
+  // 归集前置资金动作（目前为 TRON 地址激活）单独写 Gas 明细；不能混进稳定币归集明细。
+  gasSink?:          (r: SweepGasRecord) => void | Promise<void>;
 }
 
 // ── 配置 ────────────────────────────────────────────────────────────────────
@@ -102,13 +126,15 @@ async function fetchAllActiveWallets(
   let offset = 0;
 
   while (true) {
+    // BSC/BNB shares the EVM wallet address registered under ETH in D1.
+    const registrationChain = ['BSC', 'BSC_BNB', 'BNB'].includes(chainId.toUpperCase()) ? 'ETH' : chainId;
     const page = await db.select({
       walletId: userDepositAddresses.walletId,
       address: userDepositAddresses.address,
       userId: userDepositAddresses.userId,
     })
       .from(userDepositAddresses)
-      .where(and(eq(userDepositAddresses.chainId, chainId), eq(userDepositAddresses.status, 'active')))
+      .where(and(eq(userDepositAddresses.chainId, registrationChain), eq(userDepositAddresses.status, 'active')))
       .groupBy(userDepositAddresses.address)
       .orderBy(userDepositAddresses.address)
       .limit(WALLET_PAGE_SIZE)
@@ -514,10 +540,12 @@ export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ s
           console.log(`[WalletSweep:SOL] 存量已被清零，无需转账 ${e.address.slice(0,12)}…`);
           return;
         }
-        // 入账已经做完（MUSD 该发的都发了）；是否值得真的广播一笔归集交易，才看 minToken
-        // （策略 trigger_amount）——币留在用户自己的托管地址不会丢，攒够阈值下轮自然收走。
+        // 入账已经做完（MUSD 该发的都发了）；超出单地址最高存储值时立即归集，
+        // 否则才看 minToken（策略 trigger_amount）。
         const minTokenMicro = BigInt(Math.round(minToken * 1_000_000));
-        if (remainMicro < minTokenMicro) {
+        const immediate = opts?.immediateStorageAmountMicro != null
+          && remainMicro > opts.immediateStorageAmountMicro;
+        if (!immediate && remainMicro < minTokenMicro) {
           console.log(`[WalletSweep:SOL] 💰 ${e.address.slice(0,12)}… ${Number(remainMicro) / 1e6} ${e.symbol} 已入账但低于归集阈值 ${minToken}，本轮不广播`);
           return;
         }
@@ -551,6 +579,7 @@ export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ s
             chainId: 'SOL', token: e.symbol, userId: e.userId,
             fromAddress: e.address, toWallet: destAddress,
             amountMicro: remainMicro.toString(), txHash: null, gasFee: null,
+            errCode: 'DESTINATION_UNAVAILABLE', errMsg: '无可用目标金库',
             status: 'confirmation_failed',
           });
           failed++;
@@ -561,6 +590,7 @@ export async function sweepSolanaTokens(env: Env, opts?: SweepOpts): Promise<{ s
           chainId: 'SOL', token: e.symbol, userId: e.userId,
           fromAddress: e.address, toWallet: destAddress,
           amountMicro: amountMicroStr, txHash: null, gasFee: null,
+          errCode: 'SWEEP_FAILED', errMsg: String(err?.message ?? err).slice(0, 1000),
           status: 'confirmation_failed',
         });
         failed++;
@@ -649,13 +679,19 @@ export async function sweepEvmNative(env: Env, opts?: SweepOpts): Promise<{ swep
     }));
 
     // balance>0n 硬条件：手动归集 minAmountMicro=0n 时 0n>=0n 恒真，防止把已清零钱包也当待归集
-    let funded = withBalance.filter((w) => w.balance > 0n && w.balance >= minWei && w.address.toLowerCase() !== lbAddress.toLowerCase());
+    let funded = withBalance.filter((w) => w.balance > 0n && w.address.toLowerCase() !== lbAddress.toLowerCase());
     if (opts?.maxWallets != null && funded.length > opts.maxWallets) {
       funded = funded.sort((a, b) => (b.balance > a.balance ? 1 : b.balance < a.balance ? -1 : 0)).slice(0, opts.maxWallets);
     }
     skipped += withBalance.length - funded.length;
 
     for (const w of funded) {
+      const immediate = opts?.immediateStorageAmountMicro != null
+        && w.balance > opts.immediateStorageAmountMicro;
+      if (!immediate && w.balance < minWei) {
+        skipped++;
+        continue;
+      }
       const lockOk = await acquireSweepBroadcastLock(env, `${chain.chainId}:${symbol}:${w.address}`);
       if (!lockOk) {
         console.log(`[WalletSweep:EVM-NATIVE] ⏭️ ${chain.chainId} ${w.address.slice(0,10)}… 并发归集进行中，跳过`);
@@ -665,7 +701,7 @@ export async function sweepEvmNative(env: Env, opts?: SweepOpts): Promise<{ swep
       }
       try {
         let sendWei = 0n;
-        let result: { hash?: string | null } | null = null;
+        let result: PrivyEvmBroadcastResult | null = null;
 
         // 默认走 Privy 原生 sponsor（EIP-7702 paymaster 代付 gas）：原生余额可全额归集，
         // 不再本地扣 gas。被 Privy 明确 4xx 拒绝（未广播）才回落自付 gas 老路径。
@@ -722,13 +758,21 @@ export async function sweepEvmNative(env: Env, opts?: SweepOpts): Promise<{ swep
           );
         }
 
-        // 广播后立刻落库（confirming），回执/实付手续费由 reconciler 异步推进
-        console.log(`[WalletSweep:EVM-NATIVE] 📤 已广播 ${chain.chainId} ${w.address.slice(0,12)}… ${Number(sendWei) / 1e18} ${symbol} → LB tx=${result.hash}`);
+        const identity = normalizePrivyBroadcastIdentity(result);
+        if (!identity.txHash && !identity.providerTxId) {
+          throw new Error(`Privy sendTransaction returned neither hash nor transaction_id (${chain.chainId}:${w.address})`);
+        }
+        // Sponsored EVM 广播时 hash 可为空；transaction_id/user_operation_hash 必须一并落库，
+        // 由 receipt reconciler 查询 Privy 交易并恢复最终链上 hash。
+        console.log(`[WalletSweep:EVM-NATIVE] 📤 已广播 ${chain.chainId} ${w.address.slice(0,12)}… ${Number(sendWei) / 1e18} ${symbol} → LB tx=${identity.txHash ?? 'pending-privy-hash'} providerTxId=${identity.providerTxId ?? '-'}`);
         await opts?.sink?.({
           chainId: chain.chainId, token: symbol, userId: w.userId ?? undefined,
           fromAddress: w.address, toWallet: lbAddress,
           amountMicro: (sendWei / 10n ** 12n).toString(), // 18位折算6位微单位，与稳定币记账口径一致
-          txHash: result.hash ?? null, gasFee: null,
+          txHash: identity.txHash,
+          providerTxId: identity.providerTxId,
+          userOperationHash: identity.userOperationHash,
+          gasFee: null,
           status: 'on_chain_confirming',
         });
         swept++;
@@ -738,6 +782,7 @@ export async function sweepEvmNative(env: Env, opts?: SweepOpts): Promise<{ swep
           chainId: chain.chainId, token: symbol, userId: w.userId ?? undefined,
           fromAddress: w.address, toWallet: lbAddress,
           amountMicro: '0', txHash: null, gasFee: null,
+          errCode: 'SWEEP_FAILED', errMsg: String(e?.message ?? e).slice(0, 1000),
           status: 'confirmation_failed',
         });
         failed++;
@@ -784,7 +829,7 @@ export async function sweepTronNative(env: Env, opts?: SweepOpts): Promise<{ swe
   }));
 
   // balanceSun>0 硬条件：手动归集 minAmountMicro=0n 时 0>=0 恒真，防止把已清零钱包也当待归集
-  let funded = withBalance.filter((w) => w.balanceSun > 0 && w.balanceSun >= minSun && w.address !== lbAddress);
+  let funded = withBalance.filter((w) => w.balanceSun > 0 && w.address !== lbAddress);
   if (opts?.maxWallets != null && funded.length > opts.maxWallets) {
     funded = funded.sort((a, b) => b.balanceSun - a.balanceSun).slice(0, opts.maxWallets);
   }
@@ -792,6 +837,12 @@ export async function sweepTronNative(env: Env, opts?: SweepOpts): Promise<{ swe
   let skipped = withBalance.length - funded.length;
 
   for (const w of funded) {
+    const immediate = opts?.immediateStorageAmountMicro != null
+      && BigInt(w.balanceSun) > opts.immediateStorageAmountMicro;
+    if (!immediate && w.balanceSun < minSun) {
+      skipped++;
+      continue;
+    }
     const sendSun = w.balanceSun - TRX_FEE_SUN;
     if (sendSun <= 0) { skipped++; continue; }
 
@@ -838,6 +889,7 @@ export async function sweepTronNative(env: Env, opts?: SweepOpts): Promise<{ swe
         chainId: 'TRON', token: 'TRX', userId: w.userId ?? undefined,
         fromAddress: w.address, toWallet: lbAddress,
         amountMicro: '0', txHash: null, gasFee: null,
+        errCode: 'SWEEP_FAILED', errMsg: String(e?.message ?? e).slice(0, 1000),
         status: 'confirmation_failed',
       });
       failed++;
@@ -1131,8 +1183,18 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
           // 入账已经做完（MUSD 该发的都发了）；是否值得真的广播一笔归集交易（要不要花 gas 自动
           // 充值、要不要签名广播），才看 minUnits（策略 trigger_amount）——币留在用户自己的托管
           // 地址不会丢，攒够阈值下轮自然收走。
-          const minUnits = opts?.minAmountMicro != null && token.decimals === 6 ? opts.minAmountMicro : token.minUnits;
-          if (balance < minUnits) {
+          // Strategy amounts are stored in 6-decimal micro units. BSC stablecoins use
+          // 18 raw decimals, so convert both the normal and immediate thresholds before
+          // comparing them with the token balance returned by balanceOf().
+          const scale = 10n ** BigInt(Math.max(0, token.decimals - 6));
+          const minUnits = opts?.minAmountMicro != null
+            ? opts.minAmountMicro * scale
+            : token.minUnits;
+          const immediateStorageUnits = opts?.immediateStorageAmountMicro != null
+            ? opts.immediateStorageAmountMicro * scale
+            : undefined;
+          const immediate = immediateStorageUnits != null && balance > immediateStorageUnits;
+          if (!immediate && balance < minUnits) {
             console.log(`[WalletSweep:EVM-TOKEN] 💰 ${chain.chainId} ${w.address.slice(0,10)}… ${Number(balance) / 10 ** token.decimals} ${token.symbol} 已入账但低于归集阈值，本轮不广播`);
             return;
           }
@@ -1178,7 +1240,7 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
             authorization_context: auth,
           } as const;
 
-          let result: { hash?: string | null } | null = null;
+          let result: PrivyEvmBroadcastResult | null = null;
           if (sponsorOn) {
             try {
               result = await withTimeout(
@@ -1211,15 +1273,22 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
             );
           }
 
-          // 广播后立刻落库（confirming），回执/实付手续费由 reconciler 异步推进——不在此轮询回执
-          //（回执轮询 6~36s 曾让 HTTP tick 被客户端超时截断，广播成功但账全丢）
-          console.log(`[WalletSweep:EVM-TOKEN] 📤 已广播 ${chain.chainId} ${w.address.slice(0,10)}… ${Number(balance) / 10 ** token.decimals} ${token.symbol} → LB tx=${result.hash}`);
+          const identity = normalizePrivyBroadcastIdentity(result);
+          if (!identity.txHash && !identity.providerTxId) {
+            throw new Error(`Privy sendTransaction returned neither hash nor transaction_id (${chain.chainId}:${token.symbol}:${w.address})`);
+          }
+          // 广播后立刻落库（confirming），回执/实付手续费由 reconciler 异步推进——不在此轮询回执。
+          // Sponsor 返回的 hash 按官方契约为空，必须保存 transaction_id 供后续恢复最终 hash。
+          console.log(`[WalletSweep:EVM-TOKEN] 📤 已广播 ${chain.chainId} ${w.address.slice(0,10)}… ${Number(balance) / 10 ** token.decimals} ${token.symbol} → LB tx=${identity.txHash ?? 'pending-privy-hash'} providerTxId=${identity.providerTxId ?? '-'}`);
           await opts?.sink?.({
             chainId: chain.chainId, token: token.symbol, userId: w.userId ?? undefined,
             fromAddress: w.address, toWallet: lbAddress,
             // 统一折算成 6 位微单位记账（token.decimals 可能为 18，按地板除）
             amountMicro: String(token.decimals >= 6 ? balance / 10n ** BigInt(token.decimals - 6) : balance * 10n ** BigInt(6 - token.decimals)),
-            txHash: result.hash ?? null, gasFee: null,
+            txHash: identity.txHash,
+            providerTxId: identity.providerTxId,
+            userOperationHash: identity.userOperationHash,
+            gasFee: null,
             status: 'on_chain_confirming',
           });
           swept++;
@@ -1229,6 +1298,7 @@ export async function sweepEvmTokens(env: Env, opts?: SweepOpts): Promise<{ swep
             chainId: chain.chainId, token: token.symbol, userId: w.userId ?? undefined,
             fromAddress: w.address, toWallet: lbAddress,
             amountMicro: '0', txHash: null, gasFee: null,
+            errCode: 'SWEEP_FAILED', errMsg: String(e?.message ?? e).slice(0, 1000),
             status: 'confirmation_failed',
           });
           failed++;
@@ -1403,6 +1473,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
     // 提到 try 外层：TronSave 能量租赁实付（sun）——一旦租成功钱就已经付了，即使后面
     // 广播失败也要能在 catch 里把这笔真实成本记下来，不能让 let 作用域困在 try 块内。
     let energyCostSun = '0';
+    let energyProvider: SweepRecord['gasProvider'] = 'unknown';
     try {
       // 先入账再归集，防止 sweep 抢先扫走导致 deposit-monitor 检测不到。
       // ① userId 未知 → 不扫（检测/发币都做不了，扫走=必吞单，与 SOL 路径对齐）
@@ -1435,9 +1506,11 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         skipped++;
         continue;
       }
-      // 入账已经做完（MUSD 该发的都发了）；是否值得真的花钱租能量+广播归集交易，才看
-      // minTrc20（策略 trigger_amount）——币留在用户自己的托管地址不会丢，攒够阈值下轮自然收走。
-      if (balance < minTrc20) {
+      // 入账已经做完（MUSD 该发的都发了）；超出单地址最高存储值时立即归集，
+      // 否则才看 minTrc20（策略 trigger_amount）。
+      const immediate = opts?.immediateStorageAmountMicro != null
+        && balance > opts.immediateStorageAmountMicro;
+      if (!immediate && balance < minTrc20) {
         console.log(`[WalletSweep:TRON-USDT] 💰 ${w.address.slice(0,12)}… ${Number(balance) / 1e6} USDT 已入账但低于归集阈值，本轮不广播`);
         continue;
       }
@@ -1465,6 +1538,22 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         //    必须在租能量「之前」给未激活账户发小额 TRX 激活（已激活则零开销返回）。
         const bw = await ensureBandwidthTrx(w.address, env);
         if (bw.sent) {
+          await opts?.gasSink?.({
+            chainId: 'TRON',
+            txHash: bw.txHash ?? null,
+            txType: 'activation',
+            token: 'TRX',
+            // 激活转账被 Safeheron/节点接受时尚拿不到最终链上手续费；以 null 明确表示未知，
+            // 不能把发给用户的 0.1 TRX 本金冒充 Gas。
+            gasCurrency: 'TRX',
+            gasAmount: null,
+            provider: bw.provider ?? 'unknown',
+            accountKey: bw.accountKey ?? 'tron-sponsor-wallet',
+            accountName: bw.accountName ?? 'TRON Sponsor Wallet',
+            fromAddress: bw.fromAddress ?? null,
+            toWallet: w.address,
+            status: bw.status ?? 'on_chain_confirming',
+          });
           await new Promise(r => setTimeout(r, 15_000)); // 等激活上链（Tron ~3s/块，留余量）
         }
 
@@ -1476,7 +1565,10 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
         const er = await ensureEnergyForCollection(w.address, env, requiredEnergy);
         const st = await checkEnergy(w.address, env).catch(() => null);
         energyReady = er.energyReady || (st?.energy ?? 0) >= requiredEnergy;
-        if (er.action === 'rented' && er.costTrxSun) energyCostSun = er.costTrxSun;
+        if (er.action === 'rented' && er.costTrxSun) {
+          energyCostSun = er.costTrxSun;
+          energyProvider = er.provider ?? 'unknown';
+        }
 
         // 3) 带宽两个来源任一即可：地址自持 ≥1 TRX 烧带宽，或已激活账户的每日免费带宽。
         //    两个都没有时不再给已激活子地址补 2 TRX，避免归集后留下碎片资金；本轮跳过，
@@ -1526,7 +1618,7 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       await opts?.sink?.({
         chainId: 'TRON', token: 'USDT', userId: w.userId ?? undefined,
         fromAddress: w.address, toWallet: lbTronAddress,
-        amountMicro: balance.toString(), txHash: txid, gasFee: energyCostSun !== '0' ? energyCostSun : null,
+        amountMicro: balance.toString(), txHash: txid, gasFee: energyCostSun !== '0' ? energyCostSun : null, gasProvider: energyProvider,
         status: 'on_chain_confirming',
       });
       swept++;
@@ -1540,7 +1632,8 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
       await opts?.sink?.({
         chainId: 'TRON', token: 'USDT', userId: w.userId ?? undefined,
         fromAddress: w.address, toWallet: lbTronAddress ?? '',
-        amountMicro: balance.toString(), txHash: null, gasFee: energyCostSun !== '0' ? energyCostSun : null,
+        amountMicro: balance.toString(), txHash: null, gasFee: energyCostSun !== '0' ? energyCostSun : null, gasProvider: energyProvider,
+        errCode: 'SWEEP_FAILED', errMsg: String(e?.message ?? e).slice(0, 1000),
         status: 'confirmation_failed',
       });
       failed++;
@@ -1557,4 +1650,3 @@ export async function sweepTronUsdt(env: Env, opts?: SweepOpts): Promise<{ swept
 }
 
 // ── 主入口 ────────────────────────────────────────────────────────────────────
-

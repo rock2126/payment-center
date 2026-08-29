@@ -37,7 +37,6 @@
 | 类型 | accountTag | 用途 |
 |------|-----------|------|
 | `hot` | `NONE` | 出金热钱包，Co-Signer 自动审批 |
-| `warm` | `NONE` | 大额归集 / MUSD 预存 |
 | `gas_station` | `NONE` | 链上 Gas 补充 |
 | `user` | `DEPOSIT` | 1用户1钱包，充值专用，`hiddenOnUI: true` |
 
@@ -76,7 +75,6 @@
 | `SAFEHERON_PLATFORM_RSA_PUBLIC_KEY` | Safeheron 平台 RSA 公钥（PEM） |
 | `SAFEHERON_API_BASE_URL` | 默认 `https://safeheron.mulletfinance.xyz`（nginx 反代） |
 | `SAFEHERON_HOT_WALLET_ID` | 热钱包 accountKey |
-| `SAFEHERON_WARM_WALLET_ID` | 温钱包 accountKey |
 
 ---
 

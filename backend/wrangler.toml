@@ -37,7 +37,7 @@ custom_domain = true
 # ✅ Scheduled jobs for data synchronization - Multiple cron triggers
 [triggers]
 crons = [
-  "* * * * *",      # Every minute - pending deposit confirmation only (no wallet-wide scan)
+  "* * * * *",      # Every minute - pending deposit confirmation + max-storage collection scan
   "*/5 * * * *",    # Every 5 minutes - Deposit scan, auto-bridge, swap orders, task retries, wallet consolidation sweep (§5.2)
   "*/10 * * * *",   # Every 10 minutes - Faucet wallet balance monitoring + Lark alerts
   "0 */2 * * *",    # Every 2 hours - Third-party API usage/billing monitoring (Ankr/Jupiter/CatFee/TronSave/TronGrid/CMC)
@@ -84,6 +84,7 @@ FUND_FLOW_AUTH_OPTIONAL = "true"
 # ⚠️ 生产与 test 均开启：存量用户（无 privy-user 映射）才能通过 HTTP fund-flow 与 WS authenticate。
 #    上线后应尽快回填 privy-user 映射并切回 enforce。
 WALLET_OWNERSHIP_ENFORCE = "monitor"
+PENDING_COLLECTION_ALERT_THRESHOLD_USD = "40000"
 
 # Privy Configuration (for TRON wallet creation)
 PRIVY_APP_ID = "cmbzwhjss024vl80oyqt6ege9"
@@ -130,11 +131,12 @@ ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 
 # LB/LD 协议金库地址（Solana）— USDC 归集目标 & 余额监控（新工作空间 Safeheron Mullet Collection）
 LB_LD_SOL_ADDRESS = "2hUzuY8T1hqFQNHTNysEgRocQMYYA9RzndgFZhSou6p3"
-# MUSD 托管钱包地址（Solana）— hot-wallet-monitor.ts 动态巡检迁移用（新工作空间 MUSD Treasury 总储存库）
-MUSD_WALLET_ADDRESS = "C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX"
-# MUSD 五钱包巡检专用 Treasury 地址（cron/wallet-monitor.ts checkMusdWalletBalances）；仅生产配置，
-# test/dev 不设置 → 该环境的巡检报表自动只出 4 个钱包（musd_treasury 不属于六大平台钱包，D1 不落库）
-MUSD_TREASURY_WALLET_ADDRESS = "C51jNvn7Cv2EH924S7fKLcW5ECsTEZn1Kt9F9MtGgLWX"
+# MUSD Directory 是生产自动调拨资金源（Safeheron 内部 Vault）。
+MUSD_WALLET_ADDRESS = "G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX"
+MUSD_TREASURY_WALLET_ADDRESS = "G3ivnfyvkddJVpEamwBx1BPsZnCyCGCRSgfZoJaQ3oKX"
+# MUSD Treasury 自动调拨总闸。上线前先用 `wrangler secret put SAFEHERON_MUSD_TREASURY_WALLET_ID`
+# 注入 Treasury Vault accountKey、配置 Safeheron 内部转账最小权限 policy，再改为 true。
+MUSD_TREASURY_AUTO_TOPUP_ENABLED = "true"
 # MUSD 平台钱包原生 SOL gas 低余额告警阈值
 MUSD_WALLET_SOL_GAS_MIN = "0.01"
 # LB/LD 协议金库地址（EVM: ETH/BSC）— 自动归集 ETH/BNB 原生币 & ERC-20 USDT/USDC（新工作空间 Mullet Collection EVM 地址）
@@ -214,20 +216,18 @@ WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_TRON_L2 # TRON L2: TDZa1t6CTNj1bmGeYrUC2AhNiZr7xn16yC (prod) / TJ9ZM3MPkV1gSwH5dKMtbcx6d3Yo2AK2FG (test)
 # wrangler secret put SAFEHERON_HOT_WALLET_ID_BSC_L2       # BSC L2 accountId
 # wrangler secret put SAFEHERON_HOT_WALLET_ADDRESS_BSC_L2  # BSC L2: 0x27680fD2C0BCB2120D824e948323e03a035B063a
-# Warm wallet
-# wrangler secret put SAFEHERON_WARM_WALLET_ID
-# wrangler secret put SAFEHERON_WARM_WALLET_SOLANA_ADDRESS
 # ⚠️ Gas Wallet（中央 ETH/SOL/TRX 储备，向 backend gas 钱包资助，见 services/safeheron/gas-wallet.service.ts）:
 # prod：中央 Gas Wallet = Mullet TRC20 Gas，属主工作空间/主账户，走主凭证
-#   （SAFEHERON_API_KEY / createTransactionService）。账户 key 在此配置为 var。
+#   （SAFEHERON_API_KEY / createTransactionService）。账户 key 用生产专用 secret：
+#   wrangler secret put PROD_SAFEHERON_GAS_ACCOUNT_KEY --env=""
 #   CatFee 能量租赁资助从该中央钱包出，目标 = CATFEE_RECHARGE_ADDRESS。
 # test/dev：中央 Gas Wallet = SAFEHERON_GAS_ACCOUNT_KEY（secret），走隔离的 Gas 专用凭证
 #   （SAFEHERON_GAS_API_KEY / createGasTransactionService）。
 # wrangler secret put SAFEHERON_GAS_API_KEY               # Gas Wallet 专用 API Key（仅 test/dev）
 # wrangler secret put SAFEHERON_GAS_RSA_PRIVATE_KEY       # 己方为该 Key 生成的 RSA 私钥（PEM）
 # wrangler secret put SAFEHERON_GAS_PLATFORM_PUBLIC_KEY   # Safeheron 为该 Key 下发的平台公钥（PEM）
-# 中央 Gas Wallet accountKey：prod 用 var（下方），test/dev 用 wrangler secret put SAFEHERON_GAS_ACCOUNT_KEY
-SAFEHERON_GAS_ACCOUNT_KEY = "accountsqmgp3e0hozlrtics8184d62359f8002"
+# 中央 Gas Wallet accountKey：prod 用 PROD_SAFEHERON_GAS_ACCOUNT_KEY secret；
+# test/dev 用各自环境的 SAFEHERON_GAS_ACCOUNT_KEY secret。不要放回顶层 vars，避免跨环境继承误导。
 # GAS_WALLET_ETH/SOL_TARGET_ADDRESS 固定 backend faucet/sponsor 地址；TRX 指向 CatFee 充值地址；对应 TARGET_WHITELIST_KEY 必须是已审批白名单
 GAS_WALLET_ETH_TARGET_ADDRESS = "0x1871eaaa7c53194bde15d2948867e86143c8c820"
 GAS_WALLET_SOL_TARGET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
@@ -241,7 +241,7 @@ GAS_WALLET_SOL_TARGET_MIN = "0.01"
 GAS_WALLET_TRX_MIN = "100"
 GAS_WALLET_TRX_TOPUP = "10"
 GAS_WALLET_TRX_TARGET_MIN = "10"
-GAS_WALLET_AUTO_TOPUP_ENABLED = "true"  # 自动从 Gas Wallet 资助目标；缺少账户或白名单配置时仍会拒绝转账
+GAS_WALLET_AUTO_TOPUP_ENABLED = "false" # 默认仅监控；完成账户/白名单/限额验收后再显式开启
 # ⚠️ Lark Webhook (for alerts):
 # wrangler secret put LARK_WEBHOOK_URL
 # ⚠️ Tron Energy APIs:
@@ -377,6 +377,7 @@ crons = []
 
 [env.development.vars]
 NODE_ENV = "development"
+PENDING_COLLECTION_ALERT_THRESHOLD_USD = "40000"
 # 出金分级闸门阈值（与顶层同值；vars 不继承，缺了会弹部署 warning，代码兜底也是 100）
 WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # 2026-07-18 起 dev 与 test 共用独立 Privy App（cmrpy5qfi，单 quorum），不再借生产 App；
@@ -393,6 +394,9 @@ ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 #   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
 MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
+# dev 不借用生产 Treasury；需要联调时单独配置该环境的 Vault 与 secret。
+MUSD_TREASURY_WALLET_ADDRESS = ""
+MUSD_TREASURY_AUTO_TOPUP_ENABLED = "false"
 MUSD_WALLET_SOL_GAS_MIN = "0.01"
 LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"
 LB_LD_TRON_ADDRESS = "TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg"
@@ -475,7 +479,7 @@ custom_domain = true
 # 测试环境保留与生产一致的 cron，用于验证入金、归集及金库漏账自愈全流程
 [env.test.triggers]
 crons = [
-  "* * * * *",      # Every minute - pending deposit confirmation only (no wallet-wide scan)
+  "* * * * *",      # Every minute - pending deposit confirmation + max-storage collection scan
   "*/5 * * * *",    # Every 5 minutes - Deposit scan, auto-bridge, swap orders, task retries, wallet consolidation sweep (§5.2)
   "*/10 * * * *",   # Every 10 minutes - Faucet wallet balance monitoring + Lark alerts
   "0 */2 * * *",    # Every 2 hours - Third-party API usage/billing monitoring (Ankr/Jupiter/CatFee/TronSave/TronGrid/CMC)
@@ -493,6 +497,7 @@ WEBSOCKET_DEPOSIT_AUTH_OPTIONAL = "true"
 FUND_FLOW_AUTH_OPTIONAL = "true"
 # 钱包归属校验逃生阀（与生产同值）：monitor 放宽「查不到 privy-user 映射」的存量数据缺口
 WALLET_OWNERSHIP_ENFORCE = "monitor"
+PENDING_COLLECTION_ALERT_THRESHOLD_USD = "40000"
 # 出金分级闸门阈值（与顶层同值；vars 不继承，缺了会弹部署 warning，代码兜底也是 100）
 WITHDRAW_L1_SINGLE_LIMIT_USD = "100"
 # 2026-07-18 起 test 用独立 Privy App（与生产 cmbzwhjss… 隔离）；配套 secret：PRIVY_APP_SECRET
@@ -539,9 +544,10 @@ ANKR_WHITELIST_DOMAIN = "https://api.mulletfinance.xyz"
 #   因此不再以 [vars] 形式入库。改用：wrangler secret put TASK_ALERT_WEBHOOK_URL [--env <env>]
 #   未设置时代码跳过发送并打一条 warning（绝不回退到硬编码 URL）。
 LB_LD_SOL_ADDRESS = "FtH8Zw5Jzpg9inMrMoff9GAeP58TVUPDMe2S3HoD9NPh"
-MUSD_WALLET_ADDRESS = "9GCWYdcSMwzLkB4b2ppVbEiMihE7vYP9y9t7DhpeSz3Y"
-# test 不监控生产 Treasury；空值保留 wallet-monitor 的跳过语义并避免 vars 继承警告。
-MUSD_TREASURY_WALLET_ADDRESS = ""
+MUSD_WALLET_ADDRESS = "6zzmxzym3nFRxPXkNthaRBE63rzfgAkhPVhyhA6SsA2Z"
+# test MUSD Directory（Safeheron Vault accountsssuo…）的 Solana/MUSD 地址。
+MUSD_TREASURY_WALLET_ADDRESS = "6zzmxzym3nFRxPXkNthaRBE63rzfgAkhPVhyhA6SsA2Z"
+MUSD_TREASURY_AUTO_TOPUP_ENABLED = "true"
 MUSD_WALLET_SOL_GAS_MIN = "0.01"
 LB_LD_EVM_ADDRESS = "0xCB0fAfEA45532865dbeb8F5C74289D019C093126"
 LB_LD_TRON_ADDRESS = "TUUtxxse8DBHCyffor9X5cDZTQurH3AwPg"
@@ -583,7 +589,7 @@ CATFEE_RECHARGE_ADDRESS = "TGJwxxTFPeveuAdzduWY7M8LGJjNocuNMr"
 # Safeheron Gas Service（USDT 预付，能量租赁备用通道）单日余额告警阈值（USD），低于触发 Lark 告警
 SAFEHERON_GAS_SERVICE_MIN_USD = "50"
 # Privy Gas Sponsorship 消耗监控：钱包列表从 D1 user_deposit_addresses 动态查询（SOL/ETH），无需静态配置
-GAS_WALLET_AUTO_TOPUP_ENABLED = "true" # 自动从 Gas Wallet 资助目标；缺少账户或白名单配置时仍会拒绝转账
+GAS_WALLET_AUTO_TOPUP_ENABLED = "false" # 默认仅监控；完成账户/白名单/限额验收后再显式开启
 AWS_KMS_REGION = "ap-east-1"
 MULTI_SIGNER_MODE = "single"
 MULTI_SIGNER_ENABLED = "privy,kms"

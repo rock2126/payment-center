@@ -17,6 +17,7 @@ import { PlatformWalletType } from '../services/platform-wallet';
 import { payoutMusdFromPlatform, parseMusdPayoutAmount } from '../services/platform-payout';
 import { createTask, markProcessing, markFailed } from '../services/taskLog';
 import { isAmountError } from '../utils/amount';
+import { buildSafeheronCustomerRef } from '../services/safeheron/transaction.service';
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -69,6 +70,7 @@ app.post('/grant', async (c) => {
         const r = await payoutMusdFromPlatform(
           c.env, PlatformWalletType.MUSD_ACTIVITY, item.tradeAccountId, amountMicro,
           `Activity reward ${activityId ?? ''} ${item.rewardType ?? ''}`.trim(),
+          await buildSafeheronCustomerRef('activity', taskNo),
         );
         await markProcessing(db, taskNo, r.txHash); // Safeheron：等回调翻 confirmed
         results.push({ tradeAccountId: item.tradeAccountId, amount: item.amount, txHash: r.txHash, taskNo, ok: true });
