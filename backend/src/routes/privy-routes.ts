@@ -70,6 +70,40 @@ function microToDecimal(micro: bigint): string {
   return `${neg ? '-' : ''}${int}${frac ? `.${frac}` : ''}`;
 }
 
+export function selectSafeheronWithdrawalTier(
+  netAmountMicro: bigint,
+  thresholdMicro: bigint,
+): 'L1' | 'L2' {
+  return netAmountMicro >= thresholdMicro ? 'L2' : 'L1';
+}
+
+async function resolveSafeheronTierThresholdMicro(
+  env: Env,
+  chain: string,
+  tokenSymbol: string,
+): Promise<bigint> {
+  const fallback = decimalToMicro(String((env as any).WITHDRAW_L1_SINGLE_LIMIT_USD ?? '100')) ?? 100_000_000n;
+  const db = env.D1_SAFEHERON_DATABASE;
+  if (!db) return fallback;
+
+  const chainNetwork: Record<string, string> = {
+    solana: 'Solana', ethereum: 'Ethereum', tron: 'Tron', bsc: 'BSC',
+  };
+  try {
+    const row = await db.prepare(`
+      SELECT auto_approval_amount AS amount
+        FROM deposit_withdraw_config
+       WHERE lower(chain_network) = lower(?) AND upper(currency) = upper(?)
+       ORDER BY updated_at DESC LIMIT 1
+    `).bind(chainNetwork[chain] ?? chain, tokenSymbol).first<{ amount: string }>();
+    const configured = decimalToMicro(row?.amount ?? '');
+    return configured && configured > 0n ? configured : fallback;
+  } catch (error: any) {
+    console.warn(`[Withdraw:Safeheron] 读取 L1/L2 阈值失败，回退默认值: ${error?.message ?? error}`);
+    return fallback;
+  }
+}
+
 /** 出金付款腿在途（上一次广播结果未知）——调用方回 409，不得重播 */
 class PayoutInFlightError extends Error {}
 
@@ -832,13 +866,17 @@ export function createCoboRoutes() {
           const coinKey = SF_COIN_KEY[detectedChain]?.[sfTokenSymbol] ?? 'USDC_SPLTOKEN_SOLANA_MAINNET';
           const chainType = SF_CHAIN_TYPE[detectedChain] ?? 'SOL';
 
-          // L1/L2 路由：检查 fromAddress 是否匹配 L2 热钱包地址
-          // Java 已按金额阈值（< 阈值→L1, >= 阈值→L2；阈值默认 1亿，正常一律 L1）选好 fromAddress 传过来
+          // L1/L2 必须按 Safeheron 实际付款净额选择。Java 传入的 fromAddress 是按毛额选择，
+          // 边界单（如毛额 100、手续费 0.2、净额 99.8）会被送入 L2，但 Safeheron L2
+          // 策略要求 >=100，最终报 9028/NO_MATCHING_RULE_FOUND。Backend 在最终金额确定后重选。
           const envAny = c.env as any;
           const l2Keys = SF_WALLET_KEYS_L2[detectedChain];
-          const l2AddrCandidate: string | undefined = l2Keys ? envAny[l2Keys[1]] : undefined;
-          const useL2 = !!l2AddrCandidate && !!fromAddress &&
-            l2AddrCandidate.toLowerCase() === fromAddress.toLowerCase();
+          const tierThresholdMicro = await resolveSafeheronTierThresholdMicro(c.env, detectedChain, sfTokenSymbol);
+          const netAmountMicro = decimalToMicro(netWithdrawAmount);
+          if (netAmountMicro === null || netAmountMicro <= 0n) {
+            return c.json({ success: false, error: `Invalid net withdrawal amount: ${netWithdrawAmount}` }, 400);
+          }
+          const useL2 = selectSafeheronWithdrawalTier(netAmountMicro, tierThresholdMicro) === 'L2';
           const [walletIdKey, walletAddrKey] = useL2
             ? (l2Keys ?? SF_WALLET_KEYS[detectedChain] ?? ['SAFEHERON_HOT_WALLET_ID', 'SAFEHERON_HOT_WALLET_ADDRESS'])
             : (SF_WALLET_KEYS[detectedChain] ?? ['SAFEHERON_HOT_WALLET_ID', 'SAFEHERON_HOT_WALLET_ADDRESS']);
@@ -846,7 +884,7 @@ export function createCoboRoutes() {
           const hotWalletId: string | undefined = envAny[walletIdKey];
           const hotWalletAddress: string | undefined = envAny[walletAddrKey];
 
-          console.log(`[Withdraw:Safeheron] chain=${detectedChain} tier=${useL2 ? 'L2' : 'L1'} fromAddress=${fromAddress} walletIdKey=${walletIdKey}`);
+          console.log(`[Withdraw:Safeheron] chain=${detectedChain} tier=${useL2 ? 'L2' : 'L1'} gross=${amount} net=${netWithdrawAmount} threshold=${microToDecimal(tierThresholdMicro)} inputFrom=${fromAddress} walletIdKey=${walletIdKey}`);
 
           if (!hotWalletId || !hotWalletAddress) {
             return c.json({ success: false, error: `Safeheron hot wallet not configured for chain: ${detectedChain} tier:${useL2 ? 'L2' : 'L1'} (${walletIdKey} / ${walletAddrKey})` }, 500);
