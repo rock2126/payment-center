@@ -206,6 +206,7 @@ export interface Env {
 	MPC_SIGN_PAYOUT_ENABLED?: string;    // 'true' → changeType=4/6 平台发放走自拼交易+MPC Sign(memo 上链)；9028 未开通自动回落托管转账
 	MPC_PAYOUT_INTENT_MAX_AGE_MS?: string; // Co-Signer 1/1 自动审批 intent 最长有效期，默认 24h
 	WITHDRAWAL_PROVIDER?: string;        // 'privy' (default) | 'safeheron' — controls Step 2 chain-out in /api/v1/withdraw
+	WITHDRAW_L1_SINGLE_LIMIT_USD?: string; // Safeheron L1/L2 净额分档回退阈值；优先使用 D1 auto_approval_amount，默认 100
 	SAFEHERON_HOT_WALLET_ID?: string;
 	SAFEHERON_HOT_WALLET_ADDRESS?: string;
 	SAFEHERON_HOT_WALLET_ID_TRON?: string;

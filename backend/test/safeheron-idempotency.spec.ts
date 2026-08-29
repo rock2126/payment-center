@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   assertSafeheronIdempotencyMatch,
+  canRebindRejectedPolicyPlaceholder,
   SafeheronIdempotencyConflictError,
   SafeheronTransactionService,
 } from '../src/services/safeheron/transaction.service';
@@ -40,6 +41,28 @@ describe('Safeheron transaction idempotency identity', () => {
       allowLegacyEmptyDestination: true,
     })).not.toThrow();
     expect(() => assertSafeheronIdempotencyMatch('legacy-key', legacy, existing)).toThrow();
+  });
+
+  it('only allows a source-tier rebind after an explicit unmatched-policy rejection', () => {
+    const rejectedL2 = {
+      ...existing,
+      walletId: 'l2-wallet',
+      safeheronTxId: null,
+      status: 'failed',
+      subStatus: 'NO_MATCHING_RULE_FOUND',
+    };
+    expect(canRebindRejectedPolicyPlaceholder(rejectedL2, {
+      ...existing,
+      walletId: 'l1-wallet',
+    })).toBe(true);
+    expect(canRebindRejectedPolicyPlaceholder({ ...rejectedL2, status: 'pending' }, {
+      ...existing,
+      walletId: 'l1-wallet',
+    })).toBe(false);
+    expect(canRebindRejectedPolicyPlaceholder({ ...rejectedL2, safeheronTxId: 'created-tx' }, {
+      ...existing,
+      walletId: 'l1-wallet',
+    })).toBe(false);
   });
 
   it('refuses an internal Vault transfer when customerRefId cannot be persisted first', async () => {

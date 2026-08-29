@@ -14,6 +14,7 @@ import { eq, and } from 'drizzle-orm';
 import Decimal from 'decimal.js';
 import * as schema from '../../database/safeheron-schema';
 import type { Env } from '../../index';
+import { SafeheronProviderError } from './errors';
 
 export type TransactionStatus =
   | 'pending'
@@ -64,6 +65,25 @@ export interface SafeheronTransactionIdentity {
   amount: string;
   coin: string;
   chainType: string;
+}
+
+export function canRebindRejectedPolicyPlaceholder(
+  existing: SafeheronTransactionIdentity & {
+    safeheronTxId?: string | null;
+    status: string;
+    subStatus?: string | null;
+  },
+  expected: SafeheronTransactionIdentity,
+): boolean {
+  let amountMatches = existing.amount === expected.amount;
+  try { amountMatches = new Decimal(existing.amount).eq(new Decimal(expected.amount)); } catch { /* 保留严格比较 */ }
+  return !existing.safeheronTxId
+    && existing.status === 'failed'
+    && existing.subStatus === 'NO_MATCHING_RULE_FOUND'
+    && existing.toAddress === expected.toAddress
+    && amountMatches
+    && existing.coin === expected.coin
+    && existing.chainType === expected.chainType;
 }
 
 /** 同一 customerRefId 只能重试完全相同的资金指令，禁止换金额/币种/来源/目标复用。 */
@@ -176,13 +196,16 @@ export class SafeheronTransactionService {
         const row = existing[0]!;
         let amountMatches = row.amount === params.amount;
         try { amountMatches = new Decimal(row.amount).eq(new Decimal(params.amount)); } catch { /* 保留严格比较结果 */ }
-        const immutableMatches = row.walletId === params.walletId
-          && row.fromAddress === params.fromAddress
-          && row.toAddress === params.toAddress
+        const sameTransfer = row.toAddress === params.toAddress
           && amountMatches
           && row.coin === params.coin
           && row.chainType === params.chainType;
-        if (!immutableMatches) {
+        const sourceMatches = row.walletId === params.walletId && row.fromAddress === params.fromAddress;
+        // Safeheron 明确拒绝且未创建 tx 的策略缺口可安全改绑 L1/L2 来源。
+        // 典型场景：Java 按毛额 100 选 L2，Backend 净额 99.8 应重选 L1。
+        // 只有 NO_MATCHING_RULE_FOUND + 无 safeheronTxId 才允许；未知结果绝不改绑，避免双付。
+        const canRebindSource = canRebindRejectedPolicyPlaceholder(row, params);
+        if (!sameTransfer || (!sourceMatches && !canRebindSource)) {
           throw new Error(`[Safeheron] txKey=${txKey} 已绑定另一笔交易，拒绝复用（钱包/地址/金额/币种/链必须完全一致）`);
         }
         if (row.safeheronTxId) {
@@ -197,6 +220,15 @@ export class SafeheronTransactionService {
             chainType: row.chainType,
             walletId: row.walletId,
           };
+        }
+        if (!sourceMatches) {
+          await this.db.update(schema.safeheronTransactions).set({
+            walletId: params.walletId,
+            fromAddress: params.fromAddress,
+            status: 'pending',
+            subStatus: null,
+            updatedAt: new Date(),
+          }).where(eq(schema.safeheronTransactions.txKey, txKey));
         }
         // 占位行存在但未建成单 → 复用它重试创建（下方跳过 insert，避免唯一键冲突）
         placeholderExists = true;
@@ -223,19 +255,31 @@ export class SafeheronTransactionService {
     }
 
     // v3 endpoint with correct param names per official docs
-    const data = await this.client.post<{ txKey: string; transactionStatus?: string }>('/v3/transactions/create', {
-      sourceAccountKey: params.walletId,
-      sourceAccountType: 'VAULT_ACCOUNT',
-      destinationAccountType: 'ONE_TIME_ADDRESS',
-      destinationAddress: params.toAddress,
-      coinKey: params.coin,
-      txAmount: params.amount,
-      customerRefId: txKey,
-      note: (params.note ?? 'Platform transfer').slice(0, 180),
-      txFeeLevel: 'MIDDLE',
-      failOnContract: false,
-      failOnAml: true,
-    });
+    let data: { txKey: string; transactionStatus?: string };
+    try {
+      data = await this.client.post<{ txKey: string; transactionStatus?: string }>('/v3/transactions/create', {
+        sourceAccountKey: params.walletId,
+        sourceAccountType: 'VAULT_ACCOUNT',
+        destinationAccountType: 'ONE_TIME_ADDRESS',
+        destinationAddress: params.toAddress,
+        coinKey: params.coin,
+        txAmount: params.amount,
+        customerRefId: txKey,
+        note: (params.note ?? 'Platform transfer').slice(0, 180),
+        txFeeLevel: 'MIDDLE',
+        failOnContract: false,
+        failOnAml: true,
+      });
+    } catch (error) {
+      if (error instanceof SafeheronProviderError && error.providerCode === 9028) {
+        await this.db.update(schema.safeheronTransactions).set({
+          status: 'failed',
+          subStatus: 'NO_MATCHING_RULE_FOUND',
+          updatedAt: new Date(),
+        }).where(eq(schema.safeheronTransactions.txKey, txKey));
+      }
+      throw error;
+    }
 
     // 更新 D1：补充 Safeheron 返回的 txKey
     if (this.db) {
