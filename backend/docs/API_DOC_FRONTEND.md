@@ -3104,7 +3104,7 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `txHash` | string | 按TxHash模糊搜索 |
 | `fromAddress` | string | 按发起地址模糊搜索 |
 | `toAddress` | string | 按接收地址模糊搜索 |
-| `type` | string | `issue`(发放)/`recycle`(回收)/`agent_rebate`(代理商返佣提现)/`activity`(活动支出)/`adjustment`(调账)/`other`(其他) |
+| `type` | string | `issue`(发放)/`recycle`(回收)/`treasury_topup`(Treasury 自动补水)/`trade_settlement`(交易结算)/`agent_rebate`(代理商返佣提现)/`activity`(活动支出)/`adjustment`(调账)/`other`(其他) |
 | `status` | string | `pending_packing`/`packing_failed`/`packing_success`/`on_chain_confirming`/`confirmed`/`confirmation_failed` |
 | `current` | number | 页码，默认 1 |
 | `pageSize` | number | 每页条数，默认 20 |
@@ -3119,8 +3119,8 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `toAddress` | 接收地址 |
 | `amount` | 交易数量（MUSD） |
 | `gasFee` | Gas费（SOL） |
-| `type` | 类型（英文）：`issue`/`recycle`/`agent_rebate`/`activity`/`adjustment`/`other` |
-| `uiType` | 类型（中文）：发放/回收/代理商返佣提现/活动支出/调账/其他 |
+| `type` | 类型（英文）：`issue`/`recycle`/`treasury_topup`/`trade_settlement`/`agent_rebate`/`activity`/`adjustment`/`other` |
+| `uiType` | 类型（中文）：发放/回收/Treasury 自动补水/交易结算/代理商返佣提现/活动支出/调账/其他 |
 | `status` | 状态（英文） |
 | `uiStatus` | 状态（中文）：待打包/打包失败/打包成功待确认/链上确认中/确认完成/确认失败 |
 | `tradedAt` | 交易时间（ms） |

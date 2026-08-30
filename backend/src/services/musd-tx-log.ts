@@ -43,7 +43,7 @@ export interface RecordMusdTxEntry {
   tradeAccountId?: string | null;
   relatedOrderId?: string | null;
   status?: 'on_chain_confirming' | 'confirmed' | 'confirmation_failed';
-  /** 业务类型 issue/recycle/agent_rebate/activity/other；缺省 null，由 cron 按平台钱包地址分类 */
+  /** 业务类型 issue/recycle/treasury_topup/trade_settlement/agent_rebate/activity/adjustment/other；缺省 null，由 cron 分类 */
   type?: string | null;
   /** 交易时间 ms，缺省取当前时间 */
   tradedAt?: number;
@@ -194,17 +194,19 @@ export async function backfillMusdIssuanceTxs(env: Env): Promise<{ scanned: numb
  * 回填 Safeheron 侧全部 MUSD 流水（safeheron_transactions，coin=MUSD）：
  * 覆盖入金发放（musd_manager）、结算盈利（musd_ld）、代理返佣（musd_agent）、
  * 活动支出（musd_activity）——这些平台钱包转出都走 Safeheron，不经过 musd.ts。
- * NOT EXISTS 增量；类型留 null 由 classifyMusdTxTypes 统一分类。
+ * NOT EXISTS 增量；Treasury 自动补水按 tx_key 直接落 treasury_topup，其他类型留 null
+ * 由 classifyMusdTxTypes 统一分类。
  */
 export async function backfillSafeheronMusdTxs(env: Env): Promise<{ inserted: number }> {
   if (!env.D1_SAFEHERON_DATABASE) return { inserted: 0 };
   const now = Date.now();
   const r = await env.D1_SAFEHERON_DATABASE.prepare(`
-    INSERT INTO musd_transactions (signature, tx_hash, from_address, to_address, amount, status, traded_at, created_at, updated_at)
+    INSERT INTO musd_transactions (signature, tx_hash, from_address, to_address, amount, status, type, traded_at, created_at, updated_at)
     SELECT sf.tx_hash, sf.tx_hash, sf.from_address, sf.to_address,
            CAST(CAST(ROUND(CAST(sf.amount AS REAL) * 1000000) AS INTEGER) AS TEXT),
            CASE sf.status WHEN 'success' THEN 'confirmed' WHEN 'failed' THEN 'confirmation_failed'
                           WHEN 'rejected' THEN 'confirmation_failed' ELSE 'on_chain_confirming' END,
+           CASE WHEN sf.tx_key LIKE 'musdtopup\\_%' ESCAPE '\\' THEN 'treasury_topup' ELSE NULL END,
            sf.updated_at, ?1, ?1
     FROM safeheron_transactions sf
     WHERE sf.coin LIKE '%MUSD%' AND sf.tx_hash IS NOT NULL AND sf.tx_hash != ''
@@ -263,7 +265,10 @@ export async function backfillMissingGasFees(env: Env): Promise<{ scanned: numbe
 }
 
 /**
- * 按平台钱包地址给 type IS NULL 的交易分类（一次 UPDATE）：
+ * 给未分类交易分类，并纠正历史上被归为 other 的 Treasury 自动补水（一次 UPDATE）：
+ *   safeheron_transactions.tx_key 以 musdtopup_ 开头 → treasury_topup（Treasury 自动补水）
+ *     ——该路径是 Safeheron Vault→Vault 内部调拨，from_address 可能为空，to_address 是
+ *     Safeheron accountKey 而非链上地址，不能依赖地址分类。
  *   safeheron_transactions.tx_key 以 adjust_ 开头 → adjustment（调账，无论正负方向）
  *     ——法币入金(fiat_deposit)/出金(fiat_withdrawal) 和资金调账(adjustment) 都走同一个
  *     musd_manager 钱包，仅凭地址无法区分；调账在 platform-payout.ts createTransaction
@@ -292,6 +297,10 @@ export async function classifyMusdTxTypes(env: Env): Promise<{ classified: numbe
     UPDATE musd_transactions SET type = CASE
         WHEN EXISTS (
           SELECT 1 FROM safeheron_transactions sf
+          WHERE sf.tx_hash = musd_transactions.signature AND sf.tx_key LIKE 'musdtopup\\_%' ESCAPE '\\'
+        ) THEN 'treasury_topup'
+        WHEN EXISTS (
+          SELECT 1 FROM safeheron_transactions sf
           WHERE sf.tx_hash = musd_transactions.signature AND sf.tx_key LIKE 'adjust\\_%' ESCAPE '\\'
         ) THEN 'adjustment'
         WHEN from_address = ?1 THEN 'agent_rebate'
@@ -303,7 +312,12 @@ export async function classifyMusdTxTypes(env: Env): Promise<{ classified: numbe
         WHEN from_address IS NULL OR from_address = ?3 THEN 'issue'
         ELSE 'other' END,
       updated_at = ?5
-    WHERE type IS NULL
+    WHERE type IS NULL OR (
+      type != 'treasury_topup' AND EXISTS (
+        SELECT 1 FROM safeheron_transactions sf
+        WHERE sf.tx_hash = musd_transactions.signature AND sf.tx_key LIKE 'musdtopup\\_%' ESCAPE '\\'
+      )
+    )
   `).bind(
     addr(agent, '__NO_AGENT__'),
     addr(activity, '__NO_ACTIVITY__'),

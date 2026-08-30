@@ -5374,6 +5374,7 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
     const typeBreakdown = [
       typeRow('issue', '入金'),
       typeRow('recycle', '出金'),
+      typeRow('treasury_topup', 'Treasury 自动补水'),
       typeRow('trade_settlement', '交易结算'),
       typeRow('agent_rebate', '代理商返佣提现'),
       typeRow('activity', '活动'),
@@ -5536,7 +5537,7 @@ tradePaymentRoutes.get('/assets/musd', async (c) => {
         safeheronStorage: safeheronStorage.toFixed(4),
         userWalletBalance:   userWalletBalance.toFixed(4), // 仅平台内用户（userId 可映射）的链上持有
         unattributedBalance: unattributedBalance.toFixed(4), // 映射不到用户的链上持有（测试期/外部地址）
-        typeBreakdown,   // 按类型交易量：入金/出金/交易结算/代理返佣/活动/其他
+        typeBreakdown,   // 按类型交易量：入金/出金/Treasury 自动补水/交易结算/代理返佣/活动/其他
         successRate:     successRate == null ? null : successRate.toFixed(1), // 链上交易成功率（%）
         onchainStats: { confirmedCount, failedCount, pendingCount },
         updatedAt:           Date.now(),
@@ -5613,7 +5614,7 @@ tradePaymentRoutes.post('/assets/musd/auto-topup/run', async (c) => {
  * GET /assets/musd/transactions
  * MUSD 交易记录分页列表（Tab1: 交易记录）
  * Query: signature, txHash, fromAddress, toAddress, type, status, current, pageSize
- *   type: issue(发放) | recycle(回收) | trade_settlement(交易结算) |
+ *   type: issue(发放) | recycle(回收) | treasury_topup(Treasury 自动补水) | trade_settlement(交易结算) |
  *         agent_rebate(代理商返佣提现) | activity(活动支出) | other(其他)
  */
 tradePaymentRoutes.get('/assets/musd/transactions', async (c) => {
@@ -5739,6 +5740,7 @@ tradePaymentRoutes.get('/assets/musd/transactions', async (c) => {
     const typeLabel: Record<string, string> = {
       issue:        '发放',
       recycle:      '回收',
+      treasury_topup: 'Treasury 自动补水',
       trade_settlement: '交易结算',
       agent_rebate: '代理商返佣提现',
       activity:     '活动支出',

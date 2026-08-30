@@ -475,7 +475,16 @@ function MusdView() {
       { key: 'transactions', label: '交易明细', children: <ProCard loading={txRequest.loading}>
         <Form form={txForm} layout="inline" onFinish={(values) => { const range = values.range; setTxParams({ ...values, range: undefined, startTime: range?.[0]?.valueOf(), endTime: range?.[1]?.valueOf(), current: 1, pageSize: 20 }) }} style={{ marginBottom: 16 }}>
           <Form.Item name="txHash" label="TxHash"><Input allowClear /></Form.Item><Form.Item name="userId" label="用户 / 账户"><Input allowClear /></Form.Item>
-          <Form.Item name="type" label="类型"><Select allowClear style={{ width: 160 }} options={['issue', 'recycle', 'trade_settlement', 'agent_rebate', 'activity', 'other'].map((value) => ({ value, label: value }))} /></Form.Item>
+          <Form.Item name="type" label="类型"><Select allowClear style={{ width: 180 }} options={[
+            { value: 'issue', label: '发放' },
+            { value: 'recycle', label: '回收' },
+            { value: 'treasury_topup', label: 'Treasury 自动补水' },
+            { value: 'trade_settlement', label: '交易结算' },
+            { value: 'agent_rebate', label: '代理商返佣提现' },
+            { value: 'activity', label: '活动支出' },
+            { value: 'adjustment', label: '调账' },
+            { value: 'other', label: '其他' },
+          ]} /></Form.Item>
           <Form.Item name="status" label="状态"><Select allowClear style={{ width: 160 }} options={['confirmed', 'on_chain_confirming', 'confirmation_failed', 'packing_failed'].map((value) => ({ value, label: value }))} /></Form.Item>
           <Form.Item name="range" label="时间"><DatePicker.RangePicker showTime /></Form.Item><Button type="primary" htmlType="submit">查询</Button>
         </Form>

@@ -796,9 +796,9 @@ export const musdTransactions = sqliteTable("musd_transactions", {
   relatedOrderId: text("related_order_id"),              // 关联业务订单/流水号
   // status: pending_packing | packing_failed | packing_success | on_chain_confirming | confirmed | confirmation_failed
   status:      text("status").notNull().default("pending_packing"),
-  // type: issue(发放) | recycle(回收) | trade_settlement(交易结算) |
-  //       agent_rebate(代理商返佣提现) | activity(活动支出) | other(其他)
-  // 广播时可为 null，由 cron classifyMusdTxTypes 按平台钱包地址分类
+  // type: issue(发放) | recycle(回收) | treasury_topup(Treasury自动补水) | trade_settlement(交易结算) |
+  //       agent_rebate(代理商返佣提现) | activity(活动支出) | adjustment(调账) | other(其他)
+  // 广播时可为 null，由 cron classifyMusdTxTypes 按 tx_key 与平台钱包地址分类
   type:        text("type"),
   tradedAt:    integer("traded_at"),                     // 交易时间 ms
   createdAt:   integer("created_at").notNull().$defaultFn(() => Date.now()),
