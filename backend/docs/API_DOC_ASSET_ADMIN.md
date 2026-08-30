@@ -1195,7 +1195,7 @@ EVM Gas Sponsorship 的广播响应允许暂时没有链上 `txHash`。后端会
 |------|------|
 | `id` | 记录主键（供 8.3 重发引用） |
 | `signature` / `txHash` | Solana 交易签名（两字段同值） |
-| `fromAddress` / `toAddress` | 发起 / 接收地址（mint 的 from、burn 的 to 为 `null`） |
+| `fromAddress` / `toAddress` | 发起 / 接收地址（mint 的 from、burn 的 to 为 `null`；`treasury_topup` 返回 Treasury 与目标平台钱包的真实 Solana 地址，不返回 Safeheron accountKey） |
 | `amount` | 交易数量（MUSD） |
 | `gasFee` | Gas 费（SOL；Safeheron 代付为 `null`） |
 | `gasFeeUsd` | `gasFee` 按本次查询时刻 SOL/USD 现货价折算；`gasFee=null` 或价格不可用时为 `null` |

@@ -202,7 +202,19 @@ export async function backfillSafeheronMusdTxs(env: Env): Promise<{ inserted: nu
   const now = Date.now();
   const r = await env.D1_SAFEHERON_DATABASE.prepare(`
     INSERT INTO musd_transactions (signature, tx_hash, from_address, to_address, amount, status, type, traded_at, created_at, updated_at)
-    SELECT sf.tx_hash, sf.tx_hash, sf.from_address, sf.to_address,
+    SELECT sf.tx_hash, sf.tx_hash,
+           CASE WHEN sf.tx_key LIKE 'musdtopup\\_%' ESCAPE '\\'
+                THEN COALESCE(NULLIF(?2, ''), sf.from_address) ELSE sf.from_address END,
+           CASE WHEN sf.tx_key LIKE 'musdtopup\\_%' ESCAPE '\\'
+                THEN COALESCE((
+                  SELECT pw.address
+                  FROM musd_treasury_topup_records tr
+                  JOIN platform_wallets pw ON pw.type = tr.wallet_type
+                  WHERE tr.customer_ref_id = sf.tx_key
+                  ORDER BY CASE WHEN pw.status = 'active' THEN 0 ELSE 1 END, pw.id DESC
+                  LIMIT 1
+                ), sf.to_address)
+                ELSE sf.to_address END,
            CAST(CAST(ROUND(CAST(sf.amount AS REAL) * 1000000) AS INTEGER) AS TEXT),
            CASE sf.status WHEN 'success' THEN 'confirmed' WHEN 'failed' THEN 'confirmation_failed'
                           WHEN 'rejected' THEN 'confirmation_failed' ELSE 'on_chain_confirming' END,
@@ -212,7 +224,7 @@ export async function backfillSafeheronMusdTxs(env: Env): Promise<{ inserted: nu
     WHERE sf.coin LIKE '%MUSD%' AND sf.tx_hash IS NOT NULL AND sf.tx_hash != ''
       AND NOT EXISTS (SELECT 1 FROM musd_transactions t WHERE t.signature = sf.tx_hash)
     LIMIT 50
-  `).bind(now).run();
+  `).bind(now, env.MUSD_TREASURY_WALLET_ADDRESS ?? '').run();
   const inserted = r.meta.changes ?? 0;
   if (inserted > 0) console.log(`[MusdTxLog] backfilled ${inserted} Safeheron MUSD tx(s)`);
   return { inserted };
@@ -267,8 +279,8 @@ export async function backfillMissingGasFees(env: Env): Promise<{ scanned: numbe
 /**
  * 给未分类交易分类，并纠正历史上被归为 other 的 Treasury 自动补水（一次 UPDATE）：
  *   safeheron_transactions.tx_key 以 musdtopup_ 开头 → treasury_topup（Treasury 自动补水）
- *     ——该路径是 Safeheron Vault→Vault 内部调拨，from_address 可能为空，to_address 是
- *     Safeheron accountKey 而非链上地址，不能依赖地址分类。
+ *     ——Safeheron 原始流水的 from_address 可能为空，to_address 是 accountKey；这里按
+ *     Treasury 环境配置 + topup 业务单 wallet_type → platform_wallets.address 回填真实地址。
  *   safeheron_transactions.tx_key 以 adjust_ 开头 → adjustment（调账，无论正负方向）
  *     ——法币入金(fiat_deposit)/出金(fiat_withdrawal) 和资金调账(adjustment) 都走同一个
  *     musd_manager 钱包，仅凭地址无法区分；调账在 platform-payout.ts createTransaction
@@ -311,11 +323,41 @@ export async function classifyMusdTxTypes(env: Env): Promise<{ classified: numbe
         WHEN to_address IS NULL OR to_address = ?3 THEN 'recycle'
         WHEN from_address IS NULL OR from_address = ?3 THEN 'issue'
         ELSE 'other' END,
+      from_address = CASE WHEN EXISTS (
+          SELECT 1 FROM safeheron_transactions sf
+          WHERE sf.tx_hash = musd_transactions.signature AND sf.tx_key LIKE 'musdtopup\\_%' ESCAPE '\\'
+        ) THEN COALESCE(NULLIF(?6, ''), from_address) ELSE from_address END,
+      to_address = CASE WHEN EXISTS (
+          SELECT 1 FROM safeheron_transactions sf
+          WHERE sf.tx_hash = musd_transactions.signature AND sf.tx_key LIKE 'musdtopup\\_%' ESCAPE '\\'
+        ) THEN COALESCE((
+          SELECT pw.address
+          FROM safeheron_transactions sf
+          JOIN musd_treasury_topup_records tr ON tr.customer_ref_id = sf.tx_key
+          JOIN platform_wallets pw ON pw.type = tr.wallet_type
+          WHERE sf.tx_hash = musd_transactions.signature
+            AND sf.tx_key LIKE 'musdtopup\\_%' ESCAPE '\\'
+          ORDER BY CASE WHEN pw.status = 'active' THEN 0 ELSE 1 END, pw.id DESC
+          LIMIT 1
+        ), to_address) ELSE to_address END,
       updated_at = ?5
     WHERE type IS NULL OR (
-      type != 'treasury_topup' AND EXISTS (
+      EXISTS (
         SELECT 1 FROM safeheron_transactions sf
         WHERE sf.tx_hash = musd_transactions.signature AND sf.tx_key LIKE 'musdtopup\\_%' ESCAPE '\\'
+      ) AND (
+        type IS NOT 'treasury_topup'
+        OR from_address IS NOT COALESCE(NULLIF(?6, ''), from_address)
+        OR to_address IS NOT COALESCE((
+          SELECT pw.address
+          FROM safeheron_transactions sf
+          JOIN musd_treasury_topup_records tr ON tr.customer_ref_id = sf.tx_key
+          JOIN platform_wallets pw ON pw.type = tr.wallet_type
+          WHERE sf.tx_hash = musd_transactions.signature
+            AND sf.tx_key LIKE 'musdtopup\\_%' ESCAPE '\\'
+          ORDER BY CASE WHEN pw.status = 'active' THEN 0 ELSE 1 END, pw.id DESC
+          LIMIT 1
+        ), to_address)
       )
     )
   `).bind(
@@ -324,6 +366,7 @@ export async function classifyMusdTxTypes(env: Env): Promise<{ classified: numbe
     addr(manager, '__NO_MANAGER__'),
     addr(ld, '__NO_LD__'),
     Date.now(),
+    env.MUSD_TREASURY_WALLET_ADDRESS ?? '',
   ).run();
   const classified = r.meta.changes ?? 0;
   if (classified > 0) console.log(`[MusdTxLog] classified ${classified} tx type(s)`);

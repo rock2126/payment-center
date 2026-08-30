@@ -5723,6 +5723,9 @@ tradePaymentRoutes.get('/assets/musd/transactions', async (c) => {
     const taskUsers = taskUsersResult.results;
     const relatedTasks = relatedTasksResult.results;
     const walletNameByAddress = new Map(namedWallets.map((wallet) => [wallet.address, wallet.walletName ?? wallet.type]));
+    if (c.env.MUSD_TREASURY_WALLET_ADDRESS) {
+      walletNameByAddress.set(c.env.MUSD_TREASURY_WALLET_ADDRESS, 'MUSD Treasury');
+    }
     const userByAddress = new Map<string, string>();
     for (const row of [...depositUsers, ...taskUsers]) {
       if (row.address && row.tradeAccountId && !userByAddress.has(row.address)) userByAddress.set(row.address, row.tradeAccountId);

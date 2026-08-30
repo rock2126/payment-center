@@ -77,6 +77,10 @@ function createSchema(sqlite: Database.Database) {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE musd_treasury_topup_records (
+      customer_ref_id TEXT PRIMARY KEY,
+      wallet_type TEXT NOT NULL
+    );
   `);
   const insertWallet = sqlite.prepare(`
     INSERT INTO platform_wallets
@@ -95,7 +99,10 @@ describe('MUSD Treasury auto top-up transaction classification', () => {
   beforeEach(() => {
     sqlite = new Database(':memory:');
     createSchema(sqlite);
-    env = { D1_SAFEHERON_DATABASE: createD1(sqlite) } as unknown as Env;
+    env = {
+      D1_SAFEHERON_DATABASE: createD1(sqlite),
+      MUSD_TREASURY_WALLET_ADDRESS: 'treasury-real-address',
+    } as unknown as Env;
   });
 
   it('writes treasury_topup immediately when backfilling a musdtopup_ Safeheron transaction', async () => {
@@ -107,10 +114,17 @@ describe('MUSD Treasury auto top-up transaction classification', () => {
       'musdtopup_ref1', 'topup-signature', '', 'accountsotpi3b8-manager',
       '1.11', 'success', 'MUSD_SPLTOKEN_SOLANA_MAINNET', 123,
     );
+    sqlite.prepare('INSERT INTO musd_treasury_topup_records VALUES (?, ?)')
+      .run('musdtopup_ref1', 'musd_manager');
 
     await expect(backfillSafeheronMusdTxs(env)).resolves.toEqual({ inserted: 1 });
-    expect(sqlite.prepare('SELECT type, amount FROM musd_transactions WHERE signature = ?').get('topup-signature'))
-      .toEqual({ type: 'treasury_topup', amount: '1110000' });
+    expect(sqlite.prepare('SELECT type, amount, from_address, to_address FROM musd_transactions WHERE signature = ?').get('topup-signature'))
+      .toEqual({
+        type: 'treasury_topup',
+        amount: '1110000',
+        from_address: 'treasury-real-address',
+        to_address: 'address-musd_manager',
+      });
   });
 
   it('repairs historical top-ups classified as other without touching unrelated other transactions', async () => {
@@ -119,6 +133,8 @@ describe('MUSD Treasury auto top-up transaction classification', () => {
         (tx_key, tx_hash, from_address, to_address, amount, status, coin, updated_at)
       VALUES ('musdtopup_old', 'old-topup-signature', '', 'accountsotpi3b8-manager', '38.45', 'success', 'MUSD', 100)
     `).run();
+    sqlite.prepare('INSERT INTO musd_treasury_topup_records VALUES (?, ?)')
+      .run('musdtopup_old', 'musd_manager');
     const insertMusd = sqlite.prepare(`
       INSERT INTO musd_transactions
         (signature, tx_hash, from_address, to_address, amount, status, type, traded_at, created_at, updated_at)
@@ -128,9 +144,19 @@ describe('MUSD Treasury auto top-up transaction classification', () => {
     insertMusd.run('user-transfer-signature', 'user-transfer-signature', 'user-a', 'user-b', '1000000');
 
     await expect(classifyMusdTxTypes(env)).resolves.toEqual({ classified: 1 });
-    expect(sqlite.prepare('SELECT signature, type FROM musd_transactions ORDER BY id').all()).toEqual([
-      { signature: 'old-topup-signature', type: 'treasury_topup' },
-      { signature: 'user-transfer-signature', type: 'other' },
+    expect(sqlite.prepare('SELECT signature, type, from_address, to_address FROM musd_transactions ORDER BY id').all()).toEqual([
+      {
+        signature: 'old-topup-signature',
+        type: 'treasury_topup',
+        from_address: 'treasury-real-address',
+        to_address: 'address-musd_manager',
+      },
+      {
+        signature: 'user-transfer-signature',
+        type: 'other',
+        from_address: 'user-a',
+        to_address: 'user-b',
+      },
     ]);
     await expect(classifyMusdTxTypes(env)).resolves.toEqual({ classified: 0 });
   });

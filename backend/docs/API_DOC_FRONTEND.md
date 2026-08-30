@@ -2485,8 +2485,8 @@ const signature = await signMessage({ message })       // 返回 0x... hex 字�
 | `txHash` | 链上 TxHash |
 | `type` | 类型原始值 |
 | `uiType` | UI 显示：`充値` / `出金` / `开仓` / `平仓` / `划转` |
-| `fromAddress` | 发起地址 |
-| `toAddress` | 接收地址 |
+| `fromAddress` | 发起地址；`treasury_topup` 为 Treasury 真实 Solana 地址 |
+| `toAddress` | 接收地址；`treasury_topup` 为目标平台钱包真实 Solana 地址，不是 Safeheron accountKey |
 | `amount` | 交易数量（USDC，带符号字符串，入账 `+3000.113`，出账 `-413.2341`） |
 | `status` | 状态原始值 |
 | `uiStatus` | UI 显示：`待打包` / `打包失败` / `打包成功待确认` / `链上确认中` / `确认完成` / `确认失败` |
