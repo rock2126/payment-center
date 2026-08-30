@@ -25,8 +25,9 @@ REMOTE_KEY    := $(CURDIR)/mullet-test-solana.pem
 REMOTE_DIR    := /home/ubuntu/docker-compose
 JAR_SRC       := mpx-trade/trade-service/trade-solana/target/trade-solana.jar
 JAR_REMOTE    := $(REMOTE_DIR)/trade-solana/trade-solana.jar
-SSH_CMD       := ssh -i $(REMOTE_KEY) -o StrictHostKeyChecking=no
-SCP_CMD       := scp -i $(REMOTE_KEY) -o StrictHostKeyChecking=no
+SSH_PROXY     := -o ProxyCommand="nc -X connect -x 127.0.0.1:7890 %h %p"
+SSH_CMD       := ssh -i $(REMOTE_KEY) -o StrictHostKeyChecking=no $(SSH_PROXY)
+SCP_CMD       := scp -i $(REMOTE_KEY) -o StrictHostKeyChecking=no $(SSH_PROXY)
 
 # MySQL 配置（测试环境，从测试服务器 SSH 后访问；来源 misc/Server-Access.md）
 MYSQL_HOST    := 172.31.34.192
