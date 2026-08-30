@@ -21,7 +21,7 @@ VERSION := 4.6.0.RELEASE
 
 # 远程服务器配置（测试环境）
 REMOTE_HOST   := ubuntu@95.40.93.57
-REMOTE_KEY    := $(CURDIR)/mullet-solana-test.pem
+REMOTE_KEY    := $(CURDIR)/mullet-test-solana.pem
 REMOTE_DIR    := /home/ubuntu/docker-compose
 JAR_SRC       := mpx-trade/trade-service/trade-solana/target/trade-solana.jar
 JAR_REMOTE    := $(REMOTE_DIR)/trade-solana/trade-solana.jar
@@ -38,7 +38,7 @@ MYSQL_CMD     := $(SSH_CMD) $(REMOTE_HOST) "mysql -h $(MYSQL_HOST) -P $(MYSQL_PO
 
 # 远程服务器配置（生产环境 mullet-hk-solana-prod-001, i-0d7f97c11741fd31b, 内网 10.10.40.13）
 PROD_HOST     := ubuntu@95.41.55.195
-PROD_KEY      := $(CURDIR)/mullet-solana-prod.pem
+PROD_KEY      := $(CURDIR)/mullet-prod-solana.pem
 PROD_DIR      := /home/ubuntu/docker-compose
 PROD_JAR      := $(PROD_DIR)/trade-solana/trade-solana.jar
 PROD_SSH_CMD  := ssh -i $(PROD_KEY) -o StrictHostKeyChecking=no
