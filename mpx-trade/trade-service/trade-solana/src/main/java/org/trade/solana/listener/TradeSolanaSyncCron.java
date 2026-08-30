@@ -65,11 +65,15 @@ public class TradeSolanaSyncCron {
     @Autowired
     private CfWorkersApiConfig cfWorkersApiConfig;
 
-    @Autowired
-    private org.trade.solana.mapper.WithdrawAutoApprovalStrategyMapper withdrawAutoApprovalStrategyMapper;
+    // 2026-08-30: 生产库 solana001 对 mullet_withdraw_audit 无 SELECT 权限，
+    // 逐次查询会触发 Druid discard ERROR 日志刷屏；且 channel_code 反查仅用于
+    // "自动放行额度同源联动"，暂不启用，L1/L2 路由统一回退 yml withdrawal.threshold。
+    // 待 trade-core 授权后再恢复。见 resolveRoutingThreshold()。
+    // @Autowired
+    // private org.trade.solana.mapper.WithdrawAutoApprovalStrategyMapper withdrawAutoApprovalStrategyMapper;
 
-    @Autowired
-    private org.trade.solana.mapper.WithdrawAuditMapper withdrawAuditMapper;
+    // @Autowired
+    // private org.trade.solana.mapper.WithdrawAuditMapper withdrawAuditMapper;
 
     /** Solana memo 最大字节数限制 */
     private static final int SOLANA_MEMO_MAX_BYTES = 566;
@@ -647,9 +651,15 @@ public class TradeSolanaSyncCron {
     * mullet_withdraw_auto_approval_strategy 当前生效的链上策略：单笔 < auto_approval_amount = trade-core 自动放行
      * 走 L1；>= 该值 = 人工审批后走 L2。管理后台改额度，路由无需发版自动跟随。
      * 表缺失/无匹配行/查询异常时回退 yml withdrawal.threshold（fail-safe，当前 100）。
+     *
+     * ⚠️ 2026-08-30: 生产库 solana001 对 mullet_withdraw_audit 无 SELECT 权限，联表反查会持续触发
+     * Druid discard ERROR。已临时禁用本联动，直接回退 yml threshold；待 trade-core 授权后恢复。
      */
     private BigDecimal resolveRoutingThreshold(String chainForRoute, TradeSolanaSyncEntity entity) {
         BigDecimal fallback = cfWorkersApiConfig.getWithdrawal().getThreshold();
+        // 临时禁用自动审批额度联动（见上方注释）
+        return fallback;
+        /*
         try {
             JSONObject correlation = JSON.parseObject(entity.getCorrelation());
             JSONArray moneyTransfers = correlation.getJSONArray("moneyTransfers");
@@ -672,6 +682,7 @@ public class TradeSolanaSyncCron {
             log.warn("读取自动审批策略表失败，L1/L2 路由回退 yml 阈值 {}: {}", fallback, e.getMessage());
         }
         return fallback;
+        */
     }
 
     /**
