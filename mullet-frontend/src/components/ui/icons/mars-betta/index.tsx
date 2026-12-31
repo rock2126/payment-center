@@ -1,3 +1,0 @@
-const MBIcons = {}
-
-export { MBIcons }

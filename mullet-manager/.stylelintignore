@@ -1,6 +1,0 @@
-dist
-node_modules
-*.json
-.vscode
-.next
-.husky
